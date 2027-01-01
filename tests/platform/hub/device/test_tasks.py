@@ -10,9 +10,11 @@ from uuid import UUID
 import pytest
 
 from agent_hub import compat
+from agent_hub.agents import pinning
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.device import tasks
 from agent_hub.errors import HubError
+from agent_hub.scheduler import sessionvms
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import World, new_id
@@ -57,6 +59,25 @@ def test_tasks_of_an_assigned_workgroup(world: World, fleet: Fleet) -> None:
     assert [row["task_id"] for row in rest["tasks"]] == [first]
     idle = client.get(f"/v1/device/workgroups/{scene.wg}/tasks", params={"state": "idle"}).json()
     assert [row["task_id"] for row in idle["tasks"]] == [first]
+
+
+def test_a_task_row_names_the_stored_agent_program(world: World, fleet: Fleet) -> None:
+    """`agent_program` of both reads (contracts/changes/TASK-AGENT-PROGRAM.md) is the column `task.agent_program`: what
+    the placement derives for a task without a combination, and the program of a combination once the task has one."""
+    scene = org_device_scene(world)
+    plain, pinned = add_task(scene, offset_us=1), add_task(scene, offset_us=2)
+    with scene.world.hub.pool.connection() as connection, connection.transaction():
+        derived = sessionvms.program_of(connection, plain)
+        pinning.store(connection, UUID(pinned), pinning.SECOND, scene.world.hub.clock())
+    assert pinning.SECOND.program != derived
+    client = fleet.client(scene.device)
+    listed = client.get(f"/v1/device/workgroups/{scene.wg}/tasks").json()["tasks"]
+    assert [(row["task_id"], row["agent_program"]) for row in listed] == [
+        (pinned, pinning.SECOND.program),
+        (plain, derived),
+    ]
+    for task, program in ((plain, derived), (pinned, pinning.SECOND.program)):
+        assert client.get(f"/v1/device/tasks/{task}").json()["task"]["agent_program"] == program
 
 
 def test_task_list_refusals(world: World, fleet: Fleet) -> None:

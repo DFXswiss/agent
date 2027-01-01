@@ -555,6 +555,7 @@ describe('own accounts in the settings', () => {
     fireEvent.click(all);
     const rows = await screen.findAllByTestId('github.release-again.item');
     expect(rows.map((row) => row.dataset.wg).sort()).toEqual([...wgs].sort());
+    expect(within(screen.getByTestId('github.release-again.sort')).getAllByRole('option')).toHaveLength(2);
     // back on the settings the notice still stands, until the release is saved
     await act(() => router.navigate('/settings'));
     expect(await screen.findByTestId('github.accounts.release-not-moved')).toBeVisible();

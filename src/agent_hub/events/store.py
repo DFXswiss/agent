@@ -79,10 +79,10 @@ writers of all other scopes (measured in production: 5,564 ms). A caller whose e
 that audits later in the same transaction says so (`audits`).
 
 Two callers take the halves apart, checks first (`check_events`: the org rows only) and the heads later, with the
-events in one statement (`send_events`): a device outbox push whose items need no lock behind the scope heads
-(`agent_hub.outbox.process`, rule 2a; ADR-1191), and the registration of an operation, which stores its
-`operation.params` event as its last statement (`agent_hub.operations.register`) and looks for a replay again once it
-holds the audit lock (`recheck_events`).
+events in one statement (`send_events`, which waits for the audit lock before the heads when an event gets an audit row
+of its own): a device outbox push, whose items run in between (`agent_hub.outbox.process`, rule 2a; ADR-1191), and the
+registration of an operation, which stores its `operation.params` event as its last statement
+(`agent_hub.operations.register`) and looks for a replay again once it holds the audit lock (`recheck_events`).
 """
 
 from __future__ import annotations
@@ -1002,14 +1002,15 @@ def check_events(
     root_key: bytes,
     origin_seqs: Sequence[int] | None,
 ) -> Ready:
-    """The checks of `append_events` alone, for events of `BATCHED_KINDS` whose caller takes the scope heads later
-    (`send_events`): the organizations' rows are held `FOR SHARE` from here on, no scope head is locked yet."""
+    """The checks of `append_events` alone, for events whose caller takes the scope heads later (`send_events`): the
+    organizations' rows are held `FOR SHARE` from here on, no scope head is locked yet. Never for a `ci.check`: its
+    run is checked again under a lock before the heads (`_lock_runs`), which only `append_events` takes."""
     try:
         ready = _ready(connection, events, author, now=now, root_key=root_key, origin_seqs=origin_seqs)
     except CryptoError as error:
         raise hub_error(error) from None
-    if any(row.audit is not None for row in ready.prepared.values()):
-        raise ValueError("an event with an audit row of its own takes its scope head with `append_events`")
+    if any(row.kind == CI_CHECK for row in ready.prepared.values()):
+        raise ValueError("a `ci.check` takes its scope head with `append_events`")
     return ready
 
 
@@ -1046,10 +1047,16 @@ def send_events(connection: Connection, ready: Ready, *, now: datetime) -> Calla
     (ADR-1191). The returned call reads its answer once the pipeline has ended: the result of every event, as
     `append_events` gives it. There is no second look for replays under the heads: an identical event that another call
     stored since the checks is a unique violation of the event's ID, which the caller answers with a run of
-    `append_events`."""
+    `append_events`.
+
+    When one of the events gets an audit row of its own, the audit lock comes before the heads, as in `append_events`,
+    and the audit rows are appended right after the events: they name the seqs, so their answer is read here."""
     rows = list(ready.prepared.values())
     if not rows:
         return lambda: _finished(connection, ready, {})
+    audited = any(row.audit is not None for row in rows)
+    if audited:
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     counts = _counts([row.item for row in rows])
     scopes = {UUID(row.scope_id): row.scope for row in rows}
     heads = sorted(counts)
@@ -1076,14 +1083,23 @@ def send_events(connection: Connection, ready: Ready, *, now: datetime) -> Calla
             event_notify.CHANNEL,
         ),
     )
-    deferred()  # every event is of `BATCHED_KINDS` (`check_events`)
+    if any(row.audit is None for row in rows):
+        deferred()
 
-    def read() -> list[StoredEvent]:
+    def numbered() -> dict[int, StoredEvent]:
+        """The events by their place in the call, each with its seq."""
         seqs = {int(position): int(seq) for position, seq, _notified in sent.fetchall()}
-        stored = {
+        return {
             row.item.index: replace(event, scope_seq=seqs[position])
             for position, (row, event) in enumerate(zip(rows, events, strict=True), start=1)
         }
+
+    early = numbered() if audited else None
+    if early is not None:
+        append_audits(connection, _audits(rows, list(early.values())))
+
+    def read() -> list[StoredEvent]:
+        stored = numbered() if early is None else early
         if carried:
             event_notify.hold(connection, stored.values())
         return _finished(connection, ready, stored)

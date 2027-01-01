@@ -81,6 +81,7 @@ def test_checkout_of_the_default_branch_fills_the_workspace(store_dsn: str, star
             "dir": "repos/octo-org/hello",
             "files": 4,
             "bytes": len(b"hello\nworld\n") + len(b"x = 1\n") + len(b"echo run\n") + len(BINARY),
+            "source": "github",
         }
         assert SCHEMAS.errors("ops/github.checkout.result.json", op.result) == []
         assert r.journal() == [
@@ -301,7 +302,12 @@ def test_a_session_without_a_vm_is_not_found(store_dsn: str, start_github: Any, 
         ctx = OperationContext(
             context=r.ok.env.context,
             operation=SimpleNamespace(
-                id=uuid7(), type="github.checkout", actor_id=found.owner_id, owner_id=found.owner_id, wg_id=found.wg_id
+                id=uuid7(),
+                type="github.checkout",
+                actor_id=found.owner_id,
+                owner_id=found.owner_id,
+                wg_id=found.wg_id,
+                checked=None,
             ),  # type: ignore[arg-type]
             session=replace(found, vm_id=None),
             params={"repo": REPO},

@@ -13,6 +13,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.coordinator import noted
 from agent_hub.errors import HubError
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow
@@ -284,6 +285,23 @@ def test_a_failing_publisher_is_logged(caplog: pytest.LogCaptureFixture) -> None
     assert "could not be published" in caplog.text
     assert effects.frames == []
     assert effects.signals == []
+
+
+def test_the_end_of_a_turn_notes_the_task_for_the_coordinators_step(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-3487 point 5: a turn or a session that ended wakes the job `coordinator.step`, its begin does not. Red
+    before: the next step of the task waited for the sweep, up to a minute."""
+    task, session = desk.started()
+    woken: list[str] = []
+    monkeypatch.setattr(noted, "wake", lambda name, **_: woken.append(name))
+    monkeypatch.setattr(noted, "NOTED", noted.Noted())
+    desk.walk(session, "prompt_delivering", "working")
+    assert (noted.NOTED.take(), woken) == (([], []), [])
+    for state in ("idle", "suspended", "failed"):
+        desk.transition(session, state, "agent_exited" if state == "failed" else None)
+        assert noted.NOTED.take() == ([], [UUID(task)])
+    assert woken == [noted.JOB] * 3
 
 
 def test_a_failed_resume_falls_back_to_suspended(desk: Desk) -> None:

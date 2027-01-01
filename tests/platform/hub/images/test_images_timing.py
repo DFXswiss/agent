@@ -1,7 +1,7 @@
 """U-HUB-images (timing, ADR-2020 D-2020-8, ML-05, rule E-87, ADR-1191): asserts that the four routes of the images of
-the VMs answer each call within 100 ms in the hub's process, on a real PostgreSQL, at a production volume, and so does
-each of their statements, each transaction of a pass of the job `images.loop`, the occupancy's statement of the live
-image builds and the occupancy count with and without it. Marked `timing`, it runs only in the heavy test run
+the VMs answer each call within the maximum in the hub's process, on a real PostgreSQL, at a production volume, and so
+does each of their statements, each transaction of a pass of the job `images.loop`, the occupancy's statement of the
+live image builds and the occupancy count with and without it. Marked `timing`, it runs only in the heavy test run
 `hub/deploy and release`; its figures of a test VM with few cores are no measurement at the hub, so the route files of
 docs/platform/hub-call-inventory call none of the four routes held (P-PR2900, P-PR3196, V-PR3127).
 A call that waits for the audit lock while a placement pass holds it is timed by
@@ -673,7 +673,7 @@ def _seed(owner: psycopg.Connection[Any], bench: Bench, desk: TaskDesk) -> tuple
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_every_route_statement_and_pass_of_the_images_stays_below_100_ms(
+def test_every_route_statement_and_pass_of_the_images_stays_below_the_maximum(
     bench: Bench,
     world: World,
     owner: psycopg.Connection[Any],

@@ -135,6 +135,7 @@
   "save.failed": "Could not be saved: {reason}",
   "subscriptions.link": "The counted subscriptions and their tiers",
   "subscriptions.title": "Counted subscriptions",
+  "subscriptions.sort.cost": "Highest costs first",
   "subscriptions.intro": "Every subscription the organization counts in the period. Choose the tier of each: the choice is saved at once and applies to the whole period.",
   "subscriptions.search": "Search by address or owner",
   "subscriptions.none": "The organization counts no subscription in this period.",

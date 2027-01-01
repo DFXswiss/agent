@@ -14,8 +14,10 @@ holds the task and the session) and decides:
 - **What it takes:** the lost session's undelivered prompts in event order and, when its turn was running (`working`)
   and no user interrupted that turn after it began (audit `session.control` `interrupt` at or after the last
   `working`), first its last accepted prompt again - stored once as `redeliver_event_id` of the lost session, which
-  the routing hands on (`agent_hub.sessions.prompts`). Nothing to take and no turn running (`idle`, `suspended`, an
-  interrupted turn): no successor.
+  the routing hands on (`agent_hub.sessions.prompts`). The same for a session that rested while work below it was
+  open - a subagent or an operation it waited for (`recovery.repeats_open`, ADR-4685): that work is lost with the
+  device or its end wakes only a live session, so without a successor nothing would wake the task. Nothing to take and
+  no turn running (`idle`, `suspended`, an interrupted turn): no successor.
 - **The successor:** a main session with the first transition `requested` and the reason `device_failed` - or
   `model_outdated` when the hub itself ended a queued start on a device without the task's chosen model
   (`agent_hub.models.choice.replace_outdated`, ADR-641 section 2 as amended: no device failed, and its first transition
@@ -133,7 +135,10 @@ def successor(
     if stopped or was == STOPPING:
         return None
     routed = prompts.routing(connection, [task.id])[str(lost)]
-    again = routed.delivered[-1:] if was == WORKING and not interrupted else ()
+    from agent_hub.sessions import recovery  # noqa: PLC0415 - it builds on this module
+
+    open_turn = was == WORKING or recovery.repeats_open(connection, lost, was, routed)
+    again = routed.delivered[-1:] if open_turn and not interrupted else ()
     takes = (*again, *routed.pending)
     if not takes and (was not in TURN or interrupted):
         return None

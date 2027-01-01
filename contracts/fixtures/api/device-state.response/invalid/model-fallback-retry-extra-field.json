@@ -1,0 +1,102 @@
+{
+  "state": "active",
+  "last_origin_seq": 41,
+  "orgs": [
+    {
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "log_head": {
+        "seq": 7,
+        "hash": "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU"
+      }
+    }
+  ],
+  "assigned": [
+    {
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000002"
+    }
+  ],
+  "sessions": [
+    {
+      "session_id": "01930028-0000-7000-8000-000000000028",
+      "task_id": "0193001e-0000-7000-8000-00000000001e",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "state": "working",
+      "parent_session_id": null,
+      "depth": 0,
+      "owner_id": "0193000a-0000-7000-8000-00000000000a",
+      "model_access_pref": "auto",
+      "model_id_pref": null,
+      "vm_cpus": 4,
+      "vm_class": "M6"
+    }
+  ],
+  "pending_prompts": [
+    {
+      "task_id": "0193001e-0000-7000-8000-00000000001e",
+      "session_id": "01930028-0000-7000-8000-000000000028",
+      "scope_id": "01930002-0000-7000-8000-000000000002",
+      "scope_seq": 12,
+      "event_id": "01930032-0000-7000-8000-000000000032"
+    }
+  ],
+  "delivered_prompt_event_ids": {
+    "01930028-0000-7000-8000-000000000028": [
+      "01930031-0000-7000-8000-000000000031"
+    ]
+  },
+  "requests": [
+    {
+      "request_id": "0193003c-0000-7000-8000-00000000003c"
+    }
+  ],
+  "pings": [],
+  "credentials_changed": [
+    "0193000a-0000-7000-8000-00000000000a"
+  ],
+  "rotation_pending": [],
+  "quota_poll_owners": [
+    "0193000a-0000-7000-8000-00000000000a"
+  ],
+  "platform_budget": {
+    "usd_per_org_day": 5.0,
+    "spent_today_by_org": {
+      "01930001-0000-7000-8000-000000000001": 0.42
+    }
+  },
+  "billing": {
+    "api": 1,
+    "active": true,
+    "orgs": {
+      "01930001-0000-7000-8000-000000000001": {
+        "exhausted": false
+      }
+    }
+  },
+  "hub_time": "2026-11-21T12:00:00.000Z",
+  "model_fallback": {
+    "api": 6,
+    "retry": {
+      "waits": [
+        {
+          "after_s": 10,
+          "spread_s": 60
+        }
+      ],
+      "attempts": {
+        "rate_limit": 515,
+        "overloaded": 67,
+        "server_error": 67,
+        "authentication_failed": 515
+      },
+      "worked_s": 900,
+      "pace": {
+        "answer_s": 60,
+        "refused_s": 300
+      },
+      "jitter_s": 60
+    }
+  },
+  "vm_class": "M6"
+}

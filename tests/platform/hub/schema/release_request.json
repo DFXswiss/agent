@@ -42,8 +42,9 @@
       "(migration 20261230215000_release_request_one_rollout)"
     ],
     "triggers": [
-      "a text refers to a merge request only while no other text ordered with it is valid, also when the previous hub",
-      "code writes it (follow-up of #4464, migration 20261230215000_release_request_one_rollout)"
+      "a text refers to or owns a merge request only while no other text ordered with it is valid, also when the old hub",
+      "code writes it (follow-up of #4464, migration 20261230215000_release_request_one_rollout), nor one of another",
+      "record of the same merge (migration 20261231094851_release_request_one_rollout_every_record)"
     ],
     "writer": [
       "ordered or void, never deleted (E-66, migration 20261219170459_release_approvals)"

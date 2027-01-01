@@ -5,6 +5,8 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 the tunnel through the hub, the owner-only rule and the end-to-end encryption stay (§2, §4, P2).
 Browser VMs of sessions keep their screen on the runner device; with the last steps of P7 the tunnel key of `vnc.open {kind: "session"}` is sealed to the browser VM guest's boot key and the runner splices ciphertext, and the screen of kind `mac` stays readable by the runner as part of the residual of the dedicated Macs (ADR-538 §4a).
 Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (2026-12-27, section "Amendment of 2026-12-27: one login for both programs"): the screen of a login is the same for `program.login`.
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): sections 3a and 3b are superseded where they keep the pass to a screen, joining a screen or opening one for the person against their own agent with full access, the hosted orchestrator included.
+Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, D1 to D3).
 
 - [KONZEPT](../KONZEPT.md): [E-39](../KONZEPT.md#e-39), [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no

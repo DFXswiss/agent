@@ -288,6 +288,68 @@ def test_platform_fleet_series(tool: Tool, hub: HubFake, account: User) -> None:
     assert len(asked) == reads
 
 
+OPERATIONS_ROUTE = ("GET", "/v1/platform/operations")
+
+
+def test_platform_operations(tool: Tool, hub: HubFake, account: User) -> None:
+    """`platform operations` prints the stored items as the hub sends them to a platform admin; the hub refuses others,
+    and an answer without the hub's clock, its items or a readable summary is invalid."""
+    asked: list[dict[str, str]] = []
+    item = {"key": "hub", "kind": "hub", "state": "ok", "colour": "green", "stale_at": "2026-12-31T10:01:00.000Z"}
+    whole = {
+        "as_of": "2026-12-31T10:00:00.000Z",
+        "summary": {"total": 1, "green": 1, "yellow": 0, "red": 0, "grey": 0},
+        "items": [item],
+        "truncated": False,
+    }
+
+    def answer(**changes: Any) -> Any:
+        def hook(body: Any, request: Any) -> tuple[int, Any]:
+            asked.append(dict(request.query))
+            return 200, {**whole, **changes}
+
+        return hook
+
+    hub.hooks[OPERATIONS_ROUTE] = answer()
+    code, shown = tool.run("platform", "operations")
+    assert code == 0, shown
+    shown.pop("ok", None)
+    assert shown == {name: whole[name] for name in ("as_of", "summary", "items")}
+    assert asked[-1] == {"order": "state"}
+    hub.hooks[OPERATIONS_ROUTE] = answer(summary=None, items=[], truncated=True)
+    shown = tool.run("platform", "operations", "--order", "kind")[1]
+    assert (shown["summary"], shown["items"], shown["truncated"]) == (None, [], True)
+    assert asked[-1] == {"order": "kind"}
+    for broken in ({"as_of": None}, {"as_of": "now"}, {"summary": 3}, {"items": None}):
+        hub.hooks[OPERATIONS_ROUTE] = answer(**broken)
+        assert tool.run("platform", "operations")[1]["reason"] == "response_invalid", broken
+    hub.hooks[OPERATIONS_ROUTE] = lambda body, request: (403, {"error": "forbidden"})
+    assert tool.run("platform", "operations")[1]["hub_error"] == "forbidden"
+    reads = len(asked)
+    assert tool.run("platform", "operations", "--order", "name")[0] != 0
+    assert len(asked) == reads
+
+
+def test_platform_alerts(tool: Tool, hub: HubFake, account: User) -> None:
+    """`platform alerts` prints the rules in the hub's order; a row whose evaluation no longer counts is `unknown`,
+    never `ok`, with the state it had; the hub refuses others than platform admins, and a row without its end is
+    invalid."""
+    route = ("GET", "/v1/platform/alerts")
+    hub.hooks[route] = lambda body, request: (403, {"error": "forbidden"})
+    assert tool.run("platform", "alerts")[1]["hub_error"] == "forbidden"
+    current = {"rule": "agent-hub-data-volume-warning", "state": "ok", "stale_at": "2999-01-01T00:00:00.000Z"}
+    ended = {"rule": "agent-runner-hub-disconnected", "state": "ok", "stale_at": "2026-01-01T00:00:00.000Z"}
+    hub.hooks[route] = lambda body, request: (200, {"alerts": [ended, current]})
+    code, shown = tool.run("platform", "alerts")
+    unknown = {**ended, "state": "unknown", "last_state": "ok", "stale": True}
+    assert (code, shown["alerts"]) == (0, [unknown, {**current, "stale": False}]), shown
+    broken: dict[str, Any] = {}
+    hub.hooks[route] = lambda body, request: (200, {"alerts": [{**current, **broken}]})
+    for stale_at in (None, "soon"):
+        broken["stale_at"] = stale_at
+        assert tool.run("platform", "alerts")[1]["reason"] == "response_invalid", stale_at
+
+
 FLEET_ROUTE = ("GET", "/v1/platform/fleet")
 FLEET_SUMMARY = {"devices": 0, "online": 0, "vms": 0, "memory_alarms": 0}
 

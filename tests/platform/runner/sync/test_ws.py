@@ -15,10 +15,11 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from websockets.exceptions import ConnectionClosedOK
+from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
 from websockets.frames import Close
 
 from agent_runner import registry
+from agent_runner.runplace.stream import channel_for
 from agent_runner.sync import outbox
 from agent_runner.sync import ws as ws_module
 from agent_runner.sync.extensions import HeartbeatSection
@@ -185,7 +186,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
             assert sorted(env.hub.stored) == [1]
             frame = env.hub.frames[0]
             assert frame["vms"] == [{"vm_id": "vm-0000abcd", "state": "running"}]
-            assert frame["sessions"] == []
+            assert frame["sessions"] is None  # the read failed: unknown, never "the device has none"
             assert frame["capacity"]["pool_ready"] == 0
             assert not {"vm_slots_total", "vm_slots_free", "sessions_per_vm", "vms_max"} & set(frame["capacity"])
             for hint in (
@@ -206,8 +207,8 @@ def test_session_order_heartbeat_and_hint_dispatch(
             log = env.log()
             assert "runner.sync ws_connected count=1\n" in log
             assert env.hub.ws_features == [
-                "run.placed,log.admit,log.org_assign,log.platform_join,log.policy,log.support,log.trust,log.agents_alongside,"
-                "vm.choice,github.ways,github.identities,github.enablement,github.app,prompt.withdraw,subscriptions,"
+                "run.placed,run.relay,log.admit,log.org_assign,log.platform_join,log.policy,log.support,log.trust,"
+                "log.agents_alongside,vm.choice,github.ways,github.identities,github.enablement,github.app,prompt.withdraw,subscriptions,"
                 "agent.profiles,platform.analysis,subscriptions.parallel,vnc,terminal,terminal.files,task.model,telegram,"
                 "code.runner_outdated,model.access_order,orchestrator.lookups,model.relay,profile.tools,"
                 "mac.booking,vm.cpus,capacity.move,review.once,subagent.retry,model.admin_private,"
@@ -215,7 +216,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "github.release_review,github.person_act,wait.self_pull,mac.refusal,loki.pending,"
                 "subscriptions.addresses,program.sessions,start.confirmed,"
                 "subagent.beside,log.capacity,child.program,work.placed,login.program_options,"
-                "subscriptions.own_words,child.refusal,idle.live,"
+                "subscriptions.own_words,child.refusal,idle.live,rerun.heavy,"
                 "ci.central_build,ci.placed_check,ci.measuring,ci.hub_check,"
                 "central.requests,central.measurement,central.program_renewal,central.renewal_freshness,"
                 "central.revocation"
@@ -872,6 +873,36 @@ def test_a_normal_close_seen_while_sending_is_a_close(harness: Harness) -> None:
             assert "ws_failed" not in env.log()
 
     run(body)
+
+
+@pytest.mark.parametrize(("code", "refused"), [(1008, True), (1012, False), (None, False)])
+def test_the_streams_hear_whether_the_hub_refused_a_frame(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, code: int | None, refused: bool
+) -> None:
+    heard: list[bool] = []
+
+    class Ended(ClosingSocket):
+        async def __anext__(self) -> str:
+            raise ConnectionClosedError(None if code is None else Close(code, ""), None)
+
+        async def send(self, message: str) -> None:
+            await asyncio.Event().wait()
+
+    async def body() -> None:
+        async with harness.env() as env:
+
+            @asynccontextmanager
+            async def connect(url: str, headers: Mapping[str, str]) -> AsyncIterator[ClosingSocket]:
+                yield Ended()
+
+            channel = channel_for(env.context)
+            monkeypatch.setattr(channel, "detach", lambda *, refused: heard.append(refused))
+            env.sync.ws.connect = connect
+            env.clock.on_sleep = lambda seconds: env.context.stopping.set()
+            await asyncio.wait_for(env.sync.ws.run(env.context.stopping), 20)
+
+    run(body)
+    assert heard == [refused]
 
 
 def test_redirects_are_not_followed(harness: Harness) -> None:

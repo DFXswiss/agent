@@ -5,7 +5,8 @@ runner and the controller reach it; nothing listens on the network. One JSON obj
 most `LINE_MAX` bytes: a request `{"id": <int>, "op": <name>, ...}` is answered by `{"id": <int>, "ok": true, ...}` or
 `{"id": <int>, "ok": false, "error": <code>}`. An unknown operation is `unknown_op`, a line that is no JSON object
 `request_invalid` (answered with `id` 0); the handler raises `LinkRefused(code)` for a refusal and any other
-exception becomes `internal` (logged by the area, never with the request's content).
+exception becomes `internal` (logged by the area, never with the request's content). The runner serves it in a thread
+beside its main loop (`agent_runner.ci.beside`).
 
 `RunnerLink.call(op, **body)` opens one connection per call, so a restarted runner is reached again without state;
 a refusal raises `LinkRefused`, a missing socket or broken connection `LinkDown`, an answer that does not come within
@@ -56,7 +57,12 @@ def _line(data: Mapping[str, Any]) -> bytes:
     return json.dumps(data, separators=(",", ":")).encode() + b"\n"
 
 
-async def _answer(handler: Handler, raw: bytes, failed: Callable[[str, BaseException], None]) -> dict[str, Any]:
+async def _answer(
+    handler: Handler,
+    raw: bytes,
+    failed: Callable[[str, BaseException], None],
+    told: Callable[[str, Mapping[str, Any], Mapping[str, Any]], None],
+) -> dict[str, Any]:
     try:
         request = json.loads(raw)
     except ValueError:
@@ -73,18 +79,29 @@ async def _answer(handler: Handler, raw: bytes, failed: Callable[[str, BaseExcep
     except Exception as error:  # the controller gets a code, the log the class
         failed(op, error)
         return {"id": ident, "ok": False, "error": "internal"}
+    told(op, body, result)
     return {**result, "id": ident, "ok": True}
 
 
 async def serve(
-    path: Path, handler: Handler, *, gid: int | None, failed: Callable[[str, BaseException], None]
+    path: Path,
+    handler: Handler,
+    *,
+    gid: int | None,
+    failed: Callable[[str, BaseException], None],
+    told: Callable[[str, Mapping[str, Any], Mapping[str, Any], bool], None] | None = None,
 ) -> asyncio.AbstractServer:
-    """Listen on `path` (module docstring); an old socket file is replaced."""
+    """Listen on `path` (module docstring); an old socket file is replaced. `told` gets each answer of the handler with
+    its operation and body, and whether the one who asked is still there (False: it closed the connection before)."""
 
     async def connection(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        def tell(op: str, body: Mapping[str, Any], result: Mapping[str, Any]) -> None:
+            if told is not None:
+                told(op, body, result, not reader.at_eof())
+
         try:
             while raw := await reader.readline():
-                writer.write(_line(await _answer(handler, raw, failed)))
+                writer.write(_line(await _answer(handler, raw, failed, tell)))
                 await writer.drain()
         except (ValueError, ConnectionError):
             pass  # a line above the limit or a peer that went away ends the connection

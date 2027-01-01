@@ -85,7 +85,7 @@ Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026
    renews them as well.
 6. **Choice and refusals.**
    (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §3, §4 and
-   §6, 2026-12-08: the hub chooses - the most free quota first - and applies the rules of the refusals below from the
+   §6, 2026-12-08: the hub chooses by the rule of [KONZEPT E-73](../KONZEPT.md#e-73) and applies the rules of the refusals below from the
    facts the runner reports; the values stay.)
    A new binding takes the usable file with the fewest bound sessions, then the one unused the
    longest (last binding or last answered request), then by name.

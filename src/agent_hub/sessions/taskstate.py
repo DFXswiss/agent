@@ -69,6 +69,11 @@ from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
 SIGNAL = "task.state"
+LINKS_SIGNAL = "task.links"
+"""A task changed in what the stored rows of its pull request links are worked out from (`agent_hub.contexts.signals`,
+`task_id`): it closed or opened again (`_write_states`), another person is responsible for it
+(`agent_hub.tasks.fields.update`), an obligation of it opened or moved on (`agent_hub.tasks.completion.report`), or a
+device's replay of its link marked links same (`agent_hub.contexts.store.link_pr`)."""
 RULE_RUN: ContextVar[tuple[UUID, UUID] | None] = ContextVar("taskstate_rule_run", default=None)
 """The rule and the run whose actions the job `automation.rules` carries out (`agent_hub.automation.engine`), None
 outside them."""
@@ -298,10 +303,11 @@ def _write_states(
     since: datetime | None = None,
 ) -> list[TaskRow]:
     """Write one state of several locked tasks (each once) with their transitions, in one statement each (ADR-1191),
-    and record the signal `task.state` of each in their order. `activity` also sets their `last_activity_at` to `now` in
-    the same statement (`close_tasks`): a second update of the same rows would run the triggers of `hub.task` (its row
-    history) once more for every task. `since` is the `state_at` of a state that began before this write (the stop by
-    the model provider of an `idle` task, ADR-4581); the transition keeps `now`."""
+    and record the signal `task.state` of each in their order, with `LINKS_SIGNAL` for one that closes or opens again
+    (never for a change between two open states, which no link depends on). `activity` also sets their
+    `last_activity_at` to `now` in the same statement (`close_tasks`): a second update of the same rows would run the
+    triggers of `hub.task` (its row history) once more for every task. `since` is the `state_at` of a state that began
+    before this write (the stop by the model provider of an `idle` task, ADR-4581); the transition keeps `now`."""
     closed = state == CLOSED
     ids = [task.id for task in tasks]
     touched = ", last_activity_at = %s" if activity else ""
@@ -326,6 +332,8 @@ def _write_states(
     )
     for task in tasks:
         effects.signal(SIGNAL, task_id=task.id, state=state)
+        if (task.state == CLOSED) != closed:
+            effects.signal(LINKS_SIGNAL, task_id=task.id)
     return [TaskRow(task.id, task.org_id, task.wg_id, task.owner_id, state, reason) for task in tasks]
 
 
@@ -436,8 +444,12 @@ def settle(connection: Connection, task_id: UUID | str, now: datetime, actor: Ac
     settle_all(connection, [UUID(str(task_id))], now, actor, effects)
 
 
-def settle_all(connection: Connection, task_ids: Sequence[UUID], now: datetime, actor: Actor, effects: Effects) -> None:
+def settle_all(
+    connection: Connection, task_ids: Sequence[UUID], now: datetime, actor: Actor, effects: Effects
+) -> list[UUID]:
     """After an operation of each task began or ended (ADR-4581): the task state follows, then the attention record.
+    The tasks whose stored state disagreed and was derived again, in the order of their IDs: what a caller that
+    compares names as corrected (`agent_hub.operations.jobs.settle_lagging`), read under the lock of the rows.
 
     A running operation of a live session makes its task `working`, and its end leaves the task to its sessions
     (`agent_hub.sessions.derive`). The writers of an operation's state hold the global audit lock when they call this
@@ -448,16 +460,18 @@ def settle_all(connection: Connection, task_ids: Sequence[UUID], now: datetime, 
     others are refreshed together as before."""
     tasks = sorted(set(task_ids))
     if not tasks:
-        return
-    rest = []
+        return []
+    rest, derived = [], []
     for row in connection.execute(_SETTLE, (tasks,)).fetchall():
         task, works = _task(tuple(row[:-1])), bool(row[-1])
         if task.state in SETTLED_BY_OPERATIONS and works != (task.state == WORKING):
             refresh_task(connection, task, now, actor, effects)
+            derived.append(task.id)
         else:
             rest.append(task.id)
     if rest:
         attention.refresh_all(connection, rest, now, effects)
+    return derived
 
 
 def close_task(connection: Connection, task: TaskRow, now: datetime, actor: Actor, effects: Effects) -> TaskRow:

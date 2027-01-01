@@ -56,7 +56,8 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import room
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
-from agent_hub.operations import dedupe, reviews
+from agent_hub.notifications import steps
+from agent_hub.operations import dedupe, reviews, waiting
 from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transition, audit_step
 from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.scheduler import load
@@ -220,11 +221,12 @@ def end_operations(connection: Connection, session_ids: list[UUID], now: datetim
     """The operations of the ended sessions (ADR-087 section 4): every one `accepted` or `executing` ends `failed` with
     `device_failed` and frees its dedupe slot and its review claim (`reviews.release_ended`, ADR-1145; its outcome on
     the lost device is unknown; a test run is cancelled), and the slots of their `subagent.request` and `human.*`
-    operations are freed (their results belong to the lost session). Rows another transaction holds are left alone. The
-    number of test runs ended."""
+    operations are freed (their results belong to the lost session). Rows another transaction holds are left alone. When
+    one of them was `accepted`, the backlog of the devices is counted again after the commit (`waiting.LEFT_SIGNAL`).
+    The number of test runs ended."""
     ids = [str(item) for item in session_ids]
     found = connection.execute(
-        "SELECT id, org_id, wg_id, task_id, session_id, device_id, type, github_identity, triggered_by"
+        "SELECT id, org_id, wg_id, task_id, session_id, device_id, type, github_identity, triggered_by, state"
         " FROM hub.operation WHERE session_id = ANY(%s::uuid[]) AND state IN ('accepted', 'executing')"
         " ORDER BY created_at, id FOR UPDATE SKIP LOCKED",
         (ids,),
@@ -239,6 +241,8 @@ def end_operations(connection: Connection, session_ids: list[UUID], now: datetim
         reviews.release_ended(connection, ref.id, now)  # its dedupe slot and its review claim (ADR-1145)
         audit_step(connection, ref, "failed", now, actor_kind="hub", actor_id=None, error_code=DEVICE_FAILED)
         effects.org_frame(ref.org_id, "operation", operation_row(connection, ref.id))
+        # no runner tells this end: the task's main session learns it from the hub (ADR-4685)
+        steps.operation_ended(connection, ref.id, now, effects, told=False)
         effects.signal(
             FINISHED_SIGNAL,
             operation_id=ref.id,
@@ -247,6 +251,8 @@ def end_operations(connection: Connection, session_ids: list[UUID], now: datetim
             org_id=ref.org_id,
             state="failed",
         )
+    if any(row[9] == "accepted" for row in found):  # it may have counted as waiting until now
+        effects.signal(waiting.LEFT_SIGNAL)
     for (operation_id,) in connection.execute(
         "SELECT id FROM hub.operation WHERE session_id = ANY(%s::uuid[])"
         " AND (type = 'subagent.request' OR type LIKE 'human.%%') ORDER BY id",

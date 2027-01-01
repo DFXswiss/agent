@@ -17,8 +17,9 @@ the scripts of the lists resolve such a conflict (`resolved` in `scripts/last_te
   a value measured in production goes before a newer one of a test, and no row says where it was measured;
 - `ignored_until` follows the row: a good result that replaces another one brings its own, else the side that changed
   the time decides, and the later time when both did;
-- the maximum of an endpoint and its reason (`max_ms`, `max_reason`) are those of the side that changed them, and the
-  lower maximum when both did. A side from before these columns says none, and a row neither side gives one has none.
+- the maximum of an endpoint and its reason (`max_ms`, `max_reason`, the owner's rule of 2026-12-30) are those of the
+  side that changed them, and the lower maximum when both did (`kept_maximum` in `scripts/response_times.py`). A side
+  from before these columns says none, and a row neither side gives one gets the default.
 
 `merge` answers None for everything it cannot tell for sure, and the conflict stays one for the session: a version that
 is no such list, a value of another form, a name twice, a row one side removed and the other renewed, an endpoint both
@@ -43,8 +44,11 @@ SECOND = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
 MILLISECOND = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", re.ASCII)
 NEVER = "0"
 """The time of a row without a run or a measurement."""
-FAST = 100.0
-"""A measurement in ms up to this one takes an `ignored_until` back (`BOUND_MS` of `scripts/response_times.py`)."""
+UNSAID_MS = "500"
+"""The maximum in ms of a row that says none, as `scripts/response_times.py` reads and writes it (`DEFAULT_MAX_MS` of
+`scripts/list_entries.py`). A runner has neither the scripts nor the hub's code, and merges the lists of repositories
+without maxima too, so it names the number itself; `tests/platform/test_maximum.py` holds it to that one. The order of a
+measuring VM takes it from here (`agent_runner.ci.measuring`)."""
 
 Row = tuple[str, ...]
 """The values of a row after its name: those a run decides with `ignored_until` last, then those of `Form.fixed`."""
@@ -68,6 +72,10 @@ class Form:
     def headers(self) -> tuple[tuple[str, ...], ...]:
         """The headers a file may have, the longest first."""
         return tuple(dict.fromkeys((self.header + self.fixed, self.header, self.header[:-1])))
+
+    def widths(self, header: tuple[str, ...]) -> set[int]:
+        """The numbers of fields a row below this header may have: those of `fixed` only a header with them allows."""
+        return {len(one) for one in self.headers if len(one) <= max(len(header), len(self.header))}
 
     @property
     def until(self) -> int:
@@ -135,6 +143,11 @@ def _time_wins(ours: Row, old: Row | None, theirs: Row, _now: datetime) -> bool 
     return False if mine == before else None
 
 
+def _maximum(fixed: Row) -> float:
+    """The maximum in ms the values of `TIMES.fixed` say."""
+    return float(fixed[0] or UNSAID_MS)
+
+
 def _path_first(name: str) -> tuple[str, ...]:
     """`GET /v1/tasks` by its path, then its method."""
     method, _, path = name.partition(" ")
@@ -152,7 +165,7 @@ TIMES = Form(
     ("endpoint", "duration_ms", "measured_at", UNTIL),
     _time_valid,
     _time_wins,
-    lambda row: row[1] != NEVER and float(row[0]) <= FAST,
+    lambda row: row[1] != NEVER and float(row[0]) <= _maximum(row[-2:]),
     _path_first,
     ("max_ms", "max_reason"),
 )
@@ -160,8 +173,12 @@ FORMS = (TESTS, TIMES)
 """Every generated list the platform merges by its rows: the one place that names them, for every repository."""
 
 
+def _head(text: str) -> tuple[str, ...]:
+    return tuple(text.partition("\n")[0].split(","))
+
+
 def _form(text: str) -> Form | None:
-    head = tuple(text.partition("\n")[0].split(","))
+    head = _head(text)
     return next((form for form in FORMS if head in form.headers), None)
 
 
@@ -177,8 +194,7 @@ def _text(data: bytes) -> str | None:
 def _rows(text: str, form: Form) -> Rows | None:
     """The rows by name, with or without blank lines between them; None for one of another form or a name twice."""
     rows: Rows = {}
-    widths = {len(header) for header in form.headers}
-    width = max(widths)
+    widths, width = form.widths(_head(text)), len(form.headers[0])
     try:
         lines = list(csv.reader(io.StringIO(text), strict=True))
     except csv.Error:
@@ -210,14 +226,14 @@ def _until(form: Form, ours: Row, old: str, theirs: Row, won: Row) -> str:
 
 
 def _fixed(ours: Row, old: Row, theirs: Row) -> Row:
-    """The maximum and the reason of the merged row, both empty when neither side says one."""
+    """The maximum and the reason of the merged row (`kept_maximum` in `scripts/response_times.py`)."""
     if not ours or not (ours[0] and theirs[0]):
         return ours if ours and ours[0] else theirs
     if ours == old:
         return theirs
     if theirs == old:
         return ours
-    return min(ours, theirs, key=lambda fixed: float(fixed[0]))
+    return min(ours, theirs, key=_maximum)
 
 
 def _merged(form: Form, old: Mapping[str, Row], ours: Rows, theirs: Rows, now: datetime) -> Rows | None:
@@ -236,16 +252,18 @@ def _merged(form: Form, old: Mapping[str, Row], ours: Rows, theirs: Rows, now: d
         wins = form.wins(mine, before, held, now)
         if wins is None:
             return None
-        won = mine if wins else held
-        until = _until(form, mine, "" if before is None else before[at], held, won)
+        chosen = mine if wins else held
         fixed = _fixed(mine[at + 1 :], () if before is None else before[at + 1 :], held[at + 1 :])
+        won = (*chosen[: at + 1], *fixed)
+        until = _until(form, mine, "" if before is None else before[at], held, won)
         rows[name] = (*won[:at], until, *fixed)
     return rows
 
 
 def _written(form: Form, rows: Rows, header: tuple[str, ...], *, blank: bool) -> bytes:
     """The file as its script writes it: a blank line between two rows when `blank`, and the columns of `header` in
-    every line. A header without `ignored_until` has it only in the row that has one."""
+    every line. A header without `ignored_until` has it only in the row that has one; one with the maxima gives a row
+    without one the default."""
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(header)
@@ -254,7 +272,13 @@ def _written(form: Form, rows: Rows, header: tuple[str, ...], *, blank: bool) ->
         if number and blank:
             out.write("\n")
         row = rows[name]
-        writer.writerow((name, *row[: max(len(header) - 1, at + bool(row[at]))]))
+        if form.fixed and len(header) > len(form.header):
+            row = (*row[: at + 1], row[at + 1] or UNSAID_MS, *row[at + 2 :])
+        elif len(header) < len(form.header) and not row[at]:
+            row = row[:at]
+        else:
+            row = row[: at + 1]
+        writer.writerow((name, *row))
     return out.getvalue().encode("utf-8")
 
 
@@ -276,8 +300,7 @@ def merge(o: bytes | None, a: bytes, b: bytes, *, now: datetime | None = None) -
         return None
     both = texts[:2]
     blank = any("\n\n" in text for text in both) or all(len(text.splitlines()) < 3 for text in both)
-    heads = [tuple(text.partition("\n")[0].split(",")) for text in both]
-    return _written(form, merged, max(heads, key=len), blank=blank)
+    return _written(form, merged, max(map(_head, both), key=len), blank=blank)
 
 
 def merge_text(

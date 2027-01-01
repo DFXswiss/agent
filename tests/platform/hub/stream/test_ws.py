@@ -17,7 +17,7 @@ from agent_hub.device import features
 from agent_hub.stream import presence
 from agent_hub.stream.bus import decode, encode
 from agent_hub.stream.publish import UNCONSUMED, Audience, Published, hint, publish
-from agent_hub.stream.ws import FrameInvalid, parse_heartbeat
+from agent_hub.stream.ws import FrameInvalid, parse_heartbeat, read_heartbeat
 from agent_runner.sync.ws import FEATURES_HEADER
 from tests.platform.hub.conftest import HubHarness, contracts_registry
 from tests.platform.hub.events.support import Scene
@@ -247,16 +247,22 @@ def test_a_heartbeat_stores_the_states_it_names(hub: HubHarness, live: LiveHub) 
     assert client.hint() == HELLO
 
     def named() -> Any:
+        """The state of each session; the entries beside them (`presence.FRAME` to `UNSTEADY`) are bare times."""
         with hub.pool.connection() as connection:
             row = connection.execute(
                 "SELECT reported_states FROM hub.device_presence WHERE device_id = %s", (key.principal.principal_id,)
             ).fetchone()
-        return row and row[0]
+        return {name: value[0] for name, value in row[0].items() if isinstance(value, list)} if row else None
 
     client.heartbeat(sessions=[{"session_id": session, "state": "working"}])
-    assert wait_for(lambda: {key: value[0] for key, value in (named() or {}).items()} == {session: "working"})
+    assert wait_for(lambda: named() == {session: "working"})
     client.heartbeat(sessions=[{"session_id": session, "state": "idle"}])
-    assert wait_for(lambda: {key: value[0] for key, value in named().items()} == {session: "idle"})
+    assert wait_for(lambda: named() == {session: "idle"})
+    # a device that could not read its sessions says so; the hub takes the frame and keeps the word it has
+    device, changed = key.principal.principal_id, {**CAPACITY, "pool_ready": 7}
+    client.heartbeat(changed, sessions=None)
+    assert wait_for(lambda: _rows(hub, "SELECT capacity FROM hub.device WHERE id = %s", device)[0][0] == changed)
+    assert named() == {session: "idle"}
 
 
 def test_hint_overflow_leaves_one_reconcile(hub: HubHarness, live: LiveHub) -> None:
@@ -294,7 +300,10 @@ def test_heartbeat_parser_refuses_everything_else() -> None:
     more = {**CAPACITY, "cpus": 18, "sessions_active": 16}
     assert parse_heartbeat(json.dumps({**good, "capacity": more})) == more
     session = {"session_id": new_id(), "state": "idle"}
+    assert read_heartbeat(json.dumps({**good, "sessions": [session]})) == (CAPACITY, {session["session_id"]: "idle"})
+    assert read_heartbeat(json.dumps({**good, "sessions": None})) == (CAPACITY, None)  # unknown, not "none"
     invalid: list[Any] = [
+        {**good, "vms": None},
         [],
         {**good, "type": "status"},
         {**good, "extra": 1},

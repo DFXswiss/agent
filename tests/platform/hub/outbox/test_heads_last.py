@@ -1,8 +1,9 @@
 """U-HUB-outbox-heads-last (ADR-1191): a push whose items take no lock another push waits for takes its scope heads with
 a statement of its last pipeline (`agent_hub.outbox.process`, rule 2a).
 
-- The lock order: organization rows, the audit lock (only with a refused item), scope heads, the common rows; and a push
-  that waits for a scope head holds none of the common rows and, without a refused item, no audit lock.
+- The lock order: organization rows, the audit lock (only with a refused item or one that writes an audit row), scope
+  heads, the common rows; and a push that waits for a scope head holds none of the common rows and, without such an
+  item, no audit lock.
 - Between that statement and the commit the push waits for the server once and does nothing else.
 - The stored events, their seqs and their notifications are those of a push that stores its events first.
 - What does not fit runs once more with its events and its other items in parts of their own: a refused event, a reseal,
@@ -155,7 +156,8 @@ def test_a_push_that_waits_for_the_scope_head_holds_no_lock_behind_it(outbox: Ou
 
 
 def test_pushes_of_two_devices_in_both_orders_never_deadlock_and_leave_no_gap(outbox: Outbox, runs: Runs) -> None:
-    """One device pushes in one part, the other one - with an `audit` item - in two; both write the common rows."""
+    """Each push is one part, also the other device's with an `audit` item, which takes the audit lock before its items;
+    both write the common rows."""
     other = outbox.scene.other_device
     first, second = outbox.session()[1], outbox.session(other)[1]
     alert = {"alert": "vm_budget_exceeded", "value": 2}
@@ -187,7 +189,7 @@ def test_pushes_of_two_devices_in_both_orders_never_deadlock_and_leave_no_gap(ou
         thread.join(60)
     assert failed == []
     # a deadlock would be a further run
-    assert runs.last == [True] * (8 + 2 * 8)
+    assert runs.last == [True] * (8 + 8)
     rows = outbox.desk.rows(EVENTS, outbox.desk.wg)
     assert [row[1] for row in rows] == list(range(1, 25))
 
@@ -269,28 +271,102 @@ def test_an_item_that_wrote_a_shared_row_runs_the_push_again_before_it_waits_for
     assert outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", session) == [(1,)]
 
 
-def test_any_other_item_begins_a_part_without_an_event(outbox: Outbox, runs: Runs) -> None:
+AUDIT_HELD = (
+    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid = pg_backend_pid()"
+    " AND objid = %s)"
+)
+
+
+@pytest.mark.parametrize("taken", [True, False])
+@pytest.mark.parametrize("behind", ["audit", "refused", "usage"])
+def test_a_part_without_events_never_waits_for_the_audit_lock_behind_a_shared_row(
+    outbox: Outbox, runs: Runs, monkeypatch: pytest.MonkeyPatch, behind: str, taken: bool
+) -> None:
+    """The limit of an access is written behind the audit lock by one push and without it by another: a part that wrote
+    one and then needs the lock - for a report or for the audit row of a refused item - while another transaction holds
+    it runs again with the lock before its first item; a free lock it takes at once. A part of measurements alone never
+    takes it."""
+    session = outbox.session()[1]
+    held_at: list[bool] = []
+
+    def worked(connection: Any, *_args: Any, **_kwargs: Any) -> str:
+        held_at.append(connection.execute(AUDIT_HELD, (AUDIT_LOCK,)).fetchone()[0])
+        return new_id()  # it ended the block of an access
+
+    monkeypatch.setattr(limits, "worked", worked)
+    first = outbox.usage(1, session)
+    first["body"]["at"] = outbox.now()
+    second = {
+        "audit": outbox.audit(2, "runner.alert", {"alert": "vm_budget_exceeded", "value": 2}, target_kind="device"),
+        "refused": outbox.usage(2, new_id()),
+        "usage": outbox.usage(2, session),
+    }[behind]
+    status = "rejected" if behind == "refused" else "ok"
+    answers: list[Any] = []
+    push = threading.Thread(target=lambda: answers.append(outbox.statuses(first, second)))
+    waits = taken and behind != "usage"
+    with outbox.hub.pool.connection() as holder, holder.transaction():
+        if taken:
+            holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        push.start()
+        if waits:
+            _waits_for_a_lock(outbox)
+            assert held_at == [False]  # it waits before its first item, without the row
+        else:
+            # stored while another holds the lock; the decision that follows the commit takes the lock by itself
+            until = time.monotonic() + 10
+            while outbox.position() < 2:
+                assert time.monotonic() < until, "the push waited for the audit lock"
+                time.sleep(0.005)
+    push.join(30)
+    assert [found for _seq, found, _error in answers[0]] == ["ok", status]
+    assert held_at == ([False, True] if waits else [False])
+    assert runs.last == [True] * len(held_at)
+    assert outbox.position() == 2
+
+
+def test_a_part_that_has_the_audit_lock_from_an_earlier_item_runs_once(
+    outbox: Outbox, runs: Runs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The report in front took the lock before the limit was written: nothing waits behind the row."""
+    session = outbox.session()[1]
+    monkeypatch.setattr(limits, "worked", lambda *_args, **_kwargs: new_id())  # it ended the block of an access
+    first, last = (
+        outbox.audit(seq, "runner.alert", {"alert": "vm_budget_exceeded", "value": 2}, target_kind="device")
+        for seq in (1, 3)
+    )
+    between = outbox.usage(2, session)
+    between["body"]["at"] = outbox.now()
+    assert {status for _seq, status, _error in outbox.statuses(first, between, last)} == {"ok"}
+    assert runs.last == [True]
+
+
+def test_an_item_with_locks_of_its_own_begins_a_part_and_a_report_takes_the_audit_lock_before_the_heads(
+    outbox: Outbox, runs: Runs
+) -> None:
+    """An item that writes shared rows never shares a part with an event. An item or an event with an audit row does:
+    its part waits for the audit lock before it takes the heads, and never behind them."""
     task, session = outbox.session()
     mac = Runtime(outbox)(2, session, vm_id="mac-0000e001", vm_kind="mac", size="mac")
     alert = outbox.audit(4, "runner.alert", {"alert": "vm_budget_exceeded", "value": 2}, target_kind="device")
     status = outbox.scene.wg_event(outbox.device, "session.status", task=task, session=session)
     pushes = [
-        ([outbox.output(1, session), mac], store.HEADS_AND_EVENTS),  # its booking writes in its item
-        ([outbox.output(3, session), alert], store.HEADS_AND_EVENTS),
-        ([outbox.event(5, status), outbox.output(6, session)], store.TAKE_HEADS),  # an audit row of its own
+        # the items, how many parts they take, whether the part of the events waits for the audit lock
+        ([outbox.output(1, session), mac], 2, False),  # its booking writes in its item
+        ([outbox.output(3, session), alert], 1, True),
+        ([outbox.event(5, status), outbox.output(6, session)], 1, True),  # an audit row of its own
     ]
-    for items, heads in pushes:
+    for items, count, audited in pushes:
         assert {found for _seq, found, _error in outbox.statuses(*items)} == {"ok"}
+        assert runs.all.count(process.RECEIPTS) == count
         taken = runs.at("INSERT INTO hub.scope_head")
-        assert runs.all[taken] == heads
+        assert runs.all[taken] == store.HEADS_AND_EVENTS
         held_for = runs.all[taken : runs.all.index("COMMIT", taken)]
         assert process.RECEIPTS in held_for  # the receipts of the events commit with them
-        if heads == store.HEADS_AND_EVENTS:
+        assert ("pg_advisory_xact_lock" in "".join(runs.all[:taken])) == audited  # waited for before the heads
+        if status["header"]["id"] != items[0]["body"]["event"]["header"]["id"]:  # no audit row that names a seq
             assert held_for[1:] == [process.RECEIPTS, timing.PIPELINE_WAIT]
-            assert runs.all.count(process.RECEIPTS) == 2  # the item behind them has a part of its own
-        else:
-            assert "pg_advisory_xact_lock" in "".join(runs.all[:taken])  # waited for before the heads
-    assert runs.last == [True] * 5  # nothing ran twice
+    assert runs.last == [True] * 4  # nothing ran twice
     outbox.ok(outbox.usage(7, session))  # no event: no head at all
     assert not any("hub.scope_head" in text for text in runs.all)
 

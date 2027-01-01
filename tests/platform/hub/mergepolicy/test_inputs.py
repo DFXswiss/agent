@@ -65,6 +65,10 @@ class FakeRead:
         return None if answer is None else str(answer)
 
 
+ACTIONS = {"id": 15368, "slug": "github-actions"}
+"""The App of a check run as GitHub names it; a run without one proves nothing (`display.apart`)."""
+
+
 def _answers(*, rules: Any = GATE_RULES, runs: Any = (), statuses: Any = (), repo: Any = None) -> dict[str, Any]:
     return {
         f"/repos/{REPO}": {"default_branch": "develop"} if repo is None else repo,
@@ -184,6 +188,27 @@ def test_gate_state_of_one_context(runs: Any, statuses: Any, state: str) -> None
     assert inputs.gate_state(("release gate",), runs, statuses) == state
 
 
+@pytest.mark.parametrize("ident", [None, 2**63])
+@pytest.mark.parametrize(
+    ("unnamed", "named", "state"),
+    [
+        (("completed", "failure"), "success", "failure"),
+        (("in_progress", None), "success", "pending"),
+        (("completed", "success"), "failure", "failure"),
+        (("completed", "success"), "success", "success"),
+    ],
+)
+def test_a_run_without_an_id_neither_hides_another_one_nor_is_hidden(
+    unnamed: tuple[str, str | None], named: str, state: str, ident: int | None
+) -> None:
+    """Red before for the first two without an ID: it sorted as the oldest, so a newer green one hid it; and for the
+    third with `2**63`, which is no ID (`checks.github_id`): it sorted as the newest and hid the failed one."""
+    odd = {"name": "check", "status": unnamed[0], "conclusion": unnamed[1], "id": ident}
+    runs: list[dict[str, Any]] = [odd, {"name": "check", "status": "completed", "conclusion": named, "id": 2}]
+    for listed in (runs, runs[::-1]):
+        assert inputs.gate_state(("check",), listed, []) == state
+
+
 def test_gate_state_takes_the_worst_and_none_without_a_context() -> None:
     assert inputs.gate_state((), [], []) == "none"
     statuses = [{"context": "a", "state": "success"}, {"context": "b", "state": "pending"}]
@@ -205,7 +230,7 @@ def test_release_gate_reads_the_rules_and_the_checks_of_the_head() -> None:
     assert _gate(FakeRead(_answers())) == "missing"
     assert _gate(FakeRead(_answers(rules=[], statuses=statuses))) == "success"
     rules = [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "check"}]}}]
-    runs = [{"name": "check", "status": "completed", "conclusion": "success", "id": 7}]
+    runs = [{"name": "check", "status": "completed", "conclusion": "success", "id": 7, "app": ACTIONS}]
     required = FakeRead(_answers(rules=rules, runs=runs, statuses=statuses))
     assert _gate(required) == "success"  # another check may be a run alone
 
@@ -224,7 +249,7 @@ def test_a_run_never_stands_in_for_the_status_of_a_release_gate(
 ) -> None:
     """Review 2 of #3446 at 3cb3b097: a green check run named `release gate` alone let a release through. It holds for
     a gate of the organization's setting, also where a ruleset requires the context."""
-    runs = [{"name": "release gate", "status": "completed", "conclusion": conclusion, "id": 7}]
+    runs = [{"name": "release gate", "status": "completed", "conclusion": conclusion, "id": 7, "app": ACTIONS}]
     for rules in ([], GATE_RULES):
         read = FakeRead(_answers(rules=rules, runs=runs, statuses=statuses))
         assert _gate(read) == state

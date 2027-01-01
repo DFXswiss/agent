@@ -1,44 +1,43 @@
-// The page "Pull Requests" of an organization (the owner's orders of 2026-12-21, 2026-12-26 and 2026-12-29, ADR-1516
-// sections 9, 12 and 15; the feature `pulls_one_page`): `/o/:org/pulls` is an overview. It says how many pull requests
-// are open, how old they are, what holds them and who acts next, and every figure is the link to the list it counts.
-// It shows no single pull request: rows and what a person does with one stand on the list pages (`EveryOpenScreen`,
-// `../pulls/PullsHubLists.tsx`). Top to bottom:
+// The page "Pull Requests" of an organization (the owner's orders of 2026-12-21, 2026-12-26, 2026-12-29 and 2026-12-31,
+// ADR-1516 sections 9, 12, 15 and 16; the feature `pulls_one_page`): `/o/:org/pulls` is an overview. It says how many
+// pull requests are open, who is responsible for them, what holds them and who acts next, and every figure is the link
+// to the list it counts. It shows no single pull request: rows and what a person does with one stand on the list pages
+// (`EveryOpenScreen`, `../pulls/PullsHubLists.tsx`). Top to bottom:
 //
 // 1. the heading with the (i) that says what "open" means, and the time the hub counted the figures;
 // 2. the two filters of the page, "Responsible person" (`person`) and "Age" (`age`, ADR-1516 section 11). An address that
-//    names neither means "Mine" and "> 24h" (`filters.ts`);
-// 3. directly below them the chart of the open pull requests over time (`OpenPullHistory`);
-// 4. with a person chosen the workgroups (`Levels`): the hub counts a person within one workgroup, so the tabs stand
-//    above everything they change. A workgroup of the address that the organization's log does not confirm reaches no
-//    read: with a person the page then says that it was not found, without the chart and the figures of 5 and 6;
-// 5. how many are open, in all and older than each age (`Ages`), the chosen age marked: the same four figures with
-//    every age, so the page compares them;
-// 6. for the chosen age, which each card names: what holds them (`states`), who acts next (`next`), and their kind with
-//    those without a responsible task (`CountCard`); below them the repositories the hub counts (the setting's, the
-//    core ones and every other of a GitHub owner with an active webhook), which follow no age, and how many it cannot
-//    read or has not read completely yet (`Unreadable`);
-// 7. the pull requests linked to tasks of the chosen workgroup (`Linked`): a different set, the only one with auto-merge,
-//    notices and obligations, and the ones whose state the hub does not know, with the reasons; its figures are read
-//    again whenever those of the setting are (`linkFigures.ts`);
-// 8. "Who worked on a pull request?" (`InvolvedLookup`), closed until asked for: it starts from an address and belongs to
+//    names neither means "Mine" and "> 24h" (`filters.ts`). They hold for the whole page: no part of it reads or shows
+//    a figure of another person or age (`tests/ui/pulls-one-filter.test.tsx`);
+// 3. the one total of the set filter, which its label names;
+// 4. the main chart, a bar per responsible person (`PersonBars`), which add up to that total;
+// 5. what holds them (`states`), who acts next (`next`), and their kind with those without a responsible task
+//    (`CountCard`), each card with the chosen age; below them the way to the repositories the hub counts (the
+//    setting's, the core ones and every other of a GitHub owner with an active webhook), and how many of them are in no
+//    figure (`Unreadable`);
+// 6. the pull requests linked to tasks of the chosen workgroup (`Linked`), with the tabs of the workgroups: a different
+//    set, the only one with auto-merge, notices and obligations, and the ones whose state the hub does not know, with
+//    the reasons; its figures are read again whenever the hub stored a change of them (`useLinkQuery`). Those of no
+//    responsible person this reader may know are linked to none of its tasks, which one sentence says then. A workgroup
+//    of the address that the organization's log does not confirm reaches no read;
+// 7. "Who worked on a pull request?" (`InvolvedLookup`), closed until asked for: it starts from an address and belongs to
 //    no list.
 //
+// The course over time stands on no part of the page until its past counts what the filter says (ADR-1516 section 16).
+//
 // Every figure is one stored value of the hub (`open-counts`, `core/repos/openCounts.ts`, and `counts` of the workgroup's
-// links), equal to the total of the list it leads to with the same person, workgroup and age. The page adds, compares
+// links), equal to the total of the list it leads to with the same person and age. The page adds, compares
 // and derives none (CONTRIBUTING "The frontend shows what the database holds"); a figure the hub does not hold is
-// "–", which leads to its list as well. An address of the former page that names a list's filter, order or search leads to that list (`useFormerList`),
-// and one with a section in its fragment shows the part that took its place.
-import { type ReactNode, useEffect, useRef } from 'react';
+// "–", which leads to its list as well. An address of the former page that names a list's filter, order or search leads
+// to that list (`useFormerList`), and one with a section in its fragment shows the part that took its place.
+import { useEffect, useRef } from 'react';
 import { Link, Navigate, useLocation, useNavigationType, useParams } from 'react-router-dom';
 import { type AddressChanges, addressWith, SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
-import { AGE_CHOICES, AGE_KEY, type AgeChoice } from '../../../core/pulls/age';
-import { ALL, PERSON_KEY } from '../../../core/pulls/filters';
+import { AGE_KEY, type AgeChoice } from '../../../core/pulls/age';
+import { ALL, isGroup, PERSON_KEY } from '../../../core/pulls/filters';
 import { LINK_SORTS, linkSort } from '../../../core/pulls/queries';
 import { NEXT, NO_TASK, STATES } from '../../../core/repos/openAll';
-import { loadOpenCounts, type OpenCounts } from '../../../core/repos/openCounts';
 import { UNKNOWN_REASONS } from '../../../core/store/slices/pulls';
-import type { TasksContext } from '../../../core/tasks/pull';
 import { pullsAgeFilterActive } from '../../../core/work/features';
 import { Card } from '../../calm/Card';
 import { Disclosure } from '../../calm/Disclosure';
@@ -55,6 +54,7 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { InvolvedLookup } from '../../pulls/Involved';
 import { LinkError } from '../../pulls/LinkList';
+import { useLinkQuery } from '../../pulls/useLinkQuery';
 import { useAppEnv } from '../../shell/context';
 import { Unlocking } from '../../unlock/Unlocking';
 import { BUTTON } from '../members/ActionDialog';
@@ -62,13 +62,21 @@ import { Levels, type PullsScope, useLocked, usePullsScope } from '../pulls/part
 import { HELD_KEY, REASON_KEY, UNKNOWN } from '../pulls/PullsHubLists';
 import { AgeFilter } from './age';
 import { EVERY_FILTER_KEYS, EVERY_KEYS, everyOpenPath, KIND_KEY, STATE_TONE } from './EveryOpenPull';
-import { PageDefaults, useAgeChoice, useNamedChoices, usePersonChoice, useWgChoice } from './filters';
+import { PageDefaults, useAgeChoice, useNamedChoices, usePersonChoice } from './filters';
 import { type FormerList, formerState } from './FormerLists';
 import { LINK_FILTER_KEYS } from './LinkedPulls';
-import { useLinkFigures } from './linkFigures';
 import { onePageAddress, type Section, sectionOf, WG_KEY } from './onePage';
-import { OpenPullHistory } from './OpenPullHistory';
-import { allReposPath, Empty, type OrgRead, PersonBar, Unreadable, useOrgRead, withPerson } from './OpenPullsScreen';
+import {
+  allReposPath,
+  Empty,
+  type OpenCountsRead,
+  PersonBar,
+  Unreadable,
+  useOpenCounts,
+  usePersonLabel,
+  withPerson,
+} from './OpenPullsScreen';
+import { PersonBars } from './PersonBars';
 
 /** The keys of the two filters of the whole page. */
 const PAGE_FILTERS = [PERSON_KEY, AGE_KEY];
@@ -76,8 +84,6 @@ const PAGE_FILTERS = [PERSON_KEY, AGE_KEY];
  *  whose own age (`oage`) counted only while the page had no age filter, as on the list page, and "Who acts next"
  *  (`onext`), which only the list page has. */
 const FORMER_EVERY = [...EVERY_FILTER_KEYS, EVERY_KEYS.next, EVERY_KEYS.sort];
-/** The figures "open" by age in the order of the page: every age first. */
-const AGES: readonly (AgeChoice | null)[] = [null, ...AGE_CHOICES];
 
 const H2 = 'min-w-0 text-lg font-bold text-gray-900 [overflow-wrap:anywhere]';
 const SECTION = 'flex min-w-0 scroll-mt-4 flex-col gap-4';
@@ -89,9 +95,6 @@ const TEXT_LINK = 'inline-flex min-h-11 items-center self-start text-sm text-blu
 /** What stands for a figure the hub does not hold. It is a link as every figure is: the list exists without the number,
  *  and says there what is missing (repositories without a current read, a failed read). */
 const NO_FIGURE = '–';
-
-/** The tone of the ring of each age: the older, the more it needs a person. */
-const AGE_TONE: Readonly<Record<AgeChoice, Tone>> = { '24h': 'warn', '3d': 'bad', '7d': 'bad' };
 
 /** The part of the page that shows what a former section showed. */
 const PART_OF: Readonly<Partial<Record<Section, Section>>> = { people: 'list', obligations: 'list' };
@@ -178,17 +181,14 @@ function Complete() {
   const { meant, others } = useFormerList(org, wg);
   // a workgroup that is not found has no list to lead to: the page stands and says so
   const former = meant !== 'open' && found.kind === 'not-found' ? null : meant;
-  // a workgroup that is not found counts nobody's pull requests; without a person the figures do not depend on it
-  const counted = choice === '' || found.kind !== 'not-found';
-  // the hub refuses a workgroup it does not know: none goes out with a person before the organization's log confirms it
-  const confirmed = choice === '' || wg === '' || found.kind === 'ready';
-  const read = useAges(org, person, aged, ready && counted && confirmed && former === null);
+  // one repository of the answer is read, and none shown: the figures count
+  const read = useOpenCounts(org, person, age, ready && former === null, 1);
   useSectionScroll(found.kind === 'ready');
   if (former === 'open') return <FormerOpen org={org} wg={wg} others={others} />;
   if (former !== null && found.kind === 'ready') {
     return <FormerLinked scope={found.scope} page={former} others={others} />;
   }
-  const chosen = read.answer?.[aged ? AGES.indexOf(age) : 0] ?? null;
+  const counts = read.answer;
   // the workgroups lead to this page of another one with the chosen person and age
   const search = withPerson('', named.person, named.age);
   const scope =
@@ -206,37 +206,24 @@ function Complete() {
               {t('pulls.one.info.person')}
             </Info>
           }
-          tools={<Counted at={chosen?.countedAt ?? null} />}
+          tools={<Counted at={counts?.countedAt ?? null} />}
           testId="open-pulls.head"
         />
       }
     >
-      {/* the filters of the whole page and the chart they filter directly below them: nothing may stand between the two,
-          so what they filter is said behind the (i) of their row */}
+      {/* the filters of the whole page; what they filter is said behind the (i) of their row */}
       <PersonBar
         org={org}
         hint={t(aged ? 'pulls.one.filters.hint' : 'pulls.one.person.hint')}
         {...(aged && { aside: <AgeFilter /> })}
       />
-      {counted && <OpenPullHistory org={org} ready={confirmed} />}
       {/* only while every repository is counted: beside an uncounted one a zero says nothing about the rest */}
-      {(choice !== '' || ageChoice !== '') && chosen?.total === 0 && chosen.uncounted === 0 && (
+      {(choice !== '' || ageChoice !== '') && counts?.total === 0 && counts.uncounted === 0 && (
         <NothingMatches aged={aged} />
       )}
-      {choice !== '' && scope !== null && <Levels scope={scope} />}
-      {counted && (
-        <Figures org={org} read={read} chosen={chosen} age={age} aged={aged} wg={wg} everyone={choice === ''} />
-      )}
+      <Figures org={org} read={read} age={age} wg={wg} choice={choice} />
       {scope !== null ? (
-        <Linked
-          key={scope.wg}
-          scope={scope}
-          person={person}
-          age={age}
-          ready={ready}
-          everyone={choice === ''}
-          {...(choice === '' && { tabs: <Levels scope={scope} /> })}
-        />
+        <Linked key={scope.wg} scope={scope} person={person} age={age} ready={ready} choice={choice} />
       ) : (
         <p
           className="text-sm text-gray-600"
@@ -294,18 +281,6 @@ function FormerLinked({
     [SEARCH_KEY]: text,
   };
   return <Navigate to={addressWith(scope.list(scope.wg, page), kept)} state={formerState(others)} replace />;
-}
-
-/** The hub's stored figures of the person (in the workgroup of the address) or of everyone, one answer for each of
- *  `AGES`, or for every age alone while the page has no age filter. The chosen age changes nothing here, so a choice
- *  reads nothing. */
-function useAges(org: string, person: string | null, aged: boolean, ready: boolean): OrgRead<readonly OpenCounts[]> {
-  const wg = useWgChoice();
-  const ages = aged ? AGES : AGES.slice(0, 1);
-  // one repository of each answer is read, and none shown: the figures and the number of all count
-  const load = (tasks: TasksContext) => Promise.all(ages.map((age) => loadOpenCounts(tasks, org, person, age, 1, wg)));
-  const place = person === null ? '' : `${person} ${wg ?? ''}`;
-  return useOrgRead<readonly OpenCounts[]>(org, `figures ${place} ${String(aged)}`, ready ? load : null);
 }
 
 /** When the hub counted the figures of the page; nothing before its first count. */
@@ -377,6 +352,58 @@ function CountRow({ item }: RowProps<CountEntry>) {
   );
 }
 
+/** The chosen age beside the title of a card; nothing for every age. */
+function AgeNote({ age, testId }: { readonly age: AgeChoice | null; readonly testId: string }) {
+  const { t } = useI18n();
+  if (age === null) return null;
+  return (
+    <span className="text-xs text-gray-600" data-testid={`${testId}.age`} data-age={age}>
+      {t(`pulls.one.age.${age}`)}
+    </span>
+  );
+}
+
+/** The bars of the set filter in their card. Without the hub's numbers the card says why; a filter without a pull
+ *  request has no bar and no card, because the total says so. */
+function Bars({
+  org,
+  read,
+  age,
+  to,
+}: {
+  readonly org: string;
+  readonly read: OpenCountsRead;
+  readonly age: AgeChoice | null;
+  readonly to: (person: string) => string;
+}) {
+  const { t } = useI18n();
+  const title = t('pulls.one.bars.title');
+  const people = read.answer?.people ?? null;
+  if (people !== null && people.length === 0) return null;
+  return (
+    <Card
+      title={title}
+      titleId="bars-title"
+      headBelow={16}
+      info={
+        <Info topic={title} testId="pulls.one.bars.info">
+          {t('pulls.one.bars.info')}
+        </Info>
+      }
+      tools={<AgeNote age={age} testId="pulls.one.bars" />}
+      testId="pulls.one.bars"
+    >
+      {people !== null ? (
+        <PersonBars org={org} label={title} people={people} to={to} />
+      ) : (
+        <p className="px-4 pb-4 text-sm text-gray-600" data-testid="pulls.one.bars.missing">
+          {read.answer === null ? NO_FIGURE : t('pulls.one.bars.uncounted')}
+        </p>
+      )}
+    </Card>
+  );
+}
+
 /** A card of figures of the chosen age, which stands beside its title. */
 function CountCard({
   id,
@@ -391,7 +418,6 @@ function CountCard({
   readonly items: readonly CountEntry[];
   readonly info: string;
 }) {
-  const { t } = useI18n();
   const testId = `pulls.one.${id}`;
   return (
     <Card
@@ -402,13 +428,7 @@ function CountCard({
           {info}
         </Info>
       }
-      {...(age !== null && {
-        tools: (
-          <span className="text-xs text-gray-600" data-testid={`${testId}.age`} data-age={age}>
-            {t(`pulls.one.age.${age}`)}
-          </span>
-        ),
-      })}
+      tools={<AgeNote age={age} testId={testId} />}
       testId={testId}
     >
       <OverviewList<CountEntry>
@@ -424,33 +444,31 @@ function CountCard({
   );
 }
 
-/** The figures of the open pull requests of the setting's repositories (module comment, parts 5 and 6). */
+/** The figures of the open pull requests of the counted repositories (module comment, parts 3 to 5), all of one answer
+ *  of the hub for exactly the set filter. */
 function Figures({
   org,
   read,
-  chosen,
   age,
-  aged,
   wg,
-  everyone,
+  choice,
 }: {
   readonly org: string;
-  readonly read: OrgRead<readonly OpenCounts[]>;
-  /** The answer of the chosen age, null while there is none. */
-  readonly chosen: OpenCounts | null;
+  readonly read: OpenCountsRead;
   readonly age: AgeChoice | null;
-  readonly aged: boolean;
-  /** The workgroup the address names, '' for the default one. */
+  /** The workgroup the address names, '' for the default one: it changes no figure here, and the links keep it. */
   readonly wg: string;
-  readonly everyone: boolean;
+  /** The chosen person, '' for everyone. */
+  readonly choice: string;
 }) {
   const { t, locale } = useI18n();
   const named = useNamedChoices();
-  const repos = chosen?.reposTotal;
+  const nameOf = usePersonLabel(org);
+  const counts = read.answer;
   const choices = { [PERSON_KEY]: named.person, [AGE_KEY]: named.age, [WG_KEY]: wg };
   /** The list of every open pull request with the choices of the page and `changes`. */
   const list = (changes: AddressChanges) => addressWith(everyOpenPath(org), { ...choices, ...changes });
-  if (repos === 0) {
+  if (counts?.reposTotal === 0) {
     return (
       <div className="flex min-w-0 flex-col gap-2">
         <Empty />
@@ -461,29 +479,15 @@ function Figures({
       </div>
     );
   }
-  const figures = chosen?.figures ?? null;
-  const tile = (of: AgeChoice | null, index: number): Figure => {
-    const total = read.answer?.[index]?.total ?? undefined;
-    const label = t(`pulls.one.age.${of ?? 'all'}`);
-    const shown = total === undefined ? NO_FIGURE : formatNumber(total, locale);
-    return {
-      id: of ?? 'all',
-      label,
-      ring: of === null ? 'busy' : AGE_TONE[of],
-      value: (
-        <Link
-          className={FILL}
-          to={list({ [AGE_KEY]: aged ? (of ?? ALL) : '' })}
-          aria-label={`${label}: ${shown}`}
-          {...(aged && of === age && { 'aria-current': 'true' as const })}
-          data-testid={`pulls.one.age.${of ?? 'all'}`}
-          data-count={total}
-        >
-          {shown}
-        </Link>
-      ),
-    };
-  };
+  const figures = counts?.figures ?? null;
+  const total = counts?.total ?? undefined;
+  // the total names the filter it is of, so nobody has to look it up above
+  const label = [
+    t('pulls.every.all.title'),
+    ...(choice === '' ? [] : [nameOf(choice)]),
+    ...(age === null ? [] : [t(`pulls.one.age.${age}`)]),
+  ].join(' · ');
+  const shown = total === undefined ? NO_FIGURE : formatNumber(total, locale);
   return (
     <section
       id="open"
@@ -496,7 +500,27 @@ function Figures({
       {read.error !== null && (
         <ReadState read={read} failed="repos.open.failed" loading="repos.open.loading" testId="open-pulls" />
       )}
-      <Overview figures={(aged ? AGES : AGES.slice(0, 1)).map(tile)} testId="pulls.one.ages" />
+      <Overview
+        figures={[
+          {
+            id: 'all',
+            label,
+            value: (
+              <Link
+                className={FILL}
+                to={list({})}
+                aria-label={`${label}: ${shown}`}
+                data-testid="pulls.one.total"
+                data-count={total}
+              >
+                {shown}
+              </Link>
+            ),
+          },
+        ]}
+        testId="pulls.one.sum"
+      />
+      <Bars org={org} read={read} age={age} to={(person) => list({ [PERSON_KEY]: person })} />
       <div className="grid min-w-0 items-start gap-4 md:gap-6 lg:grid-cols-3">
         <CountCard
           id="holds"
@@ -542,7 +566,7 @@ function Figures({
               count: figures?.release.open,
             },
             // a person is the responsible one of a task, so none of theirs is without one
-            ...(everyone
+            ...(choice === ''
               ? [
                   {
                     id: 'no-task',
@@ -555,52 +579,52 @@ function Figures({
           ]}
         />
       </div>
-      {/* the counted repositories are the same whatever age is chosen, so their number stands in no card of the age */}
+      {/* the way to the repositories names no number: how many are counted follows neither filter. What stands beside it
+          is no figure of pull requests but says which repositories are missing in every one */}
       <div id="repos" className="flex min-w-0 scroll-mt-4 flex-wrap items-center gap-x-4 gap-y-1 text-sm">
         <Link
           className="inline-flex min-h-11 items-center text-blue-800 underline md:min-h-6"
           to={addressWith(allReposPath(org), choices)}
           data-testid="pulls.one.repos"
-          data-count={repos}
         >
-          {t('pulls.one.repos', { count: repos === undefined ? NO_FIGURE : formatNumber(repos, locale) })}
+          {t('pulls.one.repos')}
         </Link>
         {/* no link: the hub has no list of exactly these repositories, and the client filters none */}
-        {chosen !== null && chosen.uncounted > 0 && (
-          <p className="min-w-0 text-yellow-800" data-testid="pulls.one.uncounted" data-count={chosen.uncounted}>
-            {t('pulls.one.uncounted', { count: formatNumber(chosen.uncounted, locale) })}
+        {counts !== null && counts.uncounted > 0 && (
+          <p className="min-w-0 text-yellow-800" data-testid="pulls.one.uncounted" data-count={counts.uncounted}>
+            {t('pulls.one.uncounted', { count: formatNumber(counts.uncounted, locale) })}
           </p>
         )}
-        {chosen !== null && <Unreadable counts={chosen} to={addressWith(allReposPath(org), choices)} />}
+        {counts !== null && <Unreadable counts={counts} to={addressWith(allReposPath(org), choices)} />}
       </div>
     </section>
   );
 }
 
-/** The pull requests linked to tasks of the workgroup and the lookup (module comment, parts 7 and 8). */
+/** The pull requests linked to tasks of the workgroup and the lookup (module comment, parts 6 and 7). */
 function Linked({
   scope,
   person,
   age,
   ready,
-  everyone,
-  tabs,
+  choice,
 }: {
   readonly scope: PullsScope;
   readonly person: string | null;
   readonly age: AgeChoice | null;
   /** False while the chosen person is not known yet: nothing is read. */
   readonly ready: boolean;
-  readonly everyone: boolean;
-  /** The workgroups, where the page does not name them above. */
-  readonly tabs?: ReactNode;
+  /** The chosen person, '' for everyone. */
+  readonly choice: string;
 }) {
   const { t, locale } = useI18n();
   const named = useNamedChoices();
   const { org, wg } = scope;
   const locked = useLocked(org, wg);
+  // a link of this workgroup has a responsible person this reader may know, so none is of the two groups without one
+  const none = isGroup(choice);
   // only the hub's figures are wanted: one row of the open list, which the page does not show, and one of the persons
-  const links = useLinkFigures(org, wg, locked || !ready ? null : { person, age, limit: 1, people: 1 });
+  const links = useLinkQuery(org, wg, locked || !ready || none ? null : { person, age, limit: 1, people: 1 }, false);
   const { counts, openPeopleTotal } = links.list;
   const title = t('pulls.every.linked.title', { wg: scope.wgName(wg) });
   const choices = { [PERSON_KEY]: named.person, [AGE_KEY]: named.age };
@@ -637,36 +661,42 @@ function Linked({
           {t('pulls.unknown.intro')}
         </Info>
       </div>
-      {tabs}
+      <Levels scope={scope} />
       <Unlocking org={org} wg={wg}>
         <LinkError links={links} />
-        <Overview
-          figures={[
-            figure('open', t('pulls.one.summary.open'), open(), counts?.open, 'busy'),
-            figure('waiting', t('pulls.summary.waiting'), open({ auto: 'waiting' }), counts?.waiting, 'warn'),
-            figure('untold', t('pulls.summary.untold'), open({ state: 'untold' }), counts?.untold, 'warn'),
-            figure(
-              'obligation',
-              t('pulls.obligations.link'),
-              addressWith(scope.list(wg, 'obligations'), choices),
-              counts?.obligation,
-              'warn',
-            ),
-            figure('unknown', t('pulls.state.unknown'), open({ [HELD_KEY]: UNKNOWN }), counts?.unknown, 'neutral'),
-            // a hub that names no numbers per person has no list of them either
-            ...(everyone && (counts === undefined || openPeopleTotal !== undefined)
-              ? [
-                  figure(
-                    'people',
-                    t('pulls.one.linked.people'),
-                    addressWith(scope.list(wg, 'people'), { [AGE_KEY]: named.age }),
-                    openPeopleTotal,
-                  ),
-                ]
-              : []),
-          ]}
-          testId="pulls.summary"
-        />
+        {none ? (
+          <p className="text-sm text-gray-600" data-testid="pulls.one.linked.nobody">
+            {t('pulls.one.linked.nobody')}
+          </p>
+        ) : (
+          <Overview
+            figures={[
+              figure('open', t('pulls.one.summary.open'), open(), counts?.open, 'busy'),
+              figure('waiting', t('pulls.summary.waiting'), open({ auto: 'waiting' }), counts?.waiting, 'warn'),
+              figure('untold', t('pulls.summary.untold'), open({ state: 'untold' }), counts?.untold, 'warn'),
+              figure(
+                'obligation',
+                t('pulls.obligations.link'),
+                addressWith(scope.list(wg, 'obligations'), choices),
+                counts?.obligation,
+                'warn',
+              ),
+              figure('unknown', t('pulls.state.unknown'), open({ [HELD_KEY]: UNKNOWN }), counts?.unknown, 'neutral'),
+              // a hub that names no numbers per person has no list of them either
+              ...(choice === '' && (counts === undefined || openPeopleTotal !== undefined)
+                ? [
+                    figure(
+                      'people',
+                      t('pulls.one.linked.people'),
+                      addressWith(scope.list(wg, 'people'), { [AGE_KEY]: named.age }),
+                      openPeopleTotal,
+                    ),
+                  ]
+                : []),
+            ]}
+            testId="pulls.summary"
+          />
+        )}
         {reasons.length > 0 && (
           <Card title={t('pulls.one.linked.why')} testId="pulls.one.why">
             <OverviewList<CountEntry>

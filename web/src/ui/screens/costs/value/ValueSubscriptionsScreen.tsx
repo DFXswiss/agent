@@ -1,6 +1,7 @@
 // The counted subscriptions of the AI value overview with their tiers (ADR-1164 sections 3 and 4, 06-web.md section
 // 9.3a, route `/o/:org/costs/value/subscriptions`), a full list (C4): every subscription the organization counts in the
-// period, as the hub answers it to an organization admin (`?part=subscriptions`, most cost first, read on page by page)
+// period, as the hub answers it to an organization admin (`?part=subscriptions`, most cost first or by
+// name, read on page by page)
 // - named by its e-mail address like everywhere (`useSubscriptionLabel`: the reader's own list, else the address the row
 // carries), below it its owner from the organization's member list, the organization when it holds the record itself, the
 // operator's pool or that no member of the organization owns it, the ID on request - its provider, its stored tier, when
@@ -30,6 +31,7 @@ import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import { useReason } from '../../../settings/sections/github/reason';
 import { useAppEnv } from '../../../shell/context';
+import { useListSorts } from '../../task/work/sorts';
 import { useOrgView } from '../../tasks/hooks';
 import { PeriodBar, ReadState, StaleFailure, useMoney } from '../parts';
 import { useCostList, useCostPeriod } from '../useCosts';
@@ -61,8 +63,8 @@ function countedKey({ ownerId, countedBy }: ValueSubscription, org: string): str
   return countedBy === 'use' ? 'value.counted.owned' : 'value.counted.owned.served';
 }
 
-/** One subscription: its name, its provider, the stored tier (a select; it waits while the stored settings are read), the record's
- *  creation, the active days, the cost and why it is counted. */
+/** One subscription: its name, its provider, the stored tier (a select; it waits while the stored settings are read),
+ *  the record's creation, the active days, the cost and why it is counted. */
 function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
   const { t, locale } = useI18n();
   const money = useMoney();
@@ -145,6 +147,12 @@ function OrgSubscriptions({ org }: { readonly org: string }) {
   const stored = useStoredSettings(org, admin);
   const answer = read.answer;
   const { label, listed } = useSubscriptionLabel(org, read.rows);
+  const sorts = useListSorts(
+    listed,
+    idOf,
+    { given: { label: t('value.subscriptions.sort.cost') }, name: (row) => label(row).title },
+    { hasMore: read.hasMore, loading: read.loadingMore, failed: read.error !== null, loadMore: read.loadMore },
+  );
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -182,6 +190,7 @@ function OrgSubscriptions({ org }: { readonly org: string }) {
           const { title, owner } = label(row);
           return `${title} ${owner} ${providerName(row.provider ?? '')}`;
         }}
+        sorts={sorts}
         searchLabel={t('value.subscriptions.search')}
         localSearch
         ready={answer !== null || member}

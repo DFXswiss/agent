@@ -14,7 +14,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -24,11 +24,13 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CENTRAL_HOST, LOG_POLICY
 from agent_hub.health import restarts
+from agent_hub.images.store import DEVICE_FEATURE
 from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.platform import fleet, fleet_pages, fleet_state, fleet_steps, fleet_store, routes
-from agent_hub.scheduler import health
+from agent_hub.scheduler import health, occupancy
 from agent_hub.scheduler.core import LOAD_KEYS
 from agent_hub.scheduler.load import OCCUPYING
+from agent_hub.vmswitch import held
 from agent_runner.sync import ws as runner_ws
 from tests.platform.hub.conftest import HubDatabase, start_hub
 from tests.platform.hub.fleet_beat import builds, built, idle, laid
@@ -2022,6 +2024,123 @@ def test_the_fleet_names_the_device_that_announces_other_features(watch: Watch) 
     assert found.pop(pool[1]) == {"extra": [], "missing": [common[0]]}
     assert {pool[2], silent, watch.own.id} <= set(found)
     assert set(found.values()) == {None}
+
+
+def test_the_fleet_names_what_fills_a_disk(watch: Watch) -> None:
+    """contracts/changes/STORAGE-NOTICE.md, the acceptance state: stopped outdated VMs held for days by a
+    child session or by unsaved work, and a disk that takes no further VM start. A young hold, a running VM and a
+    deleted one do not count, and the notice is no reason of the device's state."""
+    reader = admin(watch)
+    now = watch.hub.clock()
+    default = watch.mine.default_wg
+
+    def outdated(state: str, size: int | None, *holds: tuple[str, timedelta]) -> str:
+        vm = watch.vm(watch.own, default, state)
+        found = [{"reason": reason, "since": format_time(now - age)} for reason, age in holds]
+        upgrade = {"golden_version": "g2", "golden_built_at": None, "state": "waiting", "holds": found, "sessions": []}
+        watch.desk.execute("UPDATE hub.vm SET upgrade = %s::jsonb WHERE id = %s", json.dumps(upgrade), vm)
+        if size is not None:
+            watch.sample("vm", vm, watch.own, state=state, cpu_ratio=None, disk_used_bytes=size, disk_limit_bytes=9000)
+        return vm
+
+    def shown() -> dict[str, Any]:
+        found = read(reader, extensions={"contract": True})
+        assert not [vm for vm in found["vms"] if fleet.HOLDS in vm]
+        return {item["device_id"]: item for item in found["devices"]}
+
+    outdated("stopped", 1000, ("subagent", timedelta(hours=2)))
+    outdated("running", 1000, ("session_active", timedelta(days=5)))
+    outdated("deleted", 1000, ("subagent", timedelta(days=5)))
+    before = shown()
+    assert {item["storage_notice"] is None for item in before.values()} == {True}
+    outdated("stopped", 2000, ("subagent", timedelta(days=4)), ("capacity", timedelta(minutes=5)))
+    outdated("stopped", None, ("subagent", timedelta(days=3)), ("subagent", timedelta(days=2)))
+    outdated("stopped", 4000, ("workspace_incomplete", timedelta(days=7)))
+    watch.desk.set_capacity(watch.own, {**M6, "disk_container_free_mib": 30_720, "disk_container_size_mib": 204_800})
+    devices = shown()
+    assert devices[watch.own.id]["storage_notice"] == {
+        "held_vms": {
+            "count": 3,
+            "bytes": 6000,
+            "after_seconds": held.HELD_SECONDS,
+            "reasons": [
+                {"reason": "subagent", "count": 2, "since": format_time(now - timedelta(days=4))},
+                {"reason": "workspace_incomplete", "count": 1, "since": format_time(now - timedelta(days=7))},
+            ],
+        },
+        "low_disk": {"need": "start", "free_bytes": 30_720 * 2**20, "needed_bytes": (20_480 + 16_384) * 2**20},
+    }
+    assert devices[watch.shared.id]["storage_notice"] is None
+
+
+def test_the_notice_follows_the_volume_that_binds() -> None:
+    """The room is the one every placement reads (`diskroom.volume_rooms`): a work volume with a limit of its own binds
+    where it holds less, and a device without measured figures is never named."""
+    figures = {"disk_container_free_mib": 102_400, "disk_container_size_mib": 409_600}
+    now = datetime(2026, 12, 31, tzinfo=UTC)
+    assert held.low_disk({}, "M6", builds=True) is None
+    assert held.low_disk(figures, "M6", builds=True) is None
+    assert held.low_disk({**figures, "disk_container_free_mib": 40_960 + 16_384}, "M6", builds=True) is None
+    assert held.low_disk({**figures, "disk_work_free_mib": 30_720}, "M6", builds=True) == {
+        "need": "start",
+        "free_bytes": 30_720 * 2**20,
+        "needed_bytes": (20_480 + 16_384) * 2**20,
+    }
+    hold = {"reason": "subagent", "since": "2026-12-30T00:00:00.000Z"}
+    assert held.notice(figures, "M6", [([hold], None)], now, builds=True) == {
+        "held_vms": {
+            "count": 1,
+            "bytes": None,
+            "after_seconds": 86_400,
+            "reasons": [{"reason": "subagent", "count": 1, "since": "2026-12-30T00:00:00.000Z"}],
+        },
+        "low_disk": None,
+    }
+
+
+def test_a_disk_that_takes_a_start_but_no_image_build_is_low() -> None:
+    """The larger need decides. A build counts with the whole disk of its VM, at least the clone base the device
+    reports: with a base of 30 GiB a room of 20 GiB takes a start and no build. No build is placed on a device without
+    a class or on one that takes no builds, so there a start alone decides."""
+    figures = {"disk_container_free_mib": 61_440, "disk_container_size_mib": 409_600, "workvm_disk_base_mib": 30_720}
+    assert held.build_mib({}, "M6") == 15_360
+    assert held.build_mib(figures, "M6") == 30_720
+    assert held.low_disk(figures, "M6", builds=True) == {
+        "need": "build",
+        "free_bytes": 61_440 * 2**20,
+        "needed_bytes": (40_960 + 30_720) * 2**20,
+    }
+    assert held.low_disk({**figures, "disk_container_free_mib": 40_960 + 30_720}, "M6", builds=True) is None
+    assert held.low_disk(figures, None, builds=True) is None
+    assert held.low_disk(figures, "M6", builds=False) is None
+    # a room that takes neither names the start: no VM starts there at all
+    for taken in (True, False):
+        short = held.low_disk({**figures, "disk_container_free_mib": 51_200}, "M6", builds=taken)
+        assert short == {"need": "start", "free_bytes": 51_200 * 2**20, "needed_bytes": (40_960 + 16_384) * 2**20}
+
+
+def test_only_a_device_that_takes_image_builds_is_named_for_one(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fleet names the need `build` only where the hub places image builds: on a platform device that announced the
+    feature, while the switch `central_images` is on. The fact never enters the answer."""
+    reader = admin(watch)
+    figures = {"disk_container_free_mib": 61_440, "disk_container_size_mib": 409_600, "workvm_disk_base_mib": 30_720}
+    for device in (watch.own, watch.shared):
+        watch.desk.set_capacity(device, {**M6, **figures})
+        watch.desk.execute("UPDATE hub.device SET vm_class = 'M6' WHERE id = %s", device.id)
+
+    def needs() -> dict[str, str | None]:
+        found = {item["device_id"]: item for item in read(reader, extensions={"contract": True})["devices"]}
+        assert not [item for item in found.values() if fleet.BUILDS in item]
+        notices = {device.id: found[device.id]["storage_notice"] for device in (watch.own, watch.shared)}
+        return {name: notice and notice["low_disk"]["need"] for name, notice in notices.items()}
+
+    monkeypatch.setitem(occupancy._bound, "central_images", True)
+    assert needs() == {watch.own.id: None, watch.shared.id: None}
+    watch.desk.execute("UPDATE hub.device SET features = array_append(features, %s)", DEVICE_FEATURE)
+    assert needs() == {watch.own.id: None, watch.shared.id: "build"}
+    monkeypatch.setitem(occupancy._bound, "central_images", False)
+    assert needs() == {watch.own.id: None, watch.shared.id: None}
+    assert not held.takes_builds("platform", None)
 
 
 def test_an_empty_platform(hub: Any) -> None:

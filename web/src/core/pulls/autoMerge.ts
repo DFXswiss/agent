@@ -59,10 +59,17 @@ export const AUTO_MERGE_REASONS = [
   'pr_text',
   'merge_criteria',
   'protected_path',
+  'rules_mixed',
+  'rules_release',
   'merge_method',
   'approvals',
   'named_checks',
   'quiet_time',
+  'heavy_rows',
+  'summary_missing',
+  'ready_writer_unavailable',
+  'ready_stopped',
+  'ready_unread',
   'executor_unavailable',
   'out_of_scope',
   'constraints_unjudged',
@@ -70,6 +77,31 @@ export const AUTO_MERGE_REASONS = [
   'outdated',
   'stopped',
 ] as const;
+/** The reasons whose line also says what comes next and who does it – the hub, the task, a person
+ *  (`pulls.auto-merge.next.<reason>`; the agent tool says the same, its `AUTO_MERGE_NEXT`). The words of `refused`
+ *  and `outdated` say it themselves. */
+export const AUTO_MERGE_NEXT = [
+  'draft',
+  'draft_hold',
+  'review1',
+  'review2',
+  'checks',
+  'not_mergeable',
+  'changes_requested',
+  'pr_text',
+  'merge_method',
+  'heavy_rows',
+  'summary_missing',
+  'ready_writer_unavailable',
+  'ready_stopped',
+  'ready_unread',
+  'stopped',
+] as const;
+
+/** Whether the line names the next step: only while the hub waits or has stopped, for a reason of the list above. */
+export const hasNextStep = ({ state, reason }: Pick<AutoMerge, 'state' | 'reason'>): boolean =>
+  (state === 'waiting' || state === 'stopped') && AUTO_MERGE_NEXT.some((known) => known === reason);
+
 /**
  * `auto_merge_class_reason` (ADR-1276 and its correction of 2026-12-16): why a head is in no class, also why the class
  * its pull request declares does not hold; every one has a text in de and en.

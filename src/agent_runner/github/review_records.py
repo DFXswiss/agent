@@ -32,11 +32,11 @@ applies its answer (KONZEPT E-76):
   named by the hub from its setting and only while its switch `hub_self_merge` is on; ADR-1153, amendments of
   2026-12-24, 2026-12-26 and 2026-12-27): the approval gate then holds no merge for a missing Review 2, only for one
   with a merge blocker (`approval_gate.record_reasons`). `Reviews.follows` says the same of the read pull request alone,
-  as the setting is at the read: a hub of `limits.api` `FOLLOWS_API` is asked with `follows=1` and answers
-  `review2_follows`, and its answer wins over the pairs, which are as old as the last device state. A hub of
-  `BASE_API` is also told the base GitHub names (`base=<base>`), and answers true only when it keeps the pull request
-  with that base: one retargeted since the hub's last read is never judged by the rule of its old base. An older hub
-  is not asked (None), and the pairs alone say it.
+  as an admin's releases and the setting are at the read: a hub of `limits.api` `FOLLOWS_API` is asked with
+  `follows=1` and answers `review2_follows`, and its answer wins over the pairs, which are as old as the last device
+  state. A hub of `BASE_API` is also told the base GitHub names (`base=<base>`), and answers true only when it keeps the
+  pull request with that base: one retargeted since the hub's last read is never judged by the rule of its old base. An
+  older hub is not asked (None), and the pairs alone say it.
 - `Reviews.review1_at()`: the time of the clean, counting Review 1 record of the head (`at` of `review1`), '' without
   one; the approval gate gives it the guard for the order of the local CI report to Review 1 while the records decide
   (`approval_gate.read_facts`), in the place of the first defect-free Review 1 comment's time.
@@ -50,7 +50,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
-from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
 TARGET = "/v1/device/core-reviews/{owner}/{name}/{head}"
@@ -288,24 +288,35 @@ def _query(number: int | None, base: str | None, *, asks: bool) -> str:
     return query
 
 
-async def read(context: Any, repo: str, head: str, number: int | None = None, base: str | None = None) -> Reviews:
+async def read(
+    context: Any,
+    repo: str,
+    head: str,
+    number: int | None = None,
+    base: str | None = None,
+    *,
+    client: HubClient | None = None,
+) -> Reviews:
     """The hub's review facts of `head` of the pull request `number` of `repo` (without `number`: the pull request
     whose current head it is), as the module docstring says; never raises. `base`: the base GitHub names for the pull
     request, for a place that asks whether Review 2 follows its merge. A device that is not enrolled has no hub that
-    could have the switch on for it: before its first device state the comments decide there."""
+    could have the switch on for it: before its first device state the comments decide there. `client`: the hub client
+    of a reader with an event loop of its own (`ci.beside`); without it the runner's."""
     switch = published()
     if switch is False:
         return COMMENTS
-    sync = runtime(context)
+    if client is None:
+        sync = runtime(context)
+        client = None if sync is None else sync.client
     owner, _, name = repo.partition("/")
-    if sync is None:
+    if client is None:
         return COMMENTS if switch is None else _unread(NO_HUB)
     if not owner or not name or not SHA_RE.fullmatch(head) or (number is not None and _count(number, 1) is None):
         return _unread(BROKEN)
     asks = ASKS[0] and number is not None
     target = TARGET.format(owner=quote(owner), name=quote(name), head=head) + _query(number, base, asks=asks)
     try:
-        answer = await sync.client.request("GET", target)
+        answer = await client.request("GET", target)
     except HubTransportError:
         return _unread(UNREACHABLE)
     except HubRefusal as refused:

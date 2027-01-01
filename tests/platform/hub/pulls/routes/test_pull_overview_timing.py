@@ -4,7 +4,7 @@ and without the filter by responsible person, a page of one repository's open pu
 save and a save that changes the list of the core organization (which writes no list since ADR-1191 V51: the job
 `pulls.sync_overview` follows within a second) - through the hub app as a member's or an admin's signed request, on a
 real PostgreSQL. Each request is measured whole (signature, rights, audit, statement, encoding); every single request
-stays below 100 ms in the hub's process (the owner's rule counts each request, never a percentile), and the p95 and
+stays below the maximum in the hub's process (the owner's rule counts each request, never a percentile), and the p95 and
 the maximum per request are printed as the figures of ADR-1191 section 6."""
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import pytest
 
 from agent_hub import github_access
 from agent_hub.coordinator import nextstep, nextstore
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.pulls import every, handoff, overview, shown, store, sync
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
@@ -35,7 +35,7 @@ REPOS, PULLS, CALLS = 50, 1000, 200
 WAITING, OTHER_ORGS = 100_000, 1000
 """Rows waiting in `hub.audit_read_wait` (reads of a long hold of the audit lock) and waiting overview rows of other
 organizations: the save's ordering question (`readwait._EARLIER`) must read none of them (ADR-1191 V51)."""
-LIMIT_SECONDS = 0.100
+LIMIT_SECONDS = maximum.DEFAULT_SECONDS
 """The bound of every single request and statement (ADR-1191)."""
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEED = f"""
@@ -79,21 +79,29 @@ SEEDED = ("hub.core_repo", "hub.core_pull", "hub.audit_read_wait", "hub.task", "
 SETTING = [f"example-org/repo-{r}" for r in range(1, REPOS + 1)]
 
 
-FACTS = ("hub.core_pull_shown", "hub.core_pull_figure", "hub.core_pull_counted")
+FACTS = ("hub.core_pull_shown", "hub.core_pull_figure", "hub.core_pull_person_figure", "hub.core_pull_counted")
 """The tables `counted` fills."""
 BATCH = 1000
 
 
-def settled(pool: Any, org: UUID, now: datetime, worked: list[UUID]) -> float:
+def settled(pool: Any, org: UUID, now: datetime, worked: list[UUID], whole: list[float] | None = None) -> float:
     """The end of a pass of the job `coordinator.next_steps` for the organization, as the job runs it: the settlement
-    with every figure counted again. The longest of its statements in seconds, each measured at the hub
-    (`agent_hub.http.timing`)."""
+    with every figure counted again; with `whole` the one of the job `coordinator.saved_settings` after a save
+    (`nextstore.settle_saved`, `after_save`), by the pass that worked out `worked` and ended at `now`. The longest of
+    its statements in seconds, each measured at the hub (`agent_hub.http.timing`); `whole` gets the seconds of the
+    whole transaction."""
     figures = timing.Timings()
-    end = timing.owned("job", nextstore.JOB.name, shown.settle)
+    saving = whole is not None
+    end = timing.owned("job", nextstore.SAVED_JOB if saving else nextstore.JOB.name, shown.settle)
     context: Any = SimpleNamespace(pool=pool)
+    started = time.perf_counter()
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(timing, "TIMINGS", figures)
-        nextstore._written(context, [org], lambda connection: end(connection, org, now, worked=worked))
+        nextstore._written(
+            context, [org], lambda connection: end(connection, org, now, worked=worked, after_save=saving)
+        )
+    if whole is not None:
+        whole.append(time.perf_counter() - started)
     found = figures.snapshot()
     assert found.failures == 0
     kept = sorted(found.statements, key=lambda one: one.largest, reverse=True)
@@ -106,14 +114,14 @@ def counted(owner: psycopg.Connection[Any], database: HubDatabase, org: str, now
     """The setting `SETTING` with the stored facts and figures of the volume, as the passes of the job
     `coordinator.next_steps` leave them (ADR-1516 section 13), written by the schema's owner and with one next actor:
     the job itself is measured at its own volume (`test_pulls_open_all_timing.py`), its end at this one
-    (`test_every_statement_of_the_end_of_a_pass_stays_below_100_ms`).
+    (`test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum`).
     The open pull requests."""
     ident = UUID(str(org))
     with owner.transaction():
         opened = "SELECT id FROM hub.core_pull WHERE org_id = %s AND state = 'open' ORDER BY id"
         pulls = [row[0] for row in owner.execute(opened, (org,)).fetchall()]
         for start in range(0, len(pulls), BATCH):
-            facts = shown.facts(owner, pulls[start : start + BATCH], records=True)
+            facts = shown.facts(owner, pulls[start : start + BATCH], records=True, now=now)
             work = nextstep.Next(nextstep.IDLE, nextstep.NO_TASK).json(now)
             step = shown.Step(actor="author", work=work, outside=work, wgs=())
             shown.store(owner, facts, dict.fromkeys(facts, step), now)
@@ -173,12 +181,15 @@ def seeded(desk: Desk, owner: psycopg.Connection[Any], database: HubDatabase) ->
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_end_of_a_pass_stays_below_100_ms(
+def test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The settlement of the job `coordinator.next_steps` at the volume, every figure counted again: with nothing
     changed, at the first count, which counts each row, and after the setting lost its last repository and got it
-    back."""
+    back. Then the settlement of the job `coordinator.saved_settings` after a save of a new order and after a save that
+    added the last repository back, by the pass and the stored rows (`shown.PRESENT`): each statement below 100 ms,
+    and the whole settlement below one second, so the page reads the saved setting with its counts within one second
+    of the save (CONTRIBUTING E-105)."""
     now, org = desk.hub.clock(), desk.scene.org
     seeded(desk, owner, migrated_db)
     saved = desk.scene.admin.browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": SETTING})
@@ -200,16 +211,35 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_100_ms(
             owner.execute(statement)
         quiet(migrated_db, *FACTS)
         took[change] = settled(pool, ident, now, pulls)
+    whole: list[float] = []
+    for change, statement in {
+        "after a save of a new order": "UPDATE hub.core_pull_overview SET repos = repos[2:] || repos[1:1]",
+        "after a save of a repository more": "UPDATE hub.core_pull_overview SET repos = repos[1:49]",
+    }.items():
+        owner.execute(statement)
+        if change.endswith("more"):
+            settled(pool, ident, now, pulls)  # the pass settled the setting without it
+            owner.execute("UPDATE hub.core_pull_overview SET repos = repos || 'example-org/repo-50'::text")
+        quiet(migrated_db, *FACTS)
+        took[change] = settled(pool, ident, now, pulls, whole)
     [(rows,)] = owner.execute("SELECT count(*) FROM hub.core_pull_shown WHERE counted").fetchall()
     assert rows == len(pulls)
+    [(uncounted, at)] = owner.execute(
+        "SELECT uncounted, counted_at FROM hub.core_pull_counted WHERE org_id = %s", (org,)
+    ).fetchall()
+    assert (uncounted, at) == (0, now)  # every repository counted by the save's settlement
     maxima = {name: round(seconds * 1000, 1) for name, seconds in took.items()}
     print("the longest statement of a settlement in ms:", maxima)
+    wholes = [round(seconds * 1000, 1) for seconds in whole]
+    print("the whole settlement after a save in ms:", wholes)
     job_summary(f"`routes/test_pull_overview_timing.py` (end of a pass), the longest statement in ms: {maxima}")
+    job_summary(f"`routes/test_pull_overview_timing.py` (settlement after a save), the whole in ms: {wholes}")
     assert max(took.values()) < LIMIT_SECONDS, took
+    assert max(whole) < 1.0, whole  # CONTRIBUTING E-105: within one second of the save
 
 
 @pytest.mark.timing
-def test_every_request_of_every_route_of_the_overview_stays_below_100_ms(
+def test_every_request_of_every_route_of_the_overview_stays_below_the_maximum(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", CALLS * 10)
@@ -273,6 +303,6 @@ def test_every_request_of_every_route_of_the_overview_stays_below_100_ms(
     print("p95 seconds:", p95s)
     print("per request, the maximum in ms:", maxima)
     job_summary(f"`routes/test_pull_overview_timing.py` (hub routes), per request the maximum in ms: {maxima}")
-    # ADR-1191: every request and statement, not only the 95th percentile, stays below 100 ms
+    # ADR-1191: every request and statement, not only the 95th percentile, stays below the maximum
     slow = {name: sum(1 for value in values if value >= LIMIT_SECONDS) for name, values in durations.items()}
     assert all(count == 0 for count in slow.values()), (slow, maxima)

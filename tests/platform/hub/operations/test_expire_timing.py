@@ -1,8 +1,9 @@
 """U-HUB-operations (ADR-1191 sections 2 and 3): the expiry job `operations.expire` beside `ROWS` operations.
 
 Every audited write of the hub waits for the global audit lock, so each single search of the job and each single
-transaction that holds the lock stays within 100 ms; the statement budget (`tests/platform/hub/statement_budget.py`)
-holds every statement to it as well. The search reads the partial index `operation_unstarted`, never the table.
+transaction that holds the lock stays within the maximum; the statement budget
+(`tests/platform/hub/statement_budget.py`) holds every statement to it as well. The searches read the partial indexes
+`operation_unstarted` and `operation_executing`, never the table.
 The test marked `timing` holds the bound; the test of every run (ADR-3753) proves the search, the transactions and
 their number beside `PLANNED_ROWS` operations and judges no time.
 
@@ -20,13 +21,14 @@ import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
-from agent_hub.operations import jobs
+from agent_hub.http import maximum
+from agent_hub.operations import jobs, waiting
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase, uuid7
 from tests.platform.hub.quiet import quiet
 
-BOUND = 0.1
-"""ADR-1191 section 1: every single one within 100 ms."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every single one within the maximum."""
 ROWS = 1_000_000
 PLANNED_ROWS = 20_000
 """Ended operations in the test of every run: enough that the planner takes the index as beside `ROWS`."""
@@ -47,8 +49,10 @@ _SESSION = (
 _OPERATIONS = (
     "INSERT INTO hub.operation (id, task_id, session_id, org_id, wg_id, device_id, actor_id, type, state, created_at,"
     " decided_at)"
-    " SELECT gen_random_uuid(), %(task)s, %(session)s, %(org)s, %(wg)s, %(owner)s, %(owner)s, 'github.comment',"
-    " %(state)s, %(at)s - make_interval(secs => n), %(at)s - make_interval(secs => n)"
+    # an ID of version 7: the audit row of the wake names the ended step (ADR-4685)
+    " SELECT overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid, %(task)s, %(session)s, %(org)s,"
+    " %(wg)s, %(owner)s, %(owner)s, 'github.comment', %(state)s, %(at)s - make_interval(secs => n),"
+    " %(at)s - make_interval(secs => n)"
     " FROM generate_series(1, %(rows)s) AS n"
 )
 
@@ -120,11 +124,15 @@ def _expired(
     timed("_due")
     timed("_expire")
     context = SimpleNamespace(clock=lambda: FIXED_NOW, pool=pool)
-    values = {**jobs._limits(FIXED_NOW), "skipped": [], "batch": jobs.BATCH}
+    values = {**jobs._limits(FIXED_NOW), "skipped": [], "batch": jobs.BATCH, "since": FIXED_NOW}
+    # the job `operations.waiting` reads the waiting operations by the same index
+    unstarted = (jobs.DUE_SQL, waiting.WAITING_SQL, waiting.COMING_SQL)
     with pool.connection() as connection:
-        plan = "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN {jobs.DUE_SQL}", values).fetchall())
-    assert "operation_unstarted" in plan, plan
-    assert "Seq Scan" not in plan, plan
+        for sql in (*unstarted, jobs.LOST_DUE_SQL):
+            index = "operation_unstarted" if sql in unstarted else "operation_executing"
+            plan = "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN {sql}", values).fetchall())
+            assert index in plan, plan
+            assert "Seq Scan on operation" not in plan, plan
 
     for _ in range(passes):
         assert jobs.expire(context) == 0

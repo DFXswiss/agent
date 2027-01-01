@@ -7,11 +7,13 @@
 // the text in its signed body (`requestView`), and no address ever holds a text.
 //
 // A list page names its order with every read, also the list's own one, so the first answer tells whether the hub
-// knows views at all. An older hub refuses an unknown parameter with `400 request_invalid` and no detail, and a search
-// with `404 not_found`; a hub that knows them names the malformed parameter. After such a refusal the list is read once
-// more without a view, as before, `viewed` says so - the page then offers neither an order nor a search nor a filter -,
-// and the client asks this list for none again. Only a first page is read again: a cursor belongs to its view. That a
-// hub knows views is never remembered, so nothing is taken for granted of one that was rolled back meanwhile.
+// knows views at all. An older hub refuses an unknown parameter with `400 request_invalid` and no detail - or, where it
+// took parameters before (`GET /v1/platform/fleet`), with `/sort` as the one pointer -, and a search with
+// `404 not_found`; a hub that knows views names another malformed parameter, and never refuses an order a page offers.
+// After such a refusal the list is read once more without a view, as before, `viewed` says so - the page then offers
+// neither an order nor a search nor a filter -, and the client asks this list for none again. Only a first page is read
+// again: a cursor belongs to its view. That a hub knows views is never remembered, so nothing is taken for granted of
+// one that was rolled back meanwhile.
 import { HubError, type SignedClient } from '../net/signedFetch';
 import { type HubPage, hubPage, readHubPage } from '../org/pages';
 
@@ -38,6 +40,11 @@ export const searchText = (typed: string): string =>
   Array.from(typed.replace(/\p{Cc}/gu, ' ').trim())
     .slice(0, TEXT_MAX)
     .join('');
+
+/** Whether an answer names its next page as a view does (`agent_hub.events.views`): by a text of the hub, handed back
+ *  unchanged and never read. */
+export const isViewCursor = (value: unknown): value is string =>
+  typeof value === 'string' && /^[A-Za-z0-9_-]{40,256}$/.test(value);
 
 /** Whether the view leaves rows out. */
 export const isNarrowed = (view: HubView): boolean => view.text !== '' || Object.keys(view.filters).length > 0;
@@ -71,22 +78,30 @@ export const readViewPage = async (
     ? readHubPage(client, path, key, before, limit)
     : hubPage(await requestView(client, path, view, before, limit), key);
 
+/** Whether the detail of a refusal names the order and nothing else. */
+function namesOrderAlone(detail: unknown): boolean {
+  const pointers = (detail as { readonly pointers?: unknown } | null)?.pointers;
+  return Array.isArray(pointers) && pointers.length === 1 && pointers[0] === '/sort';
+}
+
 /** An older hub's refusal of a parameter or of a search it does not know (module comment). */
-const refusesViews = (error: unknown, view: HubView): boolean =>
+const refusesViews = (error: unknown, view: Pick<HubView, 'text'>): boolean =>
   error instanceof HubError &&
-  ((error.code === 'request_invalid' && error.detail === null) || (error.code === 'not_found' && view.text !== ''));
+  ((error.code === 'request_invalid' && (error.detail === null || namesOrderAlone(error.detail))) ||
+    (error.code === 'not_found' && view.text !== ''));
 
 /**
- * One page of the list `path` below `before` with the view (module comment). `read` asks for it with the view given,
+ * One page of the list `path` below `before` with the view (module comment); `path` names the list, also one part of
+ * an address that answers several. `read` asks for it with the view given,
  * null for a read without one; it must pass the hub's refusal on. Without a `view` (the ten newest of another page)
  * nothing is asked for and nothing said.
  */
-export async function readViewed<T extends object>(
+export async function readViewed<T extends object, V extends Pick<HubView, 'text'> = HubView>(
   client: Client,
   path: string,
-  view: HubView | undefined,
+  view: V | undefined,
   before: string | null,
-  read: (view: HubView | null) => Promise<T>,
+  read: (view: V | null) => Promise<T>,
 ): Promise<T & { readonly viewed?: boolean }> {
   if (view === undefined) return read(null);
   if (!plain.get(client)?.has(path)) {

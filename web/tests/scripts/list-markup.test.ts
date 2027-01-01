@@ -31,6 +31,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/shell/MoreNav.tsx': { count: 1, reason: 'remaining navigation entries of the registry (a handful)' },
   'src/ui/shell/CategoryNav.tsx': { count: 1, reason: 'the pages of one category of the navigation (a handful)' },
   'src/ui/shell/HeaderSignedIn.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
+  'src/ui/shell/FollowUps.tsx': { count: 1, reason: 'at most 10 failed follow-up writes of the person (ADR-4749)' },
   'src/ui/screens/github-pull/PullDeepLinkScreen.tsx': {
     count: 3,
     reason:
@@ -278,6 +279,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/devices/DeviceVmsScreen.tsx': {
     count: 1,
     reason: 'the reads of the opened VMs, which render nothing; the rows are the WindowedList of the page',
+  },
+  'src/ui/screens/devices/StorageWarning.tsx': {
+    count: 1,
+    reason:
+      'the causes that hold stopped VMs on one device: the closed set of eight reasons of the contract (STORAGE-NOTICE, ' +
+      '`vm_upgrade_hold`), each named once with its number of VMs',
   },
   'src/ui/browser/BrowserTab.tsx': {
     count: 1,
@@ -626,11 +633,23 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: "the columns of one row of a list page as its cells (the closed set of the card's table)",
   },
+  'src/ui/merges/MergeAfter.tsx': {
+    count: 1,
+    reason:
+      'the card "Merge after Review 1" per organisation the user belongs to that keeps the pull request (a handful, ' +
+      'ADR-1153)',
+  },
   'src/ui/merges/ConditionTree.tsx': {
     count: 2,
     reason:
       'the points of the merge as the segments of one bar and the entries of one level of the tree (each at most ten, ' +
       'the bound of workgroup-merge-conditions.response.json)',
+  },
+  'src/ui/task-tabs/ci/Waits.tsx': {
+    count: 1,
+    reason:
+      'the devices of one waiting check as one line per reason (the closed list WAIT_REASONS of core/ci/waits.ts); the ' +
+      'waiting checks themselves are an OverviewList',
   },
   // milestones (ADR-1049 section 9)
   'src/ui/records/PullRecords.tsx': {
@@ -685,6 +704,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/open-pulls/FormerLists.tsx': {
     count: 1,
     reason: 'the links to the other lists an older address named (at most the two of the closed set TITLES)',
+  },
+  'src/ui/screens/open-pulls/PersonBars.tsx': {
+    count: 1,
+    reason:
+      'the bars of one chart, one per responsible person with an open pull request (the members of one organization): a ' +
+      'cut would make their sum another number than the total above them (ADR-1516 section 16)',
   },
   'src/ui/screens/pulls/parts.tsx': {
     count: 1,
@@ -801,7 +826,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 3,
     reason:
       'the repositories entered for measuring runs (src/agent_hub/measuring/repositories.json, a handful), what the ' +
-      'last start gave for each of them, and the fields of the four bounds of the setting (BOUND_NAMES, ADR-2852)',
+      'last start gave for each of them, and the fields of the five numbers of the setting (BOUND_NAMES, ADR-2852)',
+  },
+  'src/ui/screens/repos/light.tsx': {
+    count: 3,
+    reason:
+      'the three fixed branches of a repository (BRANCHES), the open causes of a red one (the closed set CAUSES, four) ' +
+      'and the first ten pull requests of a cause (OVERVIEW_LIMIT), all of them on the list page repos.branches',
   },
   'src/ui/screens/repos/parts.tsx': {
     count: 1,

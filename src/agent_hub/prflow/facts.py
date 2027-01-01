@@ -31,7 +31,17 @@ The mapping:
   `light_read` is false where the build could not read them (`hubfacts.LIGHT_UNREAD`).
   A head of which no required workflow ever ran is missing its light checks even beside a red fact (`_never_ran`): that
   fact is none of them, it still holds Ready and the merge, and it never ends a start as `stale`.
-- `light_timed_out`: a failed light state that only the time limit of its jobs ended (`time_limited`).
+- `light_timed_out`: a failed light state that only the time limit of its jobs, or a proven failure of a runner or of
+  GitHub, ended (`time_limited`).
+- `light_rerunnable`: the fact `triage` (`coordinator.checks.triage`, ADR-1467) names runs to re-run (`rerun`), so every
+  red check is a run no person cancelled, no gate held and whose annotations read. Facts without a triage prove nothing
+  of that and allow no re-run. `light_reruns`: the IDs of these runs, the only ones the write names (`runs.rerun`).
+  `light_rerun_waits`: the triage waits for the end of a red run (`going`).
+- `proven_at`: until when the facts prove what GitHub did not show, such as a run that never came
+  (`hub.core_pull_facts.proven_at`): as far as the delivery ledger had compared GitHub's lists where the mirror answered
+  the workflow runs, else when the build was taken, before it asked GitHub (`hubfacts._proven_at`); a renewal moves it
+  as far as the ledger is by then (`automerge.unchanged`). Never `built_at`, since a delivery lost before it may still
+  be unknown then, nor `source_read_at`, the time of the pull request's row, which stands still while nothing changes.
 - `holds`: a person's hold (`draft_hold` `held`) only; a timeline the reader could not read yet (`unavailable`,
   `pending`) keeps the merge and Ready from being allowed but never sends a pull request back to draft.
 - `send_back`: whether a pull request out of draft would go back to it for that hold (`send_back`, `FactsAssessor`):
@@ -96,20 +106,20 @@ _FACTS = (
     "SELECT p.head_sha, f.head_sha, "
     + holds.FACTS
     + ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
-    f" r.read_error, r.read_failure, f.checks_read, now(), f.base_ref, {coordinator.UNCHANGED}, r.full_name"
-    " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    f" r.read_error, r.read_failure, f.checks_read, now(), f.base_ref, {coordinator.UNCHANGED}, f.proven_at,"
+    " r.full_name FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
 )
-"""The statement while the switch `records_decide` is off: the one from before the switch, with the repository's name
-last (`_REPO`)."""
+"""The statement while the switch `records_decide` is off: the one from before the switch, with the time of the proof
+and the repository's name last (`_PROVEN`, `_REPO`)."""
 _FACTS_RECORDED = (
     "SELECT p.head_sha, f.head_sha, "
     + holds.FACTS
     + ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
     " r.read_error, r.read_failure, f.checks_read, now(), f.base_ref, "
     + review_columns.COLUMNS
-    + f", (r.unlisted_at IS NULL AND r.coordinated), {coordinator.UNCHANGED}, r.full_name"
+    + f", (r.unlisted_at IS NULL AND r.coordinated), {coordinator.UNCHANGED}, f.proven_at, r.full_name"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
@@ -125,6 +135,8 @@ _UNCHANGED = 13
 _REPO = -1
 """The column of both statements with the repository's name, which `hubfacts.fresh` needs to refuse kept facts without
 the evidence a repository owes (`hubfacts.evidenced`, ADR-3826 amendment of 2026-12-29)."""
+_PROVEN = -2
+"""The column of both statements with `Assessment.proven_at`; null for facts of a hub from before the column."""
 
 
 def from_records(facts: conditions.Facts, row: Any) -> conditions.Facts:
@@ -134,10 +146,11 @@ def from_records(facts: conditions.Facts, row: Any) -> conditions.Facts:
     return review_columns.reviews_of(facts, row[13 : 13 + review_columns.COUNT])
 
 
-DETAILS, TIME_LIMIT, HELPERS = "check_details", "time_limit", "helpers"
+DETAILS, TIME_LIMIT, RUNNER, HELPERS = "check_details", "time_limit", "runner", "helpers"
 """The kept fact with what the check rows of a head do not say themselves (`agent_hub.automerge`): GitHub's IDs of the
-check runs the time limit of their job stopped - GitHub concludes such a run like a cancelled one - and the names of the
-helper jobs, which are no check. A build without it names no run (`time_limited`)."""
+check runs the time limit of their job stopped - GitHub concludes such a run like a cancelled one -, of those a failure
+of their runner or of GitHub ended (`coordinator.checks.ended_outside`), and the names of the helper jobs, which are no
+check. A build without it names no run (`time_limited`)."""
 _RED = (
     "SELECT kind, name, github_id FROM hub.core_check WHERE repo_id = %s AND head_sha = %s"
     " AND ((kind = 'check_run' AND status = 'completed' AND conclusion IS NOT NULL AND conclusion <> ALL(%s))"
@@ -147,14 +160,14 @@ _RED = (
 
 
 def time_limited(connection: Any, repo_id: UUID, head: str, base: str, kept: Mapping[str, Any]) -> tuple[int, ...]:
-    """GitHub's IDs of the red check runs of the head, sorted, when only the time limit of their job ended every one of
-    them (the kept fact `DETAILS`); empty when another check run or status of the head is red as well, or when the build
-    names none. The verdicts on A38, the hub's own statuses, the rows of the heavy runs (`checks.HEAVY_ROWS`) and
-    the helper jobs are no checks here either."""
+    """GitHub's IDs of the red check runs of the head, sorted, when only the time limit of their job, or a proven
+    failure of its runner or of GitHub (`RUNNER`), ended every one of them (the kept fact `DETAILS`); empty when another
+    check run or status of the head is red as well, or when the build names none. The verdicts on A38, the hub's own
+    statuses, the rows of the heavy runs (`checks.HEAVY_ROWS`) and the helper jobs are no checks here either."""
     details = kept.get(DETAILS)
     if not isinstance(details, Mapping):
         return ()
-    limited = {item for item in details.get(TIME_LIMIT) or () if type(item) is int}
+    limited = {item for key in (TIME_LIMIT, RUNNER) for item in details.get(key) or () if type(item) is int}
     if not limited:
         return ()
     ignored = policy.own_verdicts(base) | checks.HUB_STATUSES | {checks.HEAVY_ROWS}
@@ -313,6 +326,16 @@ def _outdated(connection: Any, pull: Pull, at: datetime) -> bool:
     return len(rows) > 1 or any(row[1] == "true" or row[0] > at + SHOWN_WITHIN for row in rows)
 
 
+def _named(triage: object) -> tuple[int, ...]:
+    """The IDs of the runs the fact `triage` names to re-run (`rerun`, `[[run id, attempt], ...]`); none without a
+    triage, and none at all when one entry is out of form."""
+    found = triage.get("rerun") if isinstance(triage, Mapping) else None
+    if not isinstance(found, list) or not all(isinstance(item, list) and item for item in found):
+        return ()
+    idents = tuple(item[0] for item in found)
+    return idents if all(type(ident) is int for ident in idents) else ()
+
+
 def assessment_of(
     facts: conditions.Facts, now: datetime, kept: Mapping[str, Any] | None = None, *, review2_after: bool = False
 ) -> Assessment:
@@ -325,12 +348,17 @@ def assessment_of(
     model_read = (kept or {}).get(hubfacts.REVIEW2_MODEL_READ)
     ready_hold = (kept or {}).get(hubfacts.READY_HOLD)
     refused = _refused(kept or {})
+    triage = (kept or {}).get("triage")
+    reruns = _named(triage)
     return Assessment(
         head_sha=str(facts.head_sha),
         review1=_review(facts.review1),
         review2=_review(facts.review2),
         review2_after=review2_after,
         light=_light(facts, kept or {}),
+        light_rerunnable=bool(reruns),
+        light_reruns=reruns,
+        light_rerun_waits=isinstance(triage, Mapping) and triage.get("going") is True,
         heavy_rows_open=checks.rows_state(kept or {}) in ("failure", checks.OPEN) or bool(refused),
         heavy_rows_unjudged=_unjudged(kept or {}),
         ignores_refused=tuple(sorted({reason for _row, reason in refused})),
@@ -352,14 +380,15 @@ def assessment_of(
 @dataclass(frozen=True)
 class Read:
     """The usable facts of a head (`FactsAssessor.read`): the facts the decisions take, the time of the statement that
-    read them, the kept facts as built, whether Review 2 follows the merge (`selfmerge.review2_after`) and whether the
-    head adds nothing to its base (`coordinator.UNCHANGED`)."""
+    read them, the kept facts as built, whether Review 2 follows the merge (`selfmerge.review2_after`), whether the
+    head adds nothing to its base (`coordinator.UNCHANGED`) and `Assessment.proven_at`."""
 
     facts: conditions.Facts
     now: datetime
     kept: Mapping[str, Any]
     after: bool
     unchanged: bool
+    proven_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -398,7 +427,7 @@ class FactsAssessor:
         if recorded:
             facts = from_records(facts, row)
         unchanged = row[_IN_SCOPE + 1 if records else _UNCHANGED] is True
-        return Read(facts, now, kept.facts, selfmerge.review2_after(kept.facts, base), unchanged)
+        return Read(facts, now, kept.facts, selfmerge.review2_after(kept.facts, base), unchanged, row[_PROVEN])
 
     def assess(self, connection: Any, pull: Pull) -> Assessment | None:
         """The assessment of the head, None without usable facts of it (`read`) for the base the view names."""
@@ -407,7 +436,7 @@ class FactsAssessor:
             return None
         kept = usable.kept
         found = assessment_of(usable.facts, usable.now, kept, review2_after=usable.after)
-        found = replace(found, unchanged=usable.unchanged or found.unchanged)
+        found = replace(found, unchanged=usable.unchanged or found.unchanged, proven_at=usable.proven_at)
         event = _ready_event(found.ready_hold)
         if found.holds and found.send_back is None and event is not None and event[0] == "hub":
             found = replace(found, send_back=_judged(connection, pull, found.ready_hold, event[1]))

@@ -5,6 +5,8 @@ ADR-1137 sections 2 and 3 finds the list before the first request) and every 10 
 `pulls.sync_overview` writes that list every second once it lags the overview setting of the core organization
 (ADR-1516 section 2, `agent_hub.pulls.sync.sync_overview`): the save of the setting no longer writes it (ADR-1191 V51).
 `pulls.read` is the pull reader (ADR-1137 sections 2 and 3, `agent_hub.pulls.reader`): one pass every second.
+`pulls.reconcile` reconciles the repositories apart from it, in the mirror process or in a lane of the hub (ADR-4716,
+`agent_hub.pulls.reconciler`).
 `pulls.ready` builds the facts a merge waits for beside it, at once by the event (ADR-2939, `agent_hub.pulls.ready`).
 
 `pulls.merge_obligations` reads every minute the merges of core pull requests the hub recorded and the core pull
@@ -28,15 +30,24 @@ code skips, and reads one (ADR-3234, `agent_hub.pulls.skips`).
 `pulls.covered_repos` keeps every minute which repositories of the owners of active webhooks are covered beside the core
 repositories, and `pulls.covered_read` reads their open pull requests, one pass every five seconds, in lanes and within
 the budget of each installation (ADR-4518, `agent_hub.pulls.covered`).
+
+`pulls.red_branches` judges the listed branches from the stored checks and lists, at once after an event, with a
+sweep every minute behind it: which one is red, since when and why (ADR-4679, `agent_hub.pulls.redbranch`).
+
+`pulls.covered_created` takes every pull request the platform created outside the core repositories into the same state,
+in whatever repository, as soon as its creation is registered, and wakes `pulls.covered_read` for it. It is woken too
+when a link's outcome is stored or a repository can no longer be read (ADR-4675, `agent_hub.pulls.covered.created`).
 """
 
 from __future__ import annotations
 
 from agent_hub.jobs import Job
-from agent_hub.pulls import history, linked, page_link, ready, skips
+from agent_hub.pulls import history, linked, page_link, ready, reconciler, skips
+from agent_hub.pulls.covered import created as covered_created
 from agent_hub.pulls.covered import reader as covered_reader
 from agent_hub.pulls.covered import repos as covered_repos
 from agent_hub.pulls.reader import PASS_SECONDS, read_pulls
+from agent_hub.pulls.redbranch import jobs as redbranch
 from agent_hub.pulls.sync import sync_overview, sync_repos
 from agent_hub.tasks.obligations import sweep_job
 
@@ -54,8 +65,9 @@ JOBS = (
         at_start=True,
     ),
     Job("pulls.read", PASS_SECONDS, read_pulls, initial_delay_seconds=PASS_SECONDS),
+    reconciler.JOB,
     ready.JOB,
-    Job("pulls.merge_obligations", OBLIGATION_INTERVAL_SECONDS, sweep_job),
+    Job("pulls.merge_obligations", OBLIGATION_INTERVAL_SECONDS, sweep_job, wakeable=True),
     Job(
         "pulls.sync_overview",
         OVERVIEW_INTERVAL_SECONDS,
@@ -68,9 +80,12 @@ JOBS = (
     skips.JOB,
     Job("pulls.covered_repos", covered_repos.PASS_SECONDS, covered_repos.run_job),
     Job(
-        "pulls.covered_read",
+        covered_created.READ_JOB,
         covered_reader.PASS_SECONDS,
         covered_reader.run_job,
         initial_delay_seconds=covered_reader.PASS_SECONDS,
+        wakeable=True,
     ),
+    Job(covered_created.JOB, covered_created.PASS_SECONDS, covered_created.run_job, wakeable=True),
+    redbranch.JOB,
 )

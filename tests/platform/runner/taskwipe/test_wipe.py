@@ -193,7 +193,7 @@ def wiper(rig: Rig) -> Wiper:
 AT = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
 COVERED = [
     *("branch_keeper", "browser_session", "context_blob_use", "context_object", "context_pr_involvement"),
-    *("context_pr_link", "github_archive_use"),
+    *("context_pr_link", "creation_post", "github_archive_use"),
     *("context_session", "credit_pause", "git_tree", "github_selection", "golden_switch_hold", "mac", "mac_erase"),
     *("mac_mirror", "merge_prep", "model_pause", "mode_driver", "moved_target", "operation", "operation_result"),
     *("operator_binding", "operator_origin", "orchestrator", "orchestrator_state", "ping", "platform_prompt"),
@@ -265,6 +265,9 @@ NOT_PER_TASK = {
     # 20261227132219_workvm_placement_end: a placement without a VM row
     "workvm_placement_end": "the end of a placement the hub has not taken yet, keyed by the placement, no session or"
     " task; the row goes once the hub took it",
+    # 20261231221100_workvm_unheard: keyed by the work VM, whose row takes it along (ON DELETE CASCADE)
+    "workvm_unheard": "a failure of a work VM for its next call, the platform's own sentence; it goes after that call"
+    " and with the VM's row, which the wipe deletes",
     "task_wipe": "the wipe's own row, deleted in the transaction that deletes the task's last rows",
 }
 
@@ -383,6 +386,11 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
         ),
         ("INSERT INTO runner.context_pr_link (operation_id, state) VALUES (%s, 'done')", (ids.op_pull,)),
         ("INSERT INTO runner.context_pr_involvement (operation_id, state) VALUES (%s, 'done')", (ids.op_pull,)),
+        (
+            "INSERT INTO runner.creation_post (id, operation_id, session_id, repo, head, base, sent_at)"
+            " VALUES (%s, %s, %s, 'o/r', 'o:h', 'main', %s)",
+            (uuid7(), ids.op_pull, ids.main, AT),
+        ),
         ("INSERT INTO runner.pr_outcome (operation_id, outcome) VALUES (%s, 'open')", (ids.op_pull,)),
         (
             "INSERT INTO runner.workvm (id, lima_name, slot, scope, task_id, session_id, requested_by, org_id, wg_id,"
@@ -1183,6 +1191,7 @@ LIVE: dict[str, str] = {
     "checkpoint": "UPDATE runner.context_session SET due_at = now() WHERE session_id = %(main)s",
     "upload": "UPDATE runner.context_object SET state = 'sealed' WHERE object_id = %(checkpoint)s",
     "usage": "INSERT INTO runner.usage_pending (session_id, item, first_wall) VALUES (%(child)s, '{}', 1)",
+    "runtime": "INSERT INTO runner.billing_item (body) VALUES (jsonb_build_object('session_id', %(child)s::text))",
     # an outbox item of the task held for a newer key epoch (its body is sealed with the task's key); the other half of
     # the gate, an item the hub has not acknowledged, holds the first attempt of the proof test of the local copies
     "outbox": "INSERT INTO runner.outbox_held (scope, scope_id, item_kind, event_id, body_ct, created_at, task_tag)"

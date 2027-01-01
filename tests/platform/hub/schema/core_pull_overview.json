@@ -3,13 +3,22 @@
     ["org_id", "uuid"],
     ["repos", "ARRAY"],
     ["set_by", "uuid"],
-    ["set_at", "timestamp with time zone"]
+    ["set_at", "timestamp with time zone"],
+    ["size", "integer"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["core_pull_overview_size", "A", ["row", "before", "insert", "update"], "core_pull_overview_size"]
+  ],
   "notes": {
     "columns": [
       "an organization's list of repositories of the open pull request overview (ADR-1516 section 1, migration",
-      "20261217195912_pull_overview)"
+      "20261217195912_pull_overview), and how many they are, stored for the reads before the first pass (KONZEPT",
+      "E-101, migration 20261231082400_pull_overview_size)"
+    ],
+    "triggers": [
+      "the number of the entries of the setting, set before every insert and update whichever code writes the row,",
+      "also in the replica role (KONZEPT E-101, migration 20261231082400_pull_overview_size; 4 = insert, 16 = update)"
     ]
   }
 }

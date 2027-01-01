@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.coordinator import light, machine
-from agent_hub.prflow import measured, store, unled
+from agent_hub.prflow import measured, runs, store, unled
 from agent_hub.prflow import plan as planner
 from agent_hub.prflow.events import View, fold, parse
 from agent_hub.prflow.plan import Assessment, Done, intent_key, plan
@@ -125,7 +125,35 @@ def test_light_checks_are_dispatched_once_after_a_clean_review_1() -> None:
     assert kinds(view(), verdict, done=done) == ["status"]
 
 
-def test_agent_budget_allows_the_first_dispatch_but_no_retry_or_recovery() -> None:
+def test_a_lost_start_is_recovered_once_where_retries_are_a_person_s() -> None:
+    """Only on facts proven until the start had its time to show, marked as the start of a head without a run, and so
+    the question after it. Red before: the question `ci_lost`, which nobody carries out."""
+    current, waited = view(repo="DFXswiss/agent"), timedelta(seconds=planner.CI_WAIT_SECONDS)
+    at = NOW - waited
+
+    def found(proven_at: datetime | None, **done: Any) -> list[planner.Intent]:
+        missing = assessment(light="missing", review2="missing", proven_at=proven_at)
+        kept = Done(**{"records": True, "dispatched_at": at, **done})
+        return [i for i in plan(current, missing, FULL, kept, now=NOW, budget=9).intents if i.kind != "status"]
+
+    for early in (None, at - timedelta(hours=1), at + runs.KNOWN_AFTER - timedelta(seconds=1)):
+        assert found(early) == []  # such facts prove nothing: wait for the next build
+        assert found(early, recovered=True) == []  # nor that the recovery brought no run
+    [recover] = found(at + runs.KNOWN_AFTER)
+    assert (recover.kind, recover.detail) == ("ci_recover", {"cycle": "0", "records": "true", planner.NO_RUN: "true"})
+    assert found(NOW, dispatched_at=at + timedelta(seconds=1)) == []  # the start still has its time
+    [asked] = found(at + runs.KNOWN_AFTER, recovered=True)
+    assert (asked.kind, asked.detail["reason"]) == ("ask", "ci_lost")
+    # a run that exists and is red is no lost start
+    red = assessment(light="failed", light_rerunnable=True, proven_at=NOW)
+    assert kinds(current, red, done=Done(records=True, dispatched_at=at)) == ["fix_checks", "status"]
+    # elsewhere the recovery needs no such proof and carries no mark
+    missing, done = assessment(light="missing", review2="missing"), Done(records=True, dispatched_at=at)
+    elsewhere = plan(view(), missing, FULL, done, now=NOW, budget=9).intents[0]
+    assert (elsewhere.kind, elsewhere.detail) == ("ci_recover", {"cycle": "0", "records": "true"})
+
+
+def test_agent_budget_allows_the_first_dispatch_but_no_retry_and_no_recovery_without_the_records() -> None:
     current = view(repo="DFXswiss/agent")
     missing = assessment(light="missing", review2="missing")
     assert kinds(current, missing) == ["ci_dispatch", "status"]
@@ -418,9 +446,9 @@ class Kept:
 @pytest.mark.parametrize(
     ("repo", "refused", "minutes"),
     [
-        ("DFXswiss/agent", 1, [0, 1]),  # the quota is back: one more start, no recovery
-        ("DFXswiss/agent", 99, [0, 1, 3, 7, 15, 31, 61]),
-        ("DFXswiss/app", 99, [0, 1, 3, 7, 15, 31, 61, 71]),  # the last one is its one recovery
+        ("DFXswiss/agent", 1, [0, 1, 11]),  # the quota is back: one more start, then its one recovery
+        ("DFXswiss/agent", 99, [0, 1, 3, 7, 15, 31, 61, 71]),
+        ("DFXswiss/app", 99, [0, 1, 3, 7, 15, 31, 61, 71]),
     ],
 )
 def test_a_start_the_rate_limit_refused_is_repeated_a_bounded_number_of_times(
@@ -435,7 +463,8 @@ def test_a_start_the_rate_limit_refused_is_repeated_a_bounded_number_of_times(
     for minute in range(120):
         now = NOW + timedelta(minutes=minute)
         done = store.read_done(kept, pull, now, records=True)
-        for intent in plan(current, missing, FULL, done, now=now, budget=9).intents:
+        built = replace(missing, proven_at=now)  # the most a build of this moment proves: GitHub itself was asked
+        for intent in plan(current, built, FULL, done, now=now, budget=9).intents:
             if planner.hub_starts(intent):
                 limited = len(started) < refused
                 row = (intent.key, intent.kind, HEAD, dict(intent.detail), now, now, True, store.LIVE)
@@ -472,7 +501,8 @@ def _follows(repo: str, attempts: list[Attempt]) -> tuple[planner.Intent, dateti
     for minutes in OFFSETS:
         now = last + timedelta(minutes=minutes)
         done = store.read_done(_recorded(attempts, now), pull, now, records=True)
-        for intent in plan(current, missing, FULL, done, now=now, budget=9).intents:
+        built = replace(missing, proven_at=now)  # the most a build of this moment proves: GitHub itself was asked
+        for intent in plan(current, built, FULL, done, now=now, budget=9).intents:
             if planner.hub_starts(intent) or intent.detail.get("reason") == "ci_lost":
                 return intent, now
     pytest.fail(f"{repo}: nothing follows {[(intent.kind, end) for intent, _, end in attempts]}")
@@ -515,10 +545,9 @@ def test_every_sequence_of_lost_starts_ends_in_a_start_a_recovery_or_the_questio
         waiting += [[*attempts, (intent, at, end)] for end in ENDS if end not in free or end not in ends]
     assert {("expired", "expired"), ("expired", "limited", "unsent", "stale", "expired")} <= asked
     assert ("expired", "stale") not in asked
-    recovers = repo == "DFXswiss/app"
-    assert (("done",) in asked, ("done", "done") in asked) == (not recovers, recovers)
-    assert (("done", "expired", "limited", "limited", "expired") in asked) is recovers
-    assert (("limited",) * 3 in asked, ("limited",) * 4 in asked) == (not recovers, recovers)
+    assert (("done",) in asked, ("done", "done") in asked) == (False, True)  # one recovery in both repositories
+    assert ("done", "expired", "limited", "limited", "expired") in asked
+    assert (("limited",) * 3 in asked, ("limited",) * 4 in asked) == (False, True)
 
 
 @BOTH
@@ -596,6 +625,15 @@ def test_a_recorded_rerun_that_never_ran_still_reaches_the_fix_once_the_run_may_
     rerun = intent_key(REPO, 7, HEAD, "ci_rerun")
     verdict = assessment(light="failed", review2="missing", light_rerunnable=False)
     assert kinds(view(), verdict, done=Done(keys=frozenset({rerun}))) == ["fix_checks", "status"]
+
+
+def test_a_recorded_rerun_waits_while_a_red_run_goes_and_is_fixed_after_its_time() -> None:
+    going = assessment(light="failed", review2="missing", light_rerunnable=False, light_rerun_waits=True)
+    recorded = Done(keys=frozenset({intent_key(REPO, 7, HEAD, "ci_rerun")}))
+    assert kinds(view(), going, done=recorded) == ["status"]
+    over = replace(recorded, rerun_at=NOW - timedelta(seconds=planner.RERUN_WAIT_SECONDS))
+    assert kinds(view(), going, done=replace(over, rerun_at=NOW)) == ["status"]
+    assert kinds(view(), going, done=over) == ["fix_checks", "status"]
 
 
 def test_an_unreadable_light_state_asks_a_person() -> None:

@@ -34,9 +34,11 @@ module names the sessions of each occasion:
   current version was named with, `agent_hub.subscriptions.accounts.same`). In the write, not in
   `credential_sessions`: the end of a mark is part of the write's fact, so it never waits for the decision after the
   answer (`agent_hub.models.pending`) nor depends on whether that decision succeeds;
-- `serving(...)` - new readings of some accesses reached the hub: the live sessions without an access that such an
-  access may serve (`unserved`) and whose order would change. An order without an access is no placement and names
-  no access key, so neither a limit nor a reading of an access leads to its session by that key;
+- `unserved(...)` - new readings of some accesses reached the hub, or an answered request ended the block of one: the
+  live sessions without an access that such an access may serve. A reading can end what left such a session without
+  one - the block of a record, a subscription used up without a known release -, and nothing else would tell: an order
+  without an access is no placement and names no access key, so neither a limit nor a reading of an access leads to its
+  session by that key;
 - `review(context)` - the periodic job `models.access_review` (`agent_hub.models.jobs`): release times pass without
   any event, so every `REVIEW_SECONDS` the hub decides again for the sessions whose wait has ended, and for the live
   sessions on a subscription of the organization: a release also ends by a membership, by the platform log or by a
@@ -54,7 +56,8 @@ module names the sessions of each occasion:
   logged and does not stop the others. Each pass then asks, once per organization with a waiting session and in a
   short transaction of its own, whether its subscriptions as a whole are out and tells the admins once per outage
   (`outage`): a waiting order that stays decides nothing again, so no decision would write that notice; an
-  organization that fails is logged and does not stop the others.
+  organization that fails is logged and does not stop the others. A step that finds a lock held longer than a moment is
+  left for a pass that follows soon (`agent_hub.jobs.turns`, ADR-4716 section 7).
 
 The worker and `review` bind the hub configuration the decision needs (`agent_hub.scheduler.settings.bind`: the
 platform root key and the model catalog), so an occasion decides in a hub process that placed no session yet. Every
@@ -76,6 +79,7 @@ import psycopg
 from agent_hub.config import HubConfig
 from agent_hub.credentials import records
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES
+from agent_hub.jobs import turns
 from agent_hub.models import access, limits, moves
 from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification, publish_rows
@@ -84,7 +88,7 @@ from agent_hub.scheduler import settings as bound
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.subscriptions.shared import KINDS as SUBSCRIPTION_KINDS
-from agent_hub.subscriptions.shared import SERVES_OWNER, admin_orgs_of, admin_private_of, released_in
+from agent_hub.subscriptions.shared import SERVES_OWNER, Release, admin_orgs_of, admin_private_of, released_in
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.scheduler")
@@ -99,6 +103,10 @@ PROGRAM_SUBSCRIPTIONS = {"openai_subscription": "openai"}
 KINDS = frozenset({SUBSCRIPTION, API_KEY}) | PROGRAM_KINDS
 """The credential kinds that are a model access."""
 REVIEW_SECONDS = 60.0
+REVIEWED: turns.Turns[UUID] = turns.Turns("models.access_review")
+"""The sessions of the review another transaction's lock left over (`agent_hub.jobs.turns`)."""
+TOLD: turns.Turns[UUID] = turns.Turns("models.access_review")
+"""The organizations whose notice of an outage another transaction's lock left over."""
 
 _ORDERED = (
     "SELECT s.id FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id"
@@ -140,8 +148,7 @@ _RENEWED = (
     " AND a.applied AND a.kind = 'subscription' AND a.source = 'own' ORDER BY s.id"
 )
 """The owner's live sessions among some that still run on the own subscription by an order a runner carried out:
-all of them are sessions of `_OF_OWNER`, whose task rows `credential_sessions` locks before it writes for any of
-them."""
+all of them are sessions of `_OF_OWNER`, whose task rows `end_blocks` locks before it writes for any of them."""
 
 
 def _sessions(connection: Connection, query: str, *values: object) -> list[UUID]:
@@ -194,7 +201,7 @@ def _renewed(
     program's record: the blocks of its key the hub kept by then end (`limits.renewed`; a block made after the store
     holds, also when the decision is made again later), and each live session that kept its order through the
     block gets the row `renewed` (module docstring; `access._holds` keeps such a session of either program). The
-    caller holds the task rows of all the owner's live sessions already (`credential_sessions`): the first row written
+    caller holds the task rows of all the owner's live sessions already (`end_blocks`): the first row written
     here takes the lock of the audit chain, and no task row may be locked after it - `lock_task` only reads a row
     this transaction holds."""
     blocked = limits.renewed(connection, owner, now, family, stored=stored)
@@ -228,17 +235,57 @@ def credential_sessions(
     if record is not None:
         found.update(limits.sessions_on(connection, [str(record)]))
         found.update(_waiting_for(connection, record, config))
-    asked = sorted(found)
+    if record is None and not removed:
+        end_blocks(connection, owner, kind, now, stored)
+    return sorted(found)
+
+
+def end_blocks(connection: Connection, owner: UUID, kind: str, now: datetime, stored: datetime) -> None:
+    """The owner's own record of `kind` was stored at `stored`: for a subscription, the blocks of its key end and the
+    sessions that ran on through them get their row (`_renewed`). Whether a block is there to end is looked up without a
+    lock first: most logins end none, and such a one takes neither the lock of the audit chain nor a task row, however
+    many live sessions its owner has (#4724)."""
     family = SUBSCRIPTION if kind == SUBSCRIPTION else PROGRAM_SUBSCRIPTIONS.get(kind)
-    if record is None and family is not None and not removed:
-        # every task row first, in one order: the rows `renewed` take the lock of the audit chain, and every other
-        # writer of a session takes its task row before that lock
-        access.lock_tasks(connection, asked)
-        # the second program's own record ends the blocks of its family's key alone (`limits.own_key`), and a pinned
-        # session that kept its order through such a block (`access._holds`) gets the row `renewed`, as the first
-        # program's
-        _renewed(connection, owner, now, None if family == SUBSCRIPTION else family, stored)
-    return asked
+    if family is None:
+        return
+    # the second program's own record ends the blocks of its family's key alone (`limits.own_key`), and a pinned
+    # session that kept its order through such a block (`access._holds`) gets the row `renewed`, as the first program's
+    further = None if family == SUBSCRIPTION else family
+    if not limits.renews(connection, owner, further, stored=stored):
+        return
+    # the lock of the audit chain and then every task row, in one order, before the first row `renewed` is written
+    access.lock_tasks(connection, _sessions(connection, _OF_OWNER, owner))
+    _renewed(connection, owner, now, further, stored)
+
+
+_STORED = (
+    "SELECT kind, requested_at FROM hub.access_pending WHERE user_id = %s AND decided_at IS NULL"
+    " AND occasion = 'credential' AND NOT removed AND record_id IS NULL ORDER BY pos"
+)
+"""The open rows of a person's own stored logins, by `access_pending_user_open` (`end_stored`)."""
+STORED_TRIES = 2
+"""How often `end_stored` looks at one stored login before the child is decided without it."""
+
+
+def end_stored(connection: Connection, owner: UUID, now: datetime) -> None:
+    """End the blocks that the own logins `owner` stored end while their rows of `hub.access_pending` are still open,
+    for the first decision of a child in the caller's transaction, which holds the lock of the audit chain: a child
+    never starts without an access only because the queue has not come to the login stored before it (#4724). Nearly
+    always one read of an index that finds nothing. The rows stay open for the live sessions, and the end of a block is
+    written once, whoever comes first. None of them ends at a time before its store: a login stored after `now` but
+    committed before this read ends its blocks at its own time. A login that cannot be looked at is tried once more, so
+    a passing failure does not decide the child by a block that is over; a lasting one is logged and holds no start. A
+    lock that is not free is the caller's (`turns.REFUSED`)."""
+    for kind, stored in connection.execute(_STORED, (owner,)).fetchall():
+        for _ in range(STORED_TRIES):
+            try:
+                with connection.transaction():  # a savepoint: a failure leaves the caller's transaction as it was
+                    end_blocks(connection, owner, str(kind), max(now, stored), stored)
+                break
+            except turns.REFUSED:
+                raise
+            except Exception as error:
+                LOG.warning("access.stored_login_failed kind=%s error=%s", kind, type(error).__name__)
 
 
 def _waiting_for(connection: Connection, record: UUID, config: HubConfig) -> list[UUID]:
@@ -269,14 +316,36 @@ def _with_private(connection: Connection, served: Iterable[str], config: HubConf
     return sorted(found | set(admin_private_of(connection, sorted(found), on=on)))
 
 
-def unserved(connection: Connection, keys: Sequence[str], config: HubConfig) -> list[UUID]:
+class Seen:
+    """What a drain of `agent_hub.models.pending` knows already within one read of open rows. Every one of these rows
+    was committed with its fact before the read, so whatever was read after it holds for all of them."""
+
+    def __init__(self) -> None:
+        self.looked: dict[UUID, datetime] = {}
+        """The sessions looked at or decided since the read, with the time they were judged at."""
+        self.released: dict[tuple[str, ...], list[Release]] = {}
+        """The subscriptions released for some organizations (`released_in`), read once per read of rows."""
+
+    def covers(self, session: UUID, fact: datetime) -> bool:
+        """The session was judged at a time that is not before `fact`: looking at it for `fact` finds nothing new."""
+        at = self.looked.get(session)
+        return at is not None and at >= fact
+
+
+def unserved(
+    connection: Connection,
+    keys: Sequence[str],
+    config: HubConfig,
+    verified: access.Verified | None = None,
+    seen: Seen | None = None,
+) -> list[UUID]:
     """The live sessions without an access that a new reading of the accesses `keys` (`limits.ACCESS_KEY`) may serve,
     by ID: for an owner's own subscription (`own:<owner>`, or `own:<family>:<owner>` of a further program's family)
     the owner's sessions; for a further subscription the sessions of the organizations the one rule releases it for
     (`released_in`, as `_waiting_for`), and those of its owner while its use names the own sessions (`_OWN_USE_OF`). An
     order without an access is no placement and names no access key (`access.applies`), so no reading of an access leads
     to its session by that key. The platform log is verified only when a session without an access exists and a key
-    needs it."""
+    needs it. `verified` and `seen`: the platform state and the releases the caller's drain read already."""
     orgs = [str(row[0]) for row in connection.execute(_WITHOUT_ORGS).fetchall()]
     if not orgs:
         return []
@@ -287,27 +356,15 @@ def unserved(connection: Connection, keys: Sequence[str], config: HubConfig) -> 
         owners += [str(row[0]) for row in connection.execute(_OWN_USE_OF, (sorted(records),)).fetchall()]
     found = set(_sessions(connection, _WITHOUT_OF, owners))
     if records:
-        platform = platform_state(connection, config.platform_root_key)
-        asked = _asked(connection, orgs, config)
-        released = released_in(connection, asked, platform, kinds=SUBSCRIPTION_KINDS)
+        kept = Seen() if seen is None else seen
+        asked = tuple(_asked(connection, orgs, config))
+        if asked not in kept.released:
+            platform = (verified or access.platform_once(config.platform_root_key))(connection)
+            kept.released[asked] = released_in(connection, asked, platform, kinds=SUBSCRIPTION_KINDS)
+        released = kept.released[asked]
         served = {org for release in released if str(release.id) in records for org in release.orgs()}
         found.update(_sessions(connection, _WITHOUT_IN, _with_private(connection, served, config)))
     return sorted(found)
-
-
-def serving(
-    connection: Connection, keys: Sequence[str], now: datetime, config: HubConfig, verified: access.Pass
-) -> list[UUID]:
-    """New readings of the accesses `keys` reached the hub (`agent_hub.models.outbox`), or an answered request ended
-    the block of one (trigger `observation`): the live sessions without an access they may serve (`unserved`) whose
-    order would change, to decide again. A reading can end what left such a session without an access - the block of
-    a record, a subscription used up without a known release -, and nothing else would tell: its
-    order names no access. Each session is looked at without any lock first (`access.changes`, with the pass
-    `verified` of the caller: the platform state, each organization's figure and the open holds are read once):
-    readings arrive all the time, and a session whose order stays takes no lock."""
-    found = unserved(connection, keys, config)
-    verified.holds.expect(found)
-    return [session for session in found if access.changes(connection, session, now, verified)]
 
 
 def review(context: Any) -> int:
@@ -320,43 +377,64 @@ def review(context: Any) -> int:
             due = sorted({*_sessions(connection, _DUE, now), *limits.undecided(connection, now)})
         # the looks read the open holds of all of them in one statement, only when the rule asks (ADR-1148 section 4)
         verified.holds.expect(due)
-        for session in due:
-            effects, notices = Effects(), list[Notification]()
-            try:
-                with connection.transaction():
-                    # a look without locks first: a session whose order stays holds up no placement
-                    if not access.changes(connection, session, context.clock(), verified):
-                        continue
-                with connection.transaction():
-                    access.decide_again(
-                        connection,
-                        [session],
-                        context.clock(),
-                        trigger=access.TIMER,
-                        effects=effects,
-                        notices=notices,
-                        verified=verified,
-                        # no request waits for the review: the hold by urgency begins and ends here (ADR-1148)
-                        after_answer=True,
-                    )
-            except Exception as error:
-                LOG.warning("access.review_failed session=%s error=%s", session, type(error).__name__)
-                continue
-            effects.flush()
-            publish_rows(notices, context.pool)
+        with REVIEWED.round() as pass_:
+            for session in pass_.turns(due):
+                with pass_.step(session) as wait_ms:
+                    _review_session(context, connection, session, verified, wait_ms)
         with connection.transaction():
             orgs = waiting_orgs(connection)
-        for org in orgs:
-            # one short transaction per organization, as per session: a failure stops no other organization, and the
-            # locks of a notice are held only while that organization's admins are told
-            try:
-                with connection.transaction():
-                    told = outage(connection, org, context.clock(), verified)
-            except Exception as error:
-                LOG.warning("access.review_outage_failed org=%s error=%s", org, type(error).__name__)
-                continue
-            publish_rows(told, context.pool)
+        with TOLD.round() as pass_:
+            for org in pass_.turns(orgs):
+                with pass_.step(org) as wait_ms:
+                    _review_outage(context, connection, org, verified, wait_ms)
     return len(due)
+
+
+def _review_session(context: Any, connection: Connection, session: UUID, verified: access.Pass, wait_ms: int) -> None:
+    """Decide one session of the review again when its order would change; a failure is logged and stops no other
+    session, a lock held longer than `wait_ms` is raised (`REVIEWED`)."""
+    effects, notices = Effects(), list[Notification]()
+    try:
+        with connection.transaction():
+            # a look without locks first: a session whose order stays holds up no placement
+            if not access.changes(connection, session, context.clock(), verified):
+                return
+        with connection.transaction():
+            turns.bound(connection, wait_ms)
+            access.decide_again(
+                connection,
+                [session],
+                context.clock(),
+                trigger=access.TIMER,
+                effects=effects,
+                notices=notices,
+                verified=verified,
+                # no request waits for the review: the hold by urgency begins and ends here (ADR-1148)
+                after_answer=True,
+            )
+    except turns.REFUSED:
+        raise
+    except Exception as error:
+        LOG.warning("access.review_failed session=%s error=%s", session, type(error).__name__)
+        return
+    effects.flush()
+    publish_rows(notices, context.pool)
+
+
+def _review_outage(context: Any, connection: Connection, org: UUID, verified: access.Pass, wait_ms: int) -> None:
+    """Tell the admins of one organization of an outage (`outage`) in one short transaction, as per session: a failure
+    stops no other organization, and the locks of a notice are held only while that organization's admins are told; a
+    lock held longer than `wait_ms` is raised (`TOLD`)."""
+    try:
+        with connection.transaction():
+            turns.bound(connection, wait_ms)
+            told = outage(connection, org, context.clock(), verified)
+    except turns.REFUSED:
+        raise
+    except Exception as error:
+        LOG.warning("access.review_outage_failed org=%s error=%s", org, type(error).__name__)
+        return
+    publish_rows(told, context.pool)
 
 
 _WAITS_ORGS = (

@@ -34,8 +34,10 @@ from .support import (
     FORK,
     GITHUB,
     LEAD,
+    MAKER,
     NAMED,
     REMOVED,
+    REMOVED_MAKER,
     SECOND,
     SUITE,
     THIRD,
@@ -107,9 +109,9 @@ def test_a_session_a_member_without_the_right_and_a_stranger_are_refused(estate:
 
 def test_a_writer_of_a_task_of_the_pull_request_starts_on_its_branch(estate: Estate) -> None:
     estate.pull(7)
-    refused = estate.start(estate.scene.reader, "visual-update.yml", "feature", repo=APP)
+    refused = estate.start(estate.scene.reader, MAKER, "feature", repo=APP)
     assert refused == (403, {"error": "forbidden", "detail": {"reason": "wg_write"}})
-    status, body = estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)
+    status, body = estate.start(estate.scene.writer, MAKER, "feature", repo=APP)
     assert (status, body["number"], body["head_sha"]) == (200, 7, HEAD), body
 
 
@@ -118,8 +120,8 @@ def test_an_admin_of_the_organization_needs_no_workgroup_of_the_pull_request(est
     for table in ("core_pull", "gh_pull"):  # the link stays at 7, so no task is linked to 8
         estate.desk.execute(f"UPDATE hub.{table} SET number = 8")
     estate.review(8)
-    assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 403
-    assert estate.start(estate.scene.admin, "visual-update.yml", "feature", repo=APP)[0] == 200
+    assert estate.start(estate.scene.writer, MAKER, "feature", repo=APP)[0] == 403
+    assert estate.start(estate.scene.admin, MAKER, "feature", repo=APP)[0] == 200
 
 
 def test_a_repository_or_request_of_another_organization_does_not_exist(estate: Estate) -> None:
@@ -212,29 +214,29 @@ def test_a_pair_off_the_reviewed_list_is_refused(estate: Estate, workflow: str, 
 def test_the_branch_must_be_kept_or_the_head_of_one_own_open_pull_request(estate: Estate) -> None:
     admin = estate.scene.admin
 
-    def visual(branch: str = "feature") -> tuple[int, Any]:
-        return estate.start(admin, "visual-update.yml", branch, repo=APP)
+    def asked(branch: str = "feature") -> tuple[int, Any]:
+        return estate.start(admin, MAKER, branch, repo=APP)
 
     estate.desk.execute("UPDATE hub.core_branch SET head_sha = NULL WHERE name = 'staging'")
     assert estate.start(admin, branch="staging") == refusal("branch_unknown")
     estate.desk.execute("UPDATE hub.core_branch SET unlisted_at = now() WHERE name = 'main'")
     assert estate.start(admin, branch="main") == refusal("branch_unknown")
-    assert visual() == refusal("no_open_pull")
+    assert asked() == refusal("no_open_pull")
     estate.pull(1, branch="fork", head_repository=FORK)
-    assert visual("fork") == refusal("fork_head")
+    assert asked("fork") == refusal("fork_head")
     estate.pull(2, branch="unseen", head_repository=None)
-    assert visual("unseen") == refusal("head_unknown")
+    assert asked("unseen") == refusal("head_unknown")
     estate.pull(3)
     estate.pull(4, head_repository=FORK)  # a fork's branch of the same name is not in the way
-    assert visual()[0] == 200
+    assert asked()[0] == 200
     estate.pull(5, branch="twice")
     estate.pull(6, branch="twice")
-    assert visual("twice") == refusal("several_pulls")
+    assert asked("twice") == refusal("several_pulls")
     estate.desk.execute("UPDATE hub.core_pull SET state = 'closed'")
-    assert visual() == refusal("no_open_pull")
+    assert asked() == refusal("no_open_pull")
 
 
-ON_A_PULL = [(AGENT, "platform-static.yml"), (APP, "visual-update.yml")]
+ON_A_PULL = [(AGENT, "platform-static.yml"), (APP, MAKER)]
 """A light check and an artefact workflow, each of a repository that has it."""
 
 
@@ -290,9 +292,9 @@ def test_a_reviewed_head_counts_only_while_both_witnesses_name_it(estate: Estate
     """Red before: the review of the reader's older row started the branch, whatever the mirror already held of it."""
     change, reason = DOUBTS[name]
     estate.pull(7)
-    run = estate.run(name=APP, file="visual-update.yml", branch="feature", head=HEAD, event="push")
+    run = estate.run(name=APP, file=MAKER, branch="feature", head=HEAD, event="push")
     estate.desk.execute(change)
-    assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP) == refusal(reason)
+    assert estate.start(estate.scene.writer, MAKER, "feature", repo=APP) == refusal(reason)
     assert estate.rerun(estate.scene.writer, run, repo=APP) == refusal(reason)
     assert estate.stored() == []
 
@@ -303,19 +305,19 @@ def test_a_waiting_delivery_of_a_pull_request_holds_its_branches(estate: Estate)
     estate.pull(7)
     estate.delivery("issue_comment")
     estate.delivery("pull_request", name=AGENT)
-    assert estate.start(writer, "visual-update.yml", "feature", repo=APP)[0] == 200
+    assert estate.start(writer, MAKER, "feature", repo=APP)[0] == 200
     estate.release()
     estate.delivery("pull_request")
-    assert estate.start(writer, "visual-update.yml", "feature", repo=APP) == refusal("head_unknown")
+    assert estate.start(writer, MAKER, "feature", repo=APP) == refusal("head_unknown")
 
 
 def test_a_late_projector_holds_every_branch_of_a_pull_request(estate: Estate) -> None:
     estate.pull(7)
     estate.delivery("issue_comment", ago=30)
-    assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP) == refusal("head_unknown")
+    assert estate.start(estate.scene.writer, MAKER, "feature", repo=APP) == refusal("head_unknown")
 
 
-MOVED, VISUAL = "e" * 40, "visual-update.yml"
+MOVED = "e" * 40
 
 
 @pytest.mark.parametrize("projected", [False, True])
@@ -323,19 +325,19 @@ def test_a_delivered_push_holds_its_branch_until_the_reader_confirms_the_head(es
     """Red before: both witnesses still named the reviewed head after the push, so the branch started at its new one."""
     writer = estate.scene.writer
     estate.pull(7)
-    run = estate.run(name=APP, file=VISUAL, branch="feature", head=HEAD, event="push")
+    run = estate.run(name=APP, file=MAKER, branch="feature", head=HEAD, event="push")
     estate.desk.execute("UPDATE hub.core_repo SET reconciled_at = %s", estate.hub.clock())
     estate.push(MOVED, projected=projected)
-    assert estate.start(writer, VISUAL, "feature", repo=APP) == refusal("head_unknown")
+    assert estate.start(writer, MAKER, "feature", repo=APP) == refusal("head_unknown")
     assert estate.rerun(writer, run, repo=APP) == refusal("head_unknown")
     estate.read(7, by="delivery")  # GitHub may have sent it before the push
-    assert estate.start(writer, VISUAL, "feature", repo=APP) == refusal("head_unknown")
+    assert estate.start(writer, MAKER, "feature", repo=APP) == refusal("head_unknown")
     estate.read(7)  # GitHub may still show the old head right after the push
-    assert estate.start(writer, VISUAL, "feature", repo=APP) == refusal("head_unknown")
+    assert estate.start(writer, MAKER, "feature", repo=APP) == refusal("head_unknown")
     assert estate.rerun(writer, run, repo=APP) == refusal("head_unknown")
     assert estate.stored() == []
     estate.settle(7)
-    assert estate.start(writer, VISUAL, "feature", repo=APP)[0] == 200
+    assert estate.start(writer, MAKER, "feature", repo=APP)[0] == 200
 
 
 GRACE = target.GRACE.total_seconds()
@@ -355,7 +357,7 @@ def test_only_a_read_after_the_grace_confirms_the_head(
         estate.desk.execute("UPDATE hub.core_repo SET reconciled_at = %s", estate.hub.clock())
     else:
         estate.read(7, after=after)
-    answer = estate.start(estate.scene.writer, VISUAL, "feature", repo=APP)
+    answer = estate.start(estate.scene.writer, MAKER, "feature", repo=APP)
     assert answer[0] == 200 if free else answer == refusal("head_unknown"), answer
 
 
@@ -366,11 +368,11 @@ def test_only_a_push_of_the_branch_to_another_commit_holds_it(estate: Estate) ->
     estate.push(MOVED, ref="refs/heads/other")
     estate.push(MOVED, ref="refs/tags/feature")
     estate.push(MOVED, name=AGENT)
-    assert estate.start(writer, VISUAL, "feature", repo=APP)[0] == 200
+    assert estate.start(writer, MAKER, "feature", repo=APP)[0] == 200
     estate.release()
 
     def held() -> bool:
-        found = estate.start(writer, VISUAL, "feature", repo=APP) == refusal("head_unknown")
+        found = estate.start(writer, MAKER, "feature", repo=APP) == refusal("head_unknown")
         estate.settle(7)
         return found
 
@@ -390,7 +392,7 @@ def test_more_pushes_than_are_read_hold_the_branch(estate: Estate, monkeypatch: 
     estate.pull(7)
     estate.push(HEAD)
     monkeypatch.setattr(target, bound, 1)
-    assert estate.start(estate.scene.writer, VISUAL, "feature", repo=APP) == refusal("head_unknown")
+    assert estate.start(estate.scene.writer, MAKER, "feature", repo=APP) == refusal("head_unknown")
 
 
 def test_large_pushes_of_other_branches_hold_nothing(estate: Estate, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -402,12 +404,12 @@ def test_large_pushes_of_other_branches_hold_nothing(estate: Estate, monkeypatch
         estate.push(MOVED, ref=ref)
     with monkeypatch.context() as patch:
         patch.setattr(target, "PUSH_BYTES", 1)
-        assert estate.start(writer, VISUAL, "feature", repo=APP)[0] == 200
+        assert estate.start(writer, MAKER, "feature", repo=APP)[0] == 200
     estate.release()
     escaped = json.dumps({"ref": "refs/heads/feature", "after": MOVED}).replace("/", "\\/")
     for body in (escaped, json.dumps({"after": MOVED, "ref": "refs/heads/feature"})):
         estate.delivery("push", body=body.encode())
-        assert estate.start(writer, VISUAL, "feature", repo=APP) == refusal("head_unknown")
+        assert estate.start(writer, MAKER, "feature", repo=APP) == refusal("head_unknown")
         estate.settle(7)
 
 
@@ -416,13 +418,13 @@ def test_forks_never_hide_a_pull_request_of_the_repository_itself(estate: Estate
     writer = estate.scene.writer
     for number in range(1, target.PULLS_MAX + 1):
         estate.pull(number, head_repository=FORK, reviewed=False)
-    assert estate.start(writer, VISUAL, "feature", repo=APP) == refusal("fork_head")
+    assert estate.start(writer, MAKER, "feature", repo=APP) == refusal("fork_head")
     estate.pull(20)
-    status, body = estate.start(writer, VISUAL, "feature", repo=APP)
+    status, body = estate.start(writer, MAKER, "feature", repo=APP)
     assert (status, body.get("number")) == (200, 20), body
     estate.release()
     estate.pull(21)
-    assert estate.start(writer, VISUAL, "feature", repo=APP) == refusal("several_pulls")
+    assert estate.start(writer, MAKER, "feature", repo=APP) == refusal("several_pulls")
 
 
 # --- a re-run ---
@@ -511,7 +513,7 @@ def test_an_unfinished_run_holds_its_branch_whoever_started_it(estate: Estate) -
 def test_only_what_may_still_run_holds_a_branch(estate: Estate) -> None:
     admin = estate.scene.admin
     estate.run(file="platform-static.yml", status="queued")  # a light check
-    estate.run(name=APP, file="visual-update.yml", status="queued")  # another repository
+    estate.run(name=APP, file=MAKER, status="queued")  # another repository
     estate.run(status="queued", ago=slots.ENDED_AFTER + timedelta(minutes=1))  # its end was lost long ago
     ended = estate.run(status="in_progress")
     estate.run(ident=ended, attempt=2)  # its newest attempt has ended
@@ -581,6 +583,28 @@ def test_a_run_of_a_removed_heavy_workflow_holds_nothing_and_never_runs_again(es
     assert estate.rerun(admin, ended, all=True) == refusal("not_permitted")
     shown = {run["id"]: (run["workflow"], run["kind"]) for run in estate.overview(admin)[1]["runs"]}
     assert shown[ended] == (REMOVED, None)
+
+
+def test_a_run_of_the_removed_baseline_workflow_stays_readable_and_never_runs_again(estate: Estate) -> None:
+    """`APP` made its visual baselines in a workflow once. Its past runs are still shown, whatever branch still has the
+    file, and the hub offers no start or re-run of it anywhere."""
+    admin = estate.scene.admin
+    estate.pull(7)
+    for branch in ("feature", "develop", "staging", "main"):
+        assert estate.start(admin, REMOVED_MAKER, branch, repo=APP) == refusal("not_permitted")
+        head = HEAD if branch == "feature" else LEAD
+        run = estate.run(name=APP, file=REMOVED_MAKER, branch=branch, head=head, event="push")
+        assert estate.rerun(admin, run, repo=APP) == refusal("not_permitted")
+        assert estate.rerun(admin, run, repo=APP, all=True) == refusal("not_permitted")
+        status, body = estate.overview(admin, repo=APP, branch=branch)
+        assert status == 200, body
+        assert [(item["id"], item["workflow"], item["kind"], item["conclusion"]) for item in body["runs"]] == [
+            (run, REMOVED_MAKER, None, "failure")
+        ]
+        assert REMOVED_MAKER not in {item["workflow"] for item in body["workflows"]}
+    assert estate.stored() == []
+    estate.run(name=APP, file=REMOVED_MAKER, branch="feature", head=HEAD, status="in_progress")
+    assert estate.start(admin, MAKER, "feature", repo=APP)[0] == 200  # one that still runs holds no slot
 
 
 def test_the_same_light_check_twice_on_one_branch_is_refused(estate: Estate) -> None:

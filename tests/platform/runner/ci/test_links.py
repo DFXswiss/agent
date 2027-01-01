@@ -4,6 +4,7 @@ keys); the hub is an in-memory double that answers like `GET /v1/device/pr-links
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -242,8 +243,8 @@ def test_only_the_named_organization_is_asked(world: World) -> None:
 def test_a_hub_that_cannot_answer_ends_the_lookup(world: World) -> None:
     async def body(pulls: HubPulls, hub: FakeHub, logs: list[str]) -> None:
         hub.link(NEW_KEY, WG, 2)
-        hub.fail = [HubRefusal(503, "unavailable"), HubTransportError("hub_unreachable", cause="ConnectError")]
-        for _ in range(2):
+        for failure in (HubRefusal(503, "unavailable"), HubTransportError("hub_unreachable", cause="ConnectError")):
+            hub.fail = [failure]  # one of the two epochs' questions, which are asked together
             with pytest.raises(LinkRefused, match="hub_unavailable"):
                 await pulls.find(REPO, 7)
         assert logs == [
@@ -253,6 +254,26 @@ def test_a_hub_that_cannot_answer_ends_the_lookup(world: World) -> None:
         assert await pulls.find(REPO, 7) == Owner(ORG, WG, PR_TASK, PR_SESSION)
 
     _run(world, body, (ORG, WG))
+
+
+def test_a_slow_hub_is_waited_for_once_and_not_once_per_link(world: World) -> None:
+    """The hub answers no question before all three of the lookup have reached it: asked one after the other, the first
+    would wait for ever."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, _logs: list[str]) -> None:
+        hub.link(OTHER_KEY, OTHER_WG, 1)
+        together = asyncio.Barrier(3)
+        answer = hub.request
+
+        async def slow(method: str, target: str, body: object | None = None) -> dict[str, object]:
+            await together.wait()
+            return await answer(method, target, body)
+
+        hub.request = slow  # type: ignore[method-assign]
+        async with asyncio.timeout(10):
+            assert await pulls.find(REPO, 7) == Owner(OTHER_ORG, OTHER_WG, PR_TASK, PR_SESSION)
+
+    _run(world, body)
 
 
 def test_a_device_without_workgroups_or_keys_asks_nothing(world: World) -> None:

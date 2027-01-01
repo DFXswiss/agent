@@ -50,6 +50,7 @@ async function tab(
     noSession?: boolean;
     /** The task page at the orchestrator's address `/orchestrator` while this org is selected (ADR-763 §3a). */
     hostedWhile?: string;
+    locale?: 'en' | 'de';
   } = {},
 ) {
   const t = await taskWorld({ member: options.member ?? false });
@@ -67,7 +68,12 @@ async function tab(
   t.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({ operations: [], next_before: null }));
   t.client.on('GET /v1/me/credentials', () => ({ credentials: [] }));
   if (options.hostedWhile === undefined) {
-    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=terminal`);
+    mount(
+      t,
+      [{ path: '/o/:org/t/:task', element: <TaskScreen /> }],
+      `/o/${t.org}/t/${TASK}?tab=terminal`,
+      options.locale,
+    );
   } else {
     setActiveOrg(t.store, options.hostedWhile);
     mount(
@@ -1126,6 +1132,33 @@ describe('prompts, sessions and the frame of the tab', () => {
     await tab({ task: { combination }, session: { state: 'vm_ready', agent_version: null } });
     expect(screen.getByTestId('terminal.start.head')).toHaveTextContent('Starting Codex in a VM');
   });
+
+  it.each([
+    ['en', 'Agent program', 'the agent'],
+    ['de', 'Agentenprogramm', 'der Agent'],
+  ] as const)(
+    'names no program of a task whose row names none, in the tab, the header and the lines: %s',
+    async (locale, name, agent) => {
+      // the row of an older hub: neither `agent_program` nor a combination (contracts/changes/TASK-AGENT-PROGRAM.md)
+      const t = await tab({ task: { agent_program: undefined }, session: { agent_version: '2.1.330' }, locale });
+      expect(t.store.getState().tasks.tasks[TASK]).not.toHaveProperty('combination');
+      expect(t.store.getState().tasks.tasks[TASK]?.agent_program).toBeUndefined();
+      // the tab keeps its place under the neutral name
+      expect(screen.getByTestId('task.tabs.terminal')).toHaveTextContent(new RegExp(`^${name}$`));
+      const header = await screen.findByTestId('claude.header');
+      expect(within(header).getByTestId('claude.header.name')).toHaveTextContent(new RegExp(`^${name} v2\\.1\\.330$`));
+      // no logo column: no program is assumed for it
+      expect(header.querySelector('[aria-hidden="true"]')).toBeNull();
+      for (const registered of ['Claude Code', 'Codex']) {
+        expect(screen.getByTestId('task.tabs')).not.toHaveTextContent(registered);
+        expect(header).not.toHaveTextContent(registered);
+      }
+      // the lines of the protocol speak of "the agent"
+      const cut = { name: 'Write', input: '{"file_path":"/srv/sessions/x/work/b.ts"}', is_error: true };
+      put(t, event(t, 'session.tool', { ...cut, tool_use_id: 'cut', result_summary: 'interrupted' }));
+      expect(await screen.findByText(`Interrupted · What should ${agent} do instead?`)).toBeInTheDocument();
+    },
+  );
 
   it("withdraws an own waiting prompt, reports a refusal, and offers no withdrawal of another person's", async () => {
     const t = await tab();

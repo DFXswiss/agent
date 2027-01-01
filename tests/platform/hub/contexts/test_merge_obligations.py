@@ -30,6 +30,7 @@ from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, e
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, links
 from tests.platform.hub.contexts.test_pr_links import post as link
 from tests.platform.hub.contexts.test_pr_outcomes import answer, idle, item, report, task_row
+from tests.platform.hub.held_lock import brief, held, passes_until, queued
 from tests.platform.hub.orgs.support import new_id
 
 OTHER_ID = "01930033-0000-7000-8000-000000000099"
@@ -702,6 +703,51 @@ def test_the_hub_opens_an_obligation_of_a_core_pull_request_merged_without_revie
     assert body["items"][0]["task"] == {"task_id": task, "state": "completed"}
     assert obligation(body)["state"] == "met"
     assert sweep(checkpoints) == 0
+
+
+def test_a_held_audit_lock_neither_holds_the_job_nor_loses_an_obligation(checkpoints: Checkpoints) -> None:
+    """ADR-4716 section 7: a merge that owes something new is left over within a moment and booked by the next pass;
+    once it is booked, a pass that would write nothing asks for no lock at all."""
+    task, session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    assert link(checkpoints, session)[0] == 200
+    idle(checkpoints, task, session)
+    core_pull(checkpoints, repo, 7, review1=NONE, review2=NONE)
+    core_task(checkpoints, repo, 7, task)
+    pool = checkpoints.outbox.hub.pool
+    with held(pool):
+        assert brief(lambda: sweep(checkpoints)) == 0
+    assert kinds(checkpoints) == []
+    assert obligations.SWEEP.left() == {(repo, 7): 1}
+    assert sweep(checkpoints) == 1
+    assert kinds(checkpoints) == [("facts", "hub", "missing", "missing", None, None)]
+    assert obligations.SWEEP.left() == {}
+    with held(pool), held(pool, obligations.LOCK_KEY):
+        assert brief(lambda: sweep(checkpoints)) == 1
+        assert obligations.SWEEP.left() == {}
+
+
+def test_the_job_books_every_obligation_while_writers_queue_for_the_audit_lock(checkpoints: Checkpoints) -> None:
+    """ADR-4716 section 7: the audit lock is never free and several writers wait for it; every merge that owes a
+    review is booked all the same, each once."""
+    task, session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    assert link(checkpoints, session)[0] == 200
+    idle(checkpoints, task, session)
+    numbers = [7, 8, 9]
+    for number in numbers:
+        core_pull(checkpoints, repo, number, review1=NONE, review2=NONE)
+        core_task(checkpoints, repo, number, task)
+
+    def booked() -> list[int]:
+        return sorted(row[4] for row in kept(checkpoints))
+
+    with queued(checkpoints.outbox.hub.config.database):
+        passes_until(lambda: booked() == numbers, lambda: sweep(checkpoints))
+    assert sweep(checkpoints) == len(numbers)
+    assert booked() == numbers
+    assert kinds(checkpoints) == [("facts", "hub", "missing", "missing", None, None)] * len(numbers)
+    assert obligations.SWEEP.left() == {}
 
 
 def test_the_fallback_of_another_task_of_the_core_pull_request_reaches_the_reporting_link(

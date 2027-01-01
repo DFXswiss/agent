@@ -1,6 +1,6 @@
 """U-HUB-ghmirror (timing, ADR-1191): every statement of the mirror's projector, of its comparison, of its figures and
-of its rebuilder stays within 100 ms on each single call, on a real PostgreSQL, at the volume plan section 9 names - 50
-repositories and 50 000 pull requests.
+of its rebuilder stays within the maximum on each single call, on a real PostgreSQL, at the volume plan section 9 names
+- 50 repositories and 50 000 pull requests.
 
 The jobs run outside every request, but each of their statements holds rows a request may need, so each one is bounded
 like a request's (ADR-1191 section 3, plan section 9: "every statement of the projector ... is timed as a job's
@@ -45,11 +45,12 @@ import pytest
 
 from agent_doubles.github import webhooks as gh
 from agent_hub.ghmirror import cli, compare, figures, projector, rebuild, store, totals
+from agent_hub.http import maximum
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.ghmirror.support import Sent, deliver, double, pull, retotal
 from tests.platform.hub.quiet import quiet
 
-BOUND = 0.100
+BOUND = maximum.DEFAULT_SECONDS
 CALLS = 20
 REPOS = 50
 KNOWN_REPOS = 2_000
@@ -359,7 +360,7 @@ def _page_rows(writer: psycopg.Connection[Any]) -> None:
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_mirror_stays_within_100_ms(
+def test_every_statement_of_the_mirror_stays_within_the_maximum(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     _seed(owner)
@@ -863,9 +864,9 @@ def _sized(payload: dict[str, Any], size: int) -> dict[str, Any]:
 
 
 @pytest.mark.timing
-def test_a_rebuild_replays_each_stored_delivery_in_a_step_within_100_ms(writer: psycopg.Connection[Any]) -> None:
+def test_a_rebuild_replays_each_stored_delivery_in_a_step_within_the_maximum(writer: psycopg.Connection[Any]) -> None:
     """Each step of a rebuild - its start, each batch of its clearing, each replayed delivery - is one transaction
-    within 100 ms; the replay's time per stored delivery is printed (hub-call-inventory/F-PR2110.md cites it)."""
+    within the maximum; the replay's time per stored delivery is printed (hub-call-inventory/F-PR2110.md cites it)."""
     sent = []
     for index in range(REPLAYED):
         number = index % 50 + 1

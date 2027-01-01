@@ -28,6 +28,7 @@ from agent_hub.handling import settings as handling_settings
 from agent_hub.release import review_close, review_page, review_runs
 from agent_hub.release.jobs import JOBS
 from agent_hub.sessions.effects import Effects
+from tests.platform.hub.agents.support import agent_client, revoke_after_gate
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.merging.support import (
@@ -120,7 +121,7 @@ class Page:
                 NUMBER,
                 self.desk.org,
                 head,
-                Jsonb({"fork": found, "heavy_rows_v2": "success"}),
+                Jsonb({"fork": found, "heavy_rows_v2": "success", "rules_files": "none"}),
             ),
         )
 
@@ -963,13 +964,77 @@ def test_other_deploy_targets_do_not_hide_the_workgroup_of_the_bound_one(page: P
     assert page.read()["start_in"] == others[:most]
 
 
-@pytest.mark.parametrize("client", [session_client, local_client, hosted_client])
-def test_no_agent_starts_a_review(page: Page, client: Callable[[Checkpoints, str], Any]) -> None:
-    """Not the agent of a session, not one a person connected, not the hosted orchestrator, all of the person with the
-    grant: only the person's own click does."""
+FULL_ACCESS = pytest.mark.parametrize("client", [local_client, hosted_client])
+"""The two agents with full access: one the person connected, and the hosted orchestrator."""
+
+
+@FULL_ACCESS
+@pytest.mark.parametrize("kind", [RELEASE, SECURITY])
+def test_an_agent_with_full_access_starts_a_review_like_its_person(
+    page: Page, client: Callable[[Checkpoints, str], Any], kind: str
+) -> None:
+    """The review is the person's: the same row as after their click, and the audit names the person and the agent. Red
+    on the state before: every agent was refused."""
     agent = client(page.checkpoints, page.writer.id)
+    status, made = page.post(page.body(page.asked(kind)), agent)
+    assert status == 200, made
+    task = made["task"]["task_id"]
+    assert page.runs() == [(task, kind, HEAD, "running", None)]
+    assert page.desk.rows("SELECT person_id::text FROM hub.release_review_run") == [(page.writer.id,)]
+    assert (page.shown(kind)["state"], page.shown(kind)["task"]["id"]) == ("running", task)
+    [(actor_kind, person, acting)] = page.desk.rows(
+        "SELECT actor_kind, actor_id::text, agent_id FROM hub.audit WHERE action = %s", review_runs.AUDIT
+    )
+    assert (actor_kind, person) == ("user", page.writer.id)
+    assert page.desk.rows("SELECT user_id::text FROM hub.agent WHERE id = %s", acting) == [(page.writer.id,)]
+    # the person finds the agent's review as their own
+    assert page.refused(page.body(page.asked(kind))) == conflict("exists")
+
+
+def test_no_agent_of_a_session_starts_a_review(page: Page) -> None:
+    """Although its person has the grant: no session orders its own review."""
+    agent = session_client(page.checkpoints, page.writer.id)
     status, body = page.refused(page.body(page.asked()), agent)
     assert (status, body["error"]) == (403, "mode_needs_instruction")
+
+
+@FULL_ACCESS
+def test_an_agent_starts_no_review_its_person_may_not_start(
+    checkpoints: Checkpoints, client: Callable[[Checkpoints, str], Any]
+) -> None:
+    """Without the person's grant, and also while another person has one."""
+    page = Page.opened(checkpoints, granted=False)
+    agent = client(checkpoints, page.writer.id)
+    assert page.refused(page.body(page.asked()), agent) == (403, FORBIDDEN)
+    page.grant(page.desk.scene.admin)
+    assert page.refused(page.body(page.asked()), agent) == (403, FORBIDDEN)
+
+
+@FULL_ACCESS
+def test_another_persons_agent_takes_nothing_from_the_grant(
+    page: Page, client: Callable[[Checkpoints, str], Any]
+) -> None:
+    admin = page.desk.scene.admin
+    agent = client(page.checkpoints, admin.id)
+    assert page.refused(page.body(page.asked(), admin), agent) == (403, FORBIDDEN)
+
+
+def test_a_revoked_agent_of_the_person_starts_no_review(page: Page) -> None:
+    agent = agent_client(page.desk.hub, UUID(page.writer.id), state="revoked")
+    status, body = page.refused(page.body(page.asked()), agent)
+    assert (status, body["error"]) == (401, "key_revoked")
+
+
+@FULL_ACCESS
+def test_an_agent_revoked_after_its_admission_starts_no_review(
+    page: Page, client: Callable[[Checkpoints, str], Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start asks the database in its own transaction whether the agent still has full access. Red on the state
+    before: a review ran for an agent whose person had just revoked it."""
+    agent, body = client(page.checkpoints, page.writer.id), page.body(page.asked())
+    revoked = revoke_after_gate(monkeypatch)
+    status, answer = page.refused(body, agent)
+    assert (status, answer["error"], len(revoked)) == (401, "key_revoked", 1)
 
 
 def test_a_member_without_the_workgroup_sees_the_state_but_no_task(page: Page) -> None:

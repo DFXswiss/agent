@@ -13,7 +13,8 @@ the size of its session VM (`session_vm_cpus`, `agent_hub.workgroups.session_vm`
 After a committed change the route publishes, through `agent_hub.stream.publish` only (ADR-027): the `log` frame
 `{org_id, head}` to the org's browsers and the `log` hint `{org_id, seq}` to every active device of the org, the
 `wraps` frame/hint `{}` to every recipient of a new wrap, and the announcement of every stored event
-(`agent_hub.events.notify.announce`: `event` frame, `events` hints, signal `event.appended`); and it emits the signal
+(`agent_hub.events.notify.announce`: `event` frame, `events` hints, signal `event.appended`), the frame `pulls` when
+another admin changed who can merge a held pull request (`AppendResult.holds_moved`); and it emits the signal
 `log.appended` (`org_id`, `seq`) for the other areas (e.g. the scheduler after a `device_assign`).
 """
 
@@ -34,6 +35,7 @@ from agent_hub.agents.identity import actor
 from agent_hub.agents.keys import key_id_of as agent_key_id
 from agent_hub.agents.scope import session_paired, steps_confirmable
 from agent_hub.auth.keys import Principal
+from agent_hub.automerge import asked
 from agent_hub.db import snapshot
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
@@ -55,6 +57,8 @@ from agent_hub.orgs.append import (
     trust_entry,
 )
 from agent_hub.orgs.genesis import Created, create_org
+from agent_hub.pulls import frames
+from agent_hub.records import outside_hold
 from agent_hub.stepconfirm.gate import BODY_KEY, Outcome, Step, admit, raw_path
 from agent_hub.stream.publish import Audience, AudienceKind, close_keys, publish
 from agent_hub.workgroups import session_vm
@@ -136,6 +140,8 @@ def _publish_log(result: AppendResult) -> None:
     logs.remember(result.org_id, result.log)
     # committed: the prepared candidate lists the entries moved are built right after the answer (ADR-1963)
     candidate_rows.moved(org=result.org_id)
+    # and a member who came, went or changed the role: a rule for the pull requests of admins asks for it (ADR-1153)
+    asked.org(result.org_id)
     head = result.head
     publish(Audience("org", result.org_id), "log", {"org_id": str(result.org_id), "head": head.to_json()})
     for device in sorted(result.devices):
@@ -153,6 +159,10 @@ def _publish_log(result: AppendResult) -> None:
 
 
 def _publish_after_rows(result: AppendResult) -> None:
+    if result.holds_moved:
+        frames.send([result.org_id])
+    if result.admins_changed:
+        outside_hold.wake()  # the held pull requests the append did not write itself, and those held for the role
     for user, agent in result.revoked:
         close_keys(user, [agent_key_id(agent)])
     orchestrator.publish_hints(result.hints)

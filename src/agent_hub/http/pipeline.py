@@ -83,6 +83,7 @@ from agent_hub.orchestration.gate import check as check_lead
 from agent_hub.orchestration.holder import holder_of
 from agent_hub.stepconfirm.gate import BODY_KEY, USED_KEY, Outcome, Step, admit
 from agent_hub.stepconfirm.gate import raw_path as step_raw_path
+from agent_hub.stream.publish import UNUSABLE, hint
 
 LOG = logging.getLogger("agent_hub.http")
 UNROUTED = RouteSpec(auth="anon", rights=("anon",), read_resource=None, max_body=REQUEST_BODY_BYTES, streaming=False)
@@ -366,6 +367,8 @@ class HubPipeline:
                     # a refusal after a verified signature (`key_revoked`) is no failed signature of the source, but
                     # it counts against the key's own limit (its holder gets no more answers than before)
                     self._limit(context, key_kind(key_id), key_id)
+                    if scope["type"] == "websocket" and key_id.startswith(DEVICE_PREFIX):
+                        hint(UUID(hex=key_id.removeprefix(DEVICE_PREFIX)), UNUSABLE)  # its relayed streams end
                 else:
                     self._limit(context, "failed", limit_source(scope))
             raise

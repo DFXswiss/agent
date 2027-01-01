@@ -20,7 +20,7 @@
 // - assign a device to a workgroup: one batch `device_assign` (platform devices with `platform_seq`, only with platform
 //   access, ADR-026) + the wraps of the current `WK` and `OK` the user holds for the device (built by `buildBatch`,
 //   ADR-007; the transition rule of ADR-058 withholds a `WK` the user reads only as admin, catch-up delivers it), then the
-//   wrap of the user's own `CK` (`wrapCredentialKey`, best effort like the first-task flow);
+//   wrap of the user's own `CK` (`wrapCredentialKey`, named to the person where it fails);
 // - platform candidates (`GET /v1/workgroups/{wg}/device-candidates`) are offered only when the verified platform log
 //   certifies them with the listed keys (compiled root key);
 // - assign a device to the whole organization (ADR-075 section 5): one batch `device_assign_org` (platform devices
@@ -68,6 +68,7 @@ import {
 } from './capacity';
 import { workgroupOrder } from './members';
 import { withHostName, withNameHint } from './name-hint';
+import { type DeviceOperationsWaiting, isDeviceOperationsWaiting } from './operations-waiting';
 import { LIMIT_MAX, type ListPage, pageTotal, PREVIEW, readHubPage } from './pages';
 import { type DeviceRetirement, isDeviceRetirement } from './retirement';
 import { type DeviceRunnerVersion, isDeviceRunnerVersion } from './runner-version';
@@ -150,6 +151,8 @@ export interface HubDevice extends CapacityFigures {
   /** Rule E-78 point 6: the start failures the hub counted and whether they take the device out of the placement
    *  (absent from an older hub, and dropped when malformed). */
   readonly start_failures?: DeviceStartFailures;
+  /** The operations that wait for their start (absent from an older hub, and dropped when malformed). */
+  readonly operations_waiting?: DeviceOperationsWaiting;
 }
 
 /** The runner version of a hub row when it is below the minimum (the card's badge), else null. */
@@ -173,20 +176,22 @@ const isDeviceServes = (value: unknown): value is DeviceServes =>
   count(value.sessions) &&
   count(value.vms);
 
-/** The row with its proposal, its host name, its runner version and its start failures checked: a malformed
- *  `name_hint`, `host_name`, `runner_version` or `start_failures` is dropped, never the row. */
+/** The row with its proposal, its host name, its runner version, its start failures and its waiting operations checked:
+ *  a malformed one of them is dropped, never the row. */
 function hubDevice(row: HubDevice): HubDevice {
   const {
     name_hint: hint,
     host_name: host,
     runner_version: version,
     start_failures: failures,
+    operations_waiting: waiting,
     ...rest
   } = row as HubDevice & {
     readonly name_hint?: unknown;
     readonly host_name?: unknown;
     readonly runner_version?: unknown;
     readonly start_failures?: unknown;
+    readonly operations_waiting?: unknown;
   };
   return {
     ...rest,
@@ -194,6 +199,7 @@ function hubDevice(row: HubDevice): HubDevice {
     ...withHostName(host),
     ...(isDeviceRunnerVersion(version) && { runner_version: version }),
     ...(isDeviceStartFailures(failures) && { start_failures: failures }),
+    ...(isDeviceOperationsWaiting(waiting) && { operations_waiting: waiting }),
   };
 }
 
@@ -647,22 +653,20 @@ export async function assignDevice(
 ): Promise<Submitted> {
   const actor = actorOf(context.store, org);
   const platform = verifiedPlatform(context.store);
-  let kem: string;
   let platformSeq: number | null = null;
   if (target.kind === 'platform') {
     if (!hasPlatformAccess(actor.log.state, platform)) refuse('platform_access_denied');
     const cert = platform?.certification(target.platformSeq) ?? null;
     if (cert === null || cert.device !== target.device || !platform!.valid(target.platformSeq)) refuse('log_rights');
-    kem = cert.kem;
     platformSeq = target.platformSeq;
-  } else {
-    kem = actor.log.state.member(target.device)?.kem ?? refuse('not_found');
+  } else if (actor.log.state.member(target.device) === null) {
+    refuse('not_found');
   }
   const plan =
     wg === WHOLE_ORG ? assignOrgPlan(target.device, platformSeq) : assignPlan(target.device, wg, platformSeq);
   const submitted = await submitBatch(context, org, plan, progress);
   if (submitted.built !== null) {
-    await wrapCredentialKey(context, { userId: actor.userId, identity: actor.identity }, { id: target.device, kem });
+    await wrapCredentialKey(context, { userId: actor.userId, identity: actor.identity }, target.device);
   }
   return submitted;
 }

@@ -72,6 +72,10 @@ The session keeps the waiting reason its task and its first transition name, and
 
 The scheduler's worker has one thread for placements and one for work that writes audit rows: the failover sweep after a retirement and the attempts after a stored model credential.
 The job `scheduler.reschedule` places first; it hands those attempts to the second thread and ends leftovers afterwards.
+*Amended 2026-12-31 by #4724: a third thread places the sessions a request left for the worker (`sessions.waiting`), so a start somebody asked for does not stand behind the passes the devices' capacity reports and the membership logs ask for.
+An automatic attempt whose time is now asks for the same thread: one the watchdog creates without a wait, and one whose wait a person ends by writing in the task.
+A fourth thread runs the failover sweep after a retirement, which goes through every failed device, so the attempts after a stored model credential do not stand behind it.
+The placement lock still orders the placements of all threads, each for one short transaction.*
 So no wait for the audit lock stands in front of a placement.
 
 ## Alternatives
@@ -91,3 +95,9 @@ So no wait for the audit lock stands in front of a placement.
 - A request that books in its own transaction still waits for the audit lock.
 - While hub processes of a release before #2805 run beside new ones, the old ones take only the audit lock for a booking; a placement may then count one booking too few until the last old process ends.
   The next heartbeat and the device's own refusal for lack of capacity correct it.
+
+## Amendment (2026-12-31, #4773): a placed CI check
+
+A placed CI check moves from the first kind of section 1 to the third: its decision (`agent_hub.ciplace.jobs.step`) appends no audit row, so it takes the placement lock alone (`occupancy.lock_alone`) and then its row with `SKIP LOCKED`.
+Until then the job tried the audit lock, and on 2026-12-31 the checks of the hub's own queue waited an hour while devices had room.
+A step that gets no lock is no judgement of the devices any more: the check run names the reason a check waits for (spec 16 §18.1c).

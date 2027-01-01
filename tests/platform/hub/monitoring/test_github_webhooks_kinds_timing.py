@@ -1,5 +1,5 @@
 """U-HUB-webhooks (rule E-87, ADR-1191 sections 2 and 6, ADR-2032 S2): the hook kinds keep the webhook route's
-statements and time, and every other statement S2 changed stays within 100 ms at production-like rows.
+statements and time, and every other statement S2 changed stays within the maximum at production-like rows.
 
 In every test run, on a few deliveries and without a seed, since a count of statements needs none:
 `test_the_webhook_route_makes_the_same_statements_for_either_hook_kind` and
@@ -79,7 +79,7 @@ FEED_ROWS = 1_000_000
 CALLS = 50
 ROUTE = "github/webhooks"
 FORGED_BYTES = 1024 * 1024
-"""A forged delivery of the largest body the route reads (`routes.MAX_BODY`)."""
+"""A forged delivery of the largest body the route reads (`intake.MAX_BODY`)."""
 HANDED_ON = (
     # the signs of the default branch's ancestry, kept also when the hand-off fails (`handoff.signs`, #4526)
     "savepoint of the signs",

@@ -102,6 +102,8 @@ OUTBOX_AUDIT_ACTIONS = (
     "session.context_fact",
     "session.target_moved",
     "session.stopped_early",
+    "session.turn_checked",
+    "session.rest",
     "vault.ssh",
     "vault.telegram",
     "mail.write",
@@ -263,10 +265,17 @@ class RawItem(BaseModel):
 
 
 class OutboxRequest(BaseModel):
-    """Body of `POST /v1/device/outbox`: 1 to 500 items."""
+    """Body of `POST /v1/device/outbox`: 1 to 500 items; with `ahead` the steps of one start before the older items of
+    the device (`agent_hub.outbox.ahead`).
+
+    `needs` names what a hub must take to read the items: `ticks`, the field of a combined `runtime` item. A hub that
+    does not know the field or a name in it refuses the whole push and stores no receipt, so the runner never has to
+    guess whether an item was refused or charged (ADR-062 section 3). A runner from before the field sends none."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    needs: list[Literal["ticks"]] = Field(default=[], min_length=1, max_length=1)
     items: list[RawItem] = Field(min_length=1, max_length=MAX_ITEMS)
+    ahead: bool = False
 
 
 # --- item bodies ------------------------------------------------------------------------------------------------------
@@ -574,6 +583,9 @@ class RunUsageBody(Strict):
 
 BEARER_IDS: dict[str, str] = {"session": "session_id", "workgroup": "wg_id", "device": "device_id", "mac": "mac_id"}
 """The id field each bearer kind of a `runtime` item names, and only that one (`contracts/outbox/objects.json`)."""
+MAX_TICKS = 1000
+"""The most measurements one `runtime` item combines; the runner ends an item there (`agent_runner.billing.meter`)."""
+MeasuredTick = Annotated[list[Annotated[int, Field(ge=1, le=3_600_000)]], Field(min_length=2, max_length=2)]
 
 
 class RuntimeBody(Strict):
@@ -619,6 +631,20 @@ class RuntimeBody(Strict):
     its booking in `booking_id`, and one without it is a Mac of no booking. Absent on an item metered before (an older
     runner, or one that read `billing.api` 3), which the hub matches by workgroup and device as before; never false or
     null (`agent_hub.billing.mac.booking_of`)."""
+    ticks: list[MeasuredTick] | None = Field(default=None, min_length=2, max_length=MAX_TICKS)
+    """The measurements the item combines, `[length, share]` each in milliseconds, one after the other from `from` to
+    `to` (`agent_hub.billing.ticks`, only towards a hub of `billing.api >= 5`). Absent for a single measurement and
+    from an older runner. They are exactly the item: the shares add up to `runtime_ms`, the lengths to the interval
+    (`agent_hub.billing.outbox.book_runtime`); else what is charged would not be what is counted."""
+
+    @model_validator(mode="after")
+    def _ticks_are_the_item(self) -> RuntimeBody:
+        if self.ticks is not None:
+            if any(share > length for length, share in self.ticks):
+                raise ValueError("a tick's share is no longer than the tick")
+            if sum(share for _length, share in self.ticks) != self.runtime_ms:
+                raise ValueError("the shares of the ticks are the item's runtime")
+        return self
 
     @model_validator(mode="after")
     def _optional(self) -> RuntimeBody:
@@ -632,6 +658,7 @@ class RuntimeBody(Strict):
             "disk_gib",
             "booking_id",
             "names_booking",
+            "ticks",
         )
         _absent_not_null(self, optional)
         if self.size is None and self.cpus is None:
@@ -1653,6 +1680,29 @@ class StoppedEarly(Strict):
         return self
 
 
+class TurnChecked(Strict):
+    """`session.turn_checked` (ADR-4681 section 7): the guest of a main session applied the hub's early-stop rule to
+    the final text of the turn that just ended and found no early stop; `rule` the version it applied, `scope` whether
+    the last instruction of a person asked for work or only for an answer - never the text."""
+
+    rule: Annotated[int, Field(ge=1, le=2_147_483_647)]
+    scope: Literal["work", "only"] | None = None
+    """Absent from an older guest or runner (contracts/changes/ADR-4681-early-stop-settled.md), never null."""
+
+    @model_validator(mode="after")
+    def _optional(self) -> TurnChecked:
+        _absent_not_null(self, ("scope",))
+        return self
+
+
+class SessionRest(Strict):
+    """`session.rest` (ADR-4681 section 8): what a device proves about a main session whose turn ended - whether git
+    holds every file of it (`workspace`) and whether a terminal is attached (`terminal`) - never a path or a name."""
+
+    workspace: Literal["git", "git_unsaved", "unknown"]
+    terminal: bool
+
+
 class TaskWiped(Strict):
     """`runner.task_wiped` (ADR-776): the device removed what a closed task left on it (`ok`) or an attempt failed
     (`failed`, retried); counts and a closed code only - never a path, a name or content."""
@@ -1722,6 +1772,8 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "session.context_fact": ContextFact,
     "session.target_moved": TargetMoved,
     "session.stopped_early": StoppedEarly,
+    "session.turn_checked": TurnChecked,
+    "session.rest": SessionRest,
     "runner.task_wiped": TaskWiped,
     "session.skills": SessionSkills,
 }
@@ -1776,6 +1828,8 @@ class AuditBody(Strict):
         "session.context_fact",
         "session.target_moved",
         "session.stopped_early",
+        "session.turn_checked",
+        "session.rest",
         "vault.ssh",
         "vault.telegram",
         "mail.write",

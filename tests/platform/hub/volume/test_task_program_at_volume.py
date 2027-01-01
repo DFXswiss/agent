@@ -18,8 +18,8 @@ for the scheduler's worker (`scheduler_hold.unwaited`), which places the session
 with the waiting client show what the worker's pass adds to the client's wait. Where the trigger
 `task_combination_program` exists, the statement it adds to a write of a combination is timed alone as well.
 
-A request or a statement over 100 ms is reported (`overrun.report`) and fails the test only in a measuring run
-(ADR-3753); a call that could not be measured fails it always. Marked `volume`: it runs alone
+A request or a statement over its maximum (`agent_hub.http.maximum`) is reported (`overrun.report`) and fails the test
+only in a measuring run (ADR-3753); a call that could not be measured fails it always. Marked `volume`: it runs alone
 (`scripts/measure_response_time.py --volume`). `AGENT_HUB_PROGRAM_WARM` and `AGENT_HUB_PROGRAM_WRITES` shorten a local
 run; `AGENT_HUB_PROGRAM_FIGURES` names a file that also takes the figures, since a passing run shows no output, and
 `AGENT_HUB_PROGRAM_PLANS` adds the plan of the timeline's summary to them.
@@ -111,7 +111,6 @@ WARM = int(os.environ.get("AGENT_HUB_PROGRAM_WARM", "100"))
 """The warm requests of a read."""
 WRITES = int(os.environ.get("AGENT_HUB_PROGRAM_WRITES", "30"))
 """The warm requests of a creation: each leaves a task and a session in the scene."""
-BOUND = 0.1
 PROGRAM_COLUMN = "agent_program"
 """The stored agent program of a task (E-101); a database without it is seeded without."""
 OVERRIDDEN = (
@@ -315,8 +314,8 @@ def _measure(keys: Keys, label: str, send: Send, warm: int = WARM, route: str | 
     slowest = worst[0].largest if worst else 0.0
     say(
         f"FIGURE {label}: first three longest {cold * 1000:.1f} ms; {warm} warm ({count} requests) in {elapsed:.1f} s,"
-        f" mean {mean * 1000:.1f} ms, longest {longest * 1000:.1f} ms; requests over 100 ms {requests_over};"
-        f" slowest statement {slowest * 1000:.1f} ms, statements over 100 ms {statements_over}"
+        f" mean {mean * 1000:.1f} ms, longest {longest * 1000:.1f} ms; over the maximum {requests_over};"
+        f" slowest statement {slowest * 1000:.1f} ms, statements over the maximum {statements_over}"
     )
     for item in worst:
         say(f"FIGURE   statement {item.owner} {item.largest * 1000:.1f} ms {item.shape.text[:120]!r}")
@@ -324,7 +323,7 @@ def _measure(keys: Keys, label: str, send: Send, warm: int = WARM, route: str | 
     over += [
         f"statement {item.owner} {item.largest * 1000:.1f} ms {item.shape.text[:80]!r}"
         for item in statements
-        if item.largest > BOUND
+        if item.over
     ]
     overrun.report(label, over)
 
@@ -380,6 +379,7 @@ def test_the_task_program_reads_and_writes_at_volume(  # noqa: PLR0915 - one sce
         scope, params = timeline_code._scope(UUID(keys.org), UUID(subject), readable, None)
         days = (date.fromisoformat(WIDEST["from"]), date.fromisoformat(WIDEST["to"]))
         with psycopg.connect(_owner(keys)) as owner:
+            owner.execute(timeline_code.NO_JIT)
             plan = owner.execute(
                 "EXPLAIN (ANALYZE, COSTS OFF) " + timeline_code.SUMMARY.format(scope=scope),
                 [*params, UUID(keys.org), *days, readable, *days],

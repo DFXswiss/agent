@@ -422,25 +422,33 @@
           "$ref": "../../common.json#/$defs/capacity"
         },
         "sessions": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "session_id": {
-                "$ref": "../../common.json#/$defs/uuid"
+          "description": "the open sessions of the device and their states; null when the device could not read them (HEARTBEAT-UNKNOWN.md): the frame then says nothing of any session, also not that the device has none",
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "session_id": {
+                    "$ref": "../../common.json#/$defs/uuid"
+                  },
+                  "state": {
+                    "$ref": "../../common.json#/$defs/session_state"
+                  }
+                },
+                "required": [
+                  "session_id",
+                  "state"
+                ],
+                "additionalProperties": false
               },
-              "state": {
-                "$ref": "../../common.json#/$defs/session_state"
-              }
+              "minItems": 0,
+              "maxItems": 1000
             },
-            "required": [
-              "session_id",
-              "state"
-            ],
-            "additionalProperties": false
-          },
-          "minItems": 0,
-          "maxItems": 1000
+            {
+              "type": "null"
+            }
+          ]
         },
         "vms": {
           "type": "array",
@@ -747,6 +755,177 @@
         "phase",
         "role",
         "reason"
+      ],
+      "additionalProperties": false
+    },
+    "run_relay": {
+      "description": "hub to device: the end was admitted and opens its own connection to the relay process of the hub with this ticket; the answer to run.renew is a fresh ticket",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "run.relay"
+        },
+        "placement": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "workspace",
+            "result",
+            "calls"
+          ]
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "source",
+            "target"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^wss?://[a-z0-9.-]+(:[0-9]{1,5})?/v1/relay$",
+          "maxLength": 300
+        },
+        "ticket": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$",
+          "maxLength": 2048
+        }
+      },
+      "required": [
+        "type",
+        "placement",
+        "phase",
+        "role",
+        "url",
+        "ticket"
+      ],
+      "additionalProperties": false
+    },
+    "run_renew": {
+      "description": "device to hub: an end that is open on the relay asks for a fresh ticket; the hub admits it again and answers run.relay or run.closed",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "run.renew"
+        },
+        "placement": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "workspace",
+            "result",
+            "calls"
+          ]
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "source",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "placement",
+        "phase",
+        "role"
+      ],
+      "additionalProperties": false
+    },
+    "run_began": {
+      "description": "device to hub: the source of a stream over the relay heard from the relay that both ends are there",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "run.began"
+        },
+        "placement": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "workspace",
+            "result",
+            "calls"
+          ]
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "source",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "placement",
+        "phase",
+        "role"
+      ],
+      "additionalProperties": false
+    },
+    "run_ended": {
+      "description": "device to hub: the source of a stream over the relay names how it ended, how long it ran and how many bytes passed",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "run.ended"
+        },
+        "placement": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "workspace",
+            "result",
+            "calls"
+          ]
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "source",
+            "target"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "source_left",
+            "target_left",
+            "expired",
+            "flow",
+            "broken"
+          ]
+        },
+        "seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "type",
+        "placement",
+        "phase",
+        "role",
+        "reason",
+        "seconds",
+        "bytes"
       ],
       "additionalProperties": false
     }

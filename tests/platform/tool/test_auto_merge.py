@@ -6,6 +6,7 @@ account) - against the hub double of `fakes/pulls.py`."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -132,9 +133,10 @@ def test_valid_auto_merge_and_conditions() -> None:
 
 def test_auto_merge_line_shows_the_hubs_answer() -> None:
     assert pulls.auto_merge_line(None) is None
-    assert pulls.auto_merge_line(MERGE) == "Auto-merge: waiting - checks"
+    assert pulls.auto_merge_line({**MERGE, "reason": "guard"}) == "Auto-merge: waiting - guard"
     assert pulls.auto_merge_line({**MERGE, "state": "stopped", "reason": "stopped", "refusals": 3}) == (
-        "Auto-merge: stopped - stopped (refusals: 3)"
+        "Auto-merge: stopped - stopped (refusals: 3) (next: a person sets auto-merge again (pr auto-merge), or a new"
+        " head comes)"
     )
     off = {**MERGE, "setting": "inherit", "effective": False, "state": None, "reason": "workgroup_off"}
     assert pulls.auto_merge_line(off) == "Auto-merge: inherit (not in effect) - workgroup_off"
@@ -170,9 +172,54 @@ def test_auto_merge_line_names_who_can_merge_what_the_hub_does_not() -> None:
     assert set(pulls.AUTO_MERGE_PERSON) <= set(pulls.AUTO_MERGE_REASONS)
     for reason in pulls.AUTO_MERGE_REASONS:
         line = pulls.auto_merge_line({**MERGE, "reason": reason}) or ""
-        assert ("a person" in line) is (reason in pulls.AUTO_MERGE_PERSON), reason
+        who = pulls.AUTO_MERGE_PERSON.get(reason)
+        assert line.endswith(f" ({who})") is (who is not None), reason
     off = {**MERGE, "effective": False, "state": None, "reason": "not_admin"}
     assert pulls.auto_merge_line(off) == "Auto-merge: on (not in effect) - not_admin"
+
+
+def test_auto_merge_line_names_what_comes_next_and_who_does_it() -> None:
+    """What holds a draft, and an attempt that was refused or stopped, name the next step and who does it; a reason
+    only a person ends names that person instead, and a link the hub does not wait for names nothing."""
+    assert pulls.auto_merge_line({**MERGE, "reason": "heavy_rows"}) == (
+        "Auto-merge: waiting - heavy_rows (next: the task enters the results of the heavy test runs)"
+    )
+    assert pulls.auto_merge_line({**MERGE, "reason": "refused", "refusals": 1}) == (
+        "Auto-merge: waiting - refused (refusals: 1) (next: the hub tries again when the pull request changes, since"
+        " GitHub or a check of the hub refused the merge)"
+    )
+    assert pulls.auto_merge_line({**MERGE, "reason": "outdated"}) == (
+        "Auto-merge: waiting - outdated (next: the hub checks again by itself: the last attempt ended without a"
+        " decision on this head, or another merge request or a merge freeze comes first)"
+    )
+    assert pulls.auto_merge_line({**MERGE, "reason": "ready_writer_unavailable"}) == (
+        "Auto-merge: waiting - ready_writer_unavailable (next: a person marks it ready, or the hub once it can write"
+        " again)"
+    )
+    # red before: the line of a draft held by the merge method alone named neither a step nor a person
+    assert pulls.auto_merge_line({**MERGE, "reason": "merge_method"}) == (
+        "Auto-merge: waiting - merge_method (next: a person allows a merge commit or a squash on the base in GitHub's"
+        " settings, or the hub reads them again)"
+    )
+    # `draft` also shows while the hub has no facts of a new head: the step promises no Ready at once
+    assert pulls.auto_merge_line({**MERGE, "reason": "draft"}) == (
+        "Auto-merge: waiting - draft (next: the hub marks it ready once nothing else holds it)"
+    )
+    # the hub refuses its Ready until it has read them, so the step does not promise it
+    assert pulls.auto_merge_line({**MERGE, "reason": "ready_unread"}) == (
+        "Auto-merge: waiting - ready_unread (next: the hub reads the draft hold, the approval rules and the"
+        " heavy test runs again, or a person marks it ready)"
+    )
+    # one reason for a review that is missing and one that found defects: the step is true of both
+    for reason in ("review1", "review2"):
+        assert re.search(r"repairs what a \w+ review found, if there is one, and gets", pulls.AUTO_MERGE_NEXT[reason])
+    assert set(pulls.AUTO_MERGE_NEXT) <= set(pulls.AUTO_MERGE_REASONS)
+    assert not set(pulls.AUTO_MERGE_NEXT) & set(pulls.AUTO_MERGE_PERSON)
+    for reason, step in pulls.AUTO_MERGE_NEXT.items():
+        assert step.startswith(("the hub ", "the task ", "a person ")), reason
+        assert (pulls.auto_merge_line({**MERGE, "reason": reason}) or "").endswith(f" (next: {step})"), reason
+        off = {**MERGE, "effective": False, "state": None, "reason": reason}
+        assert pulls.auto_merge_line(off) == f"Auto-merge: on (not in effect) - {reason}"
 
 
 @pytest.mark.parametrize(
@@ -223,7 +270,7 @@ def test_pr_show_and_list_carry_the_links_auto_merge(tool: Tool, hub: HubFake, a
     shown = tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]
     assert (shown["links"][0]["auto_merge"], shown["links"][0]["auto_merge_line"]) == (
         MERGE,
-        "Auto-merge: waiting - checks",
+        f"Auto-merge: waiting - checks (next: {pulls.AUTO_MERGE_NEXT['checks']})",
     )
     listed = tool.run("pr", "list", "--task", task, "--no-status")[1]["links"]
     assert [i["auto_merge"] for i in listed] == [None, MERGE]

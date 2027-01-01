@@ -1,7 +1,7 @@
 // The app shell (registration point `src/ui/shell/layout.tsx`, export `Layout`, see `ui/router.tsx`): skip link,
 // header (with the state of the live connection), navigation, the banners (an orchestrator on another computer, session
-// renewal, recovery reminder), the sub-navigation of the current page's category (`CategoryNav`, ADR-642) and the screen.
-// Responsive layout of 06-web.md section 12.1 in the DFX Work design (section 12.3a): below `md` a bottom navigation
+// renewal, recovery reminder, the failed follow-up writes of an action, `FollowUps`), the sub-navigation of the current
+// page's category (`CategoryNav`, ADR-642) and the screen. Responsive layout of 06-web.md section 12.1 in the DFX Work design (section 12.3a): below `md` a bottom navigation
 // (hidden while the on-screen keyboard is open; the page is then padded by the keyboard's height so a composer can stay
 // above it), from `md` a narrow left column with the icon rail, from `lg` the full left sidebar in that column, each the
 // whole height of the page with the brand at its top; from `md` the header, the notices and the screen sit in the
@@ -41,6 +41,7 @@ import { useAppEnv } from './context';
 import { loginTarget, needsUnlock } from './guard';
 import { Header } from './Header';
 import { NamedLinks } from './NamedLinks';
+import { PageToolsSlot } from './PageTools';
 import { RenewalNotice } from './RenewalNotice';
 
 // The parts of the shell shown only while signed in – the sidebar, the bottom bar, the sub-navigation of the category
@@ -53,6 +54,8 @@ const CategoryNav = lazy(() => import('./CategoryNav').then((module) => ({ defau
 const RemoteAgentBanner = lazy(() =>
   import('./RemoteAgentBanner').then((module) => ({ default: module.RemoteAgentBanner })),
 );
+// loaded with the first follow-up write that failed
+const FollowUps = lazy(() => import('./FollowUps').then((module) => ({ default: module.FollowUps })));
 
 /** An organization's ID; a unique name never has this form. */
 const ORG_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -64,6 +67,8 @@ function Shell() {
   const { app } = useAppEnv();
   const location = useLocation();
   const keyboard = useKeyboardInset();
+  // the place of the open page's control in the header (`PageTools.tsx`)
+  const [pageTools, setPageTools] = useState<HTMLElement | null>(null);
   const phase = useStore((state) => state.session.phase, app.store);
   const profile = useStore((state) => state.me.profile, app.store);
   // the org of the address by its ID, as every page of it reads it; null for an org the user does not belong to. While
@@ -75,6 +80,8 @@ function Shell() {
   const org = segment === null || unread ? segment : resolveOrg(profile, inside);
   const block = useStore((state) => (org === null ? null : orgEntry(state.orgs, org).blocked), app.store);
   const unlocked = phase === 'unlocked';
+  // a part of what the person did was not written
+  const incomplete = useStore((state) => state.followups.failed.length > 0, app.store);
   // an old link to the hosted orchestrator's task below the user's private org: it opens the orchestrator's own address
   // and never makes that org the active one; until the task's row tells, a task of a private org waits for it
   const task = matchPath('/o/:org/t/:task', location.pathname)?.params.task ?? null;
@@ -130,7 +137,8 @@ function Shell() {
   useEffect(() => {
     if (!signedIn) return;
     // the hub reads the person's right on GitHub in the background once it knows their account (ADR-3726 point 5), on
-    // whichever page the app starts
+    // whichever page the app starts. A name the hub does not take is shown (`FollowUps`); what ends here is a chunk or
+    // the person's own record that cannot be loaded, before anything was written: the next start tries again
     void import('../../core/personacts/acts').then((acts) => acts.nameAccount(app.tasks)).catch(() => null);
   }, [app, signedIn]);
   // a name no org of the profile has may be new: this tab hears the frame `org` of the org it shows alone, so a push
@@ -207,7 +215,7 @@ function Shell() {
           </Deferred>
         </div>
       )}
-      <Header />
+      <Header pageTools={setPageTools} />
       <div
         className={`row-start-3 flex min-h-0 min-w-0 flex-col ${unlocked ? 'col-start-1 md:col-start-2' : 'col-span-full'}`}
       >
@@ -217,6 +225,11 @@ function Shell() {
           </Deferred>
         )}
         <RenewalNotice />
+        {unlocked && incomplete && (
+          <Deferred>
+            <FollowUps />
+          </Deferred>
+        )}
         {/* a page marked `data-fill` (the community's chat, which fills the window to its bottom) makes the column a
             flex column it takes the rest of, and from `md` the shell exactly the window's height, so only the page's
             own list scrolls; every other page keeps the block layout */}
@@ -230,7 +243,9 @@ function Shell() {
               <CategoryNav />
             </Deferred>
           )}
-          {foreign ? absent : block === null ? <Outlet /> : <BlockedOrg block={block} />}
+          <PageToolsSlot.Provider value={pageTools}>
+            {foreign ? absent : block === null ? <Outlet /> : <BlockedOrg block={block} />}
+          </PageToolsSlot.Provider>
         </div>
       </div>
       {docked && (

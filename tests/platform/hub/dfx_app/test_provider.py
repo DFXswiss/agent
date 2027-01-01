@@ -561,7 +561,32 @@ def test_a_401_drops_the_token_of_its_key_only(made: DfxAppProvider, github: Git
     assert raised.value.code == "unauthorized"
     assert {key.repo for key in made.kept_keys()} == {"dfxswiss/app"}
     other.request("GET", "/repos/DFXswiss/app")
+    # one mint of each client and the one of the second try, which GitHub refused as well: no third request
+    assert len(github.mints()) == 3
+    assert [call.path for call in github.requests()].count("/repos/DFXswiss/agent") == 2
+
+
+def test_a_write_github_answers_with_401_goes_once_more_with_a_new_token(
+    github: GitHub, key: rsa.RSAPrivateKey
+) -> None:
+    """GitHub carried out nothing of it, so the start of a workflow is not spent. Red before: `unauthorized` at once."""
+    path, sent = "/repos/DFXswiss/agent/actions/workflows/ci.yml/dispatches", []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path != path:
+            return github.handler(request)
+        sent.append((request.headers["authorization"], request.content))
+        return httpx.Response(401, json={"message": "Bad credentials"}) if len(sent) == 1 else httpx.Response(204)
+
+    made = provider(github, key, transport=httpx.MockTransport(handler))
+    client = made.role("coordinator").client("actions.dispatch", "DFXswiss/agent", tenant=TENANT)
+    assert client.request("POST", path, json={"ref": "feature"}).status == 204
+    (first, body), (second, again) = sent
+    assert first != second
+    assert body == again
     assert len(github.mints()) == 2
+    client.request("POST", path, json={"ref": "feature"})
+    assert (len(github.mints()), sent[2][0]) == (2, second)  # the new token is the kept one
 
 
 # --- the token of `workflows: write` is never kept (ADR-1759 section 3, Review 2 of #4187 at 1b96196d) ----------------
@@ -670,6 +695,23 @@ def test_a_client_never_leaves_its_repository(made: DfxAppProvider, github: GitH
         client.request("GET", path)
     assert raised.value.code == code
     assert not github.requests()
+
+
+def test_a_changed_name_brings_a_client_to_no_other_repository(made: DfxAppProvider, github: GitHub) -> None:
+    """`repo` of a client can be changed after it was made; the key of its token cannot, and it alone decides, on an
+    ordinary request and when the token is renewed."""
+    client = made.role("coordinator").client("pull.comment", "DFXswiss/agent", tenant=TENANT)
+    client.repo = "DFXswiss/app"
+    own, other = "/repos/DFXswiss/agent/issues/1/comments", "/repos/DFXswiss/app/issues/1/comments"
+    for minted in (1, 2):
+        for method in ("GET", "POST"):
+            with pytest.raises(DfxAppError) as raised:
+                client.request(method, other, json={"body": "x"} if method == "POST" else None)
+            assert raised.value.code == "cross_repo"
+        client.request("POST", own, json={"body": "x"})
+        assert [mint.body["repositories"] for mint in github.mints()] == [["agent"]] * minted
+        github.clock[0] += 3600  # the token has ended
+    assert [call.path for call in github.requests()] == [own] * 2
 
 
 @pytest.mark.parametrize("verb", ["cancel", "rerun", "rerun-failed-jobs", "approve"])
@@ -786,6 +828,67 @@ def test_the_coordinator_writes_its_own_status_and_the_approval_role_its_check(
         f"/repos/DFXswiss/agent/statuses/{HEAD}",
         "/repos/DFXswiss/agent/check-runs",
     ]
+
+
+def _holds() -> None:
+    """The check of a caller whose call still holds."""
+
+
+def test_the_base_merge_of_a_pull_request_is_all_its_operation_sends(made: DfxAppProvider, github: GitHub) -> None:
+    client = made.role("coordinator").client("pull.base", "DFXswiss/agent", tenant=TENANT)
+    path = "/repos/DFXswiss/agent/pulls/7/update-branch"
+    client.request("PUT", path, json={"expected_head_sha": HEAD}, check=_holds)
+    assert [(call.method, call.path, call.body) for call in github.requests()] == [
+        ("PUT", path, {"expected_head_sha": HEAD})
+    ]
+    for body in (None, {}, {"expected_head_sha": "abc"}, {"expected_head_sha": 7}, {"expected_head_sha": HEAD, "x": 1}):
+        with pytest.raises(DfxAppError, match="body_refused"):
+            client.request("PUT", path, json=body, check=_holds)
+    for method, other in (
+        ("PUT", "pulls/7/merge"),
+        ("POST", "merges"),
+        ("PATCH", "git/refs/heads/develop"),
+        ("PUT", "contents/README.md"),
+        ("POST", "pulls/7/update-branch"),
+    ):
+        with pytest.raises(DfxAppError, match="path_refused"):
+            client.request(method, f"/repos/DFXswiss/agent/{other}", json={"expected_head_sha": HEAD}, check=_holds)
+    assert len(github.requests()) == 1
+
+
+def test_a_base_merge_is_checked_after_its_token_and_right_before_its_send(
+    made: DfxAppProvider, github: GitHub
+) -> None:
+    """ADR-1660 section 4: what the call rests on may change while the token is minted, so no such call goes without a
+    check, the check runs once the token is there, and what it raises leaves the call unsent."""
+    client = made.role("coordinator").client("pull.base", "DFXswiss/agent", tenant=TENANT)
+    path, body = "/repos/DFXswiss/agent/pulls/7/update-branch", {"expected_head_sha": HEAD}
+    with pytest.raises(DfxAppError, match="authorization_missing"):
+        client.request("PUT", path, json=body)
+    seen: list[tuple[int, int]] = []
+
+    def changed() -> None:
+        seen.append((len(github.mints()), len(github.requests())))
+        raise LookupError("the pull request was retargeted")
+
+    with pytest.raises(LookupError):
+        client.request("PUT", path, json=body, check=changed)
+    assert seen == [(1, 0)]
+    assert not github.requests()
+
+
+def test_a_base_merge_github_answers_with_401_is_not_sent_again_on_the_same_check(
+    made: DfxAppProvider, github: GitHub
+) -> None:
+    """One check allows one send: other requests go once more with a new token, and while that is minted the pull
+    request may change again. Its caller judges and orders it anew."""
+    client = made.role("coordinator").client("pull.base", "DFXswiss/agent", tenant=TENANT)
+    path, checked = "/repos/DFXswiss/agent/pulls/7/update-branch", []
+    github.answers[("PUT", path)] = (401, {"message": "Bad credentials"}, {})
+    with pytest.raises(DfxAppError, match="unauthorized"):
+        client.request("PUT", path, json={"expected_head_sha": HEAD}, check=lambda: checked.append(True))
+    assert checked == [True]
+    assert len(github.requests()) == 1
 
 
 DISPLAYED = {

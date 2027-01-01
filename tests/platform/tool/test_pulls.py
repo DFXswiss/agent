@@ -237,8 +237,8 @@ def test_the_hubs_repositories_and_the_line_that_names_the_state() -> None:
     outside = pullstate.answer("Other/Repo", 5, None, None)
     assert (outside["status_error"], outside["hub"], outside["state_source"]) == ("not_kept", None, "hub")
     assert outside["state_line"] == (
-        "state_source: hub, the hub keeps no state row of Other/Repo: that row exists only for the core repositories"
-        " of this organization; of a closed task's link of another repository it reads only whether it ended"
+        "state_source: hub, the hub keeps no state row of Other/Repo this command reads: it reads the core repositories"
+        " of this organization alone; `agent-platform pr show` shows what the hub keeps of any other pull request"
     )
     assert set(pullstate.STATUS_ERRORS) >= {"not_kept", "no_row", "throttled", "not_configured", *pullstate.READ_ERRORS}
 
@@ -310,7 +310,10 @@ def test_list_and_show_read_the_state_from_the_hub(tool: Tool, hub: HubFake, acc
     assert [(link["task_id"], link["repo"], link["title"]) for link in shown["links"]] == [
         (task, "Octo/Repo", "Fix the login bug")
     ]
-    assert core_paths(hub)[-1] == f"/v1/orgs/{org}/pulls/Octo/Repo/5"
+    # its row, and whether it merges after Review 1 (ADR-1153), which this hub does not know
+    one = f"/v1/orgs/{org}/pulls"
+    assert core_paths(hub)[-2:] == [f"{one}/Octo/Repo/5", f"{one}/octo/repo/5/merge-release"]
+    assert (shown["merge_release"], shown["merge_release_error"]) == (None, None)
     assert tool.run("pr", "show", "Octo/Repo#5", "--fresh")[1]["fresh"] == pullstate.FRESH_NOTE
     assert "pull" not in tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]
     # a pull request nobody linked: the hub's row in the organizations of the user
@@ -814,7 +817,7 @@ def test_what_the_hub_could_not_read_is_named(tool: Tool, hub: HubFake, account:
     """ADR-1316: a read failure is loud. A reader that is `throttled` (the GitHub quota of the hub's App used up) or
     `not_configured` keeps the row as the hub last read it and names the reader's state and its reset time; a
     repository GitHub does not let the hub read names GitHub's error; a repository the hub keeps without that pull
-    request says so; one the hub keeps no state row of (only core repositories have one) says that the hub does
+    request says so; one the hub keeps no state row of (`pullstate.NOT_COVERED_LINE`) says that the hub does
     not keep it - and no device reads any of them instead."""
     org, wg, _device, task = setup(tool, hub, account)
     for number, repo in ((1, "Octo/Held"), (2, "Octo/Off"), (3, "Octo/Refused"), (4, "Octo/Empty"), (5, "Else/Where")):
@@ -1129,7 +1132,9 @@ def test_a_link_the_hub_knows_as_ended_is_not_read(tool: Tool, hub: HubFake, acc
     assert shown["links"][0]["outcome"] == "merged"
     refused = tool.run("pr", "fix-conflicts", "Octo/Repo#5")[1]
     assert (refused["error"], refused["reason"]) == ("pr_no_conflict", "merged")
-    assert len(core_paths(hub)) == before
+    # only the release, which stands after the merge too (ADR-1153)
+    core = f"/v1/orgs/{org}/pulls"
+    assert core_paths(hub)[before:] == [f"{core}/summary", f"{core}/octo/repo/5/merge-release"]
     # a link of an older hub without the fields counts as one without an outcome
     dropped = ("wg", "outcome", "outcome_at")
     older_rows = [{k: v for k, v in row.items() if k not in dropped} for row in reversed(index(hub).rows)]

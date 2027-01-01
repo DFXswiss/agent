@@ -18,10 +18,17 @@ Owed rotations (`log.appended`, `device.decertified`) no longer notify anybody: 
 (KOR-34, ADR-058 section 3).
 
 Signals carry identifiers only and no app context: like the other areas' subscribers, these read and write with the
-pool of a bound hub context (bound by the job `notifications.bind_context`, `agent_hub.notifications.jobs`) and do
-nothing before one is bound. A subscriber only queues the work on one background thread (the emitter may run on the
-event loop); a failure there is logged and never reaches the emitter. Rows are written in their own transaction,
-frames and hints are published after it committed. `wait` drains the queue (tests, shutdown).
+pool of a bound hub context and do nothing before one is bound. A process that runs its jobs binds it at its start,
+before its live service takes the first device (`agent_hub.app._live_started`, ADR-4581: the signal of a device that
+connects right after the start finds its subscribers at work), and the job `notifications.bind_context`
+(`agent_hub.notifications.jobs`) binds the same context again later. A subscriber only queues the work on one
+background thread (the emitter may run on the event loop); a failure there is logged and never reaches the emitter.
+Rows are written in their own transaction, frames and hints are published after it committed. `wait` drains the queue
+(tests, shutdown).
+
+The model access decisions made again (`agent_hub.models.pending`) have a thread of their own (`LANES`, `DECISIONS`), so
+many of them hold up no notification. The first decision of a subagent is on neither thread (#4724). The work of one
+lane runs in the order it was queued; two lanes do not wait for each other.
 """
 
 from __future__ import annotations
@@ -42,7 +49,11 @@ from agent_hub.stream.publish import hint
 
 LOG = logging.getLogger("agent_hub.notifications")
 _context: dict[str, Any] = {}
-_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="notifications")
+NOTIFICATIONS, DECISIONS = "notifications", "access-decisions"
+_notifier = ThreadPoolExecutor(max_workers=1, thread_name_prefix=NOTIFICATIONS)
+_decisions = ThreadPoolExecutor(max_workers=1, thread_name_prefix=DECISIONS)
+LANES: Mapping[str, ThreadPoolExecutor] = {NOTIFICATIONS: _notifier, DECISIONS: _decisions}
+"""One thread per lane (module docstring), for the life of the process."""
 _pending: list[Future[None]] = []
 Work = Callable[[Any], None]
 
@@ -63,17 +74,21 @@ def run(work: Work) -> None:
         LOG.error("notification work failed", exc_info=True)
 
 
-def _queue(work: Work) -> None:
-    if _context.get("hub") is not None:
-        _pending[:] = [future for future in _pending if not future.done()]
-        # the worker thread carries no context: its statements count under `signal notifications` (http.timing)
-        _pending.append(_worker.submit(timing.owned("signal", "notifications", run), work))
+def _queue(work: Work, lane: str = NOTIFICATIONS) -> bool:
+    if _context.get("hub") is None:
+        return False
+    _pending[:] = [future for future in _pending if not future.done()]
+    # the lane's thread carries no context: its statements count under `signal <lane>` (http.timing)
+    _pending.append(LANES[lane].submit(timing.owned("signal", lane, run), work))
+    return True
 
 
-def queue(work: Work) -> None:
-    """Queue a piece of after-commit notification work of another area on this worker, with the bound context (the
-    watchers of ADR-906 section 9, `agent_hub.watchers.signals`): it runs after the work queued before it."""
-    _queue(work)
+def queue(work: Work, lane: str = NOTIFICATIONS) -> bool:
+    """Queue a piece of after-commit work of another area with the bound context (the watchers of ADR-906 section 9,
+    `agent_hub.watchers.signals`): it runs after the work queued before it on the same lane (module docstring). False
+    when no context is bound and nothing was queued, for a caller that keeps what is pending
+    (`agent_hub.sessions.signals`)."""
+    return _queue(work, lane)
 
 
 def wait() -> None:

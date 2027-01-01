@@ -21,7 +21,7 @@ actor CommandScript {
 
 actor Gate {
     private var pending: [CheckedContinuation<Void, Never>] = []
-    private var released = false
+    private(set) var released = false
 
     func wait() async {
         if !released { await withCheckedContinuation { pending.append($0) } }

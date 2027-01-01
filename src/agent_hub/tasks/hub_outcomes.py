@@ -525,8 +525,12 @@ class Pass:
 
 def _book(connection: Connection, decisions: Sequence[Decision], now: datetime, done: Pass) -> None:
     """Book the hub's outcome of each decision that asks for it (module docstring, "Booking"), each in a transaction
-    of its own whose effects are sent after its commit, until the pass tried `BOOK_MAX`."""
-    from agent_hub.tasks import hub_booking  # noqa: PLC0415 - the booking imports this module
+    of its own whose effects are sent after its commit, until the pass tried `BOOK_MAX`. A booked outcome is a new state
+    of its link: the pass of the stored states begins after the commit (`agent_hub.contexts.linkstates.wake`)."""
+    from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the tasks area
+    from agent_hub.pulls.covered import created as created_pulls  # noqa: PLC0415 - the pulls area imports the tasks
+    from agent_hub.records import outside_hold  # noqa: PLC0415 - it imports the pulls area
+    from agent_hub.tasks import completion, hub_booking  # noqa: PLC0415 - the booking imports this module
 
     for decision in decisions:
         if decision.book is None or done.tried >= BOOK_MAX:
@@ -535,7 +539,13 @@ def _book(connection: Connection, decisions: Sequence[Decision], now: datetime, 
         effects = Effects()
         with connection.transaction():
             booked = hub_booking.book(connection, *decision.book, now, effects, over=decision.over)
+        if booked:
+            created_pulls.wake()  # the outcome of a link is stored
+            outside_hold.wake()  # and the `off` of a merged one holds nothing any more
+            completion.link_ended(*decision.book[0])
         effects.flush()
+        if booked:
+            linkstates.wake()
         done.booked += booked
 
 

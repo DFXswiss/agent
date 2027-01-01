@@ -147,6 +147,7 @@ def test_reference_flow_to_ready(
             fake.pr["statusCheckRollup"] = [
                 {
                     "name": "tests",
+                    "workflowName": "ci",
                     "conclusion": "success",
                     "status": "completed",
                 }

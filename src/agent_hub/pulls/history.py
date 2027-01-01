@@ -175,7 +175,11 @@ def snapshot(connection: Connection, org_id: UUID, now: datetime) -> bool:
     setting = shown.setting(connection, org_id, now)
     if not setting:
         return False
-    fresh = [(one.repo, one.source) for one in setting if one.repo is not None and one.current]
+    fresh = [
+        (one.repo, shown.CREATED if one.only_created else one.source)
+        for one in setting
+        if one.repo is not None and one.current
+    ]
     if len(fresh) < len(setting) and now < slot + timedelta(seconds=SLOT_SECONDS - LAST_TRY_SECONDS):
         return False  # a read may come back within the slot: a row without it only from its last passes
     counted = counted_of(setting)

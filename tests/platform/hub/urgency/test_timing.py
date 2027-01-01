@@ -1,6 +1,6 @@
-"""ADR-1191 section 6 (owner rule of 2026-12-14, "ein api call bei agent hub darf nie länger brauchen als 100ms"): the
-hub calls ADR-1148 adds to or changes answer every single request within 100 ms at a volume like production's, and so
-does every statement behind them.
+"""ADR-1191 section 6 (owner's rule of 2026-12-30: every request within the maximum response time of its endpoint): the
+hub calls ADR-1148 adds to or changes answer every single request within the maximum at a volume like production's, and
+so does every statement behind them.
 
 - `GET /v1/tasks/{task}` of a held task (`urgency_hold`: the open hold and the stored figure of its organization,
   `agent_hub.urgency.store.task_hold`).
@@ -56,7 +56,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import MODEL_ACCESS_ORDER, PROGRAM_RECORDS
 from agent_hub.features import Switches
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.models import access
 from agent_hub.notifications import signals as worker
 from agent_hub.scheduler import settings
@@ -78,7 +78,7 @@ SUBSCRIPTION = "claude_subscription"
 
 pytestmark = pytest.mark.timing
 
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 TASKS = 20_000
 SESSIONS_PER_TASK = 10
 """200,000 main sessions of the workgroup."""
@@ -157,14 +157,15 @@ def measured(call: Callable[[], Any], after: Callable[[], Any] = lambda: None) -
     return found
 
 
-WORKER = "signal notifications"
-"""The owner of the notification worker's statements in the hub's recording (`agent_hub.notifications.signals`)."""
+WORKER = tuple(f"signal {lane}" for lane in worker.LANES)
+"""The owners of the notification worker's statements in the hub's recording, one per lane
+(`agent_hub.notifications.signals`)."""
 
 
 def worker_figures() -> tuple[int, int, float]:
-    """The statements of the notification worker the hub recorded so far: their count, how many took over 100 ms and
-    the longest in ms (`agent_hub.http.timing`)."""
-    found = [item for item in timing.TIMINGS.snapshot().statements if item.owner == WORKER]
+    """The statements of the notification worker the hub recorded so far: their count, how many took over the maximum
+    and the longest in ms (`agent_hub.http.timing`)."""
+    found = [item for item in timing.TIMINGS.snapshot().statements if item.owner in WORKER]
     return (
         sum(item.count for item in found),
         sum(item.over for item in found),
@@ -385,8 +386,9 @@ def _writes(keys: Keys, call: Callable[[], Any]) -> tuple[list[float], float, fl
     [after] = keys.rows(WRITES)
     # every statement of the worker's decisions holds the bound as well (ADR-1191 section 2)
     counted, overs, longest = worker_figures()
-    print(f"worker after the call: {counted - count} statements, {overs - over} over 100 ms, longest {longest:.1f} ms")
-    assert overs == over, f"{overs - over} statements of the worker over 100 ms, the longest {longest:.1f} ms"
+    ran = f"{counted - count} statements, {overs - over} over the maximum"
+    print(f"worker after the call: {ran}, longest {longest:.1f} ms")
+    assert overs == over, f"{overs - over} statements of the worker over the maximum, the longest {longest:.1f} ms"
     return times, (after[0] - before[0]) / (ROUNDS + 1), (after[1] - before[1]) / (ROUNDS + 1)
 
 

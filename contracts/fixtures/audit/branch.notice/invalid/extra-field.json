@@ -1,0 +1,8 @@
+{
+  "side": "red",
+  "reason": "turned_red",
+  "red_id": "01a2c9d0-0000-7000-8000-000000000001",
+  "causes": "code,rows",
+  "recipients": 2,
+  "person": "x"
+}

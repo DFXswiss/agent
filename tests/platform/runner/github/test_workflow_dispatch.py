@@ -50,13 +50,13 @@ from .conftest import REPO, GitHub
 from .run10_kit import R10, MockDouble, hub_links, known_user, refused, run10, tags_of
 from .test_actions import PULL, actions_world, client, failed, hello, ok
 
-VISUAL = "visual-update.yml"
+ARTEFACT = "artefact.yml"
 TRIGGERED = "on:\n  pull_request:\n  workflow_dispatch:\n    inputs:\n      update:\n        type: string\n"
 COMMENTED = "on: [push]  # workflow_dispatch is not wanted here\n# workflow_dispatch:\njobs: {}\n"
-OWN = {"repo": REPO, "workflow": VISUAL, "ref": "feature"}
+OWN = {"repo": REPO, "workflow": ARTEFACT, "ref": "feature"}
 LISTED = {
     REPO: frozenset(
-        {VISUAL, "lint.yml", "missing.yml", "nested.yml", "big.yml", "binary.yml", "changed.yml", "fresh.yml"}
+        {ARTEFACT, "lint.yml", "missing.yml", "nested.yml", "big.yml", "binary.yml", "changed.yml", "fresh.yml"}
     )
 }
 TAG_A = "A" * 43
@@ -91,7 +91,9 @@ def listed(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFac
 # -- the formal rules: the contract's allowlist, hard deny and ref rules ---------------------------------------------
 
 ALL = replace(SETTINGS, repositories=frozenset({"dfxswiss/app", "realunitch/app", "octo-org/hello"}))
-APP = {"repo": "DFXswiss/app", "workflow": VISUAL, "ref": "feat/x"}
+APP = {"repo": "RealUnitCH/app", "workflow": "golden-regenerate.yaml", "ref": "feat/x"}
+REMOVED = {"repo": "DFXswiss/app", "workflow": "visual-update.yml", "ref": "feat/x"}
+"""The entry the list held for the visual baselines of DFXswiss/app before the app made them outside the CI."""
 CONTRACT = "workflow-dispatch.json"
 SOURCE = Path(__file__).resolve().parents[4] / "contracts"
 SENTENCE = contract.SENTENCES["github.workflow_dispatch"]
@@ -131,25 +133,27 @@ def test_the_runner_ships_the_contract_byte_for_byte() -> None:
     assert contract.PARTS["github.workflow_dispatch"] == f"{CONTRACT}#/$defs/params"
 
 
-def test_the_allowlist_names_the_workflows_of_the_two_apps() -> None:
-    """The initial entries (ADR-1259 section 2): the visual baselines of DFXswiss/app and the goldens of
-    RealUnitCH/app, the repository in any case, the file name exactly."""
+def test_the_allowlist_names_the_goldens_of_the_app_alone() -> None:
+    """The entry (ADR-1259 section 2): the goldens of RealUnitCH/app, the repository in any case, the file name
+    exactly. The visual baselines of DFXswiss/app have none any more, on no branch and in no spelling."""
     found = checked({**APP, "inputs": {"update": "all", "_b-2": ""}})
     assert found == {**APP, "inputs": {"update": "all", "_b-2": ""}}
-    assert checked({"repo": "RealUnitCH/app", "workflow": "golden-regenerate.yaml", "ref": "fix-goldens"})
-    assert checked({**APP, "repo": "dfxswiss/APP"})
-    assert checked({"repo": "REALUNITCH/App", "workflow": "golden-regenerate.yaml", "ref": "x"})
-    for repo, workflow in (
-        ("DFXswiss/app", "golden-regenerate.yaml"),
-        ("DFXswiss/app", "Visual-Update.yml"),
-        ("DFXswiss/app", "visual-update.yaml"),
-        ("DFXswiss/app", "ci.yml"),
-        ("RealUnitCH/app", VISUAL),
-        ("octo-org/hello", VISUAL),
-        ("DFXswiss/app2", VISUAL),
-        ("DFXswiss/ap", VISUAL),
+    assert checked({**APP, "repo": "realunitch/APP"})
+    assert checked({**APP, "repo": "REALUNITCH/App"})
+    workflow = APP["workflow"]
+    for repo, name in (
+        (REMOVED["repo"], REMOVED["workflow"]),
+        ("dfxswiss/APP", REMOVED["workflow"]),
+        ("RealUnitCH/app", REMOVED["workflow"]),
+        ("DFXswiss/app", workflow),
+        ("RealUnitCH/app", "Golden-Regenerate.yaml"),
+        ("RealUnitCH/app", "golden-regenerate.yml"),
+        ("RealUnitCH/app", "ci.yml"),
+        ("octo-org/hello", workflow),
+        ("RealUnitCH/app2", workflow),
+        ("RealUnitCH/ap", workflow),
     ):
-        contract_refusal({**APP, "repo": repo, "workflow": workflow}, "")
+        contract_refusal({**APP, "repo": repo, "workflow": name}, "")
 
 
 TYPE = "github.workflow_dispatch"
@@ -171,7 +175,6 @@ def test_the_light_checks_are_entries_and_a_fact_for_the_hub() -> None:
         assert contract.light(params)
         assert contract.light({**params, "repo": repo.upper()})
     assert not contract.light(APP)
-    assert not contract.light({"repo": "RealUnitCH/app", "workflow": "golden-regenerate.yaml", "ref": "x"})
     for repo, workflow in (("DFXswiss/agent", "pr.yml"), ("DFXswiss/app", "platform-pr-check.yml")):
         with pytest.raises(CheckFailed) as refused_here:
             contract.check(TYPE, {"repo": repo, "workflow": workflow, "ref": "feature"})
@@ -187,7 +190,7 @@ def test_no_entry_of_the_allowlist_falls_under_the_hard_deny() -> None:
     # the light checks of the CI gate are one entry of the allowlist that names `$defs/light` (ADR-1478)
     assert allowed[-1] == {"$ref": "#/$defs/light"}
     entries = [*allowed[:-1], *document["$defs"]["light"]["anyOf"]]
-    assert len(entries) == 5
+    assert len(entries) == 4
     schemas = SchemaSet(SOURCE)
     for entry in entries:
         workflow = entry["properties"]["workflow"]["const"]
@@ -204,7 +207,7 @@ def test_no_entry_of_the_allowlist_falls_under_the_hard_deny() -> None:
         "prod-smoke.yml",
         "PRODUCTION.yml",
         "publish_docs.yaml",
-        "visual-update-DePlOy.yml",
+        "artefact-DePlOy.yml",
         "pReLeAsE.yml",
         "x.prod.yml",
     ],
@@ -213,7 +216,7 @@ def test_the_hard_deny_holds_whatever_the_allowlist_says(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, workflow: str
 ) -> None:
     """Even an entry that names the workflow exactly does not lift the deny: `params_invalid` on `/workflow`."""
-    allow(monkeypatch, tmp_path, {"dfxswiss/app": frozenset({workflow})})
+    allow(monkeypatch, tmp_path, {"realunitch/app": frozenset({workflow})})
     contract_refusal({**APP, "workflow": workflow}, "/workflow")
 
 
@@ -276,11 +279,12 @@ def test_the_guest_and_the_runner_validate_the_same_contract() -> None:
     rel = "ops/github.workflow_dispatch.params.json"
     for params in (
         APP,
-        {"repo": "RealUnitCH/app", "workflow": "golden-regenerate.yaml", "ref": "fix", "inputs": {"a": "b"}},
+        {**APP, "ref": "fix", "inputs": {"a": "b"}},
     ):
         assert guest.errors(rel, params) == []
         assert checked(params)
     for params in (
+        REMOVED,
         {**APP, "workflow": "ci.yml"},
         {**APP, "repo": "octo-org/hello"},
         {**APP, "ref": "MAIN"},
@@ -304,9 +308,9 @@ def test_the_other_formal_rules_of_a_dispatch() -> None:
 @pytest.mark.parametrize(
     ("changes", "pointer"),
     [
-        ({"workflow": ".github/workflows/visual-update.yml"}, "/params/workflow"),
-        ({"workflow": "sub/visual-update.yml"}, "/params/workflow"),
-        ({"workflow": "visual-update.json"}, "/params/workflow"),
+        ({"workflow": ".github/workflows/artefact.yml"}, "/params/workflow"),
+        ({"workflow": "sub/artefact.yml"}, "/params/workflow"),
+        ({"workflow": "artefact.json"}, "/params/workflow"),
         ({"workflow": "-x.yml"}, "/params/workflow"),
         ({"workflow": "x" * 96 + ".yml"}, "/params/workflow"),
         ({"workflow": 7}, "/params/workflow"),
@@ -495,7 +499,7 @@ def dispatch_with(
     posted: list[bytes] = []
     CANCELS.clear()
     READS.clear()
-    path = "/repos/octo-org/hello/actions/workflows/visual-update.yml/dispatches"
+    path = "/repos/octo-org/hello/actions/workflows/artefact.yml/dispatches"
     routes = {
         ("GET", "/repos/octo-org/hello/git/ref/heads/feature"): tip,
         ("GET", "/repos/octo-org/hello/actions/runs/77"): run,
@@ -556,7 +560,7 @@ def test_the_executor_of_a_dispatch() -> None:
         httpx.Response(200, json={"workflow_run_id": 77, "run_url": "https://api.x/77", "html_url": url}),
         inputs={"update": "all"},
     )
-    assert found == {"run_id": 77, "html_url": url, "workflow": VISUAL, "ref": "feature", "head_sha": "b" * 40}
+    assert found == {"run_id": 77, "html_url": url, "workflow": ARTEFACT, "ref": "feature", "head_sha": "b" * 40}
     # the full ref: a bare name GitHub may resolve to a tag of the same name
     assert posted == [b'{"ref":"refs/heads/feature","return_run_details":true,"inputs":{"update":"all"}}']
     # a GitHub without the run details: the dispatch went through, the run is not named
@@ -564,7 +568,7 @@ def test_the_executor_of_a_dispatch() -> None:
         found, posted = dispatch_with(answer)
         assert found["run_id"] is None
         assert found["note"] == dispatch.NO_RUN_ID
-        assert found["html_url"] == "https://github.example/octo-org/hello/actions/workflows/visual-update.yml"
+        assert found["html_url"] == "https://github.example/octo-org/hello/actions/workflows/artefact.yml"
         assert posted == [b'{"ref":"refs/heads/feature","return_run_details":true}']
     # GitHub's refusal: an input the workflow does not declare, a conflict, a 403 that is no access refusal
     for status, message in ((422, "Unexpected inputs provided"), (409, "x"), (403, "Must have admin rights")):
@@ -623,7 +627,7 @@ def test_a_run_whose_head_github_does_not_name_yet_is_kept_and_named_unconfirmed
         assert found == {
             "run_id": 77,
             "html_url": url,
-            "workflow": VISUAL,
+            "workflow": ARTEFACT,
             "ref": "feature",
             "head_sha": CHECKED,
             "note": dispatch.UNCONFIRMED.format(run_id=77),
@@ -641,12 +645,12 @@ def test_a_run_whose_head_github_does_not_name_yet_is_kept_and_named_unconfirmed
 
 
 def dispatch_world() -> dict[str, Any]:
-    """The world of `test_actions`; `main` carries the workflows `visual-update.yml` (with the trigger), `lint.yml`
+    """The world of `test_actions`; `main` carries the workflows `artefact.yml` (with the trigger), `lint.yml`
     (the trigger only in comments) and `changed.yml`, which `feature` (pull request #1) and `topic` (no pull request)
     take from it; `feature` changes `changed.yml` and adds `fresh.yml`, both with the trigger."""
     data = actions_world()
     files = {
-        f".github/workflows/{VISUAL}": TRIGGERED,
+        f".github/workflows/{ARTEFACT}": TRIGGERED,
         ".github/workflows/lint.yml": COMMENTED,
         ".github/workflows/changed.yml": TRIGGERED,
     }
@@ -704,7 +708,7 @@ def test_a_dispatch_on_the_head_branch_of_the_task_s_pull_request(
         assert started == {
             "run_id": run.id,
             "html_url": f"https://github.example/octo-org/hello/actions/runs/{run.id}",
-            "workflow": VISUAL,
+            "workflow": ARTEFACT,
             "ref": "feature",
             "head_sha": sha,
         }
@@ -883,7 +887,7 @@ def test_workflow_files_github_answers_in_other_forms(store_dsn: str, tmp_path: 
         "big.yml": contents(None),
         "binary.yml": contents(b"\xff\xfe workflow_dispatch"),
         "lint.yml": (403, {"message": "Forbidden"}),
-        VISUAL: contents(TRIGGERED.encode()),
+        ARTEFACT: contents(TRIGGERED.encode()),
     }
 
     def handle(http: httpx.Request) -> httpx.Response:
@@ -923,7 +927,7 @@ def test_workflow_files_github_answers_in_other_forms(store_dsn: str, tmp_path: 
         assert posted == []
         started = ok(await r.run(sid, "github.workflow_dispatch", OWN), "github.workflow_dispatch")
         assert (started["run_id"], started["note"], started["head_sha"]) == (None, dispatch.NO_RUN_ID, sha)
-        assert posted == ["/repos/octo-org/hello/actions/workflows/visual-update.yml/dispatches"]
+        assert posted == ["/repos/octo-org/hello/actions/workflows/artefact.yml/dispatches"]
 
     run10(store_dsn, MockDouble(), tmp_path, body)
 
@@ -990,7 +994,7 @@ def test_a_stacked_pull_request_is_compared_with_the_default_branch(
         # branch changed, the repository itself is not read (rule E-93)
         assert reads == [
             "/repos/octo-org/hello/pulls?ref=None",
-            f"/repos/octo-org/hello/contents/.github/workflows/{VISUAL}?ref={sha}",
+            f"/repos/octo-org/hello/contents/.github/workflows/{ARTEFACT}?ref={sha}",
             f"/repos/octo-org/hello/compare/refs/heads/main...{sha}?ref=None",
         ]
 
@@ -999,7 +1003,7 @@ def test_a_stacked_pull_request_is_compared_with_the_default_branch(
 
 MERGE_BASE = "8" * 40
 """The merge base of the head with `main` in the comparisons of the tests below."""
-WORKFLOW_PATH = f".github/workflows/{VISUAL}"
+WORKFLOW_PATH = f".github/workflows/{ARTEFACT}"
 OTHER = {"filename": "src/app.py", "status": "modified"}
 
 
@@ -1071,7 +1075,7 @@ def test_the_fact_is_the_branch_s_own_change_of_the_workflow(
         ]
         if fact == "same":
             assert ok(op, "github.workflow_dispatch")["head_sha"] == HEAD
-            assert posted == ["/repos/octo-org/hello/actions/workflows/visual-update.yml/dispatches"]
+            assert posted == ["/repos/octo-org/hello/actions/workflows/artefact.yml/dispatches"]
             return
         sentence = dispatch.CHANGED if fact == "changed" else dispatch.NEW
         assert (refused(op), message(op)) == ("rights_denied", sentence.format(base="main"))
@@ -1312,7 +1316,7 @@ def test_a_comparison_github_refuses_or_fails_is_passed_on(case: tuple[int, str,
     async def main() -> str:
         async with client(handle) as github:
             github.company_app = app
-            return await dispatch._own_change(github, REPO, "main", HEAD, VISUAL)
+            return await dispatch._own_change(github, REPO, "main", HEAD, ARTEFACT)
 
     with pytest.raises((CheckFailed, GitHubError)) as caught:
         asyncio.run(main())
@@ -1388,7 +1392,7 @@ def test_a_dispatch_is_a_duplicate_only_for_the_same_head_and_inputs_within_ten_
     JSON (sorted keys), `{}` when left out."""
     fields = dispatch_fields(inputs={"update": "all", "a": "ü"})
     digest = hashlib.sha256('{"a":"ü","update":"all"}'.encode()).hexdigest()
-    assert fields == {"repo": REPO, "workflow": VISUAL, "ref": "feature", "head_sha": "b" * 40, "inputs": digest}
+    assert fields == {"repo": REPO, "workflow": ARTEFACT, "ref": "feature", "head_sha": "b" * 40, "inputs": digest}
     assert dispatch_fields(inputs={"a": "ü", "update": "all"}) == fields  # the order of the names does not count
     assert dispatch_fields(inputs={"update": "changed"})["inputs"] != digest
     empty = hashlib.sha256(b"{}").hexdigest()

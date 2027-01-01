@@ -54,11 +54,12 @@ ADR-3794).
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+from agent_hub.coordinator import noted
 from agent_hub.db.pool import transaction
 from agent_hub.features import HUB_PR_LIVE, HUB_PR_MERGE_HANDOFF, HUB_PR_ORCHESTRATION, RECORDS_DECIDE
 from agent_hub.jobs import Job
@@ -130,6 +131,7 @@ def decide(
     writable: Callable[[UUID], bool] | None = None,
     waits: Callable[[UUID], bool] | None = None,
     records: bool = False,
+    lost: list[str] | None = None,
 ) -> tuple[str, int, int]:
     """One pull request (module docstring, steps 1 to 4): its outcome, the intents recorded in `mode` and the writes
     planned. With `handed` (step 4 of ADR-1661, the switch `hub_pr_merge_handoff`), the merge requests just recorded go
@@ -140,7 +142,8 @@ def decide(
     of the light checks is planned with its mark, which the hub carries out itself (`store.read_done`,
     `plan.hub_starts`, `prflow.dispatch`). While the hub leads the pull requests of the workgroup of the pull request's
     responsible task (`store.Pull.leads`, read with the pull request; none without a responsible task), a light run that
-    only its time limit ended is started once more (`plan.TIME_LIMIT`)."""
+    only its time limit or a failure of a runner ended is started once more (`plan.TIME_LIMIT`). The keys of the
+    questions `ci_lost` just recorded are appended to `lost` (`_lost`)."""
     pull = store.read_pull(connection, repo_id, number)
     if pull is None:
         return "gone", 0, 0
@@ -181,7 +184,16 @@ def decide(
     if handed is not None:
         handed.extend(handoff.hand_over(connection, pull, added, now))
     writes = sum(1 for intent in intents if intent.kind in plan.WRITES)
+    _lost(added, lost)
     return outcome, len(added), writes
+
+
+def _lost(added: Sequence[plan.Intent], lost: list[str] | None) -> None:
+    """Append the keys of the questions `ci_lost` among the intents just recorded to `lost`: with one the coordinator
+    orders its job on the head at once (`live.starts_of`), so the pass notes the pull request for its step after the
+    commit (`sweep`)."""
+    if lost is not None:
+        lost.extend(item.key for item in added if item.kind == "ask" and item.detail.get("reason") == "ci_lost")
 
 
 def _waiting(intent: plan.Intent) -> bool:
@@ -318,6 +330,7 @@ def sweep(context: Any) -> dict[str, int]:
     # each pull request once, those that wait for their start first
     for repo_id, number in dict.fromkeys([*waiting, *opened, *ended]):
         handed: list[str] | None = [] if handing else None
+        lost: list[str] = []
         try:
             with transaction(context.pool) as connection:
                 outcome, added, writes = decide(
@@ -333,10 +346,13 @@ def sweep(context: Any) -> dict[str, int]:
                     writable=writer.registered,
                     waits=writer.waits,
                     records=records,
+                    lost=lost,
                 )
         except Exception:  # one pull request's failure is logged and never stops the others' decisions
             LOG.exception("prflow.shadow repo=%s number=%d failed", repo_id, number)
-            outcome, added, writes, handed = "failed", 0, 0, None
+            outcome, added, writes, handed, lost = "failed", 0, 0, None, []
+        if lost:  # committed: the coordinator's step reads the question now and waits for no sweep
+            noted.note_pull((repo_id, number))
         budget = max(0, budget - writes)
         counted[outcome] = counted.get(outcome, 0) + 1
         counted["recorded"] = counted.get("recorded", 0) + added

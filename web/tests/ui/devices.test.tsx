@@ -10,6 +10,7 @@ import m6Fixture from '../../../contracts/fixtures/api/org-devices.response/vali
 import { createI18n } from '../../src/core/i18n';
 import type { Entry } from '../../src/core/log/entries';
 import { VerifiedPlatformLog } from '../../src/core/log/platform';
+import { applyFrame } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import type { DeviceRow, HubDevice } from '../../src/core/org/devices';
 import { putEvents } from '../../src/core/store/slices/events';
@@ -277,6 +278,75 @@ describe('device list', () => {
     expect(i18n.t('device-card.start-failing.detail', { count: '4', minutes: '30' })).toBe(
       '4 gescheiterte Starts in den letzten 30 Minuten – bekommt keine neuen Sessions, solange ein anderes Gerät sie übernehmen kann',
     );
+  });
+
+  it('names the operations of a device that wait for their start, and none for a calm or malformed row', async () => {
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    devices[0] = hubRow(w.others.dev1.id, {
+      operations_waiting: { count: 57, oldest_seconds: 610, limit_seconds: 120 },
+    });
+    devices[1] = hubRow(w.others.dev2.id, {
+      operations_waiting: { count: 0, oldest_seconds: null, limit_seconds: 120 },
+    });
+    mount(w, at, `/o/${w.org}/devices`);
+    const badge = 'devices.item.operations-waiting';
+    await waitFor(() => expect(within(item(w.others.dev1.id)).getByTestId(badge)).toBeVisible());
+    expect(within(item(w.others.dev1.id)).getByTestId(badge)).toHaveTextContent(
+      /^Operations waitingStart not reported: 57, longest wait 10 min$/,
+    );
+    expect(within(item(w.others.dev2.id)).queryByTestId(badge)).toBeNull();
+    const i18n = createI18n('de');
+    expect(i18n.t('device-card.operations-waiting')).toBe('Operationen warten');
+    expect(i18n.t('device-card.operations-waiting.detail', { count: '57', minutes: '10' })).toBe(
+      'Start nicht gemeldet: 57, längste Wartezeit 10 Min.',
+    );
+  });
+
+  it('shows no waiting operations for a row whose number and age contradict each other', async () => {
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    devices[0] = hubRow(w.others.dev1.id, {
+      operations_waiting: { count: 57, oldest_seconds: null, limit_seconds: 120 },
+    });
+    devices[1] = hubRow(w.others.dev2.id, {
+      operations_waiting: { count: 0, oldest_seconds: 610, limit_seconds: 120 },
+    });
+    mount(w, at, `/o/${w.org}/devices`);
+    for (const device of [w.others.dev1.id, w.others.dev2.id]) {
+      await waitFor(() => expect(within(item(device)).getByTestId('devices.item.version')).toBeVisible());
+      expect(within(item(device)).queryByTestId('devices.item.operations-waiting')).toBeNull();
+    }
+  });
+
+  it('follows the waiting operations by the live frame without a read, and reads again after a reconnect', async () => {
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    const device = w.others.dev1.id;
+    const waiting = (count: number, second: number) => ({
+      count,
+      oldest_seconds: count === 0 ? null : 600,
+      limit_seconds: 120,
+      at: `2026-12-31T10:06:0${String(second)}.000Z`,
+    });
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(device)).getByTestId('devices.item.version')).toBeVisible());
+    const badge = () => within(item(device)).queryByTestId('devices.item.operations-waiting');
+    const pushed = (count: number, second: number) =>
+      act(() => {
+        applyFrame(w.store, 'device_waiting', { device_id: device, operations_waiting: waiting(count, second) }, 0);
+      });
+    expect(badge()).toBeNull();
+    const before = reads(w).length;
+    pushed(3, 1);
+    expect(badge()!.dataset.count).toBe('3');
+    pushed(0, 2);
+    expect(badge()).toBeNull();
+    expect(reads(w)).toHaveLength(before);
+    // what changed while the channel was away comes with the read its return causes
+    devices[0] = hubRow(device, { operations_waiting: waiting(8, 3) });
+    act(() => {
+      applyFrame(w.store, 'resync', { reason: 'buffer_overflow' }, 0);
+    });
+    await waitFor(() => expect(badge()!.dataset.count).toBe('8'));
+    expect(reads(w).length).toBeGreaterThan(before);
   });
 
   it('names the minimum runner version in German', () => {

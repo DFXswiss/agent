@@ -51,9 +51,9 @@ placement that chooses a device takes this one lock before it counts, so no two 
 kinds of transaction take it:
 
 1. A writer of the audit chain that places work as well - a new session's request, a registration
-   (`agent_hub.operations.register`), a move, a central or an image build, a placed CI check, a VM of a measuring run.
-   It takes the audit lock before the placement lock (`lock`, `try_lock` and `tried` take both in that order) and the
-   rows of the task and the session (`agent_hub.sessions.taskstate`) where its own area names, and the access lock
+   (`agent_hub.operations.register`), a move, a central or an image build, a VM of a measuring run. It takes the audit
+   lock before the placement lock (`lock`, `try_lock` and `tried` take both in that order) and the rows of the task and
+   the session (`agent_hub.sessions.taskstate`) where its own area names, and the access lock
    (`agent_hub.models.access.ACCESS_LOCK`) last. It may wait for the placement lock while it holds the audit lock and
    rows.
 2. The judgement of a work start (`agent_hub.capacity.starts`), made by its worker after the answer to the request and
@@ -63,7 +63,8 @@ kinds of transaction take it:
 3. The placement of a waiting session (`agent_hub.scheduler.reschedule`), inside `without_audit_lock` as well. Its order
    is: the placement lock alone (`lock_alone`), the task row, the session row and the row of the child's
    `subagent.request`, each only tried (`NOWAIT`), then what the placement writes: the access lock, the session's rows,
-   the task's attention row.
+   the task's attention row. The placement of a CI check (`agent_hub.ciplace.jobs`) is of this kind too: the placement
+   lock alone, then its own row, only tried (`SKIP LOCKED`), then what it writes there.
 
 No circle can close between them. The second and the third kind wait for the placement lock while they hold nothing.
 While one holds that lock it only tries the rows a writer of the first kind may hold while it waits for the lock, and
@@ -232,7 +233,7 @@ def try_lock(connection: Connection) -> bool:
 
 def tried(connection: Connection) -> None:
     """`try_lock` for a job's step, `AuditHeld` when another transaction holds either lock: the step is rolled back and
-    tried again as for the audit lock (`agent_hub.capacity.steps`, `agent_hub.ciplace.jobs`)."""
+    tried again as for the audit lock (`agent_hub.capacity.steps`)."""
     if not try_lock(connection):
         raise AuditHeld
 
@@ -240,7 +241,7 @@ def tried(connection: Connection) -> None:
 TRY_WAIT_MS = 50
 """The longest wait for a lock in a transaction that places without the audit lock - the placement lock itself in
 `lock_alone`, any other lock after `try_alone`: the hub's usual bound of a lock wait
-(`agent_hub.autofix.store.LOCK_WAIT_MS`), so a request keeps its own bound of 100 ms (ADR-1191). A wait ends later than
+(`agent_hub.autofix.store.LOCK_WAIT_MS`), so a request keeps its own maximum (ADR-1191). A wait ends later than
 its bound when the server wakes up late: with 80 ms (`audit.chain.BRIEF_WAIT_MS`) `lock_alone` took up to 91.4 ms."""
 _TRY_ALONE = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s), pg_catalog.set_config('lock_timeout', %s, true)"
 

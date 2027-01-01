@@ -138,8 +138,9 @@ Counters (08-monitoring.md §3): `agent_runner_operator_github_connects_total` a
 
 This section holds for every GitHub identity, not only the operator's account ([ADR-1259](../adr/1259-sessions-start-allowed-workflows.md)).
 A session starts a GitHub Actions workflow with `github.workflow_dispatch` only when the pair of repository and workflow is an entry of the allowlist in the operation's contract.
-The allowlist is `$defs/allowed` of `contracts/workflow-dispatch.json`: one `anyOf` entry per pair, the repository as a pattern of `owner/name` in any case (`^[Dd][Ff][Xx][Ss][Ww][Ii][Ss][Ss]/[Aa][Pp][Pp]$`) and the workflow's file name below `.github/workflows/` as a `const`, written exactly as in the repository.
-It holds `DFXswiss/app` with `visual-update.yml` and `RealUnitCH/app` with `golden-regenerate.yaml`.
+The allowlist is `$defs/allowed` of `contracts/workflow-dispatch.json`: one `anyOf` entry per pair, the repository as a pattern of `owner/name` in any case (`^[Rr][Ee][Aa][Ll][Uu][Nn][Ii][Tt][Cc][Hh]/[Aa][Pp][Pp]$`) and the workflow's file name below `.github/workflows/` as a `const`, written exactly as in the repository.
+It holds `RealUnitCH/app` with `golden-regenerate.yaml`.
+`DFXswiss/app` has no such entry since 2026-12-31: its script `scripts/visual/render.mjs` makes the visual baselines outside the CI.
 It also holds the light checks of the CI gate of ADR-902 (`$defs/light`, [ADR-1478](../adr/1478-coordinator-light-checks-on-push.md)): `DFXswiss/agent` with `platform-pr-check.yml` and `platform-static.yml`, `DFXswiss/app` with `pr.yml`.
 The hub admits a light check only for a task in the working mode `coordinator` while its switch `coordinator_light_on_push` is on (check H4c, the fact `dispatch_pull.light`); every other session gets the refusal "The light checks start only after Review 1 (ADR-902)", and the gate starts them after Review 1.
 A light workflow is added to `$defs/light` (which the allowlist takes as a whole), to `agent_hub.coordinator.light.LIGHT` and to the gate of its repository together.
@@ -147,13 +148,25 @@ No setting, no device file, no constant of the runner and no web page changes it
 
 To add an entry:
 
-1. Check that the workflow produces an artefact of a pull request on its own branch (baselines, goldens) and never deploys, releases or publishes anything.
+1. Check that the workflow produces an artefact of a pull request on its own branch (goldens) and never deploys, releases or publishes anything.
 2. Open a pull request against `develop` that
    - adds an entry to `$defs/allowed` of `contracts/workflow-dispatch.json` (copy an entry: `description`, the repository's pattern, the workflow's `const`; `ref`, `inputs` and `github_identity` stay `{}`);
    - copies the file byte for byte to `src/agent_runner/operations/contracts/workflow-dispatch.json`;
-   - names the pair in `test_the_allowlist_names_the_workflows_of_the_two_apps` and the count in `test_no_entry_of_the_allowlist_falls_under_the_hard_deny` (`tests/platform/runner/github/test_workflow_dispatch.py`);
+   - names the pair in `test_the_allowlist_names_the_goldens_of_the_app_alone` and the count in `test_no_entry_of_the_allowlist_falls_under_the_hard_deny` (`tests/platform/runner/github/test_workflow_dispatch.py`);
    - records a guest contract change (`python scripts/guest_version.py --record <NAME> --summary "<one sentence>"`, `contracts/README.md`) with a note in `contracts/changes/`.
 3. The entry takes effect once both sides hold it: on a device when the release that holds it runs there, and in a session's VM with the golden that bundles it; until then the side without it refuses the pair (`params_invalid`).
+
+When a repository removes a workflow, remove its entry from the contract, its byte copy and `agent_hub.workflowruns.catalog`.
+A removal needs no guest contract change (step 2, last point): a guest that still knows the pair only passes a request on that another side refuses.
+The hub keeps showing the past runs and requests, without a kind and without a start.
+Until every part is updated, two mixed versions exist:
+
+- A hub before the removal with a newer runner: the hub still offers its own start of the workflow to a user, and the start fails at GitHub on a branch without the file.
+  A session's request is refused by the runner's copy of the contract.
+- A hub after the removal with an older guest and an older runner: both still take the pair, and the hub cannot refuse it, because the registration of a dispatch names no workflow file (check H4c).
+  So a session can start the workflow on a branch that still has the file, until the device runs the newer runner.
+
+A workflow that did heavy work also joins `HEAVY` of `agent_hub.workflowruns.catalog`: then no session runs an old run of it again ([ADR-3800](../adr/3800-re-run-of-workflow-runs-in-every-repository.md), amendment of 2026-12-31).
 
 A workflow whose file name holds `deploy`, `release`, `prd`, `prod`, `production` or `publish` is refused whatever the allowlist says (`$defs/workflow` of the contract, an assertion of its own that no entry lifts); rename such a workflow instead of adding it.
 So is a dispatch on `develop`, `staging`, `main`, `master` (any case), a name that starts with `refs/`, `heads/`, `tags/` or `remotes/` (any case) or a SHA (`$defs/ref`).

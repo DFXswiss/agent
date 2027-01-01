@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "The runner carries the stream of a placed run or work VM over the relay process of the hub when the hub answers run.open with run.relay; an older runner does not know that frame and stays on the device sockets."}

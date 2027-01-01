@@ -1,6 +1,7 @@
 {
   "title": "Meine Abos",
   "urgency.held": "Jetzt wegen ihrer Dringlichkeit pausierte Aufgaben in den Arbeitsgruppen, die du liest.",
+  "urgency.sort.most": "Meiste pausierte Aufgaben zuerst",
   "urgency.org": "{org}: {n}",
   "urgency.none": "keine",
   "urgency.failed": "Die Organisationen konnten nicht geladen werden: {reason}",

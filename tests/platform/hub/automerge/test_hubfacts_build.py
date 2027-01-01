@@ -79,7 +79,9 @@ def pull(**change: Any) -> dict[str, Any]:
 def run_(
     name: str, conclusion: str = "success", suite: int | None = 1, status: str = "completed", ident: int = 11
 ) -> dict[str, Any]:
-    return {"id": ident, "name": name, "status": status, "conclusion": conclusion, "check_suite": {"id": suite}}
+    app = {"id": 15368, "slug": "github-actions"}
+    ended = {"status": status, "conclusion": conclusion}
+    return {"id": ident, "name": name, **ended, "check_suite": {"id": suite}, "app": app}
 
 
 def world() -> Answers:
@@ -250,6 +252,7 @@ EXPECTED = {
     "approvals": 1,
     "protected": False,
     "changes_workflows": False,
+    "rules_files": "none",
     "head_at": "2026-12-15T09:00:00.000Z",
     "change_class": "none",
     "class_check": None,
@@ -400,6 +403,7 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "approvals": 0,
         "protected": True,
         "changes_workflows": None,  # the file list did not read: not known whether it changes a workflow file
+        "rules_files": None,  # nor what it changes of the rules documents, which holds the merge (ADR-4767)
         "head_at": "2026-12-15T20:00:00.000Z",
         "migration_files": True,
         "wording": False,
@@ -411,6 +415,37 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "review2_model_read": False,  # the policy did not load: no Review 2 model decided (WP-29b)
     } | {"migrations": "failure"}
     assert built.checked == hubfacts.Checked(False, None)
+
+
+@pytest.mark.parametrize(
+    ("facts", "shown"),
+    [
+        ({"migrations": "success", "migration_files": True}, "passed"),
+        ({"migrations": "failure", "migration_files": True}, "failed"),
+        ({"migrations": "failure", "migration_files": False}, "failed"),
+        ({"migrations": "pending", "migration_files": False}, "pending"),
+        ({"migrations": "missing", "migration_files": True}, "pending"),
+        ({"migrations": "missing", "migration_files": False}, None),
+        ({"migrations": "success", "migration_files": False}, None),
+        ({"migrations": "undeclared", "migration_files": False}, None),
+        ({"migrations": "failure", "migration_files": True, "migrations_unread": True}, None),
+        ({}, None),
+    ],
+)
+def test_what_a_page_shows_for_the_migrations(facts: dict[str, Any], shown: str | None) -> None:
+    assert hubfacts._migrations_shown(facts).get(hubfacts.MIGRATIONS_SHOWN) == shown
+
+
+def test_the_build_stores_what_a_page_shows_for_the_migrations_and_no_decision_takes_it(rules: Rules) -> None:
+    rules.migrations = "failure"
+    facts = build(world()).facts
+    assert facts == {**EXPECTED, "migrations": "failure", "migrations_shown": "failed"}
+    before = {name: value for name, value in facts.items() if name != hubfacts.MIGRATIONS_SHOWN}
+    with_it, without = (
+        hubfacts.facts_of(hubfacts.Kept(UUID(int=1), NUMBER, HEAD, kept, True, ()), Conditions())
+        for kept in (facts, before)
+    )
+    assert with_it == without
 
 
 def test_the_facts_name_each_review_that_requests_changes(rules: Rules) -> None:
@@ -640,9 +675,12 @@ def test_the_lifecycle_decides_the_checks(rules: Rules, change: dict[str, Any], 
         ({"required_workflows": [".github/workflows/none.yml", ".github/workflows/check.yml"]}, "skipped",
          {"missing": [".github/workflows/check.yml", ".github/workflows/none.yml"], "running": [], "read": True}),
         (CONFIG["lifecycle"], "skipped", {"missing": [".github/workflows/check.yml"], "running": [], "read": True}),
+        # GitHub could not start it: no job ran, so the hub starts it (red before: it stood under `ran`)
+        (CONFIG["lifecycle"], "startup_failure",
+         {"missing": [".github/workflows/check.yml"], "running": [], "read": True}),
     ],
     ids=["nothing open", "a workflow and a check without a run", "a running workflow", "workflow runs unread",
-         "a skipped workflow beside a missing one", "a skipped workflow alone"],
+         "a skipped workflow beside a missing one", "a skipped workflow alone", "a workflow that could not start"],
 )  # fmt: skip
 def test_what_the_lifecycle_waits_for_is_kept_by_name(
     rules: Rules, lifecycle: dict[str, Any], running: bool | str | None, named: dict[str, Any] | None
@@ -653,8 +691,8 @@ def test_what_the_lifecycle_waits_for_is_kept_by_name(
     read, path = world(), f"/repos/{REPO}/actions/runs"
     if running is None:
         read.answers[path] = GitHubAppError("unavailable", 502)
-    elif running == "skipped":
-        read.answers[path]["workflow_runs"][0].update(conclusion="skipped")
+    elif isinstance(running, str):
+        read.answers[path]["workflow_runs"][0].update(conclusion=running)
     elif running:
         read.answers[path]["workflow_runs"][0].update(status="in_progress", conclusion=None)
     built = build(read)
@@ -754,8 +792,11 @@ def test_an_ignored_run_linked_only_to_a_stacked_pull_request_holds_no_head(
 ) -> None:
     """ADR-695, addendum of 2026-12-15 as changed on 2026-12-29: a pull request stacked on this branch gets a
     canceller's run of its own at this head. Red without the change: its skipped check run made `checks` a `failure`.
-    Any other workflow still counts."""
-    read = world()
+    Any other workflow still counts: the base has its file (addendum of 2026-12-31)."""
+    read, tip = world(), "d" * 40
+    listed = [{"name": name, "path": f".github/workflows/{name}"} for name in ("check.yml", "more.yml")]
+    read.answers[f"/repos/{REPO}/git/ref/heads/develop"] = {"object": {"sha": tip}}
+    read.answers[f"/repos/{REPO}/contents/.github/workflows"] = listed
     read.answers[f"/repos/{REPO}/actions/runs"]["workflow_runs"].append(
         {"id": 4, "path": f".github/workflows/{path}", "status": "completed", "conclusion": conclusion,
          "created_at": "2026-12-15T10:00:00Z", "check_suite_id": 12, "pull_requests": [{"number": 99}]}
@@ -836,6 +877,18 @@ def test_the_details_name_the_helper_jobs_and_the_runs_the_time_limit_stopped(ru
         "helpers": ["${{ matrix.name }}", canceller],
         "time_limit": [21],
     }
+
+
+def test_the_details_name_the_runs_a_runner_or_github_ended(rules: Rules) -> None:
+    read = world()
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {
+        "check_runs": [run_("check", "failure", ident=21), run_("unit", "failure", ident=22)]
+    }
+    lost, failed = "The runner has received a shutdown signal.", "Process completed with exit code 1."
+    for ident, message in ((21, lost), (22, failed)):
+        read.answers[f"/repos/{REPO}/check-runs/{ident}/annotations"] = [{"title": "", "message": message}]
+    details = build(read).facts["check_details"]
+    assert (details["time_limit"], details["runner"]) == ([], [21])
 
 
 def test_the_details_of_the_checks_are_no_part_of_what_auto_merge_decides(rules: Rules) -> None:

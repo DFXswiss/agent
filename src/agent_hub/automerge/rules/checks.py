@@ -4,12 +4,14 @@
 device's words kept, compared with them by `tests/platform/hub/automerge/rules/test_rules_parity.py`.
 
 A run is `{name, status, conclusion, suite}` (`suite` the check suite's ID or None), a status `{context, state}`, a
-workflow run `{path, status, conclusion, order, suite}` (`order` = `(created_at, id)`).
+workflow run `{path, status, conclusion, order, suite}` (`order` = `(created_at, id)`, the time as `time_of` reads it).
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
+from datetime import datetime
 from typing import Any
 
 from agent_hub.dfx_app import display
@@ -61,6 +63,13 @@ CANCELLER_JOB = "nothing to run"
 Run = Mapping[str, Any]
 
 
+def github_id(value: object) -> int | None:
+    """GitHub's ID of a check run, check suite, workflow run or status, as `hub.core_check.github_id` keeps it: a whole
+    number above zero; None out of form. It is the one judgement of an ID (the hub's own, no copy), so no two entries
+    meet at a value that names none (`hubfacts._left_out`) and none that is too large stands as the newest."""
+    return value if type(value) is int and 0 < value < 2**63 else None
+
+
 def marked(run: Run) -> dict[str, Any]:
     """`DISPLAY` for a check run of GitHub's REST API that is a display, `OWN` for a verdict of the same App, `APART`
     for one that does not prove who posted it, which is never a verdict; nothing for every other check of the head."""
@@ -71,17 +80,28 @@ def marked(run: Run) -> dict[str, Any]:
     return {APART: True} if display.apart(run) else {}
 
 
+def undisplaced(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Of the runs of one name those no other one replaced: each whose ID is missing or out of form (`github_id`), then
+    the newest by GitHub's ID, if one has any. A run without an ID has no place in that order, so like one of `APART` it
+    neither replaces another one nor is replaced; every one is judged, and the worst result counts (the hub's own, no
+    copy)."""
+    placed = [run for run in runs if github_id(run.get("id")) is not None]
+    newest_placed = [max(placed, key=lambda run: int(run["id"]))] if placed else []
+    return [*(run for run in runs if github_id(run.get("id")) is None), *newest_placed]
+
+
 def with_own_run(name: str, runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """`statuses` with the App's newest own check run `name` (`OWN`, by GitHub's ID) read as a status of that context;
-    where a status of it stands as well, the worse of the two, so neither hides a red or unfinished other one. The
-    lists hold no run a newer green status outlived (`hubfacts._counting`)."""
+    where a status of it or a run without an ID (`undisplaced`) stands as well, the worst of them, so none hides a red
+    or unfinished other one. The lists hold no run a newer green status outlived (`hubfacts._counting`)."""
     own = [run for run in runs if run["name"] == name and run.get(OWN)]
     if not own:
         return statuses
-    newest = max(own, key=lambda run: run.get("id") or 0)
-    states = [run_state(newest), *(status_state(status) for status in statuses if status["context"] == name)]
+    counted = undisplaced(own)
+    states = [run_state(run) for run in counted]
+    states += [status_state(status) for status in statuses if status["context"] == name]
     rest = [status for status in statuses if status["context"] != name]
-    return [*rest, {"context": name, "state": worst(states), "id": newest.get("id")}]
+    return [*rest, {"context": name, "state": worst(states), "id": counted[-1].get("id")}]
 
 
 ACTIONS_SLUG = "github-actions"
@@ -214,10 +234,15 @@ def skipped(run: Run) -> bool:
     return bool(run["status"] == "completed" and run["conclusion"] == "skipped")
 
 
+def without_job(run: Run) -> bool:
+    """A completed workflow run no job of which ran: skipped, or GitHub could not start it (`startup_failure`)."""
+    return skipped(run) or bool(run["status"] == "completed" and run["conclusion"] == "startup_failure")
+
+
 def not_run(paths: tuple[str, ...], runs: list[dict[str, Any]]) -> list[str]:
-    """The required workflows without a run that was not skipped (the hub's own, no copy): a skipped run checked nothing
-    and never passes (`workflows_state`), so only a start brings a result."""
-    worked = {run["path"] for run in runs if not skipped(run)}
+    """The required workflows without a run that had a job (the hub's own, no copy, `without_job`): such a run checked
+    nothing and never passes (`workflows_state`), so only a start brings a result."""
+    worked = {run["path"] for run in runs if not without_job(run)}
     return [path for path in paths if path not in worked]
 
 
@@ -230,18 +255,46 @@ def newest(runs: list[dict[str, Any]]) -> dict[str, Any] | None:
     return found
 
 
+_TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+
+def time_of(value: object) -> str:
+    """The `created_at` of a workflow run for its `order`: GitHub's one form of a time, whose texts sort by time; empty
+    for none, one out of form or one no calendar and clock has (month 13, hour 25), which has no place in that order
+    (`latest`; the hub's own, no copy)."""
+    if not isinstance(value, str) or _TIME_RE.fullmatch(value) is None:
+        return ""
+    try:
+        datetime.strptime(value, "%Y-%m-%dT%H:%M:%S%z")
+    except ValueError:
+        return ""
+    return value
+
+
+def latest(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The workflow runs no other one replaced (`undisplaced`; the hub's own, no copy): the `newest` of those with a
+    time, each other one of the same second whose `id` did not read (None), and each one without a time (`time_of`).
+    Nothing says which of them is the newest, so every one is judged. Empty without a run."""
+    last = newest([run for run in runs if run["order"][0]])
+    undated = [run for run in runs if not run["order"][0]]
+    if last is None:
+        return undated
+    unread = [run for run in runs if run is not last and "id" in run and run["id"] is None]
+    return [last, *(run for run in unread if run["order"][0] == last["order"][0]), *undated]
+
+
 def workflows_state(paths: tuple[str, ...], runs: list[dict[str, Any]]) -> str:
     """The required workflows over the workflow runs: the newest run that did work decides (else the newest skipped
-    one), only `success` passes, none or a running one is `pending`."""
+    one), only `success` passes, none or a running one is `pending`; the worst of several no order tells apart
+    (`latest`)."""
     states: list[str] = []
     for path in paths:
         own = [run for run in runs if run["path"] == path]
         worked = [run for run in own if not skipped(run)]
-        deciding = newest(worked or own)
-        if deciding is None or deciding["status"] != "completed":
+        deciding = latest(worked or own)
+        states += [str(run["conclusion"]) if run["status"] == "completed" else "pending" for run in deciding]
+        if not deciding:
             states.append("pending")
-        else:
-            states.append(str(deciding["conclusion"]))
     return worst(states)
 
 
@@ -339,26 +392,34 @@ LIFECYCLE_OPEN = "lifecycle_open"
 """The kept fact with what the trusted lifecycle requires and did not get (`lifecycle_open`); absent when nothing."""
 
 IGNORED = "ignored_checks"
-"""The kept fact with the checks of the workflows the trusted lifecycle ignores (`ignored_checks`), for the release page
-and its exception alone; absent when nothing is ignored."""
+"""The kept fact with the checks of the workflows the trusted lifecycle ignores and of the skipped runs of workflows the
+base deleted (`ignored_checks`, `hubfacts._left_out`), for the release page and its exception alone; absent when nothing
+is left out."""
 
 
 def ignored_checks(
     ignored: frozenset[int] | None,
+    deleted: frozenset[int] = frozenset(),
     *,
     runs: list[dict[str, Any]],
     statuses: list[dict[str, Any]],
     verdicts: frozenset[str],
 ) -> dict[str, Any]:
-    """The fact `IGNORED`: what `ran_state` leaves out of the runs because their check suite is in `ignored`, by
-    GitHub's IDs (ADR-1821 section 12; the hub's own, no copy): `runs` - the check runs -, `suites` - the check
-    suites, also one without a run -, and `red_checks` without them, since the fact of that name counts them. Empty
-    when nothing is ignored or the workflow runs did not read."""
-    if not ignored:
+    """The fact `IGNORED`: what `ran_state` leaves out of the runs because of their check suite, by GitHub's IDs
+    (ADR-1821 section 12; the hub's own, no copy). Of the workflows the lifecycle ignores (`ignored`): `runs` - the
+    check runs - and `suites` - the check suites, also one without a run. Of the skipped runs of workflows the base
+    deleted (`deleted`), only where there are some: `skipped` - the check runs, which the release leaves out only while
+    its own row says skipped too; it names no suite, so a failed one stays. `red_checks` is without all of them, since
+    the fact of that name counts them. Empty when nothing is left out or the workflow runs did not read."""
+
+    def idents(suites: frozenset[int]) -> list[int]:
+        return sorted({run["id"] for run in runs if run["suite"] in suites and run["id"] is not None})
+
+    if ignored is None or not ignored | deleted:
         return {}
-    left = [run for run in runs if run["suite"] not in ignored]
-    dropped = sorted({run["id"] for run in runs if run["suite"] in ignored and run["id"] is not None})
-    return {IGNORED: {"runs": dropped, "suites": sorted(ignored), "red_checks": red_checks(left, statuses, verdicts)}}
+    left = [run for run in runs if run["suite"] not in ignored | deleted]
+    kept = {"runs": idents(ignored), "suites": sorted(ignored), "red_checks": red_checks(left, statuses, verdicts)}
+    return {IGNORED: {**kept, "skipped": idents(deleted)} if deleted else kept}
 
 
 def lifecycle_open(
@@ -373,8 +434,8 @@ def lifecycle_open(
     section 12; the hub's own, no copy): `missing` - each required workflow that did not run (`not_run`) and each
     required check without a run or a status -, `running` - each whose deciding run has not completed -, `read`:
     whether the workflow runs read at all (`workflows` None: they did not), and `ran`: every workflow with a run of the
-    head that was not only skipped, required or not, so a start leaves it out (`prflow.live`), named only when there is
-    one. None when nothing is open."""
+    head that had a job (`without_job`), required or not, so a start leaves it out (`prflow.live`), named only when
+    there is one. None when nothing is open."""
     if not paths:
         return None
     if workflows is None:
@@ -382,15 +443,15 @@ def lifecycle_open(
     missing = not_run(paths, workflows)
     running: list[str] = []
     for path in paths:
-        deciding = newest([run for run in workflows if run["path"] == path and not skipped(run)])
-        if deciding is not None and deciding["status"] != "completed":
+        deciding = latest([run for run in workflows if run["path"] == path and not skipped(run)])
+        if any(run["status"] != "completed" for run in deciding):
             running.append(path)
     found = [str(run["name"]) for run in runs if not placeholder(run)]
     found += [str(status["context"]) for status in statuses]
     missing += [name for name in dict.fromkeys(names) if not any(check_matches(ran, name) for ran in found)]
     if not missing and not running:
         return None
-    ran = sorted({str(run["path"]) for run in workflows if not skipped(run)})
+    ran = sorted({str(run["path"]) for run in workflows if not without_job(run)})
     return {"missing": missing, "running": running, "read": True, **({"ran": ran} if ran else {})}
 
 

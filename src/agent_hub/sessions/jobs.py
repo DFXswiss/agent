@@ -1,4 +1,9 @@
-"""Background job of the sessions area (ADR-027 section 4): `prompts.route_starts` stores the starts of the routing
+"""Background jobs of the sessions area (ADR-027 section 4).
+
+`sessions.first_start` runs at start, before the hub serves its first request (`at_start`), and every five seconds: it
+starts the placed children whose start is missing (`agent_hub.sessions.first_start`).
+
+`prompts.route_starts` stores the starts of the routing
 (`agent_hub.sessions.prompts`, module docstring "Starts") of the main sessions that ended before the hub stored them
 (ADR-1191, KONZEPT E-87).
 
@@ -18,7 +23,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.jobs import Job
-from agent_hub.sessions import prompts
+from agent_hub.sessions import first_start, prompts
 
 BATCH = 20
 """Tasks per pass."""
@@ -49,4 +54,13 @@ def route_starts_pass(context: Any) -> int:
     return stored
 
 
-JOBS = [Job("prompts.route_starts", INTERVAL_SECONDS, route_starts_pass, initial_delay_seconds=INTERVAL_SECONDS)]
+JOBS = [
+    Job(
+        first_start.JOB,
+        first_start.JOB_SECONDS,
+        first_start.run,
+        initial_delay_seconds=first_start.JOB_SECONDS,
+        at_start=True,
+    ),
+    Job("prompts.route_starts", INTERVAL_SECONDS, route_starts_pass, initial_delay_seconds=INTERVAL_SECONDS),
+]

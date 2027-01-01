@@ -29,6 +29,23 @@ the pull request rows), so it never holds the locks of a link while it waits for
 the key share of its task's row by then (the foreign key), which no writer of the task waits for
 (`agent_hub.sessions.taskstate.ROW_LOCK`).
 
+**An adoption that turns out to be the creation** (`_raise`): a device registers a pull request its session found open
+at once as `adopted`, also while it does not know yet which of its sessions opened it, and the same operation once more
+as `created` when it knows (the runner's `operations.creations`). The row of the same session, operation and pull
+request (its tag, or one of `aliases` after a rotation of the key) then takes the role `created` (`hub.row_history`
+keeps the row before), a core repository's pull request gets one more task link of that role, and the change is audited
+like a new row. Only from `adopted` to `created`: every other pair stays `409 id_conflict`, and the same request again
+is `replayed`.
+
+**A release pull request** (`register_release`, `release` true; ADR-4675, the runner's op `release`): the CI controller
+of the device opened it by a release rule, so no operation created it. The session is the one of the repository's fixed
+task, `role` is `created`, `pull` names it with its head, and `operation_id` is an ID the device derives; one that names
+an operation is refused (`400` at `/operation_id`). The hub keeps its state (`agent_hub.pulls.covered.created.keep`) and
+audits `pr.involved`, but writes no row here, no name of the tag (`hub.pr_link_pull`), no row of
+`hub.pull_record_pull`, no link and no task link: the merge, auto-merge, the review records and the start of checks read
+those as the work of a task's operation (`agent_hub.automerge.admins.OUTSIDE`, `agent_hub.cistart.store.PULL_OUTSIDE`),
+and no task works on a release pull request. One the hub keeps already is `replayed`.
+
 **A person's row** (`ask`, `POST /v1/workgroups/{wg}/pr-involvement {id, epoch, tag, sealed, task_id, role}`, `wg:write`
 checked by the route): a person asked a task to work on the pull request (`role` `asked`, e.g. `pr fix-conflicts`).
 The task must lie in the workgroup (`400` at `/task_id`) and the epoch be the workgroup's current one (`400
@@ -64,11 +81,13 @@ from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.automerge import store as automerge
 from agent_hub.contexts import same, store, watch
 from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.models.names import label_sql
 from agent_hub.pulls import linked, tasks
-from agent_hub.records import contained, outside
+from agent_hub.pulls.covered import created
+from agent_hub.records import contained, outside, outside_hold
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import obligations
 
@@ -164,6 +183,56 @@ def _audit(
     )
 
 
+def _session(connection: Connection, view: DeviceView, device: UUID, session_id: str, epoch: int) -> store.SessionRow:
+    """The device's session of a registration, whose workgroup has the epoch (`400` at `/epoch` otherwise)."""
+    session = store.own_session(connection, view, device, session_id, main=False)
+    known = connection.execute(
+        "SELECT 1 FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s AND epoch = %s", (session.wg_id, epoch)
+    ).fetchone()
+    if known is None:
+        raise _invalid("/epoch")
+    return session
+
+
+def register_release(
+    connection: Connection,
+    view: DeviceView,
+    device: UUID,
+    *,
+    session_id: str,
+    operation_id: str,
+    epoch: int,
+    tag: str,
+    pull: tuple[str, int],
+    head: str,
+    now: datetime,
+    home: str | None,
+) -> bool:
+    """Keep the state of the release pull request `pull` at `head` the device's CI controller opened (module docstring);
+    True when the hub keeps it already. `home` is the organization the hub's reader reads for."""
+    session = _session(connection, view, device, session_id, epoch)
+    if connection.execute("SELECT 1 FROM hub.operation WHERE id = %s", (operation_id,)).fetchone() is not None:
+        raise _invalid("/operation_id")
+    # the audit lock first, as in `register`: no writer of the rows of `created` takes it while it holds one of them
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    if not created.keep(connection, session.org_id, pull, head, now=now, home=home):
+        recorder.unchanged()
+        return True
+    _audit(
+        connection,
+        at=now,
+        actor=("device", device),
+        org_wg=(session.org_id, session.wg_id),
+        task_id=session.task_id,
+        tag=tag,
+        epoch=epoch,
+        role="created",
+        session_id=session.session_id,
+        device_id=device,
+    )
+    return False
+
+
 def register(
     connection: Connection,
     view: DeviceView,
@@ -182,6 +251,7 @@ def register(
     aliases: Sequence[tuple[int, str]] = (),
     head: str | None = None,
     count_contained: bool = False,
+    pull_id: int | None = None,
 ) -> bool:
     """Store a device's row (module docstring); True for a replay. `count_contained` (switch `task_todos` on): a new
     task link of a merged pull request queues the count of its repository's release pull requests as the last statement
@@ -197,13 +267,11 @@ def register(
     `pull_records_all_repositories` is on and only for the roles of `outside.NOTED`): `pull` may then name a repository
     of any organization; a new row writes the task link of a listed core repository as before, else the row of
     `hub.pull_record_pull` of a repository the session's organization does not list
-    (`agent_hub.records.outside.note`), under the audit lock; a replay writes nothing."""
-    session = store.own_session(connection, view, device, session_id, main=False)
-    known = connection.execute(
-        "SELECT 1 FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s AND epoch = %s", (session.wg_id, epoch)
-    ).fetchone()
-    if known is None:
-        raise _invalid("/epoch")
+    (`agent_hub.records.outside.note`), under the audit lock; a replay writes nothing. `pull_id`, GitHub's ID of the
+    pull request of a creation or adoption (absent from an older device), is kept with the task link
+    (`tasks.link_operation`), so a later incarnation of the repository does not inherit the creation by that ID, apart
+    from the gaps the addendum of 2026-12-31 to ADR-695 names."""
+    session = _session(connection, view, device, session_id, epoch)
     operation = connection.execute(
         "SELECT session_id, type, state, COALESCE(finished_at, created_at) FROM hub.operation WHERE id = %s",
         (operation_id,),
@@ -227,7 +295,10 @@ def register(
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING RETURNING id",
         (operation_id, session.wg_id, epoch, tag, session.task_id, session.session_id, role, sealed, operation[3], now),
     ).fetchone()
-    if stored is None:
+    raised = (
+        stored is None and role == "created" and _raise(connection, session, operation_id, [(epoch, tag), *aliases])
+    )
+    if stored is None and not raised:
         _replay(connection, session, device, operation_id, (epoch, tag, role), aliases=aliases, now=now)
         return True
     # the rows of the pull request's links are locked before the audit lock (the lock order of the link writers,
@@ -251,7 +322,11 @@ def register(
             core=core,
             at=operation[3],
             now=now,
+            pull_id=pull_id,
+            row_id=uuid7(int(now.timestamp() * 1000)) if raised else None,
         )
+        if head is not None and effects is not None:
+            outside_hold.tell(connection, effects)  # a new head ends the hold of the one before
     _audit(
         connection,
         at=now,
@@ -325,6 +400,21 @@ def _link(
         _mark(connection, session, device, changes, now=now)
 
 
+def _raise(
+    connection: Connection, session: store.SessionRow, operation_id: str, tags: Sequence[tuple[int, str]]
+) -> bool:
+    """Give the session's own `adopted` row of the operation, of the pull request one of `tags` names, the role
+    `created` (module docstring); False when there is no such row, also when another request raised it first."""
+    return (
+        connection.execute(
+            "UPDATE hub.pr_involvement SET role = 'created' WHERE id = %s AND session_id = %s AND role = 'adopted'"
+            " AND (epoch, tag) IN (SELECT * FROM unnest(%s::integer[], %s::text[])) RETURNING id",
+            (operation_id, session.session_id, [tag[0] for tag in tags], [tag[1] for tag in tags]),
+        ).fetchone()
+        is not None
+    )
+
+
 def _replay(
     connection: Connection,
     session: store.SessionRow,
@@ -359,6 +449,8 @@ def _pull_rows(
     core: bool,
     at: datetime,
     now: datetime,
+    pull_id: int | None = None,
+    row_id: str | None = None,
 ) -> bool:
     """The clear rows a new involvement row with `pull` writes, under the audit lock (`register`): the task link of a
     core repository (`tasks.link_operation`, which writes none for a repository the hub does not list); with `head`,
@@ -390,6 +482,8 @@ def _pull_rows(
             role=role,
             at=at,
             pull=pull,
+            pull_id=pull_id,
+            row_id=row_id,
         )
     return False
 

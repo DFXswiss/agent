@@ -12,6 +12,15 @@ that announced `HUB_FEATURE`, whatever the switch says, by `priority` and then b
 of the queue for `HOLDS_FOR`, so a smaller check never takes the room it waits for. Its target reports a plain `result`:
 the state, the reason, times and counts, never a line of the output.
 
+**Why one of them waits** (`waits`, migration `20261231140000_ci_placement_waits`): the job keeps it with the row, and
+its check run says it without the devices, since it is public (`agent_hub.cicontrol.texts`); the CI tab of its task
+shows them to the readers of the workgroup (`agent_hub.cicontrol.waits`). `room`: every device was judged and none may
+take it, with the first point each one fails on (`Judged.short`). `queue`: it stands behind an earlier check and was not
+judged. `busy`: no step of the job got its locks (the placement lock, or a row another
+transaction holds), so no judgement of the devices was kept either. Null: no round kept a reason yet. Only `room` says
+anything about the devices. A placement keeps a `room` judgement with its time and drops the others: a device that
+refuses the check again and again would otherwise change the words of its check run with every turn.
+
 **Who may ask** (`_owned`): the controller's device for a session of a workgroup it is assigned to whose pull request a
 session registered (`hub.pr_link`) - the same condition under which the hub admits the CI VM of that session on a
 device (`agent_hub.capacity.starts._owner`, kind `ci`), so the target the hub chooses is admitted there as well.
@@ -91,19 +100,21 @@ and opened by the target only (04-crypto.md section 4.11e); it names the head an
 head's archive at GitHub, from which the target fetches the code itself. The hub stores and serves ciphertext of at most
 `ORDER_MAX` and `RESULT_MAX` characters and opens nothing.
 
-**Time** (E-87, ADR-1191, the owner's rule that every request and statement answers within 100 ms): no route takes the
-placement lock (`occupancy.lock`, after the global audit lock) or waits for either. Every route is a handful of indexed
-statements on its own row; `room` decides nothing (`load.refreshed(locked=False)`) and writes only that a check found no
-room (`WAIT_LEASE`), a row no other device writes, and the routes' write log rows do
-not wait for the audit lock either (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`). The decisions run in the job,
-one row per transaction: the row lock first, then the placement lock only tried (`occupancy.tried`), so no
-statement of the job waits for another transaction; while another holds the lock the step is rolled back and tried
-again within the round's bound, else left to the next round.
+**Time** (E-87, ADR-1191, the owner's rule that every request and statement answers within its maximum): no route takes
+the placement lock (`occupancy.lock`, after the global audit lock) or waits for either. Every route is a handful of
+indexed statements on its own row; `room` decides nothing (`load.refreshed(locked=False)`) and writes only that a check
+found no room (`WAIT_LEASE`), a row no other device writes, and the routes' write log rows do not wait for the audit
+lock either (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`). The decisions run in the job,
+one row per transaction, without the global audit lock (`audit.chain.without_audit_lock`; a decision appends no audit
+row): the placement lock first, waiting in its queue for at most `occupancy.TRY_WAIT_MS` (`occupancy.lock_alone`), then
+the row, only tried. So the writers of the audit chain never hold up a placement, however many of them wait for their
+lock; a mere try of that lock fails as long as one of them waits. While another placement holds the lock longer, the
+step is rolled back and tried again within the round's bound, else left to the next round.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -160,8 +171,8 @@ UNPLACED_AFTER = timedelta(seconds=30)
 WAIT_LEASE = timedelta(seconds=60)
 """How long a check counts as waiting after `room` found no device for it (`hub.ci_wait`, one row per source, workgroup
 and size). Its controller keeps it queued and asks again every few seconds, so a check that no longer waits stops
-holding devices by itself. The measuring runs read it: they get no VM on a device such a check could take
-(`agent_hub.measuring.precedence`, ADR-2852)."""
+holding devices by itself. The measuring runs read it: beyond their guaranteed share they get no VM on a device such a
+check could take (`agent_hub.measuring.precedence`, ADR-2852)."""
 SAMPLED_SQL = (
     f"LEAST(d.updated_at, CASE WHEN d.capacity ? '{diskroom.MEASURED_AT}'"
     f" THEN to_timestamp((d.capacity->>'{diskroom.MEASURED_AT}')::bigint) - make_interval(secs => %(skew)s)"
@@ -173,11 +184,33 @@ the device's own measurement time less `diskroom.SKEW` when it names one, else w
 (`agent_hub.scheduler.diskroom`). A check claimed after it is not in the sample yet."""
 COLUMNS = (
     "id::text, source_id::text, session_id::text, wg_id::text, epoch, cpus, target_id::text, refused::text[], state,"
-    " reason, cancel, result_sealed, created_at, placed_at, started_at, check_id::text"
+    " reason, cancel, result_sealed, created_at, placed_at, started_at, check_id::text, waits"
 )
 HOLDS_FOR = timedelta(minutes=15)
 """How long a check of the hub's own queue that finds no room holds back the later ones (module docstring, "The hub's
 own checks"); a check no device can take must not stop the others for good."""
+ROOM, QUEUE, BUSY = "room", "queue", "busy"
+"""Why a check of the hub's own queue waits (module docstring, "Why one of them waits")."""
+OFFLINE, PAUSED, OUTSIDE, ORGANIZATION, VERSION, CREDIT, DECLINED, NO_FEATURE = (
+    "offline",
+    "paused",
+    "outside",
+    "organization",
+    "version",
+    "credit",
+    "refused",
+    "feature",
+)
+"""Why a device may not take a check now (`Judged.short`, `_named`), beside what its room lacks (`single.short`):
+`size`, `cpu`, `memory` or `disk`."""
+JUDGED_EVERY = timedelta(minutes=1)
+"""How often at most the time of the newest judgement is written into `waits` while nothing else in it changed."""
+TOLD_EVERY = timedelta(minutes=10)
+"""How often at most the devices of `waits` and their time change while the check still waits for room: the check run
+names that time, so each change is a write to GitHub, and those of the whole hub share one budget
+(`agent_hub.prflow.live`, "Pace")."""
+KNOWN_FOR = timedelta(minutes=2)
+"""How long the judgement of a check stands while the job gets no lock for it (`BUSY`)."""
 
 
 @dataclass(frozen=True)
@@ -202,6 +235,8 @@ class Placement:
     started_at: datetime | None
     check: str | None = None
     """The run of the hub's own queue (`hub.ci_check`); None for a check a device's controller handed over."""
+    waits: Mapping[str, Any] | None = None
+    """Why it waits (module docstring, "Why one of them waits")."""
 
     @property
     def told(self) -> list[str]:
@@ -238,6 +273,7 @@ def _placement(row: Sequence[Any]) -> Placement:
         row[13],
         row[14],
         row[15],
+        row[16],
     )
 
 
@@ -256,6 +292,29 @@ def _owned(db: Connection, source: UUID, session: str) -> tuple[str, str]:
     return str(row[0]), str(row[1])
 
 
+@dataclass(frozen=True)
+class Judged:
+    """The devices of a workgroup for one check: those that may take it now, and what the others fail on."""
+
+    devices: list[tuple[str, str]]
+    """The eligible devices with room in the order of the placement, each with its class."""
+    short: dict[str, str]
+    """Every other candidate, by ID, with the first point it fails on (`OFFLINE` and the others beside it, else what
+    its room lacks); `_named` adds the devices that are no candidate."""
+
+
+def _barred(item: Any, left_out: Collection[str]) -> str:
+    """The first point the candidate fails on before its room is asked, empty when it passes all of them."""
+    points = (
+        (not item.online, OFFLINE),
+        (item.org_only, ORGANIZATION),
+        (item.below_minimum, VERSION),
+        (item.unpaid, CREDIT),
+        (item.refused or item.device_id in left_out, DECLINED),
+    )
+    return next((name for fails, name in points if fails), "")
+
+
 def eligible(
     db: Connection,
     wg: str,
@@ -267,34 +326,59 @@ def eligible(
     locked: bool,
     feature: str = FEATURE,
 ) -> list[tuple[str, str]]:
-    """The eligible devices with room for a check of `cpus` cores in the order of the placement, each with its class
-    (module docstring, "Eligible" and "Order"). `locked`: the caller holds the placement lock (a decision). `feature`:
-    what the device must have announced, `HUB_FEATURE` for a check of the hub's own queue."""
+    """The devices of `judge` that may take the check."""
+    return judge(db, wg, cpus, now, online_seconds, refused=refused, locked=locked, feature=feature).devices
+
+
+def judge(
+    db: Connection,
+    wg: str,
+    cpus: int,
+    now: datetime,
+    online_seconds: int,
+    *,
+    refused: Iterable[str] = (),
+    locked: bool,
+    feature: str = FEATURE,
+) -> Judged:
+    """The eligible devices with room for a check of `cpus` cores in the order of the placement (module docstring,
+    "Eligible" and "Order"), and why every other one is not among them. `locked`: the caller holds the placement lock
+    (a decision). `feature`: what the device must have announced, `HUB_FEATURE` for a check of the hub's own queue."""
     left_out = set(refused)
-    found = [
-        item
-        # the disk reservations are read once, by `load.refreshed` below, which would replace those read here
-        for item in load.candidates(db, wg, now, online_seconds, reserved_now=False)
-        if item.online
-        and not item.org_only
-        and not item.below_minimum
-        and not item.unpaid
-        and not item.refused
-        and item.device_id not in left_out
-    ]
+    short: dict[str, str] = {}
+
+    def passed(items: Iterable[Any], fails: Callable[[Any], str]) -> list[Any]:
+        """The items without a point they fail on; the point of every other one goes into `short`."""
+        kept_ones = []
+        for item in items:
+            if point := fails(item):
+                short[item.device_id] = point
+            else:
+                kept_ones.append(item)
+        return kept_ones
+
+    # the disk reservations are read once, by `load.refreshed` below, which would replace those read here
+    every = load.candidates(db, wg, now, online_seconds, reserved_now=False)
+    found = passed(every, lambda item: _barred(item, left_out))
     if not found:
-        return []
-    classes = {
-        str(device): str(vm_class)
-        for device, vm_class in db.execute(
-            "SELECT d.id::text, d.vm_class FROM hub.device d WHERE d.id = ANY(%s::uuid[]) AND %s = ANY(d.features)"
-            f" AND {offered_sql('d', '%s::integer')}",
-            ([item.device_id for item in found], feature, cpus),
-        ).fetchall()
-    }
-    found = [item for item in found if item.device_id in classes]
+        return Judged([], short)
+    announced: set[str] = set()
+    classes: dict[str, str] = {}
+    for device, vm_class, runs, offered in db.execute(
+        f"SELECT d.id::text, d.vm_class, %s = ANY(d.features), {offered_sql('d', '%s::integer')} FROM hub.device d"
+        " WHERE d.id = ANY(%s::uuid[])",
+        (feature, cpus, [item.device_id for item in found]),
+    ).fetchall():
+        if runs:
+            announced.add(str(device))
+        if offered:
+            classes[str(device)] = str(vm_class)
+    found = passed(
+        found,
+        lambda item: NO_FEATURE if item.device_id not in announced else "" if item.device_id in classes else "size",
+    )
     if not found:
-        return []
+        return Judged([], short)
     waiting = {
         str(device): [int(cores) for cores in held]
         for device, held in db.execute(
@@ -307,10 +391,11 @@ def eligible(
         ).fetchall()
     }
 
-    def room(item: Any) -> bool:
-        return not single.short(item, classes[item.device_id], cpus, waiting.get(item.device_id, ()))
+    def lacks(item: Any) -> str:
+        """What the room of the device lacks, without the figures: `size`, `cpu`, `memory` or `disk`."""
+        return single.short(item, classes[item.device_id], cpus, waiting.get(item.device_id, ())).partition(" ")[0]
 
-    ranked = [item for item in load.refreshed(db, found, locked=locked) if room(item)]
+    ranked = passed(load.refreshed(db, found, locked=locked), lacks)
     # ML-22 (module docstring, "Order"): the free figure instead of the score while every device with room has one
     by_free = core.free_ordered(ranked)
     weights = occupancy.weights({item.device_id: item.cores for item in ranked})
@@ -325,7 +410,7 @@ def eligible(
         )
 
     ranked.sort(key=key)
-    return [(item.device_id, classes[item.device_id]) for item in ranked]
+    return Judged([(item.device_id, classes[item.device_id]) for item in ranked], short)
 
 
 def room(
@@ -469,6 +554,68 @@ def _lost(db: Connection, found: Placement, now: datetime, online_seconds: int) 
     return (*found.refused, target), LOST
 
 
+@dataclass(frozen=True)
+class NoRoom:
+    """The answer of `decide` for a check of the hub's own queue no device may take now: it stays `requested`."""
+
+    told: bool
+    """Its `waits` changed, so its check run has something new to say."""
+
+
+def _named(db: Connection, wg: str, short: Mapping[str, str]) -> dict[str, str]:
+    """`short` for every device assigned to the workgroup: `PAUSED` for one closed for new work, which the candidates
+    count as offline, and `OUTSIDE` for one they leave out, whatever its room is (`load.structural_sql`)."""
+    found = dict(short)
+    for device, paused in db.execute(
+        "SELECT d.id::text, d.placement_paused_at IS NOT NULL"
+        + load.ASSIGNED
+        + " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL",
+        (wg,),
+    ).fetchall():
+        point = found.setdefault(str(device), OUTSIDE)
+        if paused and point == OFFLINE:
+            found[str(device)] = PAUSED
+    return found
+
+
+def _no_room(before: Mapping[str, Any] | None, short: Mapping[str, str], now: datetime) -> tuple[dict[str, Any], bool]:
+    """The `waits` of a check no device may take, and whether it says something new. The devices change at most every
+    `TOLD_EVERY` while the check keeps waiting for room, the time of the judgement at most every `JUDGED_EVERY`."""
+    fresh = {"why": ROOM, "devices": dict(short), "since": now.isoformat(), "judged": now.isoformat()}
+    if before is None or before.get("why") != ROOM:
+        return fresh, True
+    if before["devices"] != fresh["devices"] and now - datetime.fromisoformat(before["since"]) >= TOLD_EVERY:
+        return fresh, True
+    if now - datetime.fromisoformat(before["judged"]) < JUDGED_EVERY:
+        return dict(before), False
+    return {**before, "judged": now.isoformat()}, False
+
+
+def unjudged(db: Connection, idents: Sequence[str], why: str, now: datetime) -> list[str]:
+    """Keep that the `requested` checks `idents` of the hub's own queue were not judged in this round: `QUEUE` behind an
+    earlier one, or `BUSY`. A judgement without room stands before `BUSY` while it was renewed within `KNOWN_FOR`, and
+    before `QUEUE` for `TOLD_EVERY`: its words name their time, and a check behind one that a device refuses again and
+    again would else change them with every turn. The rows that say something new. A row another transaction holds is
+    left to the next round."""
+    if not idents:
+        return []
+    mark, stands = ("judged", KNOWN_FOR) if why == BUSY else ("since", TOLD_EVERY)
+    changed = db.execute(
+        "UPDATE hub.ci_placement SET waits = %(waits)s WHERE id IN (SELECT p.id FROM hub.ci_placement p"
+        " WHERE p.id = ANY(%(ids)s::uuid[]) AND p.state = 'requested' AND p.check_id IS NOT NULL"
+        " AND p.waits->>'why' IS DISTINCT FROM %(why)s AND NOT COALESCE(p.waits->>'why' = 'room'"
+        " AND (p.waits->>%(mark)s::text)::timestamptz > %(after)s, false) FOR UPDATE SKIP LOCKED) RETURNING id::text",
+        {
+            "waits": Jsonb({"why": why, "since": now.isoformat()}),
+            "ids": list(idents),
+            "why": why,
+            "mark": mark,
+            "after": now - stands,
+        },
+    ).fetchall()
+    return [str(ident) for (ident,) in changed]
+
+
 def decide(  # noqa: PLR0911 - one answer per state of the row
     db: Connection,
     ident: str,
@@ -477,19 +624,19 @@ def decide(  # noqa: PLR0911 - one answer per state of the row
     *,
     place: bool = True,
     unplaced_after: timedelta = timedelta(0),
-) -> list[str] | None:
+) -> list[str] | NoRoom:
     """One step of the job (module docstring, "Lifecycle" and "Time") in the caller's transaction: the row `ident`
     locked without waiting (`FOR UPDATE SKIP LOCKED`: a row a request or another hub process holds is left to the next
     round) and read again under that lock; a `requested` one that carries a cancel `ended` with `cancelled` (its source
     told), any other `requested` one placed or `gone`, a `placed` one whose target has been
     offline for `PLACED_LOST` placed anew or `gone` `lost`, a `running` one whose target has been offline for
-    `RUNNING_LOST` `gone` `vm_lost`. Only a placement tries the placement lock (`occupancy.tried`, `AuditHeld` while
-    another transaction holds it: the caller rolls the step back). The devices to tell (`reconcile`).
+    `RUNNING_LOST` `gone` `vm_lost`. With `place` the caller holds the placement lock, taken before the row's
+    (`jobs.step`). The devices to tell (`reconcile`).
 
     `place` false (the switch is off, or the job could not take the placement lock for this row) places nothing and
-    takes no placement lock: a `requested` row that waited `unplaced_after` ends `gone` `unplaced` (one that waited
-    less stays), a lost `placed` one ends `gone` `lost` (module docstring, "The switch"). None for a check of the hub's
-    own queue without room: it stays `requested`."""
+    needs no placement lock: a `requested` row that waited `unplaced_after` ends `gone` `unplaced` (one that waited
+    less stays), a lost `placed` one ends `gone` `lost` (module docstring, "The switch"). `NoRoom` for a check of the
+    hub's own queue no device may take: it stays `requested` and keeps why (`waits`)."""
     row = db.execute(
         f"SELECT {COLUMNS} FROM hub.ci_placement WHERE id = %s"
         " AND state IN ('requested', 'placed', 'running') FOR UPDATE SKIP LOCKED",
@@ -517,19 +664,23 @@ def decide(  # noqa: PLR0911 - one answer per state of the row
             return []
         reason = UNPLACED
     if not place:
-        targets: list[tuple[str, str]] = []  # nothing is placed: no placement lock (module docstring, "The switch")
+        judged = Judged([], {})  # nothing is placed: no placement lock (module docstring, "The switch")
     else:
-        occupancy.tried(db)  # a decision: the placement lock, only tried (module docstring, "Time")
         feature = FEATURE if found.check is None else HUB_FEATURE
-        targets = eligible(db, found.wg, found.cpus, now, online_seconds, refused=refused, locked=True, feature=feature)
+        judged = judge(db, found.wg, found.cpus, now, online_seconds, refused=refused, locked=True, feature=feature)
+    targets = judged.devices
     if not targets and found.check is not None:
-        # the hub's own check waits in the queue; the devices that refused it are asked again
+        # the hub's own check waits in the queue and says why; the devices that refused it are asked again
+        waits, told = _no_room(found.waits, _named(db, found.wg, judged.short), now)
         if found.state != REQUESTED or refused:
             db.execute(
-                "UPDATE hub.ci_placement SET state = 'requested', target_id = NULL, refused = '{}' WHERE id = %s",
-                (ident,),
+                "UPDATE hub.ci_placement SET state = 'requested', target_id = NULL, refused = '{}', waits = %s"
+                " WHERE id = %s",
+                (Jsonb(waits), ident),
             )
-        return None
+        elif waits != found.waits:
+            db.execute("UPDATE hub.ci_placement SET waits = %s WHERE id = %s", (Jsonb(waits), ident))
+        return NoRoom(told)
     if not targets:
         db.execute(
             "UPDATE hub.ci_placement SET state = 'gone', reason = %s, refused = %s::uuid[], ended_at = %s"
@@ -541,7 +692,7 @@ def decide(  # noqa: PLR0911 - one answer per state of the row
     target, vm_class = targets[0]
     db.execute(
         "UPDATE hub.ci_placement SET state = 'placed', target_id = %s, memory_mib = %s, refused = %s::uuid[],"
-        " placed_at = %s WHERE id = %s",
+        " placed_at = %s, waits = CASE WHEN waits->>'why' = 'room' THEN waits END WHERE id = %s",
         (target, _memory(vm_class, found.cpus), list(refused), now, ident),
     )
     return [target] if found.target is None else [target, found.target]

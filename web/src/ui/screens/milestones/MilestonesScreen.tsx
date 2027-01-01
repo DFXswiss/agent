@@ -1,11 +1,12 @@
 // The milestones of an organization (ADR-1049 section 9, a calm page of ADR-796):
 //
 // - `/o/:org/milestones` (`MilestonesScreen`), the one place of the milestone list, as the prototype's page: the head
-//   with "Create" and "Every milestone", the filter card (search over the titles shown, the hub's workgroup), the hub's
-//   counts of the open milestones (open, at risk, overdue) as ring tiles in one card - a tile shows only the milestones
-//   of its state (`?state=`, cleared with the filter card's "Reset") -, then the card of the open milestones by target
-//   as the hub orders them, at most ten (one read of ten), each with its title, its state in words, its target (relative, the exact time on request), the hub's
-//   figures as a sentence and the responsible person; "Show all {n}" with the hub's `counts.live`, or its count of the
+//   with "Create", "Every milestone" and the magnifier that opens the filter card (search over the titles shown, the
+//   hub's workgroup; closed it takes no height, `calm/FilterCard.tsx`), the hub's counts of the open milestones (open,
+//   at risk, overdue) as ring tiles in one card - a tile shows only the milestones of its state (`?state=`, cleared
+//   with the filter card's "Reset") -, then the card of the open milestones by target as the hub orders them, at most
+//   ten (one read of ten), each with its title, its state in words, its target (relative, the exact time on request),
+//   the hub's figures as a sentence and the responsible person; "Show all {n}" with the hub's `counts.live`, or its count of the
 //   state a tile chose (C3), the reached and cancelled ones as a line of their own with the hub's `counts.ended`, and
 //   "Create" for whoever may create one (section 5).
 // - `/o/:org/milestones/all` (`MilestonesAllScreen`), every milestone in the shared sub-page shell: open, of these
@@ -16,7 +17,7 @@
 //   list and keeps the hub's order until it holds it, so it never sorts a list it read in part.
 // Every value is the hub's; the page reloads it with the data and keeps nothing.
 import '../../../core/i18n/lazy/calm';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { SORT_KEY, withAddress } from '../../../core/calm/query';
@@ -26,6 +27,7 @@ import { creatableScopes } from '../../../core/milestones/rights';
 import { appendRows } from '../../../core/org/pages';
 import type { Directory } from '../../../core/tasks/directory';
 import type { FilterDef } from '../../calm/FilterBar';
+import { FilterPanel, FilterToggle, useFilterCard } from '../../calm/FilterCard';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { asGiven, byText, useWholeList } from '../../calm/orders';
 import { Card } from '../../calm/Card';
@@ -121,6 +123,8 @@ function useOrgPage(org: string) {
 
 /** The keys of the landing page's filters in the address. */
 const LANDING_FILTERS: readonly string[] = ['q', 'wg', 'state'];
+/** The ones whose fields stand in the filter card; the state is chosen by the tiles, which show it themselves. */
+const CARD_FILTERS: readonly string[] = ['q', 'wg'];
 
 /** The states of the tiles (the prototype's `milestoneTiles`) and the ring of each word. */
 const TILE_STATES = ['open', 'at_risk', 'overdue'] as const;
@@ -219,13 +223,16 @@ function useReadableWorkgroups(page: ReturnType<typeof useOrgPage>): readonly st
 
 /** The filter card of the landing page as the prototype's (`PROTO.filterCard`): the search over the titles shown, the
  *  workgroup (the hub's `wg`), each applies on change, "Reset" only while one is set. The values stand in the
- *  address (`?q=`, `?wg=`). */
+ *  address (`?q=`, `?wg=`). `field` is the search field, which takes the focus when the card opens and after "Reset",
+ *  whose button goes. */
 function MilestoneFilters({
   page,
   filters,
+  field,
 }: {
   readonly page: ReturnType<typeof useOrgPage>;
   readonly filters: UrlFilters;
+  readonly field: RefObject<HTMLInputElement>;
 }) {
   const { t } = useI18n();
   const { q: query = '', wg = '' } = filters.values;
@@ -247,6 +254,7 @@ function MilestoneFilters({
           {t('milestone.all.search')}
         </label>
         <input
+          ref={field}
           id={searchId}
           type="search"
           className={FIELD_CONTROL}
@@ -280,7 +288,10 @@ function MilestoneFilters({
         <button
           type="button"
           className="inline-flex h-11 flex-none items-center self-end rounded px-4 text-sm font-medium text-gray-700 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:h-10"
-          onClick={filters.reset}
+          onClick={() => {
+            filters.reset();
+            field.current!.focus();
+          }}
           data-testid="milestones.filter.reset"
         >
           {t('calm.filter.reset')}
@@ -296,6 +307,7 @@ export function MilestonesScreen() {
   const page = useOrgPage(org);
   const name = useMilestoneName();
   const filters = useUrlFilters(LANDING_FILTERS);
+  const card = useFilterCard(filters.active.filter((key) => CARD_FILTERS.includes(key)).length);
   const { q: query = '', wg = '', state: stateValue = '' } = filters.values;
   // the state a tile chose (`?state=`): open shows every open milestone, at risk and overdue only theirs
   const tile: TileState | null = (TILE_STATES as readonly string[]).includes(stateValue)
@@ -337,6 +349,7 @@ export function MilestonesScreen() {
           </Info>
         }
         title={t('milestone.title')}
+        filter={<FilterToggle card={card} testId="milestones.filter" />}
         tools={
           <>
             {page.ready && page.creatable.length > 0 && (
@@ -351,7 +364,9 @@ export function MilestonesScreen() {
         }
         testId="milestones.head"
       />
-      <MilestoneFilters page={page} filters={filters} />
+      <FilterPanel card={card} testId="milestones.filter">
+        <MilestoneFilters page={page} filters={filters} field={card.field} />
+      </FilterPanel>
       {read.value === null && <Loading testId="milestones.loading" />}
       {read.value !== null && (
         <>

@@ -118,6 +118,11 @@ def test_every_reason_has_a_sentence_that_names_the_way_that_works() -> None:
     for reason, text in rerun_facts.SENTENCES.items():
         assert rerun_facts.parse_refused({"refused": reason}) == reason
         assert rerun_facts.sentence(reason) == text
+        if reason == rerun_facts.HEAVY:  # nobody is sent to start heavy work in the CI again
+            assert "`test.run`" in text
+            assert "enter their rows" in text
+            assert rerun_facts.WAY not in text
+            continue
         assert "agent-platform workflow-run rerun" in text
         assert "on GitHub" in text
     assert rerun_facts.sentence(None) == rerun_facts.GENERAL
@@ -254,6 +259,41 @@ def test_the_hub_s_refusal_reaches_the_session_and_the_own_run_goes_on(
         ok(await r.run(sid, "github.create_pull_request", PULL), "github.create_pull_request")
         ok(await r.run(sid, "github.rerun", {"repo": REPO, "run_id": 9001}, key="own"), "github.rerun")
         assert (named(r)["own"], run.run_attempt) == (True, 2)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+@pytest.mark.parametrize("failed_only", [True, False])
+@pytest.mark.parametrize("heavy", ["platform-runner.yml", "another.yml"])
+def test_a_heavy_run_of_the_own_pull_request_never_runs_again_and_a_light_one_does(
+    store_dsn: str, start_github: Callable[..., GitHub], tmp_path: Path, heavy: str, failed_only: bool
+) -> None:
+    """The hub refuses the workflow file `heavy` (ADR-3800, amendment of 2026-12-31), for the failed jobs and for all
+    of them; the run is one of `platform-runner.yml`, so it is refused in one case and runs again in the other."""
+    github = start_github(world=actions_world())
+    _sha, run = runs_of_feature(github)
+
+    def decide(body: dict[str, Any]) -> dict[str, Any] | None:
+        if body.get("rerun_target", {}).get("workflow") != heavy:
+            return None
+        return {"state": "rejected", "error_code": "rights_denied", "rerun_target": {"refused": rerun_facts.HEAVY}}
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        hub_decides(r, None)
+        ok(await r.run(sid, "github.create_pull_request", PULL), "github.create_pull_request")
+        r.ok.hub.decider = decide
+        params = {"repo": REPO, "run_id": 9001, "failed_only": failed_only}
+        done = await r.run(sid, "github.rerun", params)
+        assert (named(r)["own"], named(r)["workflow"]) == (True, "platform-runner.yml")
+        if heavy != "platform-runner.yml":
+            assert ok(done, "github.rerun")["failed_only"] is failed_only
+            assert run.run_attempt == 2
+            return
+        assert refused(done) == "rights_denied"
+        assert done.answer is not None
+        assert done.answer["error"]["message"] == rerun_facts.SENTENCES[rerun_facts.HEAVY]
+        assert run.run_attempt == 1
 
     run10(store_dsn, github, tmp_path, body)
 

@@ -1,0 +1,403 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-coordinator-figures.response.json",
+  "title": "POST /v1/workgroups/{wg}/coordinator-figures response",
+  "description": "Body of a successful response to POST /v1/workgroups/{wg}/coordinator-figures (docs/platform/coordinator-figures.md): the stored figures and when they were computed, or that the hub computes them now; the same question asked again shows them. A figure nothing can be computed for has count null and a code in not_measured, never 0. Durations are seconds.",
+  "type": "object",
+  "properties": {
+    "state": {
+      "enum": [
+        "computing",
+        "computed",
+        "failed"
+      ]
+    },
+    "asked_at": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "computed_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "figures": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/answer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "state",
+    "asked_at",
+    "computed_at",
+    "figures"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "measure": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "figure": {
+      "type": "object",
+      "description": "count: how many values or findings; median, p90 (nearest rank) and max of the values; left_out: what was there and could not be counted.",
+      "properties": {
+        "count": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "median": {
+          "$ref": "#/$defs/measure"
+        },
+        "p90": {
+          "$ref": "#/$defs/measure"
+        },
+        "max": {
+          "$ref": "#/$defs/measure"
+        },
+        "not_measured": {
+          "enum": [
+            "no_pull",
+            "no_review",
+            "no_merge",
+            "no_mode",
+            "cut",
+            "not_stored",
+            "withheld",
+            null
+          ]
+        },
+        "left_out": {
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "count",
+        "median",
+        "p90",
+        "max",
+        "not_measured",
+        "left_out"
+      ],
+      "additionalProperties": false
+    },
+    "figures": {
+      "type": "object",
+      "properties": {
+        "review_start": {
+          "$ref": "#/$defs/figure"
+        },
+        "merge": {
+          "$ref": "#/$defs/figure"
+        },
+        "fix_merge": {
+          "$ref": "#/$defs/figure"
+        },
+        "waits": {
+          "$ref": "#/$defs/figure"
+        },
+        "doubled": {
+          "$ref": "#/$defs/figure"
+        },
+        "repeated": {
+          "$ref": "#/$defs/figure",
+          "description": "what was done again for the same head on purpose: no double"
+        },
+        "skipped": {
+          "$ref": "#/$defs/figure"
+        },
+        "permitted": {
+          "$ref": "#/$defs/figure",
+          "description": "merges that lacked only a review a rule of the repository does not ask for before the merge: not skipped"
+        },
+        "lost": {
+          "$ref": "#/$defs/figure"
+        },
+        "jobs_at_once": {
+          "$ref": "#/$defs/figure"
+        },
+        "jobs_told_again": {
+          "$ref": "#/$defs/figure"
+        },
+        "sessions_replaced": {
+          "$ref": "#/$defs/figure"
+        },
+        "prompts": {
+          "$ref": "#/$defs/figure"
+        },
+        "github_waits": {
+          "$ref": "#/$defs/figure"
+        }
+      },
+      "required": [
+        "review_start",
+        "merge",
+        "fix_merge",
+        "waits",
+        "doubled",
+        "repeated",
+        "skipped",
+        "permitted",
+        "lost",
+        "jobs_at_once",
+        "jobs_told_again",
+        "sessions_replaced",
+        "prompts",
+        "github_waits"
+      ],
+      "additionalProperties": false
+    },
+    "group": {
+      "type": "object",
+      "properties": {
+        "tasks": {
+          "$ref": "#/$defs/count"
+        },
+        "pulls": {
+          "$ref": "#/$defs/count"
+        },
+        "figures": {
+          "$ref": "#/$defs/figures"
+        }
+      },
+      "required": [
+        "tasks",
+        "pulls",
+        "figures"
+      ],
+      "additionalProperties": false
+    },
+    "group_or_none": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/group"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "task": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "mode": {
+          "type": "boolean",
+          "description": "the working mode coordinator is on, or its rows in the period name the task"
+        },
+        "pulls": {
+          "$ref": "#/$defs/count"
+        },
+        "outside": {
+          "$ref": "#/$defs/count",
+          "description": "pull requests of the task created before the period: no figure counts them"
+        },
+        "cut": {
+          "type": "array",
+          "description": "the reads that reached their bound",
+          "items": {
+            "enum": [
+              "pulls",
+              "steps",
+              "sessions",
+              "prompts",
+              "github_waits"
+            ]
+          }
+        },
+        "figures": {
+          "$ref": "#/$defs/figures"
+        }
+      },
+      "required": [
+        "task",
+        "mode",
+        "pulls",
+        "outside",
+        "cut",
+        "figures"
+      ],
+      "additionalProperties": false
+    },
+    "item": {
+      "type": "object",
+      "description": "one finding: a wait without a named reason (at its start, with its seconds), a step done more than once for the same head (what and how often; repeated when on purpose), a merge without a review or a check (missing; permitted when a rule allows it), or a job nothing followed",
+      "properties": {
+        "kind": {
+          "enum": [
+            "wait",
+            "doubled",
+            "repeated",
+            "skipped",
+            "permitted",
+            "lost"
+          ]
+        },
+        "task": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "pull": {
+          "type": "string",
+          "pattern": "^[^/#]+/[^/#]+#[1-9][0-9]*$"
+        },
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "what": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seconds": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "count": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 2
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "review_1",
+              "review_2",
+              "checks"
+            ]
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "task",
+        "pull",
+        "at",
+        "what",
+        "seconds",
+        "head",
+        "count",
+        "missing"
+      ],
+      "additionalProperties": false
+    },
+    "answer": {
+      "type": "object",
+      "properties": {
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/task"
+          }
+        },
+        "all": {
+          "$ref": "#/$defs/group"
+        },
+        "mode": {
+          "$ref": "#/$defs/group_or_none"
+        },
+        "no_mode": {
+          "$ref": "#/$defs/group_or_none"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/item"
+          }
+        },
+        "items_left_out": {
+          "$ref": "#/$defs/count"
+        },
+        "hub": {
+          "type": "object",
+          "description": "the load of the whole hub in the period",
+          "properties": {
+            "github_waits": {
+              "$ref": "#/$defs/figure",
+              "description": "withheld from everybody without platform:admin, because it counts every identity and organization"
+            },
+            "sweep_passes": {
+              "$ref": "#/$defs/figure"
+            },
+            "requests_over_maximum": {
+              "$ref": "#/$defs/figure"
+            }
+          },
+          "required": [
+            "github_waits",
+            "sweep_passes",
+            "requests_over_maximum"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "tasks",
+        "all",
+        "mode",
+        "no_mode",
+        "items",
+        "items_left_out",
+        "hub"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

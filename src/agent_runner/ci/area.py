@@ -23,6 +23,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `starts` | - | `starts`: the hub's open starts of checks (`ci.starts`; none while its switch is off), `action` |
 | `start_end` | `start_id`, `outcome` (`taken`, `refused`), `reason` | `state`: the hub ended it once; `automatic` |
 | `reports` | `repo`, `sha` | what the hub holds of the controller's own check runs and statuses there (`ci.reports`) |
+| `release` | `owner`, `repo`, `number`, `sha` | nothing: the hub keeps the release pull request it opened (ADR-4675) |
 
 - **cpus** (owner rule of 2026-12-14): the size of a CI VM is its number of CPU cores; the sizes and their RAM come only
   from `agent_runner.vm_size`, which reads the catalogue `contracts/vm/packages.json`: a size of the table of the
@@ -71,7 +72,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   names it again. No device file carries it.
 - **pull**: a pull request counts only when a session of the platform created it: a succeeded
   `github.create_pull_request` of `runner.operation` with that repository (case-insensitive) and number that did not
-  adopt a pull request open already (`result.existing`, D-12), the newest one, else - a
+  adopt a pull request open already (`result.existing`, D-12) and names no other GitHub ID of the pull request than
+  the controller's `pull_id` where both name one (a repository made anew under the name), the newest one, else - a
   session of another device - the link that session's runner registered at the hub, read and opened with the
   workgroup key (`ci.links.HubPulls`, spec 16 section 18.6; `hub_unavailable` when the hub cannot answer). The owner
   is that operation's (or link's) task, workgroup and organization, and its session bears the runtime.
@@ -81,7 +83,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   answer is the hub's count of a clean Review 1 record of the head of the pull request `number` (`records` true,
   `full_suite.ReviewFacts`), false when that read failed, with the reason in `unread`, what the record is in `record`
   (`record_of`), and the controller reads no comment. With the switch off the runner answers from this device's
-  record alone, without a hub call (`review_records.read` returns `COMMENTS` before any request).
+  record alone, without a hub call (`review_records.read` returns `COMMENTS` before any request). The hub's count is
+  asked beside the runner's main loop (`ci.beside`), so a busy loop does not delay it.
 - **check** answers at once; a check with the same `key` that runs or ran within `KEEP_S` is joined (a restarted
   controller asks again) unless the controller cancelled it as `superseded` (the head or the base's definition came
   back, so the check is wanted again) or `stopped` (`NOT_JOINED`), else the new check runs in its own task of the
@@ -200,6 +203,7 @@ from agent_runner.ci.tail import TAIL_STATES, failure_tail
 from agent_runner.crypto.encoding import format_time
 from agent_runner.github import budgets as budget_reports
 from agent_runner.github import review_records
+from agent_runner.operations import creations
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions import records as session_records
@@ -221,6 +225,11 @@ placed from a `.agent/ci.json` it read with the former bound still runs, and the
 (`lifetime.Lifetime.work_until`). New definitions and build rules ask for at most `definition.TIMEOUT_MAX`; the central
 executor refuses a stored rule above it before it orders a build."""
 NUMBER_MAX = 2**31 - 1
+PULL_ID_MAX = 2**63 - 1
+"""The largest GitHub ID of a pull request the op `pull` takes (`pull_id`, PostgreSQL's `bigint`)."""
+PULL_ROWS = 64
+"""At most this many creations of one repository name and number the op `pull` reads, newest first: each reuse of the
+name after a deletion adds one, so more than a few never occur."""
 UNPACK_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -xz --no-same-owner --strip-components=1 -f - -C "$1"'
 FETCH_SCRIPT = (
     'umask 077 && IFS= read -r url && t="$(mktemp)"'
@@ -364,6 +373,14 @@ def owner_of(value: object) -> Owner:
     return Owner(*(str(ident) for ident in ids))
 
 
+def _head_of(body: Mapping[str, Any]) -> tuple[int, str]:
+    """The `number` and head `sha` of a pull request a body names; `request_invalid` for anything else."""
+    number, sha = body.get("number"), body.get("sha")
+    if type(number) is not int or not 0 < number <= NUMBER_MAX or type(sha) is not str or SHA.fullmatch(sha) is None:
+        raise LinkRefused("request_invalid")
+    return number, sha
+
+
 def bearer(owner: Owner, at: datetime) -> LocalSession:
     """The stand-in session of a CI VM's owner: the work VM machinery reads its IDs (task, organization, workgroup,
     session) and nothing else of a CI VM's session."""
@@ -488,6 +505,31 @@ def record_of(found: review_records.Reviews) -> str:
     if found.review1 is None:
         return "missing"
     return "clean" if found.clean(1) else "not_clean"
+
+
+def reviewed_head(body: Mapping[str, Any]) -> tuple[str, str, int | None]:
+    """The repository, head and pull request number (None: not named) a `review` asks for; `request_invalid` else."""
+    repo, sha, number = repo_name(body.get("repo")), body.get("sha"), body.get("number")
+    if repo is None or not isinstance(sha, str) or SHA.fullmatch(sha) is None:
+        raise LinkRefused("request_invalid")
+    if number is None:
+        return repo, sha, None
+    if not isinstance(number, int) or isinstance(number, bool) or not 0 < number <= NUMBER_MAX:
+        raise LinkRefused("request_invalid")
+    return repo, sha, number
+
+
+async def recorded_review(body: Mapping[str, Any], facts: full_suite.ReviewFacts | None) -> Mapping[str, Any] | None:
+    """The answer of `review` from the hub's records (`facts`), None while the comments decide. It touches no state of
+    the area, so it also runs beside the main loop (`ci.beside`)."""
+    repo, sha, number = reviewed_head(body)
+    found = None if facts is None else await facts(repo, sha, number)  # none: a harness without a hub
+    if found is None or not found.records:
+        return None
+    answer: dict[str, Any] = {"first": found.clean(1), "records": True, "record": record_of(found)}
+    if found.unread is not None:
+        answer["unread"] = review_records.unread_code(found.unread)  # the controller logs why
+    return answer
 
 
 def schedule_of(value: object) -> dict[str, Any] | None:
@@ -728,6 +770,9 @@ class Area:
     reports: Any = None
     """The hub's record of the controller's own reports (`agent_runner.ci.reports.HubReports`); None while the device is
     not enrolled (`reports` is `unknown_op`)."""
+    releases: Callable[[Owner, tuple[str, int], str], Awaitable[str | None]] | None = None
+    """Registers a release pull request at the hub (`release`), None once done, else why it waits; None while the device
+    is not enrolled."""
     keep: runkeep.Folder | None = None
     """Where the area keeps its checks over a restart of the runner (`ci.keep`, `take_up`); None: a restart ends them
     (the areas of the central builds and the measuring runs)."""
@@ -763,6 +808,7 @@ class Area:
             "starts": self.hub_starts,
             "start_end": self.start_end,
             "reports": self.hub_reports,
+            "release": self.release,
         }
         handler = handlers.get(op)
         if handler is None:
@@ -777,13 +823,12 @@ class Area:
         knows none; `unknown_op` while the device is not enrolled, `hub_unavailable`
         when the hub did not answer. `action`: whether the hub
         offers the starts (its switch `ci_start_action`), from which the controller ends the comment command
-        (`Controller.comments_end`); `fresh` true asks the hub also while the read rests."""
+        (`Controller.comments_end`); `fresh` true asks the hub also while the read rests. On an enrolled device the
+        thread of the socket answers it with a reader of its own instead (`ci.beside.answers`)."""
         if self.starts is None:
             raise LinkRefused("unknown_op")
-        found = await self.starts.open(fresh=body.get("fresh") is True)
-        lists = {"starts": found, "automatic": self.starts.automatic, "reruns": self.starts.reruns}
-        apart = {"session_reruns": self.starts.session_reruns, "past_review": self.starts.past_review}
-        return {**lists, **apart, "poll_only": self.starts.poll_only, "action": self.starts.on}
+        found: Mapping[str, Any] = await self.starts.relayed(body)
+        return found
 
     async def start_end(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """End one of the hub's starts (`ci.starts.HubStarts.end`): `start_id`, `outcome` (`taken`, `refused`) and
@@ -802,16 +847,40 @@ class Area:
         return {"state": state, "automatic": automatic}
 
     async def hub_reports(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        """What the controller reported on the commit `sha` of `repo`, as the hub holds it (`ci.reports.HubReports`), so
-        the controller never reads GitHub for it (KONZEPT E-93); `unknown_op` while the device is not enrolled,
-        `hub_unavailable` when the hub did not answer, `request_invalid` for another body."""
+        """What the controller reported on the commit `sha` of `repo`, as the hub holds it, and the hub's decisions on
+        its `creations` without an answer and on the report GitHub `refused` as a check run (`ci.reports.HubReports`),
+        so the controller never reads GitHub for it (KONZEPT E-93); `age`: the seconds the controller runs. A
+        controller from before them names none of these and gets the record alone. `unknown_op` while the device is not
+        enrolled, `hub_unavailable` when the hub did not answer, `request_invalid` for another body."""
         if self.reports is None:
             raise LinkRefused("unknown_op")
         repo, sha = repo_name(body.get("repo")), body.get("sha")
         if repo is None or not isinstance(sha, str) or ci_reports.SHA.fullmatch(sha) is None:
             raise LinkRefused("request_invalid")
-        found: Mapping[str, Any] = await self.reports.read(repo.lower(), sha)
+        age, creations, refused = body.get("age", 0), body.get("creations", []), body.get("refused")
+        if type(age) is not int or age < 0 or not isinstance(creations, list):
+            raise LinkRefused("request_invalid")
+        if refused is not None and not isinstance(refused, Mapping):
+            raise LinkRefused("request_invalid")
+        if len(creations) > ci_reports.CREATIONS_MAX:
+            raise LinkRefused("request_invalid")
+        found: Mapping[str, Any] = await self.reports.read(repo.lower(), sha, age, creations, refused)
         return found
+
+    async def release(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Register the release pull request `number` of `repo` at `sha` the controller opened, for the repository's
+        fixed task `owner` (`contexts.involvement.release`, ADR-4675); `unknown_op` while the device is not enrolled,
+        `hub_unavailable` when it has to be asked again, `request_invalid` for another body."""
+        if self.releases is None:
+            raise LinkRefused("unknown_op")
+        owner, repo, number, sha = owner_of(body.get("owner")), repo_name(body.get("repo")), *_head_of(body)
+        if repo is None:
+            raise LinkRefused("request_invalid")
+        why = await self.releases(owner, (repo, number), sha)
+        if why is not None:
+            self.log(f"runner.ci release_waits number={number} {why}")
+            raise LinkRefused("hub_unavailable")
+        return {}
 
     async def github_budgets(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """The controller's GitHub budgets, its App's webhook events and the open pull requests per owner to the hub
@@ -836,27 +905,43 @@ class Area:
         """The owner of the `github.create_pull_request` operation of this device that opened the pull request; a
         request that only found it already open (`existing`, `github/pulls.py`) is not its creator and never takes it
         over (D-12). Of several that opened one, the newest counts: a repository name reused after a deletion or a
-        rename numbers its pull requests anew."""
+        rename numbers its pull requests anew. `pull_id`, GitHub's immutable ID of the pull request where the
+        controller read one: an operation whose result names another ID opened another pull request of the same name
+        and number (a repository made anew under the name) and does not count; a missing ID on either side separates
+        nothing (`contexts.store.SAME_PULL`). Nor does the hub's link of such an operation's session count: a link
+        names repository and number only, so that session registered it for the old pull request. A find that another
+        session may have opened counts as soon as that session is excluded (`operations.creations.settle`)."""
         repo, number, org = repo_name(body.get("repo")), body.get("number"), body.get("org_id")
+        pull_id = body.get("pull_id")
         if repo is None or not isinstance(number, int) or isinstance(number, bool) or not 0 < number <= NUMBER_MAX:
             raise LinkRefused("request_invalid")
         if org is not None and (not isinstance(org, str) or UUID.fullmatch(org) is None):
             raise LinkRefused("request_invalid")
+        if pull_id is not None and (type(pull_id) is not int or not 0 < pull_id <= PULL_ID_MAX):
+            raise LinkRefused("request_invalid")
         async with self.db.connection() as conn:
+            await creations.settle(conn, repo)
             cursor = conn.cursor(row_factory=dict_row)
             await cursor.execute(
-                "SELECT org_id::text, wg_id::text, task_id::text, session_id::text FROM runner.operation"
+                "SELECT org_id::text, wg_id::text, task_id::text, session_id::text,"
+                " COALESCE(%s::bigint IS NOT NULL AND jsonb_typeof(result->'id') = 'number'"
+                " AND result->'id' <> to_jsonb(%s::bigint), false) AS other FROM runner.operation"
                 " WHERE type = 'github.create_pull_request' AND state = 'succeeded' AND org_id IS NOT NULL"
                 " AND (result->'existing') IS DISTINCT FROM 'true'::jsonb"
                 " AND jsonb_typeof(params->'repo') = 'string' AND lower(params->>'repo') = lower(%s)"
                 " AND jsonb_typeof(result->'number') = 'number' AND (result->>'number')::bigint = %s"
-                " ORDER BY updated_at DESC, id LIMIT 1",
-                (repo, number),
+                " ORDER BY updated_at DESC, id LIMIT %s",
+                (pull_id, pull_id, repo, number, PULL_ROWS),
             )
-            row = await cursor.fetchone()
+            rows = await cursor.fetchall()
+        row = next((row for row in rows if not row["other"]), None)
         if row is not None:
             return {"owner": Owner(row["org_id"], row["wg_id"], row["task_id"], row["session_id"]).body()}
         found = None if self.pulls is None else await self.pulls.find(repo, number, org)
+        if found is not None and found.session_id in {row["session_id"] for row in rows}:
+            # the hub's link names repository and number only: a session of this device whose creation names another
+            # ID registered it for the old pull request of the number
+            found = None
         return {"owner": None if found is None else found.body()}
 
     async def review(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -865,19 +950,12 @@ class Area:
         count of a clean Review 1 record of the head with `records` true, also false when that read failed, which
         `unread` names; else this device's record of the comment. A controller before `number` names none: the hub
         answers for the one pull request whose current head it is."""
-        repo, sha, number = repo_name(body.get("repo")), body.get("sha"), body.get("number")
-        if repo is None or not isinstance(sha, str) or SHA.fullmatch(sha) is None:
-            raise LinkRefused("request_invalid")
-        numbered = isinstance(number, int) and not isinstance(number, bool) and 0 < number <= NUMBER_MAX
-        if number is not None and not numbered:
-            raise LinkRefused("request_invalid")
-        facts = getattr(self.workvms.deps, "review_facts", None)  # a harness without a hub: the comments
-        found = None if facts is None else await facts(repo, sha, number)
-        if found is not None and found.records:
-            answer: dict[str, Any] = {"first": found.clean(1), "records": True, "record": record_of(found)}
-            if found.unread is not None:
-                answer["unread"] = review_records.unread_code(found.unread)  # the controller logs why
-            return answer
+        found = await recorded_review(body, getattr(self.workvms.deps, "review_facts", None))
+        return found if found is not None else await self.commented(body)
+
+    async def commented(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """The answer of `review` while the comments decide: this device's record of the Review 1 comment."""
+        repo, sha, _number = reviewed_head(body)
         async with self.db.connection() as conn:
             return {"first": await full_suite.reviewed(conn, repo, sha)}
 

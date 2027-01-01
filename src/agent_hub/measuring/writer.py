@@ -12,7 +12,7 @@ The commit names no author, so GitHub makes it the App's and signs it; one GitHu
 branch. `write` reads before each step, so a pass that broke off is taken up by the next one: a commit without its
 branch is unreachable, a branch at the commit the hub kept for this run (`Proposal`) gets no second one while the run
 would write the same, and a branch without its pull request gets it. `finish` ends the refresh of an open pull request
-that broke off, from what the hub kept, and reads nothing at GitHub (E-93).
+that broke off, or sends its text once more (`publish`), from what the hub kept, and reads nothing at GitHub (E-93).
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from agent_hub.measuring.store import Change
 
 ROLE, OPERATION = "coordinator", "measuring.results"
 NOTHING_CHANGED = "nothing_changed"
-"""The code of a run whose rows all stand on develop already: there is nothing to propose."""
+"""The code of a run whose rows all stand on develop already or do not fit there: there is nothing to propose."""
 
 
 class NotWritten(Exception):
@@ -66,14 +66,16 @@ class Standing:
 
 @dataclass(frozen=True)
 class Written:
-    """What GitHub has now: the commit and the pull request."""
+    """What GitHub has now: the commit, the pull request and its text."""
 
     commit: str
     number: int
+    text: str
 
 
-Text = Callable[[Mapping[str, tuple[str, ...]]], tuple[str, str]]
-"""Makes the title and the text of the pull request from the rows of each file that are newer on develop."""
+Text = Callable[[Mapping[str, tuple[str, ...]], Sequence[Change]], tuple[str, str]]
+"""Makes the title and the text of the pull request from the rows of each file that are newer on develop, and from the
+changes no list takes (`rows.Carried.refused`)."""
 
 
 @dataclass(frozen=True)
@@ -145,22 +147,22 @@ class Repository:
 
     def write(self, standing: Standing, changes: Mapping[str, Sequence[Change]], proposal: Proposal) -> Written:
         """Write the commit and the pull request with the changed lines of each file (module docstring)."""
-        texts, newer = self._carried(standing.base, changes)
-        if all(len(newer[path]) == len(lines) for path, lines in changes.items()):
+        texts, newer, refused = self._carried(standing.base, changes)
+        if sum(map(len, newer.values())) + len(refused) == sum(map(len, changes.values())):
             raise NotWritten(NOTHING_CHANGED)
         files = [{"path": path, "mode": "100644", "type": "blob", "content": text} for path, text in texts.items()]
         tree = str(self._ask("tree", "POST", "git/trees", json={"base_tree": standing.base, "tree": files})["sha"])
-        title, body = proposal.text(newer)
+        title, body = proposal.text(newer, refused)
         commit = self._commit(standing, tree, proposal, body)
         if proposal.refreshes is not None:
             self.finish(proposal.refreshes, commit, title, body)
-            return Written(commit, proposal.refreshes)
+            return Written(commit, proposal.refreshes, body)
         said = {"title": title, "body": body}
         if standing.number is not None:
             self._ask("pull", "PATCH", f"pulls/{standing.number}", json=said)
-            return Written(commit, standing.number)
+            return Written(commit, standing.number, body)
         opened = self._ask("pull", "POST", "pulls", json={**said, "head": BRANCH, "base": BASE, "draft": False})
-        return Written(commit, int(opened["number"]))
+        return Written(commit, int(opened["number"]), body)
 
     def finish(self, number: int, commit: str, title: str, body: str) -> None:
         """Bring the branch to `commit`, a commit of the hub's own that follows its head or is it already, and then
@@ -173,14 +175,17 @@ class Repository:
 
     def _carried(
         self, base: str, changes: Mapping[str, Sequence[Change]]
-    ) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
-        """The text of each file with its changed lines on this head of develop, and the rows that are newer there."""
+    ) -> tuple[dict[str, str], dict[str, tuple[str, ...]], list[Change]]:
+        """The text of each file with its changed lines on this head of develop, the rows that are newer there, and the
+        changes a file does not take."""
         texts, newer = {}, {}
+        refused: list[Change] = []
         for path, lines in changes.items():
             held, entries = self._list(path, base)
             carried = carry(held, lines, entries=entries)
             texts[path], newer[path] = carried.text, carried.newer
-        return texts, newer
+            refused += carried.refused
+        return texts, newer, refused
 
     def _move(self, commit: str) -> None:
         """Move the branch forward to the commit, never by force."""

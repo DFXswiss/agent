@@ -21,6 +21,9 @@ it does.
 **Audit.** Each change writes `device.pause` or `device.resume` with the actor `hub` (the platform, never a person) and
 the release request and commit in its detail.
 
+**The operations page.** Each change wakes the job that collects its items in every hub process, by a notification of
+the same transaction (`agent_hub.stream.bus.wake_job`, ADR-4753): these commands run outside the hub's process.
+
 **The release a device runs.** The runner names the commit of its release directory on every connection
 (`agent_hub.device.runner_version`); `runs` proves it only for a device that is online now, whose stored commit is
 therefore that of the runner connected now. Online is a heartbeat within the online window, so a runner that vanished
@@ -45,9 +48,11 @@ import psycopg
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
+from agent_hub.ops import COLLECT_JOB
 from agent_hub.platform.fleet import DEVICES_MAX, central_hosts, pause_json
 from agent_hub.platform.pause import DEVICE_ROW_LOCK, PAUSE, RESUME
 from agent_hub.scheduler.load import online_after
+from agent_hub.stream.bus import wake_job
 
 Connection = psycopg.Connection[Any]
 
@@ -154,6 +159,7 @@ def pause(connection: Connection, device: UUID, commit: str, request: str, now: 
         (since or now, request, f"Production release {commit[:12]}", device),
     )
     _audit(connection, PAUSE, device, now, release=request, commit=commit)
+    wake_job(connection, COLLECT_JOB)
     if since is not None:
         return Outcome(True, "The device was closed by an older release request and is closed for this release now.")
     return Outcome(True, "The device is closed for new sessions.")
@@ -176,6 +182,7 @@ def reopen(connection: Connection, device: UUID, commit: str, request: str, now:
         (device,),
     )
     _audit(connection, RESUME, device, now, since=format_time(since), release=request, commit=commit)
+    wake_job(connection, COLLECT_JOB)
     return Outcome(True, "The device is open for new sessions again.")
 
 

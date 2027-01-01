@@ -21,6 +21,7 @@ import { POLL_MS, selectTitles } from '../../src/ui/screens/monitoring/view';
 import { SECOND_MS } from '../../src/ui/screens/monitoring/clock';
 import {
   deviceChildren,
+  entryTexts,
   nextStaleAt,
   sameRow,
   treeBuilder,
@@ -163,6 +164,10 @@ const hubRow = (id: string, extra: Partial<HubDevice> = {}): HubDevice => ({
 
 type Listed = Pick<Overview, 'vms' | 'sessions'> & Partial<Overview>;
 
+/** The entries of one kind in the order the request asks for: a body names them the newest first. */
+const ordered = <T,>(items: readonly T[], query: URLSearchParams): readonly T[] =>
+  query.get('sort') === 'oldest' ? [...items].reverse() : items;
+
 /** The hub's answer to `part=device` (the device and its first VMs) and to `part=vm` (the first sessions of a VM with
  *  the first work VMs of each), each level with the number of all its entries. */
 function partOf(body: Listed, query: URLSearchParams): unknown {
@@ -170,7 +175,7 @@ function partOf(body: Listed, query: URLSearchParams): unknown {
   const page = { devices: [], vms: [], sessions: [], workvms: [], truncated: false, next_before: null };
   const on = (vm: string | null) => body.sessions.filter((item) => item.vm_id === vm);
   if (query.get('part') === 'vm') {
-    const sessions = on(query.get('vm'));
+    const sessions = ordered(on(query.get('vm')), query);
     const workvms = (id: string) => (body.workvms ?? []).filter((item) => item.session_id === id);
     const shown = sessions.slice(0, limit);
     return {
@@ -181,7 +186,10 @@ function partOf(body: Listed, query: URLSearchParams): unknown {
     };
   }
   const id = query.get('device');
-  const vms = body.vms.filter((item) => item.device_id === id);
+  const vms = ordered(
+    body.vms.filter((item) => item.device_id === id),
+    query,
+  );
   return {
     ...page,
     devices: (body.devices ?? [])
@@ -205,12 +213,15 @@ function answerOf(body: Listed, target: string): unknown {
   const loose = body.sessions.filter((item) => item.vm_id === null || !listed.has(item.vm_id));
   const from = Number(query.get('before') ?? 0);
   const to = from + Number(query.get('limit'));
-  const page = [...vms, ...loose].slice(from, to);
+  // the VMs stand before the sessions in both orders
+  const page = [...ordered(vms, query), ...ordered(loose, query)].slice(from, to);
   const ids = new Set(page.map((item) => ('session_id' in item ? item.session_id : item.vm_id)));
-  const sessions = body.sessions.filter((item) => ids.has(item.session_id) || ids.has(item.vm_id ?? ''));
+  const sessions = ordered(body.sessions, query).filter(
+    (item) => ids.has(item.session_id) || ids.has(item.vm_id ?? ''),
+  );
   return {
     devices: [],
-    vms: vms.filter((item) => ids.has(item.vm_id)),
+    vms: ordered(vms, query).filter((item) => ids.has(item.vm_id)),
     sessions,
     workvms: (body.workvms ?? []).filter((item) => sessions.some((found) => found.session_id === item.session_id)),
     truncated: body.truncated === true,
@@ -553,7 +564,7 @@ describe('monitoring screen', () => {
     expect(screen.queryByTestId('monitoring.unassigned.count')).toBeNull();
     // the page asks for these entries alone, never for the whole overview again
     const asked = t.w.client.of('GET /v1/monitoring/overview').map((call) => call.target);
-    expect(asked.at(-1)).toBe(`/v1/monitoring/overview?org=${t.w.org}&part=unassigned&limit=100`);
+    expect(asked.at(-1)).toBe(`/v1/monitoring/overview?org=${t.w.org}&part=unassigned&sort=newest&limit=100`);
     expect(asked).toHaveLength(2);
     expect(t.watchMonitoring).toHaveBeenLastCalledWith(t.w.org);
     expect(within(vm('vm-00000003')).getByTestId('monitoring.vm.wg')).toHaveTextContent('Workgroup');
@@ -1523,9 +1534,72 @@ describe('monitoring tree volume', () => {
       `01930000-0000-7000-8000-${String(LARGE - 1).padStart(12, '0')}`,
     );
     expect(t.w.client.of('GET /v1/monitoring/overview').map((call) => call.target)).toEqual([
-      `/v1/monitoring/overview?org=${t.w.org}&part=unassigned&limit=100`,
-      `/v1/monitoring/overview?org=${t.w.org}&part=unassigned&before=100&limit=100`,
+      `/v1/monitoring/overview?org=${t.w.org}&part=unassigned&sort=newest&limit=100`,
+      `/v1/monitoring/overview?org=${t.w.org}&part=unassigned&sort=newest&before=100&limit=100`,
     ]);
+  });
+
+  it('turns the unassigned entries to the oldest first, as the hub gives them, and finds an entry by its ID', async () => {
+    const t = await setup({ path: unassignedPath });
+    const vmIds = () => screen.queryAllByTestId('monitoring.vm').map((node) => node.dataset.vm);
+    const sessions = () => screen.queryAllByTestId('monitoring.session').map((node) => node.dataset.session);
+    await waitFor(() => expect(sessions()).toEqual([S2, S3]));
+    const sort = await screen.findByTestId('monitoring.unassigned.sort');
+    expect(within(sort).getAllByRole('option')).toHaveLength(2);
+    fireEvent.change(sort, { target: { value: 'oldest' } });
+    // the VM stays before the sessions, each kind turned round by the hub
+    await waitFor(() => expect(sessions()).toEqual([S3, S2]));
+    expect(vmIds()).toEqual(['vm-00000003']);
+    expect(t.router.state.location.search).toBe('?sort=oldest');
+    expect(t.w.client.of('GET /v1/monitoring/overview').at(-1)!.target).toContain('&sort=oldest');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'vm-00000003' } });
+    await waitFor(() => expect(sessions()).toEqual([]));
+    expect(vmIds()).toEqual(['vm-00000003']);
+  });
+
+  it('lists the unassigned entries of an older hub and offers no order then', async () => {
+    const t = await setup();
+    const body = overview(t.w, t.now) as unknown as Listed;
+    t.w.client.on('GET /v1/monitoring/overview', (_body, target) => {
+      if (target.includes('sort=')) throw new HubError('request_invalid', 400);
+      return answerOf(body, target);
+    });
+    act(() => void t.router.navigate(`${unassignedPath(t.w)}?sort=oldest`));
+    await waitFor(() =>
+      expect(screen.queryAllByTestId('monitoring.session').map((node) => node.dataset.session)).toEqual([S2, S3]),
+    );
+    expect(screen.queryByTestId('monitoring.unassigned.sort')).toBeNull();
+    expect(screen.getByRole('searchbox')).toBeInTheDocument();
+  });
+
+  it('turns the VMs of a device and the sessions of one VM to the oldest first; the work VMs keep one order', async () => {
+    const t = await setup({ path: (w) => `${devicesPath(w)}/${w.others.dev1.id}` });
+    const body = overview(t.w, t.now) as unknown as Listed;
+    const vms = ['vm-00000001', 'vm-0000000a'].map((id) => ({ ...body.vms[0]!, vm_id: id }));
+    const sessions = [S1, S2].map((id) => ({ ...body.sessions[0]!, session_id: id, vm_id: 'vm-00000001' }));
+    t.w.client.on('GET /v1/monitoring/overview', (_body, target) => {
+      const query = new URL(target, 'https://hub.example').searchParams;
+      if (query.get('part') !== 'session') return answerOf({ ...body, vms, sessions, workvms: [] }, target);
+      const page = { devices: [], vms: [], truncated: false, next_before: null, total: 0 };
+      return { ...page, sessions: [sessions[0]!], workvms: [] };
+    });
+    const all = `${devicesPath(t.w)}/${DEV}/vms`;
+    const vmIds = () => screen.queryAllByTestId('monitoring.vm').map((node) => node.dataset.vm);
+    const sessionIds = () => screen.queryAllByTestId('monitoring.session').map((node) => node.dataset.session);
+    act(() => void t.router.navigate(all));
+    await waitFor(() => expect(vmIds()).toEqual(['vm-00000001', 'vm-0000000a']));
+    fireEvent.change(await screen.findByTestId('devices.vms.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(vmIds()).toEqual(['vm-0000000a', 'vm-00000001']));
+    act(() => void t.router.navigate(`${all}?vm=vm-00000001`));
+    await waitFor(() => expect(sessionIds()).toEqual([S1, S2]));
+    fireEvent.change(await screen.findByTestId('devices.vms.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(sessionIds()).toEqual([S2, S1]));
+    expect(t.w.client.of('GET /v1/monitoring/overview').at(-1)!.target).toContain('part=vm&vm=vm-00000001&sort=oldest');
+    // the hub stores no time of creation of a work VM: their list names no order and offers none
+    act(() => void t.router.navigate(`${all}?vm=vm-00000001&session=${S1}`));
+    await waitFor(() => expect(sessionIds()).toEqual([S1]));
+    expect(screen.queryByTestId('devices.vms.sort')).toBeNull();
+    expect(t.w.client.of('GET /v1/monitoring/overview').at(-1)!.target).not.toContain('sort=');
   });
 
   /** The page is shown again: it reads what it shows once more. */
@@ -1966,6 +2040,20 @@ describe('monitoring tree rows', () => {
       expect(opened[2]).toMatchObject({ kind: 'session', charts: true });
       // no row of a device: a device is its card on the page "Devices"
       expect(opened.some((row) => row.kind === 'none' && row.of === 'device')).toBe(false);
+    });
+
+    it('gives every row of an entry the text of the whole entry, so a search keeps it together', () => {
+      const texts = entryTexts(unassignedRows(input(['sessions vm-0000000b'])));
+      expect([...texts.keys()]).toEqual(['v vm-0000000b', `s ${S3}`, `s ${S2}`, 'w wvm-0000000a']);
+      const [vmText, inside, loose, below] = [...texts.values()];
+      expect(inside).toBe(vmText);
+      expect(below).toBe(loose);
+      expect(vmText).toContain('vm-0000000b');
+      expect(vmText).toContain(S3);
+      expect(vmText).not.toContain(S2);
+      expect(loose).toContain('Build it');
+      expect(loose).toContain('wvm-0000000a');
+      expect(entryTexts([]).size).toBe(0);
     });
   });
 

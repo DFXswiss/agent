@@ -31,6 +31,8 @@ LEAD = "d" * 40
 """The head of develop, staging and main."""
 SUITE, SECOND, THIRD, NAMED = "listed.yml", "listed-second.yml", "listed-third.yml", "listed-named.yml"
 """Workflows of `LISTED`, no files of this repository; `NAMED` takes an input."""
+MAKER = "listed-artefact.yml"
+"""The workflow of `LISTED` that makes files on the branch of a pull request of `APP`."""
 LISTED = {
     **catalog.WORKFLOWS,
     AGENT: (
@@ -41,12 +43,20 @@ LISTED = {
         catalog.Workflow(NAMED, catalog.ARTEFACT, catalog.LEADS, catalog.LEADS, {"ref": "{branch}"}),
         *catalog.WORKFLOWS[AGENT],
     ),
+    APP: (
+        catalog.Workflow(MAKER, catalog.ARTEFACT, (catalog.PULL,), (catalog.PULL,)),
+        *catalog.WORKFLOWS[APP],
+    ),
 }
 """The reviewed list with workflows that start on develop, staging and main and hold the slot of their branch. The
 real one has none since the heavy suites left it (ADR-4554); the rules of a start there stay and are tested with
-these."""
+these. `MAKER` stands for a workflow that makes files on a pull request, which the real list has for
+`realunitch/app` alone."""
 REMOVED = "platform-web.yml"
 """A heavy suite the list held before: its runs and the requests for it stay in the database."""
+REMOVED_MAKER = "visual-update.yml"
+"""The workflow of `APP` that made its visual baselines and the list held before (ADR-1259, amendment of
+2026-12-31): its runs and the requests for it stay in the database too."""
 ON = store.Switches(records=True, mirror=True)
 _runs = itertools.count(1000)
 _keys = itertools.count(1)

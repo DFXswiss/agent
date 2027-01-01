@@ -16,8 +16,9 @@ work that needs a connection of its own after the commit - a write, or reads kep
 
 A push runs in consecutive parts, each in one transaction (`agent_hub.outbox.process`, rule 2); what is said of a push
 here holds for each part, a `PushContext` is one part's. Lock order inside it (`agent_hub.events.store`,
-`agent_hub.sessions.taskstate`): a handler that may wait for a lock never shares its part with an event, so none waits
-while the push holds a scope head; the handlers run in `origin_seq` order; a handler locks task rows before session rows
+`agent_hub.sessions.taskstate`): a part takes its scope heads after its handlers ran, so none waits for a lock while the
+push holds a head, and a part with events and items that write audit rows takes the audit lock before the first
+handler; the handlers run in `origin_seq` order; a handler locks task rows before session rows
 and writes its audit rows last. The rows
 the items leave with `item.together` are written after everything else, so a push holds them only for its
 commit and never waits for another lock while it does. A handler
@@ -41,6 +42,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit.chain import AuditHeld, try_audit_lock
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device import row as device_rows
@@ -51,6 +53,7 @@ from agent_hub.events.store import StoredEvent
 from agent_hub.sessions.effects import Effects
 
 if TYPE_CHECKING:
+    from agent_hub.billing.charges import Known
     from agent_hub.clock import Clock
     from agent_hub.consumption.prices import Market
     from agent_hub.http.readlog import ReadLog
@@ -66,6 +69,12 @@ class EventsFirst(Exception):
     """A part of a push cannot store its events beside its items (`agent_hub.outbox.process`, rule 2a): an item wrote a
     row other pushes write, an event is refused, or another call stored one of its events meanwhile. The caller rolls
     the part back and runs it again shorter, its events and its other items apart (`process(..., apart=True)`)."""
+
+
+class AuditFirst(Exception):
+    """A part without events holds a row other pushes write (`PushContext.took_shared_row`) and would now wait for the
+    audit lock, which another transaction holds that may wait for the row. The caller rolls the part back and runs it
+    again with the audit lock before its first item (`process(..., audited=True)`)."""
 
 
 @dataclass
@@ -99,24 +108,51 @@ class PushContext:
     (`agent_hub.outbox.runtime`): read once per push, as a session never changes them."""
     market: Market = field(default_factory=dict)
     """The market prices in force over the intervals of the push's `runtime` items (`agent_hub.outbox.runtime`)."""
+    charging: Known | None = None
+    """What the charges of the push's `quiet` `runtime` items need (`agent_hub.billing.charges`), read once per push on
+    a platform device whose VMs are charged; None on every other device."""
     quiet: set[int] = field(default_factory=set)
     """The `origin_seq`s of the items whose chain runs no statement of its own (`agent_hub.outbox.runtime`)."""
     batches: dict[Write, list[Any]] = field(default_factory=dict)
     """The rows of the stored items to write at the end of the push, by their writer (`ItemContext.together`)."""
     heads_last: bool = False
     """Whether the part holds events and takes its scope heads after its items (`agent_hub.outbox.process`, rule 2a)."""
+    arriving: dict[str, tuple[int, str, str]] = field(default_factory=dict)
+    """The new events of a part that stores them after its items (`agent_hub.outbox.process`, rule 2a), all checked: by
+    ID the `origin_seq`, the kind and the `ref`. An item that names an event before it in the queue finds it here while
+    it is not stored yet; when it cannot be stored after all, the part is rolled back with the item."""
     clock: Clock | None = None
     """The hub's clock, for a session transition that judges which devices are online under its locks
     (`agent_hub.sessions.transitions.apply`): `now` is from before the push waited for any lock."""
+    ahead: bool = False
+    """The push brings the steps of a start before older items of its device (`agent_hub.outbox.ahead`)."""
+    audited: bool = False
+    """Whether the part surely holds the audit lock: taken before its first item (`agent_hub.outbox.process`, rules 2a
+    and 2c) or without waiting behind a shared row (`behind_shared_row`)."""
+    shared: bool = False
+    """Whether the part may hold a row that pushes of other devices write as well (`took_shared_row`)."""
     _device_row: DeviceRow | None = None
     _device_read: bool = False
 
     def took_shared_row(self) -> None:
         """A handler wrote a row that pushes of other devices write as well, before the end of the push: a part that
         takes its scope heads last must not wait for them while it holds that row, so it ends here and runs again with
-        its events apart (`EventsFirst`). Nothing to do in a part without an event."""
+        its events apart (`EventsFirst`). A part without an event goes on, but must not wait for the audit lock behind
+        that row any more (`behind_shared_row`)."""
+        self.shared = True
         if self.heads_last:
             raise EventsFirst
+
+    def behind_shared_row(self) -> None:
+        """What comes next may wait for the audit lock, which a part must not do while it holds a shared row. So the
+        part takes the lock here without waiting, or has it already from an earlier item, and goes on; only while
+        another transaction holds it the part ends and runs again with the lock first (`AuditFirst`)."""
+        if self.shared and not self.audited:
+            try:
+                try_audit_lock(self.connection)
+            except AuditHeld as held:
+                raise AuditFirst from held
+            self.audited = True
 
     def view(self) -> DeviceView:
         """What the device may read (`agent_hub.device.access`), loaded once per push from the verified logs, in one
@@ -181,6 +217,17 @@ class ItemContext:
     for the handlers of the item that need it."""
     batches: dict[Write, list[Any]] = field(default_factory=dict)
     """The rows the item leaves for the end of its push (`together`); a refused item's are dropped with it."""
+    settles: list[UUID] = field(default_factory=list)
+    """The tasks whose state and attention record follow a reported operation step of the item: settled once for all
+    items of the part, after the last one (`agent_hub.outbox.process`, rule 3b); a refused item's are dropped."""
+    taken: bool = False
+    """The hub took what the item reports before, in another push: the step of a start that came ahead of the queue
+    (`agent_hub.outbox.ahead`). It changed nothing now."""
+
+    @property
+    def status(self) -> str:
+        """The answer of an item that was not refused: `replayed` for one the hub took before (`taken`)."""
+        return "replayed" if self.taken else "ok"
 
     def together(self, write: Write, rows: list[Any]) -> None:
         """Leave `rows` to be written by `write` with those of the push's other items, once, as the last writes of the

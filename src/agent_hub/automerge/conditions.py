@@ -51,15 +51,23 @@ the condition's reason.
   documented skips and the verdicts on the pull request), skipped, neutral, cancelled, missing or pending checks do not
   (owner decision of 2026-12-15: the only check of DFXswiss/app#1983 was a skipped one). The hub leaves out only the
   documented skips: the runs of the workflows the trusted file lists in `lifecycle.ignored_workflows` (by check suite,
-  whatever their conclusion), for a run without a check suite the cancellers' skipped `nothing to run` job, and the
-  unexpanded matrix placeholder (`agent_hub.automerge.rules.checks.documented_skip`); workflow runs that do not read
-  are `failure`.
+  whatever their conclusion), for a run without a check suite the cancellers' skipped `nothing to run` job, the
+  unexpanded matrix placeholder (`agent_hub.automerge.rules.checks.documented_skip`), and the skipped runs of a
+  workflow the base no longer has (`agent_hub.automerge.hubfacts._left_out`); workflow runs that do not read are
+  `failure`.
 - `migrations`: `success` and `undeclared` (a repository without `.agent/migrations.json`) pass. The hub judges the
   migrations of the head against the base's tip itself (`rules.migrations.state`), so `success` needs no status of a
   device; `missing` - no status and no judgement - passes only when the head changes no file of a migration series
   (`migration_files` exactly `False`).
 - `pr_text`: the title and text keep CONTRIBUTING.md "Pull request text" (`wording` exactly `True`; the device folds a
   broken text into `criteria` as well, so a device that does not report `wording` still never passes).
+- `rules_mixed` (ADR-4767, `agent_hub.automerge.rules.paths.rules_files`): the head changes rules documents of its
+  repository together with other files; a list of files the hub did not read whole counts as such a one. Nothing lifts
+  it: no owner, order, switch, setting or class.
+- `rules_release` (ADR-4767, `agent_hub.automerge.rulesrelease`): the head changes rules documents alone and no admin of
+  the repository released exactly this pull request at exactly this head. Nothing else counts as that release. With it
+  the head also meets `not_admin` and `not_eligible` (`released`, `rulesrelease.LIFTED`), as under a merge order, and
+  nothing else: an admin decided on exactly this change.
 - `merge_method`: `method_of` finds a method GitHub allows on the base (`merge_methods`); none, or a device that did not
   measure them, does not pass (fail closed).
 - `named_checks`: only when the link names checks; then only `success` passes.
@@ -82,12 +90,19 @@ hat keine inteligenz, der kann nicht die art von einem pr erkennen" - and merges
 `not_eligible` holds: both reviews clean at the head, the checks green, no conflict, no protected path, no release, no
 draft, not set off.
 
+**What a draft shows** (`draft_reason`, ADR-695 addendum of 2026-12-31): `draft` stands before most
+conditions, so the first missing condition of a finished draft says nothing about why the hub leaves it a draft. The
+reason stored and shown for it is the one thing that keeps the hub from marking it ready, or `draft` while nothing does.
+Every decision - Ready, the start of the light checks, what the task is told, the merge - still rests on
+`first_missing`.
+
 With the switch `hub_self_merge` (`agent_hub.automerge.selfmerge`) no head needs a class (`Conditions.self_merge`): the
 hub merges every finished pull request of an admin into an allowed base once every condition after `not_eligible` holds,
-as under a merge order; the class stays recorded information. Where the organization's setting of the repository and
-base names Review 1 (`agent_hub.automerge.mergerules`) Review 2 then follows the merge (`Conditions.review2_after`):
-Review 1 and the checks decide as long as no Review 2 of the head reported a defect, and a draft leaves draft only once
-its checks passed (`ready_wanted`), since nothing but them is left to wait for.
+as under a merge order; the class stays recorded information. Where an admin's release of the pull request or of its
+task, or the organization's setting of the repository and base, names Review 1 (`agent_hub.automerge.mergerules`)
+Review 2 then follows the merge (`Conditions.review2_after`): Review 1 and the checks decide as long as no Review 2 of
+the head reported a defect, and a draft leaves draft only once its checks passed (`ready_wanted`), since nothing but
+them is left to wait for.
 
 `dispatch_wanted` is the hub's decision to have the light checks of ADR-902 started for a head that has none: the
 first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
@@ -103,6 +118,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+
+from agent_hub.automerge.rules.paths import RULES_NONE, RULES_ONLY
 
 REASONS = (
     "workgroup_off",
@@ -134,6 +151,8 @@ REASONS = (
     "pr_text",
     "merge_criteria",
     "protected_path",
+    "rules_mixed",
+    "rules_release",
     "merge_method",
     "approvals",
     "named_checks",
@@ -142,6 +161,45 @@ REASONS = (
 """The conditions in the order they are checked (contracts/changes/ADR-695.md, "Reasons"). Without facts of the head
 the reason is one of `agent_hub.automerge.reads.READ_REASONS`, which name why (ADR-1316 P5); `unread`, the silent
 reason before them, is never decided any more and stays only on rows a previous hub wrote."""
+HEAVY_ROWS = "heavy_rows"
+"""The rows of the heavy runs hold the hub's Ready of a draft: one is open or red (`Facts.rows_open` without
+`Facts.rows_unread`)."""
+SUMMARY_MISSING = "summary_missing"
+"""The text of a draft lacks a summary block its repository requires (`Facts.summary_both`): with `HEAVY_ROWS` the holds
+of Ready that are no condition of the merge (`holding`)."""
+NO_READY_WRITER = "ready_writer_unavailable"
+"""Nothing holds the draft, but the hub cannot write for the organization now, so it marks none ready
+(`agent_hub.automerge.store._not_marked`)."""
+READY_ENDED = "ready_stopped"
+"""Nothing holds the draft, but every try of the hub to mark this head ready ended without the write
+(`agent_hub.automerge.store._not_marked`, `readying.MAX_ATTEMPTS`)."""
+READY_UNREAD = "ready_unread"
+"""Nothing holds the draft, but the hub could not read whether a person does, which approval policy applies
+(`agent_hub.automerge.store._not_marked`) or how the heavy runs ended (`Facts.rows_unread`, `draft_reason`), so its
+Ready rule refuses until it reads them (`readying.refusal_of`)."""
+CONFLICT = "not_mergeable"
+"""GitHub reports a conflict with the base: a draft shows it while it does (`Facts.conflict`)."""
+DRAFT_HOLDS = (HEAVY_ROWS, SUMMARY_MISSING, NO_READY_WRITER, READY_ENDED, READY_UNREAD)
+"""The reasons only a draft shows (`draft_reason`, the last three `store._not_marked`, of them `READY_UNREAD` both).
+They are no condition and never what `first_missing` answers."""
+DRAFT_NAMED = frozenset(
+    {
+        "fork",
+        "release_base",
+        "base_not_allowed",
+        "draft_hold",
+        CONFLICT,
+        "review1",
+        "review2",
+        "checks",
+        "changes_requested",
+        "pr_text",
+        "protected_path",
+        "merge_method",
+        *DRAFT_HOLDS,
+    }
+)
+"""Every reason a draft shows in place of the word `draft` (`_draft_waits`, `store._not_marked`)."""
 HAND_OVER = ("executor_unavailable", "out_of_scope", "constraints_unjudged")
 """The reasons of a candidate whose every condition holds but whose attempt the hub cannot hand to its merge executor
 (`agent_hub.automerge.store._not_handed`, WP-29a, RG-04): no executor to hand over to, or a writer that cannot write
@@ -258,6 +316,22 @@ class Facts:
     rows_open: bool = False
     """The check of the rows of the heavy runs is red, has open runs or no result yet (`rules.checks.ROWS`, ADR-3478);
     Ready alone asks it (`ready_wanted`), since a merge waits for `checks`."""
+    rows_unread: bool = False
+    """Of `rows_open`: the hub could read no result of that check (`rules.checks.rows_state` `pending`), so nobody
+    knows of an open or red run: shown only, as `READY_UNREAD` in place of `HEAVY_ROWS` (`draft_reason`)."""
+    rules_files: str | None = None
+    """What the changed files are of the repository's rules documents (`rules.paths.rules_files`): `none`, `only` or
+    `mixed`; None while the hub has not read them whole, which holds the merge as `mixed` does."""
+    rules_released: bool = False
+    """An admin of the repository released exactly this pull request at exactly this head (`rulesrelease.CORE`),
+    read by the deciding statement; false wherever nobody read it. With `rules_files` `only` it lifts `rules_release`,
+    `not_admin` and `not_eligible` (`released`)."""
+    light_open: bool = False
+    """A check beside the rows of the heavy runs is red, runs or is missing (`hubfacts.light_open`): shown only, as the
+    reason `checks` of a draft (`draft_reason`), and asked by no decision."""
+    conflict: bool = False
+    """The reader's row shows a conflict with the base (`reads.Read.conflict`): shown only, as the reason `CONFLICT` of
+    a held draft (`draft_reason`), and asked by no decision - a draft's `mergeable` is never true, conflict or not."""
 
 
 def classed(facts: Facts) -> bool:
@@ -314,9 +388,10 @@ class Conditions:
     `agent_hub.automerge.selfmerge`): the head needs no class, every other condition holds. Never stored with the
     link's conditions; the hub sets it from the switch when it reads the link or the request."""
     review2_after: bool = False
-    """Review 2 follows the merge of this pull request by the setting of its repository and base: a missing one does not
-    hold it, one with a defect does (`review2_holds`, `selfmerge.review2_after`, ADR-1153 amendments of 2026-12-26 and
-    2026-12-27). Never stored with the link's conditions, as `self_merge`."""
+    """Review 2 follows the merge of this pull request by an admin's release of it or of its task, or by the setting of
+    its repository and base: a missing one does not hold it, one with a defect does (`review2_holds`,
+    `selfmerge.review2_after`, ADR-1153 amendments of 2026-12-26, 2026-12-27 and 2026-12-30). Never stored with the
+    link's conditions, as `self_merge`."""
 
 
 NOT_YET = ("missing", "waived")
@@ -338,23 +413,41 @@ def owned(facts: Facts) -> bool:
     return getattr(facts, "from_owner", False) is True
 
 
+def released(facts: Facts) -> bool:
+    """The head changes rules documents alone and an admin of the repository released exactly it (`rules_release`,
+    module docstring); anything but exactly that is not, also facts that carry no such fields."""
+    return getattr(facts, "rules_files", None) == RULES_ONLY and getattr(facts, "rules_released", False) is True
+
+
 def _unclassed(facts: Facts, conditions: Conditions) -> bool:
     """`not_eligible` (module docstring): the head is in no class, no merge order covers the link, the hub does not
-    merge every finished pull request by itself and the pull request is no owner's (`owned`)."""
-    lifted = conditions.merge_order is True or conditions.self_merge is True or owned(facts)
+    merge every finished pull request by itself, the pull request is no owner's (`owned`) and its head is no released
+    change of rules documents (`released`)."""
+    lifted = conditions.merge_order is True or conditions.self_merge is True or owned(facts) or released(facts)
     return not lifted and not classed(facts)
 
 
 def _not_admin(facts: Facts, conditions: Conditions) -> bool:
-    """`not_admin` (module docstring): no admin's pull request, no owner's (`owned`), and no admin's merge order covers
-    it."""
-    return conditions.merge_order is not True and facts.from_admin is not True and not owned(facts)
+    """`not_admin` (module docstring): no admin's pull request, no owner's (`owned`), no admin's merge order covers it
+    and no admin of the repository released its rules documents at this head (`released`)."""
+    lifted = conditions.merge_order is True or owned(facts) or released(facts)
+    return not lifted and facts.from_admin is not True
 
 
 def _protected(facts: Facts) -> bool:
     """`protected_path` (module docstring): the head changes a protected path (an unknown value counts as one), and the
     pull request is no owner's (`owned`)."""
     return facts.protected is not False and not owned(facts)
+
+
+def _rules_mixed(facts: Facts) -> bool:
+    """`rules_mixed` (module docstring): anything but no rules document or rules documents alone."""
+    return facts.rules_files not in (RULES_NONE, RULES_ONLY)
+
+
+def _rules_release(facts: Facts) -> bool:
+    """`rules_release` (module docstring): rules documents alone, without the release of exactly this head."""
+    return facts.rules_files == RULES_ONLY and facts.rules_released is not True
 
 
 def _release(facts: Facts) -> bool:
@@ -403,6 +496,8 @@ CHECKS: tuple[tuple[str, Missing], ...] = (
     ("pr_text", lambda facts, _conditions, _now: facts.wording is not True),
     ("merge_criteria", lambda facts, _conditions, _now: facts.criteria is not True),
     ("protected_path", lambda facts, _conditions, _now: _protected(facts)),
+    ("rules_mixed", lambda facts, _conditions, _now: _rules_mixed(facts)),
+    ("rules_release", lambda facts, _conditions, _now: _rules_release(facts)),
     ("merge_method", lambda facts, _conditions, _now: method_of(facts) is None),
     ("approvals", lambda facts, conditions, _now: _approvals(facts, conditions)),
     ("named_checks", lambda facts, conditions, _now: bool(conditions.checks) and facts.named_checks != "success"),
@@ -460,6 +555,8 @@ READY_WAITS = frozenset(
         "migrations",
         "not_mergeable",
         "merge_criteria",
+        "rules_mixed",
+        "rules_release",
         "approvals",
         "named_checks",
         "quiet_time",
@@ -467,7 +564,8 @@ READY_WAITS = frozenset(
 )
 """The conditions a draft may still miss when the hub has it marked ready (`ready_wanted`): besides the draft itself,
 those that hold only once its checks ran - a draft starts none before its label `ci` or its ready state (ADR-902) - or
-once GitHub reports it mergeable, which it never does for a draft."""
+once GitHub reports it mergeable, which it never does for a draft; and the two on rules documents, which hold the merge
+alone (ADR-4767)."""
 
 
 def ready_wanted(facts: Facts, conditions: Conditions, now: datetime, missing: str | None) -> bool:
@@ -487,6 +585,46 @@ def ready_wanted(facts: Facts, conditions: Conditions, now: datetime, missing: s
     return not any(test(facts, conditions, now) for reason, test in CHECKS if reason not in READY_WAITS)
 
 
+def _draft_waits(facts: Facts, conditions: Conditions, now: datetime) -> tuple[tuple[str, bool], ...]:
+    """What may hold the hub's Ready of a draft, in the order it is named (`draft_reason`), each with whether it does:
+    what no work on the head lifts, a person's hold, a conflict with the base, during which no light check starts
+    (`agent_hub.prflow.plan`), then the steps in the order they are done - Review 1, a merge blocker of Review 2, the
+    light checks, the rows of the heavy runs, a Review 2 that is not there yet - then what the text and GitHub's
+    settings owe, and last a verdict on those rows the hub could not read. Without the conflict, which is only named
+    while something else holds the draft as well, they are exactly what `ready_wanted` asks."""
+    lacks = {reason for reason, test in CHECKS if test(facts, conditions, now)}
+    rows = facts.rows_open is not False
+    unread = rows and facts.rows_unread is True
+    red = facts.red_checks is not False
+    owed = conditions.review2_after is True and facts.checks != "success"
+    first = ("fork", "release_base", "base_not_allowed", "draft_hold")
+    return (
+        *((reason, reason in lacks) for reason in first),
+        (CONFLICT, facts.conflict is True),
+        ("review1", "review1" in lacks),
+        ("review2", facts.review2 == "defects"),
+        # the rows and Review 2 wait for the light checks, so of these the checks are named first
+        ("checks", facts.light_open is not False and (rows or red or owed or "review2" in lacks)),
+        (HEAVY_ROWS, rows and not unread),
+        ("review2", "review2" in lacks),
+        ("checks", red or owed),
+        *((reason, reason in lacks) for reason in ("changes_requested", "pr_text")),
+        (SUMMARY_MISSING, facts.summary_both is not True),
+        *((reason, reason in lacks) for reason in ("protected_path", "merge_method")),
+        (READY_UNREAD, unread),
+    )
+
+
+def draft_reason(facts: Facts, conditions: Conditions, now: datetime) -> str:
+    """The one reason a draft shows: the first of `_draft_waits` that keeps the hub from marking it ready, and `draft`
+    exactly while nothing does (`ready_wanted`): then the hub takes it out of draft itself, unless it cannot
+    (`agent_hub.automerge.store._draft_shown`). What the hub does next is decided on the first missing condition alone,
+    never on this."""
+    if ready_wanted(facts, conditions, now, "draft"):
+        return "draft"
+    return next((reason for reason, holds in _draft_waits(facts, conditions, now) if holds), "draft")
+
+
 def author_alone(facts: Facts, conditions: Conditions, now: datetime) -> bool:
     """Only `not_admin` keeps the hub from the next step of the head: an admin's would be merged now, or taken out of
     draft (`ready_wanted`)."""
@@ -494,9 +632,6 @@ def author_alone(facts: Facts, conditions: Conditions, now: datetime) -> bool:
     return beside is None or ready_wanted(facts, replace(conditions, merge_order=True), now, beside)
 
 
-SUMMARY_MISSING = "summary_missing"
-"""The text of a draft lacks a summary block its repository requires (`Facts.summary_both`), the one hold of Ready
-beside the open rows of the heavy runs (`Facts.rows_open`) that is no condition of the merge (`holding`)."""
 SESSION_ENDS = ("pr_text", SUMMARY_MISSING, "migrations", "changes_requested")
 """What holds a finished head that a session can remove (`holding`), in the order it is named: a change of the text
 needs no new head, a requested change does."""

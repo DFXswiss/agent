@@ -2,14 +2,18 @@
 `coordinator_review_carry` of `agent_hub.features`).
 
 The owner's decision of 2026-12-17 (ADR-1153 amended): a carry-over record written by the hub counts as Review 1 /
-Review 2 of a new head when the hub proves that the task's own diff did not change. This module writes that record.
+Review 2 of a new head when the hub proves that the task's own diff did not change. This module writes that record
+while a review comment decides. While the review records decide (`records_decide`) it judges nothing and no judgement
+counts for an open head: a review stays valid then by the review record `agent_hub.pulls.review_carry` writes
+(ADR-2930), which the light checks, Ready and the merge read as well, or by the visual baseline carry of ADR-1525
+(`judge_due`, `store.review_rows`).
 
 - **Candidates** (`candidates`): for each review run the newest A38 review comment of the pull request's author on
   another head (`hub.core_review`, the author's comments only, as the guard counts them; a row of a review record has
-  no comment and is none); a run whose newest comment reports no defect may carry over to the head. While
-  `records_decide` is on the candidates are the review records instead (`RECORD_CANDIDATES`, docs/platform/
-  pull-request-records.md, "With the record deciding"): per run the newest review record on another head, a clean one
-  may carry over; no comment is a candidate then, also none from before the activation.
+  no comment and is none); a run whose newest comment reports no defect may carry over to the head. With `records` they
+  are the review records instead (`RECORD_CANDIDATES`), for the scope of a later Review 1 alone
+  (`agent_hub.coordinator.scope`): per run the newest review record on another head when it is clean; no comment is a
+  candidate then, also none from before the activation.
 - **Judged** (`judge`): with the hub's read-only App (ADR-1137), never with a device. The comparison of each head with
   the base branch (`GET /repos/{repo}/compare/{base}...{sha}`) names its merge base and its own diff, the diff from the
   merge base to the head. The same tree of both heads (`GET /repos/{repo}/git/commits/{sha}`) on the same merge base -
@@ -20,32 +24,35 @@ Review 2 of a new head when the hub proves that the task's own diff did not chan
   is left. A comparison that may be cut (`MAX_FILES` files, a next page) or a file without a patch (binary, too
   large, a mode change) proves no patch-id: `unproven`, unless tree and merge base prove it. Review 2 carries over
   only when its comment's block names the older head with the integer defects 0 and, where the approval policy names
-  the model of Review 2 for the base, that model on every pass lane (ADR-1153) - else `unproven`; a Review 2 record
-  is judged from its clear facts with no read (its clean review row of its own head and the lanes' model). A read
-  the budget holds ends the pass (`HOLDING`); a transient failure (`TRANSIENT`) records nothing, so the next pass
-  reads again; any other failure is `unproven`.
+  the model of Review 2 for the base, that model on every pass lane (ADR-1153) - else `unproven`. A read the budget
+  holds ends the pass (`HOLDING`); a transient failure (`TRANSIENT`) records nothing, so the next pass reads again;
+  any other failure is `unproven`.
 - **The patch-id** (`patch_id`): `git patch-id --stable --verbatim` on GitHub's patches - each file's hunks without
   their line numbers, every line with its whitespace (an indentation can change what code does), the files in the
   order of their names, hashed with SHA-256 together with each file's status and names. Two heads with the same
   patch-id show a reviewer the same diff; a change of the base inside a hunk's context changes it.
 - **Kept** (`keep`): the judgement of each run in the mode's driver state of the task (`machine.State.carry`), only
-  while the state is still at the judged head; the history of `hub.task_mode` keeps every earlier state (E-66). The hub
-  keeps no code (E-67): tree SHAs, patch-ids, head SHAs and comment or record IDs only; a comparison is read without
-  the ETag cache (`GitHubApp.rest` `keep` false), so its patches leave the process with the judgement.
+  while the state is still the judged pull request's at the judged head - another pull request of the task may have the
+  same head -, at most one per run and source, beside those of the other source; the history of `hub.task_mode` keeps
+  every earlier state (E-66). The hub keeps no code (E-67): tree SHAs, patch-ids, head SHAs and comment IDs only; a
+  comparison is read without the ETag cache (`GitHubApp.rest` `keep` false), so its patches leave the process with the
+  judgement.
 - **Due** (`due`, `judge_due`): in the reader's pass, on its loop and budget, at most every `PASS_SECONDS` and
-  `PER_PASS` tasks at a time, while the switch is on: the tasks with the mode on whose state is at the pull request's
-  current head and lacks a judgement of a run that has a candidate and no review comment of the head. Each pass goes
-  on after the last task the pass before looked at, so every task is looked at in turn. While `records_decide` is on
-  only the judgements that name a record count toward a run (`RECORD_DUE`), so a head judged from comments before the
-  activation is judged again from its records, and a new judgement replaces the old one of its run (`keep`).
+  `PER_PASS` tasks at a time, while the switch is on and `records_decide` is off: the tasks with the mode on whose
+  state is at the pull request's current head and lacks a judgement of a comment for a run that has a candidate and no
+  review comment of the head; one that names a review record is no such judgement. A pass reads the driver states of at
+  most `LOOKED` tasks, also when all of them are judged already. Each pass goes on after the last task the pass before
+  looked at, so every task is looked at in turn.
 - **Counted** (`covered`): a merge obligation of ADR-1153 counts a carried run as the review of the merged head
-  (`agent_hub.tasks.obligations`): a record the hub wrote while the switch was on keeps counting for the head it names,
-  in the driver state's own pull request or in one kept under `others` (ADR-1417 addendum "Every open pull request",
-  also a merged one); the machine counts a record only while the switch is on (`machine.Facts.carry_on`), also in a
-  kept state, and only a judgement of the source `records_decide` names (`machine.State.judged`): a comment while it
-  is on, a record while it is off counts for nothing. Auto-merge and `github.merge` count no carried review (ADR-1468
-  section 6): the closing comment says that a person merges such a head. No judgement counts for a head that adds
-  nothing to its base (`agent_hub.pulls.unchanged`), also none kept before the hub judged such a head `changed`.
+  (`agent_hub.tasks.obligations`): a judgement the hub kept keeps counting for the head it names, whatever the switches
+  say later, also one that names a review record from before this module left those to `review_carry`, in the driver
+  state's own pull request or in one kept under `others` (ADR-1417 addendum "Every open pull request", also a merged
+  one); a review record `review_carry` wrote needs none of this, the review state of the pull request holds it. The
+  machine counts a judgement only while the switch is on and the comments decide (`machine.Facts.carry_on`), also in a
+  kept state, and never one that names a record (`machine.State.judged`). Auto-merge and `github.merge` count no
+  judgement (ADR-1468 section 6): the closing comment says that a person merges such a head. No judgement counts for a
+  head that adds nothing to its base (`agent_hub.pulls.unchanged`), also none kept before the hub judged such a head
+  `changed`.
 """
 
 from __future__ import annotations
@@ -66,6 +73,8 @@ from agent_hub.agents import review2_fallback
 from agent_hub.automerge.rules import policy
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.automerge.rules.review import models_named
+from agent_hub.crypto.encoding import parse_time
+from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
 from agent_hub.features import COORDINATOR_REVIEW_CARRY, RECORDS_DECIDE
 from agent_hub.modes import store as modes
@@ -76,12 +85,17 @@ from agent_hub.pulls.unchanged import unchanged
 from agent_hub.sessions.taskstate import TaskRow
 
 from . import machine, store
-from .machine import CARRIED, CHANGED, PATCH_ID, TREE, UNPROVEN, Carry, State
+from .failing import apart, readable
+from .machine import CARRIED, CHANGED, PATCH_ID, TREE, UNPROVEN, Carry
 
 Connection = psycopg.Connection[Any]
 MAX_FILES = 300
 """GitHub's comparison lists at most this many files: a list that long may be cut."""
 PER_PASS = 5
+LOOKED = 200
+"""The tasks whose driver states a pass reads at most (`due`, `agent_hub.coordinator.scope.due`): finding what a state
+lacks reads its whole JSON, so the cost of a pass does not grow with the tasks in the mode (ADR-1191). A thousand tasks
+are looked at within 150 seconds, well inside `machine.CARRY_WAIT`."""
 PASS_SECONDS = 30.0
 TRANSIENT = frozenset({"unavailable", "timeout", "unreachable"})
 """Failures that record nothing: the next pass reads again (module docstring, "Judged")."""
@@ -102,9 +116,9 @@ RECORD_CANDIDATES = (
     " ORDER BY x.run, x.at DESC, x.id DESC"
 )
 """The newest review record of each run on another head with the result and the model of its review row, while
-`records_decide` is on (module docstring, "Candidates"; docs/platform/pull-request-records.md, "What follows a record
-instead of a comment"): the records of the pull request by `pull_record_by_pull`, each review row by
-`core_review_record`. No comment is a candidate then, also none from before the activation. A record stored while
+`records_decide` is on (module docstring, "Candidates"; `store.reviewed_of`; docs/platform/pull-request-records.md,
+"What follows a record instead of a comment"): the records of the pull request by `pull_record_by_pull`, each review
+row by `core_review_record`. No comment is a candidate then, also none from before the activation. A record stored while
 the switch was off has no review row (`records.store.decide_review` writes it only while on): as the newest of its
 run it names no result and is no candidate, and no older clean record takes its place (Review 2 of #2429)."""
 OWN = {
@@ -128,27 +142,23 @@ TASK_PULL = (
     + " ORDER BY p.number DESC, p.read_at DESC"
     " LIMIT 1) x ON true"
     " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND x.state = 'open'"
-    " AND tm.driver_state->>'head' = x.head_sha AND tm.task_id > %s"
+    " AND tm.driver_state->>'head' = x.head_sha AND tm.driver_state->>'number' = x.number::text"
+    " AND tm.driver_state->>'repo' = x.full_name AND tm.task_id > %s"
 )
-"""The tasks with the mode on whose driver state is at the open pull request's current head (the pull request of
+"""The tasks with the mode on whose driver state is the open pull request's, at its current head (the pull request of
 `store.facts`, of a repository the task's own organization lists: never a core pull request of another organization,
 ADR-1778, never one the task handed back, `store.UNHANDED`, and never one another task drives, `store.SOLE`), with the
 task's organization, after the task `%s`; the caller adds its own conditions and the order by the task's ID
 (`agent_hub.coordinator.scope` too)."""
 _DUE = (
     TASK_PULL + " AND NOT x.private AND tm.driver_state->>'step' NOT IN ('done', 'closed')"
-    " AND jsonb_array_length(coalesce(tm.driver_state->'carry', '[]'::jsonb)) < 2"
-    " ORDER BY tm.task_id LIMIT %s"
+    " AND (SELECT count(*) FROM jsonb_array_elements(coalesce(tm.driver_state->'carry', '[]'::jsonb)) c"
+    " WHERE c->>'record_id' IS NULL) < 2"
+    " AND tm.task_id = ANY(%s) ORDER BY tm.task_id LIMIT %s"
 )
-"""The tasks of `due` (the pull request of `store.facts`), in turn by their IDs after the last one looked at."""
-RECORD_DUE = (
-    TASK_PULL + " AND NOT x.private AND tm.driver_state->>'step' NOT IN ('done', 'closed')"
-    " AND (SELECT count(*) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(tm.driver_state->'carry') = 'array'"
-    " THEN tm.driver_state->'carry' ELSE '[]'::jsonb END) c WHERE c ? 'record_id') < 2"
-    " ORDER BY tm.task_id LIMIT %s"
-)
-"""`_DUE` while `records_decide` is on: only judgements that name a review record count toward the two runs, so a head
-whose judgements name comments from before the activation is judged again from its records."""
+"""The tasks of `due` (the pull request of `store.facts`) among those of the pass (`LOOKED`), in turn by their IDs after
+the last one looked at. Only the judgements of comments count: one that names a review record is history here
+(`machine.State.judged`)."""
 
 
 def _carried(repo: str, number: str) -> str:
@@ -182,8 +192,8 @@ the driver states of other tasks (ADR-1191)."""
 
 @dataclass(frozen=True)
 class Candidate:
-    """The newest clean review comment of a run on another head (module docstring, "Candidates"), or while
-    `records_decide` is on the newest clean review record (`record_id`, `comment_id` None)."""
+    """The newest clean review comment of a run on another head (module docstring, "Candidates"), or for the scope of a
+    later Review 1 the newest clean review record (`record_id`, `comment_id` None)."""
 
     run: int
     comment_id: int | None
@@ -192,9 +202,6 @@ class Candidate:
     """When the comment was posted (the scope of a later Review 1 names the findings after it, ADR-1476)."""
     record_id: UUID | None = None
     """The review record of the candidate while the records decide; None for a comment."""
-    model: str | None = field(default=None, compare=False)
-    """The model every pass lane of the record names (its review row's `model`, None for lanes of several models), so
-    a Review 2 record is judged from its clear facts (`Reads.review2_counts`)."""
 
 
 def candidates(
@@ -206,7 +213,7 @@ def candidates(
     if records:
         found = connection.execute(RECORD_CANDIDATES, (repo_id, number, head)).fetchall()
         return {
-            int(row[0]): Candidate(int(row[0]), None, str(row[2]), row[4], cast(UUID, row[1]), row[5])
+            int(row[0]): Candidate(int(row[0]), None, str(row[2]), row[4], cast(UUID, row[1]))
             for row in found
             if row[3] == machine.NO_DEFECT
         }
@@ -264,25 +271,24 @@ class Due:
     `agent_hub.agents.review2_fallback.for_pull`): a Review 2 of that model counts as well (`review2_counts`)."""
 
 
-def due(
-    connection: Connection, limit: int = PER_PASS, after: UUID = store.FIRST, *, records: bool = False
-) -> tuple[list[Due], UUID]:
+def due(connection: Connection, limit: int = PER_PASS, after: UUID = store.FIRST) -> tuple[list[Due], UUID]:
     """The due tasks among at most `limit` tasks with the mode from the one after `after` on (module docstring, "Due"),
-    and where the next pass goes on: after the last task looked at when `limit` were looked at, else from the first.
-    With `records` (the switch `records_decide`) the candidates are the review records (`RECORD_CANDIDATES`)."""
+    and where the next pass goes on: after the last task looked at when `limit` were looked at, else after the last of
+    the `LOOKED` tasks of the pass, and from the first when no more follow."""
     found: list[Due] = []
-    rows = connection.execute(RECORD_DUE if records else _DUE, (store.MODE, after, limit)).fetchall()
-    # while the records decide a judgement that names a comment is none: the run is judged again (`State.judged`)
-    source = True if records else None
+    looked = store.following(connection, LOOKED, after)
+    rows = connection.execute(_DUE, (store.MODE, after, looked, limit)).fetchall() if looked else []
     for row in rows:
         task_id, state, repo, repo_id, number, head, base, author, org_id = row
-        judged = State.of(state)
-        own = {int(run[0]) for run in connection.execute(OWN[records], (repo_id, number, head)).fetchall()}
-        found_runs = candidates(connection, repo_id, number, head, author, records=records)
+        judged = readable(state)
+        if judged is None:
+            continue  # the coordinator's own pass counts and shows it (`failing`); the other tasks go on
+        own = {int(run[0]) for run in connection.execute(OWN[False], (repo_id, number, head)).fetchall()}
+        found_runs = candidates(connection, repo_id, number, head, author)
         runs = tuple(
             candidate
             for run, candidate in sorted(found_runs.items())
-            if run not in own and judged.judged(run, source) is None
+            if run not in own and judged.judged(run, False) is None
         )
         if runs:
             # ADR-1882 amendment of 2026-12-23: read only for a run of Review 2 to judge
@@ -302,7 +308,9 @@ def due(
                     fell_back,
                 )
             )
-    return found, cast(UUID, rows[-1][0]) if len(rows) == limit else store.FIRST
+    if len(rows) == limit:
+        return found, cast(UUID, rows[-1][0])
+    return found, looked[-1] if len(looked) == LOOKED else store.FIRST
 
 
 class Reads:
@@ -340,11 +348,7 @@ class Reads:
 
     async def review2_counts(self, found: Candidate) -> bool:
         """Review 2's comment names the older head with the integer defects 0 and, where the approval policy names the
-        model of Review 2 for the base, that model on every pass lane (module docstring, "Judged"). A Review 2 record
-        is judged from its clear facts, with no read: its review row is clean and names its own head (`candidates`),
-        so only the model remains (`_record_counts`)."""
-        if found.record_id is not None:
-            return self._record_counts(found)
+        model of Review 2 for the base, that model on every pass lane (module docstring, "Judged")."""
         data = (await self.app.rest(f"/repos/{self.item.repo}/issues/comments/{found.comment_id}")).data
         body = data.get("body") if isinstance(data, dict) else None
         try:
@@ -360,16 +364,12 @@ class Reads:
         fallback = _fallback(self.item.repo, self.item.base) if self.item.fell_back else None
         return model is None or models_named(payload, model, fallback)
 
-    def _record_counts(self, found: Candidate) -> bool:
-        """Every pass lane of the Review 2 record names the policy's model of the base, or the fallback of a pull
-        request whose task fell back (`models_named` of the clear facts: the review row's `model` is the lanes' one
-        model, None for lanes of several); no policy model counts every record."""
-        return record_counts(self.item.repo, self.item.base, found.model, lambda: self.item.fell_back)
-
 
 def record_counts(repo: str, base: str, named: str | None, fell_back: Callable[[], bool]) -> bool:
-    """Whether a Review 2 record of the model `named` counts for the base (`Reads._record_counts`; `store.reviewed_of`,
-    ADR-3099); `fell_back`, whether a task of the pull request fell back, is asked only for the fallback's model."""
+    """Whether a Review 2 record counts for the base (`store.reviewed_of`, ADR-3099): every pass lane names the policy's
+    model of the base, or the fallback of a pull request whose task fell back. `named` is the lanes' one model (the
+    review row's `model`), None for lanes of several; no policy model counts every record. `fell_back`, whether a task
+    of the pull request fell back, is asked only for the fallback's model."""
     model = _model(repo, base)
     if model is None or named == model:
         return True
@@ -396,9 +396,8 @@ def _fallback(repo: str, base: str) -> str | None:
 
 
 def _unproven(found: Candidate, now: datetime) -> Carry:
-    """The judgement `unproven` of a candidate, naming its comment or, while the records decide, its record."""
-    record = None if found.record_id is None else str(found.record_id)
-    return Carry(found.run, UNPROVEN, found.head, found.comment_id, now, record_id=record)
+    """The judgement `unproven` of a candidate, naming its comment."""
+    return Carry(found.run, UNPROVEN, found.head, found.comment_id, now)
 
 
 async def _judged(reads: Reads, found: Candidate, now: datetime) -> Carry:
@@ -434,20 +433,22 @@ async def judge(app: GitHubApp, item: Due, now: datetime) -> list[Carry] | None:
         return [_unproven(found, now) for found in item.runs]
 
 
-def keep(connection: Connection, task_id: UUID, head: str, judged: Sequence[Carry], now: datetime) -> bool:
-    """Keep the judgements in the task's driver state while it is at `head` (module docstring, "Kept"); whether it
-    changed. A row another transaction holds is left to the next pass. A judgement that names a review record
-    (`records_decide`) replaces one of its run that names a comment, which no longer counts (`State.judged`); the
-    history of `hub.task_mode` keeps the replaced one (E-66)."""
+def keep(
+    connection: Connection, task_id: UUID, at: tuple[str, int, str], judged: Sequence[Carry], now: datetime
+) -> bool:
+    """Keep the judgements in the task's driver state while it is still the state of the judged pull request at the
+    judged head, `at` its repository, number and head (module docstring, "Kept"); whether it changed. A row another
+    transaction holds is left to the next pass."""
     row = connection.execute(store.ROW, (task_id, store.MODE)).fetchone()
     if row is None:
         return False
-    state = State.of(row[0])
-    new = tuple(found for found in judged if state.judged(found.run, found.record_id is not None or None) is None)
-    if state.head != head or not new:
+    state = readable(row[0])  # None: the coordinator's own pass counts and shows it; the reader's pass goes on
+    if state is None:
         return False
-    runs = {found.run for found in new}
-    after = replace(state, carry=tuple(found for found in state.carry if found.run not in runs) + new)
+    new = tuple(found for found in judged if state.judged(found.run, found.record_id is not None) is None)
+    if (state.repo, state.number, state.head) != at or not new:
+        return False
+    after = replace(state, carry=state.carry + new)
     kept = store.with_others(row[0], after.json(now))  # the other open pull requests' states stay
     modes.keep_hub_driver(connection, TaskRow(*row[1:]), store.MODE, kept, now=now)
     return True
@@ -460,18 +461,18 @@ _after: list[UUID] = [store.FIRST]
 
 
 async def judge_due(context: Any, app: GitHubApp) -> int:
-    """One pass of judgements in the reader's pass (module docstring, "Due"); the number of tasks it changed."""
+    """One pass of judgements in the reader's pass (module docstring, "Due"); the number of tasks it changed. A task
+    whose judgement cannot be kept stops no other one (`failing.apart`); a later pass judges it again."""
     switches = context.config.features
-    if not switches.enabled(COORDINATOR_REVIEW_CARRY):
-        return 0
+    if not switches.enabled(COORDINATOR_REVIEW_CARRY) or switches.enabled(RECORDS_DECIDE):
+        return 0  # while the records decide only the record of `agent_hub.pulls.review_carry` carries a review
     now = store.in_ms(context.clock())
     last = _last[0]
     if last is not None and now.timestamp() - last < PASS_SECONDS:
         return 0
     _last[0] = now.timestamp()
-    records = bool(switches.enabled(RECORDS_DECIDE))
     with transaction(context.pool) as connection:
-        found, _after[0] = due(connection, PER_PASS, _after[0], records=records)
+        found, _after[0] = due(connection, PER_PASS, _after[0])
     kept = 0
     scope = github_access.scope_of(context)
     for item in found:
@@ -480,8 +481,8 @@ async def judge_due(context: Any, app: GitHubApp) -> int:
         judged = await judge(app, item, now)
         if judged is None:
             continue
-        with transaction(context.pool) as connection:
-            kept += keep(connection, item.task_id, item.head, judged, now)
+        with apart("review carry", item.task_id), transaction(context.pool) as connection:
+            kept += keep(connection, item.task_id, (item.repo, item.number, item.head), judged, now)
     return kept
 
 
@@ -491,6 +492,21 @@ def carried_runs(connection: Connection, repo_id: UUID, number: int) -> frozense
     `others` (module docstring, "Counted")."""
     rows = connection.execute(_CARRIED, (store.MODE, repo_id, number)).fetchall()
     return frozenset(run for (carry,) in rows for run in _runs(carry))
+
+
+def carried_at(connection: Connection, repo_id: UUID, number: int) -> tuple[tuple[int, datetime], ...]:
+    """`carried_runs` with the time of each judgement (`agent_hub.coordinator.figures`: only one until the merge
+    counts). One whose time cannot be read is left out: nothing says that it stood at the merge."""
+    rows = connection.execute(_CARRIED, (store.MODE, repo_id, number)).fetchall()
+    kept = [(run, _time(found)) for (carry,) in rows for found in carry or () for run in _runs([found])]
+    return tuple((run, at) for run, at in kept if at is not None)
+
+
+def _time(found: Mapping[str, Any]) -> datetime | None:
+    try:
+        return parse_time(found.get("at"))
+    except CryptoError:
+        return None
 
 
 def _runs(carry: Any) -> list[int]:

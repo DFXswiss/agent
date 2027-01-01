@@ -2,7 +2,9 @@
 // (06-web.md section 7.3): each opens its first ten sessions and their work VMs (`monitoring/tree.ts`), and "Show all"
 // below them leads to `?vm=`, every session of that VM, or to `?session=`, every work VM of that session. Each list is
 // read from the hub page by page (`core/monitoring/device.ts`): the overview of the organization names its most
-// recently active sessions alone, so an older session and its work VMs would be on no page.
+// recently active sessions alone, so an older session and its work VMs would be on no page. The hub gives the VMs and
+// the sessions the newest or the oldest first (`useHubView`); it stores no time of creation of a work VM, so those of a
+// session keep the one order by ID.
 import '../../../core/i18n/lazy/devices';
 import '../../../core/i18n/lazy/monitoring';
 import { useCallback, useMemo, useState } from 'react';
@@ -22,16 +24,17 @@ import type {
   MonitoredWorkvm,
 } from '../../../core/monitoring/overview';
 import { LIMIT } from '../../../core/org/pages';
-import { FullListPage } from '../../calm/FullListPage';
+import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
+import { useHubView } from '../../calm/useHubView';
 import { useQueryParam } from '../../calm/useQuery';
 import { useFreshReload } from '../../hooks/useFreshReload';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { type PagedList, usePagedList } from '../members/usePagedList';
 import { TreeContext, TreeRowView, treeRowAttributes } from '../monitoring/rows';
-import { type Cut, rowKey, sameRow, treeBuilder, type TreeInput, type TreeRow } from '../monitoring/tree';
+import { type Cut, entryTexts, rowKey, sameRow, treeBuilder, type TreeInput, type TreeRow } from '../monitoring/tree';
 import { POLL_MS, type TreeData } from '../monitoring/view';
 import { DeviceGone, type DeviceOrg, DevicesClosed, HubFailure, useDeviceOrg, useOneDevice } from './device-org';
 import { deviceName } from './parts';
@@ -69,6 +72,8 @@ interface Shown {
   /** Why the hub's list of the devices could not be read. */
   readonly deviceFailed: string | null;
   readonly none: string;
+  /** The orders the hub makes of the list; none of an older hub and of a list with one order. */
+  readonly sorts?: readonly SortDef<TreeRow>[] | undefined;
   readonly reload: () => void;
 }
 
@@ -78,6 +83,7 @@ function TreePage(props: Shown) {
   const { pages, data, items, openFailed } = props;
   const { t } = useI18n();
   const read = { answer: pages.rows, error: pages.code, reload: props.reload };
+  const texts = useMemo(() => entryTexts(items), [items]);
   return (
     <TreeContext.Provider value={data.actions}>
       <FullListPage<TreeRow>
@@ -100,8 +106,11 @@ function TreePage(props: Shown) {
         Row={TreeRowView}
         same={sameRow}
         rowAttributes={treeRowAttributes}
+        text={(row) => texts.get(row.key)!}
         // a VM stands with the rows of its opened sessions, so the rows are no number of either
         uncounted
+        {...(props.sorts !== undefined && { sorts: props.sorts })}
+        sortStays
         ready={pages.rows !== null && data.input !== null}
         empty={
           pages.rows === null ? (
@@ -142,9 +151,10 @@ function VmsOfDevice({ org, device, name, deviceFailed }: PageProps) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const [turn, again] = useTurn();
+  const { view, took, controls } = useHubView<TreeRow>();
   const read = useCallback(
-    (before: string | null) => loadDeviceVms(app.tasks, org, device, before),
-    [app, org, device],
+    (before: string | null) => loadDeviceVms(app.tasks, org, device, before, view).then(took),
+    [app, org, device, view, took],
   );
   const pages = usePagedList<MonitoredVm, MonitoredDevice>(read, vmId, turn);
   const { rows, meta } = pages;
@@ -180,6 +190,7 @@ function VmsOfDevice({ org, device, name, deviceFailed }: PageProps) {
         openFailed={openCode(openVms, codes)}
         deviceFailed={deviceFailed}
         none={t('monitoring.vms.none')}
+        sorts={controls.sorts}
         reload={again}
       />
     </>
@@ -190,7 +201,11 @@ function SessionsOfVm({ org, device, vm, name, deviceFailed }: PageProps & { rea
   const { app } = useAppEnv();
   const { t } = useI18n();
   const [turn, again] = useTurn();
-  const read = useCallback((before: string | null) => loadSessionsOfVm(app.tasks, org, vm, before), [app, org, vm]);
+  const { view, took, controls } = useHubView<TreeRow>();
+  const read = useCallback(
+    (before: string | null) => loadSessionsOfVm(app.tasks, org, vm, before, view).then(took),
+    [app, org, vm, view, took],
+  );
   const pages = usePagedList(read, sessionId, turn);
   const { rows } = pages;
   const entities = useMemo(
@@ -218,6 +233,7 @@ function SessionsOfVm({ org, device, vm, name, deviceFailed }: PageProps & { rea
     <TreePage
       title={t('devices.vms.sessions', { vm })}
       back={{ to: deviceVmsPath(org, device, null), label: t('devices.vms.title', { name }) }}
+      sorts={controls.sorts}
       pages={pages}
       data={data}
       items={items}

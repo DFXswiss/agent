@@ -3,10 +3,11 @@ D-2020-13; the stream itself is `agent_hub.runplace.stream`, its phase `calls`).
 
 The calls of a work VM the hub placed on another device - `workvm_exec`, `workvm_output`, `workvm_sync` both ways and
 every other call the session's device makes through its shell - travel as sealed records over the two devices' own
-sockets `GET /v1/device/ws`, in the phase `calls` of the frames `run.*`. The hub checks an end when it opens
-(`admitted`), and then hands the fragments on in memory like those of a placed run; it keeps none. While the stream is
-open it repeats the check of the target's end every hour, so a stream lasts as long as its placement runs
-(`agent_hub.runplace.stream`, "The phase `calls`").
+sockets `GET /v1/device/ws`, in the phase `calls` of the frames `run.*`, or over the relay process when both runners
+know it (`agent_hub.relay.paths`, ADR-4674). The hub checks an end when it opens (`admitted`); on the device sockets it
+then hands the fragments on in memory like those of a placed run and keeps none. While the stream is open it repeats
+the check, of the target's end every hour there and of each end at every renewal of its ticket on the relay, so a
+stream lasts as long as its placement runs (`agent_hub.runplace.stream`, "The phase `calls`").
 
 **Who may join.** The source of the placement in the role `source`, its target in the role `target` (one device that
 is both may join as either, each role once), while the placement runs (`running`: its VM booted) and its lease lives.
@@ -25,8 +26,9 @@ fail, and the job `workplace.switched_off` (`agent_hub.workplace.jobs`) ends its
 `source_gone` or the lease ended it before; the report and cancel routes keep serving it. The job runs every 60 s and
 leaves a ticket another transaction holds, and those beyond 2,000 in one pass, to its next pass.
 
-ADR-1191: one statement over the primary key of `hub.work_placement`, in a worker thread of the socket that opened the
-end, and once an hour for an open stream; no statement per fragment.
+ADR-1191: one statement over the primary key of `hub.work_placement`, in the worker thread that judges the ends of all
+sockets that ask then (`agent_hub.stream.backlog.Asked`), and once an hour for an open stream; no statement per
+fragment.
 """
 
 from __future__ import annotations
@@ -44,9 +46,11 @@ HINT = "work.call"
 ADMIT_SQL = "SELECT source, target, state, expires_at FROM hub.work_placement WHERE id = %s"
 
 
-def admitted(connection: Any, device: UUID, placement: UUID, *, phase: str, role: str, now: datetime) -> UUID:
-    """The target of the placement whose calls stream `device` may join in `role` (module docstring, "Who may join");
-    `not_found` otherwise. One statement over the primary key."""
+def admitted(
+    connection: Any, device: UUID, placement: UUID, *, phase: str, role: str, now: datetime
+) -> tuple[UUID, UUID]:
+    """The source and the target of the placement whose calls stream `device` may join in `role` (module docstring, "Who
+    may join"); `not_found` otherwise. One statement over the primary key."""
     if phase != CALLS or role not in ROLES:
         raise HubError("not_found")
     row = connection.execute(ADMIT_SQL, (placement,)).fetchone()
@@ -57,4 +61,4 @@ def admitted(connection: Any, device: UUID, placement: UUID, *, phase: str, role
         raise HubError("not_found")
     if state != "running" or lapsed(expires_at, now):
         raise HubError("not_found")
-    return target
+    return source, target

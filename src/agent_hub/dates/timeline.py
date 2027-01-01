@@ -104,6 +104,10 @@ first and last day as `SPAN` gives it (null without one). No part of it reads ev
 
 Until #4722 the statement built the bar of every epic and child from two reads of the whole task table (at 100,000
 tasks of one topic 182 to 245 ms; rule E-87)."""
+NO_JIT = "SET LOCAL jit = off"
+"""Before the summary: with its sub-selects the planner prices the statement over the cost where PostgreSQL compiles it
+(JIT), and the compilation took longer than the reads themselves (rule E-87). It holds for the rest of the request's
+transaction, whose other statements are too cheap to be compiled."""
 
 
 @dataclass(frozen=True)
@@ -206,6 +210,7 @@ def _summary(connection: Connection, org: UUID, topic: UUID, readable: Sequence[
     """The three figures over the epics of the topic the caller reads and their children (module docstring)."""
     scope, params = _scope(org, topic, readable, None)
     window_days = (shown.first, shown.last)
+    connection.execute(NO_JIT)
     found = cast(
         tuple[int, int, int],
         connection.execute(

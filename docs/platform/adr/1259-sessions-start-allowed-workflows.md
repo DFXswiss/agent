@@ -1,6 +1,6 @@
 # ADR-1259: Sessions start allowed workflows on their pull request's branch
 
-Status: Accepted (2026-12-15)
+Status: Accepted (2026-12-15); amended 2026-12-31 (the entry of `DFXswiss/app` for its visual baselines is gone, section 2)
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54)
 - Deviates from DESIGN.md: no
@@ -35,7 +35,15 @@ They need no GitHub and refuse before the pre-check reads anything, each with `p
 2. The hard deny (`$defs/workflow`, `not`): a workflow whose file name holds `deploy`, `release`, `prd`, `prod`, `production` or `publish`, in any case, is never started.
    It is an assertion of its own next to the allowlist, so no entry lifts it; a test keeps every entry passing it.
 3. The allowlist (`$defs/allowed`, one `anyOf` entry per pair): the repository (a pattern of owner/name in any case) and the workflow's file name (a `const`, exactly) must be the pair of an entry.
-   Its first entries are `DFXswiss/app` with `visual-update.yml` and `RealUnitCH/app` with `golden-regenerate.yaml`.
+   Its first entries were `DFXswiss/app` with `visual-update.yml` and `RealUnitCH/app` with `golden-regenerate.yaml`; the second one is left.
+   Amendment of 2026-12-31: `DFXswiss/app` removed `visual-update.yml` (`DFXswiss/app#2705`), so its entry left this list and the hub's (`agent_hub.workflowruns.catalog`).
+   The app makes its visual baselines with its own script `scripts/visual/render.mjs`, outside the CI, because heavy work never starts in the CI, not by hand either ([ADR-4554](4554-no-workflow-runs-a-heavy-suite.md)).
+   A session runs that script only when its change alters what the images show or one of them is missing, after a clean Review 1 and green light checks, for the specs concerned alone and as a `test.run`; the new images need a new Review 1, or the visual review of [ADR-1525](1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md) (harness topic `run-order`).
+   A baseline that is not committed yet is no defect of that Review 1, and a light check that is red only because of it does not hold the script: the lint job of `DFXswiss/app` fails until every catalogued wallet state has its image or a reason why it is unreachable.
+   Where missing images are the whole change, no file stands for a review yet: there the script runs first.
+   Its `staging` and `main` may hold the file until the next release; the platform offers no start there either, since the list names no branch.
+   Runs and requests from before stay readable in the hub: it shows them with the workflow's name, and a run without a kind.
+   None of them is run again, not by a session's `github.rerun` either ([ADR-3800](3800-re-run-of-workflow-runs-in-every-repository.md), amendment of 2026-12-31), and a request that still waited is refused `not_permitted` without a call to GitHub.
    [ADR-1478](1478-coordinator-light-checks-on-push.md) adds the light checks of the CI gate (`$defs/light`), which check H4c admits only for a task in the working mode `coordinator` (the fact `light`).
 
 `ops/objects.json#/$defs/params_github_workflow_dispatch` applies `workflow-dispatch.json#/$defs/params`, so the rules are part of the parameters' schema and every party validates the same reviewed text.
@@ -134,7 +142,8 @@ An agent-parity entry (`docs/platform/agent-parity.md`) is not needed: that list
 
 ## Consequences
 
-- A session produces visual baselines and goldens on its own pull request's branch without a person; the workflow commits them as the repository's workflow does.
+- A session produces goldens on its own pull request's branch without a person; the workflow commits them as the repository's workflow does.
+  Visual baselines it makes with the repository's script in a test VM (amendment of 2026-12-31, section 2).
 - Whether a branch belongs to the task is decided once, by the hub, from its links of the task: a session that moved devices gets the same answer, and no device's records admit a dispatch.
   The registration carries the link tags of the branch's open pull requests in plaintext, which tell the hub no repository, number or branch name.
 - A workflow that is not on the allowlist is refused (`params_invalid`) with the sentence that names the contract; a person adds an entry with a reviewed contract change, and the sessions' rules say the same.

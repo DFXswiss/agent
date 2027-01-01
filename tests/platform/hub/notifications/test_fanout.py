@@ -5,10 +5,13 @@ and its device one `ping` hint, and the audit row `whiteboard.notify` (03-api.md
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
-from agent_hub.notifications import rules, signals
+import pytest
+
+from agent_hub.notifications import pings, rules, signals
 from agent_hub.push import store
 from agent_hub.stream import publish
 from tests.platform.hub.conftest import HubHarness, contracts_registry
@@ -243,9 +246,11 @@ def test_notifications_and_pings_hold_no_content(board: Board) -> None:
         ]
         for table in ("notification", "session_ping")
     }
+    # of the end of a step (ADR-4685)
+    delivery = ["attempts", "next_at", "gave_up_at", "gave_up_reason", "step_ended_at"]
     assert columns == {
         "notification": ["id", "recipient_id", "kind", "org_id", "wg_id", "task_id", "ref", "created_at", "read_at"],
-        "session_ping": ["id", "session_id", "kind", "level", "ref", "created_at", "delivered_at"],
+        "session_ping": ["id", "session_id", "kind", "level", "ref", "created_at", "delivered_at", *delivery],
     }
     texts = board.rows("SELECT kind, ref FROM hub.notification UNION ALL SELECT kind, ref FROM hub.session_ping")
     assert texts
@@ -288,5 +293,69 @@ def test_pings_of_a_stopping_session_stay_listed(board: Board, hub: HubHarness) 
     board.posted(scene.writer, board.entry(scene.writer), notify=[True])
     with hub.pool.connection() as connection, connection.transaction():
         connection.execute("UPDATE hub.session SET state = 'stopping' WHERE id = %s", (session,))
-    pings = Fleet(scene.world).client(scene.device).get("/v1/device/state").json()["pings"]
-    assert [ping["session_id"] for ping in pings] == [session]
+    listed = Fleet(scene.world).client(scene.device).get("/v1/device/state").json()["pings"]
+    assert [ping["session_id"] for ping in listed] == [session]
+
+
+def test_given_up_wakes_leave_room_for_newer_pings(
+    board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A full page holds the newest open wake although older whiteboard pings and wakes the hub gave up wait too; the
+    given-up ones come last (to-do of ADR-4685)."""
+    scene = board.scene
+    _task, session = _session(scene)
+    names = ("gave-up-1", "gave-up-2", "entry-1", "entry-2", "wake-1", "wake-2")  # from the oldest to the newest
+    with hub.pool.connection() as connection, connection.transaction():
+        for age, name in enumerate(names):
+            step, gave_up = not name.startswith("entry"), name.startswith("gave-up")
+            at = hub.clock() - timedelta(minutes=len(names) - age)
+            connection.execute(
+                "INSERT INTO hub.session_ping"
+                " (id, session_id, kind, level, ref, created_at, attempts, gave_up_at, gave_up_reason)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (
+                    new_id(),
+                    session,
+                    "operation.finished" if step else "whiteboard.entry",
+                    None if step else "workgroup",
+                    name,
+                    at,
+                    1 if step and name != "wake-2" else None,  # that one was not asked for yet
+                    at if gave_up else None,
+                    "undelivered" if gave_up else None,
+                ),
+            )
+
+    def refs() -> list[str]:
+        with hub.pool.connection() as connection:
+            return [item["ref"] for item in pings.undelivered(connection, UUID(scene.device.id))]
+
+    assert refs() == ["wake-1", "wake-2", "entry-1", "entry-2", "gave-up-1", "gave-up-2"]
+    monkeypatch.setattr(pings, "STATE_LIMIT", 3)
+    assert refs() == ["wake-1", "wake-2", "entry-1"]
+
+
+def test_more_given_up_wakes_than_a_page_holds_hide_no_newer_ping(board: Board, hub: HubHarness) -> None:
+    """More than `STATE_LIMIT` older wakes the hub gave up stay undelivered for good: the newest wake and the newest
+    whiteboard ping are listed all the same, and the given-up ones fill the rest of the page, the oldest first."""
+    scene = board.scene
+    _task, session = _session(scene)
+    given_up = pings.STATE_LIMIT + 100
+    insert = (
+        "INSERT INTO hub.session_ping"
+        " (id, session_id, kind, level, ref, created_at, attempts, gave_up_at, gave_up_reason)"
+    )
+    now = hub.clock()
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            f"{insert} SELECT md5('given-up-' || n)::uuid, %s, 'operation.finished', NULL, 'given-up-' || n,"
+            " %s - make_interval(secs => 10000 - n), 3, %s, 'undelivered' FROM generate_series(1, %s) n",
+            (session, now, now, given_up),
+        )
+        for kind, level, ref in (("operation.finished", None, "wake"), ("whiteboard.entry", "workgroup", "entry")):
+            connection.execute(
+                f"{insert} VALUES (%s, %s, %s, %s, %s, %s, %s, NULL, NULL)",
+                (new_id(), session, kind, level, ref, now, None if level else 1),
+            )
+        listed = [item["ref"] for item in pings.undelivered(connection, UUID(scene.device.id))]
+    assert listed == ["wake", "entry", *(f"given-up-{n}" for n in range(1, pings.STATE_LIMIT - 1))]

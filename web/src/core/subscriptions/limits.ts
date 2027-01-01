@@ -1,9 +1,11 @@
 // The history of the limits of one own subscription (SUB-LIMITS; twin of `agent-platform subscriptions limits`): each
 // limit the hub made because the provider or the platform refused it or held it back, with which status, and what
 // ended it. The hub reads every limit it made from its database at request time (`GET /v1/subscriptions/{id}/limits`,
-// newest first, 50 a page with `next_cursor`) and names what ended each one; the browser computes nothing: it checks
-// the answer and shows it as it is. A refusal the hub did not count makes no limit and is not listed. The provider's
-// own error text is stored nowhere, so the status is all a limit says about the answer.
+// newest first or, with `sort=oldest`, oldest first, 50 a page with `next_cursor`) and names what ended each one; the
+// browser computes nothing: it checks the answer and shows it as it is. A refusal the hub did not count makes no limit
+// and is not listed. The provider's own error text is stored nowhere, so the status is all a limit says about the
+// answer.
+import { type HubView, readViewed } from '../lists/view';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -51,7 +53,7 @@ export interface Limit {
 export interface LimitsPage {
   readonly primary: boolean;
   readonly limits: readonly Limit[];
-  /** The cursor of the next, older page; null on the last one. */
+  /** The cursor of the next page of the same order; null on the last one. */
   readonly nextCursor: string | null;
 }
 
@@ -109,13 +111,23 @@ export function parseLimits(body: unknown): LimitsPage {
   return { primary: body.primary, limits: body.limits.map(limitOf), nextCursor: textOrNull(body.next_cursor) };
 }
 
-/** The target of the read of a page of the subscription `id` (after `cursor`, the first page without one). */
-export function limitsTarget(id: string, cursor: string | null): string {
+/** The target of the read of a page of the subscription `id` (after `cursor`, the first page without one), with `view`
+ *  in its order. */
+export function limitsTarget(id: string, cursor: string | null, view: HubView | null = null): string {
   const path = `/v1/subscriptions/${encodeURIComponent(id)}/limits`;
-  return cursor === null ? path : `${path}?${new URLSearchParams({ cursor }).toString()}`;
+  const query = new URLSearchParams({ ...(view !== null && { sort: view.sort }), ...(cursor !== null && { cursor }) });
+  return query.size === 0 ? path : `${path}?${query.toString()}`;
 }
 
-/** A page of the limits of the user's subscription `id`. */
-export async function loadLimits(context: RequestsContext, id: string, cursor: string | null): Promise<LimitsPage> {
-  return parseLimits(await context.client.request('GET', limitsTarget(id, cursor)));
+/** A page of the limits of the user's subscription `id`; with `view` in its order, where the hub takes one
+ *  (`core/lists/view.ts`). */
+export async function loadLimits(
+  context: RequestsContext,
+  id: string,
+  cursor: string | null,
+  view?: HubView,
+): Promise<LimitsPage & { readonly viewed?: boolean }> {
+  return readViewed(context.client, limitsTarget(id, null), view, cursor, async (asked) =>
+    parseLimits(await context.client.request('GET', limitsTarget(id, cursor, asked))),
+  );
 }

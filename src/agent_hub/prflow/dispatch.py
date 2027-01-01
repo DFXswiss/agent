@@ -29,7 +29,7 @@ connection was made, `ready_writer.refusal`) - is not carried out (`store.read_d
 under a key of its own while the head still wants it (`plan.standing_key`); one that ended `stale` uses up no attempt.
 Before, it counted as carried out; the start
 of #3218 of DFXswiss/agent on 2026-12-27, planned while the quota was used up, was so spent, and since that repository
-gets no recovery (`light.manual_retry`) the head stayed without light checks until a person started them.
+got no recovery then (`light.manual_retry`) the head stayed without light checks until a person started them.
 
 A start GitHub answered with its own rate limit (`403` or `429` with the headers or the text of one, as the provider
 recognizes it) began no run either: `refused:limited_<code>` (`store.LIMITED`). The provider holds every further start
@@ -49,16 +49,18 @@ check of one start sends a start whose successor is planned already.
 Every other intent goes through `live._one`, the claim of `prflow.live`: the advisory lock of its key, the check that no
 other process ran it, the revalidation against the reader's newest row and the assessment of exactly its head with the
 review columns (`start.StartAssessor`, on kept facts of any age without fresh ones: a clean Review 1 and missing light
-checks, `live.RECHECK`; the second start after a time limit only on fresh facts, `_deciding`, since the kept ones cannot
-say what ended a run), the claim committed before the call, the call outside every transaction and its outcome in a
-second transaction - so each intent is carried out at most once, also when `prflow.live` runs as well. The write
-(`Dispatcher.write`) refuses a repository outside the organization's scope (`refused:not_found`, `Scope.permission`, as
-the coordination executor does) and otherwise sends the dispatches of `live.GitHubWriter` - each light workflow of the
-repository on the head branch with the inputs `head`, `pr` and, where the workflow takes it, `base` - through the
+checks, `live.RECHECK`; the second start after a time limit and the recovery `plan.NO_RUN` only on fresh facts,
+`_deciding`, since the kept ones cannot say what ended a run or which workflow has none), the claim committed before the
+call, the call outside every transaction and its outcome in a second transaction - so each intent is carried out at most
+once, also when `prflow.live` runs as well. The write (`Dispatcher.write`) refuses a repository outside the
+organization's scope (`refused:not_found`, `Scope.permission`, as the coordination executor does) and otherwise
+sends the dispatches of `live.GitHubWriter` - each light workflow of the repository on
+the head branch with the inputs `head`, `pr` and, where the workflow takes it, `base` - through the
 provider's role `coordinator` and its existing operation `actions.dispatch` (`dfx_app.json`: `actions` write, `metadata`
 and `contents` read), whose client meters every answer in the hub's meter; no new App, key, secret, permission or
 variable. A recovery of a repository whose retries are a person's (`light.manual_retry`) is refused `manual_retry` - but
-the second start of a light run that only its time limit ended (`plan.TIME_LIMIT`, `plan.Done.leads`) -,
+the second start of a light run that only its time limit or a failure of a runner ended (`plan.TIME_LIMIT`,
+`plan.Done.leads`) and the recovery of a start that brought no run (`plan.NO_RUN`) -,
 GitHub's refusal `github_<status>` and a provider's failure its code; each is recorded with the intent's run and shown
 with it. A start without light workflows never gets that far: the job holds it before the claim (below). No GitHub call
 happens in a request path (KONZEPT E-88, E-93): only this job calls, from the hub.
@@ -76,7 +78,10 @@ pass at its next page read.
 
 A start leaves out each workflow, required or not, that has a run of the head already by the kept facts of exactly it,
 as long as they name a required one that has none (`live._ran`): with one of two workflows green or running, only the
-other starts. A run that was only skipped is none.
+other starts. A run that was only skipped is none. The start is judged and its workflows are chosen on the same kept
+facts: when a build changed them in between, it waits as `deferred` for the next pass (`live._chosen`), because the
+workflow it was judged missing may have its run by then, and facts that name none missing would send every one again.
+The second start after a time limit leaves none out, but waits the same way: another run may have begun by then.
 
 The light workflows of a repository are those `light.LIGHT` names (DFXswiss/agent and DFXswiss/app, as the gate and
 `prflow.live` dispatch them), else those of the `lifecycle.light_workflows` of its trusted `.github/pr-guard.json`,
@@ -349,8 +354,10 @@ def _deciding(row: Sequence[Any]) -> Assessor:
     """The assessor of one pending start: the kept facts of any age for a head whose light checks never ran
     (`start.StartAssessor`). The second start after a time limit (`live.restarts`) is decided on fresh facts alone:
     kept ones name a run that was seen `pending`, which would spend the start as `stale` without sending it, and those
-    of an earlier head name it `missing`. Without fresh facts it waits for a later pass."""
-    return FactsAssessor(records=True) if live.restarts(str(row[4]), row[6]) else StartAssessor()
+    of an earlier head name it `missing`. So is the recovery of a start that brought no run (`live.without_run`): one of
+    two workflows may have a run. Without fresh facts it waits for a later pass."""
+    fresh = live.restarts(str(row[4]), row[6]) or live.without_run(str(row[4]), row[6])
+    return FactsAssessor(records=True) if fresh else StartAssessor()
 
 
 def run_pass(

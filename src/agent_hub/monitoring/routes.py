@@ -1,5 +1,5 @@
 """Routes of the monitoring area (03-api.md section 4.11): `GET /v1/monitoring/overview?org=` (`org:member`; with
-`part=unassigned` one page of the entries assigned to no listed device or VM, `before` and `limit`),
+`part=unassigned` one page of the entries assigned to no listed device or VM, `before`, `limit` and `sort`),
 `GET /v1/monitoring/series` (the rights of the overview for the entity; `range=` or `from`/`to`/`step`, the derived
 rate metrics, and the window of the answer) and `GET /v1/monitoring/job?id=` (the memory timeline of a job or test run,
 the rights of its session's workgroup; JOB-TIMELINE). Semantics in `agent_hub.monitoring.read`.
@@ -80,7 +80,7 @@ def _runner_usage(
 def _overview(context: HubContext, user: UUID, org: UUID, part: read.Part | None) -> dict[str, Any]:
     with context.pool.connection() as connection:
         if part is not None and part.name == read.UNASSIGNED:
-            return read.unassigned(connection, org, user, context.clock(), part.page)
+            return read.unassigned(connection, org, user, context.clock(), part)
         if part is not None and part.name == read.VM_PART:
             return read.of_vm(connection, org, user, context.clock(), part)
         if part is not None and part.name == read.SESSION_PART:
@@ -118,11 +118,12 @@ async def get_overview(
     session: str | None = None,
     before: str | None = None,
     limit: str | None = None,
+    sort: str | None = None,
 ) -> dict[str, Any]:
     if org is None:
         raise HubError("request_invalid", detail={"pointers": ["/org"]})
     user = cast(UUID, principal.principal_id)
-    wanted = read.parse_part(part, _before(before), _limit(limit), device=device, vm=vm, session=session)
+    wanted = read.parse_part(part, _before(before), _limit(limit), device=device, vm=vm, session=session, sort=sort)
     return await asyncio.to_thread(_overview, context, user, path_id(org), wanted)
 
 
@@ -187,8 +188,8 @@ async def get_capacity(
 
 def _capacity_response(context: HubContext, user: UUID, org: str | None, range_id: str | None) -> JSONResponse:
     """The answer written as JSON at once: it holds only JSON values (strings, numbers, null, lists and objects), and
-    the generic conversion of FastAPI took 17 ms of a 90-day answer of 50 devices (18 000 points), a sixth of the bound
-    of 100 ms for every single request (CONTRIBUTING.md, "Every hub call within 100 ms")."""
+    the generic conversion of FastAPI took 17 ms of a 90-day answer of 50 devices (18 000 points), which counts
+    towards the maximum every single request keeps (ADR-1191)."""
     return JSONResponse(_capacity(context, user, org, range_id))
 
 

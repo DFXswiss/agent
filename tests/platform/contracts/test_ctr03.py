@@ -30,9 +30,9 @@ SPEC_HINTS = (
     " work.call"  # ML-18: join the calls stream of a work VM placed on the device now
 )
 # 03-api.md section 6.2 (ADR-1776): the frames of a placed run's stream from the hub - no hints, sealed fragments only
-SPEC_RUN_FRAMES = "run.paired run.data run.credit run.closed"
+SPEC_RUN_FRAMES = "run.paired run.data run.credit run.closed run.relay"
 # 03-api.md section 6.2: the frames from the device (the heartbeat; ADR-1776: the frames of a placed run's stream)
-SPEC_DEVICE_FRAMES = "heartbeat run.open run.data run.credit run.close"
+SPEC_DEVICE_FRAMES = "heartbeat run.open run.data run.credit run.close run.renew run.began run.ended"
 # 03-api.md section 5 (frames of GET /v1/stream).
 # 03-api.md section 5 plus `community` of 14-community.md section 5 (KOR-26) and `attention` of section 4.6.0
 # (KOR-39).
@@ -43,8 +43,15 @@ SPEC_SSE_FRAMES = (
     " repo_overview"  # ADR-1035: the repository overview of a workgroup changed
     " pulls"  # ADR-1137 section 7: the stored pull requests of an organization's core repositories changed
     " pr_watch"  # contracts/changes/PR-LIST-OPEN.md: the kept merge state of a link, live
+    " pr_links"  # contracts/changes/PULLS-LINKS-FRAME.md: the stored lists or figures of a workgroup's links changed
     " direct_message"  # ADR-1050 C6: a new direct message of a conversation
+    " ci_waits"  # contracts/changes/CI-WAITS.md: the checks of a task that wait for a device changed
+    " platform_operations"  # ADR-4753: an item of the operations page changed or was measured again
     " org"  # ADR-2813: the unique name of an organization changed
+    " merge_constraints"  # ADR-1316 D-7: the state of the kept merge constraints of a workgroup changed
+    " platform_alerts"  # ADR-4754: the hub evaluated the platform's alert rules
+    " platform_ops_sources"  # ADR-4755: the operations sources or the news of their results changed
+    " device_waiting"  # contracts/changes/DEVICE-OPERATIONS-WAITING.md: the waiting operations of a device changed
 )
 # 04-crypto.md section 4.7 (membership-log entry types) and section 4.8 (platform-log entry types).
 SPEC_MEMBERSHIP_TYPES = (
@@ -185,6 +192,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "PULL-RECORDS",  # a device reads the review facts of a head from the hub (pull-request-records.md)
         "PR-3327",  # ADR-1892 section 6e: a device stores the sealed addresses of the subscriptions it measures
         "ADR-4550",  # what the App reported on a commit: the CI controller asks the hub after a lost answer
+        "HOT-33",  # point 16: a device asks which account writes a core repository
         "PR-3714",  # ADR-092 section 2: a device claims the renewal of a subscription login before it asks the provider
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
@@ -253,12 +261,16 @@ def test_hints_carry_no_content(contracts: Contracts, hint: str) -> None:
         assert set(variant["properties"]) <= allowed, hint
 
 
-@pytest.mark.parametrize("frame", sorted(set(SPEC_RUN_FRAMES.split()) | {"run.open", "run.close"}))
+@pytest.mark.parametrize(
+    "frame", sorted(set(SPEC_RUN_FRAMES.split()) | {"run.open", "run.close", "run.renew", "run.began", "run.ended"})
+)
 def test_run_frames_carry_only_ids_and_sealed_fragments(contracts: Contracts, frame: str) -> None:
     """03-api.md section 6.2, ADR-1776: a frame of a placed run's stream carries the attempt, its phase and role, and
-    at most a fragment of a record sealed between the two devices, a count of credit or a closing reason - nothing
-    the hub could read, and it is no hint (`SPEC_HINTS` stays content-free)."""
+    at most a fragment of a record sealed between the two devices, a count of credit, a closing reason, the
+    address and ticket of the relay or the totals of an ended stream (ADR-4674) - nothing of the content the hub could
+    read, and it is no hint (`SPEC_HINTS` stays content-free)."""
     allowed = {"type", "placement", "phase", "role", "data", "more", "n", "reason"}
+    allowed |= {"url", "ticket", "seconds", "bytes"}
     definition = defs(contracts, "ws/device/objects.json")[frame.replace(".", "_")]
     assert set(definition["properties"]) <= allowed, frame
     assert definition["additionalProperties"] is False

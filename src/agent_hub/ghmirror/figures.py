@@ -24,8 +24,8 @@ Note 2: during a rebuild (`agent_hub.ghmirror.rebuild`) the position goes back t
 `agent_hub_github_mirror_lag_seconds` (the route's `lag_seconds`) jumps to the age of the oldest stored delivery and
 falls with the replay, back to that of the newest not projected delivery - 0 without one - when the replay ended; the
 comparison pauses, so `agent_hub_github_mirror_differences` keeps its values from before the rebuild until the replay
-ended. No alert rule reads these gauges; one that does is held while `agent_hub_github_mirror_rebuild` names a state
-other than `none`.
+ended. The alert rule `agent-hub-mirror-projector-late` reads the lag (ADR-4716); it is held while
+`agent_hub_github_mirror_rebuild` names a state other than `none`, as every rule that reads these gauges is.
 
 The differences per day by cause are the rows of `hub.gh_count` with the outcome `pull` or `review`, and the
 projector's lag is `agent_hub_github_mirror_lag_seconds`: the two measurements the plan names for S3. The operator page

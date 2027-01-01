@@ -373,6 +373,30 @@ describe('OrchestratorScreen', () => {
     expect(screen.getByTestId('hosted.state.step')).toHaveTextContent('Das Agentenprogramm startet');
   });
 
+  it.each([
+    ['en', 'Agent program', /agent program/i],
+    ['de', 'Agentenprogramm', /Agentenprogramm/],
+  ] as const)('names no agent program of a task whose row names none: %s', async (locale, link, step) => {
+    let finish: (value: unknown) => void = () => undefined;
+    mocks.startHosted.mockImplementation(agentStarts(new Promise((resolve) => (finish = resolve))));
+    // the row of an older hub: neither `agent_program` nor a combination (contracts/changes/TASK-AGENT-PROGRAM.md)
+    const { store } = await show(locale, '/orchestrator', (t) =>
+      t.client.on(`GET /v1/tasks/${TASK}`, () => ({
+        task: taskRow(t, { task_id: TASK, agent_program: undefined }),
+        sessions: [],
+      })),
+    );
+    await waitFor(() => expect(store.getState().tasks.tasks[TASK]).toBeDefined());
+    expect(store.getState().tasks.tasks[TASK]?.agent_program).toBeUndefined();
+    expect(screen.getByTestId('hosted.state.step')).toHaveTextContent(step);
+    await act(async () => finish({ orgId: ORG, taskId: TASK, sessionId: 's' }));
+    const terminal = await screen.findByTestId('hosted.terminal');
+    expect(terminal).toHaveTextContent(new RegExp(`^${link}$`));
+    for (const registered of ['Claude Code', 'Codex']) {
+      expect(screen.getByTestId('hosted.screen')).not.toHaveTextContent(registered);
+    }
+  });
+
   it('says why a paused orchestrator waits and until when, without "Starting" and without a resume', async () => {
     mocks.startHosted.mockImplementation(holds(QUOTA));
     await show();

@@ -10,6 +10,7 @@
 // An actor `main_agent` / `subagent` is a session (ADR-095 section 4); the page's `actors` map names its task and the
 // handles the hub computed (`agentActor`), from which the view writes "Main agent <name> #42 on behalf of <person>".
 import { formatTime } from '../encoding/time';
+import type { HubView } from '../lists/view';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 
@@ -43,6 +44,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'board.put',
   'board.remap',
   'board.unarchive',
+  'branch.notice',
+  'branch.red',
   'build_rule.put',
   'central_build.read',
   'central_build.state',
@@ -150,6 +153,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'mail.use',
   'mail.write',
   'mailbox.use',
+  'measuring_run.standstill',
+  'measuring_run.standstill_over',
   'measuring_run.start',
   'measuring_run.stop',
   'measuring_setting.set',
@@ -192,6 +197,9 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'operation.received',
   'operation.rejected',
   'operation.succeeded',
+  'ops.log_access',
+  'ops_source.create',
+  'ops_source.retire',
   'orchestration.claim',
   'orchestration.lead',
   'orchestration.pass',
@@ -233,6 +241,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'pr.involved',
   'pr.linked',
   'pr.merge_held',
+  'pr.merge_release',
   'pr.merge_request',
   'pr.named',
   'pr.note',
@@ -242,6 +251,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'pr.release_approval',
   'pr.release_exception',
   'pr.release_review_run',
+  'pr.rules_release',
   'pr.same',
   'pr.unattended',
   'pr.unlinked',
@@ -267,6 +277,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.device.core_pull',
   'read.device.core_repos',
   'read.device.core_reviews',
+  'read.device.core_writer',
   'read.device.credential',
   'read.device.early_stop_rule',
   'read.device.fix_orders',
@@ -409,6 +420,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.org.pull',
   'read.org.pull_changes',
   'read.org.pull_ignores',
+  'read.org.pull_merge_release',
   'read.org.pull_notes',
   'read.org.pull_open_all',
   'read.org.pull_open_counts',
@@ -461,6 +473,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.org.workflow_runs',
   'read.org.workflows',
   'read.personal_rules',
+  'read.platform.alerts',
   'read.platform.build_rules',
   'read.platform.central',
   'read.platform.central_secrets',
@@ -479,6 +492,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.platform.invites',
   'read.platform.key',
   'read.platform.log',
+  'read.platform.operations',
+  'read.platform.ops_sources',
   'read.platform.ui_health',
   'read.platform.user',
   'read.platform.waiting',
@@ -523,6 +538,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.task.links',
   'read.task.log',
   'read.task.log.chunk',
+  'read.task.merge_release',
   'read.task.monitor',
   'read.task.offers',
   'read.task.operations',
@@ -599,6 +615,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'session.interrupted',
   'session.interruption_ended',
   'session.model_switched',
+  'session.model_wake',
   'session.moved_target',
   'session.orchestrator',
   'session.pr_linked',
@@ -610,6 +627,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'session.recovered',
   'session.recovery_exhausted',
   'session.requested',
+  'session.rest',
   'session.resuming',
   'session.sandbox_ready',
   'session.skills',
@@ -618,10 +636,13 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'session.stopping',
   'session.suspended',
   'session.target_moved',
+  'session.turn_checked',
   'session.urgency_held',
   'session.urgency_released',
   'session.vm_assigning',
   'session.vm_ready',
+  'session.wake',
+  'session.wake_undelivered',
   'session.working',
   'settings.put',
   'sprint.archive',
@@ -645,6 +666,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'task.handling',
   'task.link',
   'task.mention',
+  'task.merge_release',
   'task.mode_driver',
   'task.mode_off',
   'task.mode_on',
@@ -786,11 +808,18 @@ export function filterQuery(filters: AuditFilters): string {
 }
 
 /** `GET /v1/orgs/{org}/audit` for a page with every filter (`before`: the cursor of the previous page), at most
- *  `limit` rows. */
-export function auditTarget(org: string, filters: AuditFilters, before: string | null, limit = AUDIT_PAGE): string {
+ *  `limit` rows; `sort`: the newest or the oldest first (LISTS-VIEWS-DEVICES), absent for a hub that knows no order. */
+export function auditTarget(
+  org: string,
+  filters: AuditFilters,
+  before: string | null,
+  limit = AUDIT_PAGE,
+  sort?: HubView['sort'],
+): string {
   const query = new URLSearchParams(filterQuery(filters));
   query.set('limit', String(limit));
   if (before !== null) query.set('before', before);
+  if (sort !== undefined) query.set('sort', sort);
   return `/v1/orgs/${encodeURIComponent(org)}/audit?${query.toString()}`;
 }
 

@@ -95,3 +95,25 @@ No heavy check runs in the CI any more, so nothing above that starts or repeats 
 - `ci_retry.heavy`: the hub no longer sends it; the field stays optional in the contract, and a runner reads past it.
 - A retry decision an older controller left waiting for a heavy check ends for good with `error` "stopped: heavy checks never run in the CI" on the check's status, and so does a heavy check it left queued or running, which is cancelled.
 - A person's new command runs only light checks again.
+
+## Changed 2026-12-31: a decision of a draft nobody follows (#4658)
+
+- A restarted controller does not follow a draft without the label `ci` for a waiting decision of a check that only starts of ADR-4463 had ordered: it would read GitHub for such a start.
+  It decides it from the ledger once the schedule is known, or after the same 300 s: the check ends with its own error on its status and the aggregate, and is not run again.
+  The ledger then keeps it as an end judged for good (`final`), without `pending`, once GitHub took the statuses.
+- A waiting decision in the ledger says with `whole` that the aggregate `agent/ci` waited with it, as `own` says it of the check's own status.
+  So both get their last word also where the repository's `statuses` changed meanwhile; an older controller reads past the word.
+- A head that takes such a decision over goes on with both until the check ended.
+  It posts nothing on one `statuses` no longer names while another pull request has anything for it on the commit.
+  The ledger then holds `own` and `whole` without `pending` until GitHub took the last word, and `whole` on the entry of a head with open checks.
+  That entry names in `carried`, absent while empty, the checks of `own` whose status `statuses` did not name when it was written.
+  When the head is replaced, refused or gets another definition after one more restart, its last word goes on such a status only where no other pull request has anything for it on the commit, asked again with each repeat; an older controller reads past the word.
+- The ledger names in `parties`, per commit, the pull requests that reported there and their checks: `[repository, commit, [[number, [names]], ...]]`.
+  The decision posts its end on a name only where no other pull request has anything for it on the commit; elsewhere it ends without a report (ADR-4463).
+  It is then `final` without `pending` and keeps `own` and `whole` for the names left out.
+  A ledger without `parties`, or with one that does not fit, proves nothing: number 0 stands for that, and no end is posted.
+  It is set for every commit such a ledger names and for every head of the next list of open pull requests; `unproven` names the repositories whose list is still due.
+  An older controller reads past the word and writes a ledger without it.
+- The ledger names in `left_ends` the waiting decisions of this kind, `[repository, number, commit, digest, name]`, absent while none waits.
+  Their mark in `poll_only` goes as soon as the pull request has another head, which may be before the decision ends.
+  An older controller reads past this word too.

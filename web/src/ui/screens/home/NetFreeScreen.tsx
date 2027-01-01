@@ -4,7 +4,8 @@
 // charts, each count the link to the page that lists what it counts, and no single entry of any list:
 //
 // - the design's head "Home" with "Capture task" and "New task with agent";
-// - the filter line with the one period of every chart of the page (`PeriodFilter.tsx`, `?range=`);
+// - in the header after the organization switcher, the one period of every chart of the page (`PeriodFilter.tsx`,
+//   `?range=`, ADR-4707);
 // - the first tile: how many open deploy requests wait for the reader (`DeployTile`, ADR-849 section 7), always there;
 // - the organization card with the five task states as its tiles (`OrgCard.tsx`), with the first tile the page's summary
 //   (C14: six figures);
@@ -18,8 +19,8 @@
 //   "Devices: net free" with its charts).
 //
 // The figures of "Model availability" come from the reads of the user's subscriptions, with the same rights
-// (`useAvailabilityRead`: the subscriptions, the hub's summary with the course of the page's period and, beside them, the
-// token use per hour); a locked session signs in again. An address of the situation view of before (`?show=…`,
+// (`useAvailabilityRead`: the subscriptions, the hub's summary with the course of the page's period and, beside them,
+// the token use per hour); a locked session signs in again. An address of the situation view of before (`?show=…`,
 // `?by=person`) opens the sub-page of that list, and `?new=1` "New task" of the workgroup the old composer preselected.
 import '../../../core/i18n/lazy/home';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
@@ -89,7 +90,7 @@ export function HomeNetFreeScreen() {
         }
         testId="home.head"
       />
-      {/* the one period of every chart of the page (ADR-3861) */}
+      {/* the one period of every chart of the page, in the header (ADR-3861, ADR-4707) */}
       <PeriodFilter period={period} onPeriod={setPeriod} />
       {/* the first tile: the deploy requests that wait for the reader's approval (ADR-849 section 7), as on the start
           page with the switch off */}

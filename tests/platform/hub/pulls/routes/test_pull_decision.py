@@ -16,7 +16,8 @@ import pytest
 from agent_hub import features
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
-from agent_hub.pulls import read
+from agent_hub.pulls import read, review_source
+from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
@@ -84,16 +85,19 @@ class Recorder:
 
 
 def test_the_statement_off_is_the_one_before_and_on_adds_only_the_join_by_key() -> None:
-    """Off, the route runs `PULL`, which reads nothing of the decision; on, it runs one statement as well, `PULL` with
-    the decision's columns and its join by the primary key `(repo_id, number)` and nothing else."""
-    assert "core_pull_decision" not in read.PULL
+    """Off, the route runs `PULL`, which reads of the decision only what holds the merge (`review_source.held_by`); on,
+    it runs one statement as well, `PULL` with the decision's columns and its join by the primary key
+    `(repo_id, number)` and nothing else."""
+    assert read.PULL.count("core_pull_decision") == 1
+    assert review_source.held_by() in read.PULL
     assert read.PULL == read.PULL_SELECT + read.PULL_FROM + read.PULL_WHERE
-    assert read.PULL_DECISION.count(JOIN) == 1
-    assert read.PULL_DECISION.replace(", " + read.DECISION_COLUMNS, "", 1).replace(JOIN, "", 1) == read.PULL
+    with_decision = (read.PULL_SELECT, ", ", read.DECISION_COLUMNS, read.PULL_FROM, JOIN, read.PULL_WHERE)
+    composed = "".join(with_decision)
+    assert composed == read.PULL_DECISION
     for decision, statement in ((False, read.PULL), (True, read.PULL_DECISION)):
         connection = Recorder()
         with pytest.raises(HubError):
-            read.pull(connection, UUID(int=1), UUID(int=2), "dfxswiss/agent", 1, decision=decision)
+            read.pull(connection, UUID(int=1), UUID(int=2), "dfxswiss/agent", 1, now=FIXED_NOW, decision=decision)
         assert connection.statements == [statement]
 
 

@@ -8,12 +8,24 @@ Nothing is judged here a second time:
 
 - A rule of the assessment (`agent_hub.mergepolicy.assess`) has the outcome the stored decision keeps
   (`hub.core_pull_decision.rules`, written by `agent_hub.evaluation.decide` with `stored`): `pass` is met, `fail` open,
-  `unknown` unknown and `not_applicable` not needed. Rules of another commit than the current one count for nothing.
-- Without fresh facts the decision judges nothing. The entries then show what the hub's own rows hold now (open, draft,
-  conflict, reviews, blockers, checks) and, for the rest, the outcomes on the newest facts of exactly this head
-  (`Source.shown_rules`) with the time of these facts, each marked as being read again (`Node.refreshing`). Such an
-  outcome is never met: one that held runs until the hub judged fresh facts (`settled`). What the hub never read of the
-  head is unknown and says so (`never_read`).
+  `unknown` unknown and `not_applicable` not needed. Rules of another commit or another base than the current one count
+  for nothing, and neither do their stage and their blockers (`Tree.current`).
+- The outcomes come from the one view the background stored with that decision (`Source.shown_rules`, `view`): those of
+  fresh facts, or, while the hub reads the facts again, those of the newest facts of exactly this head, already stored
+  as running where they held (`refreshed`). The view also holds the time of these facts, the flag that they are read
+  again, the checks the passed rule excused (`excused`), the number of approvals, the entries of Review 1, Review 2 and
+  the reviews of a release with the time their rows were read (`reviewed`) and, with the flag, the entries of the
+  workgroup's green checks and approvals. The request only reads these (KONZEPT E-101): it compares no age or time for
+  them, gives an outcome its state by a fixed table (`OUTCOMES`) and finds an excused check by its kind, ID, status and
+  conclusion. Without a view of this head it takes the decision's own rules where that judged fresh facts, excuses no
+  check and knows no approvals of a link. What the hub never read of the head is unknown and says so (`never_read`).
+- What the hub's own rows hold (open, draft, conflict, merge blockers, checks) comes from them as they are at the
+  request, whatever the view says. A passed rule on the checks or the conflict is no longer met once the pull request
+  changed after the decision (`Source.outdated`, `Tree.awaited`).
+- The request puts these together: the groups with how many entries hold, the order and the figures of the checks, the
+  time a check runs, why a required check did not start, the minutes left of a quiet time, a link's approvals against
+  its setting of now, what a person's merge order lifts, the point of the hub itself, and the stage by the base alone
+  while neither the view nor the decision names one (`guessed`).
 - The workgroup's own constraints are judged by the executor's check itself (`constraints.kept_states`,
   `constraints.fact_states`), the extra conditions of a link by auto-merge's own predicates (`conditions.CHECKS`).
 - The single checks and the merge blockers of a review are the rows the hub keeps; the rule of the decision stands
@@ -31,12 +43,13 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 
+from agent_hub.automerge import check_details
 from agent_hub.automerge.conditions import (
     CHECKS,
     METHODS,
@@ -47,11 +60,14 @@ from agent_hub.automerge.conditions import (
     classed,
     method_of,
     owned,
+    released,
 )
 from agent_hub.automerge.rules import checks as check_rules
+from agent_hub.automerge.rules.paths import RULES_ONLY
 from agent_hub.mergepolicy import constraints
+from agent_hub.mergepolicy import kept as kept_words
 from agent_hub.mergepolicy.assess import AUTHORIZING, MAIN_DIRECT_ORDER, RELEASE_ORDER, Inputs
-from agent_hub.mergepolicy.contract import Assessment
+from agent_hub.mergepolicy.contract import Assessment, Rule
 
 WIDTH = 10
 """The most entries of one level."""
@@ -100,10 +116,13 @@ PLACES: Mapping[str, str] = {
     "release_gate": "release_gate",
     "migrations": "migrations",
     "protected_path": "protected_paths",
+    "rules_mixed": "rules_alone",
+    "rules_release": "rules_released",
     "not_eligible": "change_class",
     NOT_ADMIN: "by_admin",
     # the workgroup
     "merge_criteria": "criteria_kept",
+    **dict.fromkeys(kept_words.BLOCKERS.values(), "criteria_kept"),
     "constraints_unjudged": "criteria_kept",
     "branch_protected": "base_free",
     "merge_verdicts_unread": "verdicts",
@@ -145,6 +164,7 @@ PLACES: Mapping[str, str] = {
     "link_conditions": "last_attempt",
     "link_opened": "last_attempt",  # an owner's merge a link that is open again takes over (ADR-695)
     "owner_changed": "same_policy",  # a merge owner's exemption that no longer holds: assessed again (ADR-695)
+    "review_rule_changed": "same_policy",  # Review 2 no longer follows the merge: assessed again (ADR-1153)
     "github_refused": "last_attempt",
     "workflows_permission_missing": "last_attempt",  # ADR-1759 section 3: GitHub's refusal of a workflow change
     # a refusal that may hide a merge waits for the hub's own facts (`merging.executor.UNCONFIRMED`, KONZEPT E-93); it
@@ -153,11 +173,16 @@ PLACES: Mapping[str, str] = {
     "merge_unconfirmed_workflows": "last_attempt",
     "not_found": "last_attempt",
     "attempts_exhausted": "last_attempt",
+    "unclear": "last_attempt",  # GitHub gave the merge no clear answer (`merging.executor.UNCLEAR`)
     "cancelled": "last_attempt",
-    "superseded": "last_attempt",  # ended for the merge of a person's own account (`merging.requests._end_stopped`)
+    "superseded": "last_attempt",  # ended for the merge a person asked for (`merging.requests.SUPERSEDED`)
     "refused": "last_attempt",
     "outdated": "last_attempt",
     "stopped": "last_attempt",
+    # the hub takes the base in before the merge (ADR-1660 section 4): it runs while the request waits, then opens
+    **dict.fromkeys(("base_taking", "base_place", "base_session", "base_unread", "base_unconfirmed"), "last_attempt"),
+    **dict.fromkeys(("base_rounds", "base_unwritable", "base_unverified", "base_refused"), "last_attempt"),
+    **dict.fromkeys(("base_unknown", "base_occupied", "base_unsent", "base_lost"), "last_attempt"),
     # the GitHub approval of a release (ADR-1821 section 7): `last_attempt` runs while the request waits for it
     "github_approval_pending": "last_attempt",
     "review_not_connected": "last_attempt",
@@ -201,6 +226,7 @@ ATTEMPT_REASONS = frozenset(
         "merge_unconfirmed",
         "not_found",
         "attempts_exhausted",
+        "unclear",
         "read_failed",
         "cancelled",
         "superseded",
@@ -220,6 +246,14 @@ ATTEMPT_REASONS = frozenset(
         "act_unclear",
         "act_unanswered",
         "act_unconfirmed",
+        "base_rounds",
+        "base_unwritable",
+        "base_unverified",
+        "base_refused",
+        "base_unknown",
+        "base_occupied",
+        "base_unsent",
+        "base_lost",
     }
 )
 """The reasons of an ended merge request that say something no other entry says (`link_conditions` is none of them: it
@@ -227,7 +261,18 @@ holds no merge of auto-merge, and the entries of the extra conditions say which 
 not hold)."""
 RULE_REASON = "rule_"
 """The prefix of the reason that names a protection rule the hub does not know (`automerge.release_hold.RULE`)."""
-WAIT_REASONS = frozenset({"github_approval_pending", "merge_unconfirmed", "merge_unconfirmed_workflows"})
+WAIT_REASONS = frozenset(
+    {
+        "github_approval_pending",
+        "merge_unconfirmed",
+        "merge_unconfirmed_workflows",
+        "base_taking",
+        "base_place",
+        "base_session",
+        "base_unread",
+        "base_unconfirmed",
+    }
+)
 """The reasons a queued merge request waits for that no other entry says."""
 RELEASE_WAIT_REASONS = frozenset({"facts_pending"})
 """The reasons only a queued release waits for that no other entry says: `fresh_facts` is of the facts of the head,
@@ -272,7 +317,8 @@ class Node:
     link: Mapping[str, str | int] | None = None
     children: tuple[Node, ...] = ()
     refreshing: bool = False
-    """What it says is of facts the hub reads again now (`Tree.aged`, `Tree.awaited`); of a group, of one below it."""
+    """What it says is of facts the hub reads again now, as the stored view says (`Tree.refreshing`); never of a group,
+    whose own flag would have to be worked out in the request."""
 
 
 @dataclass(frozen=True)
@@ -359,17 +405,14 @@ class Source:
     """The pull request or a check of its head or of GitHub's merge commit changed after the stored decision read them.
     What it says of the checks and of the conflict may be old, so no entry that rests on them is met by it alone until
     the hub decided again (`Tree.awaited`)."""
-    expired: bool = False
-    """The facts the decision judged are older than a merge may be decided on (`hubfacts.MAX_AGE_S`)."""
     shown_rules: Mapping[str, Any] | None = None
-    """`hub.core_pull_decision.shown_rules`: the outcomes on the newest facts of a head, whatever their age; None for
-    facts of another base than the current one."""
+    """`hub.core_pull_decision.shown_rules`: the view the background stored (`view`, `refreshed`), whatever head and
+    base it is of."""
     shown_at: datetime | None = None
     """When the facts behind `shown_rules` were built."""
+    reviews_at: datetime | None = None
+    """When the background read the rows behind the entries of the reviews in `shown_rules` (`reviewed`)."""
     draft: bool = False
-    reviewed: tuple[str, str] | None = None
-    """Review 1 and Review 2 of the head by the hub's own rows (`review_columns.words`); None while the records do not
-    decide."""
     executor_ready: bool = True
     """The hub can hand a merge of the organization to its executor now (`agent_hub.merging.policy`)."""
     facts_at: datetime | None = None
@@ -384,17 +427,16 @@ class Source:
     reviews: tuple[Review, ...] = ()
     kept: tuple[tuple[str, bool | None], ...] = ()
     """`constraints.kept_states` of the workgroup."""
+    kept_state: str = kept_words.CURRENT
+    """What the hub keeps for the workgroup's newest settings event (`agent_hub.mergepolicy.kept`)."""
     facts: tuple[tuple[str, bool | None], ...] = ()
     """`constraints.fact_states` of the head."""
     green_asked: bool = False
     approvals_asked: int | None = 0
     """The approvals the workgroup asks for; None while the hub does not know."""
     approvals: int | None = None
-    """The approvals the kept facts of exactly this head count, whatever their age; None while they say none."""
-    approvals_at: datetime | None = None
-    """When these facts were built; None while the hub does not know it, as after a failed build."""
-    approvals_fresh: bool = True
-    """Whether a merge could be decided on these facts now (`hubfacts.fresh`)."""
+    """The approvals the kept facts of exactly this head count now, the figure beside the executor's own check of the
+    workgroup's constraint (`facts`); None while they say none. A link's condition reads those of the view."""
     head_at: datetime | None = None
     named_state: str = "none"
     conditions: Conditions = field(default_factory=Conditions)
@@ -426,6 +468,10 @@ def _migration_word(facts: Facts) -> str:
     return "untouched" if untouched else facts.migrations
 
 
+def _rules_word(facts: Facts) -> str | None:
+    return None if facts.rules_files == RULES_ONLY else "untouched"
+
+
 WORDS: Mapping[str, Callable[[Facts], str | None]] = {
     "review1": lambda facts: facts.review1,
     "review2": lambda facts: facts.review2,
@@ -434,15 +480,26 @@ WORDS: Mapping[str, Callable[[Facts], str | None]] = {
     "checks_without_ci": lambda facts: facts.checks,
     "migrations": _migration_word,
     "merge_method": method_of,
+    "rules_release": _rules_word,
 }
 """The state word of the fact behind a rule, kept with its outcome."""
+HOLD = "hold"
+"""The key beside the stored rules of a decision that holds its head: the condition that does (`held`)."""
 BY_OWNER = "by_owner"
 """The word kept with `not_admin` and `protected_path` of a pull request of a person whose pull requests the hub merges
 at once (`agent_hub.automerge.owners`): the entry shows `from_owner`, not a free path or an admin."""
+BY_RELEASE = "by_release"
+"""The word kept with `not_admin` of nobody's pull request whose rules documents an admin of the repository released at
+this head (`agent_hub.automerge.rulesrelease`): the entry shows `rules_released`, not an admin."""
 
 
-def stored(found: Assessment, inputs: Inputs, head_sha: str) -> dict[str, Any]:
-    """The rules of an assessment as `hub.core_pull_decision.rules` keeps them: codes and words only (E-67)."""
+def stored(
+    found: Assessment, inputs: Inputs, head_sha: str, base: str, release: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """The rules of an assessment as `hub.core_pull_decision.rules` keeps them, with the head and the base they judged:
+    codes and words only (E-67). Where Review 2 follows the merge while an admin's `release` stands
+    (`agent_hub.automerge.mergereleases.shown`), its level, the ID of its person and its time are kept as `release`, so
+    the entry names the release the decision was taken with, never one that came later."""
     facts = inputs.facts
     rules: list[list[str | None]] = []
     for rule in found.rules:
@@ -457,22 +514,169 @@ def stored(found: Assessment, inputs: Inputs, head_sha: str) -> dict[str, Any]:
         rules.append([rule.code, rule.outcome, word])
     if found.stage == FEATURE and facts is not None:
         # the class is the authorization of the feature stage, not one of its rules (`assess`); while the hub merges
-        # every finished pull request by itself it holds nothing (`Conditions.self_merge`), nor for an owner's
+        # every finished pull request by itself it holds nothing (`Conditions.self_merge`), nor for an owner's or a
+        # released change of rules documents
         holds = classed(facts)
         word = facts.change_class if holds else class_reason(facts)
-        lifted = "not_applicable" if inputs.conditions.self_merge is True or owned(facts) else "fail"
-        rules.append(["not_eligible", "pass" if holds else lifted, word])
+        free = inputs.conditions.self_merge is True or owned(facts) or released(facts)
+        rules.append(["not_eligible", "pass" if holds else "not_applicable" if free else "fail", word])
         # whose pull request it is authorizes the merge as the class does (`assess.AUTHORIZING`)
         if owned(facts):
             rules.append([NOT_ADMIN, "pass", BY_OWNER])
+        elif released(facts) and facts.from_admin is not True:
+            rules.append([NOT_ADMIN, "pass", BY_RELEASE])
         else:
             rules.append([NOT_ADMIN, "pass" if facts.from_admin is True else "fail", None])
-    return {"head": head_sha, "stage": found.stage, "authorization": found.authorization, "rules": rules}
+    kept = {"head": head_sha, "base": base, "stage": found.stage, "authorization": found.authorization, "rules": rules}
+    follows = any(rule[:2] == ["review2", "not_applicable"] for rule in rules)
+    return {**kept, "release": dict(release)} if release is not None and follows else kept
 
 
-OUTCOMES: Mapping[str, str] = {"pass": MET, "fail": OPEN, "unknown": UNKNOWN, "not_applicable": NOT_NEEDED}
+HELD, UNASKED = "held", "unasked"
+"""The outcomes `pass` and `not_applicable` in a view whose facts the hub reads again (`refreshed`)."""
+OUTCOMES: Mapping[str, str] = {
+    "pass": MET,
+    "fail": OPEN,
+    "unknown": UNKNOWN,
+    "not_applicable": NOT_NEEDED,
+    HELD: RUNNING,
+    UNASKED: RUNNING,
+}
+HOLDING = frozenset({"pass", "not_applicable", HELD, UNASKED})
+"""The outcomes whose finding is that the rule holds or asks nothing."""
+NOT_ASKED = frozenset({"not_applicable", UNASKED})
 STILL_RUNNING = frozenset({"pending"})
 """The words of a failing rule whose fact is still on its way."""
+BEFORE = "before_refresh"
+"""The key of the view as it was before the hub read its facts again (`refreshed`)."""
+BEFORE_FORMER = "ended"
+"""The name of `BEFORE` in the views #4580 stored; read, and never written new."""
+Excused = Mapping[tuple[str, int, str, str | None], tuple[str, str]]
+"""The stored outcome and finding of each check a passed rule excused (`excused`), by the check's kind, GitHub ID,
+status and conclusion."""
+
+
+# ---------------------------------------------------------------------------------------------- the stored view
+
+
+def shown(rules: Mapping[str, Any], facts: Facts) -> dict[str, Any]:
+    """The outcomes `rules` (`stored`) with what else the page shows of the facts behind them: how many approvals they
+    count, None while they do not say it."""
+    count = facts.approvals
+    return {**rules, "approvals": count if type(count) is int else None}
+
+
+def checks_rule(stage: object) -> str:
+    """The rule of all checks in `stage`."""
+    return "checks_without_ci" if stage == DIRECT else "checks"
+
+
+def excuses(rules: Mapping[str, Any]) -> bool:
+    """The rule of all checks passed, so it excused every check that did not succeed."""
+    return _outcomes(rules).get(checks_rule(rules.get("stage")), ("", None))[0] == "pass"
+
+
+def excused(rules: Mapping[str, Any], found: Sequence[Check]) -> list[list[Any]]:
+    """The checks among `found`, those the outcomes `rules` were judged with, that did not succeed and that the passed
+    rule of all checks excused: `[kind, github_id, status, conclusion, outcome, finding]` of each. The page finds a
+    check by its first four, so one that changed since is no longer excused."""
+    kept: list[list[Any]] = []
+    for check in found if excuses(rules) else ():
+        state, word = _check_state(check, passed=True)
+        if state != MET and check.name not in check_rules.HUB_STATUSES:
+            kept.append([check.kind, check.github_id, check.status, check.conclusion, "not_applicable", word])
+    return kept
+
+
+def view(rules: Mapping[str, Any], base: str, excused: Sequence[Sequence[Any]] = ()) -> dict[str, Any]:
+    """The view of outcomes (`stored`, `shown`) the page may show as they are, as `hub.core_pull_decision.shown_rules`
+    keeps it: with the base they were judged for, the checks they excused (`excused`) and `refreshing` false. Only the
+    background makes one (`agent_hub.evaluation.decide`)."""
+    return {**rules, "base": base, "excused": [list(one) for one in excused], "refreshing": False}
+
+
+def of_branches(rules: Sequence[Rule], head_sha: str) -> dict[str, Any]:
+    """The outcomes the branches of a head alone answer (`assess.branch_rules`) in the form of `stored`, for a head the
+    hub keeps no facts of: without a stage, which the trusted configuration of the repository says."""
+    named = [[rule.code, rule.outcome, None] for rule in rules]
+    return {"head": head_sha, "stage": None, "authorization": None, "rules": named}
+
+
+def refreshed(shown: Mapping[str, Any]) -> dict[str, Any]:
+    """The view `shown` while the hub reads its facts again: what held is stored as running (`HELD`, `UNASKED`), so no
+    outdated value is ever shown as met, and `BEFORE` keeps the view as it was before that, which a pull request that is
+    not open shows. The conflict is left out: the row of the pull request holds GitHub's own answer on it.
+
+    With it stand the entries of the workgroup's two constraints on the facts, which the executor's check judges on
+    fresh facts alone: the green checks with the outcome of the rule of all checks, and the approvals as `HELD` when the
+    facts counted them. A check only the passed rule excused is stored as running (`UNASKED`), a skipped one stays. The
+    entries of the reviews stay as they are: they come from the hub's own rows and not from the facts (`reviewed`)."""
+    if shown["refreshing"]:
+        return dict(shown)
+    held = {"pass": HELD, "not_applicable": UNASKED}
+    rules = [
+        [code, held.get(outcome, outcome), word] for code, outcome, word in shown["rules"] if code != "not_mergeable"
+    ]
+    if shown["stage"] in STAGE_RULES and "stage" not in _outcomes(shown):
+        rules.append(["stage", HELD, None])
+    outcome, word = _outcomes({"rules": rules}).get(checks_rule(shown["stage"]), ("unknown", None))
+    if outcome != "unknown":
+        rules.append([constraints.NOT_GREEN, outcome, word])
+    if shown.get("approvals") is not None:
+        rules.append([constraints.APPROVALS, HELD, None])
+    checks = [
+        [*one[:4], UNASKED if one[5] == "check_ignored" else one[4], one[5]] for one in shown.get("excused", ())
+    ]  # fmt: skip
+    return {**shown, "refreshing": True, "rules": rules, "excused": checks, BEFORE: dict(shown)}
+
+
+def before(view: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The view as it was before the hub read its facts again (`refreshed`), else `view` itself."""
+    return cast(Mapping[str, Any], view.get(BEFORE, view.get(BEFORE_FORMER, view)))
+
+
+REVIEW_ENTRIES: Mapping[str, tuple[str, str]] = {
+    "clean": (MET, "review_clean"),
+    "defects": (OPEN, "review_blocked"),
+    "missing": (OPEN, "review_missing"),
+}
+"""The state and the finding of each word of a review (`review_columns.words`)."""
+
+
+def reviewed(view: Mapping[str, Any], words: tuple[str, str], at: str, *, opened: bool = True) -> dict[str, Any]:
+    """`view` with the entries of the reviews by the hub's own rows of the head: `words` are Review 1 and Review 2 as
+    the background read them at `at`, `opened` whether the pull request is open. Each entry is a state and a finding, so
+    the page combines nothing (KONZEPT E-101): `review1`, `review2`, `release_reviews` (both together, for a base whose
+    rule asks for them) and the merge blockers of a review that is missing. An entry only a rule can answer is left to
+    the rule: a missing Review 2 that follows the merge, and the reviews of a release into a base that asks for none or
+    whose rule nobody judged. The view from before (`BEFORE`) gets its entries too."""
+    rules = _outcomes(view)
+
+    def outcome(code: str) -> str:
+        return rules.get(code, ("unknown", None))[0]
+
+    entries: dict[str, list[str]] = {}
+    for run, word in enumerate(words, start=1):
+        code, follows = f"review{run}", run == 2 and outcome("review2") in NOT_ASKED
+        state, found = REVIEW_ENTRIES[word]
+        if word == "missing":
+            if outcome("merge_blockers") == "unknown":
+                entries[f"{code}_blockers"] = [UNKNOWN, found]
+            if follows:
+                continue
+            if run == 2 and outcome(code) == "unknown":  # whether it holds the merge is a setting the rule knows
+                state = UNKNOWN
+        elif word == "defects" and follows and not opened:  # found after the merge, repaired in a follow-up
+            state, found = NOT_NEEDED, "review_found"
+        entries[code] = [state, found]
+    if outcome("release_reviews") not in (*NOT_ASKED, "unknown"):
+        worst = next((word for word in ("defects", "missing") if word in words), "clean")
+        entries["release_reviews"] = list(REVIEW_ENTRIES[worst])
+    made: dict[str, Any] = {**view, "reviews": entries, "reviews_at": at}
+    for key in (BEFORE, BEFORE_FORMER):
+        if key in view:
+            made[key] = reviewed(view[key], words, at, opened=opened)
+    return made
 
 
 # ---------------------------------------------------------------------------------------------- the entries
@@ -486,15 +690,15 @@ DRIVER_WAITS = (
     "checks_pending", "checks_held", "light_missing", "fork_head", "auto_fix", "conflict_list", "rerun_pending",
     "turn_open", "no_change_yet", "merge_unknown", "review_running", "quick_running", "work_running", "fix_running",
     "other_job", "person_asked", "person_wait", "ready_pending", "merge_pending", "change_unread", "carry_pending",
-    "review2_unread", "silent", "person_merge", "earlier_open", "not_read_yet", "read_failed", "read_throttled",
+    "review2_unread", "silent", "person_merge", "earlier_open", "heavy_queue", "base_red", "session_asked",
+    "review_waits_device", "rounds_pause", "not_read_yet", "read_failed", "read_throttled",
 )  # fmt: skip
 """The reasons of its waits (`machine.WAITS`) and of a read the hub could not make (`automerge.reads`)."""
 DRIVER_LATE = ("carry_pending", "change_unread", "light_missing", "merge_unknown", "review2_unread", "silent")
 """The causes of a late start (`machine.LATE_CAUSES`)."""
-DRIVER_PERSON = frozenset(
-    {"driver_job_ask", "driver_waits_person_asked", "driver_waits_person_wait", "driver_waits_person_merge"}
-)
-"""What only a person ends."""
+DRIVER_PERSON = frozenset({"driver_waits_person_asked", "driver_waits_person_wait", "driver_waits_person_merge"})
+"""What only a person ends. The job `ask` is none of it: a session gets it and looks for another way out (ADR-4700
+point 7)."""
 
 FOUND: frozenset[str] = frozenset(
     {
@@ -510,6 +714,7 @@ FOUND: frozenset[str] = frozenset(
         "no_conflict", "conflict", "conflict_unjudged", "method_merge", "method_squash", "no_method",
         "text_ok", "text_broken",
         "review_clean", "review_blocked", "review_missing", "review_follows", "review_found",
+        "review_released_pull", "review_released_task",
         "reviews_not_asked", "no_blockers", "blockers", "blockers_after",
         "harm_build", "harm_regression", "harm_security", "harm_data", "harm_money", "harm_rule", "harm_false_rule",
         "verdict_ok", "verdict_by_reviews", "verdict_failed", "verdict_pending", "verdict_missing",
@@ -523,10 +728,11 @@ FOUND: frozenset[str] = frozenset(
         "gate_passed", "gate_failed", "gate_pending", "gate_missing", "gate_none",
         "migrations_ok", "migrations_untouched", "migrations_failed", "migrations_pending", "migrations_missing",
         "paths_free", "paths_protected",
+        "rules_apart", "rules_mixed", "rules_untouched", "rules_released", "rules_not_released",
         "class_markdown", "class_tests", "class_bugfix", "class_feature_off", "class_ordered", "class_none",
         "class_unproven",
         "criteria_kept", "criteria_missing", "base_free", "base_protected", "not_asked", "verdicts_asked",
-        "duties_asked", "approvals_reached", "approvals_short",
+        "duties_asked", "approvals_reached", "approvals_short", "approvals_read",
         "from_admin", "from_member", "ordered_by_admin", "from_owner",
         "switch_on", "switch_off", "account_set", "account_missing", "not_set_off", "set_off",
         "quiet_over", "quiet_waits",
@@ -539,14 +745,8 @@ FOUND: frozenset[str] = frozenset(
 """Every code of what an entry found; each has words in the client (`merge.found.<code>`)."""
 
 
-def settled(node: Node) -> Node:
-    """`node` as the tree shows it: an outcome of facts that are read again is never met, so one that held runs."""
-    return replace(node, state=RUNNING) if node.refreshing and node.state in DONE else node
-
-
 def group(kind: str, children: Sequence[Node], *, link: Mapping[str, str | int] | None = None) -> Node:
     """A group: open when an entry below is, else running, else unknown, else met (module docstring)."""
-    children = [settled(child) for child in children]
     states = [child.state for child in children]
     if all(state in DONE for state in states):
         state = NOT_NEEDED if all(state == NOT_NEEDED for state in states) else MET
@@ -554,14 +754,8 @@ def group(kind: str, children: Sequence[Node], *, link: Mapping[str, str | int] 
         state = next(state for state in (OPEN, RUNNING, UNKNOWN) if state in states)
     done = sum(state in DONE for state in states)
     return Node(
-        kind,
-        state,
-        "part",
-        values={"done": done, "total": len(states)},
-        children=tuple(children),
-        link=link,
-        refreshing=any(child.refreshing for child in children),
-    )
+        kind, state, "part", values={"done": done, "total": len(states)}, children=tuple(children), link=link
+    )  # fmt: skip
 
 
 def bounded(children: Sequence[Node]) -> tuple[Node, ...]:
@@ -569,8 +763,7 @@ def bounded(children: Sequence[Node]) -> tuple[Node, ...]:
     if len(children) <= WIDTH:
         return tuple(children)
     rest = group("more", children[WIDTH - 1 :])
-    values = {"count": len(children) - WIDTH + 1}
-    return (*children[: WIDTH - 1], Node("more", rest.state, "more", values=values, refreshing=rest.refreshing))
+    return (*children[: WIDTH - 1], Node("more", rest.state, "more", values={"count": len(children) - WIDTH + 1}))
 
 
 class Tree:
@@ -579,24 +772,44 @@ class Tree:
     def __init__(self, source: Source) -> None:
         self.source = source
         rules = source.rules if isinstance(source.rules, Mapping) else {}
-        self.current = rules.get("head") == source.head_sha and source.decided_head == source.head_sha
-        """The stored rules judged exactly the current commit."""
-        decided = _outcomes(rules) if self.current else {}
-        judged = bool(decided) and "facts" not in decided
-        opened = source.state == "open"
-        self.real = judged and not (source.expired and opened)
-        """The decision judged fresh facts of the current commit: its outcomes count."""
         shown = source.shown_rules if isinstance(source.shown_rules, Mapping) else {}
-        self.facts_at = source.facts_at if judged else None
-        """When the facts behind `rules` were built; None while there are none."""
-        if not self.real and shown.get("head") == source.head_sha:
-            rules, decided, judged = shown, _outcomes(shown), True
-            self.facts_at = source.shown_at
-        self.rules: dict[str, tuple[str, str | None]] = decided if judged else {}
-        self.aged = opened and judged and not self.real
-        """`rules` are those of facts too old to decide on: shown with their time, never met (`settled`)."""
-        stage = rules.get("stage") if self.current or judged else None
-        self.path_known = judged and stage in STAGE_RULES
+        # a decision from before its rules named their base has it in its view; one with neither counts only for a pull
+        # request that is not open, whose base nobody moves any more
+        base = rules.get("base", shown.get("base"))
+        same_base = source.state != "open" if base is None else base == source.base
+        judged = rules.get("head") == source.head_sha and source.decided_head == source.head_sha
+        self.current = judged and same_base
+        """The stored rules judged exactly the current commit for the current base."""
+        fresh = self.current and "facts" not in _outcomes(rules) and bool(rules.get("rules"))
+        # a row of the hub from before the flag holds no view: its decision alone counts until the next one is stored
+        kept = shown.get("head") == source.head_sha and shown.get("base") == source.base and "refreshing" in shown
+        # a view without a time beside judged facts: the background found them built for another base
+        # (`agent_hub.evaluation.decide.view_of`), so nothing they say is shown, also not the stage
+        elsewhere = fresh and kept and source.shown_at is None
+        self.fresh = fresh and not elsewhere
+        """The decision judged fresh facts of the current commit for the current base."""
+        found = shown if kept else (rules if fresh else {})
+        self.refreshing = found.get("refreshing") is True
+        """The hub reads the facts behind `rules` again, as the background stored it."""
+        self.rules: dict[str, tuple[str, str | None]] = _outcomes(found)
+        release = found.get("release")
+        self.release: Mapping[str, Any] | None = release if isinstance(release, Mapping) else None
+        """The admin's release the shown outcomes were taken with (`stored`): None without one, then the setting of the
+        repository and base says that Review 2 follows."""
+        self.excused: Excused = {
+            (kind, ident, status, conclusion): (outcome, word)
+            for kind, ident, status, conclusion, outcome, word in found.get("excused", ())
+        }
+        """The checks the passed rule of all checks excused, as the background stored them; none without a view."""
+        self.approvals: int | None = found.get("approvals")
+        """The approvals the facts of the view counted; None without a view of this head."""
+        self.reviews: Mapping[str, Sequence[str]] = found.get("reviews") or {}
+        """The entries of the reviews, as the background stored them (`reviewed`); none without a view."""
+        self.facts_at = source.shown_at if kept else (source.facts_at if fresh else None)
+        """When the facts behind `rules` were built; None while the hub never read any of this head for this base."""
+        self.path_known = self.facts_at is not None and found.get("stage") in STAGE_RULES
+        judged_stage = rules.get("stage") if self.current and not elsewhere else None
+        stage = found.get("stage") if self.path_known else judged_stage
         self.stage = str(stage) if stage in STAGE_RULES else guessed(source.base)
 
     def own(self, code: str, holds: bool, met: str, missing: str, **values: str | int) -> Node:
@@ -622,7 +835,8 @@ class Tree:
         state = OUTCOMES.get(outcome, UNKNOWN)
         if state == OPEN and word in STILL_RUNNING:
             state = RUNNING
-        found = self.unread() if state == UNKNOWN else (words or {}).get(word or "", met if state in DONE else missing)
+        held = met if outcome in HOLDING else missing
+        found = self.unread() if state == UNKNOWN else (words or {}).get(word or "", held)
         return Node(
             kind or PLACES[code],
             state,
@@ -630,30 +844,36 @@ class Tree:
             values=values or {},
             read_at=self.facts_at,
             link=link,
-            refreshing=self.aged,
+            refreshing=self.refreshing,
         )
 
     def unread(self) -> str:
         """The finding of an entry the hub has no answer for: its facts of the head did not say it, or it never read
-        any of this head."""
-        return "unread" if self.rules else "never_read"
+        any of this head for this base."""
+        return "never_read" if self.facts_at is None else "unread"
+
+    def given(self, code: str, kind: str, link: Mapping[str, str | int] | None) -> Node | None:
+        """The stored entry `code` of the reviews (`reviewed`) with the time their rows were read, None without one."""
+        entry = self.reviews.get(code)
+        if entry is None:
+            return None
+        state, found = entry
+        return Node(kind, state, found, read_at=self.source.reviews_at, link=link)
 
     def awaited(self, node: Node) -> Node:
         """`node`, an entry of a rule that rests on checks or on GitHub's answer; not met while the decision is
-        outdated: the hub reads again what it rests on. An outcome of aged facts says that already (`aged`)."""
-        if self.source.outdated and node.state == MET and not self.aged:
-            return replace(node, state=RUNNING, found="facts_waiting", refreshing=True)
+        outdated: the hub reads again what it rests on."""
+        if self.source.outdated and node.state == MET:
+            return replace(node, state=RUNNING, found="facts_waiting")
         return node
 
     # ---- the points
 
     def ready(self) -> Node:
-        found = [self.rule("closed", "open", "closed", link=PULL), self.rule("draft", "no_draft", "draft", link=PULL)]
-        if not self.real:
-            found = [
-                self.own("closed", self.source.state == "open", "open", "closed"),
-                self.own("draft", not self.source.draft, "no_draft", "draft"),
-            ]
+        found = [
+            self.own("closed", self.source.state == "open", "open", "closed"),
+            self.own("draft", not self.source.draft, "no_draft", "draft"),
+        ]
         if self.stage == FEATURE:
             found.append(self.rule("draft_hold", "not_held", "held", link=PULL))
             found.append(self.rule("waits_for", "waits_for_nobody", "waits_for_person", link=PULL))
@@ -676,14 +896,13 @@ class Tree:
         if "stage" in self.rules:
             return self.rule("stage", "on_path", "off_path", values={"base": self.source.base})
         state, found = (MET, "on_path") if self.path_known else (UNKNOWN, self.unread())
-        values = {"base": self.source.base}
-        return Node("path", state, found, values=values, read_at=self.facts_at, refreshing=self.aged)
+        return Node("path", state, found, values={"base": self.source.base}, read_at=self.facts_at)
 
     def conflict(self) -> Node:
         base = {"base": self.source.base}
         clean = self.rule("not_mergeable", "no_conflict", "conflict", values=base, link=PULL)
-        if not self.real:
-            # GitHub's answer for the current base stands in the row of the pull request, whatever the facts say
+        if "not_mergeable" not in self.rules:
+            # no rule on fresh facts: GitHub's answer for the current base stands in the row of the pull request
             clean = self.own("not_mergeable", self.source.mergeable == "clean", "no_conflict", "conflict", **base)
             if self.source.mergeable not in ("clean", "conflict"):
                 clean = replace(clean, state=UNKNOWN, found="conflict_unjudged")
@@ -703,12 +922,17 @@ class Tree:
     def review(self, run: int) -> Node:
         link = self.record(run)
         words = {"clean": "review_clean", "defects": "review_blocked"}
-        given = self.rule(f"review{run}", "review_clean", "review_missing", words=words, link=link)
-        if not self.real and self.source.reviewed is not None:
-            given = self.reviewed(run, given)
-        if given.state == NOT_NEEDED:  # it follows the merge (`Conditions.review2_after`)
-            blocked = given.found == "review_blocked"
-            given = replace(given, found="review_found" if blocked else "review_follows")
+        given = self.given(f"review{run}", PLACES[f"review{run}"], link)
+        if given is None:  # the records do not decide, or only the rule can say it (`reviewed`)
+            given = self.rule(f"review{run}", "review_clean", "review_missing", words=words, link=link)
+            if self.rules.get(f"review{run}", ("", None))[0] in NOT_ASKED:  # it follows the merge
+                blocked = given.found == "review_blocked"  # (`Conditions.review2_after`)
+                release = self.release
+                if blocked or release is None:
+                    given = replace(given, found="review_found" if blocked else "review_follows")
+                else:  # an admin's release is why, with who set it and when, as the decision was taken (`stored`)
+                    named = {"by": release["set_by"], "at": release["set_at"]}
+                    given = replace(given, found=f"review_released_{release['level']}", values=named)
         found = [given]
         if "merge_blockers" in self.rules or "review1" not in self.rules:  # not while its switch leaves the rule out
             found.append(self.blockers(run))
@@ -717,19 +941,6 @@ class Tree:
         else:
             found.append(self.changes())
         return group(f"review{run}", found)
-
-    def reviewed(self, run: int, given: Node) -> Node:
-        """The entry of the review `run` by the hub's own rows of the head (`Source.reviewed`). Whether a missing
-        Review 2 holds the merge or follows it is a setting only the rule knows (`given`): without one it is unknown."""
-        word = cast(tuple[str, str], self.source.reviewed)[run - 1]
-        state, found = {"clean": (MET, "review_clean"), "defects": (OPEN, "review_blocked")}.get(
-            word, (OPEN, "review_missing")
-        )
-        if found == "review_missing" and run == 2:
-            if given.state == NOT_NEEDED:
-                return given
-            state = OPEN if self.rules else UNKNOWN
-        return Node(given.kind, state, found, read_at=self.source.now, link=given.link)
 
     def record(self, run: int) -> Mapping[str, str | int] | None:
         """The link to the review record of `run`, None while the head has none."""
@@ -740,25 +951,30 @@ class Tree:
         one is open at the run whose record names a blocker."""
         kind, link = f"review{run}_blockers", self.record(run)
         named_here = any(review.run == run and review.blockers for review in self.source.reviews)
-        follows = run == 2 and self.rules.get("review2", ("", None))[0] == "not_applicable"
+        outcome = self.rules.get("review2", ("", None))[0]
+        follows = run == 2 and outcome in NOT_ASKED
         if follows and not (named_here and self.source.state == "open"):
             # Review 2 follows the merge: one that is not there holds nothing, and what it named after the merge is
             # repaired in a follow-up; a blocker it names while the pull request is open holds the merge
             after = sum(review.blockers for review in self.source.reviews if review.run == run)
             found = "blockers_after" if after else "review_follows"
-            entry = Node(kind, NOT_NEEDED, found, values={"count": after}, read_at=self.facts_at, link=link)
-            return replace(entry, refreshing=self.aged)
-        state = self.rule("merge_blockers", "no_blockers", "blockers", kind=kind, link=link)
-        if not self.real and self.source.reviewed is not None:
-            # the records of the head say it now; without any the count is unknown, as the decision takes it (`assess`)
-            known = (MET, "no_blockers") if self.source.reviews else (UNKNOWN, "review_missing")
-            state = Node(kind, *known, read_at=self.source.now, link=link)
+            entry = Node(kind, OUTCOMES[outcome], found, values={"count": after}, read_at=self.facts_at, link=link)
+            return replace(entry, refreshing=self.refreshing)
         record = next((review for review in self.source.reviews if review.run == run), None)
-        if state.state in (MET, UNKNOWN) and (record is None or record.blockers == 0):
+        if record is None:
+            missing = self.given(kind, kind, link)
+            if missing is not None:
+                return missing
+            state = self.rule("merge_blockers", "no_blockers", "blockers", kind=kind, link=link)
+            if state.state == OPEN:  # of the other run, or of a record that is gone
+                return Node(kind, UNKNOWN, "unread", read_at=state.read_at, link=link)
             return state
-        if record is None or record.blockers == 0:
-            other = MET if record is not None else UNKNOWN
-            return Node(kind, other, "no_blockers" if other == MET else "unread", read_at=state.read_at, link=link)
+        return self.recorded(kind, record, link)
+
+    def recorded(self, kind: str, record: Review, link: Mapping[str, str | int] | None) -> Node:
+        """The merge blockers of one review record of the head, with the time of the record."""
+        if record.blockers == 0:  # the record of the head says it, whatever the rule found before
+            return Node(kind, MET, "no_blockers", read_at=record.at, link=link)
         entries = [
             Node("blocker", OPEN, f"harm_{harm}", values={"position": position}, read_at=record.at, link=link)
             for position, harm in record.harms
@@ -776,7 +992,7 @@ class Tree:
             "missing": "verdict_missing",
         }
         found = self.rule("guard", "verdict_ok", "verdict_failed", words=words, link=PULL)
-        if found.found != "verdict_by_reviews":
+        if found.found != "verdict_by_reviews" or found.refreshing:
             return self.awaited(found)
         # the repository has no guard of its own: the hub counts both reviews itself
         return replace(found, state=NOT_NEEDED)
@@ -785,13 +1001,18 @@ class Tree:
         return self.rule("changes_requested", "no_changes_requested", "changes_requested", link=PULL)
 
     def release_reviews(self) -> Node:
-        given = self.rule("release_reviews", "review_clean", "review_missing", link=self.record(1))
-        if given.state == NOT_NEEDED:
-            given = replace(given, found="reviews_not_asked", link=None)
+        """The reviews a release needs: the entry the background stored of both together (`reviewed`), else the
+        rule's."""
+        code, link = "release_reviews", self.record(1)
+        given = self.given(code, PLACES[code], link)
+        if given is None:
+            given = self.rule(code, "review_clean", "review_missing", link=link)
+            if self.rules.get(code, ("", None))[0] in NOT_ASKED:
+                given = replace(given, found="reviews_not_asked", link=None)
         return group("reviews", [given, self.changes()])
 
     def checks(self) -> Node:
-        code = "checks_without_ci" if self.stage == DIRECT else "checks"
+        code = checks_rule(self.stage)
         words = {
             "success": "checks_green",
             "failure": "checks_failed",
@@ -800,17 +1021,13 @@ class Tree:
             "missing": "checks_none",
         }
         overall = self.rule(code, "checks_green", "checks_failed", words=words, link=CHECKS_TAB)
-        judged = self.source.checks if overall.state == MET else ()
-        if (self.source.outdated or self.aged) and overall.state in DONE:
-            # something changed since: the rule's word is of before, and it excuses no check written after its facts
-            if not self.aged:
-                overall = replace(overall, state=RUNNING, found="facts_waiting", refreshing=True)
-            until = self.facts_at
-            judged = tuple(check for check in judged if until is not None and check.read_at <= until)
+        if self.source.outdated and overall.state in DONE:
+            # something changed since: the rule's word is of before
+            overall = replace(overall, state=RUNNING, found="facts_waiting")
         missing = self.not_started()
         alone = check_nodes(
             self.source.checks,
-            judged=judged,
+            excused=self.excused,
             now=self.source.now,
             details=self.source.details,
             missing=[*missing, *self.ignores()],
@@ -833,10 +1050,9 @@ class Tree:
         if source.details is None:
             return []
         outcome = source.start or "recorded"
-        held = OUTCOMES.get(self.rules.get("review1", ("unknown", None))[0]) == OPEN
-        if not self.real and source.reviewed is not None:
-            held = source.reviewed[0] != "clean"
-        if self.stage == FEATURE and held:
+        by_rule = OUTCOMES.get(self.rules.get("review1", ("unknown", None))[0])
+        given = self.given("review1", PLACES["review1"], None)
+        if self.stage == FEATURE and (by_rule if given is None else given.state) == OPEN:
             reason = "not_started_review1"
         elif outcome in ("claimed", "done"):
             reason = "not_started_sent"
@@ -853,7 +1069,7 @@ class Tree:
                 name=MATRIX_VALUE.sub("…", name),
                 read_at=self.facts_at,
                 link=CHECKS_TAB,
-                refreshing=self.aged,
+                refreshing=self.refreshing,
             )
             for name, waits in source.details.not_started
             # not one that has started since the facts were built
@@ -876,7 +1092,7 @@ class Tree:
                 name=name,
                 read_at=self.facts_at,
                 link=HELD_LINKS.get(reason, FILES),
-                refreshing=self.aged,
+                refreshing=self.refreshing,
             )
             for name, reason in (() if details is None else details.ignores)
         ]
@@ -894,7 +1110,7 @@ class Tree:
             "missing": "migrations_missing",
         }
         found = self.rule("migrations", "migrations_ok", "migrations_failed", words=words, link=FILES)
-        if found.found != "migrations_untouched":
+        if found.found != "migrations_untouched" or found.refreshing:
             return self.awaited(found)
         return replace(found, state=NOT_NEEDED)
 
@@ -903,8 +1119,24 @@ class Tree:
         if self.stage == FEATURE:
             owner = {BY_OWNER: "from_owner"}
             found.append(self.rule("protected_path", "paths_free", "paths_protected", words=owner, link=FILES))
+        if self.stage in (FEATURE, DIRECT):
+            found.extend(self.rules_documents())
+        if self.stage == FEATURE:
             found.append(self.change_class())
         return group("files", found)
+
+    def rules_documents(self) -> list[Node]:
+        """The two entries on the repository's rules documents (ADR-4767, `agent_hub.automerge.rulesrelease`)."""
+        released = self.rule(
+            "rules_release",
+            "rules_released",
+            "rules_not_released",
+            words={"untouched": "rules_untouched"},
+            link=FILES,
+        )
+        if released.found == "rules_untouched":
+            released = replace(released, state=NOT_NEEDED)
+        return [self.rule("rules_mixed", "rules_apart", "rules_mixed", link=FILES), released]
 
     def change_class(self) -> Node:
         words = {
@@ -912,7 +1144,8 @@ class Tree:
             "no_class": "class_none",
         }
         found = self.rule("not_eligible", "class_tests", "class_unproven", words=words, link=FILES)
-        if found.state == NOT_NEEDED and self.rules["not_eligible"][1] not in words:
+        outcome, word = self.rules.get("not_eligible", ("unknown", None))
+        if outcome in NOT_ASKED and word not in words:
             found = replace(found, found="class_unproven")  # a class that does not hold is still told
         if found.state == OPEN and self.source.ordered:
             return Node(found.kind, MET, "class_ordered", read_at=self.source.now)
@@ -921,35 +1154,23 @@ class Tree:
     # ---- the workgroup
 
     def judged(self, code: str, met: str, missing: str, *, asked: bool = True, **values: str | int) -> Node:
-        """The entry of one of the workgroup's own constraints, by the executor's check (`constraints`)."""
+        """The entry of one of the workgroup's own constraints, by the executor's check (`constraints`); while the hub
+        reads the facts of the head again, that of a constraint on them as the stored view has it (`refreshed`)."""
         holds = dict((*self.source.kept, *self.source.facts)).get(code)
         if not asked:
             return Node(PLACES[code], NOT_NEEDED, "not_asked", read_at=self.source.now, link=SETTINGS)
-        read_at, of_aged = self.source.now, False
-        if holds is None and self.aged:
-            # the executor judges it on fresh facts alone; the newest ones of the head still say what they found
-            holds = self.aged_fact(code)
-            of_aged = holds is not None
-            read_at = self.facts_at or read_at if of_aged else read_at
+        viewed = self.refreshing and self.source.approvals_asked is not None and code in self.rules
+        if viewed and code == constraints.NOT_GREEN:
+            words = {"pending": "checks_pending", "none": "checks_none"}
+            return self.rule(code, met, missing, words=words, link=SETTINGS)
+        if viewed and code == constraints.APPROVALS:
+            values = {**values, "count": self.approvals or 0}
+            return self.rule(code, "approvals_read", "approvals_read", values=values, link=SETTINGS)
         state = UNKNOWN if holds is None else (MET if holds else OPEN)
         of_facts = code in (constraints.UNREAD, constraints.NOT_GREEN, constraints.APPROVALS)
         unread = self.unread() if of_facts else "unread"
         found = unread if holds is None else (met if holds else missing)
-        return Node(PLACES[code], state, found, values=values, read_at=read_at, link=SETTINGS, refreshing=of_aged)
-
-    def aged_fact(self, code: str) -> bool | None:
-        """What the aged facts of the head say of a constraint of the workgroup: whether its checks passed and whether
-        it has the approvals; None for what they do not say."""
-        source = self.source
-        if code == constraints.NOT_GREEN and source.approvals_asked is not None:
-            asked = "checks_without_ci" if self.stage == DIRECT else "checks"
-            outcome, word = self.rules.get(asked, ("unknown", None))
-            if word == "none":  # a direct change of `main` passes its rule without any check, the constraint does not
-                return False
-            return {MET: True, OPEN: False}.get(OUTCOMES.get(outcome, UNKNOWN))
-        if code == constraints.APPROVALS and source.approvals is not None and source.approvals_asked is not None:
-            return source.approvals >= source.approvals_asked
-        return None
+        return Node(PLACES[code], state, found, values=values, read_at=self.source.now, link=SETTINGS)
 
     def criteria(self) -> list[Node]:
         source = self.source
@@ -957,6 +1178,8 @@ class Tree:
         if constraints.CRITERIA in source.decision_blockers and self.current:
             # the hub-wide gate of the decision, or the rule of the same name
             kept = Node(kept.kind, OPEN, "criteria_missing", read_at=source.assessed_at, link=SETTINGS)
+        if kept.state == OPEN and source.kept_state in kept_words.REPAIRS:
+            kept = replace(kept, values={"state": source.kept_state})  # why, which names what repairs it
         verdicts = self.judged(constraints.VERDICTS, "not_asked", "verdicts_asked")
         duties = self.judged(constraints.DUTIES, "not_asked", "duties_asked")
         return [
@@ -976,21 +1199,21 @@ class Tree:
         ]
 
     def extra(self) -> Node:
-        """The extra conditions of the pull request's links, by auto-merge's own predicates. The approvals are those of
-        the kept facts, so they carry the time of these facts and are read again while nothing may be decided on them;
-        the named checks are the rows of now, and the quiet time counts from the commit itself."""
+        """The extra conditions of the pull request's links, by auto-merge's own predicates. The approvals are the count
+        of the stored view with the time of its facts: not judged while the hub reads these again, and unknown without
+        a view of this head. The named checks are the rows of now, and the quiet time counts from the commit itself."""
         source, wanted = self.source, self.source.conditions
         facts = cast(
             Facts,
             SimpleNamespace(
-                approvals=source.approvals,
+                approvals=self.approvals,
                 named_checks=source.named_state,
                 head_at=source.head_at or source.now,
             ),
         )
         tests = dict(CHECKS)
         minutes = wanted.quiet_minutes
-        approvals = {"count": source.approvals or 0, "needed": wanted.github_approvals}
+        approvals = {"count": self.approvals or 0, "needed": wanted.github_approvals}
         named = "checks_pending" if source.named_state in ("pending", "missing") else "checks_failed"
         left = 0
         if minutes and source.head_at is not None:
@@ -1005,26 +1228,24 @@ class Tree:
             if not asked:
                 entries.append(Node(PLACES[code], NOT_NEEDED, "not_asked", read_at=source.now))
                 continue
+            if code == "approvals" and (self.refreshing or self.approvals is None):
+                read = "approvals_read"
+                entries.append(self.rule(constraints.APPROVALS, read, read, values=values, kind=PLACES[code]))
+                continue
             misses = tests[code](facts, wanted, source.now)
             waits = missing in ("checks_pending", "quiet_waits")
             state = (RUNNING if waits else OPEN) if misses else MET
-            entry = Node(PLACES[code], state, missing if misses else met, values=values, read_at=source.now)
-            entries.append(self.counted(entry) if code == "approvals" else entry)
+            at = self.facts_at if code == "approvals" else source.now
+            entries.append(Node(PLACES[code], state, missing if misses else met, values=values, read_at=at))
         return group("extra", entries)
-
-    def counted(self, node: Node) -> Node:
-        """`node`, the entry of the approvals a link asks for, as the kept facts of the head say it (`extra`)."""
-        source = self.source
-        if source.approvals is None:
-            return replace(node, state=UNKNOWN, found=self.unread())
-        old = source.state == "open" and (self.aged or not source.approvals_fresh)
-        return replace(node, read_at=source.approvals_at or self.facts_at, refreshing=old)
 
     def author(self) -> Node:
         """Whether the pull request comes from an admin (`agent_hub.automerge.admins`) or from a person whose pull
-        requests the hub merges at once (`from_owner`, `agent_hub.automerge.owners`), or an admin's merge order covers
-        it; without either a person merges it."""
-        found = self.rule(NOT_ADMIN, "from_admin", "from_member", words={BY_OWNER: "from_owner"})
+        requests the hub merges at once (`from_owner`, `agent_hub.automerge.owners`), an admin of the repository
+        released its rules documents at this head (`rules_released`, `agent_hub.automerge.rulesrelease`), or an admin's
+        merge order covers it; without any of them a person merges it."""
+        words = {BY_OWNER: "from_owner", BY_RELEASE: "rules_released"}
+        found = self.rule(NOT_ADMIN, "from_admin", "from_member", words=words)
         if found.state == OPEN and self.source.ordered:
             return Node(found.kind, MET, "ordered_by_admin", read_at=self.source.now)
         return found
@@ -1058,7 +1279,7 @@ class Tree:
     def hub(self, others: Sequence[Node]) -> Node:
         """The point of the hub itself; `others` are the points before it (`driver`)."""
         source = self.source
-        fresh = self.real and not source.outdated
+        fresh = self.fresh and not source.outdated
         found = [
             self.flag("no_freeze", not source.frozen, "not_frozen", "frozen"),
             self.flag("fresh_facts", fresh, "facts_fresh", "facts_waiting", open_state=RUNNING),
@@ -1112,7 +1333,8 @@ class Tree:
     def last_attempt(self) -> Node:
         attempt = self.source.attempt
         if attempt is not None and attempt.head_sha == self.source.head_sha:
-            reason = "cancelled" if attempt.state == "cancelled" else attempt.reason
+            stopped = attempt.state == "cancelled" and attempt.reason != "superseded"  # which names its own reason
+            reason = "cancelled" if stopped else attempt.reason
             named = reason is not None and (reason in ATTEMPT_REASONS or reason.startswith(RULE_REASON))
             if attempt.state in ("refused", "failed", "cancelled") and reason is not None and named:
                 return Node("last_attempt", OPEN, "attempt_failed", values={"reason": reason}, read_at=attempt.at)
@@ -1154,6 +1376,7 @@ class Tree:
                 self.text(),
                 group("reviews", [self.changes()]),
                 self.checks(),
+                group("files", self.rules_documents()),
                 self.workgroup(),
             ]
         else:
@@ -1167,7 +1390,6 @@ class Tree:
                 self.files(),
                 self.workgroup(),
             ]
-        points = [settled(point) for point in points]
         points.append(self.hub(points))
         if self.stage in (DIRECT, MAIN):
             points.append(self.approval())
@@ -1285,21 +1507,21 @@ def _progress(check: Check, now: datetime) -> tuple[str, dict[str, str | int]]:
 def check_nodes(
     found: Sequence[Check],
     *,
-    judged: Sequence[Check],
+    excused: Excused,
     now: datetime,
     details: Details | None = None,
     missing: Sequence[Node] = (),
 ) -> list[Node]:
     """Every check of the head and of GitHub's merge commit, open and running ones first, with the required ones that
-    never started (`missing`). A check of both commits is one entry with the worse state. `judged` are those the
-    passed rule of all checks read: one of them that did not pass is not needed."""
+    never started (`missing`). A check of both commits is one entry with the worse state. One of `excused` has the
+    stored outcome and finding: not needed, or running with the mark while the hub reads the facts of the rule that
+    excused it again. Every other check says what its own row says."""
     entries: dict[str, Node] = {node.key: node for node in missing}
-    excused = frozenset(judged)
     for check in found:
-        passed = check in excused
-        if _no_check(check, details, passed=passed):
+        stored = excused.get((check.kind, check.github_id, check.status, check.conclusion))
+        if _no_check(check, details, passed=stored is not None):
             continue
-        state, word = _check_state(check, passed=passed)
+        state, word = _check_state(check, passed=False) if stored is None else (OUTCOMES[stored[0]], stored[1])
         values: Mapping[str, str | int] = {}
         if word == "check_running":
             word, values = _progress(check, now)
@@ -1310,6 +1532,7 @@ def check_nodes(
             link = {"kind": "run", "id": check.github_id}
         key = _slug(check.kind, check.workflow, check.name)
         node = Node("check", state, word, key=key, values=values, name=check.name, read_at=check.read_at, link=link)
+        node = replace(node, refreshing=stored is not None and stored[0] == UNASKED)
         known = entries.get(key)
         if known is None or ORDER.index(state) < ORDER.index(known.state):
             entries[key] = node
@@ -1328,7 +1551,7 @@ def grouped(ordered: Sequence[Node]) -> tuple[Node, ...]:
         for index, part in enumerate(parts):
             made = group(CHECK_GROUPS[state], part)
             values = {**made.values, "from": index * WIDTH + 1, "to": index * WIDTH + len(part), "of": len(own)}
-            groups.append(replace(made, values=values))
+            groups.append(Node(made.kind, made.state, made.found, values=values, children=made.children))
     return bounded_checks(groups)
 
 
@@ -1337,10 +1560,8 @@ def bounded_checks(groups: Sequence[Node]) -> tuple[Node, ...]:
     if len(groups) < WIDTH:
         return tuple(groups)
     rest = groups[WIDTH - 2 :]
-    left = group("more", rest)
     values = {"count": sum(len(node.children) for node in rest)}
-    more = Node("more", left.state, "more", values=values, link=CHECKS_TAB, refreshing=left.refreshing)
-    return (*groups[: WIDTH - 2], more)
+    return (*groups[: WIDTH - 2], Node("more", group("more", rest).state, "more", values=values, link=CHECKS_TAB))
 
 
 # ---------------------------------------------------------------------------------------------- the answer
@@ -1377,10 +1598,74 @@ def build(source: Source) -> Tree:
     return Tree(source)
 
 
+def details_of(kept: Any) -> Details | None:
+    """The kept details of the checks (`agent_hub.automerge.check_details`); None for a build without them."""
+    if not isinstance(kept, dict):
+        return None
+    return Details(
+        not_started=tuple((str(name), waits is True) for name, waits in kept["not_started"]),
+        helpers=frozenset(kept["helpers"]),
+        time_limit=frozenset(kept["time_limit"]),
+        ignores=tuple((str(row), str(reason)) for row, reason in kept.get(check_details.HELD, ())),
+    )
+
+
+def _entries(nodes: Sequence[Node]) -> Iterator[Node]:
+    for node in nodes:
+        yield node
+        yield from _entries(node.children)
+
+
+def held(
+    rules: Mapping[str, Any],
+    blockers: Sequence[str],
+    *,
+    base: str,
+    now: datetime,
+    details: Details | None = None,
+    count: int | None = None,
+) -> dict[str, Any] | None:
+    """The condition that holds a head, kept with the decision under `HOLD` so that a page names it without judging
+    (`agent_hub.pulls.review_source.held_by`): the entry of the first of the decision's `blockers` in the tree of the
+    same `rules` (`stored`), its `kind` and what was `found`, in the words the tree itself shows. For the checks it is
+    what the hub holds the head for itself where there is such a reason (`Tree.ignores`), for the merge blockers their
+    `count` at the head. None without a blocker."""
+    if not blockers:
+        return None
+    code = blockers[0]
+    kind = PLACES.get(code, "assessor")
+    tree = build(
+        Source(
+            head_sha=str(rules["head"]),
+            base=base,
+            # the tree reads these two from the pull request's row (`Tree.ready`), so the decision says them here
+            state="closed" if {"closed", "not_open"}.intersection(blockers) else "open",
+            draft="draft" in blockers,
+            mergeable=None,
+            now=now,
+            pull_read_at=now,
+            rules=rules,
+            decided_head=str(rules["head"]),
+            decision_blockers=tuple(blockers),
+            policy_current=True,
+            details=details,
+            frozen="frozen" in blockers,
+        )
+    )
+    if code == "merge_blockers":
+        node = tree.rule(code, "no_blockers", "blockers", values={"count": count or 0})
+    else:
+        open_entries = (node for node in _entries(tree.points()) if node.kind == kind and node.state not in DONE)
+        node = next(open_entries, Node(kind, UNKNOWN, "unread"))
+        if kind == "all_checks":
+            node = replace(node, found=next((own.found for own in tree.ignores()), node.found))
+    return {"kind": node.kind, "found": {"code": node.found, "values": dict(node.values)}}
+
+
 def answer(source: Source, format_time: Callable[[datetime], str]) -> dict[str, Any]:
     """The tree as the route answers it: the stage, whether the hub judged the current commit, when, the time of the
-    facts of this head it shows (None while the hub never read any), whether the hub reads them again now, how many
-    points hold, and the points."""
+    facts of this head it shows (None while the hub never read any), whether the hub reads them again now, both as the
+    background stored them, how many points hold, and the points."""
     tree = build(source)
     points = tree.points()
     entries = [_answer(point, key, format_time) for point, key in zip(points, _keys(points), strict=True)]
@@ -1392,7 +1677,7 @@ def answer(source: Source, format_time: Callable[[datetime], str]) -> dict[str, 
         "judged": tree.current,
         "assessed_at": None if source.assessed_at is None else format_time(source.assessed_at),
         "facts_built_at": None if tree.facts_at is None else format_time(tree.facts_at),
-        "facts_outdated": tree.aged or (tree.real and source.outdated and source.state == "open"),
+        "facts_outdated": tree.refreshing,
         "done": sum(point.state in DONE for point in points),
         "points": entries,
     }

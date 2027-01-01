@@ -180,7 +180,7 @@ def test_the_hub_names_the_readers_figures_and_actions(community: Community) -> 
     """The scene of the shared fixture `reader.json`, which the web renders (`community.test.tsx`) and the agent tool
     prints (`tests/platform/tool/test_community.py`): the hub's answer to the moderator R matches it in every figure
     and action; IDs, times and sealed bytes are the scene's own and are mapped onto the fixture's. The message of R's
-    own-identity agent is R's own (`delete`, as `delete` decides the author role, ADR-082)."""
+    own-identity agent is R's own (`delete`, as `delete` decides the author role, ADR-082) and never unread for R."""
     reader = community.founder()
     other = community.holder(reader)
     moderator = community.holder(reader)
@@ -198,7 +198,7 @@ def test_the_hub_names_the_readers_figures_and_actions(community: Community) -> 
     assert reader.client.delete(f"/v1/community/messages/{removed}").json()["deleted"] == "moderator"
     community.hub.clock.advance(7)
     assert agent.post().status_code == 200
-    assert reader.client.put("/v1/community/read", json={"seq": 1}).json()["unread"] == 3
+    assert reader.client.put("/v1/community/read", json={"seq": 1}).json()["unread"] == 2
     answer = reader.client.get("/v1/community/messages").json()
     expected = json.loads(READER_FIXTURE.read_text(encoding="utf-8"))
     users = dict(zip((reader.id, other.id, moderator.id, agent.id), sorted(expected["authors"]), strict=True))

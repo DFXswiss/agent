@@ -181,7 +181,7 @@ The lines are those of commit `5b474bac3`.
 |---|---|---|---|
 | 1240-1244 | A person, or the hub for a task with an open … | core | |
 | 1244 | Open the draft pull request as section "A task that changes … | core | |
-| 1245-1246 | Then end your turn; never start the reviews, wait for checks … | core | |
+| 1245-1246 | Then end your turn; never start the reviews, wait for checks … | core | a due review without a job: topic `mode-coordinator` |
 | 1246-1249 | The platform then gives you one job at a time as … | core | the steps of a job: topic `mode-coordinator`; it asks nobody (ADR-2911) |
 | 1250-1251 | The light checks of your head start after a Review 1 … | topic `mode-coordinator` | |
 | 1252-1254 | Only while the switch `coordinator_light_on_push` is on may a Review 1 … | topic `mode-coordinator` | and enforced: `src/agent_hub/operations/dispatch.py` (`light_not_coordinated`) |
@@ -1127,6 +1127,18 @@ What left the entries of a pull request, a review and a merge before stands in s
 | topic `run-order` | the head with the rows of heavy runs needs a new Review 1 | topic `run-order` | replaced: a CSV file is no change, so the reviews are carried |
 | `github.workflow_dispatch` | for the light checks a Review 1 job names | deleted | the hub refuses it, `light_not_coordinated` |
 
+## Visual baselines come from no workflow
+
+[ADR-1259](adr/1259-sessions-start-allowed-workflows.md), amendment of 2026-12-31, replaced these statements.
+
+| Entry | Statement | Now | Note |
+|---|---|---|---|
+| topic `ci` | visual baselines come from the repository's workflow | topic `ci` | replaced: from the script the repository names, outside the CI; goldens still come from a workflow |
+| topic `run-order` | a workflow that only makes files, such as visual baselines | topic `run-order` | the example is goldens |
+| `github.workflow_dispatch` | for visual baselines and goldens | entry of `github.workflow_dispatch` | goldens alone |
+| topic `ci` | run the script, bring the images back and commit them | topics `ci`, `run-order` | with when it may run, and the deletion of the files it lists as removed |
+| topic `ci`, `github.rerun` | re-run a check when your change is not the cause | topic `ci`, entry of `github.rerun` | never a run that did heavy work ([ADR-3800](adr/3800-re-run-of-workflow-runs-in-every-repository.md)) |
+
 ## Which reviews Ready and a merge need
 
 The rule stands in `docs/a38.md`, "Which reviews Ready and a merge need"; these statements left their place for it.
@@ -1144,3 +1156,13 @@ The rule stands in `docs/a38.md`, "Which reviews Ready and a merge need"; these 
 | Entry | Statement | Now | Note |
 |---|---|---|---|
 | topic `tests` | red only for over 100 ms, no task: an ignore that names the overrun | topic `tests` | replaced: a time over a bound never makes a test run red and never ignores one of its rows |
+
+## Every endpoint has its own maximum response time
+
+[ADR-4525](adr/4525-every-endpoint-has-its-own-maximum-response-time.md) replaced these statements; the rule stands in `docs/a38.md`.
+
+| Entry | Statement | Now | Note |
+|---|---|---|---|
+| topic `tests` | a value over 100 ms is entered as it is and named | topic `tests` | replaced: a value over its maximum |
+| topic `tests` | a value over 100 ms for a reason outside the change holds nothing | topic `tests` | replaced: a value over its maximum |
+| topic `reviews` | `rule`: such as the limit of 100 ms for every call | topic `reviews` | replaced: the maximum response time of an endpoint |

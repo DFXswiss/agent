@@ -158,6 +158,7 @@ from agent_hub.events.read import stored_json
 from agent_hub.pulls import age
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import LINKS_SIGNAL
 
 Connection = psycopg.Connection[Any]
 STALE_UPLOAD = timedelta(hours=6)
@@ -202,7 +203,8 @@ NEWEST, OLDEST, NEED = "newest", "oldest", "need"
 SORTS = (NEWEST, OLDEST, NEED)
 """The orders of a workgroup's open list (`Choice.sort`)."""
 TIME_SORTS = (NEWEST, OLDEST)
-"""The orders of the lists of unknown links and of open obligations: by the time every link has."""
+"""The orders of the lists of unknown links and of open obligations and of every link of a task: by the time every link
+has."""
 KEPT = ("conflict", "untold", "checking", "clean", "unknown")
 """What the filter `kept` of a workgroup's open list takes (`Choice.kept`): a state the conflict watch keeps, `untold`
 (past the bound of ADR-608) or `unknown` (no state kept yet)."""
@@ -211,7 +213,10 @@ AUTO = ("waiting", "merging", "stopped")
 (`automerge.view`; a link that is `merged` is not open). Written out, not read from `automerge`: that module may still
 be loading here."""
 _LINK_COLUMNS = "epoch, tag, sealed, task_id, session_id, linked_by, created_at, outcome, outcome_at"
-_LINK_ORDER = ' ORDER BY created_at DESC, epoch DESC, tag COLLATE "C" DESC'
+_LINK_ORDER = {
+    NEWEST: ' ORDER BY created_at DESC, epoch DESC, tag COLLATE "C" DESC',
+    OLDEST: ' ORDER BY created_at, epoch, tag COLLATE "C"',
+}
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 REFUSED = "session.context_refused"
 _OBJECT = (
@@ -779,6 +784,8 @@ def link_pr(
     if changes:
         actor = same.Actor("device", device, session.org_id, session_id=session.session_id, device_id=device)
         same.audit(connection, session.wg_id, actor, changes, now=now)
+        if replayed and effects is not None:  # no new link, but fewer rows and other figures: the pass begins
+            effects.signal(LINKS_SIGNAL, task_id=session.task_id)
     return replayed
 
 
@@ -823,6 +830,10 @@ def _link_pr(
             (sealed, session.wg_id, epoch, tag),
         )
         _device_audit(connection, session, device, now=now, action=RESEALED, tag=tag, epoch=epoch)
+        if effects is not None:  # the lists answer the body itself, no stored state of the link
+            from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this area's readers
+
+            linkstates.tell(connection, session.wg_id, effects)
         return True
     recorder.unchanged()
     return True
@@ -881,12 +892,15 @@ def device_pr_link(connection: Connection, view: DeviceView, wg_id: UUID, epoch:
     return pr_link(connection, wg_id, epoch, tag)
 
 
-def _cursor(at: datetime, epoch: int, tag: str, sort: str = NEWEST, rank: int = 0) -> str:
+def _cursor(at: datetime, epoch: int, tag: str, sort: str = NEWEST, rank: int = 0, *, task: UUID | None = None) -> str:
     """The opaque position of a row: its time in microseconds since the Unix epoch, its epoch and its tag; in another
-    order than newest first also that order, and its stored rank in the order `need`."""
+    order than newest first also that order and the `task` whose list it is of, and its stored rank in the order
+    `need`."""
     place: dict[str, Any] = {"at": (at - _EPOCH) // timedelta(microseconds=1), "epoch": epoch, "tag": tag}
     if sort != NEWEST:
         place["sort"] = sort
+        if task is not None:
+            place["task"] = str(task)
     if sort == NEED:
         place["rank"] = rank
     return b64u_encode(canonical(place))
@@ -896,16 +910,16 @@ Place = tuple[datetime, int, str, int]
 """A position in a list: `created_at`, epoch, tag and, in the order `need`, the rank (0 in the others)."""
 
 
-def _place(text: str, sort: str) -> Place:
-    """The position of a cursor `_cursor` made for the order `sort`; anything else, also a cursor of another order, is
-    `400 request_invalid` at `/cursor`."""
+def _place(text: str, sort: str, task: UUID | None) -> Place:
+    """The position of a cursor `_cursor` made for the order `sort` and the list of `task`; anything else, also a cursor
+    of another order, is `400 request_invalid` at `/cursor`."""
     found: Place | None = None
     try:
         data = json.loads(b64u_decode(text))
         at, epoch, tag = _EPOCH + timedelta(microseconds=data["at"]), data["epoch"], data["tag"]
         rank = data["rank"] if sort == NEED else 0
         whole = type(epoch) is int and type(tag) is str and type(rank) is int
-        if whole and _cursor(at, epoch, tag, sort, rank) == text:
+        if whole and _cursor(at, epoch, tag, sort, rank, task=task) == text:
             found = (at, epoch, tag, rank)
     except (CryptoError, ValueError, TypeError, KeyError, OverflowError):
         found = None
@@ -1013,8 +1027,8 @@ def _listed(connection: Connection, wg_id: UUID, choice: Choice, place: Place | 
 def _linked(
     connection: Connection, wg_id: UUID, choice: Choice, task_id: UUID | None, *, place: Place | None, limit: int
 ) -> list[Any]:
-    """The first `limit` links of a workgroup or of one of its tasks after `place`, newest first by the time of the
-    link, in the columns of `_listed`."""
+    """The first `limit` links of a workgroup or of one of its tasks after `place`, by the time of the link newest first
+    or, with the order `oldest`, the other way round, in the columns of `_listed`."""
     where, params = "wg_id = %s", [cast(object, wg_id)]
     if task_id is not None:
         # the task's own links, and the links of closed tasks it is the watching task of (ADR-608, "Adopted links") as
@@ -1030,9 +1044,10 @@ def _linked(
         kept = "s.obligated" if choice.state == "obligation" else f"s.state = '{choice.state}'"
         where += f" AND EXISTS (SELECT 1 FROM hub.pr_link_state s WHERE {_OF_LINK.format(link='pr_link')} AND {kept})"
     if place is not None:
-        where, params = where + ' AND (created_at, epoch, tag COLLATE "C") < (%s, %s, %s)', [*params, *place[:3]]
+        side = ">" if choice.sort == OLDEST else "<"
+        where, params = f'{where} AND (created_at, epoch, tag COLLATE "C") {side} (%s, %s, %s)', [*params, *place[:3]]
     return connection.execute(
-        f"SELECT {_LINK_COLUMNS}, assignee_id, 0 FROM hub.pr_link WHERE {where}{_LINK_ORDER} LIMIT %s",
+        f"SELECT {_LINK_COLUMNS}, assignee_id, 0 FROM hub.pr_link WHERE {where}{_LINK_ORDER[choice.sort]} LIMIT %s",
         (*params, limit),
     ).fetchall()
 
@@ -1171,7 +1186,8 @@ def list_links(
     job `contexts.link_states` stored: `open` and `unknown` hold the counted link of each pull request, `obligation`
     every link whose merge left an obligation open (ADR-1153); by default newest first by the opening of the pull
     request, which is also each row's `created_at` there. Nothing is worked out or counted here (KONZEPT E-101). Every
-    other list keeps the links newest first by their own time; a task's list also holds the links of closed tasks that
+    other list keeps the links newest first by their own time, that of a task with `sort` also oldest first
+    (contracts/changes/LISTS-VIEWS-TIMES.md); a task's list also holds the links of closed tasks that
     the task is the watching task of (ADR-608, "Adopted links"; the stored `watcher_id`), each marked
     `watching_task_id`: its body stays bound to the task that opened it.
 
@@ -1180,7 +1196,7 @@ def list_links(
     (the feature `pulls_one_page`) `open_people`, at most `first_people` persons each. With `total` the first page of
     any list says how many links it holds, unless no figure with exactly its filters is stored (`_total`). The
     caller reads from one snapshot, so the rows and the figures agree."""
-    place = None if cursor is None else _place(cursor, choice.sort)
+    place = None if cursor is None else _place(cursor, choice.sort, task_id)
     of_workgroup = task_id is None and choice.state is not None
     connection.execute(NO_JIT)
     if of_workgroup:
@@ -1189,9 +1205,10 @@ def list_links(
         rows = _linked(connection, wg_id, choice, task_id, place=place, limit=limit + 1)
     page = rows[:limit]
     last = page[-1] if len(rows) > limit else None
+    after = None if last is None else _cursor(last[6], last[0], last[1], choice.sort, last[10], task=task_id)
     answer: dict[str, Any] = {
         "items": _items(connection, wg_id, page, task_id=task_id, by_person=by_person),
-        "next_cursor": None if last is None else _cursor(last[6], last[0], last[1], choice.sort, last[10]),
+        "next_cursor": after,
         "titles": titles(connection, wg_id, list(dict.fromkeys(row[3] for row in page))),
     }
     if cursor is not None:
@@ -1361,6 +1378,8 @@ def _link(
         return False, _link_row(cast(tuple[Any, ...], _find(connection, wg_id, epoch, tag)))
     linkstates.hold(connection, wg_id)
     linkstates.renew(connection, wg_id, [(epoch, tag)], now=now, online=online_seconds)
+    if effects is not None:
+        linkstates.tell(connection, wg_id, effects)
     _user_audit(
         connection, user, (_org_of(connection, wg_id), wg_id), now=now, action=LINKED, row=stored, replaced=False
     )
@@ -1424,12 +1443,14 @@ def set_assignee(
     now: datetime,
     by_person: bool = False,
     online_seconds: int = 0,
+    effects: Effects | None = None,
 ) -> dict[str, Any]:
     """Set the responsible person of a link by hand, or return it to its task's with None (module docstring):
     `{assignee_id}` as stored now, with `by_person` (the feature `pulls_stale_by_person`) also the link's responsible
     person now (`person_id`, `responsible_sql`). `task:write` in the workgroup is checked by the route; the person is
     checked as a task's (`check_assignee`, an active user member of the organization). The stored person of the link and
-    the figures per person change in this transaction (`linkstates.renew`)."""
+    the figures per person change in this transaction (`linkstates.renew`); a request that changes nothing sends no
+    frame of it (`effects`, `linkstates.tell`)."""
     from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this area's readers
     from agent_hub.tasks.fields import check_assignee  # noqa: PLC0415 - the task fields import this area's readers
 
@@ -1453,6 +1474,8 @@ def set_assignee(
         )
         linkstates.hold(connection, wg_id)
         linkstates.renew(connection, wg_id, [(epoch, tag)], now=now, online=online_seconds)
+        if effects is not None:  # the row names the person set by hand too, so it is another one in every case
+            linkstates.tell(connection, wg_id, effects)
         _user_audit(
             connection,
             user,

@@ -38,8 +38,6 @@ export type {
 
 export const linkId = (wg: string, epoch: number, tag: string): string => `${wg} ${epoch} ${tag}`;
 export const listKey = (wg: string, task: string | null): string => `${wg} ${task ?? ''}`;
-/** The workgroup's list of the links whose merge obligation is open (ADR-1153, `state=obligation`). */
-export const obligationsKey = (wg: string): string => `${wg} obligation`;
 /** `wg` and the pull request's key (`core/pulls/address.ts` `pullKey`). */
 export const statusKey = (wg: string, key: string): string => `${wg} ${key}`;
 
@@ -56,10 +54,8 @@ export function linkList(state: PullsState, key: string): LinkList {
 export function listLoading(store: Store, key: string, keep = false): void {
   store.update('pulls', (state) => {
     const list = linkList(state, key);
-    return {
-      ...state,
-      lists: { ...state.lists, [key]: { ...list, status: 'loading', code: keep ? list.code : null } },
-    };
+    const loading = { ...list, status: 'loading' as const, code: keep ? list.code : null };
+    return { ...state, lists: { ...state.lists, [key]: loading } };
   });
 }
 
@@ -80,6 +76,8 @@ export interface ListFigures {
   /** The total of the whole filtered list and of the persons, only when the read asked for them. */
   readonly total?: number | null;
   readonly openPeopleTotal?: number | null;
+  /** Whether the hub took the order of the read (`LinkList.viewed`). */
+  readonly viewed?: boolean | null;
 }
 
 const NO_FIGURES: ListFigures = { counts: null, stalePeople: null };
@@ -91,7 +89,9 @@ const figureFields = ({
   openPeople = null,
   total = null,
   openPeopleTotal = null,
+  viewed = null,
 }: ListFigures) => ({
+  ...(viewed !== null && { viewed }),
   ...(counts !== null && { counts }),
   ...(stalePeople !== null && { stalePeople }),
   ...(openPeople !== null && { openPeople }),
@@ -108,7 +108,8 @@ export function storedTotal({ total, ids, nextCursor }: LinkList): number | null
 
 /** A page of a list: the links enter `links`; the first page replaces the IDs and the hub's figures (`counts` and
  *  `stalePeople`, each absent from an older hub), a further one appends and keeps them. A link whose kept state changed
- *  supersedes the device answer of its pull request (`supersede`). */
+ *  supersedes the device answer of its pull request (`supersede`). Each row stands as the hub answered it, also over a
+ *  frame `pr_watch` that arrived meanwhile: the frame `pr_links` follows every commit that stores something else. */
 export function listPage(
   store: Store,
   key: string,
@@ -118,13 +119,14 @@ export function listPage(
   figures: ListFigures = NO_FIGURES,
 ): void {
   store.update('pulls', (state) => {
+    const known = linkList(state, key);
     const links = { ...state.links };
     let status = state.status;
     for (const item of items) {
-      status = supersede(status, links[idOf(item)], item);
-      links[idOf(item)] = item;
+      const id = idOf(item);
+      status = supersede(status, links[id], item);
+      links[id] = item;
     }
-    const known = linkList(state, key);
     const before = first ? [] : known.ids;
     const ids = [...new Set([...before, ...items.map(idOf)])];
     const kept = first
@@ -135,16 +137,13 @@ export function listPage(
           openPeople: known.openPeople ?? null,
           total: known.total ?? null,
           openPeopleTotal: known.openPeopleTotal ?? null,
+          viewed: known.viewed ?? null,
         };
-    return {
-      ...state,
-      links,
-      status,
-      lists: {
-        ...state.lists,
-        [key]: { ids, nextCursor, status: 'ready', code: null, ...figureFields(kept) },
-      },
+    const lists = {
+      ...state.lists,
+      [key]: { ids, nextCursor, status: 'ready' as const, code: null, ...figureFields(kept) },
     };
+    return { ...state, links, status, lists };
   });
 }
 

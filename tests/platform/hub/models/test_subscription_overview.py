@@ -17,7 +17,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.config import HubConfig, load_config
-from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.crypto.encoding import b64u_encode, format_time, parse_time
 from agent_hub.features import Switches
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import hours, jobs, overview, summary
@@ -41,7 +41,7 @@ from tests.platform.hub.models.test_admin_private_access import (
 )
 from tests.platform.hub.models.test_subscription_preview_recovery import NOW, D, H, record
 from tests.platform.hub.models.test_subscription_summary import _scene, _summary
-from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.urgency.support import recorded, started, subject
 from tests.platform.hub.usage.support import window
 from tests.platform.hub.usage.test_subscription_hours import _record as stored_record
@@ -569,6 +569,26 @@ def test_a_private_organizations_figure_counts_only_with_a_subscription_of_its_o
         _further(keys, keys.bill.scene.writer.id, orgs=[private], kind=KIND_OF[released])
     found = _urgency(keys)
     expected = (["low", "normal"], 5.0) if released == variant else ([], 80.0)
+    assert (found["paused"], found["lowest_free_percent"]) == (expected[0], pytest.approx(expected[1]))
+
+
+@pytest.mark.parametrize("own", [True, False], ids=["granted to it", "granted to the serving one"])
+@pytest.mark.parametrize("variant", ["general", OPENAI])
+def test_the_operators_records_count_for_a_private_organization_only_when_it_is_granted_them(
+    keys: Keys, variant: str, own: bool
+) -> None:
+    """A record the operator shares is released for the private organization itself by the verified platform state alone
+    (ADR-1907): granted to it its own 5 % judges its sessions, granted to the serving organization that one's 80 %
+    does."""
+    private, operator = _served_private(keys, variant), keys.bill.scene.writer.id
+    _further(keys, operator, orgs=[], pool=True, kind=KIND_OF[variant])
+    log = PlatformLog()
+    log.add("root", pub=b64u_encode(log.root.public_key().public_bytes_raw()))
+    log.add("org_operator_subscriptions", org=private if own else keys.org, granted=True)
+    log.add("role_grant", subject=operator, role="operator")
+    insert_platform_entries(keys.hub.pool, log.entries, keys.hub.clock())
+    found = _urgency(keys)
+    expected = (["low", "normal"], 5.0) if own else ([], 80.0)
     assert (found["paused"], found["lowest_free_percent"]) == (expected[0], pytest.approx(expected[1]))
 
 

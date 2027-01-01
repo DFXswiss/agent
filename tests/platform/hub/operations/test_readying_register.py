@@ -639,20 +639,34 @@ def test_auto_merge_records_at_most_the_bound_of_hub_readies_per_head(ops: Ops, 
         assert readying.ordered(connection, repo, 7, "b" * 40, head_key="j" * 43, now=now) == readying.RECORDED
 
 
-def test_a_ready_that_never_left_the_hub_uses_up_no_attempt_and_waits_longer_each_time(ops: Ops, facts: Any) -> None:
-    """The to-do of #2801: during an outage every Ready ends `refused:unsent_<code>`. None of them counts for
-    `MAX_ATTEMPTS`, each has a key of its own, and the next one is wanted only after `plan.unsent_wait`; an attempt
-    that reached GitHub counts as before."""
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        "refused:unsent_timeout",
+        "refused:limited_github_403",
+        "refused:github_502",
+        "refused:github_429",
+        "refused:timeout",
+        "refused:unreachable",
+    ],
+)
+def test_a_ready_that_fails_in_passing_uses_up_no_attempt_and_waits_longer_each_time(
+    ops: Ops, facts: Any, outcome: str
+) -> None:
+    """During an outage every Ready ends with a failure that passes by itself - it never left the hub, a rate limit, a
+    server error, no answer. None of them counts for `MAX_ATTEMPTS`, each has a key of its own, and the next one is
+    wanted only after `plan.unsent_wait`; an attempt GitHub refused counts as before (red before: only the unsent ones
+    waited, three others within minutes used the head's attempts up)."""
     task, session = ops.session()
     repo = seed(ops, task, session)
     now = ops.hub.clock()
 
-    def end(connection: Any, outcome: str, at: Any) -> None:
-        """The newest hub Ready ended with `outcome`."""
+    def end(connection: Any, ended: str, at: Any) -> None:
+        """The newest hub Ready ended with `ended`."""
         org, key = connection.execute(
             "SELECT org_id, key FROM hub.core_pull_intent ORDER BY recorded_at DESC, id DESC LIMIT 1"
         ).fetchone()
-        for found in ("claimed", outcome):
+        for found in ("claimed", ended):
             connection.execute(
                 "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
                 (new_id(), org, key, found, at),
@@ -660,13 +674,13 @@ def test_a_ready_that_never_left_the_hub_uses_up_no_attempt_and_waits_longer_eac
 
     with ops.hub.pool.connection() as connection:
         outage = 2 * readying.MAX_ATTEMPTS
-        for unsent in range(1, outage + 1):
+        for passed in range(1, outage + 1):
             assert readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=now) == readying.RECORDED
-            end(connection, "refused:unsent_timeout", now)
-            wait = plan.unsent_wait(unsent)
+            end(connection, outcome, now)
+            wait = plan.unsent_wait(passed)
             assert readying.failed(connection, repo, 7, HEAD, now + wait - timedelta(seconds=1)) is None
             now += wait
-            assert readying.failed(connection, repo, 7, HEAD, now) == "refused:unsent_timeout"
+            assert readying.failed(connection, repo, 7, HEAD, now) == outcome
             assert readying.attempts(connection, repo, 7, HEAD) == 0
         assert connection.execute("SELECT count(*) FROM hub.core_pull_intent").fetchone() == (outage,)
         for attempt in range(1, readying.MAX_ATTEMPTS + 1):
@@ -1470,6 +1484,11 @@ def test_a_ready_still_writing_is_never_hidden_by_a_later_ended_ready_of_its_hea
 UNCLEAR = {
     "failed": (("claimed", 0), ("failed", 3)),
     "refused:github_502": (("claimed", 0), ("refused:github_502", 3)),
+    "refused:timeout": (("claimed", 0), ("refused:timeout", 3)),
+    "refused:unreachable": (("claimed", 0), ("refused:unreachable", 3)),
+    "refused:invalid_answer": (("claimed", 0), ("refused:invalid_answer", 3)),
+    "refused:unsent_timeout": (("claimed", 0), ("refused:unsent_timeout", 3)),
+    "refused:limited_github_403": (("claimed", 0), ("refused:limited_github_403", 3)),
     "claim_without_an_outcome": (("claimed", 0),),
     "refused:github_403": (("claimed", 0), ("refused:github_403", 3)),
     "refused:graphql_error": (("claimed", 0), ("refused:graphql_error", 3)),
@@ -1488,8 +1507,9 @@ def test_a_ready_whose_outcome_does_not_say_whether_it_wrote_counts_as_one_witho
     `refused:github_5xx` in the outcome's transaction, which the fallback finds; for a claim the job has not closed yet
     the fallback sends the Ready through the reader's checks like one that wrote without naming the head: the reader
     shows the newer head out of draft by the race, so the compensation is recorded (Review 1 of c8ead03). Either is
-    `OPEN` until it is written, keyed for that Ready. A clear refusal (4xx, `graphql_error`) or `stale` stays
-    `SETTLED`, at once and later."""
+    `OPEN` until it is written, keyed for that Ready. No answer GitHub gave the hub (a timeout, a broken connection, an
+    unreadable answer) counts like `refused:github_5xx`. A clear refusal (4xx, `graphql_error`), a rate limit, one that
+    never left the hub or `stale` stays `SETTLED`, at once and later."""
     task, session = ops.session()
     repo = seed(ops, task, session)
     now = ops.hub.clock()
@@ -1507,8 +1527,9 @@ def test_a_ready_whose_outcome_does_not_say_whether_it_wrote_counts_as_one_witho
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false", newer)
     _change(ops, repo, "head", old=HEAD, new=newer, at=now + timedelta(seconds=1))
     _change(ops, repo, "draft", old="true", new="false", at=now + timedelta(seconds=4))  # the race's own
-    written = case in ("failed", "refused:github_502", "claim_without_an_outcome")
-    by_job = case in ("failed", "refused:github_502")
+    unanswered = ("refused:github_502", "refused:timeout", "refused:unreachable", "refused:invalid_answer")
+    by_job = case in ("failed", *unanswered)
+    written = by_job or case == "claim_without_an_outcome"
     if by_job:
         _job_compensated(ops, repo, str(readied_key), now + timedelta(seconds=3))
     at = now + readying.CLAIM_WINDOW + timedelta(seconds=10)  # the claim alone is older than the claim's window

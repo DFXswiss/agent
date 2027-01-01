@@ -13,12 +13,19 @@ organization that is not private the person who created it, while that person is
 
 - (a) A task created it: every row of the role `created` of the pull request (`hub.core_pull_task`) names a task whose
   owner is such a person, as `agent_hub.automerge.admins.CORE` asks it of an admin. A task of a member that created it
-  through a shared account is a `created` row of the member's task, so it never counts.
+  through a shared account is a `created` row of the member's task, so it never counts. A creation counts for the pull
+  request only when it is proven to be the creation of its present incarnation (`admins.creation_counts`: GitHub's ID
+  and creation time of the pull request, else the hub's receive time of the end; ADR-695, addendum of 2026-12-31,
+  which names the gaps that stay); a row of anybody else counts against it whatever pull request it names.
 - (b) No task created it: the author GitHub names (`hub.gh_pull.author_id`, the mirror of the repository's owner) is the
   account that such a person confirmed as their own (`hub.github_account.confirmed_at`, the central executor opened the
   person's own sealed record). An account the person's client only named proves nothing, and an account another person
-  confirmed as well is in doubt and counts for nobody. So a pull request the owner opened from their own account on
-  github.com, without a task, is theirs while a recorded push of their task published its present head (below).
+  confirmed as well is in doubt and counts for nobody. The mirror's row counts only with the reader's creation time and
+  author's login of the present pull request (`AUTHOR`): the author of an older pull request of the same number, from
+  before the repository was replaced under the same name, says nothing (ADR-695, addendum of 2026-12-31). So a pull
+  request the
+  owner opened from their own account on github.com, without a task, is theirs while a recorded push of their task
+  published its present head (below).
 - **Written by somebody else**: in both ways no row of a writing role (`WRITES`: created, adopted, pushed, rebased,
   resolved_conflicts) may name a task whose owner is not such a person. A member's or another admin's session that
   pushed to, rebased or fixed the owner's pull request makes it nobody's, so the pull request keeps today's rules
@@ -29,8 +36,9 @@ organization that is not private the person who created it, while that person is
   reachable from the head and not in the default branch was made by a task of such a person: the recorded push of the
   head names its boundary commits (`hub.core_head_write`, `agent_hub.automerge.heads`), each of them is itself such a
   proven head (`hub.core_head_chain`), and no task of anybody else wrote to the branch since `RESOLVE_WINDOW` before it
-  was opened. The absence of a record of somebody else proves nothing; a commit of anybody else stops the proof wherever
-  it sits, whatever the branch's heads were in between. The merge is written for exactly the head decided (`sha` of
+  was opened. The hub records its own merge of the base itself, once it proved it (`agent_hub.automerge.takenin`). The
+  absence of a record of somebody else proves nothing; a commit of anybody else stops the proof wherever it sits,
+  whatever the branch's heads were in between. The merge is written for exactly the head decided (`sha` of
   GitHub's merge), so a head that moves meanwhile is never merged under the proof of the one before.
 - **Outside the core repositories** it never holds (`OUTSIDE`): the hub keeps no record of the heads a branch had there,
   so it cannot prove that nobody else committed below the present head.
@@ -86,18 +94,36 @@ _TASK: LiteralString = (
     " WHERE tk.id = by.task_id" + _COUNTS + ")"
 )
 """The task of the row `by` belongs to such a person: the task, the setting and the membership by their keys."""
-_ACCOUNT: LiteralString = (
-    "EXISTS (SELECT 1 FROM hub.core_repo rr JOIN hub.gh_pull g ON g.repository_id = rr.github_id"
-    " AND g.number = p.number AND g.owner = lower(split_part(rr.full_name, '/', 1))"
+AUTHOR: LiteralString = (
+    "EXISTS (SELECT 1 FROM hub.core_pull ac JOIN hub.core_repo rr ON rr.id = ac.repo_id JOIN hub.gh_pull g"
+    " ON g.repository_id = rr.github_id AND g.number = ac.number AND g.owner = lower(split_part(rr.full_name, '/', 1))"
+    " AND g.created_at = ac.created_at AND lower(g.author_login) = lower(ac.author)"
     " JOIN hub.github_account a ON a.account_id = g.author_id AND a.confirmed_at IS NOT NULL"
     " JOIN hub.org_merge_owner mo ON mo.org_id = p.org_id AND mo.person_id = a.user_id"
     " JOIN hub.org_member om ON om.org_id = mo.org_id AND om.principal_id = mo.person_id"
-    " WHERE rr.id = p.repo_id" + _COUNTS + " AND NOT EXISTS (SELECT 1 FROM hub.github_account d"
-    " WHERE d.account_id = a.account_id AND d.user_id <> a.user_id AND d.confirmed_at IS NOT NULL))"
+    " WHERE ac.repo_id = p.repo_id AND ac.number = p.number" + _COUNTS + " AND NOT EXISTS (SELECT 1"
+    " FROM hub.github_account d WHERE d.account_id = a.account_id AND d.user_id <> a.user_id"
+    " AND d.confirmed_at IS NOT NULL))"
 )
-"""The author of the core pull request `p` is the confirmed own account of such a person and of nobody else: the
-repository by its key, the mirror's row by its unique key `(repository_id, number, owner)`, the accounts by
-`github_account_number`, the setting and the membership by their keys."""
+"""The author of the present core pull request `p` (with `org_id`, `repo_id` and `number`) is the confirmed own account
+of such a person and of nobody else: the reader's row of the pull request by its unique key `(repo_id, number)`, so a
+caller's narrower projection of the row serves, the repository by its key, the mirror's row by its unique key
+`(repository_id, number, owner)`, the accounts by `github_account_number`, the setting and the membership by their keys.
+
+The mirror's row is the present pull request only when GitHub's creation time in it is the reader's
+(`hub.core_pull.created_at`), as `admins.creation_counts` asks it, and when it names the reader's author
+(`hub.core_pull.author`, case-insensitively; both keep a GitHub App's login with its suffix `[bot]`, as the webhook
+payloads carry it and `graphql._login` adds it). After the repository was replaced under the same name a delivery
+moves the reader's row at once, `hub.core_repo.github_id` only at the next successful read of the repository, so until
+then the mirror's row under the old GitHub ID is the old pull request, whose author says nothing about the new one; an
+old pull request GitHub created in the same second as the present one passes the comparison of the times, and the
+comparison of the logins refuses it unless the same account opened both (follow-up of #4777, to-do 208). The mirror
+holds only what its projection of a delivery wrote (`agent_hub.ghmirror.projector`): a read of the repository moves
+its GitHub ID but writes no mirror row, so without a projected delivery of the present pull request the author is
+unknown and gives no exemption, however often the repository is read.
+
+The guard of open pull requests reads it as well, for whose pull requests its limit holds
+(`agent_hub.openpulls.store`, "Own pull requests")."""
 WRITES: LiteralString = "('created', 'adopted', 'pushed', 'rebased', 'resolved_conflicts')"
 """The roles of a task that wrote to the pull request's branch (ADR-650: `github.create_pull_request`, `github.push`,
 `github.rebase`, `github.merge_base`). A row of one of them that names a task of anybody else makes the pull request
@@ -105,11 +131,17 @@ nobody's (module docstring, "Written by somebody else"). The hub's own acts for 
 its merge) write no row (`agent_hub.pulls.tasks`: only a device's operation and a title write one, a title's without a
 role), so they never count against it."""
 _BY_TASK: LiteralString = (
-    "(SELECT x.task_id, bool_or(x.role = 'created') AS created FROM hub.core_pull_task x"
-    " WHERE x.repo_id = p.repo_id AND x.number = p.number AND x.role IN " + WRITES + " GROUP BY x.task_id) by"
+    "(SELECT x.task_id, bool_or(x.role = 'created') AS created_any, bool_or(x.role = 'created' AND "
+    + admins.creation_counts("x")
+    + ") AS created FROM hub.core_pull_task x WHERE x.repo_id = p.repo_id AND x.number = p.number AND x.role IN "
+    + WRITES
+    + " GROUP BY x.task_id) by"
 )
-"""The tasks that wrote to the core pull request `p`, once each, and whether one of its rows created it: one range of
-`core_pull_task_pull`."""
+"""The tasks that wrote to the core pull request `p`, once each, whether one of its rows is a creation
+(`created_any`), and whether one is proven to be the creation of the present pull request (`created`,
+`admins.creation_counts`): one range of `core_pull_task_pull`. Every row stays a write of its task: a row of another
+incarnation of the repository under the same name, or one the hub cannot compare, still takes the pull request from
+such a person when its task is anybody else's, and gives it to nobody (ADR-695, addendum of 2026-12-31)."""
 _WROTE: LiteralString = "COALESCE(bool_and(" + _TASK + "), true)"
 """No task of anybody else wrote to it."""
 RESOLVE_WINDOW: LiteralString = "interval '2 days'"
@@ -131,16 +163,16 @@ CHAIN_MAX = 200
 """The most heads the proof of a head holds (`hub.core_head_chain`, migration `20261229120000_owner_head_writes`): a
 head whose proof needs more has none; a head reached on two ways counts twice."""
 HEAD_OWN: LiteralString = (
-    "(SELECT COALESCE((SELECT bool_and("
-    + _owner_task("h.task_id")
-    + ") FROM unnest(hub.core_head_chain(c.repo_id, c.head, c.head_sha)) h (task_id)), false)"
-    " AND NOT EXISTS (SELECT 1 FROM (SELECT DISTINCT"
+    "(SELECT NOT EXISTS (SELECT 1 FROM (SELECT DISTINCT"
     " hw.task_id FROM hub.core_head_write hw WHERE hw.repo_id = c.repo_id AND hw.branch = c.head"
     " AND hw.at >= c.created_at - "
     + RESOLVE_WINDOW
     + ") w WHERE NOT "
     + _owner_task("w.task_id")
-    + ") FROM hub.core_pull c WHERE c.repo_id = p.repo_id AND c.number = p.number)"
+    + ") AND COALESCE((SELECT bool_and("
+    + _owner_task("h.task_id")
+    + ") FROM unnest(hub.core_head_chain(c.repo_id, c.head, c.head_sha)) h (task_id)), false)"
+    " FROM hub.core_pull c WHERE c.repo_id = p.repo_id AND c.number = p.number)"
 )
 """The present head of the core pull request `p` (with `org_id`, `repo_id` and `number`; its row `c` by the unique key
 `(repo_id, number)`, so a caller's narrower projection of the row serves) is proven to be such a person's work (module
@@ -148,12 +180,14 @@ docstring; `agent_hub.automerge.heads`): the head and each of its boundaries, re
 boundaries, every task of those is such a person's (`hub.core_head_chain`, null on a break, so false), and no task of
 anybody else wrote to its branch since `RESOLVE_WINDOW` before it was opened. Without a record of the head it is false.
 The function follows heads by `core_head_write_head`, at most `CHAIN_MAX`, each distinct task asked once by the keys of
-`_TASK`; the branch is one range of `core_head_write_branch`, which carries the task."""
+`_TASK`; the branch is one range of `core_head_write_branch`, which carries the task. The branch is asked first and the
+way back only after it (`AND` ends at the first false), with the same answer: a write of anybody else to the branch,
+which a member's task can record at will, costs no walk of up to `CHAIN_MAX` heads (to-do 60, security, low)."""
 CORE: LiteralString = (
     "((SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
     + _TASK
     + ") ELSE "
-    + _ACCOUNT
+    + AUTHOR
     + " AND "
     + _WROTE
     + " END FROM "
@@ -163,14 +197,15 @@ CORE: LiteralString = (
     + ")"
 )
 """Whether the core pull request `p` (its row of `hub.core_pull`) is such a person's (module docstring, (a) and (b)):
-every task that wrote to it is such a person's, and a task created it or the author is such a person's account; the
-range of `_BY_TASK`, then the keys above; and its present head is proven to be such a person's (`HEAD_OWN`), probed only
-for a pull request the rows of `_BY_TASK` find to be such a person's (`AND` ends at the first false)."""
+every task that wrote to it is such a person's, and a task's creation is proven to be that of the present pull request
+or the author is such a person's account; the range of `_BY_TASK`, then the keys above; and its present head is proven
+to be such a person's (`HEAD_OWN`), probed only for a pull request the rows of `_BY_TASK` find to be such a person's
+(`AND` ends at the first false)."""
 ADMIN_OR_OWNER: LiteralString = (
     "(SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
     + admins.TASK
-    + ") FILTER (WHERE by.created) ELSE "
-    + _ACCOUNT
+    + ") FILTER (WHERE by.created_any) ELSE "
+    + AUTHOR
     + " AND "
     + _WROTE
     + " AND "
@@ -181,8 +216,10 @@ ADMIN_OR_OWNER: LiteralString = (
 )
 """`admins.CORE OR CORE` in one read of the writing rows, for the statements that only choose whom the hub may merge
 by itself (`hubdecide.BY_ADMIN`, `mergerules.FACT`, `reads`, `prflow.ready`): a task of such a person is always an
-admin's (a row counts only while its person is an admin), so with `created` rows it is `admins.CORE`, which a push of
-somebody else never changed, and without one it is (b). A member's pull request costs one range of `_BY_TASK`."""
+admin's (a row counts only while its person is an admin), so with a proven creation it is `admins.CORE` - every
+creation, proven or not, names an admin's task - which a push of somebody else never changed, and without one it is
+(b), where every task that wrote, a creating one too, must be such a person's. A member's pull request costs one range
+of `_BY_TASK`."""
 OUTSIDE: LiteralString = "false"
 """The same of a pull request outside the core repositories (`p` its row of `hub.pull_record_pull`): never (module
 docstring, "Outside the core repositories"). The hub keeps no record of the heads a branch had there
@@ -218,14 +255,24 @@ _LIVE_OUTSIDE: LiteralString = (
 """The same of a pull request outside the core repositories (`OUTSIDE`), by `pull_record_pull_key`."""
 
 
-def holds(connection: Connection, *, org: UUID, repo: str, number: int, now: datetime, outside: bool = False) -> bool:
+def holds(
+    connection: Connection,
+    *,
+    org: UUID,
+    repo: str,
+    number: int,
+    now: datetime,
+    marked: list[UUID],
+    outside: bool = False,
+) -> bool:
     """Whether the pull request is such a person's at this statement (`CORE`, `OUTSIDE` outside the core repositories):
     the merge executor asks it right before it writes a merge whose assessment lifted the exemption, and at every look
     at such a merge in GitHub's merge queue (`agent_hub.merging.executor`); a pull request the hub does not keep is
     nobody's. First, in the same transaction and at the hub's time `now`, the sign of every newest kept read of the
     default branch older than `heads.MAX_AGE_S` (`heads.expire`), so the executor sees that age itself, whether the
-    reader runs or not (Review 2 of #4457, point 5)."""
-    heads.expire(connection, now)
+    reader runs or not (Review 2 of #4457, point 5); the repositories it marked go into `marked`, whose stored answers
+    the caller asks for after its commit (`asked.after_commit`)."""
+    marked.extend(heads.expire(connection, now))
     statement = _LIVE_OUTSIDE if outside else _LIVE
     found = connection.execute(statement, {"org": org, "repo": repo, "number": number}).fetchone()
     return found is not None and found[0] is True

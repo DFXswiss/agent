@@ -41,7 +41,9 @@ the change touches); every light workflow takes `pr` and `head`."""
 
 
 def manual_retry(repo: str) -> bool:
-    """The automatic jobs of this repository already allocate its whole per-update budget (ADR-1467)."""
+    """The automatic jobs of this repository already allocate its whole per-update budget (ADR-1467): no red run is
+    retried but one its time limit or a failure of a runner ended. A start that brought no run used none of that
+    budget, so its one recovery stays (`agent_hub.prflow.plan.NO_RUN`)."""
     return repo.lower() == "dfxswiss/agent"
 
 

@@ -8,13 +8,16 @@ The target's side is `test_placed_stopped_target.py`.
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Mapping
 from datetime import datetime, timedelta
+from functools import partial
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
+from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sync.http import HubRefusal
 from agent_runner.vm.lima import EXIT_TIMEOUT
@@ -25,6 +28,7 @@ from agent_runner.workvm.manager import ASK_AGAIN_S, NOT_THERE, STILL_ENDING, Ca
 from .kit import SESSION, START, World, session
 from .test_placed_source import ID, OTHER, HubSide, answer, live_session, older_hub, recorded, rows, wire, world
 from .test_remote_calls_stream import PLACEMENT, B
+from .test_task_volume import LATE, answered, restarted, stored
 
 __all__ = ["world"]
 
@@ -254,7 +258,10 @@ def test_a_resume_that_outlasts_its_call_goes_on_and_the_next_one_joins_it(world
 
 
 @pytest.mark.usefixtures("_short")
-def test_a_failed_resume_nobody_waited_for_is_told_to_the_next_call_once(world: World) -> None:
+@pytest.mark.parametrize("again", [False, True], ids=["same-daemon", "restarted"])
+def test_a_failed_resume_nobody_waited_for_is_told_to_the_next_call_once(world: World, again: bool) -> None:
+    """Also by a daemon that restarted in between, and by none that restarted after that."""
+
     async def body(vms: WorkVms) -> None:
         hub = Keeping()
         wire(world, vms, hub)
@@ -266,12 +273,156 @@ def test_a_failed_resume_nobody_waited_for_is_told_to_the_next_call_once(world: 
         runs.set()
         await asyncio.wait({resume})
         assert (rows(world), hub.told) == ([KEPT], ["stop", "resume", "stop"])
+        if again:
+            vms = await restarted(vms)
+            wire(world, vms, hub)
         assert await refused(vms) == f"The stopped work VM could not start yet: {NOT_THERE}"
         assert hub.told == ["stop", "resume", "stop"]  # said before anything is started anew
+        if again:
+            vms = await restarted(vms)
+            wire(world, vms, hub)
         await vms.call(None, session(), "workvm_exec", RUN)
         assert (rows(world)[0][0], hub.told[-1]) == ("running", "resume")
 
     world.run(body)
+
+
+@pytest.mark.parametrize("meanwhile", ["nothing", "started", "too-old"])
+def test_a_failed_resume_no_session_got_waits_for_the_next_daemon(world: World, meanwhile: str) -> None:
+    """The next daemon tells it once, unless the VM started again before the restart or 120 s went by."""
+
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping(resume=[{"state": "stopped", "reason": "device_offline"}])
+        wire(world, vms, hub)
+        await vms.stop(await recorded(vms), reason="credit_exhausted")
+        said = ("unavailable", f"The stopped work VM could not start yet: {NOT_THERE}")
+        assert await answered(vms, "workvm_exec", RUN, LATE) == said
+        assert [row[:3] for row in await stored(vms)] == [(ID, "resume", said[1])]
+        if meanwhile == "started":
+            assert (await vms.request(session(), {"cpus": 4}))["workvm_id"] == ID
+            assert await stored(vms) == []
+        if meanwhile == "too-old":
+            world.now += timedelta(seconds=manager_module.UNCLAIMED_SECONDS + 1)
+        fresh, told = await restarted(vms), list(hub.told)
+        wire(world, fresh, hub)
+        if meanwhile == "nothing":
+            assert await answered(fresh, "workvm_exec", RUN) == said
+            assert (hub.told, await stored(fresh)) == (told, [])  # said before anything is started anew
+        await fresh.call(None, session(), "workvm_exec", RUN)
+        assert rows(world)[0][0] == "running"
+        assert hub.told == [*told, *["resume"] * (meanwhile != "started")]
+        assert await stored(fresh) == []
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("asked", [False, True])
+def test_a_failed_resume_whose_answer_came_too_late_is_told_to_the_next_call_once(world: World, asked: bool) -> None:
+    """Review 1 of #4660: the call waited for the resume, so its failure counted as heard, although the guest had given
+    up on the call. A request in between that started the VM ends it."""
+
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping(resume=[{"state": "stopped", "reason": "device_offline"}])
+        wire(world, vms, hub)
+        await vms.stop(await recorded(vms), reason="credit_exhausted")
+        said = ("unavailable", f"The stopped work VM could not start yet: {NOT_THERE}")
+        assert await answered(vms, "workvm_exec", RUN, GuestRefused("pending", 404, "not_found")) == said
+        assert vms.resumes.unheard[ID].message == said[1]
+        told = list(hub.told)
+        if asked:
+            assert (await vms.request(session(), {"cpus": 4}))["workvm_id"] == ID
+        else:
+            assert await answered(vms, "workvm_exec", RUN) == said
+            assert hub.told == told  # said before anything is started anew
+        assert vms.resumes.unheard == {}
+        await vms.call(None, session(), "workvm_exec", RUN)
+        assert (rows(world)[0][0], hub.told) == ("running", [*told, "resume"])
+
+    world.run(body)
+
+
+def test_a_late_failure_of_a_resume_does_not_outlive_a_newer_start(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        for newer in (False, True):
+            old = manager_module.Unheard("old", time.monotonic(), time.monotonic())
+            unheard = vms._resume_refused(ID, old).unheard
+            assert unheard is not None
+            if newer:
+                await asyncio.sleep(0.001)
+                vms.volumes.closed(ID)
+            unheard()
+            assert (ID in vms.resumes.unheard) is not newer
+            vms.resumes.unheard.clear()
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("kept", [False, True])
+@pytest.mark.parametrize("by", ["call", "request"])
+def test_an_unsettled_stop_nobody_heard_of_refuses_no_later_call(
+    world: World, monkeypatch: pytest.MonkeyPatch, by: str, kept: bool
+) -> None:
+    """Reviews of #4712: the end of a stop that the hub does not confirm is no failed start. The next call asks again,
+    so nothing of it is kept, which would refuse a call once the VM could start - nor of a start that failed before,
+    whether a call or a request met that end."""
+
+    async def body(vms: WorkVms) -> None:
+        placed = wire(world, vms, Keeping())
+
+        async def silent(_vm: object, _reason: str) -> None:
+            """The hub gives no word on the stop."""
+
+        with monkeypatch.context() as patched:
+            patched.setattr(placed, "stop", silent)
+            await vms.stop(await recorded(vms), reason="credit_exhausted")
+            assert rows(world)[0][0] == "stopping"
+            if kept:
+                vms.resumes.unheard[ID] = manager_module.Unheard("old", time.monotonic(), time.monotonic())
+            if by == "call":
+                said = await answered(vms, "workvm_exec", RUN, GuestRefused("pending", 404, "not_found"))
+                assert said == ("unavailable", f"The stopped work VM could not start yet: {NOT_THERE}")
+            else:
+                with pytest.raises(OperationFailed) as caught:
+                    await vms.request(session(), {"cpus": 4})
+                assert caught.value.message == NOT_THERE
+        assert vms.resumes.unheard == {}
+        await vms.call(None, session(), "workvm_exec", RUN)
+        assert rows(world)[0][0] == "running"
+
+    world.run(body)
+
+
+def test_a_resume_that_fails_as_its_call_gives_up_is_told_once(world: World) -> None:
+    """Review 2 of #4660: the timer of the waiting call and the end of the resume fell into one turn of the loop. The
+    call took the failure before `_resume_done` ran, which then kept it for the next call as well."""
+
+    async def body(vms: WorkVms) -> None:
+        loop, over, taken = asyncio.get_running_loop(), asyncio.Event(), list[bool]()
+
+        async def fails() -> None:
+            await over.wait()
+            raise OperationFailed("workvm_unavailable", message="No room.")
+
+        task = asyncio.create_task(fails())
+        vms.resumes.running[ID] = task
+        task.add_done_callback(lambda ended: taken.append(ended in vms.resumes.told))
+        task.add_done_callback(partial(vms._resume_done, ID))
+        call = asyncio.create_task(vms._joined(ID, task, 0.02))
+        await asyncio.sleep(0)
+        loop.call_later(0.01, over.set)
+        _both_timers_pass()
+        with pytest.raises(OperationFailed):
+            await call
+        assert taken == [True]  # the order this test is about
+        resumes = vms.resumes
+        assert (resumes.running, resumes.waiting, resumes.told, resumes.unheard) == ({}, {}, set(), {})
+
+    world.run(body)
+
+
+def _both_timers_pass() -> None:
+    """The loop stands still until both timers are due, so it runs them in one turn, in the order of their times."""
+    time.sleep(0.05)
 
 
 @pytest.mark.parametrize(("code", "again"), [(jobs.CRYPT_FAILED, False), (EXIT_TIMEOUT, True)])

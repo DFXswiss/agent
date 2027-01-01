@@ -8,9 +8,12 @@ requests of the hub's own pass on 1,000 heads:
 
 - the selections of `agent_hub.automerge.unlinked` (`hubdecide._unlinked`: `_UNLINKED_PULLS`, and with the switch
   `hub_self_merge` `_UNLINKED_DRAFTS` and `_UNLINKED_REVIEWED`), while every pull request has an open link (none is
-  found), while none has (the owner's are found) and while the pass leaves 600 alone (`unlinked.LEFT_OUT`), each state
-  in a test of its own (`test_the_selections_of_the_merge_owners_are_measured`, Review 1 of #4440 at 362b5d17);
-- `unlinked.ROW` of one pull request;
+  found), while none has (the owner's are found), while the pass leaves 600 alone (`unlinked.LEFT_OUT`) and after a week
+  without an answer of GitHub (`outage`, follow-up of #4697: `OUTAGE_REQUESTS` = 1,440 ended requests of each of the
+  `unlinked.PER_PASS` = 10 pull requests a pass decides, 14,400 in one window) and while all but the last repository's
+  facts are stale (`STALE`, Review 2 of #3829), each state in a test of its own
+  (`test_the_selections_of_the_merge_owners_are_measured`, Review 1 of #4440 at 362b5d17);
+- `unlinked.ROW` of one pull request, also of one whose head has those `OUTAGE_REQUESTS` ended requests;
 - `owners.CORE` and `owners.ADMIN_OR_OWNER` where they sit: `holds.FACTS` in `hubfacts._KEPT_MANY`, `mergerules.FACT`
   and `ADMIN_OR_OWNER` in `reads._ROWS` (a report of 100 links) and the question of `prflow.ready._by_admin`;
 - the setting's statements (`owners.answer` of 100 rows, and a save in a transaction that is rolled back);
@@ -31,7 +34,7 @@ requests of the hub's own pass on 1,000 heads:
 Every timed call is measured, none is left out as a warm-up (`every_call`). The maximum, 99th percentile and
 median are printed only as an aid for reports. The test judges no time (ADR-3753): the slowest call of each statement
 goes to `tests/platform/hub/measured.py` as its piece of work (`WORKS`), and the row `WORK <name>` of the response-time
-list, entered from a measuring run, judges it at 100 ms."""
+list, entered from a measuring run, judges it at the maximum."""
 
 from __future__ import annotations
 
@@ -50,6 +53,7 @@ from agent_hub.automerge import heads, hubdecide, hubfacts, owners, reads, selfm
 from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide, replay
 from agent_hub.mergepolicy import engine
+from agent_hub.merging import executor
 from agent_hub.merging import requests as merge_requests
 from agent_hub.outbox import bodies
 from agent_hub.prflow import facts as prflow_facts
@@ -74,12 +78,13 @@ INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at)
 SELECT person_id, 7000 + row_number() OVER (ORDER BY person_id), %(now)s, %(now)s FROM hub.org_merge_owner
 WHERE org_id = %(org)s;
 UPDATE hub.core_repo SET github_id = 900000 + split_part(full_name, '-', 2)::int WHERE org_id = %(org)s;
+UPDATE hub.core_pull SET author = 'owner-' || number %% {owners.OWNERS_MAX} WHERE org_id = %(org)s AND number %% 4 = 0;
 INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login, head_ref,
   head_sha, base_ref, base_sha, label_ids, labels, created_at, auto_merge, declared_switches, text_seq, text_digest,
   fact_digest, seq, as_of, written_at, source)
 SELECT r.github_id * 10000 + p.number, 'dfxswiss', r.github_id, p.number, 'open', false, false,
   7001 + p.number %% {owners.OWNERS_MAX}, 'owner-' || p.number %% {owners.OWNERS_MAX}, 'feature', p.head_sha,
-  'develop', repeat('c', 40), '{{}}', '{{}}', %(now)s, false, '{{}}', 1, decode(repeat('00', 32), 'hex'),
+  'develop', repeat('c', 40), '{{}}', '{{}}', p.created_at, false, '{{}}', 1, decode(repeat('00', 32), 'hex'),
   decode(repeat('00', 32), 'hex'), 1, %(now)s, %(now)s, 'delivery'
 FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE p.org_id = %(org)s AND p.number %% 4 = 0;
 INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, idempotency_key,
@@ -91,7 +96,8 @@ FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id CROSS JOIN generat
 WHERE p.org_id = %(org)s AND p.number %% 4 = 0 AND p.number <= 80
 """
 """The merge owners, their accounts, the mirror's rows and the ended requests of the hub's own pass (module
-docstring)."""
+docstring); the reader's author of each such pull request names the mirror's login, which the account way compares
+(follow-up of #4731 and #4777)."""
 UNIQUE = """
 UPDATE hub.core_pull SET head_sha = md5(id::text) || repeat('0', 8),
   mergeable_head_sha = md5(id::text) || repeat('0', 8)
@@ -102,11 +108,32 @@ WHERE p.repo_id = f.repo_id AND p.number = f.number AND p.org_id = %(org)s AND p
 """A head of its own for every finished pull request, as GitHub gives each branch, beside the seed's one head of all
 (`test_pulls_read_timing.SEED`): the way back follows heads by `core_head_write_head`, which a head shared by a thousand
 pull requests would make a range instead of a probe."""
+OUTAGE_REQUESTS = 7 * 24 * 3600 // (executor.RECHECK_SECONDS * (2**executor.MAX_ATTEMPTS - 1))
+"""The requests one head can get in a week in which GitHub answers nothing (follow-up of #4697): each ends after the
+executor's growing waits (1, 2 and 4 minutes, `executor._LONGER`) for a reason that counts for no head
+(`unlinked.PASSING`), and the next one follows, so 1,440."""
+OUTAGE = f"""
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, idempotency_key,
+  state, reason, attempts, created_at, updated_at, ended_at)
+SELECT {V7}, p.org_id, %(wg)s, lower(r.full_name), p.number, 'develop', p.head_sha, 'hub', 'owner',
+  'owner-' || md5(p.id::text || '-outage-' || a), 'failed',
+  CASE WHEN a %% 2 = 0 THEN 'unclear' ELSE 'read_failed' END, {executor.MAX_ATTEMPTS},
+  %(now)s - make_interval(mins => 7 * a), %(now)s - make_interval(mins => 7 * a - 7),
+  %(now)s - make_interval(mins => 7 * a - 7)
+FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]) k(repo, number)
+JOIN hub.core_pull p ON p.repo_id = k.repo AND p.number = k.number JOIN hub.core_repo r ON r.id = p.repo_id
+CROSS JOIN generate_series(1, {OUTAGE_REQUESTS}) a
+"""
+"""`OUTAGE_REQUESTS` ended requests of the head of each given pull request, one every seven minutes back from now."""
 PUSHES = 10
 """The published heads of each finished pull request's branch (`hub.core_head_write`), one of them its current head."""
 GAPS = 20
 """The pushes of each repository the delivery ledger found the hub never stored (`hub.gh_delivery_gap`), all older than
 the answer, so none voids it and each probe of `hub.core_head_chain` looks past them."""
+STEPPED = heads.ANSWERS_MAX - heads.BASES_PER_READ - 1
+"""The kept answers of a repository the turns of a read (`heads._OPEN`) step over before the `heads.BASES_PER_READ` + 1
+due ones each turn takes (follow-up of #4558): every answer is seeded with its `due_at`, the first `STEPPED` valid or
+not due yet, the rest due last in the order of every turn."""
 HEADS = f"""
 INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created,
   boundaries, base_sha, at)
@@ -124,10 +151,14 @@ UPDATE hub.core_repo SET default_branch = 'develop',
   ancestry_tip = md5(id::text) || repeat('0', 8),
   ancestry_doubt_at = %(now)s - interval '1 hour'
 WHERE org_id = %(org)s;
-INSERT INTO hub.core_default_answer (org_id, repo_id, base, wanted_at, asked_at, contained_at)
+INSERT INTO hub.core_default_answer (org_id, repo_id, base, wanted_at, named_at, asked_at, contained_at, due_at)
 SELECT r.org_id, r.id, CASE WHEN g = 1 THEN repeat('b', 40) ELSE md5(r.id::text || '-' || g) || repeat('0', 8) END,
-  %(now)s - make_interval(secs => g), %(now)s - interval '1 minute' - make_interval(secs => g %% 7),
-  CASE WHEN g %% 3 <> 0 THEN %(now)s - interval '1 minute' - make_interval(secs => g %% 7) END
+  %(now)s - make_interval(secs => g), %(now)s - make_interval(secs => g),
+  %(now)s - interval '1 minute' - make_interval(secs => g %% 7),
+  CASE WHEN g %% 3 <> 0 AND g <= {STEPPED} THEN %(now)s - interval '1 minute' - make_interval(secs => g %% 7) END,
+  CASE WHEN g > {STEPPED} THEN %(now)s - interval '1 second'
+    WHEN g %% 3 <> 0 THEN %(now)s - interval '1 minute' - make_interval(secs => g %% 7)
+    ELSE %(now)s + interval '1 hour' END
 FROM hub.core_repo r CROSS JOIN generate_series(1, {heads.ANSWERS_MAX}) g WHERE r.org_id = %(org)s;
 INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, repository_id)
 SELECT 'app:agent', md5(r.id::text || '-gap-' || g), 'push', 502, 'failed', %(now)s - interval '1 day',
@@ -139,7 +170,9 @@ pull request, the first of them created the branch, each further one names the h
 head, which the way back proves to be the owner's (`owners.HEAD_OWN`, `hub.core_head_chain`); each measured against a
 head of its repository's default branch `develop`, which GitHub's answer of a read a minute ago names contained,
 among `heads.ANSWERS_MAX` answers kept per repository (ADR-695 addendum of 2026-12-30: two thirds contained, a third
-outside or unanswered), after a doubt an hour ago and `GAPS` pushes the ledger found before it."""
+outside and asked again in an hour, and the last 17 due, each with its `due_at` and `named_at`, so the turns of
+`heads.wanted` step over the contained ones, `STEPPED`), after a doubt an hour ago and `GAPS` pushes the ledger found
+before it."""
 WALK_PULLS = 500
 """The open pull requests of the repository the walk of `heads.wanted` goes over (`WALKED`)."""
 WALK_DEPTH = 200
@@ -184,14 +217,28 @@ WALKED = walked(WALK_PULLS, 0)
 WIDE = walked(heads.PULLS_PER_READ, 3)
 """`walked`: one slice of open pull requests whose heads each name four boundaries, three of them without a row, the
 most probes the walk takes (third analysis of #4457, point 7)."""
-KEPT = f"""
-INSERT INTO hub.core_default_answer (org_id, repo_id, base, wanted_at, asked_at, contained_at)
+
+
+def kept(number: str = "NULL") -> str:
+    """`heads.ANSWERS_MAX` answers kept in the repository of `walked`, the pull request of each `number` (an expression
+    of `g`; NULL: a push's alone), each with its `due_at` and `named_at` (follow-up of #4558): the first `STEPPED`
+    contained, the last 17 outside and due, so every turn of `heads.wanted` steps over all the contained ones first, by
+    their older `due_at` and, where the answers are of pull requests, by their lower numbers (a base never asked or not
+    due yet is no row a turn steps over before a due one: never asked is due, not due yet comes after it)."""
+    return f"""
+INSERT INTO hub.core_default_answer (org_id, repo_id, base, wanted_at, named_at, number, asked_at, contained_at, due_at)
 SELECT %(org)s, %(repo)s, md5(%(key)s::text || '-answer-' || g) || repeat('0', 8), %(now)s - make_interval(secs => g),
-  CASE WHEN g %% 2 = 0 THEN %(now)s - interval '1 minute' END,
-  CASE WHEN g %% 4 = 0 THEN %(now)s - interval '1 minute' END
+  %(now)s - interval '3 hours' + make_interval(secs => g), {number},
+  %(now)s - interval '2 hours' + make_interval(secs => g),
+  CASE WHEN g <= {STEPPED} THEN %(now)s - interval '2 hours' + make_interval(secs => g) END,
+  CASE WHEN g <= {STEPPED} THEN %(now)s - interval '2 hours' + make_interval(secs => g)
+    ELSE %(now)s - interval '1 second' END
 FROM generate_series(1, {heads.ANSWERS_MAX}) g
 """
-"""`heads.ANSWERS_MAX` answers kept in the repository of `WALKED`, half never asked, a quarter contained."""
+
+
+KEPT = kept()
+"""`kept` of the bases of pushes alone: the turns `pushed` and `waited` step over the most answers."""
 OWNED_TABLES = (
     "hub.org_merge_owner",
     "hub.org_member",
@@ -206,6 +253,8 @@ WORKS = (
     ("the seed's links", "merge_owners.unlinked_pulls"),
     ("no pull request linked", "merge_owners.unlinked_pulls"),
     ("600 left alone", "merge_owners.unlinked_pulls"),
+    ("a week without GitHub", "merge_owners.unlinked_pulls"),
+    ("stale facts", "merge_owners.unlinked_pulls"),
     ("unlinked.ROW", "merge_owners.unlinked_row"),
     ("hubfacts.kept_many", "merge_owners.kept_many"),
     ("reads.rows", "merge_owners.reads_rows"),
@@ -292,8 +341,9 @@ def heads_of(
     head in a transaction that is rolled back."""
     [(name,)] = owner.execute("SELECT full_name FROM hub.core_repo WHERE id = %s", (one[0],)).fetchall()
     keys: dict[str, Any] = {"org": org, "repo": str(name), "number": int(one[1])}
-    assert isinstance(owners.holds(connection, **keys, now=now), bool)
-    measured["owners.holds (executor._owner_gone)"] = every_call(lambda: owners.holds(connection, **keys, now=now))
+    asks: dict[str, Any] = {**keys, "now": now, "marked": []}
+    assert isinstance(owners.holds(connection, **asks), bool)
+    measured["owners.holds (executor._owner_gone)"] = every_call(lambda: owners.holds(connection, **asks))
     wg = UUID(str(scene_.wg))
     measured["requests.owner_hold"] = every_call(lambda: merge_requests.owner_hold(connection, wg=wg, **keys))
     [(task,)] = owner.execute("SELECT task_id FROM hub.core_head_write WHERE org_id = %s LIMIT 1", (org,)).fetchall()
@@ -552,8 +602,53 @@ def closed(owner: psycopg.Connection[Any], migrated_db: HubDatabase, org: str, n
     quiet(migrated_db, "hub.task")
 
 
+def outage(
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    scene_: Any,
+    pulls: list[tuple[UUID, int]],
+    now: Any,
+) -> None:
+    """A week without an answer of GitHub on the present head of each of `pulls` (`OUTAGE`), instead of the seed's three
+    requests refused `policy_changed`, which would end the head for this path (`unlinked.head_asked`)."""
+    values = {
+        "repos": [repo for repo, _number in pulls],
+        "numbers": [number for _repo, number in pulls],
+        "wg": str(scene_.wg),
+        "now": now,
+    }
+    owner.execute(
+        "DELETE FROM hub.merge_request m USING unnest(%(repos)s::uuid[], %(numbers)s::int[]) k(repo, number)"
+        " JOIN hub.core_repo r ON r.id = k.repo WHERE m.org_id = r.org_id AND m.repo = lower(r.full_name)"
+        " AND m.number = k.number",
+        values,
+    )
+    assert owner.execute(OUTAGE, values).rowcount == OUTAGE_REQUESTS * len(pulls)
+    quiet(migrated_db, "hub.merge_request")
+
+
+def swept(hub: Any, now: Any) -> tuple[list[tuple[UUID, int]], set[tuple[UUID, int]]]:
+    """The first window of the sweep over the finished pull requests: its keys, and those of this path."""
+    with hub.pool.connection() as connection:
+        (name, keys, ours), *_rest = hubdecide._unlinked(connection, now, None)[1]
+    assert name == "pulls"
+    return keys, ours
+
+
+STALE = "stale facts before the last repository"
+"""The state in which every finished pull request but those of the last repository has stale facts (Review 2 of #3829,
+to-do 25): the windows from the start hold none of this path, and before they read as many keys as it took to find
+`hubdecide.UNLINKED_ASKED_LIMIT` with fresh facts, more than 12,000."""
+STALE_FACTS = """
+UPDATE hub.core_pull_facts SET built_at = %(old)s WHERE org_id = %(org)s
+AND repo_id <> (SELECT r.id FROM hub.core_repo r WHERE r.org_id = %(org)s ORDER BY r.id DESC LIMIT 1)
+"""
+
+
 @pytest.mark.timing
-@pytest.mark.parametrize("state", ["the seed's links", "no pull request linked", "600 left alone"])
+@pytest.mark.parametrize(
+    "state", ["the seed's links", "no pull request linked", "600 left alone", "a week without GitHub", STALE]
+)
 def test_the_selections_of_the_merge_owners_are_measured(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
@@ -563,14 +658,29 @@ def test_the_selections_of_the_merge_owners_are_measured(
 ) -> None:
     """The selections of `agent_hub.automerge.unlinked` in one `state` of the seed each, so that every test stays well
     within pytest's limit of 180 seconds (Review 1 of #4440 at 362b5d17: the six selections of 200 calls each took most
-    of the 180 seconds of one test on a slower VM)."""
-    hub, _scene, org, now = seeded(checkpoints, owner, migrated_db, monkeypatch)
+    of the 180 seconds of one test on a slower VM). After a week without GitHub (`outage`) the pull requests with the
+    long history are the first `unlinked.PER_PASS` of the sweep's window, and each still is one of this path."""
+    hub, scene_, org, now = seeded(checkpoints, owner, migrated_db, monkeypatch)
     measured: dict[str, list[float]] = {}
     if state == "the seed's links":
         selections(hub, now, state, measured, found=None)
     elif state == "no pull request linked":
         closed(owner, migrated_db, org, now)
         selections(hub, now, state, measured, found=True)
+    elif state == "a week without GitHub":
+        closed(owner, migrated_db, org, now)
+        long = swept(hub, now)[0][: unlinked.PER_PASS]
+        assert len(long) == unlinked.PER_PASS
+        outage(owner, migrated_db, scene_, long, now)
+        assert set(long) <= swept(hub, now)[1], "a head without an answer of GitHub is no longer asked for"
+        selections(hub, now, state, measured, found=True)
+    elif state == STALE:
+        closed(owner, migrated_db, org, now)
+        owner.execute(STALE_FACTS, {"org": org, "old": now - timedelta(days=1)})
+        quiet(migrated_db, "hub.core_pull_facts")
+        keys, ours = swept(hub, now)
+        assert (len(keys), ours) == (hubdecide.UNLINKED_ASKED_LIMIT, set()), "the window walked past its keys"
+        selections(hub, now, state, measured, found=False)
     else:
         closed(owner, migrated_db, org, now)
         left = finished_pulls(owner, org, 600)
@@ -620,7 +730,7 @@ def test_the_statements_of_the_merge_owners_are_measured(
             lambda c=connection: reads.rows(c, keys)
         )
         row = (None, one[0], one[1])
-        measured["prflow.ready._by_admin"] = every_call(lambda c=connection: prflow_ready._by_admin(c, row, now))
+        measured["prflow.ready._by_admin"] = every_call(lambda c=connection: prflow_ready._by_admin(c, row, now, []))
         org_id = UUID(org)
         assert len(owners.answer(connection, org_id)["owners"]) == owners.OWNERS_MAX
         measured["owners.answer, 100 persons"] = every_call(lambda c=connection: owners.answer(c, org_id))
@@ -634,6 +744,17 @@ def test_the_statements_of_the_merge_owners_are_measured(
         heads_of(owner, connection, org=org_id, scene_=scene_, one=one, now=now, measured=measured)
     candidates(owner, hub, now, org, database=migrated_db, measured=measured)
     sites(owner, hub, now, org, one, database=migrated_db, measured=measured)
+    # last, so that no figure above is of another volume: the decision's row after a week without GitHub (`outage`)
+    long = next((repo, number) for repo, number, _built in left if number > 80 and (repo, number) != one[:2])
+    outage(owner, migrated_db, scene_, [long], now)
+    with hub.pool.connection() as connection:
+        params = {"repo": long[0], "number": long[1]}
+        found = connection.execute(unlinked.ROW, params).fetchone()
+        assert found is not None
+        assert (found[21], found[23]) == (False, OUTAGE_REQUESTS)  # asked for again, and its requests so far
+        measured["unlinked.ROW, a week without GitHub"] = every_call(
+            lambda c=connection, p=params: c.execute(unlinked.ROW, p)
+        )
     report(measured)
 
 
@@ -756,6 +877,65 @@ def jit_of(connection: psycopg.Connection[Any], repo: UUID) -> None:
         print("R5 walk jit", jit, "available/setting/above", settings, "cost", cost, "ms", ms, "JIT", timing)
 
 
+def scans(plan: dict[str, Any]) -> list[tuple[str, str, int, int]]:
+    """Every node of an EXPLAIN ANALYZE plan that reads a table or an index: its kind, its index (or table), the rows
+    it gave over all its loops and the rows its filter removed."""
+    found: list[tuple[str, str, int, int]] = []
+    name = plan.get("Index Name") or plan.get("Relation Name")
+    if name is not None:
+        loops = int(plan.get("Actual Loops", 1))
+        rows, removed = int(plan["Actual Rows"]) * loops, int(plan.get("Rows Removed by Filter", 0)) * loops
+        found.append((plan["Node Type"], name, rows, removed))
+    for inner in plan.get("Plans", []):
+        found += scans(inner)
+    return found
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize("number", ["NULL", "g"], ids=["bases of pushes", "bases of open pull requests"])
+def test_the_turns_of_a_read_step_over_the_kept_answers(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, number: str
+) -> None:
+    """Follow-up of #4558, point (a): ADR-695 put the three turns of a read (`heads._OPEN`) at three ranges of at
+    most 17 rows; but each range steps over every answer that is valid, by the order of its turn, before it finds
+    the due ones, up to every kept answer of the repository. Measured: `heads.wanted` of a repository without open
+    pull requests whose `heads.ANSWERS_MAX` answers are all contained but the last 17 of every turn's order
+    (`kept`), the answers of pushes alone (the turns `pushed` and `waited` step over them) and of pull requests
+    (`waited` and `lowest`); printed per range of `_OPEN`: its index, the rows it gave and the rows its filter
+    removed, and the statement's time."""
+    hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
+    org, repo, task, now = str(scene_.org), uuid7(), uuid7(), hub.clock()
+    values = {"org": org, "repo": str(repo), "key": str(repo), "task": str(task), "now": now}
+    for statement in (*walked(0, 0).split(";"), kept(number)):
+        if statement.strip():
+            owner.execute(statement, values)
+    quiet(migrated_db, "hub.core_repo", "hub.core_default_answer")
+    case = "of pushes" if number == "NULL" else "of open pull requests"
+    with hub.pool.connection() as connection:
+        # the first call is measured too, before anything else warms the path (follow-up of #4589)
+        started = time.perf_counter()
+        ask = heads.wanted(connection, UUID(str(repo)), now=now)
+        first = time.perf_counter() - started
+        assert len(ask.bases) == heads.BASES_PER_READ
+        opened = {"repo": UUID(str(repo)), "void": None, "now": now, "n": heads.BASES_PER_READ + 1}
+        with connection.transaction(force_rollback=True):
+            connection.execute(heads.NO_JIT)
+            explain = "EXPLAIN (ANALYZE, FORMAT JSON) " + heads._OPEN
+            explained = psycopg.ClientCursor(connection).execute(explain, opened)
+            [(plan,)] = explained.fetchall()
+        for kind, index, given, removed in scans(plan[0]["Plan"]):
+            print("turns", case, kind, index, "rows", given, "removed by filter", removed)
+        print("turns", case, "_OPEN ms", plan[0]["Execution Time"])
+        report(
+            {
+                f"heads.wanted, {heads.ANSWERS_MAX} answers {case}, the turns step over all but 17": [
+                    first,
+                    *every_call(lambda: heads.wanted(connection, UUID(str(repo)), now=now)),
+                ]
+            }
+        )
+
+
 @pytest.mark.timing
 def test_the_walk_of_heads_with_four_boundaries_is_measured(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
@@ -772,10 +952,13 @@ def test_the_walk_of_heads_with_four_boundaries_is_measured(
         owner.execute(statement, values)
     quiet(migrated_db, "hub.core_repo", "hub.core_pull", "hub.core_head_write")
     with hub.pool.connection() as connection:
+        # the first call is measured too, before anything else warms the path (follow-up of #4731 and #4777)
+        started = time.perf_counter()
         ask = heads.wanted(connection, UUID(str(repo)))
+        first = time.perf_counter() - started
         assert len(ask.found) <= heads.FOUND_MAX
         walk = "heads.wanted, 5 open pull requests with ways back of 200 heads of four boundaries each"
-        report({walk: every_call(lambda: heads.wanted(connection, UUID(str(repo))))})
+        report({walk: [first, *every_call(lambda: heads.wanted(connection, UUID(str(repo))))]})
     print("bases the walk of four boundaries named", len(ask.found))
 
 

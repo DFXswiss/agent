@@ -19,7 +19,6 @@ from uuid import UUID
 
 from agent_hub.tasks.reader import Connection
 
-
 SUMS = (
     "SELECT t.id, t.points, s.points FROM hub.task t LEFT JOIN (SELECT c.parent_id, c.wg_id, sum(c.points) AS points"
     " FROM hub.task c WHERE c.parent_id = ANY(%s::uuid[]) GROUP BY c.parent_id, c.wg_id) s"

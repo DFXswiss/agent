@@ -4,7 +4,11 @@
 // events of the runs it lists and builds the runs from them (`checks.ts` `ciRuns`).
 //
 // - `readCiRuns`: one page of runs, each with every one of its events: the hub sends the newest `RUN_EVENTS`, the older
-//   ones of a run follow from the events route, because a run is known only with the states of all its checks.
+//   ones of a run follow from the events route, because a run is known only with the states of all its checks. The list
+//   page of the runs asks with its view, so the hub may put the oldest run first (`core/lists/view.ts`). Then the run
+//   that followed the same head again (`replaced_by`) may stand on a page not read yet: the page names the cursor it
+//   ends at (`ListPage.meta`), and
+// - `readLaterRuns` reads the newest event of each run behind that cursor, at most `NEWER_PAGES` pages of `NEWER_RUNS`.
 // - `readCiRun`: one run by its ID with every one of its events, and the newest event of the runs that began after it:
 //   one of them may have followed the same head again (`replaced_by`). It reads their pages until it meets the run, at
 //   most `NEWER_PAGES`.
@@ -15,6 +19,7 @@
 // than say that a run passed. A run with more events than `RUN_PAGES` pages hold is not read to its end (`whole`), and
 // the page names no state of it.
 import { isUuid7 } from '../encoding/ids';
+import { type HubView, isViewCursor, OLDEST, readViewed } from '../lists/view';
 import { ascending, isSeq, isStored, NEWEST, PAGE_MAX } from '../net/pages';
 import { HubError } from '../net/signedFetch';
 import type { StoredEvent } from '../net/sse';
@@ -47,6 +52,9 @@ export interface ListedRun {
   readonly whole: boolean;
 }
 
+/** A run that began after those of the pages read, with its newest event. */
+export type LaterRun = Pick<ListedRun, 'run' | 'entries'>;
+
 /** The events of one run, with whether they are all of them (`ListedRun.whole`). */
 export type ReadRun = Pick<ListedRun, 'entries' | 'whole'>;
 
@@ -77,17 +85,22 @@ async function askRuns(
   before: string | null,
   limit: number,
   events: number,
+  view: HubView | null = null,
 ): Promise<HubRuns> {
   const query = new URLSearchParams({ limit: String(limit), events: String(events) });
+  if (view !== null) query.set('sort', view.sort);
   if (before !== null) query.set('before', before);
   const path = `/v1/tasks/${encodeURIComponent(task)}/ci-runs`;
   const answer = await context.client.request('GET', `${path}?${query.toString()}`);
   if (!isRecord(answer) || !Array.isArray(answer.runs) || !answer.runs.every(isHubRun))
     throw new HubError('unavailable', 200);
   const next = answer.next_before;
-  if (!(next === null || isUuid7(next))) throw new HubError('unavailable', 200);
+  if (!isNext(next)) throw new HubError('unavailable', 200);
   return { runs: answer.runs, next, total: countedTotal(answer.total) };
 }
+
+/** The cursor of the next page: a run's ID newest first, a text of the hub's own the other way round, null at the end. */
+const isNext = (value: unknown): value is string | null => value === null || isUuid7(value) || isViewCursor(value);
 
 /** Enters `events` into the store and takes them as the reader settled them (module comment). */
 async function take(
@@ -131,16 +144,21 @@ async function readOlder(
   return { entries: found, whole: before === null };
 }
 
-/** One page of the runs of `task`, newest first (module comment). */
+/** One page of the runs of `task`, newest first or in the order of `view`. Its `meta` is the cursor behind which later
+ *  runs stand: only with the oldest first, as the hub took the order, and only before the end of the list. */
 export async function readCiRuns(
   context: TasksContext,
   org: string,
   wg: string,
   task: string,
   before: string | null,
-): Promise<ListPage<ListedRun>> {
+  view?: HubView,
+): Promise<ListPage<ListedRun, string>> {
   const { generation } = context.store;
-  const page = await askRuns(context, task, before, RUNS_PAGE, RUN_EVENTS);
+  const page = await readViewed(context.client, `/v1/tasks/${task}/ci-runs`, view, before, (asked) =>
+    askRuns(context, task, before, RUNS_PAGE, RUN_EVENTS, asked),
+  );
+  const { next: nextBefore, total, viewed } = page;
   const rows = await Promise.all(
     page.runs.map(async ({ run, events, events_next_before: older }): Promise<ListedRun> => {
       const newest = await take(context, org, wg, events, generation);
@@ -148,7 +166,35 @@ export async function readCiRuns(
       return { run, entries: [...newest, ...rest.entries], whole: rest.whole };
     }),
   );
-  return { rows, nextBefore: page.next, truncated: false, total: page.total };
+  return {
+    rows,
+    nextBefore,
+    truncated: false,
+    total,
+    ...(view?.sort === OLDEST && viewed === true && nextBefore !== null && { meta: nextBefore }),
+    ...(viewed !== undefined && { viewed }),
+  };
+}
+
+/** The runs of `task` behind the cursor `from` of a page with the oldest first (`view`), the newest event of each. */
+export async function readLaterRuns(
+  context: TasksContext,
+  org: string,
+  wg: string,
+  task: string,
+  from: string,
+  view: HubView,
+): Promise<readonly LaterRun[]> {
+  const { generation } = context.store;
+  const found: LaterRun[] = [];
+  let before: string | null = from;
+  for (let page = 0; page < NEWER_PAGES && before !== null; page += 1) {
+    const read: HubRuns = await askRuns(context, task, before, NEWER_RUNS, 1, view);
+    for (const { run, events } of read.runs)
+      found.push({ run, entries: await take(context, org, wg, events, generation) });
+    before = read.next;
+  }
+  return found;
 }
 
 /** The events of the runs of `task` that began after `run`, the newest one of each (module comment). */

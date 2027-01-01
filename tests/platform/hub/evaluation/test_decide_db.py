@@ -13,7 +13,7 @@ import time
 from collections.abc import Iterator
 from datetime import timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, LiteralString
 from uuid import UUID
 
 import psycopg
@@ -22,7 +22,8 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from agent_hub.automerge import review_columns
+from agent_hub.automerge import hubfacts, review_columns
+from agent_hub.automerge.rules.policy import SHIPPED, load
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide
@@ -34,9 +35,13 @@ from agent_hub.features import (
     RECORDS_DECIDE,
     Switches,
 )
-from agent_hub.mergepolicy import engine
+from agent_hub.http import timing
+from agent_hub.mergepolicy import engine, tree
 from agent_hub.mergepolicy.inputs import KEY, config_subset
-from tests.platform.hub.conftest import FixedClock
+from agent_hub.pulls import handoff, signals
+from agent_hub.pulls.queue import DirtyQueue
+from tests.platform.hub.commit_waits import watched_pool
+from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.evaluation import test_decide_timing as volume
 from tests.platform.hub.mergepolicy.corpus import HEAD, NOW, REPOS, feature_facts
 
@@ -49,8 +54,10 @@ ALL_ON = (E93_AGENT_DB_AUTHORITY, MERGE_EXECUTOR, MERGE_CRITERIA_HUB)
 @pytest.fixture(autouse=True)
 def fresh_position() -> Iterator[None]:
     decide._after[0] = decide.FIRST
+    decide._ASKED.clear()
     yield
-    decide._after[0] = decide.FIRST
+    decide._after[0], decide._OUTDATED[0] = decide.FIRST, False
+    decide._ASKED.clear()
 
 
 def _facts() -> dict[str, Any]:
@@ -142,6 +149,18 @@ def _rows(owner: psycopg.Connection[Any], repo: UUID) -> dict[int, tuple[Any, ..
     return {int(row[0]): tuple(row[1:]) for row in found}
 
 
+def test_a_decision_of_the_pass_does_not_wait_for_the_disk(
+    owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """KONZEPT E-105: an event of a whole repository decides all its pull requests one after the other within a second.
+    Red before: each of their commits waited for a flush of its own."""
+    repo, name = _seed(owner), "the decisions"
+    with watched_pool(migrated_db) as (pool, commits), timing.attributed(name):
+        decide._Pass(_context(pool, FixedClock(NOW), *ALL_ON, RECORDS_DECIDE)).decide((repo, OPEN_WITH_FACTS))
+    assert commits.none_waited(name) == 1
+    assert _rows(owner, repo)[OPEN_WITH_FACTS][5] == NOW, "it is stored"
+
+
 def _versions(owner: psycopg.Connection[Any], number: int) -> int:
     row = owner.execute(
         "SELECT count(*) FROM hub.row_history WHERE table_name = 'core_pull_decision'"
@@ -224,27 +243,30 @@ def test_the_ready_head_stays_only_while_the_same_head_waits_for_github(owner: p
 def test_what_the_page_shows_stays_with_its_head_and_no_other_one_gets_it(
     owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]], records: bool
 ) -> None:
-    """`decide.SHOWN_KEPT`: outcomes on facts that grew too old are shown with the time of these facts, those of the
-    decision before stay over a failed build, a new head without facts has none, and neither the verdict nor the
-    history follows them."""
+    """`decide.view_of`: outcomes on facts that grew too old are stored as read again with the time of these facts,
+    those of the decision before stay over a failed build, a new head without facts has none, neither the verdict nor
+    the history follows them, and the end of the pull request stores the view as read again."""
     repo = _seed(owner)
     switches = Switches("dev", frozenset((*ALL_ON, *((RECORDS_DECIDE,) if records else ()))))
     built = NOW - timedelta(minutes=1)
 
-    def decided(at: Any) -> tuple[Any, ...]:
-        with hub_pool.connection() as connection, connection.transaction():
-            assert decide.decided(connection, repo, OPEN_WITH_FACTS, at, switches) is not None
+    def shown() -> tuple[Any, ...]:
         found = owner.execute(
-            "SELECT verdict, blockers, shown_rules ->> 'head', jsonb_array_length(shown_rules -> 'rules') > 1,"
+            "SELECT verdict, blockers, shown_rules ->> 'head', (shown_rules -> 'refreshing')::boolean,"
             " shown_facts_built_at FROM hub.core_pull_decision WHERE repo_id = %s AND number = %s",
             (repo, OPEN_WITH_FACTS),
         ).fetchone()
         assert found is not None
         return tuple(found)
 
+    def decided(at: Any) -> tuple[Any, ...]:
+        with hub_pool.connection() as connection, connection.transaction():
+            assert decide.decided(connection, repo, OPEN_WITH_FACTS, at, switches) is not None
+        return shown()
+
     fresh = decided(NOW)
     assert fresh[0] != "unknown"
-    assert fresh[2:] == (HEAD, True, built)
+    assert fresh[2:] == (HEAD, False, built)
     late = NOW + timedelta(hours=1)
     assert decided(late) == ("unknown", ["facts"], HEAD, True, built)
     facts = "UPDATE hub.core_pull_facts SET failure = %s, built_at = %s WHERE repo_id = %s"
@@ -256,11 +278,390 @@ def test_what_the_page_shows_stays_with_its_head_and_no_other_one_gets_it(
     assert _versions(owner, OPEN_WITH_FACTS) == versions, "what is only shown is no decision"
     owner.execute(facts, (None, late, repo))
     assert decided(later + timedelta(hours=1))[2:] == (HEAD, True, late), "facts no decision saw while they were fresh"
+    # the end marks a view that says its facts are current, and leaves one that does not as it is
+    query = "SELECT shown_rules FROM hub.core_pull_decision WHERE repo_id = %s AND number = %s"
+    [(before,)] = owner.execute(query, (repo, OPEN_WITH_FACTS)).fetchall()
+    for view in (before, before[tree.BEFORE]):
+        owner.execute(
+            "UPDATE hub.core_pull_decision SET shown_rules = %s, verdict = 'unknown'"
+            " WHERE repo_id = %s AND number = %s",
+            (Jsonb(view), repo, OPEN_WITH_FACTS),
+        )
+        owner.execute("UPDATE hub.core_pull SET state = 'closed', closed_at = %s WHERE repo_id = %s", (NOW, repo))
+        with hub_pool.connection() as connection, connection.transaction():
+            assert decide.end(connection, NOW) >= 1
+        assert shown() == ("ended", [], HEAD, True, late), "one opened again shows nothing old as current"
+        assert owner.execute(query, (repo, OPEN_WITH_FACTS)).fetchall() == [(before,)]
+    owner.execute(
+        "UPDATE hub.core_pull SET state = 'open', closed_at = NULL WHERE repo_id = %s AND number = %s",
+        (repo, OPEN_WITH_FACTS),
+    )
     owner.execute(
         "UPDATE hub.core_pull SET head_sha = %s, read_at = %s WHERE repo_id = %s AND number = %s",
         ("b" * 40, later + timedelta(hours=1), repo, OPEN_WITH_FACTS),
     )
-    assert decided(later + timedelta(hours=2)) == ("unknown", ["facts"], None, None, None)
+    # of the new head the hub knows its reviews alone, and those only while the records decide
+    nothing = ("b" * 40, False, None) if records else (None, None, None)
+    assert decided(later + timedelta(hours=2)) == ("unknown", ["facts"], *nothing)
+
+
+def _recorded(owner: psycopg.Connection[Any], repo: UUID, run: int, blockers: int) -> None:
+    """A review record at `HEAD` with its review row and the review columns of its pull request, as the records storage
+    writes them, and the signal the registration sends after its commit."""
+    ident, result = _record(owner, repo, HEAD, run, blockers), "defects" if blockers else "no_defect"
+    owner.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, author,"
+        " at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'dev-one', %s, %s)",
+        (uuid7(), ORG, repo, OPEN_WITH_FACTS, ident, run, HEAD, result, blockers, NOW, NOW),
+    )
+    owner.execute(
+        f"UPDATE hub.core_pull SET review{run}_count = 1, review{run}_result = %s, review{run}_head_sha = %s,"
+        f" review{run}_on_head = true WHERE repo_id = %s AND number = %s",
+        (result, HEAD, repo, OPEN_WITH_FACTS),
+    )
+    signals.on_recorded(signals.RECORDED, {"repo_id": repo, "number": OPEN_WITH_FACTS})
+
+
+def test_the_stored_reviews_of_a_release_follow_each_record_also_after_the_end(
+    owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KONZEPT E-101. Red before: the view held no reviews and the request combined them. The pass a record begins
+    decides its pull request although its turn in the cycle is far off, and writes what a record after the end of the
+    pull request says into the view kept of it."""
+    repo, clock = _seed(owner), FixedClock(NOW)
+    monkeypatch.setattr(handoff, "QUEUE", DirtyQueue())
+    asks = {"heads": ["staging"], "reviews": "a38", "merge": "human"}  # the shipped policy asks for none into `main`
+    policy = load({**SHIPPED, "bases": {**SHIPPED["bases"], "main": asks}})
+    monkeypatch.setattr(engine, "_policy", lambda: policy)
+    owner.execute(
+        "UPDATE hub.core_pull SET base = 'main', head = 'staging' WHERE repo_id = %s AND number = %s",
+        (repo, OPEN_WITH_FACTS),
+    )
+    owner.execute("UPDATE hub.core_pull_facts SET base_ref = 'main' WHERE repo_id = %s", (repo,))
+
+    def passed() -> tuple[Any, Any]:
+        clock.advance(1)
+        decide._after[0] = (UUID(int=2**128 - 1), 0)  # no pull request has its turn in this pass
+        decide.sweep(_context(hub_pool, clock, *ALL_ON, RECORDS_DECIDE))
+        [(view,)] = owner.execute(
+            "SELECT shown_rules FROM hub.core_pull_decision WHERE repo_id = %s AND number = %s", (repo, OPEN_WITH_FACTS)
+        ).fetchall()
+        return view["reviews"], view["reviews_at"]
+
+    decide.sweep(_context(hub_pool, clock, *ALL_ON, RECORDS_DECIDE))
+    first, read_at = passed()
+    assert first["release_reviews"] == [tree.OPEN, "review_missing"]
+    assert read_at == format_time(NOW), "a pass that is not asked for it leaves the view as it is"
+    _recorded(owner, repo, 1, 1)
+    blocked, read_at = passed()
+    assert blocked["release_reviews"] == blocked["review1"] == [tree.OPEN, "review_blocked"]
+    assert read_at == format_time(clock())
+    owner.execute(
+        "UPDATE hub.core_pull SET state = 'closed', closed_at = %s WHERE repo_id = %s AND number = %s",
+        (NOW, repo, OPEN_WITH_FACTS),
+    )
+    assert passed()[0] == blocked, "the end keeps the last ones"
+    _recorded(owner, repo, 2, 0)
+    after, read_at = passed()
+    assert after["review2"] == [tree.MET, "review_clean"]
+    assert (after["review1"], read_at) == (blocked["review1"], format_time(clock()))
+
+
+FIRST_COPY, LAST = 100, 230
+"""More open pull requests than one batch, the last of them outside the first one."""
+THROTTLED = (
+    "UPDATE hub.core_repo SET reader = 'throttled', reader_reset_at = now(), reconcile_seconds = NULL WHERE id = %s"
+)
+
+
+def _many(owner: psycopg.Connection[Any], pool: ConnectionPool[psycopg.Connection[Any]]) -> UUID:
+    """`_seed` with a stored decision on fresh facts, and copies of its pull request, facts and decision up to `LAST`,
+    a draft."""
+    repo = _seed(owner)
+    assert _view(owner, pool, repo, NOW)[1]["refreshing"] is False
+    keys = (FIRST_COPY, LAST, repo, OPEN_WITH_FACTS)
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by, changed_at)"
+        " SELECT gen_random_uuid(), org_id, repo_id, n, title, author, draft, state, base, head, head_sha, created_at,"
+        " updated_at, class, counted, merge_ready, release, read_at, written_by, changed_at FROM hub.core_pull,"
+        " generate_series(%s::integer, %s::integer) AS n WHERE repo_id = %s AND number = %s",
+        keys,
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT repo_id, n, org_id, head_sha, base_ref, facts, checks_read, built_at, source_read_at"
+        " FROM hub.core_pull_facts, generate_series(%s::integer, %s::integer) AS n WHERE repo_id = %s AND number = %s",
+        keys,
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
+        " rule_version, assessed_at, facts_built_at, source_changed_at, rules, shown_rules, shown_facts_built_at)"
+        " SELECT repo_id, n, org_id, head_sha, assessed_sha, verdict, blockers, rule_version, assessed_at,"
+        " facts_built_at, source_changed_at, rules, shown_rules, shown_facts_built_at FROM hub.core_pull_decision,"
+        " generate_series(%s::integer, %s::integer) AS n WHERE repo_id = %s AND number = %s",
+        keys,
+    )
+    owner.execute("UPDATE hub.core_pull SET draft = true WHERE repo_id = %s AND number = %s", (repo, LAST))
+    owner.execute(  # the draft is what the facts were built with: no change since
+        "UPDATE hub.core_pull_facts f SET source_read_at = p.changed_at FROM hub.core_pull p"
+        " WHERE p.repo_id = f.repo_id AND p.number = f.number AND f.repo_id = %s",
+        (repo,),
+    )
+    return repo
+
+
+def _marks(owner: psycopg.Connection[Any]) -> dict[int, bool]:
+    rows = owner.execute(
+        "SELECT number, (shown_rules -> 'refreshing')::boolean FROM hub.core_pull_decision"
+        " WHERE shown_facts_built_at IS NOT NULL"
+    ).fetchall()
+    return {int(row[0]): bool(row[1]) for row in rows}
+
+
+@pytest.mark.parametrize("why", ["aged", "changed", "throttled"])
+def test_the_ageing_step_alone_marks_a_view_outside_the_batch_and_lets_no_merge_pass(
+    owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]], why: str
+) -> None:
+    """Red before: the flag turned only when the cycle reached the pull request again. The pass here decides the first
+    batch, which `LAST` is not in; its decision stays the one stored before, only its view is marked."""
+    repo, clock = _many(owner, hub_pool), FixedClock(NOW)
+    clock.advance(1)
+    decide.sweep(_context(hub_pool, clock, *ALL_ON))
+    assert not any(_marks(owner).values()), "views of facts that decide stay as they are"
+    decide._after[0] = decide.FIRST
+    before, versions = _rows(owner, repo)[LAST], _versions(owner, LAST)
+    if why == "aged":
+        old = NOW - timedelta(seconds=hubfacts.MAX_AGE_S)
+        for table, column in (("core_pull_facts", "built_at"), ("core_pull_decision", "shown_facts_built_at")):
+            update = sql.SQL("UPDATE hub.{} SET {} = %s WHERE repo_id = %s AND number = %s")
+            owner.execute(update.format(sql.Identifier(table), sql.Identifier(column)), (old, repo, LAST))
+    elif why == "changed":
+        owner.execute(
+            "UPDATE hub.core_pull SET changed_at = changed_at + interval '1 second' WHERE repo_id = %s AND number = %s",
+            (repo, LAST),
+        )
+    else:
+        owner.execute(THROTTLED, (repo,))
+    counted = decide.sweep(_context(hub_pool, clock, *ALL_ON))
+    marks = _marks(owner)
+    assert marks[LAST] is True
+    assert counted[decide.AGED] == (len(marks) if why == "throttled" else 1)
+    assert sum(marks.values()) == counted[decide.AGED], "a view of facts that decide stays unmarked"
+    assert (_rows(owner, repo)[LAST], _versions(owner, LAST)) == (before, versions)
+    stored = "SELECT shown_rules FROM hub.core_pull_decision ORDER BY repo_id, number"
+    views = owner.execute(stored).fetchall()
+    assert decide.age(hub_pool, clock()) == (0, []), "the step finds nothing twice"
+    assert owner.execute(stored).fetchall() == views
+    with hub_pool.connection() as connection, connection.transaction():
+        found = decide.decided(connection, repo, LAST, clock(), Switches("dev", frozenset(ALL_ON)))
+    assert found == decide.Decision("unknown", None, ("facts",))
+
+
+def test_views_that_age_together_are_all_marked_and_a_newer_decision_keeps_its_own(
+    owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]]
+) -> None:
+    """More views than `decide.AGED_BATCH`; the view of a decision written after the step read it is left alone."""
+    repo = _many(owner, hub_pool)
+    late = NOW + timedelta(seconds=hubfacts.MAX_AGE_S)
+    built = NOW - timedelta(minutes=1)
+    expires = decide._expires_in(hub_pool, NOW)
+    assert expires == hubfacts.MAX_AGE_S - 60
+    with hub_pool.connection() as connection, connection.transaction():
+        keys = {"oldest": NOW, "repo": repo, "number": LAST - 1, "most": 5}
+        [(_repo, number, read_at, view, newer, org)] = connection.execute(decide._AGED, keys).fetchall()
+        assert (number, newer, org) == (LAST, False, ORG)
+        params = ([repo], [number], [read_at - timedelta(seconds=1)], [Jsonb(tree.refreshed(view))])
+        assert connection.execute(decide._MARK_AGED, params).rowcount == 0
+    owner.execute(  # the hub built newer facts of one of them, which a pass then decides at once
+        "UPDATE hub.core_pull_facts SET built_at = %s WHERE repo_id = %s AND number = %s", (late, repo, LAST)
+    )
+    assert decide.age(hub_pool, late) == (LAST - FIRST_COPY + 2, [(repo, LAST)])
+    assert set(_marks(owner).values()) == {True}
+    assert decide._expires_in(hub_pool, late) is None
+    counted = decide.sweep(_context(hub_pool, FixedClock(built), *ALL_ON), batch=False)
+    assert counted == {}
+
+
+REPO_SET, PULL_SET, FACTS_SET = (
+    "UPDATE hub.core_repo SET {} WHERE id = %s",
+    "UPDATE hub.core_pull SET {} WHERE repo_id = %s AND number = 7",
+    "UPDATE hub.core_pull_facts SET {} WHERE repo_id = %s",
+)
+
+
+def test_a_repository_that_can_be_read_again_restores_only_the_views_of_facts_that_decide(
+    owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]]
+) -> None:
+    """`decide._readable`: the view of the very same facts is stored as before its mark, in one step for all; one of
+    facts of another base, of a newer build or of facts no decision takes (`hubfacts.fresh`) stays marked until its
+    decision, which every one of them gets."""
+    repo, now = _many(owner, hub_pool), NOW + timedelta(seconds=1)
+    owner.execute("UPDATE hub.core_pull_decision SET repo_revision = %s", (_repo_revision(owner, repo),))
+    stored = "SELECT number, shown_rules FROM hub.core_pull_decision WHERE shown_facts_built_at IS NOT NULL"
+    before = dict(owner.execute(stored).fetchall())
+    owner.execute(THROTTLED, (repo,))
+    assert decide.age(hub_pool, now) == (len(before), [])
+    assert decide._readable(hub_pool, now, records=False) == [], "it cannot be read yet"
+    owner.execute(
+        "UPDATE hub.core_repo SET reader = 'ok', reader_reset_at = NULL, reconcile_seconds = 60 WHERE id = %s", (repo,)
+    )
+    changed: dict[int, LiteralString] = {
+        LAST: "base_ref = 'main'",
+        LAST - 1: "built_at = built_at + interval '1 second'",
+        LAST - 2: "facts = facts - 'heavy_rows_v2'",
+    }
+    update = sql.SQL("UPDATE hub.core_pull_facts SET {} WHERE repo_id = %s AND number = %s")
+    for number, change in changed.items():
+        owner.execute(update.format(sql.SQL(change)), (repo, number))
+    assert decide._readable(hub_pool, now, records=False) == [(repo, number) for number in sorted(before)]
+    marks = _marks(owner)
+    assert {number for number, marked in marks.items() if marked} == set(changed)
+    after = dict(owner.execute(stored).fetchall())
+    assert {number: after[number] for number in after if number not in changed} == {
+        number: before[number] for number in before if number not in changed
+    }
+    assert decide._readable(hub_pool, now, records=False) == [(repo, number) for number in sorted(changed)]
+
+
+@pytest.mark.parametrize(
+    ("statement", "seconds"),
+    [
+        (None, 0),
+        (None, 540),
+        (None, 541),
+        (PULL_SET.format("changed_at = changed_at + interval '1 day'"), 0),
+        (PULL_SET.format("head_sha = repeat('b', 40)"), 0),
+        (FACTS_SET.format("failure = 'timeout'"), 0),
+        (FACTS_SET.format("source_read_at = source_read_at - interval '1 day'"), 0),
+        (THROTTLED, 0),
+        (REPO_SET.format("reader = 'not_configured', reconcile_seconds = NULL"), 0),
+        (REPO_SET.format("read_error = 'forbidden'"), 0),
+        (REPO_SET.format("read_failure = 'timeout', read_failure_at = now()"), 0),
+        (REPO_SET.format("read_failure = 'rate_limited', read_failure_at = now()"), 0),
+    ],
+)
+def test_the_ageing_step_finds_exactly_the_facts_a_decision_refuses(
+    owner: psycopg.Connection[Any],
+    hub_pool: ConnectionPool[psycopg.Connection[Any]],
+    statement: LiteralString | None,
+    seconds: int,
+) -> None:
+    """`decide._STALE` is `hubfacts.current` in SQL: whatever one of them refuses, the other does."""
+    repo = _seed(owner)
+    _view(owner, hub_pool, repo, NOW)
+    if statement is not None:
+        owner.execute(statement, (repo,))
+    now = NOW + timedelta(seconds=seconds)
+    row = owner.execute(
+        "SELECT p.head_sha, f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
+        " r.read_error, r.read_failure FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+        " JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number WHERE p.repo_id = %s",
+        (repo,),
+    ).fetchone()
+    assert row is not None
+    stale = not hubfacts.current(row, now)
+    assert decide.age(hub_pool, now)[0] == int(stale)
+    assert _marks(owner) == {OPEN_WITH_FACTS: stale}
+
+
+def _check(owner: psycopg.Connection[Any], repo: UUID, ident: int, conclusion: str, *, head: str, at: Any) -> None:
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, read_at) VALUES (%s, %s, %s, %s, 'check_run', 'CI', %s, 'completed', %s, %s, %s)",
+        (uuid7(), ORG, repo, head, f"check {ident}", conclusion, ident, at),
+    )
+
+
+def _view(
+    owner: psycopg.Connection[Any], pool: ConnectionPool[psycopg.Connection[Any]], repo: UUID, at: Any
+) -> tuple[decide.Decision, Any, Any]:
+    """Decide at `at`: the decision, the view it stored and the time of the facts behind it."""
+    with pool.connection() as connection, connection.transaction():
+        found = decide.decided(connection, repo, OPEN_WITH_FACTS, at, Switches("dev", frozenset(ALL_ON)))
+    assert found is not None
+    [(view, built)] = owner.execute(
+        "SELECT shown_rules, shown_facts_built_at FROM hub.core_pull_decision WHERE repo_id = %s AND number = %s",
+        (repo, OPEN_WITH_FACTS),
+    ).fetchall()
+    return found, view, built
+
+
+def test_a_new_decision_on_fresh_facts_of_the_old_base_shows_nothing_of_it_and_stays_as_it_was(
+    owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]]
+) -> None:
+    """Review 2 of #4664: a pull request retargeted at an unchanged commit while its facts are fresh. Red before: the
+    view of the new decision named the new base and showed the outcomes of the facts of the old one with their time.
+    The decision itself is the one of the same rows without this check; facts of the new base show again."""
+    repo = _seed(owner)
+    _found, before, built = _view(owner, hub_pool, repo, NOW)
+    assert (before["base"], before["refreshing"], built) == ("develop", False, NOW - timedelta(minutes=1))
+    owner.execute(
+        "UPDATE hub.core_pull SET base = 'staging' WHERE repo_id = %s AND number = %s", (repo, OPEN_WITH_FACTS)
+    )
+    row = owner.execute(decide.row_statement(classes=False, records=False), (repo, OPEN_WITH_FACTS)).fetchone()
+    assert row is not None
+    alone = decide.decision_of(row, str(row[16]), "staging", NOW)
+    assert (alone.aged, alone.shown is None) == (False, False), "the decision is made on these facts, as before"
+    found, view, at = _view(owner, hub_pool, repo, NOW)
+    assert (found.verdict, found.assessed_sha, found.blockers, found.rules) == (
+        alone.verdict, alone.assessed_sha, alone.blockers, alone.rules,
+    )  # fmt: skip
+    assert at is None
+    assert view == tree.view(alone.branches or tree.of_branches((), HEAD), "staging")
+    owner.execute("UPDATE hub.core_pull_facts SET base_ref = 'staging' WHERE repo_id = %s", (repo,))
+    _found, view, at = _view(owner, hub_pool, repo, NOW)
+    assert (view["base"], view["refreshing"], at) == ("staging", False, built)
+
+
+def test_the_view_names_exactly_the_checks_its_facts_read(
+    owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]]
+) -> None:
+    """`decide._EXCUSED`, KONZEPT E-101: the checks of the head and of GitHub's merge commit the facts read, whatever
+    was read again since without a change, and none that turned red after them, so no request compares these times."""
+    repo, merged = _seed(owner), "c" * 40
+    before, late = NOW - timedelta(minutes=10), NOW + timedelta(hours=1)
+    owner.execute("UPDATE hub.core_pull_facts SET merge_sha = %s WHERE repo_id = %s", (merged, repo))
+    for ident, conclusion, head in ((1, "failure", HEAD), (2, "success", HEAD), (3, "skipped", merged)):
+        _check(owner, repo, ident, conclusion, head=head, at=before)
+    _check(owner, repo, 4, "failure", head=merged, at=NOW)  # of a later build of the facts
+    _check(owner, repo, 5, "failure", head="d" * 40, at=before)
+    owner.execute("UPDATE hub.core_check SET read_at = %s WHERE repo_id = %s AND github_id = 1", (NOW, repo))
+
+    def excused(at: Any) -> dict[int, str]:
+        return {one[1]: one[4] for one in _view(owner, hub_pool, repo, at)[1]["excused"]}
+
+    assert excused(NOW) == {1: "not_applicable", 3: "not_applicable"}
+    assert excused(late) == {1: "unasked", 3: "not_applicable"}, "facts too old keep what the view before names"
+    owner.execute("UPDATE hub.core_pull_decision SET shown_rules = NULL, shown_facts_built_at = NULL")
+    assert excused(late) == {3: "not_applicable"}, "without it only what the row's own time proves"
+    # a check that turns red between the decision's read and this one moved the pull request: it excuses nothing
+    keys = {"repo": repo, "number": OPEN_WITH_FACTS, "head": HEAD, "built": NOW - timedelta(minutes=1), "fresh": True}
+    changed = _changed_at(owner, repo)
+    _check(owner, repo, 6, "failure", head=HEAD, at=NOW)
+    rows = owner.execute(decide._EXCUSED, {**keys, "changed": changed}).fetchall()
+    assert [row[5] for row in rows] == [3]
+
+
+@pytest.mark.parametrize("statement", ["_EXCUSED", "_KEPT_VIEW"])
+def test_a_statement_that_fails_for_the_view_neither_loses_nor_changes_the_decision(
+    owner: psycopg.Connection[Any],
+    hub_pool: ConnectionPool[psycopg.Connection[Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    statement: str,
+) -> None:
+    """Red before: the error of PostgreSQL ended the transaction of the decision with the view (`decide.page_view`). The
+    savepoint takes it: the decision is stored, and the page keeps the view of before while the kept one can be read."""
+    repo = _seed(owner)
+    late = NOW + timedelta(hours=1)
+    _whole, fresh, built = _view(owner, hub_pool, repo, NOW)
+    whole, before, _built = _view(owner, hub_pool, repo, late)
+    owner.execute("UPDATE hub.core_pull_decision SET shown_rules = %s WHERE repo_id = %s", (Jsonb(fresh), repo))
+    monkeypatch.setattr(decide, statement, "SELECT 1 / 0")
+    found, view, at = _view(owner, hub_pool, repo, late)
+    assert (found, found.rules, found.stored) == (whole, whole.rules, True)
+    assert _rows(owner, repo)[OPEN_WITH_FACTS][:4] == (HEAD, None, "unknown", ["facts"])
+    assert (view, at) == ((before, built) if statement == "_EXCUSED" else (None, None))
 
 
 def test_the_number_of_blockers_is_kept_with_every_write_of_a_decision(owner: psycopg.Connection[Any]) -> None:
@@ -381,7 +782,16 @@ def _before(owner: psycopg.Connection[Any], freezing: bool, existing: bool) -> i
     return _freeze_revision(owner)
 
 
-class _Freezing:
+class _Wrapped:
+    """A connection of the pool whose statements a test sees first; its savepoints are the connection's own."""
+
+    connection: Any
+
+    def transaction(self) -> Any:
+        return self.connection.transaction()
+
+
+class _Freezing(_Wrapped):
     """A connection on which the freeze changes (`freezing`) and commits right before the decision's write, after the
     decision read the freeze and its revision."""
 
@@ -531,7 +941,7 @@ def _repo_revision(owner: psycopg.Connection[Any], repo: UUID) -> int:
     return int(row[0])
 
 
-class _ReadFailing:
+class _ReadFailing(_Wrapped):
     """A connection on which the reader commits a read error of the repository right before the decision's write,
     after the decision read the repository's row and its revision."""
 
@@ -639,14 +1049,16 @@ def test_an_older_reader_state_that_waited_on_the_newer_decision_writes_nothing(
     assert _rows(owner, repo)[OPEN_WITH_FACTS][:4] == (HEAD, None, "unknown", ["facts"])
 
 
-def _record(owner: psycopg.Connection[Any], repo: UUID, head: str, run: int, blockers: int) -> None:
-    """A review record of `run` at `head` with `blockers` merge blockers, as the records storage keeps it."""
+def _record(owner: psycopg.Connection[Any], repo: UUID, head: str, run: int, blockers: int) -> UUID:
+    """A review record of `run` at `head` with `blockers` merge blockers, as the records storage keeps it; its ID."""
+    ident = UUID(str(uuid7()))
     owner.execute(
         "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
         " passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, %s, 'review', %s, %s, %s, %s, %s, 1,"
         " ARRAY['model-x'], %s, 0, 0)",
-        (uuid7(), ORG, uuid7(), repo, OPEN_WITH_FACTS, head, uuid7(), uuid7(), NOW, run, blockers),
+        (ident, ORG, uuid7(), repo, OPEN_WITH_FACTS, head, uuid7(), uuid7(), NOW, run, blockers),
     )
+    return ident
 
 
 def _classes_decided(pool: ConnectionPool[psycopg.Connection[Any]], repo: UUID) -> decide.Decision:
@@ -726,7 +1138,7 @@ def test_an_older_computation_never_replaces_the_decision_of_a_newer_one(
     assert _write(owner, repo, newer) == 1  # the newer one's own repetition still writes
 
 
-class _Moving:
+class _Moving(_Wrapped):
     """A connection on which another writer moves the pull request's `changed_at` right before the decision's write,
     after the decision read its inputs (a check or a review record that arrived meanwhile)."""
 

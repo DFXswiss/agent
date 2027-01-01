@@ -12,7 +12,8 @@
     ["result", "text"],
     ["ignored_until", "timestamp with time zone"],
     ["ignored_unreadable", "boolean"],
-    ["gone_at", "timestamp with time zone"]
+    ["gone_at", "timestamp with time zone"],
+    ["maximum", "double precision"]
   ],
   "primary_key": ["repo_id", "branch", "list", "entry"],
   "closed": [

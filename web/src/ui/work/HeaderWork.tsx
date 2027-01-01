@@ -335,7 +335,7 @@ export function SearchBox({ org, onDone }: { readonly org: string; readonly onDo
         id={`${id}-field`}
         type="search"
         role="combobox"
-        className="min-h-11 w-full min-w-0 rounded border border-theme-border-strong bg-theme-surface px-2 text-sm text-theme-text sm:w-48 lg:w-64"
+        className="min-h-11 w-full min-w-0 rounded border border-theme-border-strong bg-theme-surface px-2 text-sm text-theme-text sm:w-48 lg:w-full"
         value={text}
         maxLength={SEARCH_MAX}
         placeholder={t('worknav.search.placeholder')}
@@ -505,8 +505,11 @@ function CreateButton({ org }: { readonly org: string }) {
 
 export default function HeaderWork({ org }: { readonly org: string }) {
   return (
-    <div className="flex min-w-0 items-center gap-2" data-testid="work.header">
-      <div className="max-sm:hidden">
+    // from `lg` the search is 256 px wide and gives up width down to 160 px where the bar needs it for the control of
+    // the open page (ADR-4707); everything else here has a fixed width, so the box never gets narrower than its
+    // controls
+    <div className="flex min-w-min items-center gap-2 max-lg:shrink-0" data-testid="work.header">
+      <div className="max-sm:hidden lg:grid lg:grid-cols-[minmax(10rem,16rem)]">
         <SearchBox org={org} />
       </div>
       <SearchButton org={org} />

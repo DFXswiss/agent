@@ -14,6 +14,9 @@ in GitHub's archive. The listing of the commit is kept for the next operation (`
 to GitHub's archive: a file the repository's `.gitattributes` leaves out of archives (`export-ignore`) is there, as it
 is in a clone, and none is rewritten (`export-subst`).
 
+With `mirror` the same fetch asks the Git mirror of the local network first (`gitmirror`, ADR-4717): its answer gets
+exactly these checks, and whatever is wrong with it leads to the fetch from GitHub.
+
 Where the protocol does not give the commit, GitHub's tarball is downloaded and rewritten (`tarsafe.repack`, the checks
 of an untrusted archive): one request against the account's quota, whose refusal is the one the session sees.
 
@@ -34,7 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agent_runner import bulkio
-from agent_runner.github import gitdata, gitobj, gitwire, quota, snapshot, tarsafe
+from agent_runner.github import gitdata, gitmirror, gitobj, gitwire, quota, snapshot, tarsafe
 from agent_runner.github.client import GitHubClient
 from agent_runner.operations.rules import CHECKOUT_LIMITS
 
@@ -117,14 +120,37 @@ async def _fetched(github: GitHubClient, repo: str, sha: str, into: Path) -> Arc
         return None
     finally:
         await bulkio.run(answer.unlink, missing_ok=True)
+    return await _told(github, repo, sha, into, (stats, commit, listing))
+
+
+async def _told(
+    github: GitHubClient, repo: str, sha: str, into: Path, laid: tuple[tarsafe.Stats, quota.Commit, bytes]
+) -> Archive:
+    """The archive `_laid` wrote to `into`; what it says of the commit answers later questions."""
+    stats, commit, listing = laid
     gitdata.learned(github, repo, {sha: commit})
     await gitdata.keep_listing(github, repo, sha, listing)
     return Archive(into, stats)
 
 
-async def plain(github: GitHubClient, repo: str, sha: str, into: Path) -> Archive:
+async def _mirrored(github: GitHubClient, repo: str, sha: str, into: Path, mirror: gitmirror.Reads) -> Archive | None:
+    """The plain tar of `sha` from the Git mirror, with the checks of GitHub's answer; None when it does not give it."""
+    answer = into.with_name(f"{into.name}.answer")
+    body = gitwire.fetch_request([sha], depth=1)
+    laid = await mirror.read(repo, body, answer, lambda: _laid(answer, into, sha), limit=ARCHIVE_LIMIT)
+    if laid is None:
+        await bulkio.run(into.unlink, missing_ok=True)
+        return None
+    return await _told(github, repo, sha, into, laid)
+
+
+async def plain(
+    github: GitHubClient, repo: str, sha: str, into: Path, *, mirror: gitmirror.Reads | None = None
+) -> Archive:
     """The plain tar of `sha` at `into` (module docstring)."""
-    fetched = await _fetched(github, repo, sha, into)
+    fetched = None if mirror is None else await _mirrored(github, repo, sha, into, mirror)
+    if fetched is None:
+        fetched = await _fetched(github, repo, sha, into)
     if fetched is not None:
         return fetched
     packed = into.with_name(f"{into.name}.gz")

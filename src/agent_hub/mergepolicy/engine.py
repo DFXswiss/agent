@@ -77,13 +77,15 @@ from agent_hub.mergepolicy.constraints import UNREAD, KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY
 from agent_hub.merging import policy
 from agent_hub.merging.policy import FACTS_PENDING, FROZEN, OUTSIDE, Assessment, Generation, Pinned
+from agent_hub.pulls import frames
 
 if TYPE_CHECKING:
     from agent_hub.evaluation.decide import Decision
 
-ENGINE = "8"
+ENGINE = "9"
 """The revision of the assessment's rules: raise it in the change that changes what a verdict means (8: a head that adds
-nothing to its base is never merged, `agent_hub.automerge.holds`)."""
+nothing to its base is never merged, `agent_hub.automerge.holds`; 9: rules documents change alone and with the release
+of an admin of the repository, `agent_hub.automerge.rulesrelease`)."""
 PERSON = "api"
 """The origin of a person's own request (`agent_hub.merging.requests.create`)."""
 ORDER = "merge_order"
@@ -193,6 +195,11 @@ def failing(found: contract.Assessment) -> tuple[str, ...]:
     """The codes of every rule of the assessment that fails or did not read, in the order of its stage: the first is
     `first_failing`, the request's reason as before; the rest are the further blockers a person is shown (ADR-1822)."""
     return tuple(rule.code for rule in found.rules if rule.outcome in ("fail", "unknown"))
+
+
+def follows(found: contract.Assessment) -> bool:
+    """Whether Review 2 is not there yet and follows the merge (`assess._feature_rules`)."""
+    return any(rule.code == "review2" and rule.outcome == "not_applicable" for rule in found.rules)
 
 
 AUTHORS = ("from_admin", "from_owner")
@@ -331,7 +338,8 @@ def judged(decision: Decision | None, request: Pinned, origin: str, refused: str
     if refused is not None:
         return Assessment(False, "", VERSION, None, (refused,), blockers=(refused, *decision.blockers))
     if decision.assessed_sha == request.head_sha and admitted(decision, origin):
-        return Assessment(True, request.head_sha, VERSION, decision.method, (), owned=decision.owned)
+        owned, after = decision.owned, decision.follows
+        return Assessment(True, request.head_sha, VERSION, decision.method, (), owned=owned, follows=after)
     reason = decision.blockers[0] if decision.blockers else withheld(decision.verdict, _from_admin(decision))
     head = decision.assessed_sha if decision.assessed_sha is not None else ""
     return Assessment(False, head, VERSION, None, (reason,), blockers=decision.blockers or (reason,))
@@ -410,7 +418,8 @@ class HubAssessor:
             return Assessment(False, "", VERSION, None, (refused,), blockers=(refused, *failing(found)))
         if passes(found, request, origin):
             owned = found.provenance.get("from_owner") is True  # the merge owner's exemption was lifted
-            return Assessment(True, request.head_sha, VERSION, found.provenance.get("merge_method"), (), owned=owned)
+            method = found.provenance.get("merge_method")
+            return Assessment(True, request.head_sha, VERSION, method, (), owned=owned, follows=follows(found))
         own = found.stage != "feature" or any(found.provenance.get(name) is True for name in AUTHORS)
         reason = found.first_failing or withheld(found.verdict, own)
         return Assessment(False, found.head_sha or "", VERSION, None, (reason,), blockers=failing(found) or (reason,))
@@ -419,8 +428,9 @@ class HubAssessor:
         """`assess` on the stored decision (`decided`, ADR-2363): the same read by the request's key names its origin
         and its pull request, the workgroup's kept constraints are checked as before, and the decision of the pull
         request is taken and stored in the same transaction (`agent_hub.evaluation.decide.decided`); `judged` answers
-        on it. Its generation is that of the facts the first read saw: a build kept between it and the decision's own
-        read differs from it, so the executor assesses once more instead of writing on an unnamed one."""
+        on it. Its generation is that of the facts in the decision's own read (`Decision.generation`), never of the
+        first one: a build kept between the two is what the decision judged, and a pull request without facts at the
+        first read would leave a passing answer without a generation, which the executor could not check."""
         from agent_hub.evaluation import decide  # noqa: PLC0415 - the decision imports this module
 
         switches = self.switches
@@ -433,7 +443,10 @@ class HubAssessor:
                 return Assessment(False, "", VERSION, None, ("pull_unknown",))
             refused = self.criteria(connection, request)
             decision = decide.decided(connection, cast(UUID, row[14]), int(row[15]), self.clock(), switches)
-        return replace(judged(decision, request, str(row[0]), refused), generation=generation_of(tuple(row)))
+        if decision is not None and decision.tell is not None:
+            frames.send([decision.tell])  # after the commit: the job finds this decision stored and tells nobody
+        generation = None if decision is None else decision.generation
+        return replace(judged(decision, request, str(row[0]), refused), generation=generation)
 
 
 def install(context: Any) -> bool:

@@ -190,6 +190,10 @@
             "rule": {
               "type": "boolean",
               "description": "automation.notice (contracts/changes/WM-14.md): a rule's notice"
+            },
+            "branches": {
+              "type": "boolean",
+              "description": "branch.red and branch.green (contracts/changes/ADR-4979.md): a listed branch turned red or is green again"
             }
           },
           "required": [
@@ -534,7 +538,7 @@
         },
         "agent_program": {
           "$ref": "#/$defs/agent_program",
-          "description": "contracts/changes/TASK-AGENT-PROGRAM.md: the agent program the task runs, for every task: the one of its combination, else the one the hub runs a task without a combination with; a client reads it and assumes no program of its own. Absent from an older hub"
+          "description": "contracts/changes/TASK-AGENT-PROGRAM.md: the agent program the task runs, for every task: the one of its combination, else the one the hub runs a task without a combination with; a client reads it and assumes no program of its own. The hub reads it from the row of the task, where it is kept, also for the device's task reads. Absent from an older hub"
         },
         "serving_org_id": {
           "$ref": "../common.json#/$defs/uuid",
@@ -1375,7 +1379,7 @@
               "type": "null"
             }
           ],
-          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a model rate limit, an overload or a server error ended) continues by itself; for a github_wait record (HOT-52: an operation waits for the GitHub account's quota) the time the operation is checked again, when it goes on by itself or is held again (ADR-1051 addendum of 2026-12-21) (null: unknown); absent for every other reason and from an older hub"
+          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a refusal of the model provider ended) continues by itself; for a github_wait record (HOT-52: an operation waits for the GitHub account's quota) the time the operation is checked again, when it goes on by itself or is held again (ADR-1051 addendum of 2026-12-21) (null: unknown); absent for every other reason and from an older hub"
         },
         "agent_state": {
           "type": "string",
@@ -1389,6 +1393,7 @@
             "starting",
             "failed",
             "paused",
+            "unknown",
             "closed",
             "none"
           ],
@@ -1403,6 +1408,7 @@
             "starting",
             "blocked",
             "paused",
+            "unknown",
             "pull",
             "none"
           ],
@@ -2113,7 +2119,7 @@
     },
     "session_access_decision": {
       "type": "object",
-      "description": "why a session runs on its model access: the newest decision of the hub for it (KONZEPT E-73, ADR-818 section 8; agent_hub.models.explain, from hub.access_decision). seq is the seq of the access order, trigger why the decision was made and decided_at when; applied false: the session's runner does not obey access orders, so the order is recorded and no placement (ADR-818 section 7). kind and source name the ordered access (kind null: none; source own: the owner's own record, shared: a further subscription, file: a token file, only in orders before 2026-12-27, null for platform and for an order without an access), wait the wait of the order and reason why the session got no access or waits. chosen is the subscription of the organization the session was placed on (source shared or file), else null; most_free whether the session runs on the chosen one (it was eligible and the order has no wait), it had a figure and no eligible candidate ranked before it (false for a session that keeps its subscription while another one became freer, for a session that waits on a used-up subscription, for a chosen one without a figure and without a chosen one): the hub says it, no client compares figures; in_flight whether the starts in flight decided (ADR-818 section 4): most_free holds by the rank and another eligible candidate had a higher free figure, which the sessions placed on it since its reading put behind the chosen one - false for every decision since the amendment of 2026-12-16, when no placement outweighs a higher figure any more; candidates every other subscription the decision looked at, the eligible ones first in the order of the choice (the rank descending, at an equal rank the fewest placements, then the key, then those without a figure by the fewest placements), then the excluded ones. Every figure is the one the decision was made with: no client computes one",
+      "description": "why a session runs on its model access: the newest decision of the hub for it (KONZEPT E-73, ADR-818 section 8; agent_hub.models.explain, from hub.access_decision). seq is the seq of the access order, trigger why the decision was made and decided_at when; applied false: the session's runner does not obey access orders, so the order is recorded and no placement (ADR-818 section 7). kind and source name the ordered access (kind null: none; source own: the owner's own record, shared: a further subscription, file: a token file, only in orders before 2026-12-27, null for platform and for an order without an access), wait the wait of the order and reason why the session got no access or waits. chosen is the subscription of the organization the session was placed on (source shared or file), else null; most_free and in_flight say what put the chosen one first in the order of the choice, at most one of them is true: in_flight that the counted sessions decided (another eligible candidate had no less free quota and more sessions), most_free that its free quota did. Both are false when the session does not run on the chosen one, for a session that keeps its subscription while another one ranks higher now, for a chosen one without a figure and without a chosen one: the hub says it, no client compares figures; candidates every other subscription the decision looked at, the eligible ones first in the order of the choice, then the excluded ones. Every figure is the one the decision was made with: no client computes one",
       "properties": {
         "seq": {
           "type": "integer",
@@ -2213,7 +2219,7 @@
     },
     "session_access_candidate": {
       "type": "object",
-      "description": "one subscription of the organization a decision of the model access looked at (ADR-818 sections 3, 4 and 8; agent_hub.models.explain): source shared (a further subscription) or file (a token file of the session's device, only in decisions before 2026-12-27), or source own - the session owner's own subscription, never with a name, listed while the decision compared it (eligible, with its figure) or excluded it because its provider refused its current version (reason blocked) or that version needs a login (reason token) (ADR-818 amendments 2026-12-16). It carries its name only where the pages show it to the reader - subscription_id of a further subscription that is the reader's own or that the list of GET /v1/me/subscriptions shows the reader, label of a token file for an active member of the session's organization while the verified platform log grants it the operator's subscriptions - and neither otherwise (source, provider and figures only). eligible false names the reason it was excluded; free_percent of an eligible one is its selection figure at the decision - the share left of its 5-hour window times the share left of its week, in percent and unrounded (ADR-818 section 3; the tighter week of Fable for a Fable session; null without a figure) -, of an excluded one the figure \"net free\" of GET /v1/me/subscriptions/summary (figure.free_percent), measured_at the time of the reading behind it, placements the sessions the hub had placed on it since that reading (a tie breaker only), rank the figure the choice compares (equal to free_percent of an eligible one; before 2026-12-16 the figure less 10 points per placement) and until the release of a used-up one. Never an owner, a sealed name or a token",
+      "description": "one subscription of the organization a decision of the model access looked at (ADR-818 sections 3, 4 and 8; agent_hub.models.explain): source shared (a further subscription) or file (a token file of the session's device, only in decisions before 2026-12-27), or source own - the session owner's own subscription, never with a name, listed while the decision compared it (eligible, with its figure) or excluded it because its provider refused its current version (reason blocked) or that version needs a login (reason token) (ADR-818 amendments 2026-12-16). It carries its name only where the pages show it to the reader - subscription_id of a further subscription that is the reader's own or that the list of GET /v1/me/subscriptions shows the reader, label of a token file for an active member of the session's organization while the verified platform log grants it the operator's subscriptions - and neither otherwise (source, provider and figures only). eligible false names the reason it was excluded; free_percent of an eligible one is its free quota at the decision in percent, unrounded (null without a figure), of an excluded one the figure \"net free\" of GET /v1/me/subscriptions/summary (figure.free_percent), measured_at the time of the reading behind it, placements the other sessions the decision counted for it, rank the value the choice compared - KONZEPT E-73 alone defines both, and a decision keeps the values of the rule it was made by - and until the release of a used-up one. Never an owner, a sealed name or a token",
       "properties": {
         "source": {
           "enum": [
@@ -2853,11 +2859,20 @@
         "sprint.state",
         "task.agent_offer",
         "automation.notice",
-        "deploy.attention"
+        "deploy.attention",
+        "measuring.standstill",
+        "workgroup.merge_constraints",
+        "branch.red",
+        "branch.green"
       ]
     },
     "notification_ref": {
       "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^(stale|disputed):(0|[1-9][0-9]{0,15})$",
+          "description": "workgroup.merge_constraints (ADR-1316 D-7): <cause>:<scope_seq of the newest settings event>, the hub keeps no current merge constraints of the workgroup wg_id"
+        },
         {
           "type": "string",
           "pattern": "^deploy:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[0-9a-f]{64}$",
@@ -2943,6 +2958,11 @@
           "type": "string",
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
           "description": "task.agent_offer and automation.notice (ADR-906 section 9, WM-14): <rule ID>:<offer ID> and <rule ID>:<run ID>"
+        },
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:(?:code|infrastructure|rows|unclear)(?:,(?:code|infrastructure|rows|unclear)){0,3}:[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}:[!-9;-~]{1,255}$",
+          "description": "branch.red and branch.green (ADR-4979): <red phase>:<causes>:<owner>/<name>:<branch>"
         }
       ],
       "description": "kept for clients of before E-58; clients read detail instead"
@@ -2950,6 +2970,41 @@
     "notification_detail": {
       "description": "the hub's split of ref per kind (03-api.md section 4.9, agent_hub.notifications.view); null for a ref of another form",
       "anyOf": [
+        {
+          "type": "object",
+          "description": "measuring.standstill (ADR-2852): the measuring run that stands still",
+          "properties": {
+            "run": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "run"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "workgroup.merge_constraints (ADR-1316 D-7): why the hub cannot merge for the workgroup wg_id - stale (the newest settings event has no published constraints: publish them) or disputed (publications of one event differ: save the settings again) - and the scope_seq of that settings event",
+          "properties": {
+            "cause": {
+              "type": "string",
+              "enum": [
+                "stale",
+                "disputed"
+              ]
+            },
+            "scope_seq": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "cause",
+            "scope_seq"
+          ],
+          "additionalProperties": false
+        },
         {
           "type": "object",
           "description": "deploy.attention (ADR-849 section 7): the target and the request ID of an open deploy request",
@@ -3558,6 +3613,45 @@
           ],
           "additionalProperties": false,
           "description": "automation.notice (WM-14): the rule and the run"
+        },
+        {
+          "type": "object",
+          "description": "branch.red and branch.green (ADR-4979): the red phase, its kinds of cause, and the repository and branch as GitHub names them, plain data of a bounded form",
+          "properties": {
+            "red": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "causes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "code",
+                  "infrastructure",
+                  "rows",
+                  "unclear"
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 4,
+              "uniqueItems": true
+            },
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+            },
+            "branch": {
+              "type": "string",
+              "pattern": "^[!-9;-~]{1,255}$"
+            }
+          },
+          "required": [
+            "red",
+            "causes",
+            "repo",
+            "branch"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -3589,7 +3683,9 @@
             "org_skills",
             "messages",
             "milestone",
-            "deploy"
+            "deploy",
+            "measuring",
+            "repo_branches"
           ]
         },
         "org": {
@@ -3628,6 +3724,16 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
           "description": "kind deploy (ADR-849 section 7): the request ID of the approval page"
+        },
+        "owner": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$",
+          "description": "kind repo_branches (ADR-4979): the GitHub owner of the repository whose branches the page shows"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,100}$",
+          "description": "kind repo_branches (ADR-4979): the name of that repository"
         }
       },
       "required": [
@@ -5519,6 +5625,10 @@
       "enum": ["24h", "3d", "7d", null],
       "description": "contracts/changes/PULLS-LINK-STATES.md: the stored age class, the largest bound the pull request is open for longer than, null within the first 24 hours; absent from an older hub"
     },
+    "pr_link_fork": {
+      "const": true,
+      "description": "contracts/changes/PR-LINK-FORK.md: the pull request is open and its branch is in a fork of a repository the platform coordinates, so the hub starts none of its checks and does not merge it; absent for every other link and from an older hub"
+    },
     "pr_link_row": {
       "description": "one pull-request link of a workgroup (ADR-084 section 1): the opaque tag under a workgroup epoch, the sealed body (null for a link an older runner registered), the task, and exactly one of the session whose device registered it after github.create_pull_request and the user who linked it by its address; nothing about the pull request is in clear; contracts/changes/PR-LINKS.md: a device's link carries the outcome its device reported (merged or closed, with GitHub's time) or a merge the hub booked from the conflict watch before (with the hub's time of the read until the device reports), both null while the pull request is open or nothing was reported; a person's link has none",
       "oneOf": [
@@ -5608,6 +5718,9 @@
             },
             "age": {
               "$ref": "#/$defs/pr_link_age"
+            },
+            "fork": {
+              "$ref": "#/$defs/pr_link_fork"
             },
             "person_id": {
               "$ref": "../common.json#/$defs/uuid",
@@ -5714,6 +5827,9 @@
             "age": {
               "$ref": "#/$defs/pr_link_age"
             },
+            "fork": {
+              "$ref": "#/$defs/pr_link_fork"
+            },
             "person_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "contracts/changes/PR-STALE-BY-PERSON.md: only in the list and in the link of the answer of POST /v1/workgroups/{wg}/pr-links, and only while the feature pulls_stale_by_person is on - the responsible person of the link by the hub's rule (assignee_id, else the task's assignee_id, else its owner_id, an agent read as its user), the person stale_people counts the link for"
@@ -5811,6 +5927,9 @@
             },
             "age": {
               "$ref": "#/$defs/pr_link_age"
+            },
+            "fork": {
+              "$ref": "#/$defs/pr_link_fork"
             },
             "person_id": {
               "$ref": "../common.json#/$defs/uuid",
@@ -7712,11 +7831,11 @@
         },
         "open_stuck": {
           "$ref": "../common.json#/$defs/count",
-          "description": "open tasks that are stuck: somebody must push them (category blocked except quota_wait and urgency_hold)"
+          "description": "open tasks that are stuck: somebody must push them (category blocked except quota_wait, urgency_hold and model_retry)"
         },
         "open_paused": {
           "$ref": "../common.json#/$defs/count",
-          "description": "open tasks waiting for model quota that continue by themselves (blocked/quota_wait; ADR-1148: blocked/urgency_hold, held while the free subscription quota of their organization is below the threshold of their urgency)"
+          "description": "open tasks that wait and continue by themselves (blocked/quota_wait: model quota; blocked/model_retry: the next try after a refusal of the model provider, ADR-4686; ADR-1148: blocked/urgency_hold, held while the free subscription quota of their organization is below the threshold of their urgency; ADR-4685: blocked/wake_pending and blocked/wake_unknown, whose agent the hub is waking for the end of a step)"
         },
         "open_pull": {
           "$ref": "../common.json#/$defs/count",
@@ -8527,7 +8646,7 @@
     },
     "auto_merge_reason": {
       "type": "string",
-      "description": "contracts/changes/ADR-695.md: a reason of auto-merge, exactly enums/auto-merge-reasons.json (the conditions in the order the hub checks them, then executor_unavailable, out_of_scope and constraints_unjudged - every condition holds but the hub cannot hand the attempt to its merge executor, WP-29a - then refused, outdated, stopped); without facts of the head the hub names why (read_throttled, read_failed, not_tied, not_core, not_read_yet, ADR-1316 P5), and unread stays only on a row a previous hub wrote",
+      "description": "contracts/changes/ADR-695.md: a reason of auto-merge, exactly enums/auto-merge-reasons.json (the conditions in the order the hub checks them, then heavy_rows, summary_missing, ready_writer_unavailable, ready_stopped and ready_unread, which hold only the Ready of a draft, then executor_unavailable, out_of_scope and constraints_unjudged - every condition holds but the hub cannot hand the attempt to its merge executor, WP-29a - then refused, outdated, stopped); without facts of the head the hub names why (read_throttled, read_failed, not_tied, not_core, not_read_yet, ADR-1316 P5), and unread stays only on a row a previous hub wrote",
       "enum": [
         "workgroup_off",
         "no_merge_account",
@@ -8558,10 +8677,17 @@
         "pr_text",
         "merge_criteria",
         "protected_path",
+        "rules_mixed",
+        "rules_release",
         "merge_method",
         "approvals",
         "named_checks",
         "quiet_time",
+        "heavy_rows",
+        "summary_missing",
+        "ready_writer_unavailable",
+        "ready_stopped",
+        "ready_unread",
         "executor_unavailable",
         "out_of_scope",
         "constraints_unjudged",
@@ -8572,7 +8698,7 @@
     },
     "auto_merge_read_detail": {
       "type": "object",
-      "description": "ADR-1316 P5 (agent_hub.automerge.reads): what the hub knows about a reason without facts of the head - source (hub: its own reader of the core repositories; device: the watching device's read of the facts, only on a link's state a hub before the hub-built facts of ADR-1316 P5 decided - kept (E-66) and served as stored until the hub decides the link again; a hub that builds the facts never writes it), GitHub's code of the failed read (the App client's code, or not_configured, not_installed, forbidden, alias_unmapped), its HTTP status and GitHub's own message (printable characters, at most 200), the time of the failed read (at), the points of the reader's budget remaining then and the time it reads again (reset_at), and for not_read_yet the period of the reader's reconciliation; only flags, codes, counts, times and GitHub's message, never a name, path or text of a repository",
+      "description": "with the reason constraints_unjudged (ADR-1316 D-7, agent_hub.mergepolicy.kept) only code and message: the cause - stale, disputed or unpublished - and one sentence of the hub that names it and the step that repairs it. Else ADR-1316 P5 (agent_hub.automerge.reads): what the hub knows about a reason without facts of the head - source (hub: its own reader of the core repositories; device: the watching device's read of the facts, only on a link's state a hub before the hub-built facts of ADR-1316 P5 decided - kept (E-66) and served as stored until the hub decides the link again; a hub that builds the facts never writes it), GitHub's code of the failed read (the App client's code, or not_configured, not_installed, forbidden, alias_unmapped), its HTTP status and GitHub's own message (printable characters, at most 200), the time of the failed read (at), the points of the reader's budget remaining then and the time it reads again (reset_at), and for not_read_yet the period of the reader's reconciliation; only flags, codes, counts, times and GitHub's message, never a name, path or text of a repository",
       "properties": {
         "source": {
           "type": "string",
@@ -8763,7 +8889,7 @@
           ]
         },
         "detail": {
-          "description": "ADR-1316 P5: what the hub knows about a reason without facts of the head (auto_merge_read_detail); absent with every other reason, so a client that knows no detail still reads those links (contracts/changes/ADR-695.md, rollout of the addendum of 2026-12-15)",
+          "description": "ADR-1316 P5: what the hub knows about a reason without facts of the head, or with constraints_unjudged why the hub keeps no current merge constraints of the workgroup and what repairs it (auto_merge_read_detail); absent with every other reason and with constraints_unjudged of a workgroup whose settings leave the merge to a person, so a client that knows no detail still reads those links (contracts/changes/ADR-695.md, rollout of the addendum of 2026-12-15)",
           "$ref": "#/$defs/auto_merge_read_detail"
         },
         "refusals": {
@@ -12245,6 +12371,159 @@
       ],
       "additionalProperties": false
     },
+    "merge_release_pull": {
+      "type": "object",
+      "description": "ADR-1153, amendment of 2026-12-30: whether one pull request of a core repository merges after a clean Review 1, with Review 2 following the merge, and by whose word.",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "base": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "merge_after": {
+          "description": "review1 while an admin released it, else inherit: the next level decides",
+          "enum": [
+            "review1",
+            "inherit"
+          ]
+        },
+        "set_by": {
+          "description": "the admin of the newest change, null while nobody set it",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "set_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "task": {
+          "description": "the release of a task of the pull request that holds in the place of its own, null without one",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "task_id": {
+                  "description": "null for a reader who does not read the task's workgroup",
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "set_by": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "set_at": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "task_id",
+                "set_by",
+                "set_at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "level": {
+          "description": "by whose word Review 2 follows the merge now, the first that says so: the release of the pull request, that of its task, the organization's setting; null while the hub waits for both reviews",
+          "enum": [
+            "pull",
+            "task",
+            "org",
+            null
+          ]
+        },
+        "releasable": {
+          "description": "whether the pull request takes a release: never a release pull request or one into staging or main",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "base",
+        "merge_after",
+        "set_by",
+        "set_at",
+        "task",
+        "level",
+        "releasable"
+      ],
+      "additionalProperties": false
+    },
+    "merge_release_task": {
+      "type": "object",
+      "description": "ADR-1153, amendment of 2026-12-30: whether an admin released the task, so that every pull request the task wrote to merges after a clean Review 1 and Review 2 follows the merge.",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "merge_after": {
+          "description": "review1 while an admin released it, else inherit: the next level decides",
+          "enum": [
+            "review1",
+            "inherit"
+          ]
+        },
+        "set_by": {
+          "description": "the admin of the newest change, null while nobody set it",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "set_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "task_id",
+        "merge_after",
+        "set_by",
+        "set_at"
+      ],
+      "additionalProperties": false
+    },
     "merge_grant": {
       "type": "object",
       "description": "ADR-1660: a merge grant of a workgroup - person_id may request merges of pull requests of repo into exactly base until until (null: no end); release is true exactly for a release base (staging, main); set and revoked by an active admin or a live merge manager of the organization (owner decisions of 2026-12-18 and 2026-12-29), never by a session; a revoked grant stays (revoked_by, revoked_at), and it stays valid when its setter stops being a manager",
@@ -12463,7 +12742,7 @@
           ]
         },
         "blockers": {
-          "description": "ADR-1822: every rule that blocked a refused request, in the order of the assessment, one line each (code and one sentence for a person); null when the request was not refused or was refused before the hub kept them",
+          "description": "ADR-1822: every rule that blocked a refused request, in the order of the assessment, one line each (code and one sentence for a person), behind merge_criteria also why the hub keeps no current merge constraints of the workgroup and what repairs it (merge_criteria_stale, merge_criteria_disputed, merge_criteria_unpublished; ADR-1316 D-7); null when the request was not refused or was refused before the hub kept them",
           "anyOf": [
             {
               "type": "array",
@@ -14125,7 +14404,7 @@
           "$ref": "../common.json#/$defs/time"
         },
         "hold": {
-          "description": "why the hub does not merge the head, and who can (contracts/changes/PULL-RECORDS-MERGE-HELD.md): reason the first open condition or why the merge executor took no request, merged_by person, or hub once nothing is open any more, at the time of the hub's build that says so; null while nothing holds it, it is not open or the hub merges nothing outside the core repositories; absent from an older hub",
+          "description": "why the hub does not merge the head, and who can (contracts/changes/PULL-RECORDS-MERGE-HELD.md): reason the first open condition or why the merge executor took no request, merged_by person, or hub once nothing is open any more, at the time of the hub's build that says so; a write the hub was refused at the head comes first, ready_refused while it is a draft and light_refused while its checks are not green, at the time the write was asked for, and a person does that step; null while nothing holds it, it is not open or the hub merges nothing outside the core repositories; absent from an older hub",
           "anyOf": [
             {
               "type": "object",

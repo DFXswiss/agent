@@ -23,7 +23,7 @@ from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK, verify_chain
 from agent_hub.ciplace import jobs, store
 from agent_hub.features import CI_CHECK_ANYWHERE
-from agent_hub.scheduler import load
+from agent_hub.scheduler import load, occupancy
 from agent_hub.scheduler.core import Candidate, Capacity, Load
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.ciplace.test_routes_timing import FIGURES
@@ -580,16 +580,20 @@ def test_a_stale_heartbeat_counts_from_the_last_heartbeat(scene: Moves) -> None:
     assert (found["state"], found["reason"]) == ("gone", "lost")  # no other device has room: back to its source
 
 
-@pytest.mark.parametrize("state", ["placed", "running"])
+@pytest.mark.parametrize(
+    ("state", "reported", "left"),
+    [("placed", "running", "running"), ("running", "ended", "ended"), ("running", "refused", "requested")],
+)
 def test_a_report_that_comes_before_the_job_s_step_is_never_overwritten(
-    scene: Moves, monkeypatch: pytest.MonkeyPatch, state: str
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, state: str, reported: str, left: str
 ) -> None:
     """Defect 5 of Review 1, in the job: the round read the placement of a lost target as due; before its step locks
     the row, the target's report commits (`running` for a placed check, `ended` for a running one). The step reads the
-    row again under its lock and the report wins: the running check is not placed anew, the ended one not `vm_lost`."""
+    row again under its lock and the report wins: the running check is not placed anew, the ended one not `vm_lost`.
+    One the target refuses then is `requested` again and left to the next round, which places it elsewhere."""
+    third = scene.device(ROOM)  # room elsewhere, so a placed check could be placed anew
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
-    third = scene.device(ROOM)  # room elsewhere, so a placed check could be placed anew
     answer = placed(scene, session)
     target = scene.room if answer["target_id"] == scene.room.id else third
     if state == "running":
@@ -602,7 +606,6 @@ def test_a_report_that_comes_before_the_job_s_step_is_never_overwritten(
         if device is not target:
             scene.desk.online(device, ROOM)
     real = store.due
-    reported = "running" if state == "placed" else "ended"
 
     def racing(db: Any, now: Any, online_seconds: int) -> list[store.Due]:
         found = real(db, now, online_seconds)
@@ -612,11 +615,17 @@ def test_a_report_that_comes_before_the_job_s_step_is_never_overwritten(
             store.report(other, UUID(target.id), body, now)
         return found
 
-    monkeypatch.setattr(store, "due", racing)
-    decided(scene)
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "due", racing)
+        decided(scene)
     found = poll(scene, answer["id"])
-    assert (found["state"], found["target_id"]) == (reported, target.id)
+    assert (found["state"], found["target_id"]) == (left, None if left == "requested" else target.id)
     assert found["reason"] is None
+    if left == "requested":
+        decided(scene)
+        found = poll(scene, answer["id"])
+        assert found["state"] == "placed"
+        assert found["target_id"] not in {target.id, scene.short.id}
 
 
 def test_one_round_decides_at_most_due_max_rows(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -714,19 +723,29 @@ def test_many_placements_of_one_target_are_polled_ordered_and_ended_within_their
     assert states().count("gone") == store.DUE_MAX
 
 
-def test_a_round_waits_for_no_audit_lock_another_transaction_holds(
+def test_a_round_places_while_another_transaction_holds_the_audit_lock(scene: Moves, migrated_db: HubDatabase) -> None:
+    """ADR-2964: a placement appends no audit row and takes the audit lock nowhere."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    answer = place(scene, session).json()
+    with _audit_lock_held(migrated_db):
+        assert decided(scene) == 1
+        assert poll(scene, answer["id"])["target_id"] == scene.room.id
+
+
+def test_a_round_skips_what_another_placement_holds_up(
     scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-1191: while another transaction holds the global audit lock, the job's step is only tried
-    (`try_audit_lock`): it is rolled back and skipped within the round's bound, the request stays `requested`, and the
-    next round after the holder let go places it."""
+    """While another transaction holds the placement lock, the job's step waits for it only briefly: it is rolled back
+    and skipped within the round's bound, the request stays `requested`, and the next round after the holder let go
+    places it."""
     monkeypatch.setattr(jobs, "STEP_RETRY_SECONDS", 0.05)
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
     answer = place(scene, session).json()
     skipped = jobs.SKIPPED
     with psycopg.connect(migrated_db.writer_url, autocommit=True) as holder, holder.transaction():
-        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (occupancy.LOCK,))
         assert decided(scene) == 0
         assert poll(scene, answer["id"])["state"] == "requested"  # the routes answer while the lock is held
     assert skipped + 1 == jobs.SKIPPED
@@ -872,8 +891,8 @@ def test_a_check_is_placed_by_cpu_ram_and_disk_and_never_by_a_number_of_vms(
 def test_a_request_the_job_cannot_place_ends_unplaced_after_the_hub_s_bound(
     scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 defect 1 (E-76): the bound of a request is the hub's. While another transaction holds the audit lock
-    for every try, a request within `store.UNPLACED_AFTER` stays `requested`; past it, the job's step that places
+    """Review 2 defect 1 (E-76): the bound of a request is the hub's. While another transaction holds the placement
+    lock for every try, a request within `store.UNPLACED_AFTER` stays `requested`; past it, the job's step that places
     nothing ends it `gone` `unplaced` without the lock, and its source runs it. The source cannot withdraw it: the
     cancel reason `withdrawn` is gone."""
     monkeypatch.setattr(jobs, "STEP_RETRY_SECONDS", 0.05)
@@ -881,7 +900,7 @@ def test_a_request_the_job_cannot_place_ends_unplaced_after_the_hub_s_bound(
     scene.desk.online(scene.short, FULL)
     answer = place(scene, session).json()
     with psycopg.connect(migrated_db.writer_url, autocommit=True) as holder, holder.transaction():
-        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (occupancy.LOCK,))
         assert decided(scene) == 0
         assert poll(scene, answer["id"])["state"] == "requested"  # within the bound
         scene.desk.hub.clock.advance(int(store.UNPLACED_AFTER.total_seconds()))
@@ -917,8 +936,6 @@ def test_switching_off_ends_the_requests_unplaced_and_lets_the_open_placements_f
     `running` and one `requested`: the job ends the request `gone` `unplaced` at once (its source runs it) and places
     nothing; the target still reads its two orders, claims the placed one, both end and are reported, the source reads
     the results, and the target's occupancy drops to nothing."""
-    from agent_hub.scheduler import occupancy  # noqa: PLC0415 - the scene's hub configures the scheduler
-
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
     waiting_placed = placed(scene, session, 1)
@@ -1007,8 +1024,8 @@ def _ok(response: Any) -> dict[str, Any]:
 def test_every_route_answers_while_another_transaction_holds_the_audit_lock(
     scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, free: str
 ) -> None:
-    """ADR-1191: each request of the five routes is sent while the audit lock is held, and the job places in the gaps
-    between two holds. The routes' write log rows wait for their place instead; the read log's pass appends them all
+    """ADR-1191: each request of the five routes is sent while the audit lock is held, and the job places between two
+    holds. The routes' write log rows wait for their place instead; the read log's pass appends them all
     afterwards, and the chain verifies. `free`: the switch `placement_free_figure` (ML-22), whose figure `room` and the
     job's placing read while it is on."""
     monkeypatch.setitem(load._bound, "placement_free_figure", free == "on")
@@ -1096,8 +1113,6 @@ def test_a_device_reads_and_reports_only_its_own_placements(scene: Moves) -> Non
 
 def test_a_placed_check_counts_in_its_target_s_occupancy(scene: Moves) -> None:
     """ADR-1452: an open placement is a work unit of its target, an ended one is not."""
-    from agent_hub.scheduler import occupancy  # noqa: PLC0415 - the scene's hub configures the scheduler
-
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
     answer = placed(scene, session)

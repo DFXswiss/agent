@@ -25,7 +25,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.agents.hosted_rows import ROWS
-from agent_hub.attention.derive import WORKING, agent_state
+from agent_hub.attention.derive import PULLS_UNHEARD, QUIET_WAITS, WORKING, agent_state
 
 Connection = psycopg.Connection[Any]
 IDLE, QUESTION, FAILED, STOPPED = "idle", "question", "failed", "stopped"
@@ -33,6 +33,7 @@ _OF_STATE: Mapping[str, str] = {
     "result": IDLE,
     "merge": IDLE,
     "pull": IDLE,
+    "unknown": IDLE,
     "question": QUESTION,
     "assigned": QUESTION,
     "failed": FAILED,
@@ -40,7 +41,9 @@ _OF_STATE: Mapping[str, str] = {
     "closed": STOPPED,
 }
 """The event of the state word of a record (`attention.derive.AGENT_STATES`); a task that starts, works or was never
-started has none."""
+started has none. `unknown` is the rest of a task whose end the hub cannot prove (`attention.derive.UNPROVEN`,
+ADR-4681): its turn ended like any other. The other record of that word, a task whose computer is silent
+(`attention.derive.PULLS_UNHEARD`), has none (`kind_of`)."""
 EVENTS_MAX = 100
 """The events one pass names; the rest stay for the next one."""
 SCAN_MAX = 500
@@ -50,8 +53,14 @@ then a pass by the schedule brings it, since each takes `EVENTS_MAX` of them."""
 
 
 def kind_of(category: str, reason: str) -> str | None:
-    """The event a new occasion of a record is, None for none. A pause inside `working` ends by itself soon."""
-    return None if category == WORKING else _OF_STATE.get(agent_state(category, reason))
+    """The event a new occasion of a record is, None for none. A pause inside `working` ends by itself soon, and so do
+    the waits for the wake of an agent and for the next try after a refusal of the model provider
+    (`attention.derive.QUIET_WAITS`). Whether the agent of a task whose computer is silent works is not known, and no
+    kind of `hub.orchestrator_watch.event` says that, so it is told neither as idle nor as failed; the next pass by the
+    schedule reads the state itself."""
+    if category == WORKING or (category, reason) in QUIET_WAITS or (category, reason) == PULLS_UNHEARD:
+        return None
+    return _OF_STATE.get(agent_state(category, reason))
 
 
 def led_by_other(task: str, user: str) -> str:

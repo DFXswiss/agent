@@ -168,20 +168,24 @@ def test_the_list_of_2026_12_14_is_valid_and_names_no_start() -> None:
     assert prices.runtime_charge(parsed, _held(12), HOUR_MS) == 12 * PER
 
 
-def test_the_list_of_2026_12_22_lacks_no_dfx_model_and_prices_the_added_ones_as_the_catalog() -> None:
-    """The list of 2026-12-14 with every model the example catalog (the hub's catalog of a release) offers through DFX
-    access and that list lacked - `claude-opus-5-6`, `claude-sonnet-5-6` and ten older models: the list lacks no DFX
-    model of the catalog (`cli.missing_models` finds none, so `agent-hub billing price-list add` takes it), and each
-    of the twelve added models stands at its catalog price. The models kept from 2026-12-14 keep their prices, also
-    where the catalog names another price; no start of its own, everything else unchanged."""
+FLASH_1214 = "deepseek/deepseek-v4.1-flash-1214"
+"""The model the example catalog gained through DFX access on 2026-12-31, after the list of 2026-12-22."""
+
+
+def test_the_list_of_2026_12_22_lacks_no_dfx_model_of_its_day_and_prices_the_added_ones_as_the_catalog() -> None:
+    """The list of 2026-12-14 with every model the example catalog (the hub's catalog of a release) offered through DFX
+    access on 2026-12-22 and that list lacked - `claude-opus-5-6`, `claude-sonnet-5-6` and ten older models: the list
+    lacks no DFX model the catalog had then (`cli.missing_models` finds only the model of 2026-12-31, which the list of
+    that day adds), and each of the twelve added models stands at its catalog price. The models kept from 2026-12-14
+    keep their prices, also where the catalog names another price; no start of its own, everything else unchanged."""
     new = json.loads((REPO / "docs/platform/billing/price-list-2026-12-22.json").read_text(encoding="utf-8"))
     before = json.loads((REPO / "docs/platform/billing/price-list-2026-12-14.json").read_text(encoding="utf-8"))
     catalog = json.loads((REPO / "contracts/model-catalog.example.json").read_text(encoding="utf-8"))
     parsed = prices.parse(new)
     assert parsed.valid_from is None
     config = cast(HubConfig, SimpleNamespace(model_catalog=parse_model_catalog(catalog)))
-    assert cli.missing_models(config, parsed) == []
-    added = cli.missing_models(config, prices.parse(before))
+    assert cli.missing_models(config, parsed) == [FLASH_1214]
+    added = [model for model in cli.missing_models(config, prices.parse(before)) if model != FLASH_1214]
     assert added == sorted(
         [
             "claude-opus-5-6",
@@ -202,6 +206,27 @@ def test_the_list_of_2026_12_22_lacks_no_dfx_model_and_prices_the_added_ones_as_
     for model in added:
         assert new["tokens"]["models"][model] == catalog["models"][model]["price_per_mtok"]
     kept = {key: value for key, value in new["tokens"]["models"].items() if key not in added}
+    assert {**new["tokens"], "models": kept} == before["tokens"]
+    assert {key: value for key, value in new.items() if key not in ("tokens", "note")} == {
+        key: value for key, value in before.items() if key not in ("tokens", "note")
+    }
+
+
+def test_the_list_of_2026_12_31_lacks_no_dfx_model_and_prices_the_added_one_as_the_catalog() -> None:
+    """The list of 2026-12-22 with the one model the example catalog gained through DFX access on 2026-12-31: it lacks
+    no DFX model of the catalog (`cli.missing_models` finds none, so `agent-hub billing price-list add` takes it), the
+    added model stands at its catalog price, every other price and everything else is as 2026-12-22, and it names no
+    start of its own."""
+    new = json.loads((REPO / "docs/platform/billing/price-list-2026-12-31.json").read_text(encoding="utf-8"))
+    before = json.loads((REPO / "docs/platform/billing/price-list-2026-12-22.json").read_text(encoding="utf-8"))
+    catalog = json.loads((REPO / "contracts/model-catalog.example.json").read_text(encoding="utf-8"))
+    parsed = prices.parse(new)
+    assert parsed.valid_from is None
+    config = cast(HubConfig, SimpleNamespace(model_catalog=parse_model_catalog(catalog)))
+    assert cli.missing_models(config, parsed) == []
+    assert cli.missing_models(config, prices.parse(before)) == [FLASH_1214]
+    assert new["tokens"]["models"][FLASH_1214] == catalog["models"][FLASH_1214]["price_per_mtok"]
+    kept = {key: value for key, value in new["tokens"]["models"].items() if key != FLASH_1214}
     assert {**new["tokens"], "models": kept} == before["tokens"]
     assert {key: value for key, value in new.items() if key not in ("tokens", "note")} == {
         key: value for key, value in before.items() if key not in ("tokens", "note")
@@ -325,6 +350,53 @@ def test_a_dedicated_mac_costs_its_minimum_hours_once(bill: Bill, assigned_ago: 
     assert [amount for _k, amount, _v, quantity in charges if "mac_request" in quantity] == [20_736_000]
     rest = sum(quantity["runtime_ms"] for _k, _a, _v, quantity in charges if "mac_request" not in quantity)
     assert rest == charged_ms + (0 if assigned_ago < timedelta(hours=24) else 1000)
+
+
+def test_a_price_that_begins_within_a_macs_item_leaves_its_minimum_alone(bill: Bill) -> None:
+    """The minimum ends 90 s and the price doubles 30 s before the end of an item of 120 s: 60 s at the old price, 30 s
+    at the new one, and the minimum once at the price of the item's begin."""
+    first, second = package_list(), package_list()
+    first["runtime"]["mac_minimum_hours"] = second["runtime"]["mac_minimum_hours"] = 24
+    second["runtime"]["per_package_hour"] = 0.144
+    session = _scene(bill, first)
+    now = bill.hub.clock()
+    bill.add_prices(second, now - timedelta(seconds=30), version=2)
+    _mac_request(bill, session, now - timedelta(hours=24, seconds=90))
+    assert bill.runtime(session, 120_000, vm_kind="mac", vm_id="mac-0a1b2c3d", size="mac") == ("ok", None)
+    found = bill.rows("SELECT part, amount_micro_usd, price_version FROM hub.charge ORDER BY part")
+    assert found == [(0, 14_400, 1), (1, 20_736_000, 1), (2, 14_400, 2)]
+
+
+@pytest.mark.parametrize(
+    ("later_minimum", "held", "charged_ms"),
+    [
+        (0, timedelta(hours=2), 0),  # a later list without a minimum: the 24 hours are paid, so they cover the hour
+        (0, timedelta(hours=24, minutes=30), HOUR_MS // 2),
+        (48, timedelta(hours=24, minutes=30), HOUR_MS // 2),  # one with a longer minimum: 24 hours were paid, not 48
+        (48, timedelta(hours=25), HOUR_MS),
+    ],
+)
+def test_a_later_list_leaves_the_minimum_an_assignment_paid(
+    bill: Bill, later_minimum: int, held: timedelta, charged_ms: int
+) -> None:
+    first, later = package_list(), package_list()
+    first["runtime"]["mac_minimum_hours"] = 24
+    later["runtime"]["mac_minimum_hours"] = later_minimum
+    session = _scene(bill, first)
+    assigned = bill.hub.clock()
+    _mac_request(bill, session, assigned)
+    mac: dict[str, Any] = {"vm_kind": "mac", "vm_id": "mac-0a1b2c3d", "size": "mac"}
+    bill.meter.until(assigned + timedelta(seconds=1))
+    assert bill.runtime(session, 1000, **mac) == ("ok", None)
+    bill.add_prices(later, bill.hub.clock(), version=2)
+    bill.meter.until(assigned + held)
+    assert bill.runtime(session, HOUR_MS, **mac) == ("ok", None)
+    found = bill.rows(
+        "SELECT price_version, quantity ? 'mac_request', (quantity->>'runtime_ms')::int, amount_micro_usd"
+        " FROM hub.charge ORDER BY origin_seq, part"
+    )
+    minimum = (1, True, 24 * HOUR_MS, 20_736_000)
+    assert found == [minimum, *([(2, False, charged_ms, charged_ms * 12 * PER // HOUR_MS)] if charged_ms else [])]
 
 
 def test_a_mac_without_a_minimum_or_a_request_is_charged_by_its_hours(bill: Bill) -> None:

@@ -38,5 +38,7 @@
       "events_next_before": 17
     }
   ],
-  "next_before": null
+  "next_before": null,
+  "waiting": [],
+  "waiting_next_before": null
 }

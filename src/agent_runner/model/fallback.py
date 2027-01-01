@@ -36,6 +36,11 @@ between the access kinds and looks for no other access. The occasion to act is t
    pending (`billing.pause.deferred`);
 5. **no access** - nothing is done here: the renewal withdraws the access (`model.gateways`).
 
+A suspended session without such a pause (the idle timer, a credit pause) whose turn waits for its continuation follows
+its order as well (`_align_suspended`, 2026-12-31): once a newer order names an access without a wait, the time the
+provider named on the former access holds it no more. Before, only a running session was aligned, so one suspended
+meanwhile kept the wait of the used-up subscription for hours after the hub had moved it to a free one.
+
 A session without an order - a hub that sends none (`subscriptions.api` below 6, ADR-818 section 7) or a session the
 device state does not list - is left as it is: it keeps what its gateway holds.
 
@@ -233,6 +238,28 @@ def _order(env: SessionEnv, session: LocalSession) -> orders.Order | None:
     return ordered.current(env, desired_of(env, session))
 
 
+async def _align_child(env: SessionEnv, session_id: str, order: orders.Order | None) -> None:
+    """A subagent is never paused: its turn ends on the provider's refusal and is continued (`model.retry`), not
+    before the end of the wait its order names."""
+    until, seq = (None, None) if order is None else (order.until, order.seq)
+    missing = order is not None and order.missing
+    async with env.transaction() as conn:
+        await retry.align(env, conn, session_id, until, seq, missing=missing)
+
+
+async def _align_suspended(env: SessionEnv, session: LocalSession) -> None:
+    """A suspended session without a pause of this module - by the idle timer or a credit pause - whose turn waits for
+    its continuation: the hub moves it like a running one, so a newer order that names an access without a wait
+    releases the time the provider named on the former one (`retry.align`), and `retry.run_once` resumes the session at
+    its own time. An order that waits or names no access releases nothing: a resume would only wait again."""
+    order = _order(env, session)
+    if session.depth > 0:
+        await _align_child(env, session.id, order)
+    elif order is not None and order.kind is not None and order.until is None:
+        async with env.transaction() as conn:
+            await retry.align(env, conn, session.id, None, order.seq)
+
+
 async def check(deliverer: Any, session: LocalSession) -> bool:
     """A running session without a pause (module docstring); True when it now holds its prompts. The occasion is the
     session's order and nothing this device knows (ADR-818 section 6): an order that names something its gateway
@@ -241,12 +268,7 @@ async def check(deliverer: Any, session: LocalSession) -> bool:
     wanted = desired_of(env, session)
     order = ordered.current(env, wanted)
     if session.depth > 0:
-        # a subagent is never paused: its turn ends on the provider's refusal and is continued (`model.retry`), not
-        # before the end of the wait its order names
-        async with env.transaction() as conn:
-            await retry.align(
-                env, conn, session.id, None if order is None else order.until, None if order is None else order.seq
-            )
+        await _align_child(env, session.id, order)
         return False
     if order is None or not ordered.away(env, session.model_access, wanted):
         if order is not None:
@@ -395,6 +417,12 @@ async def carry_on(deliverer: Any, session: LocalSession, pause: pauses.Pause) -
                     return waiting
     if waiting and not isinstance(outcome, (Resolved, ordered.Unserved)):
         return True
+    if waiting and pause.interrupted and isinstance(outcome, Resolved):
+        # the wait of many sessions ended at the same moment: the first answer on the access tells it for the others
+        until = await retry.held(env, session.id, outcome.key)
+        if until is not None:
+            await retry.report_hold(env, session.id, until)
+            return True
     # the order names an access: the resume provisions it, or - when the runner's check refuses it - reports that
     return await _continue(deliverer, session.id, pause)
 
@@ -545,9 +573,12 @@ async def _run(deliverer: Any, env: SessionEnv, context: Any) -> None:
                 held = await carry_on(deliverer, session, found)
             elif session.id in refused and not _ordered_first(env, session):
                 held = await renew(deliverer, session)
-            elif session.state in RUNNING:
+            elif session.state in RUNNING or (session.depth > 0 and session.state == "suspended"):
+                # a suspended subagent may wait for its continuation, whose time follows its order as well (`check`)
                 held = await check(deliverer, session)
             else:
+                if session.state in RESUMABLE:
+                    await _align_suspended(env, session)
                 held = False
         except Exception as exc:
             _line(env, f"model_fallback_failed session_id={session.id} error={type(exc).__name__}")

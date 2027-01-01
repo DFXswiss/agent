@@ -36,7 +36,9 @@ DELIVERY = "delivery"
 """The idle suspension of main sessions (`prompts.deliver`)."""
 SUBAGENTS = "subagents"
 """The idle suspension of subagent sessions (`subagents.controller`)."""
-CONSUMERS = (DELIVERY, SUBAGENTS)
+CONTEXTS = "contexts"
+"""The report of the sessions at rest (`contexts.rest`, ADR-4681)."""
+CONSUMERS = (DELIVERY, SUBAGENTS, CONTEXTS)
 
 COUNTS: Counter[str] = Counter()
 SEEN: dict[str, set[str]] = {consumer: set() for consumer in CONSUMERS}

@@ -122,5 +122,17 @@
   "field.points": "Story Points",
   "field.start_date": "Startdatum",
   "field.due_date": "Fälligkeitsdatum",
-  "text.deploy.attention": "Ein Produktions-Deploy in Workgroup „{wg}“ von „{org}“ wartet auf deine Freigabe"
+  "text.deploy.attention": "Ein Produktions-Deploy in Workgroup „{wg}“ von „{org}“ wartet auf deine Freigabe",
+  "text.measuring.standstill": "Ein Messlauf von „{org}“ kommt nicht voran – seine Seite sagt, seit wann und warum",
+  "text.workgroup.merge_constraints.stale": "Der Hub merget für Workgroup „{wg}“ in „{org}“ nichts: Die Merge-Regeln ihrer neuesten Einstellungen sind nicht veröffentlicht – veröffentliche sie auf ihrer Einstellungsseite",
+  "text.workgroup.merge_constraints.disputed": "Der Hub merget für Workgroup „{wg}“ in „{org}“ nichts: Die Merge-Regeln ihrer neuesten Einstellungen sind strittig – speichere ihre Einstellungen neu",
+  "text.workgroup.merge_constraints.unknown": "Der Hub merget für Workgroup „{wg}“ in „{org}“ nichts – ihre Einstellungsseite nennt die Ursache",
+  "text.branch.red": "Ein Branch von „{org}“ ist rot",
+  "text.branch.red.causes": "{branch} von {repo} ist rot – Ursache: {fields}",
+  "text.branch.green": "Ein Branch von „{org}“ ist wieder grün",
+  "text.branch.green.causes": "{branch} von {repo} ist wieder grün – Ursache war: {fields}",
+  "cause.code": "Code",
+  "cause.rows": "Zeile einer Liste",
+  "cause.infrastructure": "Infrastruktur",
+  "cause.unclear": "Unklar"
 }
