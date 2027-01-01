@@ -143,8 +143,10 @@ def _set_link(
     # the holds the setting did not write itself: beyond its rows, or of a row another transaction held, so it says
     # nothing when none moved (Review 2 of #4956)
     outside_hold.wake()
-    # the lists show the stored auto-merge of the links (`agent_hub.contexts.linkstates`): stored before the answer
-    linkstates.store_later(context.pool, wg, touched, now=now, online=context.config.device_online_seconds)
+    # the lists show the stored auto-merge of the links (`agent_hub.contexts.linkstates`): stored before the answer, that
+    # of the pull request's other links, of every workgroup, in the pass it wakes
+    online = context.config.device_online_seconds
+    linkstates.store_later(context.pool, wg, touched, now=now, online=online, setting=True)
     # after the commit: a taken-back `off`, new conditions or the end of a wait for a person (`personwaits.end`) let
     # the links be decided again at once - of every workgroup, since an `off` and a person's wait hold the pull request
     # for the links of every workgroup (`store.PULL_OFF`, `personwaits`)

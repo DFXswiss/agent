@@ -2879,7 +2879,8 @@ def set_link(
     that writes the rest at once (`records.outside_hold`). It ends the wait of the pull request for a person as well
     (`agent_hub.personwaits.end`), also when the setting stays as it is.
     The changed links go into `touched`: the caller stores what the lists show of them and the figures after the commit,
-    when the audit lock is not held any more (`agent_hub.contexts.linkstates.store_later`)."""
+    when the audit lock is not held any more (`agent_hub.contexts.linkstates.store_later`), and asks the job for the
+    other links of the pull request, which show its setting too (`agent_hub.contexts.linkstates.SETTINGS`)."""
     merge_grants.require_ask(connection, wg, user)
     found = connection.execute(
         "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE", (wg, epoch, tag)

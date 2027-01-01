@@ -101,6 +101,10 @@ def test_the_statements_of_a_pass_over_a_large_workgroup(checkpoints: Checkpoint
     assert stored(checkpoints, 0) == [(LINKS // OPEN_EVERY,)] == [(opened,)]
     a_pass = LinkStates()
     assert run(a_pass, "nothing changed") == 0
+    named = "SELECT epoch, tag FROM hub.pr_link WHERE wg_id = %s ORDER BY tag LIMIT %s"
+    some = checkpoints.outbox.desk.rows(named, checkpoints.scene.wg, linkstates.BATCH)
+    linkstates.SETTINGS.leave(UUID(checkpoints.scene.wg), [(row[0], row[1]) for row in some])
+    assert run(a_pass, "the links of the pull requests of a batch of settings") == 0
     assert run(a_pass, "every open pull request crosses a bound", 200) >= opened
     assert stored(checkpoints, 168) == [(opened,)]
 
