@@ -348,16 +348,20 @@ def test_the_registration_waits_for_no_archive_delivery_of_its_repository(scene:
     assert world.states()[FREE] == "archived"
 
 
-def open_again_and_no_longer_the_platforms(scene: Scene, number: int) -> None:
-    """The closed pull request `number` of the retired `FREE` is open, read before and not one of the platform: as one
-    the hub read while a webhook covered its repository."""
-    pull = scene.github.repos[FREE].pulls[number]
-    pull.state, pull.closed_at = "OPEN", None
-    scene.world.writer.execute(
-        "UPDATE hub.covered_pull SET state = 'open', closed_at = NULL, platform = false, due_at = NULL"
-        " WHERE number = %s",
-        (number,),
-    )
+def read_before_and_not_the_platforms(scene: Scene, number: int) -> None:
+    """The release pull request `number` of the retired `FREE`, which no registration names, is open, read and not one
+    of the platform: as one the hub read while a webhook covered its repository, which is retired since."""
+    world = scene.world
+    closed(scene, 21)
+    scene.github.repos[FREE].pulls[number] = ready(number)
+    assert kept_by_a_request(world, number)
+    take(world)
+    scene.run(5)
+    assert world.pull(number, "read_at IS NOT NULL, asked_at IS NOT NULL") == (True, True)
+    world.writer.execute("UPDATE hub.covered_pull SET platform = false, due_at = NULL WHERE number = %s", (number,))
+    world.writer.execute("UPDATE hub.covered_repo SET state = 'retired' WHERE full_name = %s", (FREE,))
+    take(world)
+    assert world.states()[FREE] == "retired"
 
 
 def test_a_retired_repository_is_brought_back_for_a_pull_request_the_hub_read_before(scene: Scene) -> None:
@@ -366,23 +370,27 @@ def test_a_retired_repository_is_brought_back_for_a_pull_request_the_hub_read_be
     was left in a repository nobody reads. The request makes its read due, and the due read brings the repository
     back; a read the reader put off itself does not."""
     world = scene.world
-    closed(scene, 21)
-    open_again_and_no_longer_the_platforms(scene, 21)
-    assert world.pull(21, "read_at IS NOT NULL, asked_at IS NOT NULL") == (True, True)
-    assert kept_by_a_request(world, 21)
-    assert (world.states()[FREE], world.pull(21, "platform, due_at")) == ("retired", (True, world.clock()))
+    read_before_and_not_the_platforms(scene, 23)
+    world.clock.advance(created.AGAIN_SECONDS + 1)  # its last ask is no read the reader still has in hand
+    assert kept_by_a_request(world, 23)
+    assert (world.states()[FREE], world.pull(23, "platform, due_at")) == ("retired", (True, world.clock()))
     take(world)
     assert world.states()[FREE] == "covered"
     scene.run(5)
-    assert ("pull", 21) in of(scene, FREE)
-    assert world.pull(21, "state, platform") == ("open", True)
+    assert ("pull", 23) in of(scene, FREE)
+    assert world.pull(23, "state, platform") == ("open", True)
     # the reader's own next try of a read, a fixed time after its ask, brings nothing back
     world.writer.execute("UPDATE hub.covered_repo SET state = 'retired' WHERE full_name = %s", (FREE,))
     world.writer.execute(
-        "UPDATE hub.covered_pull SET asked_at = %s, due_at = %s WHERE number = 21",
+        "UPDATE hub.covered_pull SET asked_at = %s, due_at = %s WHERE number = 23",
         (world.clock(), world.clock() + timedelta(seconds=store.CLAIM_SECONDS)),
     )
     world.clock.advance(store.CLAIM_SECONDS)
+    take(world)
+    assert world.states()[FREE] == "retired"
+    # and one that is due longer than the window brings nothing back either
+    world.writer.execute("UPDATE hub.covered_pull SET asked_at = NULL WHERE number = 23")
+    world.clock.advance(created.KEPT_WINDOW.total_seconds())
     take(world)
     assert world.states()[FREE] == "retired"
 
