@@ -125,7 +125,7 @@ def test_the_hub_decides_again_what_the_mirror_process_found_changed(
 def test_the_hub_reads_a_repository_the_mirror_process_asks_for(
     context: SimpleNamespace, writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Nobody takes from the queue of the mirror process, so nothing is put there; only the hub queues the read, once."""
+    """Nobody takes from the queue of the mirror process, so nothing is put there; the hub queues the read, once."""
     kept = DirtyQueue()
     monkeypatch.setattr(queue, "QUEUE", kept)
     writer.execute(f"LISTEN {duty.CHANNEL}")

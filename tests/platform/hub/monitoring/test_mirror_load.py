@@ -76,8 +76,8 @@ BRIEFLY = frozenset(
         "monitor.sweep",
     }
 )
-"""The jobs of ADR-4716 section 7 that run as they are; its seventh, `openpulls.sweep`, waits here like all others, which
-is the harder case."""
+"""The jobs of ADR-4716 section 7 that run as they are; its seventh, `openpulls.sweep`, waits here like all others,
+which is the harder case."""
 PROJECTED_S = 2.0
 RECONCILED_S = 120.0
 FOLDED_S = 60.0

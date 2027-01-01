@@ -1014,8 +1014,8 @@ def test_a_held_audit_lock_neither_holds_the_sweep_nor_loses_an_order(ops: Ops) 
 
 def test_the_sweep_gives_every_order_once_while_writers_queue_for_the_audit_lock(ops: Ops) -> None:
     """ADR-4716 section 7: the audit lock is never free and several writers wait for it; every pull request gets its
-    notice all the same, and none a second one. Red before: a decision only tried the lock, so it ended as `busy` and was
-    not left over for a pass that waits longer."""
+    notice all the same, and none a second one. Red before: a decision only tried the lock, so it ended as `busy`
+    and was not left over for a pass that waits longer."""
     scenes = [_idle(ops, name=f"{REPO}-{index}") for index in range(3)]
     for scene in scenes:
         _shown(ops, scene, "draft")

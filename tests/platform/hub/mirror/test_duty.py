@@ -289,8 +289,8 @@ def test_a_quiet_holder_keeps_its_session_and_its_duties(
 def test_a_failed_statement_after_a_look_costs_neither_the_session_nor_a_duty(
     hub_config: HubConfig, writer: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture
 ) -> None:
-    """`on_tick` uses the duty's own connection, whose session holds the locks: an error of the database there leaves the
-    same backend with every lock, and the jobs run on."""
+    """`on_tick` uses the duty's own connection, whose session holds the locks: an error of the database there leaves
+    the same backend with every lock, and the jobs run on."""
     runs = Runs()
     connected: list[int] = []
     failed: list[int] = []
