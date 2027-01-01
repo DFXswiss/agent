@@ -127,11 +127,13 @@ describe('add an existing account', () => {
   it('admits even when the name cannot be saved and the settled invitations cannot be read (ADR-073)', async () => {
     const { w, answer } = await world();
     const { bob } = w.others;
+    const INVITES = `GET /v1/orgs/${w.org}/invites`;
+    const [events, invites] = [w.client.routes.get('POST /v1/events')!, w.client.routes.get(INVITES)!];
     w.client.on('POST /v1/events', () => {
       throw new HubError('unavailable', 503);
     });
-    w.client.on(`GET /v1/orgs/${w.org}/invites`, () => {
-      throw new HubError('unavailable', 503);
+    w.client.on(INVITES, () => {
+      throw new HubError('forbidden', 403);
     });
     mount(w, members('/x'), `/o/${w.org}/members`);
     openAdmit();
@@ -140,10 +142,26 @@ describe('add an existing account', () => {
     await screen.findByTestId('members.admit.found');
     fireEvent.change(screen.getByTestId('members.admit.name'), { target: { value: 'Bob' } });
     fireEvent.click(screen.getByTestId('members.admit.submit'));
-    expect(await screen.findByTestId('members.admit.done')).toHaveTextContent(
-      'The name could not be saved – add it at the entry with "Enter name".',
-    );
+    const done = await screen.findByTestId('members.admit.done');
+    expect(done).toHaveTextContent('is a member now.');
+    // red on the old state: it said that every member sees the name, and nothing of the invitation
+    expect(done).not.toHaveTextContent('Every member sees the name');
+    const unnamed = screen.getByTestId('members.admit.unnamed');
+    expect(unnamed).toHaveAttribute('data-code', 'unavailable');
+    expect(unnamed).toHaveTextContent('The person is a member, but the name Bob was not saved. Reason:');
+    const unsettled = screen.getByTestId('members.admit.unsettled');
+    expect(unsettled).toHaveAttribute('data-code', 'forbidden');
+    expect(unsettled).toHaveTextContent('their open invitation could not be closed. Reason:');
     expect(w.world.state.member(bob.id)).not.toBeNull();
+    // each is tried again on its own; the words of the admission follow the name
+    w.client.on(INVITES, invites);
+    fireEvent.click(screen.getByTestId('members.admit.unsettled.again'));
+    await waitFor(() => expect(screen.queryByTestId('members.admit.unsettled')).toBeNull());
+    expect(screen.getByTestId('members.admit.unnamed')).toBeInTheDocument();
+    w.client.on('POST /v1/events', events);
+    fireEvent.click(screen.getByTestId('members.admit.unnamed.again'));
+    await waitFor(() => expect(screen.queryByTestId('members.admit.unnamed')).toBeNull());
+    expect(screen.getByTestId('members.admit.done')).toHaveTextContent('Every member sees the name');
   });
 
   it('shows a refused admission and closes on cancel', async () => {

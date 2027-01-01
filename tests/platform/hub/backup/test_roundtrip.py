@@ -64,13 +64,19 @@ RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
 the numbers of open sessions per workgroup and VM, counted from the restored sessions as delta rows (migration
 `20261222182519_session_active_order`), so the restored hub holds the source's numbers (`open_numbers`: the totals and
 the deltas summed, as the overview reads them; how they are split between the two tables depends on the folds)."""
-REFILLED_EXCLUDED = ("merge_obligation_open", "subscription_address_head", "subscription_usage_hour")
+REFILLED_EXCLUDED = (
+    "merge_obligation_open",
+    "subscription_address_head",
+    "subscription_usage_hour",
+    "wg_merge_constraints_state",
+)
 """The tables no export carries that the insert trigger of a restored table fills again from its restored rows: the
 links of the open merge obligations (migration `20261226171500_merge_obligation_open`), the
 current address per subscription record and organization, kept from the restored history `subscription_address`
-(migration `20261224090137_subscription_address_head`), and the token use of a subscription per hour, summed from the
-restored rows of `subscription_usage` (migration `20261225031248_subscription_usage_hour`), so the restored hub holds
-the source's rows."""
+(migration `20261224090137_subscription_address_head`), the token use of a subscription per hour, summed from the
+restored rows of `subscription_usage` (migration `20261225031248_subscription_usage_hour`), and what the kept merge
+constraints of a workgroup are worth, from its restored settings events and constraints (migration
+`20261231214800_merge_constraints_state`), so the restored hub holds the source's rows."""
 COMPUTED_EXCLUDED = "task_figure"
 """The table no export carries whose row the trigger of `hub.task` gives every restored task, still without a figure:
 the job `consumption.task_figures` computes them (migration `20261229023000_task_figures`)."""
@@ -138,8 +144,8 @@ def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: st
     """A restored hub holds of a table no export carries the source's open numbers for a recounted table (non-empty:
     the estate has open sessions, one of them on a VM), the source's numbers of the operations and its figures per
     session for their tables (non-empty as well), the source's rows for a refilled table (non-empty: the estate
-    has a stored subscription address and a row of token use) and its counts of the audit, else the seeded rows. No
-    change waits for a fold."""
+    has an open obligation, a subscription address, a row of token use and kept merge constraints) and its counts of
+    the audit, else the seeded rows. No change waits for a fold."""
     if table.endswith("_delta"):
         assert table_rows(target, table) == [], table
     if table in COUNTED_AUDIT:

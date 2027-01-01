@@ -12,9 +12,11 @@ import { TASK_STATES } from './countdown';
 import { codePoints, isDate } from './fields';
 import { GITHUB_ORG_RE, GITHUB_REPO_RE, STATUSES, URGENCIES } from './tickets';
 
-/** `view_filters.overview`: the three overviews of the open tasks or one of their finer situations (HOT-53). */
+/** `view_filters.overview`: the five overviews of the open tasks or one of their finer situations (HOT-53). */
 const OVERVIEWS = [
   'working',
+  'pending',
+  'unknown',
   'waiting',
   'no_agent',
   'answer',

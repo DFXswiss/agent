@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 from typing import Any, cast
 
+from agent_platform import refusals
 from agent_platform.account import Account, Names
 from agent_platform.batch import Built
 from agent_platform.commands import Context, Tree
@@ -146,7 +147,8 @@ def support_list(account: Account, wg: str | None) -> dict[str, Any]:
     for org in orgs:
         try:
             state = account.org_log(org).state
-        except PlatformError:
+        except PlatformError as error:
+            refusals.not_read("org", error, org_id=org)
             continue
         released = sorted((key, value) for key, value in state.support.items() if wg in (None, key))
         if not released:

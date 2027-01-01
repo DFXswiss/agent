@@ -1579,6 +1579,18 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
 - `ok`: the input is current and the condition does not hold.
 - From `stale_at` on, 150 s after the evaluation, a row counts as unknown whatever its state.
   A violation that was pending before such a gap starts anew, because nobody knows whether it lasted.
+- A period in which a rule or one of its series fired is kept with its begin and end once it is over (`hub.row_history`, [E-66](../KONZEPT.md#e-66)); the one that runs is the row itself, `firing` since `since`.
+
+**When a rule is evaluated.**
+
+- Once a minute: every rule, because the figures they are written over are sampled once a minute.
+- With its event: `agent-runner-hub-disconnected` ([E-105](../KONZEPT.md#e-105)).
+  The signal that a device was certified, connected, lost its connection or left wakes the job `alerts.connections`, which judges this rule alone; the state is stored and told within a second.
+  A connection whose heartbeat stops ends when `stream.presence_expire` ends it, and that is its event.
+  The job also wakes itself at the moment a pending row has lasted the rule's `for`.
+  A device that connects and is lost again before a pass ends its older violation all the same: the period in which it fired is kept, and the new violation waits for the whole `for` again.
+  On an empty or restored database the first event is judged too; until the first pass over every rule the others are `no_data` and ended, so the evaluation counts as unknown.
+- The pass once a minute is the safety net for the connections: a device that was certified, left or changed its connection and that it finds 15 s or more later is logged as a defect, `metric agent_alert_connection_missed_total` with the ID of the device.
 
 **Inputs.**
 
@@ -1591,7 +1603,7 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
 - `agent-hub-request-over-budget` and `agent-hub-statement-over-budget` hold no number of their own: as the two rules do, the pass compares the longest duration of each series in 15 minutes with the largest maximum the hub wrote for the same series in that time (`agent_hub_request_limit_seconds`, `agent_hub_statement_limit_seconds`).
   Of each measurement it keeps only the durations over their maximum, each with that maximum.
   `agent-hub-pulls-read-slow` takes its threshold from the default maximum (`agent_hub.http.maximum`).
-- The hub samples once a minute, Grafana's source every 15 s: a condition shorter than a minute can be seen by one of them alone.
+- The hub samples these figures once a minute, Grafana's source every 15 s: a condition shorter than a minute can be seen by one of them alone.
 
 **The rules the hub evaluates (34).**
 
@@ -1698,6 +1710,7 @@ The job `ops.alerts` writes the kinds `alert` and `alerts` from the stored rows 
 - `ref` is the rule and `name` its title in the hub's catalogue; the page puts both into the reader's language.
 - The row `more_series` of a rule (§6.5) is a note at the first of its items, no item of its own.
 - `alerts` is green only while the last evaluation holds, judged every rule the hub measures and found nothing that fires.
+  The last evaluation is that of the oldest row the hub lists, so a pass over the rule about the connections alone never prolongs it.
   It is `unknown` when the hub never evaluated and when the last evaluation has ended.
   It is `not_judged` while the evaluation holds and a rule the hub measures has a listed row that is `no_data`, whatever the reason (§6.5): its figures were too old, it has no series, or no history yet.
   Such a rule was not judged, so the line never says that no alert fires; `value` names how many of how many measured rules that are (`not_judged`, `rules`).
@@ -1743,8 +1756,8 @@ The job `ops.sources` has wakes of its own: every stored report, every pass of `
 It also runs at the moment the first of its items ends, and every 60 seconds as the safety net.
 How fast a source itself is noticed is the matter of its probe and its reports ([ADR-4755](../adr/4755-operations-sources-are-registered-and-report-to-the-hub.md)).
 
-Every stored evaluation of the alert rules wakes the job `ops.alerts`, which also runs at the moment the last evaluation ends, and every 60 seconds as the safety net.
-How fast an alert itself is noticed is the matter of the evaluation, once a minute (§6.5).
+Every pass of `alerts.evaluate` wakes the job `ops.alerts`, and so does one of `alerts.connections` that changed the list; it also runs at the moment the last evaluation ends, and every 60 seconds as the safety net.
+How fast an alert itself is noticed is the matter of the evaluation: once a minute, and for the rule about the connections with its event (§6.5).
 
 Wakes that follow each other closely are one pass: two passes of the count, two of the collection, two of the sources and two of the alerts begin at least 0.4 seconds apart.
 So many devices that report at once start at most 2.5 passes a second, and a change that takes both jobs still arrives in under a second.

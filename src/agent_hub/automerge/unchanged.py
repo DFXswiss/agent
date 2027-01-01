@@ -35,6 +35,9 @@ and one whose answer of the pull request GitHub may still change without an even
 answers neither `clean` nor `dirty` for one that is no draft, or its answer is older than the mirror's row or was asked
 within `standing.SETTLES_S` of the base's push.
 
+**What a renewal asks besides** (`hubfacts._renew`): whether the hub's base merge covers the pull request by now, while
+its kept facts are from before that and have no state of the base (`basestate.owed`). Then it is built once.
+
 A whole build runs at least every `WHOLE_S` all the same. The memory is the process's: after a restart every pull
 request is built once. No key of it decides anything: the facts, their age and what is due stay in the database.
 """

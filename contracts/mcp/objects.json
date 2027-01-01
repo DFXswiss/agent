@@ -565,6 +565,9 @@
               },
               "state": {
                 "$ref": "../common.json#/$defs/session_state"
+              },
+              "meaning": {
+                "$ref": "../common.json#/$defs/session_meaning"
               }
             },
             "required": [
@@ -794,6 +797,9 @@
               },
               "state": {
                 "$ref": "../common.json#/$defs/session_state"
+              },
+              "meaning": {
+                "$ref": "../common.json#/$defs/session_meaning"
               },
               "depth": {
                 "$ref": "../common.json#/$defs/count"
@@ -3771,6 +3777,9 @@
               },
               "state": {
                 "$ref": "../common.json#/$defs/session_state"
+              },
+              "meaning": {
+                "$ref": "../common.json#/$defs/session_meaning"
               },
               "model_id": {
                 "anyOf": [

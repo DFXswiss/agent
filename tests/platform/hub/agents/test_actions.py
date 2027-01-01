@@ -80,6 +80,7 @@ def test_the_agent_reads_and_changes_the_account_like_its_user(browser: FakeBrow
         "theme": "system",
         "work_notifications": {
             "assigned": True,
+            "branches": True,
             "changed": True,
             "conflict_fixes": True,
             "due": True,

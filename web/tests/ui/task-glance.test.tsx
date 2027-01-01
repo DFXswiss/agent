@@ -254,6 +254,15 @@ describe('the contract', () => {
     expect(glanceOf(fixture('no-pull'))!.usage).toMatchObject({ valueMicroUsd: 1500, inputTokens: 1200 });
     expect(glanceOf({ ...fixture('no-pull'), usage: { value_micro_usd: -1 } })).toBeNull();
   });
+
+  it('tells a task that goes on by itself from one that waits for a person, also after an older hub', () => {
+    const wait = { cause: 'test_vm', since: '2026-11-21T12:05:00.000Z' };
+    expect(glanceOf(fixture('pending'))).toMatchObject({ state: 'waiting', state_word: 'pending', wait });
+    const { state_word: _word, wait: _wait, ...older } = fixture('pending');
+    expect(glanceOf(older)).toMatchObject({ state: 'waiting', state_word: 'waiting', wait: null });
+    expect(glanceOf({ ...older, state_word: 'later' })).toBeNull();
+    expect(glanceOf({ ...older, wait: { cause: 'test_vm' } })).toBeNull();
+  });
 });
 
 describe('without a glance', () => {

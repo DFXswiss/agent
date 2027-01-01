@@ -1,6 +1,0 @@
-240e82ef,2026-12-29T22:18:11.789Z,4.1,,GET /v1/platform/fleet
-240e82ef,2026-12-29T22:18:49.673Z,4.9,,GET /v1/workgroups/{wg}
-240e82ef,2026-12-29T22:28:30.439Z,8.0,,POST /v1/platform/devices/{device}/retire
-240e82ef,2026-12-29T22:18:55.788Z,7.2,,POST /v1/platform/log
-240e82ef,2026-12-29T22:27:58.835Z,52.4,,PUT /v1/platform/devices/{device}/pause
-240e82ef,2026-12-29T22:28:23.497Z,5.5,,PUT /v1/platform/devices/{device}/vm-class
