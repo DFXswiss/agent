@@ -38,9 +38,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from functools import cache
 from typing import cast
 
+from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto import wrap as wrap_format
 from agent_hub.crypto.encoding import b64u_decode, require_keys
 from agent_hub.crypto.errors import fail
@@ -83,6 +85,36 @@ def revoked_agents(states: Iterable[OrgState]) -> frozenset[str]:
     return frozenset(
         p.id for p in agents if cast(int, p.gen) < newest.get(cast(str, p.parent), 0) or p.removed_by_owner
     )
+
+
+def require_full_agent(
+    state: OrgState, person: str, agent_id: str, renewal: object, now: datetime, others: Iterable[OrgState] = ()
+) -> Principal:
+    """The agent `agent_id` of `person`, when a verifier that does not trust the hub may take its act as one of an agent
+    with full access at `now`, its own clock (ADR-4880). Every such verifier calls this, whatever the hub says:
+
+    - the verified log `state` names it as an active agent of this active person with the kind of access `full` (a log
+      that proves no kind never passes), and no log of the person, this one or one of `others`, says it is revoked
+      (`revoked_agents`): else `log_rights`;
+    - `renewal` is the person's, for this agent and its key, and not over (`agent.require_fresh`): a hub that keeps a
+      revocation back gains `agent.FRESH_SECONDS` at most.
+
+    The caller then checks the agent's signature over the act under the key of the answer."""
+    found, user = state.member(agent_id), state.member(person)
+    if found is None or user is None or found.parent != person or found.access != agent_format.ACCESS_FULL:
+        fail("log_rights")
+    if agent_id in revoked_agents([state, *others]):
+        fail("log_rights")
+    agent_format.require_fresh(
+        b64u_decode(user.sig),
+        renewal,
+        agent_id=agent_id,
+        agent_sig=b64u_decode(found.sig),
+        gen=found.gen,
+        now=now,
+        user_id=person,
+    )
+    return found
 
 
 def anchored(member: Principal, revoked: frozenset[str]) -> bool:

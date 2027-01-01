@@ -9,11 +9,13 @@ requests whose device is no longer eligible, the `requests` section of `GET /v1/
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub.requests import jobs, store
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.agents.support import TestAgent, stored_agent
 from tests.platform.hub.conftest import SignedClient
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -504,3 +506,71 @@ def test_a_stored_pull_status_request_still_ends_and_is_audited(desk: Desk, monk
     # a new one is refused like every unknown kind
     response = desk.send(writer, desk.request(writer, device, kind), extensions=NO_CONTRACT)
     assert (response.status_code, response.json()) == (400, {"error": "header_invalid"})
+
+
+# --- a request signed by the person's agent, after its revocation (ADR-4880) -------------------------------------------
+
+
+def _sent_by_agent(desk: Desk, user: Actor, request_id: str) -> TestAgent:
+    """The stored request as the hub keeps one the user's agent signed: the agent is the envelope's sender (ADR-082)."""
+    agent = stored_agent(desk.hub, UUID(user.id))
+    with desk.hub.pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.device_request SET envelope = jsonb_set(envelope::jsonb, '{header,user}', to_jsonb(%s::text))"
+            "::text WHERE id = %s",
+            (str(agent.agent_id), request_id),
+        )
+    return agent
+
+
+def _may_write(desk: Desk, request_id: str) -> bool:
+    """The hub lets the scene's device write the credential of the writer's `github.connect` now."""
+    writer, device = UUID(desk.scene.writer.id), UUID(desk.scene.device.id)
+    with desk.hub.pool.connection() as connection:
+        return store.authorizes_write(
+            connection, device, writer, request_id=UUID(request_id), kind="github", now=desk.hub.clock()
+        )
+
+
+def test_the_revocation_ends_the_requests_its_agent_signed(desk: Desk) -> None:
+    writer, device = desk.scene.writer, desk.scene.device
+    client = desk.client(device)
+    of_agent = _send(desk, writer, device)
+    agent = _sent_by_agent(desk, writer, of_agent)
+    of_person = _send(desk, writer, device, "credential.check")
+    of_other = _send(desk, desk.scene.reader, device)
+    _sent_by_agent(desk, desk.scene.reader, of_other)
+    assert _requests(client) == [of_agent, of_person, of_other]
+    assert writer.browser.delete(f"/v1/me/agents/{agent.agent_id}").status_code == 200
+    assert [desk.state(ident) for ident in (of_agent, of_person, of_other)] == ["failed", "pending", "pending"]
+    assert _requests(client) == [of_person, of_other]
+    assert not _may_write(desk, of_agent)
+    assert client.get(f"/v1/device/requests/{of_agent}").json() == {"error": "not_found"}
+    [(actor_kind, actor_id, _device, _kind, target, detail)] = desk.audit("device_request.failed")
+    assert (actor_kind, str(actor_id), target) == ("user", writer.id, of_agent)
+    assert detail == {"kind": "github.connect", "error_code": "key_revoked"}
+
+
+def test_a_request_stored_at_the_moment_of_the_revocation_reaches_no_device(desk: Desk) -> None:
+    """The hub took the agent's request in while the revocation ran, so the row is still open afterwards: the device is
+    neither told of it nor served it again, a credential it writes for it and its answer are refused, and the job closes
+    it."""
+    writer, device = desk.scene.writer, desk.scene.device
+    client = desk.client(device)
+    request_id = _send(desk, writer, device)
+    agent = _sent_by_agent(desk, writer, request_id)
+    assert client.get(f"/v1/device/requests/{request_id}").status_code == 200  # fetched before the revocation
+    assert _may_write(desk, request_id)
+    with desk.hub.pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.agent SET state = 'revoked', revoked_at = %s, bundle_ct = NULL WHERE id = %s",
+            (desk.hub.clock(), agent.agent_id),
+        )
+    assert desk.state(request_id) == "pending"
+    assert _requests(client) == []
+    assert client.get(f"/v1/device/requests/{request_id}").json() == {"error": "not_found"}
+    assert not _may_write(desk, request_id)
+    answer =desk.response(device, writer, request_id, seq=1, final=True)
+    assert _respond(client, request_id, answer).status_code in (403, 404)
+    assert _expire(desk) == 1
+    assert desk.state(request_id) == "failed"

@@ -653,6 +653,7 @@ def expire_restores(connection: Connection, now: datetime) -> list[tuple[UUID, U
     session runs (`RUNNING`, the condition under which `pending` orders the restore) becomes `lost` and is revoked
     (`session_ended`), in the caller's transaction (the job `agents.restore_bound`); the `(user, agent)` pairs revoked
     now. A paused session keeps its agent: no restore was ordered meanwhile."""
+    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))  # before the agents' rows (`agents.fullaccess`, Locks)
     rows = connection.execute(
         "SELECT a.id, a.user_id FROM hub.agent a JOIN hub.session s ON s.id = a.session_id"
         " WHERE a.state = 'active' AND a.vm_claim = %s AND ((a.vm_claim_missing_since <= %s"

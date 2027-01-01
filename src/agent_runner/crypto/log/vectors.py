@@ -144,11 +144,12 @@ class LogBuilder:
         signer: str | None = None,
         cert: Json | None = None,
         alongside: bool = False,
+        access: str | None = None,
     ) -> Json:
         """`agent_add` of `agent` for `user` by `by` (the user or the agent itself); `cert` changes the arguments of
-        the certificate (`signer`, `agent`, `pub`, `user`, `gen` as labels or values, `version`); `alongside` keeps
-        the user's other agents (ADR-432) and certifies in the current form by default, without it in the form of
-        ADR-082."""
+        the certificate (`signer`, `agent`, `pub`, `user`, `gen` as labels or values, `version`, `access`);
+        `alongside` keeps the user's other agents (ADR-432) and certifies in the current form by default, without it in
+        the form of ADR-082; `access` states the kind of access and certifies it (ADR-4880)."""
         return self.add(
             "agent_add",
             by,
@@ -157,8 +158,9 @@ class LogBuilder:
             user=uid(user),
             pub=pub(agent),
             gen=gen,
-            cert=certificate(agent, user, gen, **{"version": cert_version(alongside=alongside), **(cert or {})}),
+            cert=certificate(agent, user, gen, **{**cert_form(alongside=alongside, access=access), **(cert or {})}),
             **({"alongside": True} if alongside else {}),
+            **({} if access is None else {"access": access}),
         )
 
     def invite_user(self, by: str, label: str, role: str = "member", wgs: Mapping[str, str] | None = None) -> Json:
@@ -262,9 +264,11 @@ def certificate(
     user_of: str | None = None,
     gen_of: int | None = None,
     version: int = agent_format.CERT_VERSION_REPLACING,
+    access: str | None = None,
 ) -> str:
     """The delegation certificate of `agent` for `user` (ADR-082), signed by `signer` (default: the user); `pub_of`,
-    `user_of` and `gen_of` certify other keys, another user or another generation; `version` the form (ADR-432)."""
+    `user_of` and `gen_of` certify other keys, another user or another generation; `version` the form (ADR-432), `access`
+    the kind of access the form of ADR-4880 names."""
     return agent_format.sign_cert(
         identity(signer or user).sig,
         pid(agent),
@@ -272,20 +276,29 @@ def certificate(
         uid(user_of or user),
         gen if gen_of is None else gen_of,
         version=version,
+        access=access,
     )
 
 
-def cert_version(*, alongside: bool) -> int:
-    """The form of the certificate a client writes into an entry (ADR-432): the current one where the agent is added
-    `alongside`, the form of ADR-082 in the older entry."""
-    return agent_format.CERT_VERSION if alongside else agent_format.CERT_VERSION_REPLACING
+def cert_form(*, alongside: bool, access: str | None = None) -> Json:
+    """The form of the certificate a client writes into an entry: the one that names `access` where the entry states
+    it (ADR-4880), else the one of ADR-432 where the agent is added `alongside`, the form of ADR-082 in the older
+    entry."""
+    if access is not None:
+        return {"version": agent_format.CERT_VERSION_ACCESS, "access": access}
+    return {"version": agent_format.CERT_VERSION if alongside else agent_format.CERT_VERSION_REPLACING}
 
 
-def agent_member(agent: str, user: str, gen: int, *, alongside: bool = False, **cert: Any) -> Json:
-    """The `agent` member of `genesis`/`accept`: `{id, pub, gen, cert}`, plus `alongside: true` (ADR-432)."""
-    certified = certificate(agent, user, gen, **{"version": cert_version(alongside=alongside), **cert})
-    member = {"id": pid(agent), "pub": pub(agent), "gen": gen, "cert": certified}
-    return {**member, "alongside": True} if alongside else member
+def agent_member(
+    agent: str, user: str, gen: int, *, alongside: bool = False, states: str | None = None, **cert: Any
+) -> Json:
+    """The `agent` member of `genesis`/`accept`: `{id, pub, gen, cert}`, plus `alongside: true` (ADR-432) and the kind
+    of access `states` (ADR-4880)."""
+    certified = certificate(agent, user, gen, **{**cert_form(alongside=alongside, access=states), **cert})
+    member: Json = {"id": pid(agent), "pub": pub(agent), "gen": gen, "cert": certified}
+    if alongside:
+        member["alongside"] = True
+    return member if states is None else {**member, "access": states}
 
 
 def agent_label(agent_id: str) -> str:
@@ -636,6 +649,30 @@ def alongside_rejoining_builder() -> LogBuilder:
 
 
 ALONGSIDE_REJOINING_COUNT = 8
+
+
+def access_builder() -> LogBuilder:
+    """A log that names the kind of access of agents (ADR-4880): alice founds the org through `bot`, whose certificate
+    names none; bob joins through `bot2` with full access; alice adds `bot8` with full access, `bot9` adds itself as an
+    agent of a session; alice states full access for `bot` and takes `bot8` back to the limits of a session; bob is
+    removed with `bot2` and rejoins through it, with the kind bob signed."""
+    log = LogBuilder()
+    log.genesis(agent="bot")  # 0 (no kind)
+    log.invite_user("alice", "bob")  # 1
+    log.accept("bob", agent=agent_member("bot2", "bob", 1, alongside=True, states="full"))  # 2
+    log.agent_add("alice", "bot8", "alice", 2, alongside=True, access="full")  # 3
+    log.agent_add("bot9", "bot9", "alice", 3, alongside=True, access="session")  # 4
+    log.add("agent_access", "alice", subject=pid("bot"), access="full")  # 5
+    log.add("agent_access", "alice", subject=pid("bot8"), access="session")  # 6
+    log.add("remove", "alice", subject=pid("bob"))  # 7 (with bot2)
+    log.invite_user("alice", "bob-again")  # 8
+    log.accept(  # 9
+        "bob", code_label="bob-again", agent=agent_member("bot2", "bob", 1, alongside=True, states="full")
+    )
+    return log
+
+
+ACCESS_COUNT = 10
 
 
 def other_org_builder() -> LogBuilder:
@@ -1368,6 +1405,9 @@ def build_log() -> Json:
     ctx.logs["alongside_rejoining"] = alongside_rejoining_builder().entries
     alongside_valid, alongside_invalid = _alongside_log_part(ctx, alongside, alongside_other)
     invalid += alongside_invalid
+    ctx.logs["access"] = access_builder().entries
+    access_valid, access_invalid = _access_log_part(ctx)
+    invalid += access_invalid
     return {
         "about": "Membership log of 04-crypto.md section 4.7: a valid chain with every entry type, its states, and "
         "one broken variant per rule L1-L10 (06-1) with the expected code. See README.md, 'Log vectors'.",
@@ -1388,6 +1428,7 @@ def build_log() -> Json:
             "alongside_other": alongside_other.entries,
             "alongside_returning": ctx.logs["alongside_returning"],
             "alongside_rejoining": ctx.logs["alongside_rejoining"],
+            "access": ctx.logs["access"],
         },
         "excluded": [
             {"platform": _platform_ref(), "log": _ref("main", 27), "excluded": []},
@@ -1435,6 +1476,7 @@ def build_log() -> Json:
         "agents_valid": agents_valid,
         "support_valid": support_valid,
         "alongside_valid": alongside_valid,
+        "access_valid": access_valid,
         "invalid": invalid,
     }
 
@@ -1557,6 +1599,74 @@ def _alongside_log_part(ctx: Context, alongside: LogBuilder, other: LogBuilder) 
             "heads": [{"seq": s.seq, "hash": s.head} for s in rejoining.states],
             "revoked_agents": sorted(wraps.revoked_agents([rejoining.state])),
         },
+    }
+    return section, invalid
+
+
+def _access_log_part(ctx: Context) -> tuple[Json, list[Json]]:
+    """log.json, ADR-4880: the valid log that names the kind of access of its agents (heads, projections), and the
+    negatives: an entry, a certificate and an earlier statement of the user never disagree, and only the user's own key
+    states a kind."""
+    verified = verify.verify_log(ctx.logs["access"], sig_pk("alice"))
+
+    def neg(name: str, count: int, build: Callable[[LogBuilder], object], error: str = "log_agent") -> Json:
+        prefix = LogBuilder(ORG, ctx.logs["access"][:count])
+        build(prefix)
+        return ctx.negative(
+            "access_" + name, "verify_log", _agents_args(count, "access", entries=prefix.entries[count:]), error
+        )
+
+    def add(access: str | None, cert: Json, *, alongside: bool = True) -> Callable[[LogBuilder], object]:
+        return lambda b: b.agent_add("alice", "bot8", "alice", 2, alongside=alongside, access=access, cert=cert)
+
+    def back(states: str | None) -> Callable[[LogBuilder], object]:
+        member = agent_member("bot2", "bob", 1, alongside=True, states=states)
+        return lambda b: b.accept("bob", code_label="bob-again", agent=member)
+
+    def state(by: str, subject: str, access: str) -> Callable[[LogBuilder], object]:
+        return lambda b: b.add("agent_access", by, subject=pid(subject), access=access)
+
+    def steps(*builds: Callable[[LogBuilder], object]) -> Callable[[LogBuilder], object]:
+        return lambda b: [build(b) for build in builds]
+
+    unnamed: Json = {"version": agent_format.CERT_VERSION, "access": None}
+    named: Json = {"version": agent_format.CERT_VERSION_ACCESS, "access": "session"}
+    invalid = [
+        neg("entry_other_kind_than_cert", 3, add("full", named)),
+        neg(
+            "self_added_entry_other_kind_than_cert",
+            4,
+            lambda b: b.agent_add("bot9", "bot9", "alice", 3, alongside=True, access="full", cert=named),
+        ),
+        neg("cert_names_no_kind", 3, add("full", unnamed)),
+        neg("entry_hides_kind_of_cert", 3, add(None, named)),
+        neg("without_alongside", 3, add("full", {}, alongside=False), "header_invalid"),
+        neg("unknown_kind", 3, add("admin", unnamed), "header_invalid"),
+        # an agent that comes back needs the kind its user signed last
+        neg("returning_agent_other_kind", 9, back("session")),
+        neg("returning_agent_hides_kind", 9, back(None)),
+        neg(
+            "returning_agent_with_kind_taken_back",
+            3,
+            steps(
+                state("bob", "bot2", "session"),
+                lambda b: b.add("remove", "alice", subject=pid("bob")),
+                lambda b: b.invite_user("alice", "bob-again"),
+                back("full"),
+            ),
+        ),
+        # only the user states the kind of its own active agent
+        neg("stated_by_the_agent", 5, state("bot", "bot", "full"), "log_rights"),
+        neg("stated_by_a_sibling", 5, state("bot9", "bot", "full"), "log_rights"),
+        neg("stated_by_an_admin", 3, state("alice", "bot2", "session"), "log_rights"),
+        neg("stated_for_a_user", 5, state("alice", "alice", "full"), "log_rights"),
+        neg("stated_for_a_removed_agent", 8, state("alice", "bot2", "session"), "log_rights"),
+        neg("same_kind_again", 6, state("alice", "bot", "full")),
+    ]
+    section = {
+        "log": _ref("access", ACCESS_COUNT),
+        "heads": [{"seq": s.seq, "hash": s.head} for s in verified.states],
+        "projections": [s.projection() for s in verified.states],
     }
     return section, invalid
 

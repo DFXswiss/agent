@@ -44,6 +44,7 @@ async def restore(flow: Any) -> None:
     if macs is None:
         await _fail(flow, "upstream_error")
         return
+    await flow.confirm()  # the restore erases the box: not for a request whose agent was revoked meanwhile (ADR-4880)
     try:
         box = await macs.restore(name)
     except RunnerError:

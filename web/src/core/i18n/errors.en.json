@@ -1,4 +1,9 @@
 {
+  "access_not_fresh": {
+    "title": "Agent access not renewed",
+    "body": "The agent's full access was not renewed within the last 24 hours.",
+    "action": "Open the platform signed in with your account; it renews the access by itself. Then try again."
+  },
   "access_order_missing": {
     "title": "No model access assigned",
     "body": "The platform did not tell the device which model access this session runs on.",

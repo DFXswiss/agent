@@ -53,6 +53,11 @@ device (other than by its own `accept`) to an org whose log already holds one (`
 confirmation of its membership); the hub refuses to append it while an active device of the org has not announced it,
 like `log.support`.
 
+`log.agent_access` (ADR-4880): the runner verifies the kind of access of an agent: `access` beside `alongside` with its
+certificate `v: 3`, and the entry `agent_access`. The hub refuses a batch with one while an active device of the org has
+not announced it, and a batch that adds a device (other than by its own `accept`) to an org whose log holds one
+(`agent_hub.orgs.append`, `409 peer_outdated`); a client signs the older certificate as long as a device lacks it.
+
 `platform.analysis` (KOR-53, ADR-097 section 2): the runner answers the read tools `get_usage`, `list_audit`,
 `list_workgroup_operations` and `get_metrics` from the device routes of the workgroup. The hub creates an analysis task
 only while every active device assigned to a workgroup of the org has announced it and `agent.profiles`
@@ -207,6 +212,9 @@ LOG_SUPPORT = "log.support"
 """The runner verifies the support release (ADR-096): `support_grant`/`support_revoke` and the role `support`."""
 LOG_AGENTS_ALONGSIDE = "log.agents_alongside"
 """The runner verifies `agent_add` and the `agent` member with `alongside: true` (ADR-432)."""
+LOG_AGENT_ACCESS = "log.agent_access"
+"""The runner verifies the kind of access of an agent (ADR-4880): `access` of the certificate `v: 3` and the entry
+`agent_access`."""
 LOG_CAPACITY = "log.capacity"
 """The runner verifies a `device_certify` with a capacity of three counters (contracts/changes/VM-SLOTS.md)."""
 LOG_TRUST = "log.trust"
@@ -599,7 +607,11 @@ only of a fully configured central executor.
 
 Since `rerun.heavy` (contracts/changes/RERUN-HEAVY.md) every runner announces one more, so the largest valid
 announcement is 75 tokens and 80 leaves room for five. A hub of 72 or less cuts one more token for it, only of a fully
-configured central executor."""
+configured central executor.
+
+Since `run.relay` (ADR-4674) and `log.agent_access` (ADR-4880) every runner announces one more for each, so the largest
+valid announcement is 77 tokens and 80 leaves room for three. `log.agent_access` sorts early and stays; a hub of 72 or
+less cuts one more token for each, only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

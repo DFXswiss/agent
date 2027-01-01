@@ -4,7 +4,8 @@ import type { LogFields } from '../log/entries';
 import type { OrgState } from '../log/state';
 import type { VerifiedLog } from '../log/verify';
 import { revokedAgents } from '../log/wraps';
-import { verifyCert } from '../crypto/agent';
+import { type AgentAccess, certAccess, requireFresh, signFresh } from '../crypto/agent';
+import { b64uDecode } from '../encoding/b64u';
 import { fetchAgentRows, type Row } from './list';
 import { type OrgContext, type Planner, submitBatch } from '../org/batch';
 import { isRecord } from '../registry';
@@ -32,6 +33,12 @@ export interface HubAgents {
   readonly active: readonly HubAgent[];
 }
 
+/** The kind of access a certificate names, as an entry states it beside it (ADR-4880): nothing for one that names none.
+ *  An entry without it would be refused, so it always goes with the certificate. */
+function named(access: unknown): { readonly access?: AgentAccess } {
+  return access === null || access === undefined ? {} : { access: access as AgentAccess };
+}
+
 /**
  * The `agent_add` of a row whose pairing this browser confirmed with the row's certificate (`confirmed`: agent ID →
  * certificate) and whose keys and certificate the user's signing key `userSig` confirms, else null.
@@ -44,13 +51,14 @@ async function certifiedAdd(
 ): Promise<AgentAdd | null> {
   if (!isRecord(row.pub) || typeof row.cert !== 'string' || confirmed[row.agent_id] !== row.cert) return null;
   const fields = { agent: row.agent_id, pub: row.pub, user, gen: row.gen };
+  let access: AgentAccess | null;
   try {
-    await verifyCert(userSig, row.cert, fields);
+    access = await certAccess(userSig, row.cert, fields);
   } catch {
     return null;
   }
   const pub = { kem: row.pub.kem, sig: row.pub.sig };
-  return { type: 'agent_add', subject: row.agent_id, user, pub, gen: row.gen!, cert: row.cert };
+  return { type: 'agent_add', subject: row.agent_id, user, pub, gen: row.gen!, cert: row.cert, ...named(access) };
 }
 
 /**
@@ -89,7 +97,7 @@ export function agentAddOf(logs: readonly VerifiedLog[], user: string, id: strin
       const added = addedAgent(body);
       if (added?.id !== id || added.user !== user || added.gen !== gen) continue;
       const pub = added.pub as { kem: string; sig: string };
-      return { type: 'agent_add', subject: id, user, pub, gen, cert: added.cert as string };
+      return { type: 'agent_add', subject: id, user, pub, gen, cert: added.cert as string, ...named(added.access) };
     }
   }
   return null;
@@ -126,12 +134,50 @@ export function agentsPlanner(hub: HubAgents, logs: readonly VerifiedLog[]): Pla
       if (revoked.has(wanted.id) || present.has(wanted.id)) continue;
       if (!addable(state, me, wanted.id, wanted.gen, planned)) continue;
       const add = agentAddOf([...others, log], me, wanted.id, wanted.gen) ?? wanted.add ?? null;
-      if (add === null) continue;
+      // an agent that comes back needs the kind of access its user stated last in this log (ADR-4880)
+      const stated = state.principals.get(wanted.id)?.access ?? null;
+      if (add === null || (stated !== null && stated !== (add.access ?? null))) continue;
       entries.push({ ...add, alongside: true });
       planned.push(wanted.gen);
     }
     return entries.length === 0 ? null : { entries };
   };
+}
+
+/** A renewal is signed again once less than this is left of it: an open client renews about every four hours, and one
+ *  opened only once a day still finds the last renewal running. */
+export const RENEW_BELOW_MS = 20 * 3600 * 1000;
+
+/**
+ * Renews the access of the user's agents with full access (ADR-4880): without a question, and only for an agent that
+ * all of these call active – the hub's list, this org's verified log, and this browser's own memory of what the user
+ * disconnected here – and whose kind of access the user signed as `full` in that log (an agent whose log names no kind
+ * is never renewed; no text of the hub states one). Returns the agents renewed.
+ */
+export async function renewAgents(context: JobContext, run: JobRun, rows: readonly Row[]): Promise<string[]> {
+  const { store, client, prefs } = context;
+  const renewed: string[] = [];
+  if (!current(context, run)) return renewed;
+  const { userId, identity } = store.getState().me;
+  const log = orgEntry(store.getState().orgs, run.org).log;
+  if (userId === null || identity === null || log === null) return renewed;
+  const gone = new Set([
+    ...revokedAgents([log.state, ...verifiedLogs(store).map((other) => other.state)]),
+    ...(prefs?.revokedAgents(userId) ?? []),
+  ]);
+  for (const agent of log.state.activeAgents(userId)) {
+    const row = rows.find((item) => item.agent_id === agent.id && item.state === 'active');
+    if (row === undefined || agent.access !== 'full' || gone.has(agent.id)) continue;
+    const fields = { agentId: agent.id, agentSig: b64uDecode(agent.sig), gen: agent.gen, userId };
+    const now = context.now();
+    const end = await requireFresh(identity.sigPublic(), row.renewal, fields, now).catch(() => now);
+    if (end - now >= RENEW_BELOW_MS) continue;
+    const body = await signFresh(identity.sig.privateKey, fields, now);
+    if (!current(context, run)) return renewed;
+    await client.request('PUT', `/v1/me/agents/${agent.id}/renewal`, { body });
+    renewed.push(agent.id);
+  }
+  return renewed;
 }
 
 /** One run for `org`; returns whether a batch was sent. */
@@ -140,7 +186,8 @@ export async function syncAgents(context: JobContext, run: JobRun): Promise<bool
   if (store.getState().me.identity === null || orgEntry(store.getState().orgs, run.org).log === null) return false;
   const { userId, identity } = store.getState().me;
   const confirmed = context.prefs?.confirmedAgents(userId!) ?? {};
-  const hub = await hubAgents(await fetchAgentRows(context.client), userId!, identity!.sigPublic(), confirmed);
+  const rows = await fetchAgentRows(context.client);
+  const hub = await hubAgents(rows, userId!, identity!.sigPublic(), confirmed);
   const orgContext: OrgContext = {
     store,
     client: context.client,
@@ -151,5 +198,7 @@ export async function syncAgents(context: JobContext, run: JobRun): Promise<bool
   const { built } = await submitBatch(orgContext, run.org, (log, me) =>
     current(context, run) ? planner(log, me) : null,
   );
+  // after the batch, so that an agent it removed is not renewed
+  await renewAgents(context, run, rows);
   return built !== null;
 }

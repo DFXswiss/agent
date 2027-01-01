@@ -33,6 +33,8 @@ SPEC_ERRORS: dict[int, str] = {
     " account_code_invalid log_admit"
     # ADR-082 (KOR-57)
     " log_agent"
+    # 04-crypto.md section 4.20 (ADR-4880): no renewal of an agent's full access, or one that is over
+    " access_not_fresh"
     # 11-agent-access.md section 4 (KOR-42, ADR-067)
     " handover_required handover_unexpected"
     # 13-work-vm.md section 2 (contracts/changes/VM-PACKAGES.md): a size that is no number of packages 1 to 12
@@ -91,8 +93,8 @@ SPEC_CLIENT_ONLY = (
 SPEC_CRYPTO = (
     "non_ascii header_invalid signature_invalid decrypt_failed prf_length prf_missing recovery_code_length hpke_short"
     " invite_code_length invite_code_invalid event_conflict epoch_stale kind_not_allowed size_exceeded"
-    " wrap_unauthorized platform_root_mismatch account_code_invalid seq_conflict log_empty log_chain log_genesis"
-    " log_accept log_admit log_agent log_signature"
+    " wrap_unauthorized platform_root_mismatch account_code_invalid access_not_fresh seq_conflict log_empty log_chain"
+    " log_genesis log_accept log_admit log_agent log_signature"
     " log_rights log_epoch log_type log_rollback log_fork invite_not_in_log invite_consumed invite_expired"
     " invite_revoked author_not_writer last_admin rotation_required"
 )
@@ -222,7 +224,8 @@ SPEC_AUDIT_FIXED = (
 SPEC_AUDIT_PATTERNS = {
     # 04-crypto.md section 4.7
     "log": "genesis invite invite_revoke accept role wg_create wg_archive grant ungrant device_assign device_unassign"
-    " device_assign_org device_unassign_org remove rotate admit agent_add support_grant support_revoke trust",
+    " device_assign_org device_unassign_org remove rotate admit agent_add support_grant support_revoke trust"
+    " agent_access",  # ADR-4880
     # 02-data-model.md section 2.4.1
     "session": "requested vm_assigning vm_ready sandbox_ready agent_starting prompt_delivering working idle suspended"
     " resuming stopping stopped failed",
@@ -752,6 +755,8 @@ ORG_KAS_AUDIT = "credential.reveal"
 """An active admin's client showed the person the password of the organization's KAS login (ADR-418 as amended on
 2026-12-23, contracts/changes/ORG-KAS.md)."""
 ADR940_TAKEOVER_AUDIT = "agent.takeover"
+# contracts/changes/ADR-4880.md: an agent's own proof in place of a passkey
+ADR4880_AUDIT = "agent.proof"
 """The takeover of a parked hosted orchestrator by the next main session of its task (ADR-940 section 7, 2026-12-22)."""
 FOLLOW_RETRY_AUDIT = "task.follow_retry"
 """A person took a task's failed sub-task follow up again (ADR-906 section 2, contracts/changes/FOLLOW-RETRY.md)."""

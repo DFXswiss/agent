@@ -223,6 +223,18 @@ def handover_body(scene: Scene, agent: TestAgent, secret: bytes, signer: Identit
     return {"ct": ct, "sig": agent_format.sign_text((signer or scene.user.identity).sig, text)}
 
 
+def test_the_certificate_of_a_session_made_orchestrator_never_names_full_access(scene: Scene) -> None:
+    """ADR-4880: the hub takes from the person only the limits of a session for it, so no page and no link makes an
+    agent of a session one with full access."""
+    agent = register(scene)
+    session = gesture_client(scene.hub, scene.user_id, agent.agent_id)
+    cert = certificate(agent, scene.user.id, scene.user.identity, 1, access="full")
+    body = confirm_body(scene.hub, agent, scene.user, [scene.draft])
+    scene.draft.drop_pending()
+    response = session.post("/v1/me/agents", json={**body.body, "cert": cert})
+    assert (response.status_code, response.json()) == (401, {"error": "signature_invalid"})
+
+
 def hand_over(scene: Scene, agent: TestAgent, secret: bytes) -> dict[str, str]:
     body = handover_body(scene, agent, secret)
     response = scene.user.browser.post(f"/v1/agent-pairings/{agent.agent_id}/orchestrator-handover", json=body)

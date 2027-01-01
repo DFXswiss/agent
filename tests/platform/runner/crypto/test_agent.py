@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -431,3 +432,72 @@ def test_the_orchestrator_texts_are_signed_by_the_device_and_by_the_owner() -> N
         b(handover["text"]) == text == agent.orchestrator_handover_text(handover["ct"], handover["pairing_id"], session)
     )
     Ed25519PublicKey.from_public_bytes(b(handover["signer"])).verify(b(handover["signature"]), text)
+
+
+def test_the_certificate_that_names_the_kind_of_access_is_reproduced_with_independent_code() -> None:
+    """ADR-4880: `v: 3` names `full` or `session`; the kind is read from what the user signed."""
+    bot, user, own = DATA["agent"], DATA["user"], DATA["own_identity"]
+    pub = {"kem": bot["kem"], "sig": bot["sig"]}
+    fields = {"agent_id": bot["id"], "pub": pub, "user_id": user["id"], "gen": 1}
+    assert [case["access"] for case in own["cert_access"]] == ["full", "session"]
+    for case in own["cert_access"]:
+        text = canonical_text(
+            b"agent-cert\x00",
+            {"access": case["access"], "agent": bot["id"], "gen": 1, "pub": pub, "user": user["id"], "v": 3},
+        )
+        assert b(case["text"]) == text
+        Ed25519PublicKey.from_public_bytes(b(user["sig"])).verify(b(case["cert"]), text)
+        assert agent.cert_access(b(user["sig"]), case["cert"], **fields) == case["access"]
+        with pytest.raises(CryptoError):  # never taken for a form that names no kind
+            agent.verify_cert(b(user["sig"]), case["cert"], **fields)
+    for older in (own["cert"], own["cert_replacing"]):
+        assert agent.cert_access(b(user["sig"]), older["cert"], **fields) is None
+    for version, access in ((3, None), (3, "admin"), (2, "full"), (1, "session")):
+        with pytest.raises(CryptoError) as refused:
+            agent.cert_text(bot["id"], pub, user["id"], 1, version, access)
+        assert refused.value.code == "header_invalid"
+
+
+def test_the_statement_of_an_act_is_reproduced_with_independent_code() -> None:
+    """ADR-4880: the agent signs the act, its target and content, the person, itself, the challenge and its end."""
+    case, bot, user = DATA["act"], DATA["agent"], DATA["user"]
+    text = canonical_text(
+        b"agent-act\x00",
+        {
+            "act": case["act"],
+            "agent": bot["id"],
+            "challenge": case["challenge"],
+            "content": case["content"],
+            "expires": case["expires"],
+            "person": user["id"],
+            "target": case["target"],
+            "v": 1,
+        },
+    )
+    assert b(case["text"]) == text
+    Ed25519PublicKey.from_public_bytes(b(bot["sig"])).verify(b(case["signature"]), text)
+    assert len([item for item in DATA["invalid"] if item["name"].startswith("act_")]) == 13
+
+
+def test_the_renewal_of_full_access_is_reproduced_with_independent_code() -> None:
+    """ADR-4880: the user's identity signs the agent, its signing key and generation, the kind of access and both
+    times; a renewal made now holds 24 hours and not a millisecond longer."""
+    case, bot, user = DATA["fresh"], DATA["agent"], DATA["user"]
+    times = {"fresh_until": case["renewal"]["fresh_until"], "issued_at": case["renewal"]["issued_at"]}
+    text = canonical_text(
+        b"agent-fresh\x00",
+        {"access": "full", "agent": bot["id"], "gen": 1, "sig": bot["sig"], "user": user["id"], "v": 1, **times},
+    )
+    assert b(case["text"]) == text
+    Ed25519PublicKey.from_public_bytes(b(user["sig"])).verify(b(case["renewal"]["sig"]), text)
+    assert len([item for item in DATA["invalid"] if item["name"].startswith("fresh_")]) == 14
+    alice, start = vectors.identity("alice"), datetime(2026, 12, 31, 12, tzinfo=UTC)
+    fields: dict[str, Any] = {"agent_id": bot["id"], "agent_sig": b(bot["sig"]), "gen": 1, "user_id": user["id"]}
+    renewal = agent.sign_fresh(alice.sig, issued_at=start, **fields)
+    assert renewal == case["renewal"]
+    end = start + timedelta(days=1)
+    for now in (start - timedelta(seconds=agent.FRESH_SKEW_SECONDS), start, end - timedelta(milliseconds=1)):
+        assert agent.require_fresh(alice.sig_public(), renewal, now=now, **fields) == end
+    with pytest.raises(CryptoError) as over:
+        agent.require_fresh(alice.sig_public(), renewal, now=end, **fields)
+    assert over.value.code == "access_not_fresh"

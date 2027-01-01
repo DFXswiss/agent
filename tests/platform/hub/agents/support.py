@@ -174,6 +174,7 @@ def handover(
     *,
     gen: int = 1,
     old: bool = False,
+    access: str | None = None,
     batches: list[dict[str, Any]] | None = None,
     cred_wraps: list[dict[str, Any]] | None = None,
 ) -> Handover:
@@ -194,7 +195,7 @@ def handover(
     if old:
         body["bundle_ct"] = agent_format.seal_identity(agent.identity.kem_public(), r, agent_text, user_text, identity)
     else:
-        cert = certificate(agent, user_text, identity, gen)
+        cert = certificate(agent, user_text, identity, gen, access=access)
         body.update(
             gen=gen,
             cert=cert,
@@ -208,11 +209,20 @@ def handover(
 
 
 def certificate(
-    agent: TestAgent, user_id: uuid.UUID | str, identity: Identity, gen: int, version: int = agent_format.CERT_VERSION
+    agent: TestAgent,
+    user_id: uuid.UUID | str,
+    identity: Identity,
+    gen: int,
+    version: int = agent_format.CERT_VERSION,
+    access: str | None = None,
 ) -> str:
-    """The user's delegation certificate of the agent (ADR-082 section 9.1; ADR-432: `v: 2` unless `version`)."""
+    """The user's delegation certificate of the agent (ADR-082 section 9.1; ADR-432: `v: 2` unless `version`; with
+    `access` the form that names it, ADR-4880)."""
     pub = agent.identity.public()
-    return agent_format.sign_cert(identity.sig, str(agent.agent_id), pub, str(user_id), gen, version=version)
+    form = version if access is None else agent_format.CERT_VERSION_ACCESS
+    return agent_format.sign_cert(
+        identity.sig, str(agent.agent_id), pub, str(user_id), gen, version=form, access=access
+    )
 
 
 def user_with_identity(hub: HubHarness) -> tuple[uuid.UUID, Identity]:

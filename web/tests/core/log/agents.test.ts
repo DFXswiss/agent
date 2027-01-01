@@ -2,7 +2,13 @@
 // itself, the `agent` member of `genesis`/`accept`, rights through `acting`, generations and replacement, removal with
 // and without its user, R in the batch or pending, events, credential readers, revoked agents and catch-up.
 import { beforeAll, describe, expect, it } from 'vitest';
-import { CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
+import {
+  CERT_VERSION_ACCESS,
+  CERT_VERSION_REPLACING,
+  FRESH_MS,
+  signCert,
+  signFresh,
+} from '../../../src/core/crypto/agent';
 import { CryptoError } from '../../../src/core/crypto/errors';
 import { buildEntries, type LogFields, signLogEntry, logBody } from '../../../src/core/log/entries';
 import { agentSlots, confirmedSlots, missingCredWraps, missingWraps } from '../../../src/core/log/catchup';
@@ -11,7 +17,15 @@ import { checkEvent } from '../../../src/core/log/events';
 import { asJson, checkBatch, losers, lost } from '../../../src/core/log/rotation';
 import { AGENT } from '../../../src/core/log/state';
 import { appendEntries, apply, type VerifiedLog } from '../../../src/core/log/verify';
-import { credReaders, revokedAgents, slotJson, slotOf, unconfirmed, type WrapSlot } from '../../../src/core/log/wraps';
+import {
+  credReaders,
+  requireFullAgent,
+  revokedAgents,
+  slotJson,
+  slotOf,
+  unconfirmed,
+  type WrapSlot,
+} from '../../../src/core/log/wraps';
 import { newHeader, sealEvent } from '../../../src/core/crypto/event';
 import { utf8 } from '../../../src/core/encoding/bytes';
 import { actors, type Actor, EXPIRES, idOf, inviteFor, TS, World } from './world';
@@ -666,6 +680,54 @@ describe('credential readers and revoked agents', () => {
     }
     // a membership the user joined by its own key needs no confirmation
     expect(unconfirmed([one.state], bob.id)).toEqual([]);
+  });
+});
+
+describe('an agent with full access for a verifier that does not trust the hub (ADR-4880)', () => {
+  it('passes only with the renewal of its user, the kind of its log and while no log revokes it', async () => {
+    const at = Date.parse(TS);
+    const world = await org();
+    const pub = bobBot.identity.public();
+    const certified = { agent: bobBot.id, pub, user: bob.id, gen: 1 };
+    const cert = await signCert(bob.identity.sig.privateKey, certified, CERT_VERSION_ACCESS, 'full');
+    const full = { type: 'agent_add', subject: bobBot.id, user: bob.id, pub, gen: 1, cert } as const;
+    await world.batch(bob, [{ ...full, alongside: true, access: 'full' }]);
+    await world.batch(bob, [{ ...(await agentAdd(bob, bobBot2, 2)), alongside: true } as LogFields]);
+    const fields = { agentId: bobBot.id, agentSig: bobBot.identity.sigPublic(), gen: 1, userId: bob.id };
+    const good = await signFresh(bob.identity.sig.privateKey, fields, at);
+    const check = (renewal: unknown, now = at, agent = bobBot, person = bob, others = [] as VerifiedLog[]) =>
+      requireFullAgent(
+        world.state,
+        person.id,
+        agent.id,
+        renewal,
+        now,
+        others.map((log) => log.state),
+      );
+    expect((await check(good)).id).toBe(bobBot.id);
+    // no kind proven, an agent of another person, an unknown one
+    expect(await code(check(good, at, bobBot2))).toBe('log_rights');
+    expect(await code(check(good, at, bobBot, alice))).toBe('log_rights');
+    expect(await code(check(good, at, mallory))).toBe('log_rights');
+    // no renewal, one that is over, one of another identity
+    expect(await code(check(null))).toBe('access_not_fresh');
+    expect(await code(check(good, at + FRESH_MS))).toBe('access_not_fresh');
+    expect(await code(check(await signFresh(mallory.identity.sig.privateKey, fields, at)))).toBe('signature_invalid');
+    // revoked in another log of its user: a renewal that still runs helps nothing
+    const elsewhere = new World(await idOf('org of bob'), await idOf('wg of bob'));
+    elsewhere.add(bob, bobBot);
+    await elsewhere.batch(bob, [
+      {
+        type: 'genesis',
+        subject: bob.id,
+        pub: bob.identity.public(),
+        default_wg: elsewhere.defaultWg,
+        private: true,
+      },
+    ]);
+    await elsewhere.batch(bob, [{ ...full, alongside: true, access: 'full' }]);
+    await elsewhere.batch(bob, [{ type: 'remove', subject: bobBot.id }]);
+    expect(await code(check(good, at, bobBot, bob, [elsewhere.log!]))).toBe('log_rights');
   });
 });
 

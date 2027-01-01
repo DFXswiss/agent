@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-agents-renewal-put.response.json",
+  "title": "PUT /v1/me/agents/{agent_id}/renewal response",
+  "description": "Body of a successful response to PUT /v1/me/agents/{agent_id}/renewal (11-agent-access.md section 4).",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

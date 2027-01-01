@@ -833,7 +833,12 @@ Entry hash = `b64u(SHA-256(canonical(entry)))` (whole entry including signatures
   - Body fields: `subject` (agent ID), `user`, `pub{kem,sig}`, `gen`, `cert`
   - Who may append (checked against the state before the entry): the user or the agent itself (`by == subject`, signed with `pub.sig`); `user` an active user; `cert = Ed25519_user(P‖"agent-cert\0"‖canonical({agent,gen,pub,user,v:1}))` valid under the user's key; `subject` never a principal of the org except the same agent returning with its user and its own `gen`;
     `gen` greater than every other agent generation of that user in the log; an active agent of the user with a lower `gen` is removed by this entry (its R owed in the batch); otherwise `log_agent`.
-    ADR-432: with `alongside: true` `gen` only differs from every other agent's of the user and is above that of every agent added without it, and nobody is removed; `cert` with `v:2` (every certificate issued since ADR-432) is valid only with `alongside`, with `v:1` in both forms; written by the agent itself with `alongside`, `gen` is above that of every agent of the user in the log
+    ADR-432: with `alongside: true` `gen` only differs from every other agent's of the user and is above that of every agent added without it, and nobody is removed; `cert` with `v:2` (every certificate issued since ADR-432) is valid only with `alongside`, with `v:1` in both forms; written by the agent itself with `alongside`, `gen` is above that of every agent of the user in the log.
+    [ADR-4880](../adr/4880-a-full-access-agent-proves-an-act-with-its-own-key.md): an optional `access` (`full` or `session`) states the kind of access, only together with `alongside`; `cert` is then the form `v:3`, whose text carries the same `access`, and that form is valid in no other entry (`log_agent` otherwise).
+    An agent that returns with its user keeps the kind the log states for it
+- Type: `agent_access` **(new, ADR-4880)**
+  - Body fields: `subject` (agent ID), `access` full|session
+  - Who may append (checked against the state before the entry): the user of the active agent `subject` with its own key only, never an agent and never an admin (`log_rights`); `access` differs from the kind the log states (`log_agent`); the hub also requires that every active device member announced `log.agent_access` (`409 peer_outdated`)
 - Type: `rotate`
   - Body fields: `scope` org|wg, `scope_id`, `epoch` (= current + 1)
   - Who may append (checked against the state before the entry): org: admin; wg: admin or wg writer
@@ -878,7 +883,7 @@ Everything else (reading, writing, leaving with `remove`) is the same as for any
 **Agents (ADR-082):** `genesis` and `accept` (user) may carry `agent{id,pub,gen,cert}`; the entry is then signed by the
 agent's key and adds the agent with the `agent_add` rule.
 An agent principal has exactly the rights of its active user
-(`acting(by)` for every right of an author; never for `subject`), is a reader of every scope its user reads and of the
+(`acting(by)` for every right of an author; never for `subject`; the one exception is `agent_access`, which only the user's own key writes), is a reader of every scope its user reads and of the
 user's `cred` scope, and never has a role, access or assignment of its own.
 `revoked_agents(states)` – superseded by a
 higher generation in any log, or removed other than with its user – are no credential readers, and an org whose user
@@ -1843,6 +1848,28 @@ Reference
   reference, the runner copy and the web client, and negative vectors for every check (a reader ID that is no UUIDv7
   is `header_invalid`).
 
+### 4.20 Renewal of an agent's full access **(new, ADR-4880)**
+
+The statement of a user that its agent still has full access, for a verifier that does not trust the hub to name a revoked agent.
+Reference `agent_hub.crypto.agent` (`fresh_text`, `sign_fresh`, `require_fresh`; runner copy `agent_runner.crypto.agent`, web `web/src/core/crypto/agent.ts`).
+
+```json
+{"fresh_until":"<time>","issued_at":"<time>",
+ "sig":"<b64u Ed25519_user(P‖'agent-fresh\\0'‖canonical({access:'full',agent,fresh_until,gen,issued_at,sig,user,v:1}))>"}
+```
+
+- **Signed fields**: `agent` and `user` are IDs, `gen` is the generation of the certificate and `sig` the agent's Ed25519 public key (b64u), so a renewal holds for no other key of the same agent.
+  `access` is always `full`; no other kind is renewed.
+- **Signer**: the user's identity key, in the user's client.
+  Neither the hub nor an agent with an own identity holds it.
+- **Time**: `fresh_until` is at most 24 hours after `issued_at`.
+- **Checks** (`require_fresh`), at the verifier's own clock: no renewal → `access_not_fresh`; malformed → `header_invalid`; the signature under the user's key over the text built from the verifier's own agent, key, generation and user → `signature_invalid`.
+  Then `issued_at` more than 120 seconds ahead, longer than 24 hours, or over → `access_not_fresh`.
+  The user's key and the agent's fields come from the verifier's verified log or its pin, never from the hub's word.
+- **With the log** (`require_full_agent` in `log/wraps`): the agent is active in the verified log, acts for the user, its kind of access there is `full`, and the renewal holds.
+- **Storage**: the hub keeps the newest one per agent in the clear and clears it at the revocation (`02-data-model.md`, table `agent`).
+- **Vectors**: `contracts/vectors/agent.json`, `fresh` and the op `require_fresh`.
+
 ## 5. Flows
 
 Each flow lists who does what; every step that sends something to the hub names the endpoint of `03-api.md`.
@@ -2483,6 +2510,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: Attachments of prompts (ADR-109): object, workgroup, organization and uploading user IDs, chunk count, sizes, chunk hashes and the digest, upload and commit times; never the file name, the media type, the content or which prompt names the object
   - Purpose: storage, quotas, removal of abandoned uploads
 - Data: Agents of a user (`11-agent-access.md` §2): agent ID, public keys, state, times, claim hash, the source address of an open pairing (≤ 70 min), which login confirmed which pairing, which actions were taken by an agent (`agent_id` of audit rows), whether a pairing is a remote one and its nonce;
+  the newest renewal of an agent's full access (two times and a signature, §4.20);
   the sealed identity, the sealed label and the sealed handover of a remote pairing are ciphertexts the hub cannot open
   - Purpose: delegated agent access (ADR-056, ADR-067)
 - Data: Shared sessions (ADR-083): which person triggered an operation, a session and a consumption item (`triggered_by`, IDs only), the daily consumption sum per person, which prompt came through the author's agent, withdrawal requests of prompts (event ID, author, times, outcome)
@@ -2604,7 +2632,7 @@ outputs, scope keys, private keys, credential values, the handover secret of an 
 
 Crypto/format: `non_ascii`, `header_invalid`, `signature_invalid`, `decrypt_failed`, `prf_length`, `prf_missing`,
 `recovery_code_length`, `hpke_short`, `invite_code_length`, `invite_code_invalid`, `event_conflict`,
-`epoch_stale`, `kind_not_allowed`, `size_exceeded`, `wrap_unauthorized`, `platform_root_mismatch`, `account_code_invalid`.
+`epoch_stale`, `kind_not_allowed`, `size_exceeded`, `wrap_unauthorized`, `platform_root_mismatch`, `account_code_invalid`, `access_not_fresh`.
 Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log_admit`, `log_agent`, `log_signature`,
 `log_rights`, `log_epoch`, `log_type`, `log_rollback`, `log_fork`, `invite_not_in_log`, `invite_consumed`,
 `invite_expired`, `invite_revoked`, `author_not_writer`, `last_admin`, `rotation_required`.
@@ -2661,6 +2689,9 @@ Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log
   - Protection: release only by a signed entry of an admin or writer; wraps only to the root-certified keys of the current roster for a released workgroup, never `OK`/`CK`; support writes only prompts and the whiteboard under a `write` release; revocation rotates in the same batch;
     a role end makes the hub refuse the person at once and owes the rotation of the workgroups whose current epoch it held
   - Residual risk: what support read stays read; a hub that withholds a role end from clients and still serves the former person keeps it reading until the next rotation (as for decertified devices, hardening with KOR-55); support sees the org log's IDs and public keys
+- Attacker: Active hub together with a stolen or revoked key of an agent with full access (ADR-4880)
+  - Protection: a receiver that does not trust the hub also asks for the renewal by the user's identity (§4.20), at most 24 hours old, which neither the hub nor the agent can make; the client that revoked the agent never renews it again
+  - Residual risk: a hub that hides the revocation from another open client of the user has that client renew on; the user signs out its other clients after revoking a stolen agent
 - Attacker: Community (`14-community.md`, ADR-069)
   - Protection: messages end-to-end encrypted under the community key, signed by the author; authors pinned on first sight
   - Residual risk: Not confidential: every user (and an active hub, which can obtain the key like a new user) reads them; an active hub serving other author keys can forge messages for readers who have not pinned that author yet

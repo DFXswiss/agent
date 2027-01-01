@@ -385,6 +385,7 @@ def test_an_agent_below_a_newer_sibling_leaves_the_log_to_its_user() -> None:
             agent=v.identity(agent),
             state={"gen": gen},
             cert=v.certificate(agent, "alice", gen, version=agent_crypto.CERT_VERSION),
+            stated_access=dict,
             org_log=lambda org: verified(log),
             keys=lambda org: {},
         )
@@ -413,12 +414,51 @@ def test_a_self_add_the_verifier_refuses_is_a_hub_refusal() -> None:
         agent=v.identity("bot"),
         state={"gen": 1},
         cert=v.certificate("bot", "bob", 1),  # not signed by the user
+        stated_access=dict,
         org_log=lambda org: verified(log),
         keys=lambda org: {},
     )
     with pytest.raises(PlatformError) as refused:
         selfadd.add(account, v.ORG)  # type: ignore[arg-type]
     assert refused.value.code == "hub_refused"
+
+
+def certified(agent: str, gen: int, access: str | None) -> Account:
+    """alice's agent `agent` with a certificate that names the kind of access `access` (None: the form before)."""
+    account = own_account(agent)
+    account.state["gen"] = gen
+    version = agent_crypto.CERT_VERSION if access is None else agent_crypto.CERT_VERSION_ACCESS
+    account.cert = v.certificate(agent, "alice", gen, version=version, access=access)
+    return account
+
+
+@pytest.mark.parametrize("access", ["full", "session"])
+def test_an_agent_states_the_kind_of_access_its_certificate_names(access: str) -> None:
+    """ADR-4880: what the agent writes about itself is what its user signed, and a log takes nothing else."""
+    account = certified("bot", 1, access)
+    assert account.stated_access() == {"access": access}
+    log = v.LogBuilder()
+    log.genesis()
+    assert selfadd.missing(account, verified(log)) is True
+    log.agent_add("bot", "bot", "alice", 1, alongside=True, access=access)
+    assert verified(log).state.principals[v.pid("bot")].access == access
+
+
+def test_an_older_certificate_states_no_kind_of_access() -> None:
+    assert certified("bot", 1, None).stated_access() == {}
+    foreign = certified("bot", 1, "full")
+    foreign.cert = v.certificate("bot", "bob", 1, version=agent_crypto.CERT_VERSION_ACCESS, access="full")
+    assert foreign.stated_access() == {}
+
+
+def test_an_agent_whose_user_stated_another_kind_leaves_the_log_to_its_user() -> None:
+    """ADR-4880: the certificate says "full", the log says "session" since; the agent does not try to come back."""
+    log = v.LogBuilder()
+    log.genesis()
+    log.agent_add("alice", "bot", "alice", 1, alongside=True, access="full")
+    log.add("agent_access", "alice", subject=v.pid("bot"), access="session")
+    log.add("remove", "alice", subject=v.pid("bot"))
+    assert selfadd.missing(certified("bot", 1, "full"), verified(log)) is False
 
 
 # --- `CK` wraps of a former agent ---

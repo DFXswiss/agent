@@ -1,4 +1,16 @@
 {
+  "access_not_fresh": {
+    "en": {
+      "title": "Agent access not renewed",
+      "body": "The agent's full access was not renewed within the last 24 hours.",
+      "action": "Open the platform signed in with your account; it renews the access by itself. Then try again."
+    },
+    "de": {
+      "title": "Zugriff des Agenten nicht erneuert",
+      "body": "Der volle Zugriff des Agenten wurde in den letzten 24 Stunden nicht erneuert.",
+      "action": "Öffne die Plattform angemeldet mit deinem Konto; sie erneuert den Zugriff von selbst. Versuche es dann erneut."
+    }
+  },
   "account_code_invalid": {
     "en": {
       "title": "Code not valid",

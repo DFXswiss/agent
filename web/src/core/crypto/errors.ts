@@ -21,6 +21,7 @@ export const CRYPTO_CODES = [
   'wrap_unauthorized',
   'platform_root_mismatch',
   'account_code_invalid',
+  'access_not_fresh',
 ] as const;
 
 /** 04-crypto.md section 8, "Log" (raised by src/core/log, which builds on this package). */

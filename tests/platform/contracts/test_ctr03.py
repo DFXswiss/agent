@@ -53,6 +53,7 @@ SPEC_SSE_FRAMES = (
 SPEC_MEMBERSHIP_TYPES = (
     "genesis invite invite_revoke accept role wg_create wg_archive grant ungrant device_assign device_unassign"
     " device_assign_org device_unassign_org remove rotate admit agent_add support_grant support_revoke trust"
+    " agent_access"  # ADR-4880
 )
 SPEC_PLATFORM_TYPES = (
     "root device_invite device_certify device_decertify role_grant role_revoke user_invite org_platform_access"

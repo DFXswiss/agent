@@ -304,6 +304,43 @@ def test_follow_ups_reach_the_running_flow_of_their_root_and_others_are_refused(
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("lost", ["root", "follow_up", "hub"])
+def test_a_handler_does_nothing_lasting_once_the_hub_serves_the_request_no_more(store_dsn: str, lost: str) -> None:
+    """ADR-4880: the device fetched the request before the agent that signed it was revoked. The question directly
+    before the effect (`Flow.confirm`) ends the flow, for the root, for the follow-up and when no answer verifies."""
+    done: list[str] = []
+    started, revoked = asyncio.Event(), asyncio.Event()
+
+    async def handler(flow: Flow) -> None:
+        await flow.confirm()
+        done.append("served")
+        started.set()
+        follow = await flow.wait_follow_up(5)
+        assert follow is not None
+        await revoked.wait()
+        await flow.confirm(to=follow)
+        done.append("lasting")
+
+    async def body(env: Env) -> None:
+        service = make_service(env, {"claude.login": handler})
+        root = env.hub.add_request(seal_request("claude.login", {"mode": "manual"}))
+        await service.process(root)
+        await started.wait()
+        follow = env.hub.add_request(seal_request("claude.login", {"code": "abc"}, follows=root))
+        await service.process(follow)
+        if lost == "hub":
+            env.hub.tamper.append("bad_signature")
+        else:
+            del env.hub.stored_requests[root if lost == "root" else follow]
+        revoked.set()
+        await settle(service)
+        assert done == ["served"]
+        code = "hub_unreachable" if lost == "hub" else "not_found"
+        assert f"closed request_id={root} code={code}" in env.log()
+
+    run(store_dsn, body)
+
+
 def test_wait_follow_up_gives_none_when_nothing_arrives(store_dsn: str) -> None:
     async def handler(flow: Flow) -> None:
         assert await flow.wait_follow_up(0) is None

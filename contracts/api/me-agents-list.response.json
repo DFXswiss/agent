@@ -153,6 +153,34 @@
               }
             ],
             "description": "the orchestrator session the agent runs in (stage b of ADR-082 section 6), null otherwise"
+          },
+          "renewal": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "fresh_until": {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  "issued_at": {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  "sig": {
+                    "$ref": "../common.json#/$defs/b64u_64"
+                  }
+                },
+                "required": [
+                  "fresh_until",
+                  "issued_at",
+                  "sig"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the newest renewal of the agent's full access, signed by the user's identity (04-crypto.md section 4.20, ADR-4880), null without one; a hub before ADR-4880 leaves it out"
           }
         },
         "required": [

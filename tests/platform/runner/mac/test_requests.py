@@ -13,6 +13,7 @@ import pytest
 
 from agent_runner.errors import RunnerError
 from agent_runner.mac import requests
+from agent_runner.requests.service import RequestClosed
 
 OPERATOR = "0192f3a4-0000-7000-8000-0000000000a1"
 STRANGER = "0192f3a4-0000-7000-8000-0000000000a2"
@@ -25,6 +26,11 @@ class Flow:
         self.body = body
         self.context = SimpleNamespace(config=SimpleNamespace(mac_operators=frozenset({OPERATOR})), log=io.StringIO())
         self.answers: list[tuple[dict[str, Any], bool]] = []
+        self.ended: str | None = None
+
+    async def confirm(self) -> None:
+        if self.ended is not None:
+            raise RequestClosed(self.ended)
 
     async def respond(self, body: dict[str, Any], *, final: bool = False) -> None:
         self.answers.append((dict(body), final))
@@ -66,6 +72,16 @@ def test_anyone_else_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     assert flow.answers == [({"step": "failed", "code": "forbidden"}, True)]
     assert macs.asked == []
     assert "runner.mac restore_refused" in flow.context.log.getvalue()
+
+
+def test_a_request_the_hub_no_longer_serves_erases_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-4880: the agent that signed the request was revoked after the device fetched it."""
+    macs = FakeMacs()
+    flow = Flow(OPERATOR, {"box": "mini-01"})
+    flow.ended = "not_found"
+    with pytest.raises(RequestClosed):
+        run(flow, macs, monkeypatch)
+    assert (macs.asked, flow.answers) == ([], [])
 
 
 @pytest.mark.parametrize(

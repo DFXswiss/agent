@@ -101,6 +101,12 @@ class Flow(FakeFlow):
         """A code: the hub no longer takes answers to follow-ups (`RequestClosed`)."""
         self.broken = 0
         """So many answers to follow-ups fail with another error (the device's database)."""
+        self.ended: str | None = None
+        """A code: the hub no longer serves the request when the device asks again (`Flow.confirm`)."""
+
+    async def confirm(self, *, to: Any = None) -> None:
+        if self.ended is not None:
+            raise RequestClosed(self.ended)
 
     async def sleep(self, seconds: float) -> None:
         self.slept.append(seconds)
@@ -789,6 +795,16 @@ def test_a_readers_window_places_nothing() -> None:
     ]
     assert placed.asked == []
     assert "runner.terminal files_refused code=forbidden" in flow.log()
+
+
+def test_a_request_the_hub_no_longer_serves_places_nothing() -> None:
+    """ADR-4880: the agent that signed it was revoked after the device fetched it."""
+    placed = Placed()
+    flow = Flow(dict(BODY))
+    flow.ended = "not_found"
+    assert _answers(flow, "write", placed, FILES)[0][1] == {"step": "failed", "code": "forbidden"}
+    assert placed.asked == []
+    assert "runner.terminal files_refused code=not_found" in flow.log()
 
 
 def test_a_follow_up_outside_the_contract_places_nothing() -> None:

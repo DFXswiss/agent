@@ -28,6 +28,7 @@ CRYPTO_CODES = frozenset(
         "wrap_unauthorized",
         "platform_root_mismatch",
         "account_code_invalid",
+        "access_not_fresh",
     }
 )
 

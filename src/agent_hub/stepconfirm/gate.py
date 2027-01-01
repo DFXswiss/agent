@@ -142,8 +142,11 @@ _REQUEST = "user_id = %s AND agent_id = %s AND method = %s AND target = %s AND r
 _CONSUME = (
     "UPDATE hub.step_confirmation SET used_at = %s WHERE id = (SELECT id FROM hub.step_confirmation"
     f" WHERE {_REQUEST} AND outcome = 'confirmed' AND expires_at > %s ORDER BY created_at, id LIMIT 1 FOR UPDATE)"
-    " AND used_at IS NULL RETURNING id"
+    " AND used_at IS NULL AND EXISTS"
+    " (SELECT 1 FROM hub.agent a WHERE a.id = step_confirmation.agent_id AND a.state = 'active')"
+    " RETURNING id"
 )
+"""Also bound to the agent being active now: a revocation ends the confirmations its agent has not used (ADR-4880)."""
 _PENDING = (
     f"SELECT id, expires_at, outcome FROM hub.step_confirmation WHERE {_REQUEST}"
     " AND outcome IS DISTINCT FROM 'confirmed' AND expires_at > %s ORDER BY created_at DESC, id DESC LIMIT 1"
