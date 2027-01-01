@@ -4562,6 +4562,57 @@ describe('platform overview: a device that differs from the other runner devices
   });
 });
 
+describe('platform overview: what fills the disk of a device (STORAGE-NOTICE)', () => {
+  const NOTICE = {
+    held_vms: {
+      count: 3,
+      bytes: 30 * 1024 ** 3,
+      after_seconds: 86400,
+      reasons: [
+        { reason: 'subagent', count: 2, since: '2026-11-27T08:00:00.000Z' },
+        { reason: 'workspace_incomplete', count: 1, since: '2026-11-24T08:00:00.000Z' },
+      ],
+    },
+    low_disk: { need: 'start', free_bytes: 30 * 1024 ** 3, needed_bytes: 36 * 1024 ** 3 },
+  };
+
+  it('says it in short with the name in the list and names each cause on the page of the device', async () => {
+    const answer = (w: Awaited<ReturnType<typeof adminWorld>>) =>
+      fleetBody(w, {
+        devices: [
+          deviceJson({ storage_notice: NOTICE }),
+          deviceJson({ device_id: OTHER_DEVICE, storage_notice: null }),
+        ],
+        vms: [],
+      });
+    const w = await adminWorld();
+    w.client.on(GET, () => answer(w));
+    mount(w, at, '/platform/fleet/all');
+    await waitFor(() => expect(devices()).toHaveLength(2));
+    const row = (device: string) => devices().find((item) => item.dataset.device === device)!;
+    const shown = within(row(DEVICE)).getByTestId('platform-fleet.device.storage');
+    expect(within(shown).getByTestId('platform-fleet.device.storage.low')).toHaveTextContent(
+      /^Disk too full for another VM30 GiB free, 36 GiB needed$/,
+    );
+    expect(within(shown).getByTestId('platform-fleet.device.storage.held')).toHaveTextContent(
+      /^Stopped VMs held for long3 · 30 GiB$/,
+    );
+    expect(within(shown).queryAllByTestId('platform-fleet.device.storage.reason')).toHaveLength(0);
+    expect(within(row(DEVICE)).getAllByTestId('platform-fleet.device.status')).toHaveLength(1);
+    expect(within(row(OTHER_DEVICE)).queryByTestId('platform-fleet.device.storage')).toBeNull();
+    cleanup();
+
+    const page = await adminWorld();
+    page.client.on(GET, () => answer(page));
+    mount(page, at, `/platform/fleet/${DEVICE}`);
+    const causes = await screen.findAllByTestId('platform-fleet.device.storage.reason');
+    expect(causes.map((item) => item.textContent)).toEqual([
+      expect.stringMatching(/^Subagent not ended: 2 · oldest since ./),
+      expect.stringMatching(/^Unsaved work in the workspace: 1 · oldest since ./),
+    ]);
+  });
+});
+
 describe('platform overview: the installed hardware in the information of the device list', () => {
   /** The hub's sums of the listed devices: not every device reported its CPUs and its RAM, two of three a disk. */
   const TOTAL = {

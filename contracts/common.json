@@ -953,6 +953,111 @@
       ],
       "additionalProperties": false
     },
+    "device_storage_notice": {
+      "type": "object",
+      "description": "What an operator should know of a runner device's disk (agent_hub.vmswitch.held); at least one of the two is no null. No state of the device and no reason of one; nothing is deleted by it.",
+      "properties": {
+        "held_vms": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "count": {
+                  "$ref": "#/$defs/positive"
+                },
+                "bytes": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/count"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "the written blocks of the measured VMs, each by its newest sample; a VM shares blocks with its golden, so its deletion gives back at most that much; null while none is measured"
+                },
+                "after_seconds": {
+                  "$ref": "#/$defs/positive"
+                },
+                "reasons": {
+                  "type": "array",
+                  "description": "per cause older than after_seconds the VMs it holds and its oldest since, most VMs first; a VM held by two causes counts in both",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "reason": {
+                        "$ref": "#/$defs/vm_upgrade_hold/properties/reason"
+                      },
+                      "count": {
+                        "$ref": "#/$defs/positive"
+                      },
+                      "since": {
+                        "$ref": "#/$defs/time"
+                      }
+                    },
+                    "required": [
+                      "reason",
+                      "count",
+                      "since"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "minItems": 1,
+                  "maxItems": 8
+                }
+              },
+              "required": [
+                "count",
+                "bytes",
+                "after_seconds",
+                "reasons"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the stopped outdated workgroup VMs a cause (vm_upgrade_hold) has kept from the switch to the newest golden for longer than after_seconds"
+        },
+        "low_disk": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "need": {
+                  "enum": [
+                    "start",
+                    "build"
+                  ],
+                  "description": "the need that is not met: start, one more VM start; build, the build of the next image while a start still fits; absent from an older hub, which names a start alone"
+                },
+                "free_bytes": {
+                  "$ref": "#/$defs/count"
+                },
+                "needed_bytes": {
+                  "$ref": "#/$defs/positive"
+                }
+              },
+              "required": [
+                "free_bytes",
+                "needed_bytes"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the measured free space of the volume that binds and what the need that is not met takes of it, the reserve included (agent_hub.scheduler.diskroom); null while one more VM start and the build of the next image both fit, and for a device that reports no measured disk"
+        }
+      },
+      "required": [
+        "held_vms",
+        "low_disk"
+      ],
+      "additionalProperties": false
+    },
     "log_head": {
       "type": "object",
       "description": "membership-log head",

@@ -19,17 +19,25 @@ set -uo pipefail
 judge() {  # judge <verdicts> <name>...: 0 when each expected trial and check passed, else a line for each that did not
   local file=$1 name found bad=0 form='^([a-z0-9_]+): exit [0-9]+ (verdict: [a-z]+)?$'
   shift
+  if ! [ -f "$file" ] || ! [ -r "$file" ]; then
+    echo "not passed: no file of verdicts: $file"
+    return 1
+  fi
+  # the failure is kept before it is said: an output nobody can write must not hide it
   for name in "$@"; do
     found=$(grep -c "^$name: " "$file")
     if [ "$found" != 1 ]; then
-      echo "not passed: $name has $found verdicts" && bad=1
+      bad=1
+      echo "not passed: $name has $found verdicts"
     elif ! grep -qx "$name: exit 0 verdict: pass" "$file"; then
-      echo "not passed: $(grep "^$name: " "$file")" && bad=1
+      bad=1
+      echo "not passed: $(grep "^$name: " "$file")"
     fi
   done
   while IFS= read -r found || [ -n "$found" ]; do  # the last line may have no end
     if ! [[ $found =~ $form && " $* " == *" ${BASH_REMATCH[1]} "* ]]; then
-      echo "not expected: $found" && bad=1
+      bad=1
+      echo "not expected: $found"
     fi
   done < "$file"
   return "$bad"
@@ -70,8 +78,13 @@ check() {  # check <name> <command>: one check of the trial's own code, its line
 judgement() {  # 0 when each expected trial and check of the set passed and every line was written
   local bad=0
   judge "$out/verdicts" "${expected[@]}" || bad=1
-  [ "$unwritten" = 0 ] || { echo "not passed: a verdict or a figure could not be written" && bad=1; }
-  [ "$bad" = 0 ] && echo "every expected trial and check passed"
+  if [ "$unwritten" != 0 ]; then
+    bad=1
+    echo "not passed: a verdict or a figure could not be written"
+  fi
+  if [ "$bad" = 0 ]; then
+    echo "every expected trial and check passed" || bad=1  # a judgement nobody can read is none
+  fi
   return "$bad"
 }
 export -f run
@@ -90,20 +103,25 @@ case "$set" in
     check types mypy
     # a trial whose own logic is wrong proves nothing: it ends here
     check unit python -m pytest -q -p no:cacheprovider tests/platform/trial/test_trial.py --durations=0 || exit 1
-    run verdicts fast --profile fast --tasks 5 --pulls 10 --minutes 15
+    # the minutes are ends in real time, no limits of a criterion: a trial cut by one fails. fast and all follow each
+    # other and decide how long proof takes, 75 minutes at most, so that with the setup it stays inside one test run
+    run verdicts fast --profile fast --tasks 5 --pulls 10 --minutes 30
     {
+      # the longest ones first. Twelve rounds last half a virtual day whatever else there is, so all has 5 pull requests
+      # per task, enough for every disturbance; fast and full have 10
+      echo "verdicts all --profile all --tasks 5 --pulls 5 --minutes 45 --beside"
+      echo "verdicts twelve_rounds --profile twelve_rounds --tasks 1 --pulls 3 --minutes 25 --beside"
+      echo "verdicts hanging_turn --profile hanging_turn --tasks 2 --pulls 5 --minutes 25 --beside"
       [ "$set" = proof ] || echo "figures without --profile fast --tasks 5 --pulls 10 --minutes 20 --without --beside"
-      echo "verdicts all --profile all --tasks 5 --pulls 10 --minutes 30 --beside"
-      echo "verdicts twelve_rounds --profile twelve_rounds --tasks 1 --pulls 3 --minutes 15 --beside"
       echo "verdicts person --profile person --tasks 3 --pulls 5 --minutes 15 --beside"
       for profile in "${alone[@]}"; do
-        echo "verdicts $profile --profile $profile --tasks 2 --pulls 5 --minutes 12 --beside"
+        [ "$profile" = hanging_turn ] || echo "verdicts $profile --profile $profile --tasks 2 --pulls 5 --minutes 12 --beside"
       done
     } | xargs -P "$(($(nproc) * 3 / 4 + 1))" -I{} bash -c 'run {}' || unwritten=1  # 7 at once on 8 cores, 13 on 16
     [ "$set" = proof ] || run figures calibration --profile fast --tasks 100 --pulls 10 --minutes 8
     ;;
   full)
-    [ "$(nproc)" -ge 16 ] || { echo "full needs 16 cores, this machine has $(nproc)" >&2 && exit 2; }
+    [ "$(nproc)" -ge 16 ] || { echo "full needs 16 cores, this machine has $(nproc)" >&2; exit 2; }
     expected=(full)
     run verdicts full --profile all --tasks 100 --pulls 10 --shards 8 --minutes 70
     ;;
@@ -115,7 +133,7 @@ case "$set" in
     expected=(wide)
     run verdicts wide --profile fast --tasks 100 --pulls 10 --minutes 70
     ;;
-  *) echo "small, proof, full, timed, wide or judge" >&2 && exit 2 ;;
+  *) echo "small, proof, full, timed, wide or judge" >&2; exit 2 ;;
 esac
 
 if [ "$set" = proof ]; then
@@ -138,7 +156,7 @@ cat "$out/figures"
 for text in "$out"/*.txt; do
   grep -q '^  scale:' "$text" || continue
   echo "== $text"
-  grep -E '^(verdict|broken limits|error)|^  (scale|published|last_fix|longest|never|merged without|waits without|waits for ended|nobody does|doubled|light checks too early|Review 2 too early|wrong job|disturbance|write outside|mixed|network|refused|logged|unknown|failed|not observed|decision fails|route over|a pass|[0-9]+ statements)' \
+  grep -E '^(verdict|broken limits|error)|^  (scale|published|last_fix|longest|never|merged without|waits without|waits for ended|nobody does|doubled|light checks too early|Review 2 too early|wrong job|disturbance|write outside|mixed|network|refused|logged|unknown|failed|not observed|decision fails|route over|a pass|statement over)' \
     "$text" | cut -c1-260 | head -24
 done
 echo "== judgement"

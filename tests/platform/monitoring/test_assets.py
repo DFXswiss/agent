@@ -515,12 +515,16 @@ def test_the_restart_rule_reads_what_the_hub_writes() -> None:
 
 
 def test_the_standstill_rule_reads_what_the_hub_writes() -> None:
-    """ADR-1417: one led pull request that waits without a reason or starts late is an error, by cause."""
-    found = rules(alert_doc())["agent-hub-coordinator-standstill"]["data"]
+    """ADR-1417: one led pull request that waits without a reason, starts late or whose decision keeps failing is an
+    error, by cause; the text of the rule names every cause the hub writes."""
+    rule = rules(alert_doc())["agent-hub-coordinator-standstill"]
+    found = rule["data"]
     expr = " ".join(found[0]["model"]["expr"].split())
     assert expr == f"max by (server, cause) ({standstill.NAME})"
     assert found[2]["model"]["conditions"][0]["evaluator"] == {"type": "gt", "params": [0]}
-    assert f'{standstill.NAME}{{cause="silent"}} 1' in standstill.lines({"silent": 1})
+    for cause in standstill.CAUSES:
+        assert f'{standstill.NAME}{{cause="{cause}"}} 1' in standstill.lines({cause: 1})
+        assert f"({cause})" in rule["annotations"]["description"]
 
 
 def test_the_task_wipe_rule_fires_on_a_failed_wipe_of_the_last_two_hours() -> None:

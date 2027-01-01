@@ -125,6 +125,7 @@ On 2026-12-30 #4528 added the module lines of `src/agent_runner/ci/keep.py` and 
 On 2026-12-30 #4534 added the module lines of `src/agent_runner/ci/hub_checks.py` (ADR-1316), `src/agent_runner/operations/review_pull.py`, `src/agent_runner/orgs/pull_tags.py` and `src/agent_runner/quota/ahead.py`, none of which names an item: 605 items, 1076 module lines, of which 556 name no item.
 On 2026-12-30 #4550 added the module line of `src/agent_runner/ci/check_runs.py` (ADR-4550), which names no item: 605 items, 1077 module lines, of which 557 name no item.
 On 2026-12-31 #4629 added the module line of `src/agent_runner/ci/reports.py` (ADR-4550), which names no item: 605 items, 1078 module lines, of which 558 name no item.
+On 2026-12-31 #4670 moved to the hub when the controller may repeat a creation of a check run (`agent_hub.ghmirror.cireports`; ADR-4550, amendment 2), and when a report goes out as a commit status in its place (amendment 3), which no item had named; no line is added or removed.
 On 2026-12-31 #4674 added the module line of `src/agent_runner/runplace/relay.py` (ADR-4674), which names WV-51: 605 items, 1079 module lines, of which 558 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
@@ -2029,9 +2030,11 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: choose, fallback, retry-policy, threshold
-  - Where: `src/agent_runner/github/fork.py` `route` (230), `pull_route` (253), `find` (171), `ensure` (291), `_ready` (277), `sync` (310), `may_push` (107), `READY_DELAYS` (52); `src/agent_runner/github/branch_home.py` `writes_here` (54), `_stays` (77), `changes_here` (104)
-  - Decides: whether a write goes to the repository or to a fork (`branch_home.writes_here`: the repository while any record of the task writes it, except for a branch already in the task's fork), which fork (by relation, whatever its name), whether a fork is created, how long its creation is waited for (1+2+4+8 s), that a diverged fork branch is left alone, and that `repo_read_only` is final.
-    A pull request that record opened is changed with it (`branch_home.changes_here`).
+  - Where: `src/agent_runner/github/fork.py` `route` (230), `pull_route` (253), `find` (171), `ensure` (291), `_ready` (277), `sync` (310), `may_push` (107), `READY_DELAYS` (52); `src/agent_runner/github/branch_home.py` `writes_here` (71), `changes_here` (100), `_place` (127)
+  - Decides: that a write goes through a fork once the hub named no account that writes the repository.
+    `branch_home.writes_here` asks `GET /v1/device/core-writer/{owner}/{name}` and carries the answer out.
+    Also which fork (by relation, whatever its name), whether a fork is created, how long its creation is waited for (1+2+4+8 s), that a diverged fork branch is left alone, and that `repo_read_only` is final.
+    A pull request is changed with the account the hub names for it (`branch_home.changes_here`).
   - Package: WP-27
 - ID: GA-39
   - Risk: medium
@@ -3234,7 +3237,7 @@ covers that.
   - Risk: medium
   - Verdict: stays
   - Kind: measure-decide, threshold
-  - Where: `src/agent_runner/doctor/checks.py` all `check_*` functions (286-761); `src/agent_runner/doctor/cli.py` `cmd_doctor` (379), `cmd_status` (174), `workvm_slots` (345)
+  - Where: `src/agent_runner/doctor/checks.py` all `check_*` functions (286-761); `src/agent_runner/doctor/storage.py`; `src/agent_runner/doctor/cli.py` `cmd_doctor` (379), `cmd_status` (174), `workvm_slots` (345)
   - Decides: nothing the daemon acts on: it measures the host, store, images, open files and what of a credential function is left (`hardware_only`), and prints the result to the person at the terminal.
   - Package: -
 - ID: MI-41
@@ -5387,7 +5390,7 @@ covers that.
 - Module: `src/agent_runner/ci/reconcile.py`
   - Items: none - registers the reconcile step of the checks the hub placed on this device (ML-20)
 - Module: `src/agent_runner/ci/reports.py`
-  - Items: none - asks the hub for the check runs and statuses the App reported on a commit (ADR-4550, transport); `OFF_S`, the rest after an answer of an older hub, is transport
+  - Items: none - asks the hub for the check runs and statuses the App reported on a commit and what becomes of a creation without an answer or a report GitHub refused, which the hub decides (ADR-4550, transport); `OFF_S`, the rest after an answer of an older hub, is transport
 - Module: `src/agent_runner/ci/repos.py`
   - Items: ED-02, MQ-01, MQ-02
 - Module: `src/agent_runner/ci/setup.py`
@@ -5655,6 +5658,8 @@ covers that.
   - Items: MI-40, MI-41, RV-05
 - Module: `src/agent_runner/doctor/cli.py`
   - Items: MI-40, MI-41
+- Module: `src/agent_runner/doctor/storage.py`
+  - Items: MI-40
 - Module: `src/agent_runner/encoding.py`
   - Items: none - base64url coding only
 - Module: `src/agent_runner/enroll/__init__.py`
@@ -6303,8 +6308,12 @@ covers that.
   - Items: MI-17
 - Module: `src/agent_runner/pings/reconcile.py`
   - Items: none - stores hub's pings (the scope filter to own live sessions is carrying out)
+- Module: `src/agent_runner/pings/same_end.py`
+  - Items: none - keeps one ping for an end the hub names with an ID of its own
 - Module: `src/agent_runner/pings/send.py`
   - Items: MI-17
+- Module: `src/agent_runner/pings/session_state.py`
+  - Items: none - records the delivery of a ping whose wake prompt the guest accepted
 - Module: `src/agent_runner/pings/subagent_finished.py`
   - Items: MI-17
 - Module: `src/agent_runner/pings/wake.py`

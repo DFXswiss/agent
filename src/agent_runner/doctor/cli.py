@@ -52,7 +52,7 @@ import psycopg
 
 from agent_runner import admission, decisions, service
 from agent_runner.config import Config
-from agent_runner.doctor import checks
+from agent_runner.doctor import checks, storage
 from agent_runner.errors import RunnerError
 from agent_runner.metrics.device import lima_home
 from agent_runner.sessions.records import FINAL
@@ -403,6 +403,14 @@ def container_ready(image: str) -> str | None:
     return None
 
 
+def held_after() -> int | None:
+    """The hub's `decisions.vm_held_warn_s` kept in the home; None while it sent none (`doctor.storage`)."""
+    try:
+        return int(decisions.require(storage.AFTER_FIELD))
+    except decisions.DecisionMissing:
+        return None
+
+
 def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
     system = checks.check_os(ctx.host.platform, ctx.host.env)
     if system.result == checks.FAIL:
@@ -434,6 +442,8 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
             checks.check_golden(facts),
             checks.check_guest_stand(facts),
             checks.check_golden_disk(facts),
+            checks.check_stopped_vms(facts, held_after(), options.wall()),
+            checks.check_disk_room(options.disk(Path(lima_home(ctx.host.env)))),
             checks.check_landlock(facts, config.home / "golden"),
         ]
     found += [

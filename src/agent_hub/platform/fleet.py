@@ -44,7 +44,9 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   the CPUs, null without both or above 100 %), `group_counts` (its listed VMs per group) and `active` (the work its
   listed VMs carry now, `active_of`: `sessions`, the occupying sessions of its active agent VMs, and `vms`, its active
   agent and work VMs; a pool, stopped, broken or stale VM is inventory, never active work), `name_number` (its number
-  among the devices of the same name, `name_numbers`) and `work_starts` (the
+  among the devices of the same name, `name_numbers`), `storage_notice` (`agent_hub.vmswitch.held`: the stopped VMs a
+  cause has held for longer than the hub's bound, with their bytes and causes, and a disk that takes no further VM
+  start or no image build; null for a device with neither; no state and no reason of one) and `work_starts` (the
   central work starts that wait for it now with the age of the oldest and their reasons,
   `agent_hub.capacity.starts.waiting`; null when none waits - they never count in `capacity.vms_queued`, the device's
   own queue, which such a start never joins).
@@ -185,6 +187,7 @@ from agent_hub.scheduler.load import (
     stored_load,
 )
 from agent_hub.sessions.work_cap import WORK_CAP_SCOPES
+from agent_hub.vmswitch import held
 
 Connection = psycopg.Connection[Any]
 ADMIN_ROLES = ("operator", "inviter")
@@ -598,6 +601,11 @@ one part of `_devices`. The last column counts the organizations of a device whi
 counts them (KONZEPT E-101)."""
 
 
+BUILDS = "takes_builds"
+"""The key under which `device_rows` tells `assemble` whether the hub places image builds on a device
+(`agent_hub.vmswitch.held.takes_builds`, from the features the read already has); it is left out of the answer."""
+
+
 def _devices(
     connection: Connection, now: datetime, online_seconds: int, hidden: list[str] | None = None
 ) -> tuple[list[dict[str, Any]], bool]:
@@ -661,6 +669,7 @@ def device_rows(connection: Connection, now: datetime, online_seconds: int, keys
                 "operations_waiting": backlog.shown(row[19]),
                 # the features by which the device differs from the other platform devices; None: it does not
                 "feature_difference": apart.get(row[0]),
+                BUILDS: held.takes_builds(row[1], row[18]),
                 **capacity.fields(load_json(stored_load(*row[_DEVICE_LOAD : _DEVICE_LOAD + LOAD_WIDTH]), now)),
                 **({} if row[7] is None else {"name_hint": row[7]}),
                 # ADR-3033: the host name of a platform device, its own name (absent while none is known)
@@ -1037,13 +1046,15 @@ def of_devices(column: str, devices: list[str] | None, hidden: list[str] | None 
 
 AGENT_DETAILS_SQL = (
     "SELECT v.id, v.device_id::text, v.wg_id::text, w.org_id::text, v.state, v.cpus, v.memory_mib, v.disk_gib,"
-    f" {SESSIONS_SQL.format(vm='v.id')}"
+    f" {SESSIONS_SQL.format(vm='v.id')}, CASE WHEN v.state = '{held.STOPPED}' THEN v.upgrade->'holds' END"
     " FROM unnest(%s::text[]) WITH ORDINALITY AS k(id, n) JOIN hub.vm v ON v.id = k.id"
     " LEFT JOIN hub.wg w ON w.id = v.wg_id"
     " WHERE v.state <> 'deleted' ORDER BY k.n"
 )
 """The columns and the count of occupying sessions of the workgroup and pool VMs of the keys `%s`, in their order, each
-VM by its primary key: one part of `agent_details`."""
+VM by its primary key: one part of `agent_details`. Last, of a stopped VM alone, what holds it on its golden."""
+HOLDS = "holds"
+"""The key under which `agent_vms` gives `assemble` the holds of a stopped VM; it leaves the VM before the answer."""
 
 
 def agent_details(connection: Connection, keys: list[str]) -> list[tuple[Any, ...]]:
@@ -1096,6 +1107,7 @@ def agent_vms(
                 "task_id": None,
                 "assignment": None,
                 "latest": sample_of(samples.get(vm_id, NO_SAMPLE)),
+                **({HOLDS: row[9]} if row[9] else {}),
             }
         )
     return found, cut
@@ -1617,6 +1629,12 @@ def assemble(
     # the org's own part of each listed CI check leaves the shared answer: the route gives each reader its own orgs'
     # (named by the work side once per distinct org and head, `pull_names`)
     pulls = [vm.pop(PULL) for vm in vms if PULL in vm]
+    stopped: dict[str, list[held.Held]] = {device["device_id"]: [] for device in devices}
+    for vm in vms:
+        if HOLDS in vm:
+            measured = view(vm["latest"])
+            size = None if measured is None else measured["disk_used_bytes"]
+            stopped[vm["device_id"]].append((vm.pop(HOLDS), size))
     images = shared_images(vms)
     named_by: dict[str, list[str | None]] = {device["device_id"]: [] for device in devices}
     counts = {device["device_id"]: dict.fromkeys(GROUPS, 0) for device in devices}
@@ -1627,11 +1645,14 @@ def assemble(
         mine[vm["device_id"]].append(vm)
     devices = [
         {
-            **device,
+            **{key: value for key, value in device.items() if key != BUILDS},
             "group_counts": counts[device["device_id"]],
             "active": active_of(mine[device["device_id"]]),
             "work_starts": waits.get(device["device_id"]),
             "vm_queue": queues.get(device["device_id"]),
+            "storage_notice": held.notice(
+                device["capacity"], device["vm_class"], stopped[device["device_id"]], now, builds=device[BUILDS]
+            ),
             "name_number": number,
         }
         for device, number in zip(devices, name_numbers(devices), strict=True)

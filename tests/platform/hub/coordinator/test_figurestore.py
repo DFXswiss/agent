@@ -81,34 +81,46 @@ def _change(ops: Ops, repo: str, number: int, at: datetime, kind: str, *values: 
     )
 
 
-def _check(ops: Ops, repo: str, head: str, began: datetime, ended: datetime) -> None:
+def _check(ops: Ops, repo: str, head: str, began: datetime, ended: datetime, **changes: Any) -> None:
+    """A check run of the workflow `ci`; `changes`: when the hub first kept it (`kept`), its `kind`, GitHub's `id`."""
+    kept, kind = changes.get("kept"), changes.get("kind", "check_run")
     ops.desk.execute(
         "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-        " github_id, started_at, completed_at, read_at) VALUES (%s, %s, %s, %s, 'check_run', 'ci', 'ci', 'completed',"
-        " 'success', 1, %s, %s, %s)",
-        str(uuid7()),
+        " github_id, started_at, completed_at, read_at) VALUES (%s, %s, %s, %s, %s, %s, 'ci', 'completed',"
+        " 'success', %s, %s, %s, %s)",
+        str(uuid7(None if kept is None else int(kept.timestamp() * 1000))),
         ops.desk.org,
         repo,
         head,
+        kind,
+        "ci" if kind == "check_run" else "",
+        changes.get("id", 1),
         began,
         ended,
         ended,
     )
 
 
-def _dispatched(ops: Ops, head: str, at: datetime) -> None:
+OWNER = REPO.split("/", maxsplit=1)[0]
+
+
+def _dispatched(ops: Ops, head: str, at: datetime, **changes: Any) -> None:
+    """A run of the light workflow created at `at`; `changes`: its `attempt`, `conclusion` and when it was `seen`."""
+    seen = changes.get("seen", at)
     ops.desk.execute(
         "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,"
         " conclusion, linked_numbers, created_at, fact_digest, seq, as_of, written_at, source, owner, event)"
-        " VALUES (%s, %s, %s, 1, '.github/workflows/ci.yml', 1, 'completed', 'success', '{}', %s, sha256('x'), 1, %s,"
+        " VALUES (%s, %s, %s, %s, '.github/workflows/ci.yml', 1, 'completed', %s, '{}', %s, sha256('x'), 1, %s,"
         " %s, 'delivery', %s, 'workflow_dispatch')",
         9001,
         GITHUB,
         head,
+        changes.get("attempt", 1),
+        changes.get("conclusion", "success"),
         at,
-        at,
-        at,
-        REPO.split("/", maxsplit=1)[0],
+        seen,
+        seen,
+        OWNER,
     )
 
 
@@ -275,7 +287,9 @@ def test_another_rule_permits_no_merge_before_review_2(ops: Ops, minutes: int, m
     assert _merged(ops, task) == (["review_2"], [])
 
 
-def test_a_pull_request_of_a_measuring_run_is_merged_without_a_review(ops: Ops) -> None:
+@pytest.mark.parametrize(("commit", "measured"), [(SECOND, True), (FIRST, False)])
+def test_only_the_commit_of_a_measuring_run_is_merged_without_a_review(ops: Ops, commit: str, measured: bool) -> None:
+    """A commit somebody pushed after it is no measured one."""
     since, _until = _period(ops)
     task, repo = _led(ops, since)
     ops.desk.execute(
@@ -286,13 +300,195 @@ def test_a_pull_request_of_a_measuring_run_is_merged_without_a_review(ops: Ops) 
         repo,
         FIRST,
         ops.scene.writer.id,
-        SECOND,
+        commit,
         NUMBER,
         since,
         since + timedelta(minutes=5),
     )
-    assert _pull_of(ops, task).measured
-    assert _merged(ops, task) == ([], ["review_2"])
+    assert _pull_of(ops, task).measured is measured
+    assert _merged(ops, task) == (([], ["review_2"]) if measured else (["review_2"], []))
+
+
+def _judged(ops: Ops, task: str) -> Any:
+    """What the merge lacked without a permission; the code of the figure while that cannot be said."""
+    period = figurestore.Period(UUID(ops.desk.wg), *_period(ops))
+    found = figurestore.compute(ops.hub.pool, period, [UUID(task)])
+    missing = [item["missing"] for item in found["items"] if item["kind"] == "skipped"]
+    return found["all"]["figures"]["skipped"]["not_measured"] or missing
+
+
+@pytest.mark.parametrize(
+    ("first", "again", "judged"),
+    [
+        # the attempt until the merge counts, not the one begun after it
+        ({"conclusion": "success"}, {"conclusion": "failure"}, []),
+        ({"conclusion": "failure"}, {"conclusion": "success"}, [["checks"]]),
+        # a further attempt that ended before the merge replaces the first
+        ({"conclusion": "failure"}, {"conclusion": "success", "seen": 100}, []),
+        # the first attempt began with the run, so it was running at the merge
+        ({"conclusion": "success", "seen": 112}, None, [["checks"]]),
+        # the hub does not know the attempts before, nor when this one began
+        (None, {"conclusion": "success"}, "not_stored"),
+    ],
+)
+def test_a_light_run_counts_as_it_stood_at_the_merge(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, first: Any, again: Any, judged: Any
+) -> None:
+    """The run is of 81 minutes, the merge of 110; a further attempt was seen at 120 unless it says otherwise."""
+    since, _until = _period(ops)
+    task, repo = _led(ops, since)
+    _rule(ops, since)
+    monkeypatch.setattr(light, "LIGHT", {REPO.lower(): ("ci.yml",)})
+    monkeypatch.setattr(light, "RUNS", {REPO.lower(): ("light",)})
+    ops.desk.execute("UPDATE hub.core_check SET conclusion = 'skipped' WHERE repo_id = %s", repo)
+    ops.desk.execute("DELETE FROM hub.gh_workflow_run")
+    for attempt, known, seen in ((1, first, 90), (2, again, 120)):
+        if known is not None:
+            changes = {**known, "attempt": attempt, "seen": since + timedelta(minutes=known.get("seen", seen))}
+            _dispatched(ops, SECOND, since + timedelta(minutes=81), **changes)
+    assert _judged(ops, task) == judged
+
+
+def _mirrored(ops: Ops, kind: str, number: int, conclusion: str, at: datetime) -> None:
+    """A run or status of the merged head in the mirror of GitHub."""
+    columns = "sha, context, state" if kind == "status" else "head_sha, name, status, conclusion"
+    values = ["ci", conclusion] if kind == "status" else ["ci", "completed", conclusion]
+    digest = ("", "") if kind == "status" else (", fact_digest", ", sha256('x')")
+    ops.desk.execute(
+        f"INSERT INTO hub.gh_{kind} (id, repository_id, {columns}, as_of, written_at, source, seq, owner{digest[0]})"
+        f" VALUES (%s, %s, %s, {', '.join(['%s'] * len(values))}, %s, %s, 'delivery', 1, %s{digest[1]})",
+        number,
+        GITHUB,
+        SECOND,
+        *values,
+        at,
+        at,
+        OWNER,
+    )
+
+
+@pytest.mark.parametrize("kind", ["check_run", "status"])
+@pytest.mark.parametrize(
+    ("before", "kept", "judged"),
+    [
+        (("success", 95), 81, []),
+        (("failure", 95), 81, [["checks"]]),
+        (None, 81, "not_stored"),  # the hub kept the check before the merge, and nothing of how it stood then
+        (None, 112, [["checks"]]),  # it did not exist yet
+        (("success", 112), 81, "not_stored"),  # the one in the mirror is no older than the merge
+    ],
+)
+def test_a_check_run_again_after_the_merge_counts_as_it_stood_at_the_merge(
+    ops: Ops, kind: str, before: tuple[str, int] | None, kept: int, judged: Any
+) -> None:
+    since, _until = _period(ops)
+    task, repo = _led(ops, since)
+    _rule(ops, since)
+    ops.desk.execute("DELETE FROM hub.core_check WHERE repo_id = %s", repo)
+
+    def at(minutes: int) -> datetime:
+        return since + timedelta(minutes=minutes)
+
+    _check(ops, repo, SECOND, at(113), at(115), kept=at(kept), kind=kind, id=8)
+    if before is not None:
+        _mirrored(ops, kind, 7, before[0], at(before[1]))
+    _mirrored(ops, kind, 8, "success", at(115))
+    assert _judged(ops, task) == judged
+
+
+@pytest.mark.parametrize(
+    ("kind", "detail", "outcomes", "found"),
+    [
+        ("ci_recover", {}, ("claimed", "done"), True),
+        ("ci_dispatch", {"cycle": "1"}, ("claimed", "done"), True),
+        ("ci_dispatch", {"cycle": "0"}, ("claimed", "done"), False),  # the first start of the head
+        ("ci_dispatch", {}, ("claimed", "done"), False),
+        ("ci_recover", {}, (), False),  # nobody carried it out
+        ("ci_recover", {}, ("claimed", "refused:unsent"), False),
+        ("ci_recover", {}, ("stale",), False),
+    ],
+)
+def test_a_further_start_the_hub_carried_out_is_repeated(
+    ops: Ops, kind: str, detail: dict[str, str], outcomes: tuple[str, ...], found: bool
+) -> None:
+    since, _until = _period(ops)
+    task, repo = _led(ops, since)
+    at = since + timedelta(minutes=90)
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, 'live', %s, %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        SECOND,
+        kind,
+        "e" * 64,
+        Jsonb(detail),
+        at,
+    )
+    for outcome in outcomes:
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+            str(uuid7()),
+            ops.desk.org,
+            "e" * 64,
+            outcome,
+            at,
+        )
+    assert _pull_of(ops, task).restarts == (((SECOND, at),) if found else ())
+
+
+def test_waits_before_the_first_kept_hour_are_not_stored(ops: Ops) -> None:
+    """The same question each time, asked again once its answer is older than `KEPT`: the hub's clock stands still, so
+    without moving it two questions would carry the same time and neither would be the newest."""
+    since, until = _period(ops)
+    period = {"since": format_time(since), "until": format_time(until)}
+    task, _repo = _led(ops, since)
+    ops.desk.execute(
+        "INSERT INTO hub.platform_role (user_id, role, granted_seq) VALUES (%s, 'operator', 1)", ops.scene.writer.id
+    )
+
+    def waits() -> tuple[Any, Any]:
+        ops.hub.clock.advance(figurestore.KEPT.total_seconds() + 1)
+        _ask(ops, [task], actor=ops.scene.writer, **period)
+        assert figurestore.run_pass(_context(ops)) == 1
+        answer = _ask(ops, [task], actor=ops.scene.writer, **period)[1]
+        own = answer["figures"]["all"]["figures"]["github_waits"]
+        return (own["count"], own["not_measured"]), _hub_waits(answer)
+
+    assert waits() == ((None, "not_stored"), (None, None, "not_stored"))
+    _hub_waited(ops, since + timedelta(hours=2))
+    assert waits() == ((None, "not_stored"), (None, None, "not_stored"))
+    _hub_waited(ops, since)
+    assert waits() == ((2, None), (6, 70, None))
+    assert ops.desk.rows("SELECT count(*), count(DISTINCT question) FROM hub.coordinator_figures") == [(3, 1)]
+
+
+@pytest.mark.parametrize(
+    ("word", "own", "read", "missing"),
+    [
+        ("1:no_defect@head 2:none", "model-one", True, ["review_2"]),
+        ("1:no_defect@head 2:no_defect", "model-one", True, ["review_2"]),  # the clean one was of an older head
+        ("1:no_defect@head 2:no_defect@head", "model-one", True, []),  # the hub counted it then
+        (None, "model-one", True, []),  # the rule of then is not known
+        ("1:no_defect@head 2:none", "model-two", True, []),
+        ("1:no_defect@head 2:none", None, False, []),  # nobody read its model
+    ],
+)
+def test_a_review_2_of_a_model_the_hub_did_not_count_is_none(
+    ops: Ops, word: str | None, own: str | None, read: bool, missing: list[str]
+) -> None:
+    since, _until = _period(ops)
+    task, repo = _led(ops, since)
+    _review(ops, repo, 2, "no_defect", comment=88, at=since + timedelta(minutes=100), head=SECOND)
+    ops.desk.execute("UPDATE hub.core_review SET model = %s, model_read = %s WHERE run = 2", own, read)
+    ops.desk.execute("UPDATE hub.core_pull SET review2_model = 'model-two' WHERE repo_id = %s", repo)
+    if word is not None:
+        _change(ops, repo, NUMBER, since + timedelta(minutes=101), "review", "1:none 2:none", word)
+    # what the hub says after the merge changes nothing
+    _change(ops, repo, NUMBER, since + timedelta(minutes=120), "review", "1:none 2:none", "1:none 2:none")
+    assert _merged(ops, task) == (missing, [])
 
 
 def test_the_light_checks_of_the_repository_are_asked_for(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -382,6 +578,20 @@ def test_a_carried_review_counts_from_when_it_was_carried(ops: Ops) -> None:
         ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(state), task)
         assert _pull_of(ops, task).carried == ((2, since + timedelta(minutes=minutes)),)
         assert _merged(ops, task) == (missing, [])
+
+
+def test_a_carried_review_without_a_readable_time_is_left_out(ops: Ops) -> None:
+    """The question is answered all the same, and the readable entry beside it counts."""
+    since, _until = _period(ops)
+    task, _repo = _led(ops, since)
+    at = since + timedelta(minutes=100)
+    first, second = (Carry(run, CARRIED, FIRST, 77, at, "tree", "e" * 40).json() for run in (1, 2))
+    untimed = {key: value for key, value in first.items() if key != "at"}
+    for unread in (untimed, first | {"at": None}, first | {"at": "yesterday"}):
+        state = {"head": SECOND, "number": NUMBER, "repo": REPO, "carry": [unread, second]}
+        ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(state), task)
+        assert _pull_of(ops, task).carried == ((2, at),)
+        assert _merged(ops, task) == ([], [])
 
 
 def test_the_figures_of_a_history_with_and_without_the_mode(ops: Ops) -> None:
@@ -548,6 +758,24 @@ def test_a_workgroup_has_only_so_many_questions_waiting(ops: Ops, monkeypatch: p
     assert _ask(ops, [task])[0] == 200
     assert _ask(ops, [other]) == (429, {"error": "rate_limited"})
     assert _ask(ops, [task])[0] == 200  # it waits already
+
+
+def test_two_questions_at_once_do_not_both_take_the_last_place(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first has counted and stored but not committed yet: the second is told at once to come again, and then sees
+    that no place is left. Another workgroup's lock is another one."""
+    monkeypatch.setattr(figurestore, "WAITING", 1)
+    task, other = ops.session()[0], ops.session()[0]
+    since, until = _period(ops)
+    asked = {"tasks": [UUID(task)], "since": since, "until": until}
+    with transaction(ops.hub.pool) as connection:
+        answer, waits = figurestore.ask(connection, UUID(ops.scene.reader.id), UUID(ops.desk.wg), asked, _now(ops))
+        assert (answer["state"], waits) == ("computing", True)
+        assert _ask(ops, [other]) == (429, {"error": "rate_limited"})
+        with transaction(ops.hub.pool) as beside:
+            free = beside.execute(figurestore._ADMIT, (figurestore.ADMISSION_LOCK, str(uuid7()))).fetchone()
+        assert free == (True,)
+    assert _ask(ops, [other]) == (429, {"error": "rate_limited"})
+    assert ops.desk.rows("SELECT tasks::text[] FROM hub.coordinator_figures WHERE state = 'asked'") == [([task],)]
 
 
 def test_a_pass_answers_only_so_many_questions(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:

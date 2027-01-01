@@ -23,7 +23,7 @@ from agent_hub.automerge.store import PROTECTED_PATHS
 from agent_hub.deliveryledger import askstore, ledger, listing
 from agent_hub.deliveryledger import store as ledger_store
 from agent_hub.dfx_app import display
-from agent_hub.ghmirror import ci, sessionread
+from agent_hub.ghmirror import ci, losses, sessionread
 from agent_hub.pulls import derive
 from agent_hub.pulls.github_app import KeptAnswers
 from tests.platform.hub.automerge import test_hubfacts_device_parity as parity
@@ -491,7 +491,9 @@ def test_a_delivery_of_a_repository_the_hub_does_not_read_never_holds_the_builds
         [[delivery, sent]] = scene.stored.desk.rows("SELECT delivery_id, delivered_at FROM hub.gh_delivery_gap")
         again = listing.Attempt(2, delivery, sent + timedelta(minutes=1), True, 403, "push", None, None, foreign)
         with pool.connection() as connection:
-            closed = ledger_store.settle_listed(connection, HOOK, [again], now)
+            settled = ledger_store.settle_listed(connection, HOOK, [again], now)
+            assert [how for _, how in settled] == ["settled"]
+            closed = [was for was, _ in settled]
             ledger_store.count_open(connection, HOOK, (), closed, now)
             assert ledger_store.settle_listed(connection, HOOK, [again], now) == []  # a later refusal changes nothing
     assert closed == ["failed"]
@@ -500,6 +502,31 @@ def test_a_delivery_of_a_repository_the_hub_does_not_read_never_holds_the_builds
     [[left]] = scene.stored.desk.rows("SELECT open_failed FROM hub.gh_hook_health WHERE hook = %s", HOOK)
     assert left == 0
     assert scene.proof() == whole
+
+
+def test_a_later_refusal_for_the_owner_hides_no_lost_check_of_a_repository_the_mirror_holds(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A check run of the pull request's repository failed to arrive, and a later try is refused for its owner (`403`).
+    The mirror holds that repository, so the refusal settles nothing: the gap closes `expired` with the reason it had
+    and the readers of losses count it. Red before 2027-01-01: it closed `settled` with the reason `owner`, which
+    `ghmirror.losses` leaves out, so a lost failed run stayed hidden behind a newer pass of its name."""
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    gap(scene, "check_run")
+    pool, now = scene.stored.desk.hub.pool, scene.clock()
+    [[delivery, sent]] = scene.stored.desk.rows("SELECT delivery_id, delivered_at FROM hub.gh_delivery_gap")
+    later = sent + timedelta(minutes=1)
+    again = listing.Attempt(2, delivery, later, True, 403, "check_run", None, None, checks.REPO_ID)
+    with pool.connection() as connection:
+        settled = ledger_store.settle_listed(connection, HOOK, [again], now)
+        ledger_store.count_open(connection, HOOK, (), [was for was, _ in settled], now)
+    assert settled == [("failed", "expired")]
+    rows = scene.stored.desk.rows("SELECT reason, closed_by FROM hub.gh_delivery_gap")
+    assert [tuple(row) for row in rows] == [("failed", "expired")]
+    with pool.connection() as connection:
+        assert losses.lost(connection, checks.REPO_ID, losses.CHECK_EVENTS, sent)
+        assert not losses.lost(connection, checks.REPO_ID + 1, losses.CHECK_EVENTS, sent)
+    assert not scene.held().whole
 
 
 def test_more_open_gaps_than_are_looked_through_hold_every_repository(
@@ -1418,6 +1445,42 @@ def test_a_build_waits_for_the_projector_and_then_asks_github(stored: Desk, monk
     monkeypatch.setattr(asyncio, "sleep", sleep)
     assert isinstance(mirror_of(scene), mirrored.Mirrored)
     assert slept == [hubfacts.PROJECTED_POLL_S]
+
+
+@pytest.mark.parametrize(("repository", "holds"), [(checks.REPO_ID, True), (None, True), (checks.REPO_ID + 1, False)])
+def test_a_lost_delivery_that_arrived_holds_the_build_until_it_is_projected(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, repository: int | None, holds: bool
+) -> None:
+    """A build waits for the projector through the delivery stored when it began. Meanwhile a lost delivery arrives: it
+    is stored and its gap closes in one step, before its content is projected. The build goes on waiting for it, where
+    the gap names the repository or none. Red before 2027-01-01: the gap was closed, the number the build waited through
+    was projected, and the lists of the mirror answered without what the lost delivery says."""
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    pool = scene.stored.desk.hub.pool
+    through = waiting(scene)
+    assert scene.load() == mirrored.Projecting(through)
+    stored.deliver()
+    late = waiting(scene)
+    [[delivery]] = scene.stored.desk.rows("SELECT delivery_id FROM hub.github_delivery_raw WHERE seq = %s", late)
+    scene.execute(
+        "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
+        " repository_id, closed_at, closed_by) VALUES (%s, %s, 'pull_request_review', 500, 'failed', %s, now(), %s,"
+        " now(), 'stored')",
+        HOOK, delivery, checks.when(3), repository,
+    )  # fmt: skip
+
+    def load() -> tuple[Any, buildhours.Proof]:
+        proof, key = buildhours.Proof(), (scene.stored.repo, NUMBER)
+        with pool.connection() as connection:
+            found = mirrored.load(pool, connection, *key, scene.clock(), hooks=(HOOK,), through=through, proof=proof)
+        return found, proof
+
+    if holds:
+        assert load() == (mirrored.Projecting(late), buildhours.Proof(buildhours.NONE, buildhours.PROJECTING))
+    else:
+        assert isinstance(load()[0], mirrored.Mirrored)
+    stored.deliver()
+    assert isinstance(load()[0], mirrored.Mirrored)
 
 
 def test_a_build_asks_github_without_the_mirror_or_the_ledger(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
