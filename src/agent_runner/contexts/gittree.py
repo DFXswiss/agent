@@ -29,7 +29,7 @@ commit the files came from and which blob each path had there:
 
 Paths are relative to the repository directory; `files` is stored as gzip of canonical JSON (`encode`), or as
 `UNKNOWN` for a commit whose tree the runner could not learn. `executable` (runner migration
-`20270101120000_git_tree_executable`) holds the executable files of the commit in the same form, or NULL where nobody
+`20270101173843_git_tree_executable`) holds the executable files of the commit in the same form, or NULL where nobody
 knows whether the directory held git's modes: then a changed execute bit cannot be told, and the checkpoint's `git` is
 no answer for the session's rest (ADR-4681 section 8, `agent_runner.contexts.checkpoint`).
 """

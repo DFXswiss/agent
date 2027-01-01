@@ -951,7 +951,7 @@ On the device, `runner.context_session.terminal_attaches` integer counts the ter
 On the device, `runner.context_session.rest_reported` (runner migration `20261231150500_rest_reported`) keeps the last report of the present rest.
 `runner.context_session.workspace_state` text NULL (same migration; `git`, `git_unsaved`) keeps the newest answer of this rest to whether git holds the workspace: from a checkpoint, or from an export the guest refused for its conversation alone (`detail.cause` `workspace_clean`, `workspace_unsaved`).
 `git` is an answer only when the file modes were compared as well.
-For that `runner.git_tree.executable` bytea NULL (runner migration `20270101120000_git_tree_executable`) holds the executable files of a recorded commit in the form of `files`, NULL where nobody knows whether the directory held git's modes.
+For that `runner.git_tree.executable` bytea NULL (runner migration `20270101173843_git_tree_executable`) holds the executable files of a recorded commit in the form of `files`, NULL where nobody knows whether the directory held git's modes.
 A later request without an answer leaves `workspace_state`, and the next turn or a person's terminal clears it.
 
 The "no PR" mark (contracts/changes/DRAFT-PR.md, migration `0066_pr_missing`): `session.draft_missing_since` timestamptz

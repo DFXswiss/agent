@@ -1,4 +1,4 @@
--- 20270101120000_git_tree_executable: the execute bits of a session's repository directory in git (ADR-4681 section 8)
+-- 20270101173843_git_tree_executable: the execute bits of a session's repository directory in git (ADR-4681 section 8)
 -- requires: 0043_git_tree
 --
 -- `executable` is the gzip of the canonical JSON `{path: "100755"}` of the executable files of the commit, in the form

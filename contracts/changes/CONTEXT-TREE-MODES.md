@@ -5,7 +5,7 @@ Repair of #4681, pull request #5176, [ADR-4681](../../docs/platform/adr/4681-the
 - `guest/session-context-export.request.json`, `trees`: the optional `executable`, the paths of the commit's files with mode `100755` (guest change `CONTEXT-TREE-MODES`).
   The guest counts a tracked file whose execute bit differs, and a link in the place of a tracked file, as `changed` in `unsaved` and answers `workspace_unsaved` when it refuses the export for its conversation.
   A tree without the field is compared by contents only, as before.
-- Runner migration `20270101120000_git_tree_executable`: `runner.git_tree.executable`, the executable files of a recorded commit, NULL where nobody knows whether the directory held git's modes.
+- Runner migration `20270101173843_git_tree_executable`: `runner.git_tree.executable`, the executable files of a recorded commit, NULL where nobody knows whether the directory held git's modes.
 
 ## Old and new side by side
 
