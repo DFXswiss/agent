@@ -674,9 +674,9 @@ class Remote:
         that the hub's list does not tell apart and the parent does not know of either. Their end is pinged
         with an ID of its own (`turns.released_ping_id`) and wakes nobody, as for a local child. A child whose
         `suspended` state no snapshot of the hub's list showed - `idle`, then `stopping` or `stopped` - is not in this
-        set; its end is told the same way once this daemon pinged its last turn (`_ping`), since the turn's ID, repeated,
-        would be dropped. In memory only: after a restart in between, the end repeats the ID of the last turn's ping,
-        and `view` answers `stopped` all the same."""
+        set; its end is told the same way once this daemon pinged its last turn (`_ping`), since the turn's ID,
+        repeated, would be dropped. In memory only: after a restart in between, the end repeats the ID of the last
+        turn's ping, and `view` answers `stopped` all the same."""
         self.asked: set[str] = set()
         """The children a `subagent.stop` of their parent ends (`stop`)."""
         self.restored = False
