@@ -32,7 +32,7 @@ from uuid import UUID
 
 from agent_hub.features import MULTI_AGENT
 from agent_hub.health import backup, memory, restarts, subscriptions
-from agent_hub.jobs import Job, wake
+from agent_hub.jobs import Job
 from agent_hub.ops import COLLECT_JOB, SPACING_SECONDS, told
 from agent_hub.orgs.logs import platform_state
 
@@ -46,8 +46,7 @@ def refresh_backup_state(context: Any) -> bool:
     backup.STATES.put(directory, backup.compute(directory, context.clock))
     after = backup.STATES.served(directory, context.clock()).state
     if (before.status, before.last_success_at) != (after.status, after.last_success_at):
-        told.about(COLLECT_JOB, "backup")
-        wake(COLLECT_JOB)  # the operations page shows it now (ADR-4753)
+        told.tell(COLLECT_JOB, "backup")  # the operations page shows it now (ADR-4753)
     return True
 
 
@@ -68,8 +67,7 @@ def refresh_subscription_state(context: Any) -> bool:
     before = subscriptions.STATES.served(org, now).state
     subscriptions.STATES.put(org, state)
     if (before.status, len(before.waiting)) != (state.status, len(state.waiting)):
-        told.about(COLLECT_JOB, "subscriptions")
-        wake(COLLECT_JOB)  # the operations page shows it now (ADR-4753)
+        told.tell(COLLECT_JOB, "subscriptions")  # the operations page shows it now (ADR-4753)
     return True
 
 

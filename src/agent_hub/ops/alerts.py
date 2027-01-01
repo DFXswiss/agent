@@ -26,6 +26,7 @@ An alert whose evaluation has ended stays as the last known one, in grey."""
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -82,10 +83,12 @@ def evaluation_item(
     return Item(EVALUATION, EVALUATION, OK, GREEN, value=note, measured_at=evaluated_at, stale_at=stale_at)
 
 
-def items(connection: Connection, now: datetime) -> list[Item]:
+def items(connection: Connection, clock: Callable[[], datetime]) -> list[Item]:
     """The firing alerts and the line of the evaluation. A rule that left the catalogue is left out, as on the page of
-    the rules."""
+    the rules. The time is taken once the rows are read, so an evaluation that ended just before is none of the
+    future."""
     states = [row for row in connection.execute(STATES_SQL).fetchall() if row[0] in _BY_ID]
+    now = clock()
     rows = [(row[0], row[1], *row[4:]) for row in states if row[2] and row[3] == FIRING]
     series = [(_key(row[0], row[1]), row) for row in rows if row[2] != rules.MORE_SERIES]
     first: dict[str, str] = {}

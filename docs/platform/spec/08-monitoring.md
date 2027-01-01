@@ -1561,7 +1561,8 @@ The page `/platform/operations/sources` shows for each registered hub environmen
 - The hub stores state, colour and `stale_at` with each result; the page shows them, turns a result grey at the moment `stale_at` passes and counts ages from the stored times.
 - Every stored result, also an unchanged one, reaches the open pages by the frame `platform_ops_sources`; nothing reads on a period.
 - A source whose read or store fails with an unexpected error is logged by its ID; the other sources and the expiry of old results go on.
-- Probe and host count for 3 minutes, the log access for 15 minutes, the live tests for 26 hours.
+- Probe and host count for 3 minutes, the log access for 15 minutes, the live tests for three of the intervals their source was registered with, at most 26 hours.
+- An environment registered without a log store has no result of the log access at all.
 - The probe sees an environment only through its public address: a dead tunnel and a dead hub are both "not reachable through its public address".
 - The page is down when the hub that serves it is down, so the outside monitor of `GET /v1/health` stays necessary.
 
@@ -1675,7 +1676,7 @@ Every item is one row of `hub.ops_item` ([02-data-model.md](02-data-model.md)), 
 - `changed_at`: since when the item has this state and colour without a gap; `write` keeps it, and begins anew after the row had ended
 
 Every writer reads what its items say in its turn (`agent_hub.ops.store.turn`): it takes the one lock of the writers first, so a pass that waited stores nothing older than the row it replaces.
-Figures found before the turn - the backup and the subscriptions in the memory of a hub process, the answer of the log store - never replace a newer stored measurement that still holds.
+Figures found before the turn - the backup and the subscriptions in the memory of a hub process, the answer of the log store - never replace a newer stored measurement.
 
 A writer hands over all items of its kinds in every pass: an owned row that is not among them is removed.
 Which items exist lives only in the database.
@@ -1689,7 +1690,7 @@ A migration, a configuration file or a test of the repository never names a real
 | `hub` | `ok` green | `version`, `commit` | 60 s |
 | `database` | `ok` green | - | 60 s |
 | `volume` | `ok` green; `warning` above 0.8 yellow; `critical` above 0.9 red; `unknown`, `not_measured` grey | `used_percent` | 60 s |
-| `backup` | `ok` green; `degraded` yellow; `stale`, `failed` red; `unknown`, `not_measured` grey | `last_success_at` | 60 s after the read of its status file |
+| `backup` | `ok` green; `degraded` yellow; `stale`, `failed` red; `unknown`, `not_measured` grey | `last_success_at` | 60 s after the end of the read of its status file |
 | `subscriptions` | `ok` green; `waiting` yellow; `unknown`, `not_measured` grey | `waiting`, the number alone | 300 s after the count |
 | `log_access` | `ok` green; `failed` red; `not_measured` grey | - | 660 s |
 | `hub_env` | state and colour of the worst stored result of a registered hub environment (§6.4) | `result`, which one decided, unless all are green | as long as that result; all green: until the first of them ends |
@@ -1748,6 +1749,7 @@ A pass that wrote anything sends the frame `platform_operations` without content
 It wrote something when an item appeared, left or changed its name, state, colour or figures, and when it renewed a measurement, which moves its `stale_at`.
 So new times reach an open page by the event as well, and the page never asks at an interval.
 A row that says the same as before and would hold less than ten seconds longer stays as it is, so passes that follow each other quickly send nothing.
+Of a later figure found before the turn (§8.1) such a row keeps the time of the measurement alone: its end stays the one the open pages know, and no frame is sent.
 
 A change the hub learns of wakes the collection after its own commit, so it reaches an open page in under a second (KONZEPT E-105):
 
@@ -1775,9 +1777,11 @@ So many devices that report at once start at most 2.5 passes a second, and a cha
 The timed pass of the three woken jobs is the safety net of these events.
 A change it finds is stored and logged at once with the job and the key of the item, so a restart loses no trace of it (`agent_hub.ops.watch`).
 It is logged as a defect of the event path unless an event about the same item follows within five seconds: that one was still on its way.
+The time the event came decides, however late the next pass is.
 An event names what it is about, a device, a source or a kind of item (`agent_hub.ops.told`), so the event of one item never excuses a lost one of another.
-Two wakes name nothing and count for every item of their job: the one of a production release and the one of an evaluation of the alert rules.
+Two events name nothing and count for every item of their job: the one of a production release and the one of an evaluation of the alert rules.
 What no event can tell is left out: the sampled data volume, the version of the hub, a renewed measurement, another number beside an equal name and a state the clock alone brings.
+Another change of the same item at the same time, as a new name, is not left out with it.
 An item that left is never left out for its last state, since nothing leaves by the clock.
 A device whose heartbeats were late for a while within one connection is such a case: the event is the end of the connection.
 

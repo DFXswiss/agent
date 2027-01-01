@@ -563,6 +563,7 @@
   "every.work.repeats.job_again": "Same job came again {count} times without a result",
   "every.work.step.session_asked": "The session looks for another way out",
   "every.work.step.review_waits_device": "The review waits for a free device",
+  "every.work.step.review_refused": "A limit refused the review, it comes again",
   "every.work.step.parked": "The job waits until the session ends its turn",
   "every.work.step.session_busy": "The session does not take the job: one of its operations still runs",
   "every.work.step.session_paused": "The session does not take the job: its quota, credit or budget is used up",

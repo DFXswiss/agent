@@ -16,12 +16,12 @@
 **Writing.** Every writer takes its `turn` - a transaction that holds the one advisory lock of the writers from before
 its first read -, reads what its items say, calls `write` with all items of the kinds it owns, and `announce` with the
 result after the commit. So no writer stores what it read before another one wrote. An item whose figures were found
-outside the turn (`Item.outside`: the memory of a process, a query at another system) never replaces a newer measurement
-that still holds. `write` puts the rows, removes the owned rows that are not among the items any more, turns
+outside the turn (`Item.outside`: the memory of a process, a query at another system) never replaces a newer
+measurement. `write` puts the rows, removes the owned rows that are not among the items any more, turns
 every expired row of any writer grey - so a writer that stopped leaves no green behind -, and keeps the row `summary`
 (the number of items per colour) in the same transaction: no request and no client counts (KONZEPT E-101). A row that
 says the same as before and would hold less than `RENEW_SECONDS` longer stays as it is, so passes that follow each other
-quickly write and announce nothing new; only a later measurement from outside the turn is stored in any case.
+quickly announce nothing new; of a later measurement from outside the turn only its time is stored, without an event.
 
 **Reading.** A colour holds from `measured_at` until `stale_at`, and every writer and reader compares both with the
 clock: a measurement of the future, as after a clock that was set back, says as little about now as an old one. `read`
@@ -100,10 +100,12 @@ class Item:
     measured_at: datetime | None = None
     stale_at: datetime | None = None
     outside: bool = False
-    """Found outside the writer's turn: a newer stored measurement that still holds stays."""
+    """Found outside the writer's turn: a newer stored measurement stays."""
     connected_at: datetime | None = None
     """Of a device: since when its connection runs that no event has ended yet, whatever its heartbeats say; None
     without one. It is not stored and only tells what the clock alone did (`Written.untold`)."""
+    ended: frozenset[datetime] = frozenset()
+    """Of a source: when those of its results ended that no longer count. It is not stored either and tells the same."""
 
     def __post_init__(self) -> None:
         if self.colour not in COLOURS:
@@ -172,12 +174,12 @@ class Written:
     """The items of this writer that appeared, left (as they were) or say something else than their row; never a renewed
     measurement, and never an item that only has its colour again after its row had ended."""
     kept: frozenset[str] = frozenset()
-    """The keys of the items that were left out because a newer stored measurement still holds (`Item.outside`)."""
+    """The keys of the items that were left out because of a newer stored measurement (`Item.outside`)."""
     gone: frozenset[str] = frozenset()
     """The keys of `moved` whose item left: its row is removed."""
     untold: frozenset[str] = frozenset()
-    """The keys of `moved` whose change no event of the item can tell: the clock alone made it (`_clocked`), or another
-    device of its name came or went (`_renumbered`)."""
+    """The keys of `moved` whose change no event of the item can tell: the clock alone made it, or another device of its
+    name came or went (`_untold`)."""
 
 
 @contextmanager
@@ -221,12 +223,18 @@ def _says(row: tuple[Any, ...], item: Item) -> bool:
     return bool(row[:6] == (item.kind, item.ref, item.name, item.state, item.colour, dict(item.value)))
 
 
+def _confirmed(row: tuple[Any, ...], item: Item) -> Item | None:
+    """What is stored of an `item` whose `row` stays as it is (`_lasts`): for one found outside the turn the time of its
+    later measurement, which a delayed older one is compared with (`_superseded`). The row keeps its end, the one the
+    open pages know, so this is no news for them and the next renewal still counts from it."""
+    if item.outside and item.measured_at is not None and row[7] is not None and item.measured_at > row[7]:
+        return replace(item, stale_at=row[6])
+    return None
+
+
 def _lasts(row: tuple[Any, ...] | None, item: Item, now: datetime) -> bool:
-    """Whether the stored `row` says what `item` says and holds nearly as long. One found outside the turn is stored
-    whenever it was measured later: the row is what a delayed older one is compared with (`_superseded`)."""
+    """Whether the stored `row` says what `item` says and holds nearly as long."""
     if row is None or not _says(row, item):
-        return False
-    if item.outside and item.measured_at is not None and (row[7] is None or item.measured_at > row[7]):
         return False
     end = row[6]
     if item.colour == GREY and end == item.stale_at:  # never measured, or a measurement that has ended for good
@@ -237,10 +245,13 @@ def _lasts(row: tuple[Any, ...] | None, item: Item, now: datetime) -> bool:
 
 
 def _superseded(row: tuple[Any, ...] | None, item: Item, now: datetime) -> bool:
-    """Whether `item` was found outside the turn and before the stored measurement, which still holds."""
-    if not item.outside or row is None or not _current(row, now):
+    """Whether `item` was found outside the turn and before the stored measurement: an older one never counts again,
+    also when the newer one has ended, and one that was never measured not while the stored one holds."""
+    if not item.outside or row is None:
         return False
-    return item.measured_at is None or item.measured_at < row[7]
+    if item.measured_at is None:
+        return _current(row, now)
+    return row[7] is not None and item.measured_at < row[7] <= now
 
 
 def _shown(item: Item, now: datetime) -> Item:
@@ -279,21 +290,39 @@ def _moved(
     return (*(item for item in items if changed(item)), *left)
 
 
-def _clocked(row: tuple[Any, ...] | None, item: Item) -> bool:
+def _clocked(row: tuple[Any, ...], item: Item) -> bool:
     """Whether a device became offline, or is no longer, while one connection lasted: its heartbeats are late, and the
     clock says so before the connection ends with its event (`agent_hub.stream.presence.expire`). A late heartbeat then
     takes it back without one. The connection was there already when the stored `row` was measured offline."""
-    if row is None or item.connected_at is None or (row[3] == OFFLINE) == (item.state == OFFLINE):
+    if item.connected_at is None or (row[3] == OFFLINE) == (item.state == OFFLINE):
         return False
     return item.state == OFFLINE or (row[7] is not None and item.connected_at <= row[7])
 
 
-def _renumbered(row: tuple[Any, ...] | None, item: Item) -> bool:
-    """Whether only the number of an item among those of its name changed: the event is that of the other one."""
+def _told(
+    kind: str, ref: str | None, name: str | None, state: str, value: Mapping[str, Any], *, clocked: bool
+) -> object:
+    """What events tell of an item: all of it but its number among those of its name, for which the other one has the
+    event, and while the clock made it offline or took that back (`clocked`), but that alone."""
+    said = {field: found for field, found in value.items() if field != NUMBER}
+    if clocked:
+        said.pop("last_seen_at", None)
+        said["reasons"] = [reason for reason in said.get("reasons", ()) if reason != OFFLINE]
+        return kind, ref, name, None, said  # the state follows from the reasons
+    return kind, ref, name, state, said
+
+
+def _untold(row: tuple[Any, ...] | None, item: Item) -> bool:
+    """`Written.untold`: whether nothing an event tells differs between the stored `row` and the `item`. So a lost event
+    shows also when the clock changed something at the same time. Where the result that decided the line of a source has
+    ended, the next one decides it, which was there before."""
     if row is None:
         return False
-    before, after = ({name: found for name, found in value.items() if name != NUMBER} for value in (row[5], item.value))
-    return bool((*row[:4], before) == (item.kind, item.ref, item.name, item.state, after))
+    if row[6] in item.ended and row[:3] == (item.kind, item.ref, item.name):
+        return True
+    clocked = _clocked(row, item)
+    after = _told(item.kind, item.ref, item.name, item.state, item.value, clocked=clocked)
+    return _told(row[0], row[1], row[2], row[3], row[5], clocked=clocked) == after
 
 
 def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns: Collection[str]) -> Written:
@@ -309,11 +338,13 @@ def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns:
     gone = [key for key, row in stored.items() if row[0] in owns and key not in given and key not in kept]
     moved = _moved(stored, items, gone, now)
     rows = ((item, stored.get(item.key)) for item in moved if item.key not in gone)
-    untold = frozenset(item.key for item, row in rows if _clocked(row, item) or _renumbered(row, item))
+    untold = frozenset(item.key for item, row in rows if _untold(row, item))
     left = frozenset(gone)
     others = {key: row for key, row in stored.items() if key not in given and key not in gone}
     expired = [key for key, row in others.items() if row[4] != GREY and not _current(row, now)]
     puts = [item for item in items if not _lasts(stored.get(item.key), item, now)]
+    lasts = [item for item in items if _lasts(stored.get(item.key), item, now)]
+    confirmed = [found for item in lasts if (found := _confirmed(stored[item.key], item)) is not None]
     renewed = {item.key for item in puts}
     lasting = [row for key, row in others.items() if row[4] != GREY and key not in expired]
     colours = [item.colour for item in items] + [row[4] for row in lasting]
@@ -334,8 +365,8 @@ def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns:
         connection.execute(GONE_SQL, (gone,))
     if expired:
         connection.execute(GREY_SQL, (now, expired))
-    if puts:
-        _put(connection, puts, now)
+    if puts or confirmed:
+        _put(connection, [*puts, *confirmed], now)
     changed = bool(gone or expired or puts)
     people = [row[0] for row in connection.execute(PEOPLE_SQL, (list(ADMIN_ROLES),)).fetchall()] if changed else []
     return Written(changed, tuple(people), min(ends, default=None), moved, kept, left, untold)

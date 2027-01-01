@@ -142,16 +142,25 @@ def volume_item(directory: Path | None, now: datetime) -> Item:
 def backup_item(directory: Path | None, now: datetime) -> Item:
     """The daily backup as `GET /v1/health/backup` judges it, with the time of the last good one. It is measured when
     the read of its status file began, so of two reads the later begun one counts, however long the other took; it
-    holds from there as long as that route serves a read."""
+    holds as long as that route serves it, which counts from the end of the read."""
     if directory is None:
         return not_measured("backup")
     served = backup.STATES.served(directory, now)
-    if served.read_at is None:
+    if served.read_at is None or served.until is None:
         return Item("backup", "backup", UNKNOWN, GREY, outside=True)
     state, last = served.state.status, served.state.last_success_at
     value = {} if last is None else {"last_success_at": format_time(last)}
     colour = BACKUP_COLOURS.get(state, GREY)
-    return _measured("backup", state, colour, served.read_at, value, fresh=backup.CACHE_SECONDS, outside=True)
+    return Item(
+        "backup",
+        "backup",
+        state,
+        colour,
+        value=value,
+        measured_at=served.read_at,
+        stale_at=served.until,
+        outside=True,
+    )
 
 
 def subscriptions_item(org: str | None, now: datetime) -> Item:

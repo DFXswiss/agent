@@ -22,7 +22,7 @@ from agent_hub.alerts.evaluate import STALE_SECONDS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.monitoring.read import STALE_SECONDS as SAMPLE_SECONDS
-from agent_hub.ops import ALERTS_JOB, SPACING_SECONDS
+from agent_hub.ops import ALERTS_JOB, COLLECT_JOB, SPACING_SECONDS
 from agent_hub.ops import alerts as shown
 from agent_hub.storage import textfile
 from agent_hub.stream import publish
@@ -363,19 +363,21 @@ def test_a_vm_set_aside_after_a_failed_restart_fires_by_its_sample(watch: Watch,
 
 @pytest.fixture
 def woken(monkeypatch: pytest.MonkeyPatch) -> list[float]:
-    """After how many seconds the job `alerts.connections` was woken, per wake. The only other job the alerts wake is
-    the one of the operations page, at once (`tests/platform/hub/ops/test_ops_jobs.py` says when)."""
+    """After how many seconds the job `alerts.connections` was woken, per wake. The only other jobs woken here are those
+    of the operations page, at once (`tests/platform/hub/ops/test_ops_jobs.py` says when): the alerts wake the one that
+    shows them, a device that is enrolled or changed the one that shows the devices."""
     found: list[float] = []
 
     def wake(name: str, after: float = 0.0) -> bool:
         if name == jobs.CONNECTIONS:
             found.append(after)
         else:
-            assert (name, after) == (ALERTS_JOB, 0.0)
+            assert (name, after) in {(ALERTS_JOB, 0.0), (COLLECT_JOB, 0.0)}
         return True
 
     monkeypatch.setattr(jobs, "wake", wake)
     monkeypatch.setattr(subscribers, "wake", wake)
+    monkeypatch.setattr("agent_hub.ops.told.wake", wake)
     return found
 
 
@@ -778,7 +780,7 @@ def test_the_first_event_of_an_empty_hub_is_judged_and_the_evaluation_stays_unkn
 
     def line() -> str:
         with transaction(watch.hub.pool) as connection:
-            return next(item.state for item in shown.items(connection, watch.now()) if item.kind == shown.EVALUATION)
+            return next(item.state for item in shown.items(connection, watch.now) if item.kind == shown.EVALUATION)
 
     assert line() == shown.UNKNOWN
     watch.desk.online(watch.shared)

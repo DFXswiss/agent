@@ -61,7 +61,6 @@ from agent_hub.health import restarts
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.invites import lookup as invite_lookup
-from agent_hub.jobs import wake
 from agent_hub.models import candidate_rows
 from agent_hub.monitoring import capacity
 from agent_hub.notifications.rules import Notification, publish_rows_async
@@ -472,8 +471,7 @@ async def _lay_over_fleet(request: Request, context: HubContext, *devices: objec
     device until the next build has it (`fleet_store.read`). A route calls it last, after everything else that follows
     its commit: the end of revoked keys, hints, signals and notifications never wait for it. The items of the
     operations page follow in their job, woken here for the changed `devices` (ADR-4753)."""
-    told.about(COLLECT_JOB, *devices)
-    wake(COLLECT_JOB)
+    told.tell(COLLECT_JOB, *devices)
     try:
         await asyncio.to_thread(fleet_store.lay, context.pool, fleet_store.copies_of(request.app.state))
     except Exception:

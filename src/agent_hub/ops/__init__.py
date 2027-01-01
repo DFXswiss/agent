@@ -9,14 +9,15 @@
 - `jobs` - the jobs `ops.collect`, `ops.sources`, `ops.alerts` and `ops.log_access`;
 - `signals` - a device that came or went, reported another capacity or changed whether it is reachable wakes the
   collection at once, and one that came, went or connected anew the job of the alerts too;
-- `told` - which items the wake of a job is about, and `watch` - a change no event told is logged as a defect;
+- `told` - the events that wake these jobs and the items each is about, and `watch` - a change no event told is logged
+  as a defect;
 - `routes` - `GET /v1/platform/operations` and its search.
 
 This module holds only names, so every area may import it to wake the collection.
 """
 
 COLLECT_JOB = "ops.collect"
-"""The wakeable job that collects the items (`agent_hub.jobs.wake`): called after the commit of a change it shows."""
+"""The wakeable job that collects the items (`agent_hub.ops.told.tell`): woken after the commit of a change it shows."""
 SOURCES_JOB = "ops.sources"
 """The wakeable job that stores the items of the registered operations sources: woken by every stored result."""
 ALERTS_JOB = "ops.alerts"

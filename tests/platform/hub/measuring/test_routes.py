@@ -133,8 +133,14 @@ def test_a_member_reads_since_when_and_why_a_run_stands_still(desk: Desk, seed: 
     seed.run(kept, {"why": "not_planned"})
     [run] = listed(desk)["runs"]
     assert run["stands"] == {"since": run["created_at"], "at": run["created_at"], "reason": "not_planned"}
+    assert run["stands_failed"] is None
+    seed.run(
+        "UPDATE hub.measuring_run SET stands_failed = %(kind)s, stands_failed_at = created_at", {"kind": "deadlock"}
+    )
+    assert listed(desk)["runs"][0]["stands_failed"] == {"since": run["created_at"], "reason": "deadlock"}
     stop(desk, begun["id"])
-    assert listed(desk)["runs"][0]["stands"] is None
+    [ended] = listed(desk)["runs"]
+    assert (ended["stands"], ended["stands_failed"]) == (None, None)
 
 
 def test_the_plan_of_a_run_that_stands_still_ends_its_standstill(desk: Desk, seed: Seed) -> None:

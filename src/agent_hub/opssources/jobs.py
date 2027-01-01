@@ -44,12 +44,12 @@ def run(context: Any) -> bool:
     with transaction(context.pool) as connection:
         found = store.environments(connection)
     results = asyncio.run(probe.probe([str(source.origin) for source in found], context.clock)) if found else []
-    stored = [source.id for source, measured in zip(found, results, strict=True) if _stored(context, source, measured)]
+    changed = {source.id for source, measured in zip(found, results, strict=True) if _stored(context, source, measured)}
     with transaction(context.pool) as connection:
-        changed = bool(store.expire(connection, context.clock()) or stored)
+        changed |= store.expire(connection, context.clock())
         users = store.readers(connection) if changed else None
-    store.announce(users, *stored)
-    return changed
+    store.announce(users, *changed)
+    return bool(changed)
 
 
 JOBS = (Job("ops.probe", INTERVAL_SECONDS, run),)

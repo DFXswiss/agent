@@ -700,19 +700,32 @@ class StreamService:
         window = self.context.config.device_online_seconds
         now = self._connect_time(device_id)
         adopted = Effects()
-        was_online = await asyncio.to_thread(
-            self._transaction,
-            presence.connect,
-            device_id,
-            self.instance,
-            now,
-            window,
-            features=features,
-            name=name,
-            host=host,
-            effects=adopted,
-            runner=runner,
+        connecting = asyncio.ensure_future(
+            asyncio.to_thread(
+                self._transaction,
+                presence.connect,
+                device_id,
+                self.instance,
+                now,
+                window,
+                features=features,
+                name=name,
+                host=host,
+                effects=adopted,
+                runner=runner,
+            )
         )
+        try:
+            was_online = await asyncio.shield(connecting)
+        except asyncio.CancelledError:
+            # the thread writes on and commits: what it connected ends with its announcements before this does
+            await asyncio.wait({connecting})
+            if connecting.exception() is None and (was_online := connecting.result()) is not None:
+                adopted.flush()
+                if was_online:
+                    await asyncio.to_thread(presence.announce_renewed, device_id)
+                await self._left(device_id, now)
+            raise
         if was_online is None:  # no longer usable (changed since the gate resolved the key)
             self._end_relayed(device_id)
             await websocket.close(POLICY)
@@ -724,6 +737,8 @@ class StreamService:
             # what the orders of a runner that starts to obey announce (the `session` frame of a wait, ADR-818 section
             # 7)
             adopted.flush()
+            if was_online:  # the connection took the place of another one and may name another runner or host
+                await asyncio.to_thread(presence.announce_renewed, device_id)
             if self.is_closing():  # the hub began to shut down during the write
                 await websocket.close(RESTART)
                 return
@@ -738,19 +753,21 @@ class StreamService:
             socket.offer("hello", {"hub_time": format_time(now)})
             if previous is not None:
                 previous.close(POLICY)
-            if was_online:  # the connection took the place of another one and may name another runner or host
-                await asyncio.to_thread(presence.announce_renewed, device_id)
-            else:
+            if not was_online:
                 await asyncio.to_thread(presence.announce_presence, device_id, True)
             await self._serve(socket, window)
         finally:
             if socket is not None and self.devices.get(device_id) is socket:
                 del self.devices[device_id]
-            offline = await asyncio.to_thread(
-                self._transaction, presence.disconnect, device_id, self.instance, now, self.context.clock()
-            )
-            if offline:
-                await asyncio.to_thread(presence.announce_presence, device_id, False)
+            await self._left(device_id, now)
+
+    async def _left(self, device_id: UUID, connected_at: datetime) -> None:
+        """Record that the connection of `connected_at` ended, and tell so when the device went offline by it."""
+        offline = await asyncio.to_thread(
+            self._transaction, presence.disconnect, device_id, self.instance, connected_at, self.context.clock()
+        )
+        if offline:
+            await asyncio.to_thread(presence.announce_presence, device_id, False)
 
     def _connect_time(self, device_id: UUID) -> datetime:
         """The connection time of a new socket, strictly after the last one of the device in this process: it

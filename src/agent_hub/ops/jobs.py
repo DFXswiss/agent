@@ -2,14 +2,14 @@
 
 - `ops.collect` (every `COLLECT_SECONDS`, and at once when it is woken): collects what the hub knows
   (`agent_hub.ops.collect.items`), stores it in one transaction and tells the platform's people when it wrote anything.
-  A change the hub learns of wakes it after its commit (`agent_hub.jobs.wake`): a device that came or went, connected
-  anew, reported another capacity or changed whether it is reachable (`agent_hub.ops.signals`), an operator's change of
-  a device, an enrolment, a new state of the backup or of the waiting subscriptions, and, from a process of its own, a
-  device a release closes or opens again (`agent_hub.release.rollout`, `agent_hub.stream.bus.wake_job`). So it reaches
-  an open page in under a second (KONZEPT E-105). Wakes that follow each other closely are one pass: two passes begin
-  at least `agent_hub.ops.SPACING_SECONDS` apart. The interval renews the measurements and samples the data volume,
-  which announces nothing. When a row of any writer expires before the next pass, the pass is due at that moment, so
-  the row turns grey in time.
+  A change the hub learns of wakes it after its commit (`agent_hub.ops.told.tell`): a device that came or went,
+  connected anew, reported another capacity or changed whether it is reachable (`agent_hub.ops.signals`), an operator's
+  change of a device, an enrolment, a new state of the backup or of the waiting subscriptions, and, from a process of
+  its own, a device a release closes or opens again (`agent_hub.release.rollout`, `agent_hub.stream.bus.wake_job`). So
+  it reaches an open page in under a second (KONZEPT E-105). Wakes that follow each other closely are one pass: two
+  passes begin at least `agent_hub.ops.SPACING_SECONDS` apart. The interval renews the measurements and samples the data
+  volume, which announces nothing. When a row of any writer expires before the next pass, the pass is due at that
+  moment, so the row turns grey in time.
 - `ops.sources` (every `SOURCES_SECONDS`, and at once when it is woken): stores the items of the registered operations
   sources (`agent_hub.ops.sources`) from their stored results. What stores such a result, registers a source or retires
   one wakes it after the commit (`agent_hub.opssources.store.announce`), and a pass is due at the moment the first item
@@ -63,17 +63,16 @@ def _wake_at(job: str, interval: float, end: datetime | None, now: datetime) -> 
     if end is not None:
         left = (end - now).total_seconds() + EXPIRY_MARGIN_SECONDS
         if left < interval:
-            WATCHES[job].asked()
-            wake(job, after=left)
+            wake(job, after=left)  # no event (`agent_hub.ops.told`)
 
 
 def collect_items(context: Any) -> int:
     """One pass of `ops.collect`; how many items it found."""
-    WATCHES[COLLECT_JOB].begin(context.clock())
+    WATCHES[COLLECT_JOB].begin()
     with store.turn(context) as (connection, now):
         found = collect.items(connection, context.config, now)
         written = store.write(connection, found, now, owns=collect.KINDS)
-    WATCHES[COLLECT_JOB].ended(written, now)
+    WATCHES[COLLECT_JOB].ended(written)
     store.announce(written)
     _wake_at(COLLECT_JOB, COLLECT_SECONDS, written.expires_at, now)
     return len(found)
@@ -87,11 +86,12 @@ def _first_end(found: Collection[store.Item]) -> datetime | None:
 
 def store_sources(context: Any) -> int:
     """One pass of `ops.sources`; how many sources it stored an item of."""
-    WATCHES[SOURCES_JOB].begin(context.clock())
-    with store.turn(context) as (connection, now):
-        found = sources.items(connection, now)
+    WATCHES[SOURCES_JOB].begin()
+    with store.turn(context) as (connection, _began):
+        found = sources.items(connection, context.clock)
+        now = context.clock()  # a result that was stored during the read is none of the future
         written = store.write(connection, found, now, owns=sources.KINDS)
-    WATCHES[SOURCES_JOB].ended(written, now)
+    WATCHES[SOURCES_JOB].ended(written)
     store.announce(written)
     _wake_at(SOURCES_JOB, SOURCES_SECONDS, _first_end(found), now)
     return len(found)
@@ -99,11 +99,12 @@ def store_sources(context: Any) -> int:
 
 def store_alerts(context: Any) -> int:
     """One pass of `ops.alerts`; how many items it stored."""
-    WATCHES[ALERTS_JOB].begin(context.clock())
-    with store.turn(context) as (connection, now):
-        found = alerts.items(connection, now)
+    WATCHES[ALERTS_JOB].begin()
+    with store.turn(context) as (connection, _began):
+        found = alerts.items(connection, context.clock)
+        now = context.clock()  # an evaluation that was stored during the read is none of the future
         written = store.write(connection, found, now, owns=alerts.KINDS)
-    WATCHES[ALERTS_JOB].ended(written, now)
+    WATCHES[ALERTS_JOB].ended(written)
     store.announce(written)
     _wake_at(ALERTS_JOB, ALERTS_SECONDS, _first_end(found), now)
     return len(found)

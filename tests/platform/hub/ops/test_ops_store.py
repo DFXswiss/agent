@@ -284,17 +284,48 @@ def test_a_figure_from_outside_the_turn_never_replaces_a_newer_one(hub: HubHarne
     assert read(hub)["items"][0]["state"] == "unknown"
 
 
-def test_a_confirmed_state_is_not_replaced_by_what_was_measured_before_it_was_confirmed(hub: HubHarness) -> None:
-    """A failure is found again eight seconds later, too early to renew the row of the collection itself; a good state
-    measured in between arrives last. The page stays red: the row knows when the failure was seen last."""
+def test_an_older_figure_that_holds_longer_counts_no_more_when_the_newer_one_ended(hub: HubHarness) -> None:
+    """A slow read is older and ends later: once the newer one has ended nobody knows the state."""
+    slow = item("a", GREEN, hub.clock(), seconds=90, outside=True)
+    hub.clock.advance(5)
+    write(hub, [item("a", RED, hub.clock(), outside=True)])
+    hub.clock.advance(60)
+    assert write(hub, [slow]).kept == frozenset({"a"})
+    assert colours(hub) == {"a": GREY}
+
+
+def test_a_confirmed_state_is_not_replaced_by_what_was_measured_before_it_was_confirmed(
+    hub: HubHarness, published: MemoryPublisher
+) -> None:
+    """A failure is found again eight seconds later, too early to renew the row; a good state measured in between
+    arrives last. The page stays red: the row knows when the failure was seen last, which is no news for anybody."""
     began = hub.clock()
+    person(hub)
     write(hub, [item("a", RED, began, outside=True)])
+    told(published)
     hub.clock.advance(store.RENEW_SECONDS - 2)
-    assert write(hub, [item("a", RED, hub.clock(), outside=True)]).changed
+    assert not write(hub, [item("a", RED, hub.clock(), outside=True)]).changed
     between = began + timedelta(seconds=store.RENEW_SECONDS / 2)
     assert write(hub, [item("a", GREEN, between, outside=True)]).kept == frozenset({"a"})
     assert colours(hub) == {"a": RED}
-    assert not write(hub, [item("a", RED, hub.clock(), outside=True)]).changed  # the same measurement again
+    assert told(published) == []
+
+
+def test_frequent_figures_from_outside_the_turn_renew_the_page_six_times_a_minute(
+    hub: HubHarness, published: MemoryPublisher
+) -> None:
+    """Every later measurement is stored, and the open pages hear of a new end every `RENEW_SECONDS`, in time."""
+    person(hub)
+    write(hub, [item("a", GREEN, hub.clock(), seconds=12, outside=True)])
+    told(published)
+    sent = 0
+    for _ in range(24):
+        hub.clock.advance(2.5)
+        assert colours(hub) == {"a": GREEN}
+        write(hub, [item("a", GREEN, hub.clock(), seconds=12, outside=True)])
+        assert read(hub)["items"][0]["measured_at"] == format_time(hub.clock())
+        sent += len(told(published))
+    assert sent == 60 / store.RENEW_SECONDS
 
 
 def test_the_result_names_what_moved(hub: HubHarness) -> None:

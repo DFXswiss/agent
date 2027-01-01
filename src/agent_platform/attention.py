@@ -221,6 +221,8 @@ class Reader:
             **agent_fields(self.of(wg).agents, task),
             **self.keys.of(self.org, task),
             **{key: attention.get(key) for key in ATTENTION_KEYS},
+            # only of a failed task whose wakes for an open pull request are used up (ADR-1517 section 10)
+            **({"pulls_unfinished": True} if attention.get("pulls_unfinished") is True else {}),
         }
         if question and attention.get("reason") in ASKING:
             found["question"] = self.question(wg, task_id, attention)
