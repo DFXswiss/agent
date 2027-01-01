@@ -1,9 +1,10 @@
 """U-HUB-capacity (timing, rule E-87, ADR-1191 sections 2 and 6): the early poll of `POST /v1/device/work-start` for a
 suspended session whose `test.run` waits for a placed work VM (ML-18, `agent_hub.workplace.store.unjudged`).
 
-The state of the session costs the poll no statement: only its end ends the ticket (`starts.over`). The estate is the one of `test_work_start_timing.py` (`_seeded`, with
-`OPERATIONS` ended `test.run` operations of the caller's sessions), every device announced `work.placed` and is full, so
-no ticket is placed. Every measured call is the first early poll of a suspended session of its own.
+The state of the session costs the poll no statement: only its end ends the ticket (`starts.over`). The estate is the
+one of `test_work_start_timing.py` (`_seeded`, with `OPERATIONS` ended `test.run` operations of the
+caller's sessions), every device announced `work.placed` and is full, so no ticket is placed. Every measured call is
+the first early poll of a suspended session of its own.
 
 Asserted: each of the `TRIES` calls at the hub (`HubTime`) and every statement the hub recorded for them stay below
 `BOUND`, and none of them asks for a running `test.run`.
