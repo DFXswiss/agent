@@ -10,6 +10,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from agent_hub import redrepair
 from agent_hub.auth.fields import Uuid7
 from agent_hub.auth.keys import Principal
 from agent_hub.automerge.models import Repo
@@ -47,4 +48,6 @@ def _put(context: HubContext, principal: Principal, org: UUID, body: RepairOwner
 async def put_repair_owner(
     context: Context, principal: CurrentPrincipal, org: str, body: RepairOwnerRequest
 ) -> dict[str, Any]:
-    return await asyncio.to_thread(_put, context, principal, path_id(org), body)
+    answer = await asyncio.to_thread(_put, context, principal, path_id(org), body)
+    redrepair.announce()  # a cause may wait for an owner
+    return answer
