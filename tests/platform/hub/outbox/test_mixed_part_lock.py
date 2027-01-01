@@ -15,21 +15,26 @@ import pytest
 from agent_hub.audit.chain import WAIT_AUDIT_LOCK
 from agent_hub.http import timing
 from agent_hub.outbox import handlers_job_memory
+from agent_hub.outbox.base import SESSION_FACTS
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import Outbox, item
 from tests.platform.hub.outbox.test_job_memory import job
 
 ROUTE = "/v1/device/outbox"
-LOCK, MEMORY, USAGE, AUDIT, HEADS = "lock", "job_memory", "usage", "audit", "heads"
+LOCK, MEMORY, FACTS, AUDIT, HEADS = "lock", "job_memory", "session", "audit", "heads"
 
 
 @pytest.fixture
 def order(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The audit lock, the `job_memory` rows, the counters of the `usage` items, the appends to the audit chain and the
-    scope heads of the pushes, in the order of their statements."""
+    """The audit lock, the `job_memory` rows, the sessions the measurements read, the appends to the audit chain and
+    the scope heads of the pushes, in the order of their statements."""
     found: list[str] = []
     done = timing.statement_done
-    named = {timing.shape_of(WAIT_AUDIT_LOCK).digest: LOCK, timing.shape_of(handlers_job_memory.INSERT).digest: MEMORY}
+    named = {
+        timing.shape_of(WAIT_AUDIT_LOCK).digest: LOCK,
+        timing.shape_of(handlers_job_memory.INSERT).digest: MEMORY,
+        timing.shape_of(SESSION_FACTS).digest: FACTS,
+    }
 
     def measured(query: Any, seconds: float, **options: Any) -> None:
         done(query, seconds, **options)
@@ -39,8 +44,6 @@ def order(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         shape = timing.shape_of(query)
         if shape.digest in named:
             found.append(named[shape.digest])
-        elif "INSERT INTO HUB.USAGE_COUNTER" in shape.text.upper():
-            found.append(USAGE)
         elif shape.text.upper().startswith("INSERT INTO HUB.AUDIT"):
             found.append(AUDIT)
         elif "hub.scope_head" in shape.text and "FOR UPDATE" in shape.text.upper():
@@ -65,7 +68,7 @@ def test_the_measurements_of_a_part_run_before_the_audit_lock(outbox: Outbox, or
     items = [outbox.output(2, session), *[memory(seq, session) for seq in (3, 4, 5)], alert(outbox, 6)]
     items += [memory(7, session), outbox.output(8, session)]
     assert outbox.statuses(*items) == [(seq, "ok", None) for seq in range(2, 9)]
-    kept = [name for name in order if name != HEADS]
+    kept = [name for name in order if name not in (HEADS, FACTS)]
     # one part: every measurement, also the one behind the report, then the lock for the report and its row
     assert kept[:5] == [MEMORY, MEMORY, MEMORY, MEMORY, LOCK], order
     assert kept.index(AUDIT) > kept.index(LOCK)
@@ -74,13 +77,14 @@ def test_the_measurements_of_a_part_run_before_the_audit_lock(outbox: Outbox, or
     assert outbox.desk.rows("SELECT count(*) FROM hub.job_memory") == [(4,)]
 
 
-def test_the_usage_behind_a_report_is_counted_before_the_audit_lock(outbox: Outbox, order: list[str]) -> None:
+def test_the_usage_behind_a_report_is_handled_before_the_audit_lock(outbox: Outbox, order: list[str]) -> None:
+    """Its handlers run ahead of the lock; the counters of the part are written together at its end."""
     _task, session = outbox.session()
     assert outbox.statuses(outbox.usage(1, session)) == [(1, "ok", None)]
     order.clear()
     items = [outbox.output(2, session), alert(outbox, 3), outbox.usage(4, session), outbox.usage(5, session)]
     assert outbox.statuses(*items, outbox.output(6, session)) == [(seq, "ok", None) for seq in range(2, 7)]
-    assert [name for name in order if name != HEADS][:4] == [USAGE, USAGE, LOCK, AUDIT], order
+    assert [name for name in order if name != HEADS][:4] == [FACTS, FACTS, LOCK, AUDIT], order
     rows = "SELECT requests FROM hub.usage_counter WHERE session_id = %s"
     assert outbox.desk.rows(rows, session) == [(3,)]
 
