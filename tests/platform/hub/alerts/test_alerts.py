@@ -317,6 +317,20 @@ def test_the_devices_count_by_their_connection_and_their_fresh_samples(watch: Wa
     assert (found.set_aside, found.memory) == ({}, {})
 
 
+def test_a_vm_set_aside_after_a_failed_restart_fires_by_its_sample(watch: Watch, tmp_path: Path) -> None:
+    """The runner counts its metric `agent_runner_device_vms_broken` and names the state `broken` in the samples from
+    the same VMs, so the hub judges `agent-runner-vm-broken` with an equal input though `hub.vm` has no such state."""
+    reader, device = admin(watch), watch.shared
+    vm = watch.vm(device, None)
+    for state, expected in (("stopped", ("ok", {}, 0)), ("broken", ("firing", {"device": device.id}, 1))):
+        watch.sample("device", device.id, device)
+        watch.sample("vm", vm, device, state=state)
+        evaluate(watch, tmp_path)
+        [row] = of(read(reader), "agent-runner-vm-broken")
+        assert (row["state"], row["labels"], row["value"]) == expected
+        watch.hub.clock.advance(60)
+
+
 @pytest.fixture
 def woken(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     """After how many seconds the job `alerts.connections` was woken, per wake."""
