@@ -52,7 +52,10 @@ def test_every_gate_of_an_answer_has_its_older_form() -> None:
     # (#2194), RUN_FILES (#2488), VM_ROOM_WAITING and PUSH_BEFORE (#4172), PUSH_BASE (finding 3 of Review 2 of #4172),
     # TODO_TEXTS (#4476), FORK_NOTICE (#4713), SUBAGENT_START_WAITING (#4719)
     assert len(gates) == len(set(map(repr, gates))) == 28
-    assert (guest_features.SUBAGENT_START_WAITING, guest_features.without_subagent_start) in guest_features.older_forms()
+    assert (
+        guest_features.SUBAGENT_START_WAITING,
+        guest_features.without_subagent_start,
+    ) in guest_features.older_forms()
     assert (guest_features.PUSH_BEFORE, guest_features.without_push_before) in guest_features.older_forms()
     assert (guest_features.PUSH_BASE, guest_features.without_push_base) in guest_features.older_forms()
 
