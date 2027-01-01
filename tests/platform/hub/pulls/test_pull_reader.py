@@ -32,7 +32,7 @@ from agent_hub.merging import executor
 from agent_hub.pulls import core_repos, derive, handoff, jobs, leftovers, locks, metrics, reader, store, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError, RateGuard
-from agent_hub.pulls.graphql import Branch
+from agent_hub.pulls.graphql import Branch, Check
 from agent_hub.pulls.queue import DirtyQueue, Key
 from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.stream.publish import Audience, MemoryPublisher, set_publisher
@@ -643,6 +643,72 @@ def found_at(scene: Scene, head: str) -> None:
         store.lock_branches(scene.writer, repo, branches)
         store.lock_pulls(scene.writer, repo, branches)
         store.write_branch(scene.writer, repo, branches[0], scene.clock())
+
+
+def test_a_reconciliation_writes_each_pull_request_into_a_moved_base_once(scene: Scene) -> None:
+    """Each write of a row runs the triggers of the table and keeps its history, while a device's report or the close of
+    a task waits for it (`agent_hub.pulls.locks`). Red before: the merge state and the time of the change were two
+    writes of every row."""
+    scene.run()
+    branches, moved = (Branch("develop", R_SHA, "SUCCESS", ()),), scene.clock() + timedelta(seconds=30)
+    with scene.writer.transaction():
+        repo = next(repo for repo in store.listed(scene.writer) if repo.full_name == NAME)
+        store.lock_branches(scene.writer, repo, branches)
+        store.lock_pulls(scene.writer, repo, branches)
+        _changed, outdated = store.write_branch(scene.writer, repo, branches[0], scene.clock(), written=moved)
+        updated = "SELECT pg_catalog.pg_stat_get_xact_tuples_updated('hub.core_pull'::regclass)"
+        assert scene.one(updated) == (len(outdated),)
+    assert outdated == {11, 12}
+    for number in outdated:
+        found = scene.pull(number, "mergeable_current, changed_at")
+        assert found == (False, moved + timedelta(microseconds=1))
+
+
+def head_checks(count: int, *, conclusion: str = "success") -> tuple[Check, ...]:
+    return tuple(
+        Check("check_run", f"check {n}", "CI", "completed", conclusion, 500 + n, None, None) for n in range(count)
+    )
+
+
+def test_the_checks_of_a_head_are_written_in_the_same_few_statements_however_many(scene: Scene) -> None:
+    """The reconciliation and the read of a pull request hold rows meanwhile that routes of the Agent API wait for
+    (`agent_hub.pulls.locks`), so their hold must not grow by a request to the database with each check. Red before:
+    one statement for each."""
+    scene.run()
+    repo = next(repo for repo in store.listed(scene.writer) if repo.full_name == NAME)
+    asked: list[Any] = []
+
+    def execute(*args: Any) -> Any:
+        asked.append(args[0])
+        return scene.writer.execute(*args)
+
+    def write(head: str, checks: tuple[Check, ...]) -> int:
+        asked.clear()
+        with scene.writer.transaction():
+            branch = Branch("develop", head, "SUCCESS", checks)
+            store.write_branch(SimpleNamespace(execute=execute), repo, branch, scene.clock())
+        return len(asked)
+
+    few = write("7" * 40, head_checks(2))
+    assert write("8" * 40, head_checks(40)) == few
+    stored = "SELECT count(*), count(DISTINCT id) FROM hub.core_check WHERE head_sha = %s AND conclusion = %s"
+    assert scene.one(stored, "8" * 40, "success") == (40, 40)
+    # the same runs again with another result: each row is overwritten, none is added
+    assert write("8" * 40, head_checks(40, conclusion="failure")) <= few
+    assert scene.one(stored, "8" * 40, "failure") == (40, 40)
+    assert scene.one(stored, "8" * 40, "success") == (0, 0)
+
+
+def test_of_two_statuses_of_one_context_in_an_answer_the_last_one_is_stored(scene: Scene) -> None:
+    """One statement cannot write a row twice; written one after the other, the last one stayed."""
+    scene.run()
+    ends = ((1, "failure"), (2, "success"))
+    twice = tuple(Check("status", "deploy", "", "completed", end, n, None, None) for n, end in ends)
+    repo = next(repo for repo in store.listed(scene.writer) if repo.full_name == NAME)
+    with scene.writer.transaction():
+        store.write_branch(scene.writer, repo, Branch("develop", "7" * 40, "SUCCESS", twice), scene.clock())
+    found = scene.one("SELECT conclusion, github_id FROM hub.core_check WHERE head_sha = %s", "7" * 40)
+    assert found == ("success", 2)
 
 
 def test_a_base_the_reconciliation_found_elsewhere_and_back_again_keeps_the_answer_out(

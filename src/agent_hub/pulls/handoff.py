@@ -98,7 +98,7 @@ import threading
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -112,7 +112,7 @@ from agent_hub.pulls import derive, linked, locks, moves, tasks, told
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.redbranch import heads as red_heads
 from agent_hub.pulls.redbranch import told as red_told
-from agent_hub.pulls.sync import branch_ci, head_ci, head_rows, lock_head, new_id, pull_ci, rollup
+from agent_hub.pulls.sync import TICK, branch_ci, head_ci, head_rows, lock_head, new_id, pull_ci, rollup
 from agent_hub.records import contained
 from agent_hub.sessions.effects import Effects
 from agent_hub.webhooks import store
@@ -186,7 +186,7 @@ WRITTEN = (
 )
 QUIET = frozenset({"ci", "ci_counts", "class", "merge_ready"})
 """The written columns whose change alone moves no `changed_at` (the trigger function `hub.core_pull_changed()` of
-migration `20261222190503_core_pull_responsible_task`)."""
+migration `20270101031900_core_pull_own_change`)."""
 MOVES = tuple(name for name in WRITTEN if name not in QUIET)
 """The written columns whose change moves `changed_at` (`store_pull` without `read`), the derived ones included:
 `_pulls` reads every one of them (`PULL_COLUMNS`)."""
@@ -195,7 +195,7 @@ CHANGED = (
     " AND (changed_at IS NULL OR changed_at < %s)"
 )
 """Move `changed_at` of rows whose `read_at` stays (as `agent_hub.records.store.VISUAL_CHANGED`): the trigger takes
-`read_at` for a change of a column outside `QUIET` and keeps an own `changed_at` only in an update of none of them."""
+`read_at` for a change of a column outside `QUIET` that names no later `changed_at` of its own."""
 OUTDATED = (
     "UPDATE hub.core_pull SET changed_at = GREATEST(%s, changed_at, read_at) + interval '1 microsecond'"
     " WHERE repo_id = %s AND number = ANY(%s) AND state = 'open'"
@@ -206,13 +206,15 @@ these times, so whichever of them comes first, none of them can pass for one tha
 NOT_CURRENT = (
     "UPDATE hub.core_pull p SET mergeable_current = false, class = n.class, counted = n.counted,"
     " merge_ready = n.merge_ready, release = n.release, review1_on_head = n.review1_on_head,"
-    " review2_on_head = n.review2_on_head"
+    " review2_on_head = n.review2_on_head, changed_at = GREATEST(%s, p.changed_at, p.read_at) + %s::interval"
     " FROM unnest(%s::integer[], %s::text[], %s::boolean[], %s::boolean[], %s::boolean[], %s::boolean[],"
     " %s::boolean[]) AS n (number, class, counted, merge_ready, release, review1_on_head, review2_on_head)"
     " WHERE p.repo_id = %s AND p.number = n.number"
 )
 """The merge state of the pull requests into a moved base is not current any more, with their derived columns
-(`DERIVED`): one statement for all of them, each found by the unique key and locked before (`_pulls`)."""
+(`DERIVED`) and the time of the change: one statement for all of them, each found by the unique key, locked before
+(`_pulls`) and written once. The trigger keeps the time where it is later than the row's (hub migration
+`20270101031900_core_pull_own_change`)."""
 DERIVED = ("class", "counted", "merge_ready", "release", "review1_on_head", "review2_on_head")
 """The columns `derived` computes, in the order of `NOT_CURRENT`."""
 CLASS_CHANGES = (
@@ -1013,24 +1015,23 @@ def signs(connection: Any, event: str, payload: Mapping[str, Any], now: datetime
 
 def _not_current(hand: Hand, pulls: Sequence[Mapping[str, Any]], *, outdated: bool) -> None:
     """The merge state of `pulls`, locked and current until now, is not current any more: what `store_pull` with `read`
-    False writes for one of them, in at most three statements for all. A route that links or closes a task waits for
+    False writes for one of them, in at most two statements for all. A route that links or closes a task waits for
     these rows (`agent_hub.pulls.locks`), so the time they are held must not grow by several statements with each pull
-    request. With `outdated` the caller moves their `changed_at` beyond this one next (`_outdate`), so it is not
-    written twice."""
+    request, and each row is written once: `changed_at` moves to the time of the push, with `outdated` beyond the row's
+    newest time as `OUTDATED` moves it."""
     connection, repo = hand.connection, hand.repo
     numbers = [old["number"] for old in pulls]
     found = [derived(_facts({**old, "mergeable_current": False}), repo) for old in pulls]
-    connection.execute(NOT_CURRENT, (numbers, *([row[name] for row in found] for name in DERIVED), repo.id))
-    if not outdated:
-        connection.execute(CHANGED, (hand.now, repo.id, numbers, hand.now))
+    columns = [[row[name] for row in found] for name in DERIVED]
+    connection.execute(NOT_CURRENT, (hand.now, TICK if outdated else timedelta(0), numbers, *columns, repo.id))
     moved = [
         (new_id(hand.now), old["number"], derive.change_value(old["class"]), derive.change_value(row["class"]))
         for old, row in zip(pulls, found, strict=True)
         if old["class"] != row["class"]
     ]
     if moved:
-        columns = [list(column) for column in zip(*moved, strict=True)]
-        connection.execute(CLASS_CHANGES, (repo.org_id, repo.id, hand.now, hand.seq, *columns))
+        changes = [list(column) for column in zip(*moved, strict=True)]
+        connection.execute(CLASS_CHANGES, (repo.org_id, repo.id, hand.now, hand.seq, *changes))
 
 
 def _push(hand: Hand) -> list[Read]:
@@ -1066,8 +1067,9 @@ def _push(hand: Hand) -> list[Read]:
     current = [old for old in into if old["mergeable_current"]]
     if current:
         _not_current(hand, current, outdated=judged)
-    if judged and into:  # whatever changed above, the definition of the checks may have (module docstring)
-        _outdate(hand, [old["number"] for old in into])
+    others = [old["number"] for old in into if not old["mergeable_current"]]
+    if judged and others:  # nothing changed in these, but the definition of the checks may have (module docstring)
+        _outdate(hand, others)
     reads.extend(Read(Key.pull(repo.id, old["number"]), "base_moved") for old in into)
     rows = connection.execute(
         "SELECT number FROM hub.core_pull WHERE repo_id = %s AND head = %s AND state = 'open' ORDER BY number",

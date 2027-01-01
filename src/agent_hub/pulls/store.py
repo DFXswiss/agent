@@ -15,7 +15,7 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
 - `set_read_failure`: the newest failed read of a repository (`Failure`: GitHub's code, status and message and the
   App's rate budget then, ADR-1316 P5); `write_repo` clears it, so it stands while no reconciliation succeeded since.
 - `write_branch`: a listed branch's head, CI and checks; a head no delivery brought makes the kept facts of the open
-  pull requests into it old where the platform runs the light checks of the repository (`BASE_READ`).
+  pull requests into it old where the platform runs the light checks of the repository (`BASE_UNKNOWN`).
 - `stored_pulls`: the state fields of the stored pull requests of a repository (with base, head and `counted`, and
   the facts, class and `merge_ready` the derivation reads and wrote), for the reconciliation's comparison, and whether
   a run of its review columns rests on the source the switch `records_decide` does not count (`Stored.stale_source`,
@@ -278,6 +278,22 @@ def write_repo(
     return tuple(before) != (github_id, private, default_branch, open_issues, None, authors), default_branch
 
 
+WRITE_CHECKS = (
+    "INSERT INTO hub.core_check AS k (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+    " github_id, started_at, completed_at, updated_at, read_at) SELECT n.id, %s, %s, %s, n.kind, n.workflow, n.name,"
+    " n.status, n.conclusion, n.github_id, n.started_at, n.completed_at, n.updated_at, n.read_at"
+    " FROM unnest(%s::uuid[], %s::text[], %s::text[], %s::text[], %s::text[], %s::text[], %s::bigint[],"
+    " %s::timestamptz[], %s::timestamptz[], %s::timestamptz[], %s::timestamptz[]) AS n (id, kind, workflow, name,"
+    " status, conclusion, github_id, started_at, completed_at, updated_at, read_at)"
+    " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET"
+    " status = EXCLUDED.status, conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id,"
+    " started_at = EXCLUDED.started_at, completed_at = EXCLUDED.completed_at, read_at = EXCLUDED.read_at,"
+    " updated_at = CASE WHEN k.kind = 'check_run' THEN EXCLUDED.updated_at ELSE k.updated_at END"
+)
+"""Every check of one head in one statement, each key at most once: the writer holds rows a route of the Agent API may
+wait for (`agent_hub.pulls.locks`), so that hold must not grow by a request to the database with each check."""
+
+
 def _write_checks(
     connection: Any, repo: Repo, head_sha: str, checks: Sequence[Check], *, now: datetime, number: int | None = None
 ) -> tuple[bool, str, dict[str, int]]:
@@ -389,36 +405,30 @@ def _write_checks(
             if row[6] in later or (row[6] in displaced and row[5] not in derive.SUCCESS)
         },
     )
+    # one row per key, the last check of a key as the answer orders them: one statement may not write a row twice
+    written: dict[tuple[str, str, str], tuple[Any, ...]] = {}
     for check in checks:
         key = (check.workflow, check.name)
         if check.kind == "check_run" and (check.github_id in past or key in taken or check.github_id < newest_of[key]):
             continue
         updated_at, read_at = times[check.github_id] if check.kind == "check_run" else (None, now)
-        connection.execute(
-            "INSERT INTO hub.core_check AS k (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-            " github_id, started_at, completed_at, updated_at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
-            " %s, %s, %s, %s) ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET"
-            " status = EXCLUDED.status, conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id,"
-            " started_at = EXCLUDED.started_at, completed_at = EXCLUDED.completed_at, read_at = EXCLUDED.read_at,"
-            " updated_at = CASE WHEN k.kind = 'check_run' THEN EXCLUDED.updated_at ELSE k.updated_at END",
-            (
-                new_id(now),
-                repo.org_id,
-                repo.id,
-                head_sha,
-                check.kind,
-                check.workflow,
-                check.name,
-                check.status,
-                check.conclusion,
-                check.github_id,
-                check.started_at,
-                check.completed_at,
-                updated_at,
-                read_at,
-            ),
+        written[check.kind, check.workflow, check.name] = (
+            new_id(now),
+            check.kind,
+            check.workflow,
+            check.name,
+            check.status,
+            check.conclusion,
+            check.github_id,
+            check.started_at,
+            check.completed_at,
+            updated_at,
+            read_at,
         )
         changed = changed or stored.get((check.kind, check.workflow, check.name)) != (check.status, check.conclusion)
+    if written:
+        columns = [list(column) for column in zip(*written.values(), strict=True)]
+        connection.execute(WRITE_CHECKS, (repo.org_id, repo.id, head_sha, *columns))
     heavy = _heavy(connection, repo, head_sha, number, [(check.kind, check.name) for check in checks])
     beside, left = (apart | later) - keys.keys(), displaced - later
     if not beside and not left:
@@ -511,24 +521,21 @@ def lock_branches(connection: Any, repo: Repo, branches: Sequence[Branch]) -> No
 
 
 BASE_UNKNOWN = (
-    "UPDATE hub.core_pull SET mergeable_current = false"
+    "UPDATE hub.core_pull SET mergeable_current = false,"
+    " changed_at = GREATEST(%(now)s, changed_at, read_at) + interval '1 microsecond'"
     " WHERE (repo_id, number) IN (SELECT repo_id, number FROM hub.core_pull WHERE repo_id = %(repo)s"
     " AND base = %(base)s AND state = 'open' ORDER BY number FOR NO KEY UPDATE)"
     " RETURNING number"
 )
 """The merge state of every open pull request into a base whose head a read found elsewhere is not current: GitHub
-computed it for the head before (`write_branch`), as the hand-off of a push says. The rows are found by the partial
+computed it for the head before (`write_branch`), as the hand-off of a push says. `changed_at` moves beyond the row's
+newest time with it, as `agent_hub.pulls.handoff.OUTDATED` moves it for a delivery: in the same statement, so each row
+is written once while a route may wait for it (hub migration `20270101031900_core_pull_own_change` lets the trigger of
+the table keep the time). The rows are found by the partial
 index `core_pull_open_counts` (the repository's open pull requests) and written by the unique key, locked in the order
 of their numbers after the row of the branch, as that hand-off locks them. The reconciliation that wrote the branch
 reads each of the numbers returned again (`agent_hub.pulls.reader.Reader.reconcile`), which computes the derived
 columns."""
-BASE_READ = (
-    "UPDATE hub.core_pull SET changed_at = GREATEST(%(now)s, changed_at, read_at) + interval '1 microsecond'"
-    " WHERE repo_id = %(repo)s AND base = %(base)s AND state = 'open'"
-)
-"""Move `changed_at` of the rows `BASE_UNKNOWN` wrote and locked, beyond the row's newest time as
-`agent_hub.pulls.handoff.OUTDATED` does for a delivery (the same index). A statement of its own: the trigger of the
-table keeps an own `changed_at` only where no other column of the row moves."""
 _TOUCHED = (
     "SELECT number FROM hub.core_pull WHERE repo_id = %(repo)s AND number = ANY(ARRAY("
     "SELECT p.number FROM unnest(%(names)s::text[], %(heads)s::text[]) AS n (name, head_sha)"
@@ -564,9 +571,9 @@ def write_branch(
 
     A head other than the stored one says that the branch moved without a delivery that moved it here (lost, late or
     out of order, `agent_hub.pulls.handoff._push`), which counts as a move like a push (`moves.move`). What the hub
-    keeps of the open pull requests into it was computed for the head before: their merge state is not current any more
-    (`BASE_UNKNOWN`), and their kept facts, which where the platform runs the light checks judged the aggregate under
-    the definition at that head, decide nothing and are built again (`BASE_READ`, ADR-3826, #4601). `written` is the
+    keeps of the open pull requests into it was computed for the head before: their merge state is not current any
+    more, and their kept facts, which where the platform runs the light checks judged the aggregate under the
+    definition at that head, decide nothing and are built again (`BASE_UNKNOWN`, ADR-3826, #4601). `written` is the
     hub's time after GitHub answered (default `now`, the time before the read): facts of a build begun until then may
     have read the older tip. A branch that moved while GitHub was asked is not written at all: the caller leaves it out
     (`reader._write_first`), since the answer may be older than the head the hub has by now."""
@@ -581,7 +588,6 @@ def write_branch(
         moves.move(connection, repo.id, repo.org_id, branch.name, written or now)
         moved = {"now": written or now, "repo": repo.id, "base": branch.name}
         outdated = frozenset(row[0] for row in connection.execute(BASE_UNKNOWN, moved).fetchall())
-        connection.execute(BASE_READ, moved)
     checks, ci, counts = _write_checks(connection, repo, branch.head_sha, branch.checks, now=now)
     connection.execute(
         "UPDATE hub.core_branch SET head_sha = %s, lists_sha = %s, ci = %s, ci_counts = %s, read_at = %s"

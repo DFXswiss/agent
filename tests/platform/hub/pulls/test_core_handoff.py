@@ -1975,6 +1975,48 @@ def test_a_push_writes_the_pull_requests_into_its_base_in_the_same_few_statement
     assert later == outdated if platform else later < pushed
 
 
+UPDATED = "SELECT pg_catalog.pg_stat_get_xact_tuples_updated('hub.core_pull'::regclass)"
+"""How many rows of pull requests the transaction wrote so far, a row written twice counted twice."""
+
+
+@pytest.mark.parametrize("platform", [True, False], ids=["the platform runs the light checks", "GitHub runs them"])
+def test_a_push_writes_each_pull_request_into_its_base_once(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, *, platform: bool
+) -> None:
+    """Each write of a row runs the triggers of the table and keeps its history, while a device's report or the close of
+    a task waits for it. Red before: the merge state and the time of the change were two writes of every row."""
+    monkeypatch.setattr(light, "platform_runs", lambda repo: platform)
+    listed(writer)
+    for seq, number in enumerate(range(12, 17), start=1):
+        opened(writer, number, seq=seq)
+    writer.execute(READY, ([12, 13, 14],))
+    payload = gh.push(double(), "refs/heads/develop", DEVELOP, DEVELOP_NEXT, 1100)
+    pushed = FIXED_NOW + timedelta(seconds=60)
+    with writer.transaction():
+        handoff.hand_off(writer, "push", payload, 9, pushed)
+        assert writer.execute(UPDATED).fetchone() == (5 if platform else 3,)
+    moved = pushed + timedelta(microseconds=1) if platform else pushed
+    assert [row(writer, number)["changed_at"] for number in (12, 13, 14)] == [moved] * 3
+    assert [row(writer, number)["changed_at"] for number in (15, 16)] == [moved if platform else FIXED_NOW] * 2
+
+
+def test_a_later_time_of_its_own_stays_beside_another_change_and_an_earlier_one_does_not(writer: Connection) -> None:
+    """The trigger `hub.core_pull_changed()`. Red before hub migration `20270101031900_core_pull_own_change`: a change
+    of another column put `read_at` in place of the time the writer named."""
+    listed(writer)
+    opened(writer)
+    change = "UPDATE hub.core_pull SET mergeable_current = %s, changed_at = %s WHERE number = 12"
+    later = FIXED_NOW + timedelta(seconds=60)
+    writer.execute(change, (True, later))
+    assert row(writer, columns="mergeable_current, changed_at") == {"mergeable_current": True, "changed_at": later}
+    writer.execute(change, (False, FIXED_NOW - timedelta(seconds=60)))
+    assert row(writer, columns="mergeable_current, changed_at") == {"mergeable_current": False, "changed_at": later}
+    # a writer that names no time: the change is as new as its read
+    read = later + timedelta(seconds=60)
+    writer.execute("UPDATE hub.core_pull SET title = 'Another title', read_at = %s WHERE number = 12", (read,))
+    assert row(writer)["changed_at"] == read
+
+
 def test_a_push_to_the_base_keeps_the_marks_of_the_last_read_and_no_bound_takes_it_for_fresh(
     writer: Connection,
 ) -> None:
