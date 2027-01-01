@@ -446,7 +446,7 @@ def test_a_pass_announces_each_cause_it_began_changed_or_ended(world: World, con
     """By its ID, so the job of the repairs knows which one an event brought (ADR-4983)."""
 
     def judged() -> set[Any]:
-        world.clock.advance(1)
+        world.clock.advance(60)  # a head is green only once its checks have settled
         told.announce([world.repo])
         passes.run(context)
         return redrepair.taken()
