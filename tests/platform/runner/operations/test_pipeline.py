@@ -14,6 +14,8 @@ from typing import Any
 
 import pytest
 
+from agent_runner.contexts import env as context_env
+from agent_runner.crypto.ids import uuid7
 from agent_runner.github import pulls, rights
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations import contentfree, drain, records, review_record, test_vm
@@ -350,6 +352,44 @@ def test_an_existing_pull_request_succeeds_and_is_answered_as_duplicate(rig: Rig
         assert op.answer == {"operation_id": op.id, "status": "duplicate", "result": {**pr, "existing": True}}
         assert op.checked is not None
         assert op.checked["params"]["head"] == "feature/x"
+
+    run(rig, body)
+
+
+def test_the_end_of_an_operation_decides_who_opened_what_another_session_found(rig: Rig) -> None:
+    """A session's find waits for what another session sent; the end of that session's operation decides it in the
+    pipeline itself, and the rounds that tell the hub are woken."""
+
+    async def body(env: Any) -> None:
+        async def existing(_ctx: OperationContext) -> dict[str, Any]:
+            return {"number": 5, "url": f"https://github.com/{REPO}/pull/5", "id": 99, "draft": True, "existing": True}
+
+        kit_, _ = await comment_kit(env, executors={"github.create_pull_request": existing})
+        sid = await kit_.session()
+        params = {"repo": REPO, "head": "feature/x", "base": "main", "title": "Fix"}
+        found = await kit_.run(sid, "github.create_pull_request", params)
+        post = uuid7()
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.creation_post (id, operation_id, session_id, repo, head, base, sent_at, ended_at,"
+                " outcome) VALUES (%s, %s, %s, 'r', 'h', 'main', now(), now(), 'refused')",
+                (post, uuid7(), uuid7()),
+            )
+            await conn.execute(
+                "UPDATE runner.operation SET result = result || jsonb_build_object('undecided_by', jsonb_build_array("
+                "%s::text)) WHERE id = %s",
+                (post, found.id),
+            )
+        rounds = SimpleNamespace(involved=asyncio.Event(), wake=asyncio.Event())
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setattr(context_env, "existing", lambda _context: rounds)
+            await kit_.run(sid, "github.create_pull_request", {**params, "head": "feature/y"})
+        async with env.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT result ? 'existing' OR result ? 'undecided_by' FROM runner.operation WHERE id = %s", (found.id,)
+            )
+            assert await cur.fetchone() == (False,)
+        assert (rounds.involved.is_set(), rounds.wake.is_set()) == (True, True)
 
     run(rig, body)
 

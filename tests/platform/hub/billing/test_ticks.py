@@ -122,6 +122,33 @@ def test_a_list_that_begins_within_an_item_leaves_the_minimum_its_first_ticks_bo
     assert [row[1:] for row in wanted["charges"]] == [(1, True, 20_736_000, 24 * 3_600_000)]
 
 
+def test_a_push_that_needs_what_the_hub_does_not_take_is_refused_without_a_receipt(bill: Bill) -> None:
+    """The runner relies on it when a hub goes back to an older version: a push that names a need is taken or refused as
+    a whole, so the same item pushed again is answered `replayed` only when it was charged. An older hub does not know
+    the field itself, which is refused like any other unknown one."""
+    session = _scene(bill, package_list())
+    outbox, sent = bill.meter.outbox, combined(1, session, bill.hub.clock() - _length(UNEVEN), UNEVEN)
+    client = outbox.fleet.client(outbox.device)
+
+    def push(*, valid: bool = True, **named: Any) -> tuple[int, Any]:
+        bill.hub.clock.advance(0.3)
+        options = {} if valid else {"extensions": {"contract": False}}
+        answer = client.post("/v1/device/outbox", json={"items": [sent], **named}, **options)
+        return answer.status_code, answer.json()
+
+    unknown: list[Json] = [{"needs": ["tocks"]}, {"needs": ["ticks", "tocks"]}, {"needs": []}, {"needs": None}]
+    for named in [*unknown, {"wants": ["ticks"]}]:
+        status, answer = push(valid=False, **named)
+        assert (status, answer["error"]) == (400, "request_invalid")
+        assert (outbox.receipts(), outbox.position(), bill.charges()) == ([], 0, [])
+    assert push(needs=["ticks"]) == (200, {"acked_through": 1, "results": [{"origin_seq": 1, "status": "ok"}]})
+    charges = bill.charges()
+    assert len(charges) == 1
+    # the field is no part of the item: pushed again without it, the item is the same
+    assert push() == (200, {"acked_through": 1, "results": [{"origin_seq": 1, "status": "replayed"}]})
+    assert bill.charges() == charges
+
+
 @pytest.mark.parametrize(
     ("runtime_ms", "ticks"),
     [

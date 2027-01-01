@@ -265,9 +265,14 @@ class RawItem(BaseModel):
 
 
 class OutboxRequest(BaseModel):
-    """Body of `POST /v1/device/outbox`: 1 to 500 items."""
+    """Body of `POST /v1/device/outbox`: 1 to 500 items.
+
+    `needs` names what a hub must take to read the items: `ticks`, the field of a combined `runtime` item. A hub that
+    does not know the field or a name in it refuses the whole push and stores no receipt, so the runner never has to
+    guess whether an item was refused or charged (ADR-062 section 3). A runner from before the field sends none."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    needs: list[Literal["ticks"]] = Field(default=[], min_length=1, max_length=1)
     items: list[RawItem] = Field(min_length=1, max_length=MAX_ITEMS)
 
 

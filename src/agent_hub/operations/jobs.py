@@ -41,11 +41,13 @@ voids the booking of a request the runner ends, in the same outbox item).
 
 Last, every pass compares the stored task states with the derivation (`settle_lagging`, ADR-4581, ADR-4759), of the
 tasks that work, wait or are unknown and of those with a running operation. The states follow a device or the place of
-a test by the signal of that change (`agent_hub.sessions.signals`), at once; the comparison stands beside that path,
-settles the waits whose known end passed, derives again what else it still finds and logs each such task it corrected,
-once and after its commit: a task that path lost, or one whose device's offline time a heartbeat cleared, for which
-there is no signal by decision (`settle_lagging`). It reads without a lock, `PAGE` tasks per statement, and takes the
-audit lock with a try only when it found a task, once per `BATCH` tasks; a held lock leaves the rest to the next pass.
+a test by the signal of that change (`agent_hub.sessions.signals`), at once, also a device whose offline time a
+heartbeat cleared (`agent_hub.stream.presence.Heartbeat.returned`); the comparison stands beside that path, settles the
+waits whose known end passed, derives again what else it still finds and logs each such task it corrected, once and
+after its commit, as a task that path lost (`settle_lagging`). It compares the stored task state alone: a resting task
+without a running operation whose session is being woken (ADR-4685) changes only its attention record with its device,
+is not found here and follows by the signal. It reads without a lock, `PAGE` tasks per statement, and takes the audit
+lock with a try only when it found a task, once per `BATCH` tasks; a held lock leaves the rest to the next pass.
 
 The job searches for overdue operations without any lock (`_due`), served by the partial index `operation_unstarted` of
 the operations that wait for their decision or their start and by `operation_executing` of those that execute, and
@@ -281,14 +283,16 @@ def settle_lagging(context: Any) -> int:
     """The comparison beside the event path (ADR-4581, ADR-4759): derive again the tasks whose stored state no longer
     follows their parts. A wait for GitHub or for a continued turn whose known end passed (the runner was away then)
     has no event and is settled here without a log entry. Every other change has its writer or its signal
-    (`agent_hub.sessions.signals`), so a task corrected here for anything but that passed end, also beside one, is one
-    of two: one that path lost - a hub process that ended before the work ran, or a state stored before ADR-4759 -,
-    which is a defect of that path, or one whose device's offline time a heartbeat cleared
-    (`agent_hub.stream.presence.heartbeat`; only a connect through a hub process of an older release leaves such a time
-    on the row of a device whose connection lives). For the second there is no signal by decision, so the comparison is
-    its only path and its correction no defect (ADR-4581 section 1): it derives the parts of the task again, so what
-    waited still waits, and only what demonstrably runs works. The comparison cannot tell the two apart, so its log
-    line names both under one metric (`LAGGING_METRIC`).
+    (`agent_hub.sessions.signals`): a disconnect, a connect, a retirement, a heartbeat that clears an offline time
+    left on the device row (`agent_hub.stream.presence.Heartbeat.returned`) and the place of a test. So a task
+    corrected here for anything but that passed end, also beside one, is one that path lost - a hub process that ended
+    before the work ran, a batch that failed, or a state stored before ADR-4759 -, which is a defect of that path and
+    logged as one (`LAGGING_METRIC`, ADR-4581 section 1).
+
+    The search compares the stored task state, so it does not find a resting task without a running operation whose
+    session on the device is being woken (ADR-4685): the state of such a task does not depend on the device, only its
+    attention record does (`blocked/wake_pending` or `blocked/wake_unknown`), and that record follows by the signal
+    alone (`agent_hub.sessions.signals.DEVICE_TASKS`).
 
     Found without a lock and settled `BATCH` tasks per transaction under the audit lock, which is only tried: while
     another transaction holds it, the pass leaves the rest to the next one and logs nothing of it. How many it
@@ -312,8 +316,8 @@ def settle_lagging(context: Any) -> int:
         lost = [task for task in corrected if not lagging[task]]
         if lost:
             LOG.warning(
-                "metric %s tasks=%s: the stored state did not follow its parts: the event path lost it, or a heartbeat"
-                " cleared the offline time of the device, for which there is no event by decision (ADR-4581 section 1)",
+                "metric %s tasks=%s: the stored state did not follow its parts and the event path lost it, a defect of"
+                " that path (ADR-4581 section 1)",
                 LAGGING_METRIC,
                 ",".join(str(task) for task in lost),
             )

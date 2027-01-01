@@ -337,8 +337,8 @@ def model_outdated_sql(failover_of: str) -> str:
 
 def runner_not_updated_sql(failover_of: str) -> str:
     """SQL: the session whose `failover_of` column is `failover_of` (qualified) continues a resting session the hub
-    ended `runner_not_updated` (`agent_hub.failover.outdated`): no device failure and nothing accepted to hand over -
-    the session row says so (`runner_not_updated`) and the device state lists no failover for it
+    ended `runner_not_updated` (`agent_hub.failover.outdated`): no device failure - the session row says so
+    (`runner_not_updated`), and the device state lists a failover for it only when it repeats an instruction
     (`agent_hub.failover.device_state`)."""
     return (
         f"EXISTS (SELECT 1 FROM hub.session moved WHERE moved.id = {failover_of}"

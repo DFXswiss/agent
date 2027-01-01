@@ -4,7 +4,9 @@ device (`agent_hub.platform.retire`) -, in batches, with a batch that fails; the
 operations runs in every pass of `operations.expire`, corrects a batch per transaction and logs only what it
 corrected, once and outside the audit lock; a session row keeps the stop of its last turn through a pause and a resume
 without a turn; and `GET /v1/tasks/{task}` names the continuation the runner scheduled whichever record wins, and the
-refused last turn of the task's main session whatever its row names. A heartbeat announces no presence."""
+refused last turn of the task's main session whatever its row names. A heartbeat that clears an offline time announces
+the device as a connect does, and the tasks that depend on the device follow at once, also one that has no running
+operation and whose session is being woken."""
 
 from __future__ import annotations
 
@@ -83,19 +85,25 @@ def _lagging_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
     ]
 
 
-def _corrects_and_names_both_causes(context: Any, caplog: pytest.LogCaptureFixture, tasks: list[str]) -> None:
-    """The comparison corrects `tasks` in one pass and finds nothing in the next; its one line says what is true of a
-    correction: the event path lost the task, or a heartbeat cleared the offline time of its device, for which there
-    is no event by decision."""
+def _finds_nothing(context: Any, caplog: pytest.LogCaptureFixture) -> None:
+    """The comparison has nothing to correct and logs nothing: the event path settled every task."""
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
-        assert operation_jobs.settle_lagging(context) == len(tasks)
         assert operation_jobs.settle_lagging(context) == 0
-    lines = _lagging_lines(caplog)
-    assert len(lines) == 1
-    assert sorted(lines[0].split("tasks=")[1].split(":")[0].split(",")) == sorted(tasks)
-    assert "the event path lost it, or a heartbeat cleared the offline time of the device" in lines[0]
-    assert "no event by decision (ADR-4581 section 1)" in lines[0]
+    assert _lagging_lines(caplog) == []
+
+
+def _announcements(monkeypatch: pytest.MonkeyPatch) -> list[tuple[UUID, bool]]:
+    """Every `device.presence` the hub announces from now on, in order; each is still announced."""
+    announced: list[tuple[UUID, bool]] = []
+    real = presence.announce_presence
+
+    def announce(device_id: UUID, online: bool) -> None:
+        announced.append((device_id, online))
+        real(device_id, online)
+
+    monkeypatch.setattr(presence, "announce_presence", announce)
+    return announced
 
 
 def _offline_unseen(situation: Situation) -> None:
@@ -107,7 +115,7 @@ def _offline_unseen(situation: Situation) -> None:
 # --- the device socket (agent_hub.stream.service) ---
 
 
-def test_the_tasks_follow_a_device_socket_that_goes_away_and_returns_and_a_heartbeat_announces_no_presence(
+def test_the_tasks_follow_a_device_socket_that_goes_away_and_returns_and_a_heartbeat_that_clears_an_offline_time(
     situation: Situation,
     hub: HubHarness,
     bound: None,
@@ -115,23 +123,16 @@ def test_the_tasks_follow_a_device_socket_that_goes_away_and_returns_and_a_heart
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The real path of `device.presence`: the socket of the device closes and opens again. Each change reaches the
-    subscriber by its signal, and more tasks than a batch are settled in several transactions. A heartbeat is no such
-    change: with an offline time left on the device row while its connection lives (what a connect through a hub
-    process of an older release leaves; the sweep that marks a device offline ends the row of its connection as well)
-    it clears the time, announces no presence and moves no task; the comparison of the job follows those tasks, and
-    its log line names that case beside a loss of the event path."""
+    subscriber by its signal, and more tasks than a batch are settled in several transactions. A heartbeat that finds
+    an offline time left on the device row while its connection lives (what a connect through a hub process of an
+    older release leaves; the sweep that marks a device offline ends the row of its connection as well) clears the
+    time and announces the device as a connect does: its tasks follow at once by that event, the comparison of the job
+    has nothing left to correct, and a heartbeat that clears nothing announces nothing."""
     monkeypatch.setattr(session_signals, "BATCH", BATCH)
     tasks = _resting(situation)
     assert _states(situation, tasks) == [WORKING] * TASKS
     seen = _batches(monkeypatch, session_signals)
-    announced: list[tuple[UUID, bool]] = []
-    real_announce = presence.announce_presence
-
-    def announce(device_id: UUID, online: bool) -> None:
-        announced.append((device_id, online))
-        real_announce(device_id, online)
-
-    monkeypatch.setattr(presence, "announce_presence", announce)
+    announced = _announcements(monkeypatch)
     device = situation.scene.device
     key = device_key(hub.keys, device, situation.desk.org)
     with live_hub(hub, free_port(LIVE_PORT_OFFSET)) as live:
@@ -157,32 +158,86 @@ def test_the_tasks_follow_a_device_socket_that_goes_away_and_returns_and_a_heart
         assert seen == [tasks[0:2], tasks[2:4], tasks[4:5]]
         assert {situation.kind(task) for task in tasks} == {("working", "operation")}
         # an offline time left on the device row while its connection lives (a connect through a hub process of an
-        # older release): the heartbeat clears it, announces no presence and moves no task
+        # older release): the heartbeat clears it and announces the device, and its tasks follow at once by that event
         _offline_unseen(situation)
         assert session_signals.follow_device(hub.app.state.hub, UUID(device.id)) == TASKS
         assert _states(situation, tasks) == [SILENT] * TASKS
         seen.clear()
         announced.clear()
         second.heartbeat()
-        cleared = "SELECT offline_since IS NULL FROM hub.device WHERE id = %s"
-        assert wait_for(lambda: situation.desk.rows(cleared, device.id) == [(True,)])
-        # the socket handles its frames in order: once the next heartbeat is stored, the one before it is done with
+        assert wait_for(lambda: _states(situation, tasks) == [WORKING] * TASKS)
+        notification_signals.wait()
+        assert announced == [(UUID(device.id), True)]
+        assert seen == [tasks[0:2], tasks[2:4], tasks[4:5]]
+        assert situation.desk.rows("SELECT offline_since FROM hub.device WHERE id = %s", device.id) == [(None,)]
+        assert {situation.kind(task) for task in tasks} == {("working", "operation")}
+        # no pass of the job was needed: the comparison finds nothing to correct and logs no loss of the event path
+        _finds_nothing(hub.app.state.hub, caplog)
+        # a heartbeat that clears nothing announces nothing; the socket handles its frames in order, so once the
+        # heartbeat after it is stored it is done with
+        seen.clear()
+        announced.clear()
+        second.heartbeat()
         second.heartbeat({**CAPACITY, "pool_ready": 3})
         ready = "SELECT capacity ->> 'pool_ready' FROM hub.device WHERE id = %s"
         assert wait_for(lambda: situation.desk.rows(ready, device.id) == [("3",)])
         notification_signals.wait()
         assert announced == []
         assert seen == []
-        assert _states(situation, tasks) == [SILENT] * TASKS
-        # the comparison of the job follows the tasks of such a device, as before the heartbeat announced anything
-        # and one line for the pass names both causes: for this one there is no event by decision
-        _corrects_and_names_both_causes(hub.app.state.hub, caplog, tasks)
         assert _states(situation, tasks) == [WORKING] * TASKS
 
 
+def test_a_task_that_is_only_being_woken_follows_the_heartbeat_that_clears_an_offline_time(
+    situation: Situation,
+    hub: HubHarness,
+    bound: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A task without a running operation whose resting main session is being woken for the end of a step (ADR-4685):
+    its state is `idle` whatever its device does, and only its attention record says whether the device can be asked
+    (`blocked/wake_pending`) or not (`blocked/wake_unknown`). The comparison of the job starts from the running
+    operations and compares the task state, so it never finds such a task; the subscriber of the device's signal reads
+    the open wakes as well. So the heartbeat that clears an offline time reaches it by its event, at once."""
+    task, operation = _resting_with_operation(situation)
+    situation.ops.finish(operation)
+    assert _state(situation, task) == IDLE
+    assert situation.kind(task) == ("blocked", "wake_pending")
+    running = "SELECT count(*) FROM hub.operation WHERE task_id = %s AND state IN ('accepted', 'executing')"
+    assert situation.desk.rows(running, task) == [(0,)]
+    context = hub.app.state.hub
+    device = situation.scene.device
+    seen = _batches(monkeypatch, session_signals)
+    announced = _announcements(monkeypatch)
+    key = device_key(hub.keys, device, situation.desk.org)
+    with live_hub(hub, free_port(LIVE_PORT_OFFSET)) as live:
+        socket = live.device(key)
+        assert socket.hint()["type"] == "hello"
+        notification_signals.wait()
+        assert seen == []
+        # the device row says the device is away and no signal told it: the record is stale, and the comparison does
+        # not find the task, since its stored state does not disagree with the derivation
+        _offline_unseen(situation)
+        _finds_nothing(context, caplog)
+        assert situation.kind(task) == ("blocked", "wake_pending")
+        assert session_signals.follow_device(context, UUID(device.id)) == 1
+        assert situation.kind(task) == ("blocked", "wake_unknown")
+        # the heartbeat clears the offline time and announces the device: the record follows by the event
+        seen.clear()
+        announced.clear()
+        socket.heartbeat()
+        assert wait_for(lambda: situation.kind(task) == ("blocked", "wake_pending"))
+        notification_signals.wait()
+        assert announced == [(UUID(device.id), True)]
+        assert seen == [[task]]
+        assert _state(situation, task) == IDLE  # a wait for the wake is never stored as work
+        _finds_nothing(context, caplog)
+
+
 def test_a_heartbeat_clears_an_offline_time_only_for_the_connection_of_the_device(situation: Situation) -> None:
-    """The heartbeat of the device's connection clears an offline time left on its row and says nothing about it: its
-    outcome names no return of the device. A heartbeat of a connection that is no longer the device's clears nothing."""
+    """The heartbeat of the device's connection clears an offline time left on its row and says so once (`returned`):
+    the heartbeats before and after it clear nothing and name no return. A heartbeat of a connection that is no longer
+    the device's clears nothing and names none."""
     device = UUID(situation.scene.device.id)
     now = situation.hub.clock()
     row = situation.desk.rows("SELECT hub_instance, connected_at FROM hub.device_presence WHERE device_id = %s", device)
@@ -194,15 +249,16 @@ def test_a_heartbeat_clears_an_offline_time_only_for_the_connection_of_the_devic
                 connection, device, instance=instance, connected_at=connected_at, now=now, capacity={}
             )
 
-    def outcome(found: presence.Heartbeat) -> tuple[bool, bool]:
-        return found.current, found.revoked
+    def outcome(found: presence.Heartbeat) -> tuple[bool, bool, bool]:
+        return found.current, found.revoked, found.returned
 
-    assert [field.name for field in fields(presence.Heartbeat)] == ["current", "revoked", "capacity_changed"]
-    assert outcome(beat()) == (True, False)
+    names = [field.name for field in fields(presence.Heartbeat)]
+    assert names == ["current", "revoked", "capacity_changed", "returned"]
+    assert outcome(beat()) == (True, False, False)
     _offline_unseen(situation)
-    assert outcome(beat()) == (True, False)
+    assert outcome(beat()) == (True, False, True)
     assert situation.desk.rows("SELECT offline_since FROM hub.device WHERE id = %s", device) == [(None,)]
-    assert outcome(beat()) == (True, False)
+    assert outcome(beat()) == (True, False, False)
     # a heartbeat of a connection that is no longer the device's clears nothing
     _offline_unseen(situation)
     with situation.hub.pool.connection() as connection, connection.transaction():

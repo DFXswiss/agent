@@ -190,6 +190,10 @@
             "rule": {
               "type": "boolean",
               "description": "automation.notice (contracts/changes/WM-14.md): a rule's notice"
+            },
+            "branches": {
+              "type": "boolean",
+              "description": "branch.red and branch.green (contracts/changes/ADR-4979.md): a listed branch turned red or is green again"
             }
           },
           "required": [
@@ -2933,7 +2937,9 @@
         "automation.notice",
         "deploy.attention",
         "measuring.standstill",
-        "workgroup.merge_constraints"
+        "workgroup.merge_constraints",
+        "branch.red",
+        "branch.green"
       ]
     },
     "notification_ref": {
@@ -3028,6 +3034,11 @@
           "type": "string",
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
           "description": "task.agent_offer and automation.notice (ADR-906 section 9, WM-14): <rule ID>:<offer ID> and <rule ID>:<run ID>"
+        },
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:(?:code|infrastructure|rows|unclear)(?:,(?:code|infrastructure|rows|unclear)){0,3}:[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}:[!-9;-~]{1,255}$",
+          "description": "branch.red and branch.green (ADR-4979): <red phase>:<causes>:<owner>/<name>:<branch>"
         }
       ],
       "description": "kept for clients of before E-58; clients read detail instead"
@@ -3678,6 +3689,45 @@
           ],
           "additionalProperties": false,
           "description": "automation.notice (WM-14): the rule and the run"
+        },
+        {
+          "type": "object",
+          "description": "branch.red and branch.green (ADR-4979): the red phase, its kinds of cause, and the repository and branch as GitHub names them, plain data of a bounded form",
+          "properties": {
+            "red": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "causes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "code",
+                  "infrastructure",
+                  "rows",
+                  "unclear"
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 4,
+              "uniqueItems": true
+            },
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+            },
+            "branch": {
+              "type": "string",
+              "pattern": "^[!-9;-~]{1,255}$"
+            }
+          },
+          "required": [
+            "red",
+            "causes",
+            "repo",
+            "branch"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -3710,7 +3760,8 @@
             "messages",
             "milestone",
             "deploy",
-            "measuring"
+            "measuring",
+            "repo_branches"
           ]
         },
         "org": {
@@ -3749,6 +3800,16 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
           "description": "kind deploy (ADR-849 section 7): the request ID of the approval page"
+        },
+        "owner": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$",
+          "description": "kind repo_branches (ADR-4979): the GitHub owner of the repository whose branches the page shows"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,100}$",
+          "description": "kind repo_branches (ADR-4979): the name of that repository"
         }
       },
       "required": [
