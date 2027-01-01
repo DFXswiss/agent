@@ -128,6 +128,28 @@ describe('the page of the alert rules', () => {
     expect(screen.getByTestId('platform-alerts.about')).toHaveTextContent('Gerät ohne lesbaren Namen');
   });
 
+  it('hands out the ID of a VM by its copy control alone, and finds the row of a pasted one', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const t = await world();
+    const short = row('agent-runner-vm-memory', 'firing', {
+      labels: { device: DEVICE, vm: 'vm-0a1b2c3d', kind: 'agent' },
+      device_name: 'device-a',
+    });
+    t.client.on(GET, () => ({ alerts: [short, ...ROWS] }));
+    open(t);
+    await waitFor(() => expect(rows()).toHaveLength(6));
+    const [first] = rows();
+    expect(within(first!).getByTestId('platform-alerts.about')).toHaveTextContent(/^device-a · Kind: agent$/);
+    expect(within(first!).getByTestId('platform-alerts.vm.text')).toHaveTextContent(/^VM$/);
+    expect(document.body.innerHTML).not.toContain('vm-0a1b2c3d');
+    expect(screen.getAllByTestId('calm.copy-id')).toHaveLength(1);
+    fireEvent.click(within(first!).getByTestId('calm.copy-id'));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('vm-0a1b2c3d'));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search alerts' }), { target: { value: 'vm-0a1b2c3d' } });
+    await waitFor(() => expect(rules()).toEqual(['agent-runner-vm-memory']));
+  });
+
   it('finds a rule by its words, filters by state and orders by the newest change and by name', async () => {
     const t = await world();
     t.client.on(GET, () => ({ alerts: ROWS }));
