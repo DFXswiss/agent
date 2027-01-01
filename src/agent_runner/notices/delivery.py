@@ -893,10 +893,11 @@ async def run_once(context: Any) -> int:
 
 
 async def _store_taken(context: Any, kept: Memory) -> None:
-    """Store the jobs of the prompts the guest took whose storing failed (`Memory.unstored`). It comes before the notices
-    of a fetch and its failure ends that fetch (`run_once`), so none of these jobs is handed under another prompt ID."""
-    deliverer = deliverer_for(context)
-    if deliverer is None or not kept.unstored:
+    """Store the jobs of the prompts the guest took whose storing failed (`Memory.unstored`). It comes before the
+    notices of a fetch, and its failure ends that fetch (`run_once`), so none of these jobs is handed under another
+    prompt ID."""
+    deliverer = deliverer_for(context) if kept.unstored else None
+    if deliverer is None:
         return
     async with deliverer.env.transaction() as conn:
         for (prompt, session), covers in kept.unstored.items():
