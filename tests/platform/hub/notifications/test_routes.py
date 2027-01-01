@@ -7,8 +7,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+from uuid import UUID
+
+import pytest
 
 from agent_hub.crypto.encoding import parse_time
+from agent_hub.notifications import routes
+from agent_hub.push import store
 from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.whiteboards.support import Board
@@ -72,7 +77,8 @@ def test_marking_read_by_id_and_all(board: Board, hub: HubHarness) -> None:
     theirs = [item["notification_id"] for item in _page(scene.admin)["notifications"]]
     response = scene.reader.browser.post("/v1/notifications/read", json={"ids": [mine[0], theirs[0], new_id()]})
     # the answer is the hub's count after the marking, the number of `GET /v1/me`
-    assert (response.status_code, response.json()) == (200, {"unread": 2})
+    first = response.json()
+    assert (response.status_code, first["unread"]) == (200, 2)
     assert _unread(scene.reader) == 2
     assert _unread(scene.admin) == 3  # a foreign ID is ignored
     read = _page(scene.reader)["notifications"]
@@ -86,10 +92,34 @@ def test_marking_read_by_id_and_all(board: Board, hub: HubHarness) -> None:
     marked_at = hub.clock()
     hub.clock.advance(5)
     response = scene.reader.browser.post("/v1/notifications/read", json={"all": True})
-    assert (response.status_code, response.json()) == (200, {"unread": 0})
+    assert (response.status_code, response.json()["unread"]) == (200, 0)
+    assert response.json()["counted_at"] > first["counted_at"]
     assert _unread(scene.reader) == 0
     assert _page(scene.reader, unread="1")["notifications"] == []
     assert board.rows("SELECT read_at FROM hub.notification WHERE id = %s", mine[0]) == [(marked_at,)]  # kept
+
+
+def test_the_answer_of_a_marking_counts_after_its_commit(
+    board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The time of the count lies after everything the marking wrote: a notice told meanwhile, whose count a browser may
+    have already, is either in the count or has a later time (`agent_hub.push.store.counted`)."""
+    _notify(board, 1)
+    reader, asked = board.scene.reader, "SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint"
+    written: list[int] = []
+    append = routes.append_audit
+
+    def noted(connection: Any, row: Any) -> Any:
+        found = append(connection, row)
+        written.append(connection.execute(asked).fetchone()[0])
+        return found
+
+    monkeypatch.setattr(routes, "append_audit", noted)
+    answer = reader.browser.post("/v1/notifications/read", json={"all": True}).json()
+    assert answer["unread"] == 0
+    assert answer["counted_at"] > written[0]
+    with hub.pool.connection() as connection:
+        assert store.counted(connection, UUID(str(reader.id)))[1] > answer["counted_at"]
 
 
 def test_invalid_read_bodies_are_refused(board: Board) -> None:
