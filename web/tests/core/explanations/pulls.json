@@ -255,6 +255,8 @@
     "repos.open.history.failed": "error",
     "repos.open.history.none": "state",
     "repos.open.history.person-note": "state",
+    "repos.open.history.ready-failed": "state",
+    "repos.open.history.ready-held": "state",
     "repos.open.repo.capped": "state",
     "repos.open.repo.none": "empty",
     "repos.open.repo.uncounted": "state",

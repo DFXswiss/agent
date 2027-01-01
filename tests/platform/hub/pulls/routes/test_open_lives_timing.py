@@ -126,6 +126,6 @@ def test_every_statement_that_stores_a_large_past_is_measured_at_volume(
     run_all(owner, OWNED, asked)
     quiet(migrated_db, *SEEDED)
     for repo, name, source in ((core, CORE, shown.CORE), (covered, COVERED, shown.COVERED)):
-        measured(lives.JOB, store(desk, repo, name, source, monkeypatch), f"the slowest statement for {name}")
+        measured("pulls.lives", store(desk, repo, name, source, monkeypatch), f"the slowest statement for {name}")
         kept = "SELECT count(*), count(task_id) FROM hub.pull_life WHERE repo_id = %s"
         assert owner.execute(kept, (repo,)).fetchone() == (CHANGED, CHANGED)

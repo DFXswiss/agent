@@ -39,8 +39,8 @@ from tests.platform.hub.pulls.routes.course_support import (
     HOURS,
     LATER,
     Past,
-    Story,
     Stored,
+    Story,
     tell,
 )
 from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
@@ -245,6 +245,7 @@ def test_the_course_and_the_reader_wait_for_each_other_in_no_statement(
     story.complete()
     story.later(60)
     story.change(ended_of(story, CORE), opened=True)
+    story.later(history.SLOT_SECONDS)  # a slot holds the reopened one
     count(story.desk)
     story.due(CORE)
     org, tried, take = UUID(str(story.seed.org)), list[int](), lives.lock
@@ -303,9 +304,7 @@ def test_an_end_the_hub_s_row_still_names_after_github_named_the_reopening_ends_
     after = story.change(ended, opened=True)
     row = {"repo": story.repos[CORE], "number": after.number, "at": ended.closed[-1], "now": after.updated}
     where = " WHERE repo_id = %(repo)s AND number = %(number)s"
-    story.seed.run(
-        "UPDATE hub.core_pull SET state = 'closed', closed_at = %(at)s, updated_at = %(at)s" + where, row
-    )
+    story.seed.run("UPDATE hub.core_pull SET state = 'closed', closed_at = %(at)s, updated_at = %(at)s" + where, row)
     story.due(CORE)
     assert story.read() == 1
     course.run_job(story.context)
@@ -388,8 +387,10 @@ def test_what_keeps_a_refresh_away_is_said_beside_the_line_until_one_succeeds(
 ) -> None:
     """KONZEPT E-101 point 3: the past is known and shown, and its newest read did not succeed."""
     story.complete()
-    story.later(lives.AGAIN.total_seconds())
+    story.later(60)
     story.count()
+    for name in (CORE, COVERED):
+        story.due(name)
     other = {"failed": "held", "held": "failed"}[cause]
     assert (read(story)["state"], read(story)[f"{cause}_since"]) == ("ready", None)
     admits, first = Budget.admits, story.desk.hub.clock()
