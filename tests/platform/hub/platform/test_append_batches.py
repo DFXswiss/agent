@@ -11,6 +11,7 @@ import pytest
 
 from agent_hub.crypto import invite as invite_codes
 from agent_hub.crypto.encoding import b64u_encode
+from agent_hub.device.features import LOG_POLICY
 from agent_hub.http import timing
 from agent_hub.log.platform import PlatformState
 from agent_hub.platform import projection
@@ -155,6 +156,8 @@ def test_a_batch_projects_as_its_entries_one_by_one_and_as_a_rebuild(plat: Platf
     first = plat.enroll(capacity=FORMER_CAPACITY)
     again = plat.enroll(device_id=first.device_id, capacity=FORMER_CAPACITY)
     other = plat.enroll()
+    with hub.pool.connection() as connection:
+        connection.execute("UPDATE hub.device SET features = features || %s::text[]", ([LOG_POLICY],))
     fresh_code, before = code(), len(plat.entries)
     fresh = plat.enroll(fresh_code, store=False, capacity=CAPACITY)
     orgs = [new_org(hub), new_org(hub), new_org(hub, private=True), new_org(hub)]

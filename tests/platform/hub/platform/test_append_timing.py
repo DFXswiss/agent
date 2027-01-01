@@ -29,6 +29,7 @@ import pytest
 
 from agent_hub.crypto import invite as invite_codes
 from agent_hub.crypto.encoding import b64u_encode
+from agent_hub.device.features import LOG_ADMIT, LOG_POLICY, LOG_SUPPORT
 from agent_hub.http import maximum, timing
 from agent_hub.platform.routes import MAX_LOG_ENTRIES
 from tests.platform.hub import statement_budget
@@ -117,12 +118,15 @@ def invitations(plat: Platform, count: int) -> list[Body]:
 
 def joined(hub: HubHarness, orgs: Sequence[str], devices: Sequence[str]) -> None:
     """Each device joined the organization at its place by itself and is assigned to a workgroup of it, as the
-    membership log projects it."""
+    membership log projects it, and announced that it reads every entry of the platform log."""
     with (
         statement_budget.fixture_setup("joined"),
         hub.pool.connection() as connection,
         connection.transaction(),
     ):
+        connection.execute(
+            "UPDATE hub.device SET features = features || %s::text[]", ([LOG_ADMIT, LOG_POLICY, LOG_SUPPORT],)
+        )
         wgs = [str(uuid7()) for _ in orgs]
         pairs = (list(orgs), list(devices), wgs)
         given = "FROM unnest(%s::uuid[], %s::uuid[], %s::uuid[]) AS k(org, device, wg)"
