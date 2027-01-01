@@ -756,8 +756,8 @@ UNCOUNTED = "uncounted"
 repository of the setting without a current count. `settle` stores it with the count, so the read that names exactly
 these repositories (`agent_hub.pulls.overview.counts` with `uncounted`) selects stored entries and works out nothing
 (KONZEPT E-101). A repository that stands after the setting's only for the pull requests the platform created has no
-current count either and is none of them. An entry a hub from before stored has no such key and names none, until the
-next pass of `coordinator.next_steps` stores it."""
+current count either and is none of them. An entry a hub from before stored has no such key: the row then does not say
+which of its repositories they are (`Counted.marked`), until the next pass of `coordinator.next_steps` stores it."""
 
 
 SETTLED = "settled_at"
@@ -768,7 +768,10 @@ and the course over time ends at them (`agent_hub.pulls.course`). An entry a hub
 
 
 def _uncounted(name: str) -> dict[str, Any]:
-    """The entry of a repository of a setting no pass has settled yet: not counted, and one of `uncounted`."""
+    """The entry of a repository of a setting no pass has settled yet: not counted, and one of `uncounted`. The
+    setting's row stores the same entry of each of its names (`hub.core_pull_overview.unsettled`, the trigger of
+    migration `20270101220502_pull_overview_unsettled`), which `counted` answers while no row of
+    `hub.core_pull_counted` exists."""
     return {"name": name, "id": None, "current": False, "worked_at": None, UNCOUNTED: True}
 
 
@@ -1095,6 +1098,13 @@ class Counted:
         times = [datetime.fromisoformat(repo[SETTLED]) for repo in self.repos if SETTLED in repo]
         return max(times, default=self.counted_at)
 
+    @property
+    def marked(self) -> bool:
+        """Whether the stored entries say which of them have no current count (`UNCOUNTED`). They do not while the row
+        is one a hub from before that key stored, which an old hub can also write again during a deployment: then no
+        entry names one, which is no statement that there is none (Review 2 of #5076)."""
+        return all(UNCOUNTED in repo for repo in self.repos)
+
     def named(self, name: str) -> Mapping[str, Any] | None:
         """The repository `name` (`owner/name` in lower case), None when the setting does not name it."""
         return next((repo for repo in self.repos if repo["name"].lower() == name), None)
@@ -1106,21 +1116,25 @@ def source_of(repo: Mapping[str, Any]) -> Source:
 
 
 COUNTED_OR_SET: LiteralString = (
-    "SELECT c.repos, c.size, c.uncounted, c.known, c.counted_at, o.repos, o.size FROM (SELECT %s::uuid AS org_id) k"
+    "SELECT c.repos, c.size, c.uncounted, c.known, c.counted_at, o.unsettled, o.size"
+    " FROM (SELECT %s::uuid AS org_id) k"
     " LEFT JOIN hub.core_pull_counted c ON c.org_id = k.org_id"
     " LEFT JOIN hub.core_pull_overview o ON o.org_id = k.org_id"
 )
-"""The organization's row of `hub.core_pull_counted` and its setting with its stored size, in one statement by both
-primary keys."""
+"""The organization's row of `hub.core_pull_counted` and, of its setting, the stored entries no pass has settled yet
+and their stored number, in one statement by both primary keys."""
 
 
 def counted(connection: Connection, org_id: UUID) -> Counted:
     """The stored state of the setting. Before the end of the first pass no repository of it is counted (`first`);
     `counted_at` stays null until a pass worked out every pull request.
 
-    Without a row the state is the one `first` stores, read from the stored setting: its names in order, none counted,
-    and its size as the setting's row stores it (`hub.core_pull_overview.size`, written with the names by the
-    statement that writes them, migration `20261231082400_pull_overview_size`); none and 0 without a setting. A first
+    Without a row the state is the one `first` stores, read from the stored setting: the entry of each of its names in
+    order, none counted and each marked as without a current count, as the setting's row stores them
+    (`hub.core_pull_overview.unsettled`, migration `20270101220502_pull_overview_unsettled`), and its size as that row
+    stores it (`size`, migration `20261231082400_pull_overview_size`); both are written with the names by the
+    statement that writes them, so this read builds no entry and marks none (Review 2 of #5076). None and 0 without a
+    setting. A first
     save leaves its row out when another transaction holds it (`first`), and then no pass may follow at once - the
     lock was brief, or the pass that held it rolled back -, so without this the page would read the empty state after
     the save's frame `pulls` until a later pass settles it (CONTRIBUTING E-105). A row that exists is answered as it
@@ -1132,9 +1146,8 @@ def counted(connection: Connection, org_id: UUID) -> Counted:
     assert row is not None  # the subquery gives one row
     if row[0] is not None:
         return Counted(tuple(row[0]), *row[1:5])
-    repos = tuple(_uncounted(name) for name in row[5] or [])
     size = 0 if row[6] is None else int(row[6])  # no setting: no repository
-    return Counted(repos, size, size, False, None)
+    return Counted(tuple(row[5] or ()), size, size, False, None)
 
 
 def read_figures(connection: Connection, org_id: UUID, scope: Scope, older: str) -> dict[tuple[str, str, str], int]:
