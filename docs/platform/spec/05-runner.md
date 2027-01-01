@@ -4171,6 +4171,8 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 
 `{"version":1,"access":{"platform":{"default":"deepseek/deepseek-v4.1-flash-1017","allowed":[…],"providers_allowed":[…]},"api_key":{"default":null,"allowed":[…]},"subscription":{"default":null,"allowed":[…]}},"models":{"<id>":{"context_window":…,"max_output":…,"price_per_mtok":{"input","output","cache_read","cache_write"}}}}`.
 A model entry may also carry `long_context_price` (`above_input_tokens` and the four prices, §10.4).
+The platform list names the models of DFX access: the default, `deepseek/deepseek-v4.1-flash-1214` and `deepseek/deepseek-v4-pro` (`decisions/CTR-02.md` decision 31b).
+A session runs the one its task names; its context window and output limit come from the entry, and no limit is set in the program's environment at or above 1 000 000 and 32 000 tokens (`agent_runner.model.selection.platform_env`).
 An entry under `models` opens no access: Codex's models are listed there with their prices only, and no access allows them (`decisions/CTR-02.md` decision 31a).
 
 ### 10.6 Quotas
@@ -5864,7 +5866,7 @@ Pipeline for every `request_operation`:
    **A renamed repository.**
    GitHub answers a former name with a redirect (`301`, a write `307`), which the runner does not follow, since the workgroup's list and the hub's rules go by the name.
    With every kind of connection the operation is refused at once with `repo_not_accessible` and the request to use the current name (`reach.renamed`): without a next step for a person and never held.
-   A redirect of a request for one issue or branch does not count (`client.moved_repo`): GitHub also redirects a transferred issue and a renamed branch, so that stays an ordinary failure.
+   A redirect of a request for one issue, branch or commit (which a branch may name) does not count (`client.moved_repo`): GitHub also redirects a transferred issue and a renamed branch, so that stays an ordinary failure.
    The account check of ADR-078 section 4 is `GET /app` with the JWT naming the record's `app_id`, once per record
    version.
    An App record counts as a signer (FIX-03): `keyed` lists it, `may_write` is its installation's

@@ -5931,7 +5931,9 @@
    "/properties/runs/items/properties/events/maxItems": "page",
    "/properties/runs/items/properties/events_total/maximum": "answer",
    "/properties/runs/maxItems": "page",
-   "/properties/total/maximum": "answer"
+   "/properties/total/maximum": "answer",
+   "/properties/waiting/items/properties/cpus/maximum": "resource",
+   "/properties/waiting/maxItems": "page"
   },
   "contracts/api/task-consumption-sessions.response.json": {
    "/properties/sessions/maxItems": "page",
