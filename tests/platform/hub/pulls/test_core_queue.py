@@ -155,6 +155,28 @@ def test_an_item_says_from_when_on_a_read_answers_its_reasons(clock: Clock, dirt
     assert dirty.age(again) == 0.0
 
 
+def test_a_key_given_back_unread_comes_with_the_next_take_and_keeps_what_it_asks(
+    clock: Clock, dirty: DirtyQueue
+) -> None:
+    """No interval holds it, since nothing was read; the age of its newest reason stays."""
+    key = Key.pull(REPO, 1)
+    with pytest.raises(KeyError):
+        dirty.defer(Item(key, frozenset({"reconcile"})))
+    dirty.enqueue(key, "reconcile")
+    clock.now += 1.0
+    [item] = dirty.take()
+    assert dirty.defer(item) is True
+    assert dirty.stats() == {"waiting": 1, "reading": 0, "dropped": 0}
+    [again] = dirty.take()
+    assert (again, dirty.age(again)) == (item, 1.0)
+    clock.now += 1.0
+    dirty.enqueue(key, "check", delay=30.0)  # an event that came meanwhile
+    dirty.defer(again)
+    [both] = dirty.take()
+    assert both.reasons == {"reconcile", "check"}
+    assert dirty.age(both) == 0.0
+
+
 def test_take_hands_the_earliest_first_up_to_the_limit(clock: Clock, dirty: DirtyQueue) -> None:
     first, second, third = Key.pull(REPO, 1), Key.pull(REPO, 2), Key.repo(REPO)
     dirty.enqueue(third, "issues", delay=1.0)

@@ -550,6 +550,15 @@ agent-platform task create --wg <wg_id> --text - --model <model_id>  < prompt.tx
 agent-platform task model --task <task_id> --model <model_id>   # change it (the task's owner only); default clears it
 ```
 
+A model that only DFX access runs - the DeepSeek models over OpenRouter, for example
+`deepseek/deepseek-v4.1-flash-1214` - pins a new task to DFX access by itself, also when you have an own subscription:
+naming it is your choice of paid DFX access for that task, and the fallback settings do not bar it (ADR-1027,
+amendment of 2026-12-31).
+Such a task stays there: every session and subagent of it runs a model of DFX access, and a model of another access is
+refused with `combination_fixed`; create a new task for another model.
+A task without a combination (`task show`: no `combination`) is not pinned by a later `task model`: it walks its
+owner's settings, so give it such a model only while `models` names the model's `unpinned.selectable` as true.
+
 The main session and every subagent that names no model of its own run on the task's model - unless the task's owner
 set a model for their subagents (ADR-1032):
 
@@ -1256,7 +1265,8 @@ one of them lacks something else, waiting for the `assigned` person, `starting`,
 started; null while the hub has sent no attention record; for `pull` the field `agent_reason` names what is missing for the
 pull request furthest from its merge: `pull_late_` and the cause (the hub did not start its review or light checks in
 time, an error of the hub: `silent`, `change_unread`, `merge_unknown`, `carry_pending`, `light_missing`,
-`review2_unread`), `pull_draft`, `pull_conflict`, `pull_checks_red`, `pull_review_defects`,
+`review2_unread`), `pull_many_rounds` (it does not converge), `pull_job_again` (its job came again and again without a
+result), `pull_draft`, `pull_conflict`, `pull_checks_red`, `pull_review_defects`,
 `pull_review_missing`, `pull_checks_missing`, `pull_checks_running`, `pull_person`, `pull_held`, `pull_undecided`,
 `pull_unread`, or `pull_hub_merge` when the hub merges it by itself) -, the record's next step (`next_action`:
 `answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, `urgency`, or null), the step of a
