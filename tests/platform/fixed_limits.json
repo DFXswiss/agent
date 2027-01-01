@@ -1459,7 +1459,8 @@
   },
   "src/agent_hub/notifications/steps.py": {
    "MAX_ATTEMPTS": "retry",
-   "OFFLINE_LIMIT": "time"
+   "OFFLINE_LIMIT": "time",
+   "READ_ROWS_MAX": "page"
   },
   "src/agent_hub/notifications/view.py": {
    "SEQ_MAX": "integer"
