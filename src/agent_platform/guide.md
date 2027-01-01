@@ -1303,6 +1303,7 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - One more wake exists: while a pull request the task changed lacks a clean review, the hub's supervision wakes a task stopped so after two minutes, at most twice.
 - `agent_state` `unknown` with `agent_reason` `pulls_unheard` says that the computer of the task's agent has not taken the platform's reminder about an open pull request, so nobody knows whether the agent still works; `since` is the beginning of that silence.
 - `agent_state` `failed` with `agent_reason` `pulls_unfinished` says that the platform's wakes for an open pull request changed nothing and that it sends no further one for this state: write to the task what to do next.
+- `pulls_unfinished` true beside another `agent_reason` says the same of a failed task, whose reason stays that of its failure; the field is absent otherwise.
 - `diagnose --task` names both under the same words.
 - `task wait` returns only when the task no longer works in this sense: it goes on while a subagent or an operation of the task runs and while a continuation of a refused turn is due (`timed_out` true when the time runs out first), and returns at once for a stop nothing continues.
 - It also goes on while the platform is waking the agent for the end of a step (`wake_pending`, `wake_unknown`).

@@ -427,6 +427,9 @@ def test_the_tool_prints_the_hubs_values_of_the_shared_fixture(world: World, hub
     for item in items:
         expected = item["attention"]
         assert {key: printed[expected["task_id"]][key] for key in SERVED} == {key: expected[key] for key in SERVED}
+        # beside a failure: the wakes for an open pull request are used up (ADR-1517 section 10), absent otherwise
+        assert printed[expected["task_id"]].get("pulls_unfinished") == expected.get("pulls_unfinished")
+    assert any("pulls_unfinished" in row for row in printed.values())
 
 
 def _step(world: World, hub: HubFake, title: str, urgency: str, since: str, *, person: str = "") -> str:

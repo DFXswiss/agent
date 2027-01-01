@@ -122,7 +122,7 @@ from agent_platform import attachments, autofix, customfields, ordertodos, remov
 from agent_platform.account import Account, KeyRing
 from agent_platform.agentnames import agent_fields, read_names, task_names
 from agent_platform.deviceretire import retired_devices
-from agent_platform.diagnose import WAITING, chosen_access, task_next
+from agent_platform.diagnose import WAITING, chosen_access, task_next, unfinished_beside
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, seal
 from agent_platform.handling import Shown
@@ -962,6 +962,7 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         **urgencyhold.task_hold(answer),
         "agent_state": record_field(row, answer.get("attention"), "agent_state"),
         "agent_reason": record_field(row, answer.get("attention"), "reason"),
+        **({"pulls_unfinished": True} if unfinished_beside(answer) else {}),
         "next_action": record_field(row, answer.get("attention"), "next_action"),
         "stop": provider_stop(answer),
         "last_change": _time(row.get("last_change_at")),

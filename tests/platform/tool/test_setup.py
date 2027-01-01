@@ -1297,6 +1297,18 @@ def test_diagnose_a_pull_request_nobody_moves_on(  # noqa: PLR0917 - the cases
 
 
 @pytest.mark.usefixtures("account")
+@pytest.mark.parametrize("used_up", [True, False])
+def test_diagnose_names_used_up_wakes_beside_a_failure(tool: Tool, hub: HubFake, *, used_up: bool) -> None:
+    """ADR-1517 section 10. Red before: only the failure was named, and nobody saw that no session starts by itself."""
+    task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+    attention = {"task_id": task_id, "reason": "session_failed", **({"pulls_unfinished": True} if used_up else {})}
+    hub.tasks[task_id] = {"task": {"state": "failed"}, "sessions": [], "transitions": [], "attention": attention}
+    found = tool.run("diagnose", "--task", task_id)[1]["findings"]
+    named = [item["reason"] for item in found if item["check"] == "task"]
+    assert named == ["task_failed", *(["pulls_unfinished"] if used_up else [])]
+
+
+@pytest.mark.usefixtures("account")
 @pytest.mark.parametrize(
     "case",
     [

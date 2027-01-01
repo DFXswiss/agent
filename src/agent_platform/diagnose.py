@@ -48,7 +48,8 @@ device resumes for a notice of the platform has no prompt in the queue, so `prom
 A resting task with an open pull request that nobody moves on is not healthy either (ADR-1517 section 10): the hub's
 attention record names it, and its reason is the finding instead of `task_running` (`STANDING`) - `pulls_unheard` while
 the computer of its agent takes no notice of the hub, so nobody knows whether the agent still works, and
-`pulls_unfinished` once the platform's wakes changed nothing.
+`pulls_unfinished` once the platform's wakes changed nothing. A failed task whose wakes are used up has both findings,
+`task_failed` and after it `pulls_unfinished` (`unfinished_beside`).
 
 A task whose agent the hub is waking for the end of a step, or could not wake for it, is no `task_running` either: its
 attention record names that (`WAKE_RECORDS`, ADR-4685). A finding from the attention record carries the record's
@@ -558,8 +559,22 @@ def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, s
     return {**finding("task", named), **({} if _time(since) is None else {"since": str(since)})}
 
 
-def _task(account: Account, task: str) -> dict[str, str]:
+def unfinished_beside(answer: dict[str, Any]) -> bool:
+    """The attention record of the task answer names a failure and says beside it that the platform's wakes for an open
+    pull request are used up (ADR-1517 section 10)."""
+    record = answer.get("attention")
+    return isinstance(record, dict) and record.get("pulls_unfinished") is True
+
+
+def _task(account: Account, task: str) -> list[dict[str, str]]:
+    """The finding of the task and, of a failed one whose wakes are used up, that one after it."""
     answer = account.call("GET", f"/v1/tasks/{segment(task)}")
+    beside = [finding("task", "pulls_unfinished")] if unfinished_beside(answer) else []
+    return [_of(account, task, answer), *beside]
+
+
+def _of(account: Account, task: str, answer: dict[str, Any]) -> dict[str, str]:
+    """The finding of the task's state."""
     found_row = answer.get("task")
     row: dict[str, Any] = found_row if isinstance(found_row, dict) else {}
     state = row.get("state")
@@ -595,7 +610,7 @@ def diagnose(account: Account, task: str | None) -> dict[str, Any]:
     findings += _devices(account)
     if task is not None:
         try:
-            findings.append(_task(account, task))
+            findings += _task(account, task)
         except PlatformError as error:
             if error.fields.get("hub_error") != "not_found":
                 raise
