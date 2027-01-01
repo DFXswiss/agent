@@ -348,7 +348,7 @@ is `failure` (a missing, pending or running one is waited for, `_told`), `not_ad
 head (`_to_tell`)."""
 FILE_HOLDS = frozenset({"rules_mixed", "rules_release", "files_unread"})
 """The reasons of `TOLD` only a runner that announced `hold.files` has a text for (ADR-4767,
-`agent_hub.device.features.HOLD_FILES`); an older one is told nothing of them (`_words_reason`)."""
+`agent_hub.device.features.HOLD_FILES`); an older one is told nothing of them (`_words`)."""
 AUDIT_RELEASE, AUDIT_SETTING, AUDIT = "workgroup.auto_merge", "pr.auto_merge_setting", "pr.auto_merge"
 FACT_FLAGS = (
     "open",
@@ -2267,18 +2267,12 @@ def decide(
         decision.state = replace(decision.state, detail=None)
         link = replace(link, state=decision.state)
     tell = _tell(decision, attempted) if link.task_open else None  # a closed task is told nothing
-    if tell is not None and tell["event"] == NOT_READY and not _knows_hub_ready(connection, scope.device, prefetched):
+    if tell is not None and not _words(connection, scope.device, tell, prefetched):
         # a runner before WP-29b words `not_ready` as its own failed call with the merge account (ask an admin for
         # `Pull requests: write`, "does not try again"), which is wrong for the hub's Ready: such a device is told
-        # nothing of it, the event stays audited (Review 1 of #1939)
-        tell = None
-    if (
-        tell is not None
-        and tell["event"] == WAITING_EVENT
-        and not _words_reason(connection, scope.device, tell["reason"], prefetched)
-    ):
-        # an older runner drops a waiting reason it has no text for, so it gets no notice and nothing is marked told:
-        # the first report of a runner that words the reason tells it (ADR-4767)
+        # nothing of it, the event stays audited (Review 1 of #1939). An older runner drops a waiting reason it has no
+        # text for, so it gets no notice and nothing is marked told: the first report of a runner that words the reason
+        # tells it (ADR-4767)
         tell = None
     if tell is not None and tell["reason"] == "guard" and facts is not None and facts.guard_source is not None:
         # the source of a red guard in the hub's own facts, which the device words (it reads no facts of its own)
@@ -2380,12 +2374,17 @@ def _knows_hub_ready(connection: Connection, device: UUID | None, prefetched: Pr
     return _runner(connection, device, prefetched)[0]
 
 
-def _words_reason(connection: Connection, device: UUID | None, reason: str | None, prefetched: Prefetched) -> bool:
-    """The watching device has a text for the waiting `reason`: one of `FILE_HOLDS` only when it announced `hold.files`
-    (read only for such a reason, at most once per report: `_announced`), every other reason of `TOLD` always."""
+def _words(connection: Connection, device: UUID | None, tell: Mapping[str, Any], prefetched: Prefetched) -> bool:
+    """The watching device has the right text for the `tell`: for `not_ready` only when it knows the hub's Ready
+    (`_knows_hub_ready`), for a waiting reason of `FILE_HOLDS` only when it announced `hold.files` (read only for such a
+    reason, at most once per report: `_announced`), for everything else always."""
     from agent_hub.device.features import HOLD_FILES  # noqa: PLC0415 - kept local like `readying`
 
-    return reason not in FILE_HOLDS or HOLD_FILES in _announced(connection, device, prefetched)[0]
+    if tell["event"] == NOT_READY:
+        return _knows_hub_ready(connection, device, prefetched)
+    if tell["event"] != WAITING_EVENT or tell["reason"] not in FILE_HOLDS:
+        return True
+    return HOLD_FILES in _announced(connection, device, prefetched)[0]
 
 
 def _runner(connection: Connection, device: UUID | None, prefetched: Prefetched) -> Runner:
