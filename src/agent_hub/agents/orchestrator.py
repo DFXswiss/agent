@@ -208,8 +208,9 @@ def allowed(found: SessionFacts) -> None:
 
 
 def _owned(connection: Connection, user: UUID, session_id: UUID, *, person: bool) -> SessionFacts:
-    """The facts of a session the user reads (`404 not_found` otherwise) and owns, asked by the user's browser session
-    (`403 forbidden` otherwise: the task owner's agent is no person)."""
+    """The facts of a session the user reads (`404 not_found` otherwise) and owns, asked by a principal the caller
+    takes for the user themselves (`person`; `403 forbidden` otherwise): the browser session for a request, for the read
+    (`view`) also the user's agent with full access (`agents.routes`)."""
     found = facts(connection, session_id)
     rights.require(connection, user, rights.TASK_READ, wg_id=found.wg)
     if found.owner != user or not person:
@@ -243,9 +244,9 @@ def _requested(found: SessionFacts, newest: tuple[Any, ...] | None) -> bool:
 
 
 def view(connection: Connection, user: UUID, session_id: UUID, now: datetime, *, person: bool) -> dict[str, Any]:
-    """The answer of `GET /v1/sessions/{id}/orchestrator` for the task owner: the session's device, whether it may
-    become the main orchestrator (`available`, `reason`), the time of the request and the current pairing with the
-    device's signature over its fingerprint."""
+    """The answer of `GET /v1/sessions/{id}/orchestrator` for the task owner and their agent with full access: the
+    session's device, whether it may become the main orchestrator (`available`, `reason`), the time of the request and
+    the current pairing with the device's signature over its fingerprint."""
     found = _owned(connection, user, session_id, person=person)
     return _view(connection, found, now)
 

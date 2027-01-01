@@ -16,7 +16,8 @@
 //    that the verified platform log certifies with the same keys (`GET …/device-candidates`, compiled root key): one
 //    `POST /v1/orgs/{org}/log` batch `device_assign` + the wraps of the current `WK` and `OK` for the device (built by
 //    `buildBatch` from the verified log, keys from the platform log, ADR-007), then the wrap of the user's own `CK`
-//    for the device (`POST /v1/wraps`: the hub stores `cred` wraps only there, decision WEB-04). Anyone else, or no
+//    for the device (`POST /v1/wraps`: the hub stores `cred` wraps only there, decision WEB-04; a failure is named to
+//    the person, `wrapCredentialKey`). Anyone else, or no
 //    candidate: nothing is assigned and the task is created anyway – it waits for a device (ADR-075 section 7) and the
 //    countdown offers "Assign a device" (`assignFirstCandidate`, which refuses with `no_device_available`).
 // 3. `sendTask`: `POST /v1/tasks` without a `placement`: the platform chooses the device (rules E-78 and E-79; only
@@ -30,7 +31,6 @@
 // the countdown's "Retry" after `failed`: the task's newest prompt again as a follow-up. A prompt names the files
 // attached to it (ADR-109, `core/attachments/transfer.ts`) in its `attachments`; they are committed at the hub before
 // the prompt is sealed, and a retry names the same objects again.
-import { b64uDecode } from '../encoding/b64u';
 import { bodyJson } from '../encoding/json';
 import { uuid7 } from '../encoding/ids';
 import { formatTime } from '../encoding/time';
@@ -39,7 +39,7 @@ import { CryptoError } from '../crypto/errors';
 import { newHeader, sealEvent } from '../crypto/event';
 import type { Identity } from '../crypto/keys';
 import type { Secret } from '../crypto/secret';
-import { signWrap, unwrapKey, verifyWrap, wrapKey } from '../crypto/wrap';
+import { handOwnKey } from '../jobs/catch-up';
 import type { PlatformState } from '../log/platform';
 import type { TASK_WORKLOG } from '../work/kinds';
 import { buildBatch } from '../log/rotation';
@@ -50,6 +50,7 @@ import type { ReleaseType } from '../records/model';
 import { isRecord } from '../registry';
 import { attentionRow, putAttention } from '../store/slices/attention';
 import { findEvents } from '../store/slices/events';
+import { attempt } from '../store/slices/followups';
 import { orgEntry, setLog } from '../store/slices/orgs';
 import { putTaskTotals, putTaskUsage } from '../store/slices/usage';
 import {
@@ -377,45 +378,23 @@ async function assignedDevices(context: TasksContext, wg: string): Promise<numbe
 }
 
 /**
- * Wraps the user's current `CK` for a newly assigned device (best effort: the device needs it only for the user's own
- * credentials, and catch-up wrapping offers the slot again later). Uses the newest own `cred` wrap that the user made
- * and that opens.
+ * Wraps the user's current `CK` for a newly assigned device (`handOwnKey`: the newest one the user or the user's active
+ * agent wrapped, ADR-4749). The assignment stands without it - the device needs it only for the user's own
+ * credentials - so a failure is thrown to nobody: it is named to the person, who can try again (slice `followups`).
+ * Whether nothing is missing.
  */
-export async function wrapCredentialKey(
+export function wrapCredentialKey(
   context: TasksContext,
   writerInfo: { readonly userId: string; readonly identity: Identity },
-  device: { readonly id: string; readonly kem: string },
+  device: string,
 ): Promise<boolean> {
   const { userId, identity } = writerInfo;
-  try {
-    const query = `/v1/wraps?scope=cred&scope_id=${encodeURIComponent(userId)}`;
-    const body = await context.client.request('GET', query);
-    const wraps = isRecord(body) && Array.isArray(body.wraps) ? body.wraps.filter(isRecord) : [];
-    const own = wraps
-      .filter(
-        (w) => w.scope === 'cred' && w.scope_id === userId && w.recipient_id === userId && w.wrapped_by === userId,
-      )
-      .filter((w) => Number.isSafeInteger(w.epoch) && typeof w.wrap === 'string')
-      .sort((a, b) => (b.epoch as number) - (a.epoch as number));
-    for (const found of own) {
-      const slot = { scope: 'cred', scope_id: userId, epoch: found.epoch as number, recipient: userId };
-      try {
-        await verifyWrap(identity.sigPublic(), slot, found.wrap as string, found.sig);
-        const key = await unwrapKey(identity.kem, slot, found.wrap as string);
-        const target = { ...slot, recipient: device.id };
-        const wrap = await wrapKey(b64uDecode(device.kem), target, key);
-        const sig = await signWrap(identity.sig.privateKey, target, wrap);
-        const record = { scope: 'cred', scope_id: userId, epoch: slot.epoch, recipient_id: device.id, wrap, sig };
-        await context.client.request('POST', '/v1/wraps', { body: { wraps: [record] } });
-        return true;
-      } catch (error) {
-        if (error instanceof HubError) return false;
-      }
-    }
-    return false;
-  } catch {
-    return false;
-  }
+  return attempt(
+    context.store,
+    { id: `device-key ${device}`, kind: 'device-key', about: '' },
+    () => handOwnKey(context, userId, identity, device),
+    sendErrorCode,
+  );
 }
 
 /** The keys the user holds in `org` (for the wraps of the batch). */
@@ -516,8 +495,7 @@ export async function assignFirstCandidate(
     }
     // an answer after a sign-out writes nothing into the next person's store
     if (store.generation === generation) setLog(store, org, built.log);
-    const kem = platform.certification(candidate.platform_seq)!.kem;
-    await wrapCredentialKey(context, { userId, identity }, { id: candidate.device_id, kem });
+    await wrapCredentialKey(context, { userId, identity }, candidate.device_id);
     return context.now() - started;
   }
 }

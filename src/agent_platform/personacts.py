@@ -35,9 +35,9 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import creds, devicereq
+from agent_platform import creds, devicereq, refusals
 from agent_platform.account import Account, unverified
-from agent_platform.errors import PlatformError
+from agent_platform.errors import ACT_BLOCKED, ACT_UNCLEAR, PlatformError
 from agent_platform.hub import segment
 
 ACTS = "/v1/orgs/{org}/person-acts"
@@ -158,6 +158,7 @@ def _ask_read(account: Account, org: str, repo: str, number: int) -> dict[str, A
         answer = account.call("POST", PULLS.format(org=segment(org)), {"repo": repo.lower(), "number": number})
     except PlatformError as error:
         if error.fields.get("hub_error") == "not_found":
+            refusals.settled(error)  # it only asks the hub to read; the caller says what no organization names
             return None  # a repository the hub keeps, without such a pull request
         raise
     return _page_of(answer, repo, number)
@@ -303,7 +304,25 @@ def _refusal(error: PlatformError) -> str:
     reason = error.detail.get("reason") or error.fields.get("reason") or error.fields.get("hub_error")
     if error.code != "hub_refused" or reason not in TEXTS:
         raise error
+    refusals.settled(error)  # the outcome names it (`named`), or the order goes once more with what the hub named
     return str(reason)
+
+
+UNDER_WAY = frozenset({"merged", "ready", "rerun", "released", "handed", "pending"})
+"""The outcomes of an act that came about, or that the hub or the person took and that waits by design (`pending`,
+`handed`): the answer says which."""
+
+
+def named(result: dict[str, Any], act: str, *, part: bool = False) -> dict[str, Any]:
+    """The result of `act` with an entry in `refused` when it did not come about (`blocked`, `failed`, `cancelled`) or
+    nobody knows (`unclear`); `part`: other acts of the same command did."""
+    outcome = result["outcome"]
+    if outcome not in UNDER_WAY:
+        codes = [item["code"] for item in result.get("blockers") or []]
+        step = ACT_UNCLEAR if outcome == "unclear" else ACT_BLOCKED
+        why = PlatformError("hub_refused", reason=codes[0] if codes else outcome, outcome=outcome, next=step)
+        (refusals.refuse if part else refusals.not_done)(act, why, pull=result["pull"])
+    return result
 
 
 def _order(account: Account, org: str, found: dict[str, Any], act: str, given: list[str], *, method: str | None) -> Any:
@@ -358,7 +377,13 @@ def give(
 ) -> dict[str, Any]:
     """Have the person give `act` (`merge` or `ready`) on the pull request of `found` (`page`) and report what came of
     it (module docstring): `merged` or `ready`, `blocked` with why nothing was ordered, `failed` with GitHub's or the
-    executor's refusal, `unclear` or `pending`."""
+    executor's refusal, `unclear` or `pending`. Whatever did not come about is no success of the command (`named`)."""
+    return named(_given(account, org, found, act, method=method, wait=wait), act)
+
+
+def _given(
+    account: Account, org: str, found: dict[str, Any], act: str, *, method: str | None, wait: int
+) -> dict[str, Any]:
     ref = f"{found['repo']}#{found['number']}"
     why = unread(found)
     offered = next((item for item in found["acts"] if isinstance(item, dict) and item.get("act") == act), None)
@@ -442,7 +467,8 @@ def rerun(account: Account, org: str, repo: str, run: int, *, every: bool, kept:
 
     def answer(outcome: str, *codes: str, **fields: Any) -> dict[str, Any]:
         blockers = [{"code": code, "text": text_of(code)} for code in codes] or None
-        return _shown({"pull": f"{repo} run {run}", **shown, "outcome": outcome, "blockers": blockers, **fields})
+        found = {"pull": f"{repo} run {run}", **shown, "outcome": outcome, "blockers": blockers, **fields}
+        return named(_shown(found), "rerun")
 
     own = name_account(account)
     if own is None:
