@@ -610,6 +610,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_branch_rule", "org_id IS NULL OR org_id = %(org)s", seeded=True),
     # whose finished pull requests the hub merges at once (ADR-695, addendum of 2026-12-28)
     TableRule("org_merge_owner", "org_id = %(org)s"),
+    TableRule("core_pull_merge_release", "org_id = %(org)s"),
+    TableRule("task_merge_release", "org_id = %(org)s"),
     # the heads the platform's writes published, for the merge owner's exemption (ADR-695, addendum of 2026-12-29);
     # append-only: the writer may select and insert, never update or delete, so the rebuild does not lock it
     TableRule("core_head_write", "org_id = %(org)s", append_only=True),
@@ -984,6 +986,11 @@ EXCLUDED: Mapping[str, str] = {
         "what a list shows of every open pull request, its next step included (migration"
         " 20261229140500_pull_figures), derived: the restored hub's job coordinator.next_steps works it out"
         " again within seconds"
+    ),
+    "core_pull_merge_after": (
+        "by which level Review 2 follows the merge of each core pull request as its page shows it (migration"
+        " 20261231233800_merge_after_stored), derived: the restored hub's job coordinator.next_steps works it out again"
+        " within seconds"
     ),
     "core_pull_wait": (
         "what the next step of an open pull request waits for and since when the guard sees it (migration"

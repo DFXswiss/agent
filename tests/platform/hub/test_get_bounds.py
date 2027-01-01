@@ -121,6 +121,9 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/merge-rules": "capped:110",
     # ADR-695, addendum of 2026-12-28: at most `automerge.owners.OWNERS_MAX` persons
     "/v1/orgs/{org}/merge-owners": "capped:100",
+    # ADR-1153, amendment of 2026-12-30: the release of one pull request and of one task to merge after Review 1
+    "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release": ONE,
+    "/v1/tasks/{task}/merge-release": ONE,
     # ADR-3800, amendment of 2026-12-29: at most `workflowruns.releasebranches.NAMES_MAX` names
     "/v1/orgs/{org}/release-branches": "capped:10",
     # ADR-4518: one count per repository of the page, those of the setting and the others the hub reads (the contract)
