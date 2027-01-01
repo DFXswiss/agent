@@ -572,7 +572,7 @@ PULL_OFF = (
     + merge_requests.off_at("q", "mp.repo_id", "mp.number")
     # one question of every pull request the link may be: `OFFSET 0` keeps it from being planned for each of the three
     + " OR EXISTS (SELECT 1 FROM (SELECT u.org_id, u.full_name, mp.number FROM hub.core_repo u"
-    " WHERE u.id = mp.repo_id AND u.unlisted_at IS NOT NULL UNION ALL SELECT gt.org_id, gt.repo, gt.number FROM "
+    " WHERE u.id = mp.repo_id UNION ALL SELECT gt.org_id, gt.repo, gt.number FROM "
     + merge_requests.GROUP_TIE
     + " gt WHERE mp.repo_id IS NULL UNION ALL SELECT np.org_id, np.repo, np.number FROM "
     + merge_requests.NAMED_PULL
@@ -584,12 +584,12 @@ PULL_OFF = (
 the link's pull request (that of its newest involvement row with a task link among its `NEWEST_ROWS` newest, else the
 one its watch row names and its task worked on, `merging.requests.TIE`), probed for a link not `merged` set `off` of any
 session, task and workgroup the hub keeps for the same core pull request, under every key epoch
-(`merging.requests.off_at`, the pull request's side of `merging.requests.PULL_OFF`), or, for that pull request once the
-organization took its repository off the list, for the one the links marked same with a link without a
-tie are tied to then (`merging.requests.GROUP_TIE`), or for the one the
+(`merging.requests.off_at`, the pull request's side of `merging.requests.PULL_OFF`), or, for that pull request, for the
+one of a repository the organization took off its list that the links marked same with a link without a tie are tied to
+(`merging.requests.GROUP_TIE`), or for the one the
 link or the links marked same with it name (`merging.requests.NAMED_PULL`), a link named as it or tied to it or an
-unnamed one marked same with such a link (`merging.requests.LINKS_OFF`), which is how the links of a repository outside
-the core list are found for the merge as well (`merging.requests.OUTSIDE_OFF`, which also holds for an unnamed link that
+unnamed one marked same with such a link (`merging.requests.LINKS_OFF`; of a listed repository only a link named as the
+pull request), which is how the links of a repository outside the core list are found for the merge as well (`merging.requests.OUTSIDE_OFF`, which also holds for an unnamed link that
 only shares a task: that one may be another pull request's, so no other link shows it); false for a link with neither a
 core pull request nor a name. An opt-out holds for the pull request, the strictest setting wins (incident of
 2026-12-22: DFXswiss/app#1981 was merged under a merge order through an older session's link left `inherit` while
@@ -2846,10 +2846,14 @@ them (`merging.requests.settings_of`), so every `off` that holds it is taken bac
 watch row alone."""
 _TAKE_BACK_NAMED = (
     "WITH me AS MATERIALIZED (SELECT * FROM hub.pr_link WHERE wg_id = %(wg)s AND epoch = %(epoch)s AND tag = %(tag)s),"
-    # `pull`: the one pull request the link is, none where names or ties contradict each other
-    " pull AS MATERIALIZED (SELECT x.org_id, x.repo, x.number FROM me CROSS JOIN LATERAL "
+    # `said`: the one pull request its group is, none where names or ties contradict each other
+    " said AS MATERIALIZED (SELECT x.org_id, x.repo, x.number FROM me CROSS JOIN LATERAL "
     + merge_requests.LINK_PULL.format(link="me")
     + " x),"
+    # `pull`: the one pull request the link is, else the one its own tie says whatever the names of its group say
+    " pull AS MATERIALIZED (SELECT * FROM said UNION ALL SELECT x.org_id, x.repo, x.number FROM me CROSS JOIN LATERAL "
+    + merge_requests.OWN_TIE.format(link="me")
+    + " x(org_id, repo, number) WHERE NOT EXISTS (SELECT 1 FROM said)),"
     " named AS MATERIALIZED (SELECT nb.wg_id, nb.epoch, nb.tag FROM pull JOIN hub.pr_link_pull nb"
     " ON nb.repo = pull.repo AND nb.number = pull.number AND nb.org_id = pull.org_id AND nb.wg_id = %(wg)s),"
     # `roots`: the groups marked same of the link, of those named links and of the links tied to the pull request
@@ -2887,14 +2891,14 @@ _TAKE_BACK_NAMED = (
     " AND (m.root_epoch, m.root_tag) NOT IN (SELECT root_epoch, root_tag FROM other)) k"
     " JOIN hub.pr_link ol ON ol.wg_id = %(wg)s AND ol.epoch = k.epoch AND ol.tag = k.tag"
     " WHERE os.wg_id = ol.wg_id AND os.epoch = ol.epoch AND os.tag = ol.tag AND os.setting = 'off'"
-    " AND (os.repo_id IS NULL OR EXISTS (SELECT 1 FROM pull WHERE "
+    " AND (EXISTS (SELECT 1 FROM pull WHERE "
     + merge_requests.tie_allows("os", "pull")
-    + ")) AND (os.epoch, os.tag) <> (%(epoch)s, %(tag)s)"
+    + ") OR (os.repo_id IS NULL AND NOT EXISTS (SELECT 1 FROM pull))) AND (os.epoch, os.tag) <> (%(epoch)s, %(tag)s)"
     " RETURNING os.epoch, os.tag, ol.task_id, os.conditions"
 )
-"""`_TAKE_BACK` for the links whose setting row keeps no core pull request (a repository outside the core list), or
-exactly this one from when the organization listed the repository (`merging.requests.tie_allows`, as it holds): those
-named as the same pull request (`pr_link_pull_number`) - a link without a name is the one the links marked same with it
+"""`_TAKE_BACK` for the links the hub's records tie to no core pull request (a repository outside the core list, or a
+link known by its name alone), or to exactly this one (`merging.requests.tie_allows`, as it holds): a link named as this
+pull request and tied to another one keeps its `off`, which is that one's. The word reaches those named as the same pull request (`pr_link_pull_number`) - a link without a name is the one the links marked same with it
 agree on, by their names or else by their ties (`merging.requests.LINK_PULL`) -, those tied to it from that time, with
 or without a name (`merging.requests.settings_of`), and the unnamed ones marked same with the link or with one of those
 (`pr_link_root`). Where the names of a group marked same contradict each other, or the hub's own records tie the group
