@@ -21,11 +21,16 @@ It extends `WORK-THROUGH-HANDOVER.md`; everything it says of a continuation hold
   So the refusal of an earlier registration that the runner reads after the prompt was registered again releases none of its jobs.
 - When the guest refuses the registration itself, the attempt bound before it is bound again, since the guest took nothing of this one.
   A refusal of that earlier attempt read in the meantime is stored with it (`agent_runner.credentials.acting.RETRIES`, raise file `runner_raises/PR-5236.json` of both packages), so its jobs are handed at once.
-- The runner version rises by the raise file `runner_raises/PR-4786.json` of both packages (kind `rule`); the minimum runner version stays.
+- Limit: when the answers to two registrations are lost and the third is `409 id_conflict`, the guest holds the first attempt while the second stays bound.
+  The refusal of the first then releases no job, so the jobs wait for the acceptance or for `PENDING_S` (15 minutes) of the session's rest.
+- Once the refusal was read, the guest holds nothing of the prompt (#5229).
+  The next registration therefore keeps all its jobs until its answer, also those that are new in it.
+  When the guest refuses that one itself, whatever its code, no job of the prompt waits.
+- The runner version rises by the raise files `runner_raises/PR-4786.json` and `runner_raises/PR-5229.json` of both packages (kind `rule`); the minimum runner version stays.
 
 ## Compatibility
 
 - Old runner, new guest: it names no attempt for such a prompt, and the guest behaves as before.
-- New runner, old guest: the first registration binds no attempt, so its refusal counts as before.
+- New runner, old guest: the first registration binds no attempt, so its refusal counts as before; so does the first one after such a refusal was read.
   A later one binds an attempt that guest never names, so no refusal of the prompt counts any more, and its jobs are handed again after `PENDING_S` (15 minutes) of the session's rest at the latest.
 - Hub: unchanged.

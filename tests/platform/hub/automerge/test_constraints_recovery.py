@@ -357,6 +357,25 @@ def test_a_publication_of_somebody_else_tells_every_admin_at_once(checkpoints: C
     assert alarms(checkpoints) == every  # never twice for the same cause
 
 
+def test_constraints_that_are_not_the_events_tell_the_admins_at_once_and_dispute_nothing(
+    checkpoints: Checkpoints,
+) -> None:
+    """The author publishes other constraints than the save names: refused with a reason of its own
+    (`constraints_not_of_event`), the admins are told at once of the save without constraints, nothing is disputed,
+    and the author's publication of the saved ones repairs it without a new save."""
+    scene = checkpoints.scene
+    seq, event = saved(checkpoints, scene.writer)
+    refused = (409, {"error": "conflict", "detail": {"reason": constraints.NOT_OF_EVENT}})
+    assert publish(checkpoints, body(seq, event, separate_duties=True)) == refused
+    told_once = one_each(checkpoints, f"stale:{seq}", admins=1)
+    assert alarms(checkpoints) == told_once
+    assert state(checkpoints) == "stale"
+    status, kept = publish(checkpoints, body(seq, event))
+    assert (status, kept["current"], kept["disputed"]) == (200, True, False), kept
+    assert state(checkpoints) == "current"
+    assert alarms(checkpoints) == told_once
+
+
 def test_the_pass_tells_of_a_dispute_after_a_stale_notice_when_the_first_telling_was_lost(
     checkpoints: Checkpoints,
 ) -> None:

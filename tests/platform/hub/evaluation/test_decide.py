@@ -379,9 +379,11 @@ def test_a_long_pass_looks_for_aged_views_between_its_decisions(monkeypatch: pyt
 
 def test_a_view_that_ages_during_a_pass_begins_the_next_one_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 1 of #4848. Red before: the wait for the next expiry counted from the end of the pass, by which the view
-    had its age already, so the next look came with the batch."""
+    had its age already, so the next look came with the batch. The time the decision took counts for the space to the
+    last look (Review 2 of #5145), so nothing is left to wait for."""
     asked: list[float] = []
     now, valid = [NOW], timedelta(seconds=hubfacts.MAX_AGE_S)
+    monkeypatch.setattr(decide, "_monotonic", lambda: (now[0] - NOW) / timedelta(seconds=1))
     monkeypatch.setattr(decide, "next_pass", lambda _name, seconds: asked.append(seconds))
     pool = FakePool([(REPO_ID, 42)], {})
     pool.next_built = NOW - valid + timedelta(seconds=10)
@@ -395,7 +397,82 @@ def test_a_view_that_ages_during_a_pass_begins_the_next_one_at_once(monkeypatch:
     running.clock = lambda: now[0]
     decide.run(running)
     assert [params for sql, params in pool.asked if sql == decide._NEXT_BUILT] == [(NOW - valid,)]
-    assert asked == [decide.SPACING_SECONDS]
+    assert asked == [0.0]
+
+
+@pytest.mark.parametrize(
+    ("begins", "decisions", "marked_at"),
+    [(0.0, 2, 0.45), (0.12, 2, 0.12), (0.04, 2, 0.49), (0.04, 1, 0.49), (0.04, 0, 0.25)],
+    ids=["before the second", "before the first", "before the second, later", "after the only one", "without one"],
+)
+def test_a_view_that_ages_right_after_a_look_waits_for_one_decision_at_most(
+    monkeypatch: pytest.MonkeyPatch, begins: float, decisions: int, marked_at: float
+) -> None:
+    """Review 2 of #5145. A view ages 50 ms after a look, and the pass that begins at `begins` takes 450 ms for each
+    of its final decisions. Red before: neither decision looked again, since the last look was less than half a second
+    ago, and the whole spacing came on top of the pass, so the first case marked the view 1.10 s after its time."""
+    at, waits = [0.0], [0.0]
+    marks: list[float] = []
+    expires, valid = 0.05, timedelta(seconds=hubfacts.MAX_AGE_S)
+    pool = FakePool([], {})
+    pool.next_built = NOW + timedelta(seconds=expires) - valid
+
+    def aged(_pool: Any, now: Any) -> tuple[int, list[tuple[UUID, int]]]:
+        if now <= NOW + timedelta(seconds=expires) or marks:
+            return 0, []
+        marks.append(at[0])
+        pool.next_built = None
+        return 1, []
+
+    def one(_connection: Any, _repo: UUID, _number: int, _now: Any, _switches: Switches, **_told: Any) -> str:
+        at[0] += 0.45
+        return "wait"
+
+    monkeypatch.setattr(decide, "_monotonic", lambda: at[0])
+    monkeypatch.setattr(decide, "age", aged)
+    monkeypatch.setattr(decide, "decide_switched", one)
+    monkeypatch.setattr(decide, "wake", lambda _name, after=0.0: True)
+    monkeypatch.setattr(decide, "next_pass", lambda _name, seconds: waits.append(seconds))
+    running = context(pool, E93_AGENT_DB_AUTHORITY)
+    running.clock = lambda: NOW + timedelta(seconds=at[0])
+    decide._BATCH_AT[0] = decide.INTERVAL_SECONDS
+    decide._LOOKED[0] = (0.0, NOW)
+    at[0] = begins
+    for number in range(decisions):
+        decide.again(REPO_ID, number)
+    decide.run(running)
+    while not marks:
+        at[0] += waits[-1]
+        decide.run(running)
+    assert marks == [pytest.approx(marked_at)]
+    assert marks[0] - expires < 1.0
+
+
+def test_a_pass_asks_for_the_next_expiry_once_after_a_look_and_looks_when_it_cannot(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Many short decisions cost no statement each; a failure to read the expiry never stops them."""
+    at = [1000.0]
+    monkeypatch.setattr(decide, "_monotonic", lambda: at[0])
+    decided: list[int] = []
+
+    def one(_connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, **_told: Any) -> str:
+        decided.append(number)
+        at[0] += 0.04
+        return "wait"
+
+    monkeypatch.setattr(decide, "decide_switched", one)
+    numbers = list(range(1, 11))
+    pool = FakePool([(REPO_ID, number) for number in numbers], {})
+    pool.next_built = NOW
+    decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY))
+    assert (len([sql for sql, _params in pool.asked if sql == decide._NEXT_BUILT]), _looks(pool)) == (1, 1)
+    monkeypatch.setattr(decide, "_expires_in", _broken)
+    at[0] += 1
+    decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY))
+    assert decided == numbers * 2
+    assert _looks(pool) == 1 + 4, "the look of the pass and one every third decision"
+    assert "reading the next expiry failed" in caplog.text
 
 
 def test_passes_of_named_events_keep_the_space_between_two_looks_at_every_view(monkeypatch: pytest.MonkeyPatch) -> None:

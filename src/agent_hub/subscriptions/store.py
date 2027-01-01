@@ -475,8 +475,9 @@ def carry(
     """A person's record of `kind` is no primary one any more (`records.unmark`), or left its owner in a transfer for
     `holder`, who owns it now: what is kept by its owner is kept with
     the record from now on, so its lists show the same figures and no session is placed on a used-up quota: the marks
-    that hold (`limits.carry`) and, where the owner keeps the reading (`by_owner`), the newest reading and the limit an
-    older runner reported of it (`limits.carry_reported`), which ends with the owner."""
+    that hold and what its blocks prove of its login (`limits.carry`) and, where the owner keeps the reading
+    (`by_owner`), the newest reading and the limit an older runner reported of it (`limits.carry_reported`), which ends
+    with the owner."""
     limits.carry(connection, limits.own_key(owner, KIND_FAMILIES.get(kind)), record_id, now)
     if by_owner(kind, True):
         limits.carry_reported(connection, owner, record_id, now, org=holder)
@@ -492,9 +493,9 @@ def carry(
 
 def carry_back(connection: Connection, record_id: UUID, owner: UUID, kind: str, now: datetime) -> None:
     """The other way of `carry`: a record of `kind` came back to the person `owner` as the primary one. The marks of a
-    used-up quota that hold (`limits.carry_back`) and, where the owner keeps the reading (`by_owner`), the newest
-    reading of the record take the place of what an earlier primary record left with the owner, the limit an older
-    runner reported of that one among them (`limits.end_reported`)."""
+    used-up quota that hold, what its blocks prove of its login (`limits.carry_back`) and, where the owner keeps the
+    reading (`by_owner`), the newest reading of the record take the place of what an earlier primary record left with
+    the owner, the limit an older runner reported of that one among them (`limits.end_reported`)."""
     limits.carry_back(connection, record_id, limits.own_key(owner, KIND_FAMILIES.get(kind)), now)
     if by_owner(kind, True):
         limits.end_reported(connection, owner, now)

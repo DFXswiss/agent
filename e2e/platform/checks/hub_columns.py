@@ -475,6 +475,7 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time attempts:number next_at:time gave_up_at:time gave_up_reason:code step_ended_at:time
 step_wake_cursor: notifications | id:number looked_at:time
+device_ping_turn: notifications | device_id:uuid round_at:time turn_ends_at:time from_ping:uuid to_ping:uuid
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time
   reported_by:uuid ready_since:time ahead:flag
 session_release: tasks | session_id:uuid seq:number kind:code at:time requested_at:time target:uuid cut:flag
@@ -659,11 +660,11 @@ ci_handover: cichecks | id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:u
 ci_check: cichecks | id:uuid head_id:uuid org_id:uuid name:code place:number command:clear cwd:clear
   cpus:number timeout_seconds:number n:number attempt:number held:flag state:code reason:code not_before:time
   counts:json exit_code:number duration_ms:number url:clear url_at:time posted:clear created_at:time started_at:time
-  ended_at:time
+  ended_at:time base_url:clear
 ci_controller: cichecks | id:number heard_at:time seen_at:time leads:flag
 ci_head: cichecks | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code base:clear digest:code wg_id:uuid
   task_id:uuid session_id:uuid priority:number invalid:clear state:code reason:code posted:clear post_after:time
-  settled_at:time created_at:time ended_at:time basis:code
+  settled_at:time created_at:time ended_at:time base_sha:code basis:code
 ci_placement: cichecks | id:uuid source_id:uuid ticket:code session_id:uuid wg_id:uuid epoch:number cpus:number
   memory_mib:number order_sealed:code@ciphertext target_id:uuid refused:uuids state:code reason:code cancel:code
   result_sealed:code@ciphertext created_at:time placed_at:time started_at:time ended_at:time check_id:uuid
@@ -685,7 +686,7 @@ core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:t
 core_branch_head: corepulls | branch_id:uuid org_id:uuid head_sha:code before_sha:code seen_at:time kinds:codes
   green_at:time unsure:codes green_kinds:codes
 core_branch_notice: corepulls | red_id:uuid side:code org_id:uuid at:time ref:clear told:uuids state:code
-  attempts:number tried_at:time place:number
+  attempts:number tried_at:time place:number free_at:time
 core_branch_place: corepulls | repo_id:uuid name:clear org_id:uuid present:flag at:time pushed_at:time
 core_branch_red: corepulls | id:uuid org_id:uuid branch_id:uuid since:time head_sha:code checks:clear ended_at:time
   green_sha:code checks_total:number
@@ -744,6 +745,7 @@ core_pull_shown: corepulls | pull_id:uuid org_id:uuid repo_id:uuid number:number
   changed_at:time wgs:uuids work:json outside:json stored_at:time merge_hold:clear
 core_pull_counted: corepulls | org_id:uuid repos:json size:number uncounted:number known:flag
   counted_at:time
+core_repo_worked: corepulls | repo_id:uuid org_id:uuid worked_at:time
 core_pull_figure: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid age:code kind:code name:code key:code
   value:number stored_at:time
 core_pull_person_figure: corepulls | id:number org_id:uuid reach:uuid who:code age:code kind:code name:code key:code

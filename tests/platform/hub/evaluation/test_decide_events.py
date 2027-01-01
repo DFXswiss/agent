@@ -288,6 +288,42 @@ def test_a_view_that_ages_while_a_pass_runs_is_pushed_within_a_second_too(
     assert 0 <= found[0] - ages_at < EVENT_SECONDS
 
 
+def test_a_view_that_ages_right_after_a_look_is_pushed_within_a_second_of_two_long_decisions(
+    owner: Owner, hub_pool: Pool, page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5145: the view ages 50 ms after the look a pass begins with, and two decisions of 450 ms follow.
+    Red before: neither looked again and the spacing came on top, so the frame followed 1.10 s after that time."""
+    repo = scene._seed(owner)
+    ahead, others, decides = 3.0, (scene.OPEN_WITHOUT, scene.CLOSED), decide.decide_switched
+    began, base = time.perf_counter(), NOW + timedelta(seconds=hubfacts.MAX_AGE_S - 60 - ahead)
+    ages_at = began + ahead
+    found: list[float] = []
+
+    def slow(connection: Any, repo_id: UUID, number: int, *more: Any, **named: Any) -> str:
+        if number in others:
+            time.sleep(0.45)
+        return decides(connection, repo_id, number, *more, **named)
+
+    def running() -> Any:
+        return base + timedelta(seconds=time.perf_counter() - began)
+
+    def both() -> None:
+        """One pass takes both names: the first is kept without a wake."""
+        decide._ASKED[(repo, others[1])] = None
+        decide.again(repo, others[0])
+
+    def steps() -> None:
+        ahead_of_it = ages_at - 0.05 - time.perf_counter()
+        assert ahead_of_it > 0, "the first pass took too long for this test"
+        time.sleep(ahead_of_it)
+        found.append(page.after(both, lambda: scene._marks(owner) == {NUMBER: True}))
+
+    monkeypatch.setattr(decide, "decide_switched", slow)
+    during(hub_pool, running, steps)
+    print(f"aged right after a look: {(found[0] - ages_at) * 1000:.0f} ms after its time")
+    assert 0 <= found[0] - ages_at < EVENT_SECONDS
+
+
 def test_a_cleared_read_failure_is_pushed_while_the_next_page_of_the_reconciliation_still_waits(
     owner: Owner, hub_pool: Pool, page: Page, monkeypatch: pytest.MonkeyPatch
 ) -> None:

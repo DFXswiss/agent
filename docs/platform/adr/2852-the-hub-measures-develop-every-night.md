@@ -246,7 +246,9 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
     An error while the hub writes the standstill of one run is logged and holds no other run; the job looks at that run again a minute later.
     The run keeps the kind of the error and since when it happens (`stands_failed`), which the page and `measure list` show until a look works again; the text of the error stays in the log.
     It is written without the notice, and the transaction that writes or empties it sends the frame of the page.
-    When that fails, the kind is written without the frame, so it stands there also when the frames themselves fail; the first write that works tells the page then.
+    When that fails, the kind is written without the frame, so it stands there also when the frames themselves fail; the next look of that hub tells the page then, once.
+    It replaces only the kind that look had read, so it never covers a newer one of another hub.
+    Which runs still wait for that frame the hub process knows alone, as no column says what was told ("Alternatives considered"); one that stops in between leaves it to the next change.
     It is never emptied without the frame: the next look does both again.
     It starts no session, no model and no VM, and sends nothing to a device: a person decides what to do.
     The notice has no preference and no push variant, as the first step.
