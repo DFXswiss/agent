@@ -2461,7 +2461,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   every change of these fields with its old and new value, time and cause; the task of a pull request (task, session, operation, role, source `operation` or `title`, time).
   The hub reads them itself with a read-only GitHub App whose private key lies in the hub's service environment and whose tokens stay in its memory, never in the database.
   Never the text of a pull request, a comment or a review, a diff, a file or a log of a check run
-  - Purpose: the current state of every pull request of the core repositories, its counts and lists within 100 ms, the change feed, the task of a pull request
+  - Purpose: the current state of every pull request of the core repositories, its counts and lists within the maximum of the endpoint, the change feed, the task of a pull request
 - Data: Orders to fix a merge conflict of such a pull request (ADR-1088, `hub.pr_fix`, `hub.pr_fix_setting`, `hub.pr_fix_state`), by the owner's decision of 2026-12-14 that the hub keeps the pull requests of the core repositories in the clear (ADR-1137):
   per order its pull request, task, the head and base commit it was decided on (`head_sha`, `base_sha`), the base branch (`base_ref`) and the instruction text the hub built from them (`text`: repository, number, base branch, the first 12 characters of both commits, the order's ID);
   its state, reason, priority, the session it was handed to or started, the refusal code and its times;

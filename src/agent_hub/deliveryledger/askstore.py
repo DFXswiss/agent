@@ -2,7 +2,7 @@
 
 Every statement reads or writes one hook's gaps by key, by the unique `(hook, delivery_id)` or through a partial index
 that starts with `hook`, one row of `gh_redelivery_budget` by its identity, or a bounded list of small rows (at most
-`store.MAX_HOOKS`), so each stays within 100 ms whatever the tables hold (ADR-1191;
+`store.MAX_HOOKS`), so each stays within its maximum whatever the tables hold (ADR-1191;
 `tests/platform/hub/monitoring/test_delivery_ledger_timing.py` asserts each plan and measures each at volume).
 
 - `recover_pending`: an ask counted before its request whose answer was never recorded (`ask_pending`, a pass that

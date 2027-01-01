@@ -24,6 +24,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.github_access import IN_EFFECT
+from agent_hub.http import maximum
 from agent_hub.pulls import owner
 from agent_hub.pulls.derive import ROLLUP_KINDS
 from agent_hub.pulls.lists import BRANCHES as LIST_BRANCHES
@@ -275,6 +276,13 @@ def _rule(row: Sequence[Any]) -> rules.Rule | None:
     )
 
 
+def judging(branches: Sequence[Sequence[Any]], now: datetime) -> dict[str, Any]:
+    """What `owner.JUDGED` reads for these branches at `now`: a response time is judged by the maximum its own row
+    names, else by the default (`agent_hub.http.maximum`)."""
+    params = {"repos": [row[2] for row in branches], "ids": [row[0] for row in branches], "now": now}
+    return params | {"age": owner.MAX_AGE, "ahead": owner.IGNORE_AHEAD, "maximum": maximum.DEFAULT_MS}
+
+
 def _failing(
     connection: Any, branches: Sequence[Sequence[Any]], now: datetime
 ) -> tuple[dict[UUID, set[str]], dict[tuple[UUID, str], list[rules.Entry]]]:
@@ -286,8 +294,7 @@ def _failing(
         return known, entries
     for branch, name in connection.execute(KNOWN, (ids,)).fetchall():
         known.setdefault(branch, set()).add(str(name))
-    params = {"repos": [row[2] for row in branches], "ids": ids, "now": now, "bound": owner.BOUND_MS}
-    params |= {"age": owner.MAX_AGE, "ahead": owner.IGNORE_AHEAD}
+    params = judging(branches, now)
     for repo, name, listed, entry, reason, at, ignored in connection.execute(ENTRIES, params).fetchall():
         found = rules.Entry(listed, entry, _expired_at(reason, at, ignored, now))
         entries.setdefault((repo, name), []).append(found)

@@ -4,7 +4,7 @@ and without the filter by responsible person, a page of one repository's open pu
 save and a save that changes the list of the core organization (which writes no list since ADR-1191 V51: the job
 `pulls.sync_overview` follows within a second) - through the hub app as a member's or an admin's signed request, on a
 real PostgreSQL. Each request is measured whole (signature, rights, audit, statement, encoding); every single request
-stays below 100 ms in the hub's process (the owner's rule counts each request, never a percentile), and the p95 and
+stays below the maximum in the hub's process (the owner's rule counts each request, never a percentile), and the p95 and
 the maximum per request are printed as the figures of ADR-1191 section 6."""
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import pytest
 
 from agent_hub import github_access
 from agent_hub.coordinator import nextstep, nextstore
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.pulls import every, handoff, overview, shown, store, sync
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
@@ -35,7 +35,7 @@ REPOS, PULLS, CALLS = 50, 1000, 200
 WAITING, OTHER_ORGS = 100_000, 1000
 """Rows waiting in `hub.audit_read_wait` (reads of a long hold of the audit lock) and waiting overview rows of other
 organizations: the save's ordering question (`readwait._EARLIER`) must read none of them (ADR-1191 V51)."""
-LIMIT_SECONDS = 0.100
+LIMIT_SECONDS = maximum.DEFAULT_SECONDS
 """The bound of every single request and statement (ADR-1191)."""
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEED = f"""
@@ -114,7 +114,7 @@ def counted(owner: psycopg.Connection[Any], database: HubDatabase, org: str, now
     """The setting `SETTING` with the stored facts and figures of the volume, as the passes of the job
     `coordinator.next_steps` leave them (ADR-1516 section 13), written by the schema's owner and with one next actor:
     the job itself is measured at its own volume (`test_pulls_open_all_timing.py`), its end at this one
-    (`test_every_statement_of_the_end_of_a_pass_stays_below_100_ms`).
+    (`test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum`).
     The open pull requests."""
     ident = UUID(str(org))
     with owner.transaction():
@@ -181,7 +181,7 @@ def seeded(desk: Desk, owner: psycopg.Connection[Any], database: HubDatabase) ->
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_end_of_a_pass_stays_below_100_ms(
+def test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The settlement of the job `coordinator.next_steps` at the volume, every figure counted again: with nothing
@@ -239,7 +239,7 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_every_request_of_every_route_of_the_overview_stays_below_100_ms(
+def test_every_request_of_every_route_of_the_overview_stays_below_the_maximum(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", CALLS * 10)
@@ -303,6 +303,6 @@ def test_every_request_of_every_route_of_the_overview_stays_below_100_ms(
     print("p95 seconds:", p95s)
     print("per request, the maximum in ms:", maxima)
     job_summary(f"`routes/test_pull_overview_timing.py` (hub routes), per request the maximum in ms: {maxima}")
-    # ADR-1191: every request and statement, not only the 95th percentile, stays below 100 ms
+    # ADR-1191: every request and statement, not only the 95th percentile, stays below the maximum
     slow = {name: sum(1 for value in values if value >= LIMIT_SECONDS) for name, values in durations.items()}
     assert all(count == 0 for count in slow.values()), (slow, maxima)

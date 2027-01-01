@@ -41,7 +41,7 @@ TOTALS_LOCK = 742182204
 MARKS_MAX = 1000
 """The marks one step reads and removes."""
 SCOPES_MAX = 500
-"""The scopes one statement counts, so that every statement stays within 100 ms (ADR-1191)."""
+"""The scopes one statement counts, so that every statement stays within its maximum (ADR-1191)."""
 WHOLE = "all"
 """The name of the total without a filter."""
 OUTDATED, CANDIDATES, DEVICES = "outdated_vms", "device_candidates", "org_devices"

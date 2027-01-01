@@ -263,7 +263,7 @@
   "tree.found.not_started_sent": "Not started: the start is requested at GitHub, no run yet",
   "tree.found.not_started_refused": "Not started: the hub's start failed",
   "tree.found.not_started_step": "Not started: the run still waits for earlier steps",
-  "tree.found.ignore_unnamed": "Ignored test run: the entry names neither a task that repairs it nor an overrun of 100 ms",
+  "tree.found.ignore_unnamed": "Ignored test run: the entry names neither a task that repairs it nor, for a red run, a measured value above the default maximum of 500 ms",
   "tree.found.ignore_too_far": "Ignored test run: the entry lasts longer than allowed",
   "tree.found.ignore_task_closed": "Ignored test run: the task it names is closed or does not exist",
   "tree.found.ignore_own_task": "Ignored test run: the entry names this pull request's own task, which is not assigned the repair",

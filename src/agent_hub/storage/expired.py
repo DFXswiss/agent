@@ -10,7 +10,7 @@ The rule stands in the database (`hub.event_expired`, migration `20261226200100_
 `hub.prune_expired_events` is the only way through the append-only guard. It removes an event only after the audit job
 counted it (`hub.event_audit_cover`) and books it in `hub.event_pruned`, so a restore still proves that no other event
 is missing. A statement removes `EVENTS` events and a pass at most `STATEMENTS` statements, each in a transaction of
-its own (ADR-1191: every statement within 100 ms).
+its own (ADR-1191: every statement within its maximum).
 """
 
 from __future__ import annotations

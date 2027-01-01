@@ -1,8 +1,8 @@
 """U-HUB-earlystop (timing, ADR-1191 sections 2 and 4; #2194): every parameterised read of the early-stop check stays
-below 100 ms in every execution, also in a generic plan, at the volume of a hub that has run the check for a long time -
-the pattern of `tests/platform/hub/movedtarget/test_movedtarget_plan_timing.py`, whose lessons the check's statements
-follow (the listing starts from the device's live main sessions and reads each one's continuations in a lateral
-subquery kept by `OFFSET 0`; the job's read of undecided cases has its cursor as its only bound).
+below the maximum in every execution, also in a generic plan, at the volume of a hub that has run the check for a long
+time - the pattern of `tests/platform/hub/movedtarget/test_movedtarget_plan_timing.py`, whose lessons the check's
+statements follow (the listing starts from the device's live main sessions and reads each one's continuations in a
+lateral subquery kept by `OFFSET 0`; the job's read of undecided cases has its cursor as its only bound).
 
 The scene (`_seed`): `TASKS` tasks with one main session and one working mode each (the coordinator mode on every
 second one, the mode `monitor` on every tenth) on `DEVICES` other devices, a third of them closed; `CASES` cases of

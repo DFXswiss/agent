@@ -1,6 +1,6 @@
 """U-HUB-models (timing, ADR-1191 sections 1 and 2; ADR-1027 section 5, "One choice across both agent programs").
 
-The requests that choose an agent program answer within 100 ms on every single call, by the hub's own measure
+The requests that choose an agent program answer within the maximum on every single call, by the hub's own measure
 (`_hub_each`), for either program as the winner: `POST /v1/tasks` without a combination and `POST /v1/device/operations`
 with a `subagent.request` that names no model, of a task whose program the hub chose, and with a `task.capture` that
 captures a new task.
@@ -88,7 +88,7 @@ def estate(keys: Keys, migrated_db: HubDatabase) -> Iterator[None]:
 @pytest.mark.timeout(900)
 @both
 @pytest.mark.parametrize("mine", [False, True], ids=["shared", "mine"])
-def test_the_choice_across_both_programs_answers_within_100_ms(
+def test_the_choice_across_both_programs_answers_within_the_maximum(
     keys: Keys, estate: None, caplog: pytest.LogCaptureFixture, kind: str, mine: bool
 ) -> None:
     desk, ops, writer = _desk(keys), keys.bill.meter.ops, keys.bill.scene.writer

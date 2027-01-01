@@ -7,15 +7,16 @@ Git merges by line, so two pull requests that add or change different entries or
 ## Entries
 
 - An entry is the file `<ID>.md`, named by its ID: a kind letter and the number of the pull request that adds it, such as `M-PR2142.md`, and `M-PR2142-b.md`, `M-PR2142-c.md` for further entries of the same kind of that pull request.
-- So two pull requests never add the same file; the entries numbered before this rule, such as `V23.md` or `M3.md`, keep their names, and `tests/platform/test_hub_call_inventory.py` refuses a new numbered one.
+- So two pull requests never add the same file; the entries numbered before this rule, such as `V23.md` or `M4.md`, keep their names, and `tests/platform/test_hub_call_inventory.py` refuses a new numbered one.
 - What you add to an entry that is already on `develop` is a file of its own beside it, never a line more in the entry: `<ID>.PR<your number>.md`, such as `V7.PR3427.md` or `F-PR2752.PR3427.md` ([ADR-3427](../adr/3427-an-addition-to-an-inventory-entry-is-a-file-of-its-own.md)).
   It opens with the line `# V7.PR3427` and a blank line, then the list items you add.
   Whoever reads an entry reads its additions with it; they stand right beside it and count as its text for every test.
+  An addition to a former entry that another entry took over, which lists it as `- <ID>: ...` (such as V57 in `M-PR4525.md`), is read with the entry that took it over.
 - Lines of an entry that are no longer true, such as its `- Repair: `, are replaced in the entry itself, without making it longer.
 - `scripts/inventory_additions.py` refuses an entry that grew, in the light check; a branch that began before that script is exempt.
 - The kinds are `V` a violation, `M` a held call, `P` a partly measured call, `F` a finding, `A` a statement and `C` a candidate; [the index](../hub-call-inventory.md) describes each kind in its section.
 - The file opens with the line `# <ID>` and a blank line, then the entry's list as before, one sentence per line.
-- A violation has the lines `- Call: `, `- Cells over 100 ms`, `- Repair: `, a line of its source (`- Measured` or `- Volume and measurement`) and a figure; a held, partly measured or candidate entry has a line `- Call: `, `- Calls: ` or `- Calls of`; a finding has a line `- What: `.
+- A violation has the lines `- Call: `, `- Cells over the maximum` (`- Cells over 100 ms` in the entries from before 2026-12-30), `- Repair: `, a line of its source (`- Measured` or `- Volume and measurement`) and a figure; a held, partly measured or candidate entry has a line `- Call: `, `- Calls: ` or `- Calls of`; a finding has a line `- What: `.
 - A link to another entry links to its file (`[V47](V47.md)`, `[M-PR2142](M-PR2142.md)`), a link to a section of the index to the index (`../hub-call-inventory.md#routes`).
 - An open pull request that still adds a numbered entry such as `M74.md` renames it when it takes `develop`: the file becomes `<kind>-PR<its number>.md` with the heading `# <kind>-PR<its number>`, and every link and state naming the old ID, in the route files and elsewhere, names the new one.
 
@@ -23,7 +24,7 @@ Git merges by line, so two pull requests that add or change different entries or
 
 - Every route of the hub and method is the file `routes/<METHOD>_<path>.md`: the path without its leading `/`, every further `/` as `_`, the braces of a parameter left out and a `:` as `-` (`GET /v1/tasks/{task}` is `routes/GET_v1_tasks_task.md`, `GET /` is `routes/GET_.md`).
 - The file is the table header, the separator and the route's one row, exactly as `python scripts/hub_routes.py` prints it, with its state as the last cell.
-- A state names an entry as a link to the entry's file, one directory up: `violation [V22](../V22.md)`, `holds [M40](../M40.md)`, `partly measured [P8](../P8.md)`.
+- A state names an entry as a link to the entry's file, one directory up: `violation [V23](../V23.md)`, `holds [M40](../M40.md)`, `partly measured [P8](../P8.md)`.
 - A new route adds its file, a removed route removes it, and a measured or repaired call changes the state in its file.
 - After a route file is added or removed, `python3 scripts/response_times.py --routes` adds or removes the route's row in [response-times.csv](../measurements/response-times.csv).
   That file is shared: on a conflict in it, take the base side, run the command again and enter the lines of your own measurements again.
