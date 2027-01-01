@@ -84,6 +84,14 @@ KEPT_FILES = (
     ".agent/migration-ids.json",
 )
 CONTEXT_LINES = 3
+OBJECT = re.compile(r"\b(\w+): object\(oid: \$(\w+)\)")
+"""A commit a GraphQL query asks for by its ID: the name of the field and the variable with the ID."""
+FILE = re.compile(r"\b(\w+): file\(path: \$(\w+)\)")
+"""A file it asks for at that commit."""
+RETARGETED = "timelineItems(first: 1, itemTypes: [BASE_REF_CHANGED_EVENT,"
+"""The part of a GraphQL query that asks whether the base branch of a pull request was ever another one."""
+FILE_MODE, FOLDER_MODE = 0o100644, 0o040000
+"""The modes of a tree's entries, which GraphQL names as numbers."""
 
 
 class UnknownRoute(AssertionError):
@@ -845,7 +853,18 @@ class GitHub:
         if "mergeCommitAllowed" in query:
             allowed = {"mergeCommitAllowed": True, "squashMergeAllowed": False, "rebaseMergeAllowed": False}
             return {"data": {"rateLimit": rate, "repository": allowed}}
-        answers = {"reconcile": self._reconcile, "pull": self._pull, "lists": self._lists}
+        if not operation and OBJECT.search(query) is not None:  # the named ones ask for objects of their own
+            found, errors = self._entries_at(repo, query, variables)
+            answer: dict[str, Any] = {"data": {"rateLimit": rate, "repository": found}}
+            return answer | ({"errors": errors} if errors else {})
+        if not operation and RETARGETED in query:
+            operation = "retargets"
+        answers = {
+            "reconcile": self._reconcile,
+            "pull": self._pull,
+            "lists": self._lists,
+            "retargets": self._retargets,
+        }
         if operation not in answers:
             self.unknown.append(f"graphql {operation or query[:200]}")
             raise UnknownRoute(f"graphql {operation or query[:200]}")
@@ -1043,6 +1062,37 @@ class GitHub:
                 ]
                 data[name] = {"entries": entries}
         return data
+
+    def _entries_at(
+        self, repo: Repo, query: str, variables: Mapping[str, Any]
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """The mode and the ID of files at commits (`agent_hub.pulls.review_carry`), as GitHub answers: null for a
+        commit it does not have, and for a path a commit does not have null with an error that names the place."""
+        data: dict[str, Any] = {}
+        errors: list[dict[str, Any]] = []
+        parts = OBJECT.split(query)[1:]
+        for alias, variable, fields in zip(parts[::3], parts[1::3], parts[2::3], strict=True):
+            sha = str(variables[variable])
+            if sha not in repo.commits:
+                data[alias] = None
+                continue
+            shown: dict[str, Any] = {"__typename": "Commit", "oid": sha}
+            for name, asked in FILE.findall(fields):
+                path = str(variables[asked])
+                oid = self._object(repo, sha, path)
+                mode = FILE_MODE if path in repo.commits[sha].files else FOLDER_MODE
+                shown[name] = None if oid is None else {"mode": mode, "oid": oid}
+                if oid is None:
+                    place, text = ["repository", alias, name], f"Could not resolve file for path '{path}'."
+                    errors.append({"type": "NOT_FOUND", "path": place, "message": text})
+            data[alias] = shown
+        return data, errors
+
+    @staticmethod
+    def _retargets(repo: Repo, variables: dict[str, Any]) -> dict[str, Any] | None:
+        """The changes of the base branch of a pull request: none, since nothing in a trial retargets one or rewrites or
+        deletes its base."""
+        return {"pullRequest": {"timelineItems": {"nodes": []}}} if variables["number"] in repo.pulls else None
 
     def _pull(self, repo: Repo, variables: dict[str, Any]) -> dict[str, Any] | None:
         pull = repo.pulls.get(variables["number"])
