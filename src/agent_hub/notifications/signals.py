@@ -40,6 +40,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
+from threading import local as thread_state
 from typing import Any
 from uuid import UUID
 
@@ -84,7 +85,7 @@ _further: dict[str, int] = dict.fromkeys(LANES, 0)
 """Per lane the number of the newest piece that a piece of the same lane queued while it ran, to go on."""
 _last: dict[tuple[str, Work], _Last] = {}
 """The pieces of `queue_last` that have not begun, each of them queued exactly once."""
-_running = threading.local()
+_running = thread_state()
 """`lane`: the lane whose piece of `queue` this thread runs."""
 
 

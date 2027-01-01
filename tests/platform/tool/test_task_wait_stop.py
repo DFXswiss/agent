@@ -183,7 +183,7 @@ CONTINUED = ("blocked", "model_retry", {"wait_until": RETRY_AT})
 QUOTA = ("blocked", "quota_wait", {"wait_until": RETRY_AT})
 CHOICE = ("needs_decision", "quota_choice", {"wait_until": RETRY_AT})
 ENDLESS = ("blocked", "quota_wait", {"wait_until": None})
-REFUSED = ("needs_decision", "model_refused", {})
+REFUSED: tuple[str, str, dict[str, object]] = ("needs_decision", "model_refused", {})
 SILENT = {"hub_next": "unknown"}
 
 
