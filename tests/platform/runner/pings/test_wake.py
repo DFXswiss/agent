@@ -190,6 +190,34 @@ def test_the_texts_the_line_and_the_ask_class() -> None:
     assert {name for name, found in classes["types"].items() if found == "ask"} == note.ASK
 
 
+def test_wakes_wait_behind_the_continuation_of_a_refused_turn(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, held: set[str]
+) -> None:
+    """Two pings while the platform still continues a turn the model provider refused (`model.retry`): neither starts a
+    turn, which the provider would refuse as well; once the continuation went, one of them wakes the session."""
+
+    async def body(pool: AsyncConnectionPool[Any], env: Env, deliverer: Deliverer) -> None:
+        await _main(pool)
+        await _ping(pool)
+        await _ping(pool, OTHER_PING, ref=OTHER_REF)
+        async with pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, due_at)"
+                " VALUES (%s, 'rate_limit', now(), now() + interval '10 minutes')",
+                (MAIN,),
+            )
+        assert not await wake.expect(None, MAIN, PING, note.SUBAGENT, CHILD)
+        assert await wake.run_once(None) == 0
+        assert env.prompts == []
+        assert await _wait_rows(pool) == 0
+        async with pool.connection() as conn:
+            await conn.execute("UPDATE runner.turn_retry SET continued_at = now()")
+        assert await wake.run_once(None) == 1
+        assert len(env.prompts) == 1
+
+    _run(store_dsn, monkeypatch, body)
+
+
 def test_a_ping_wakes_an_idle_main_session(store_dsn: str, monkeypatch: pytest.MonkeyPatch, held: set[str]) -> None:
     async def body(pool: AsyncConnectionPool[Any], env: Env, deliverer: Deliverer) -> None:
         await _main(pool)

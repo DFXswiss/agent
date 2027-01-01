@@ -25,7 +25,7 @@ conflict. With the mark in front the first piece always differs, also of a line 
 so a removed file whose lines are all under `PIECES` bytes never reaches the half, whatever is added.
 
 A line that sets a time may say in its first field, after the mark, why its row is ignored: the ID of the task that
-repairs it, or the statement or call that took over `BOUND_MS`, as `106.2 ms: <statement>` (ADR-3374, `repairs`).
+repairs it, or the statement or call that took over `FORMER_BOUND_MS`, as `106.2 ms: <statement>` (ADR-3374, `repairs`).
 Whoever reads the rows alone passes over that field, so an older reader takes such a line like any other. A later line
 with the same time says it again until that time has come (`write`). A time set for an overrun counts for the run
 it was given for alone: once a newer run is there, whichever branch or file it came from, the row counts again. A later
@@ -73,7 +73,12 @@ TASK = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a
 TASK_AHEAD = timedelta(days=3)
 """How far after its entry a time may lie that a task takes over from an overrun; `IGNORE_DAYS` of
 `scripts/last_test_results.py`."""
-BOUND_MS = 100
+DEFAULT_MAX_MS = 500.0
+"""The maximum response time in ms of everything that has none of its own: an endpoint, a page, a statement, a piece of
+measured work (owner's rule of 2026-12-30). The one place of this number: the hub, the scripts, the checks, the web
+volume gate and the tests read it from here."""
+FORMER_BOUND_MS = 100
+"""The bound until 2026-12-30: a line says an overrun by it, because lines of that time stay as they were written."""
 OVERRUN = re.compile(r"(\d{1,9}(?:\.\d{1,3})?) ms: [^\s\x00-\x1f\x7f][^\x00-\x1f\x7f]{0,299}", re.ASCII)
 """A measured value and its statement or call, as a line names an overrun (`overrun`)."""
 PIECES = 128
@@ -94,12 +99,22 @@ class Form(NamedTuple):
     """The values of a row that never ran."""
     bad: Callable[[Values], float]
     """How bad a run is: of two with the same time the higher one stays."""
-    good: Callable[[Values], bool]
-    """Whether a run takes the `ignored_until` of its row back."""
+    good: Callable[[Values, float], bool]
+    """Whether a run takes the `ignored_until` of its row back, by the maximum of the row (`takes_back`)."""
     fixed: tuple[str, ...] = ()
     """The columns only the CSV file has, after those of `header`: what a person sets and no run or entry changes."""
+    limits: Mapping[str, float] = MappingProxyType({})
+    """The maximum of each row by its name, `DEFAULT_MAX_MS` for a name it does not hold (`limited`)."""
     production: str | None = None
     """The file beside the list with the values of production, in the form of the list."""
+
+    def limited(self, limits: Mapping[str, float]) -> Form:
+        """This form with the maxima of a list."""
+        return self._replace(limits=limits)
+
+    def takes_back(self, name: str, values: Values) -> bool:
+        """Whether the run `values` of the row `name` takes the `ignored_until` of the row back."""
+        return self.good(values, self.limits.get(name, DEFAULT_MAX_MS))
 
 
 NO_ROWS: Mapping[str, Values] = MappingProxyType({})
@@ -113,19 +128,28 @@ def _milliseconds(values: Values) -> float:
     return found if math.isfinite(found) else math.inf
 
 
+def maximum(text: str) -> float | None:
+    """The maximum in ms a column `max_ms` says, None for one that is no number above 0."""
+    try:
+        found = float(text)
+    except ValueError:
+        return None
+    return found if math.isfinite(found) and found > 0 else None
+
+
 TESTS = Form(
     ("test", "last_run", "duration_seconds", "cpu_cores", "result", "ignored_until"),
     0,
     (NEVER, NEVER, "", "", ""),
     lambda values: float(values[3] == "fail"),
-    lambda values: values[3] == "pass",
+    lambda values, _maximum: values[3] == "pass",
 )
 TIMES = Form(
     ("endpoint", "duration_ms", "measured_at", "ignored_until"),
     1,
     (NEVER, NEVER, ""),
     _milliseconds,
-    lambda values: _milliseconds(values) <= 100,
+    lambda values, maximum: _milliseconds(values) <= maximum,
     ("max_ms", "max_reason"),
     production="production-values.csv",
 )
@@ -153,9 +177,15 @@ def _when(text: str) -> datetime | str:
 
 
 def overrun(why: str) -> bool:
-    """Whether the reason of an ignored row is a measured value over `BOUND_MS` with its statement or call."""
+    """Whether the reason of an ignored row is a measured value over `FORMER_BOUND_MS` with its statement or call."""
     found = OVERRUN.fullmatch(why)
-    return found is not None and float(found.group(1)) > BOUND_MS
+    return found is not None and float(found.group(1)) > FORMER_BOUND_MS
+
+
+def over_maximum(why: str) -> bool:
+    """Whether such a reason names a value over `DEFAULT_MAX_MS`, as one that is given since 2026-12-30 must; one from
+    before that day may name a value above `FORMER_BOUND_MS` alone (`overrun`)."""
+    return overrun(why) and float(why.partition(" ")[0]) > DEFAULT_MAX_MS
 
 
 def _line(form: Form, mark: str, name: str, values: Values) -> Values:
@@ -271,12 +301,14 @@ def _is(form: Form, held: Values, real: Values | None) -> bool:
 
 def _one(
     form: Form,
+    name: str,
     held: Values | None,
     entries: list[tuple[str, Values]],
     overruns: Collection[tuple[datetime | str, datetime | str]] = (),
+    *,
     real: Values | None = None,
 ) -> tuple[Values | None, set[str]]:
-    """The row of one name from the list file (`held`) and its `entries` in the order of their files, None when it is
+    """The row `name` from the list file (`held`) and its `entries` in the order of their files, None when it is
     gone, and the files that decide it (module docstring). `overruns` are the runs, by their time, with the
     `ignored_until` an entry gives them for an overrun, both as `_when` compares them; `real` is the value of
     production of the row, if there is one."""
@@ -302,7 +334,7 @@ def _one(
     else:
         file, run = ("", without_run) if without_run is not None else (live[-1][0], form.never)
     used.add(file)
-    says = [one for one in timed if one[2][-1] not in ("", NEW) or (one[0] != FIRST and form.good(one[2]))]
+    says = [one for one in timed if one[2][-1] not in ("", NEW) or (one[0] != FIRST and form.takes_back(name, one[2]))]
     until = ""
     if says:
         at, file, values = max(says, key=lambda one: one[:2])
@@ -346,7 +378,7 @@ def merged(
     rows = dict(base)
     used: set[str] = set()
     for name, found in entries.items():
-        row, needed = _one(form, rows.pop(name, None), found, overruns.get(name, ()), production.get(name))
+        row, needed = _one(form, name, rows.pop(name, None), found, overruns.get(name, ()), real=production.get(name))
         used |= needed
         if row is not None:
             rows[name] = row
@@ -399,7 +431,8 @@ def merged_text(form: Form, text: str, files: Mapping[str, str], production: str
     if not files:
         return text
     header, base, fixed, odd = _table(form, text)
-    rows = merged(form, base, files, rows_in(form, production)).rows
+    limits = {name: found for name, said in fixed.items() if said and (found := maximum(said[0])) is not None}
+    rows = merged(form.limited(limits), base, files, rows_in(form, production)).rows
     none = [""] * (len(form.fixed) if tuple(header) == (*form.header, *form.fixed) else 0)
     entered = {name for file, content in files.items() for name in read(form, file, content)}
     out = io.StringIO()
@@ -426,7 +459,7 @@ def changes(form: Form, old: Mapping[str, Values], new: Mapping[str, Values]) ->
             found[name] = (*form.never[:-1], NEW)
             continue
         renewed = before is None or before[:-1] != after[:-1]
-        left = "" if before is None or (renewed and ran and form.good(after)) else before[-1]
+        left = "" if before is None or (renewed and ran and form.takes_back(name, after)) else before[-1]
         found[name] = (*after[:-1], after[-1] or (TAKEN_BACK if left else ""))
     return found
 

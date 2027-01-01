@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older CI controller never ends the status of a check only an admin's start had ordered when it restarts while the retry decision waits and the draft lost its label, and it allows less drift between the two clocks than they may have, so an old start past the review rule may look too young"}

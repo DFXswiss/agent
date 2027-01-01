@@ -192,6 +192,8 @@ SPEC_OUTBOX_AUDIT = (
     " session.context_fact"  # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md)
     " session.target_moved"  # ADR-1316 P9b decision D-5 (contracts/changes/ADR-1316-P9b.md)
     " session.stopped_early"  # #2194, the early-stop check (contracts/changes/EARLY-STOP.md)
+    " session.turn_checked"  # ADR-4681 section 7 (contracts/changes/ADR-4681-session-rest.md)
+    " session.rest"  # ADR-4681 section 8 (contracts/changes/ADR-4681-session-rest.md)
     " vault.ssh"  # ADR-904 stage S1d (contracts/changes/ADR-904.md)
     " vault.telegram"  # ADR-904 stage S2b (contracts/changes/ADR-904.md)
     " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
@@ -442,7 +444,8 @@ SPEC_ATTENTION = {
     "needs_decision": (
         "since_asc",
         # ADR-351 (assigned), HOT-53 (merge)
-        "question approval connection_missing credit_empty device_missing quota_choice assigned merge",
+        "question approval connection_missing credit_empty device_missing quota_choice assigned merge"
+        " model_refused",  # ADR-4581; ADR-4686: it waits for a person (before: blocked)
     ),
     "blocked": (
         "since_desc",
@@ -455,11 +458,13 @@ SPEC_ATTENTION = {
         " conflict_untold"  # ADR-608 amendment of 2026-12-12
         " urgency_hold"  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
         " pulls_unfinished"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
-        " model_refused"  # ADR-4581 (contracts/changes/TASK-WORKS.md)
         " wake_undelivered wake_pending wake_unknown"  # ADR-4685 (contracts/changes/STEP-WAKE.md)
-        " pulls_unheard",  # ADR-1517 section 10 (contracts/changes/ADR-1517.md)
+        " pulls_unheard"  # ADR-1517 section 10 (contracts/changes/ADR-1517.md)
+        " model_retry"  # ADR-4686: a wait is no work (before: working; contracts/changes/ADR-4686.md)
+        " ended_early end_unchecked"  # ADR-4681 section 7 (contracts/changes/ADR-4681-delivered-tasks.md)
+        " result_unread pull_missing terminal_open files_unsaved files_unknown",  # ADR-4681 sections 2 and 8
     ),
-    "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
+    "working": ("since_desc", "queued starting working operation subagents github_wait"),  # HOT-52
     "done": (
         "since_desc",
         "idle closed unstarted"  # HOT-53: unstarted
@@ -722,6 +727,12 @@ ADR1316_P9B_AUDIT = "session.moved_target session.target_moved"
 EARLY_STOP_AUDIT = "session.early_stop session.stopped_early"
 """The hub decided a case of the early-stop check, or a device reported its continuation delivered or an early stop
 (#2194, contracts/changes/EARLY-STOP.md)."""
+ADR4686_AUDIT = "session.model_wake"
+"""The hub planned, a device delivered or the hub gave up a continuation after a refusal of the model provider
+(contracts/changes/ADR-4686.md)."""
+ADR4681_AUDIT = "session.turn_checked session.rest"
+"""A device reported what it proved about a main session at rest (ADR-4681, contracts/changes/ADR-4681-session-rest.md):
+its guest checked the end of the turn; whether git holds its files and whether a terminal is attached."""
 ADR1517_AUDIT = "pr.unattended"
 """The guard of open pull requests ordered a notice, a start or gave up on a head, or a device reported its notice
 delivered (ADR-1517, contracts/changes/ADR-1517.md)."""
@@ -790,9 +801,16 @@ INDEX.json."""
 HUB_LEADS_AUDIT = "workgroup.hub_leads"
 """An admin of the organization set whether the hub leads the pull requests of a workgroup
 (contracts/changes/HUB-LEADS.md); the read comes from INDEX.json."""
+PULL_MERGE_RELEASE_AUDIT = "pr.merge_release"
+TASK_MERGE_RELEASE_AUDIT = "task.merge_release"
+"""ADR-1153, amendment of 2026-12-30 (contracts/changes/MERGE-RELEASES.md): an admin released one pull request or one
+task to merge after Review 1, or took it back; the two reads come from INDEX.json."""
 MERGE_OWNERS_AUDIT = "org.merge_owner"
 """ADR-695, addendum of 2026-12-28 (contracts/changes/ORG-MERGE-OWNERS.md): an admin changed whether the hub merges the
 finished pull requests of a person at once; the read comes from INDEX.json."""
+ADR4753_AUDIT = "ops.log_access"
+"""The log store answers the hub's login otherwise than before (ADR-4753, contracts/changes/platform-operations.md); the
+read comes from INDEX.json."""
 ADR4767_AUDIT = "pr.rules_release"
 """An admin of a repository released one pull request that changes rules documents alone (ADR-4767,
 contracts/changes/ADR-4767.md)."""

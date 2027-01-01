@@ -13,7 +13,8 @@
       "run": ". /opt/measuring/env && python3 scripts/measure_response_time.py \"$ENTRY\"",
       "line": "\\S+ hub\\.(?:request|measured) ",
       "milliseconds": " ms=([0-9.]+) ",
-      "over": 100,
+      "over": 500,
+      "maximum": " max_ms=([0-9.]+) ",
       "enter": ". /opt/measuring/env && before=$(mktemp) && python3 scripts/response_times.py --show > \"$before\" && { python3 scripts/response_times.py --keep-production; code=$?; python3 scripts/response_times.py --fold \"$before\" && exit $code; }"
     }
   }

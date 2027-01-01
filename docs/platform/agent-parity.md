@@ -830,7 +830,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: n/a
 - Action: wg-settings
   - Screen: screens/wg-settings
-  - Command: `repos list --wg`, `repos allow|disallow --wg --repo`, `wg settings --wg --protected-branch --pr-draft-default`
+  - Command: `repos list --wg`, `repos allow|disallow --wg --repo`, `wg settings --wg --protected-branch --pr-draft-default`, `wg settings publish --wg`
   - State: done
 - Action: devices-list
   - Screen: screens/devices
@@ -1053,6 +1053,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/pulls, screens/task (the auto-merge of a linked pull request: on, off (the opt-out) or by default, with optional extra conditions, and the line "Auto-merge: <state> - <reason>" as the hub decided it, ADR-695 §10)
   - Command: `pr auto-merge --task --pr --approvals --check --quiet-minutes`, `pr show` (its links' field auto_merge)
   - State: done
+- Action: merge-release
+  - Screen: screens/github-pull, screens/task (the card "Merge after Review 1" of one pull request and of one task: by whose word Review 2 follows the merge, who released it and when; an admin releases or takes back, everybody else reads; ADR-1153, amendment of 2026-12-30)
+  - Command: `pr merge-after --pr --org`, `task merge-after --task`, `pr show` (its field merge_release)
+  - State: done
 - Action: pr-auto-fix
   - Screen: screens/pulls, screens/task (the automatic fix of merge conflicts of a linked pull request: the line "Conflict auto-fix: <state>" as the hub decided it and, for a person with write access or an admin of the organization while the workgroup is not archived, its switch on or off, ADR-1088 sections 7 and 10)
   - Command: `pr auto-fix --wg`, `pr show` (its links' field auto_fix)
@@ -1193,6 +1197,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/home (the section "GitHub quota" below the model availability on `/o/:org`, for platform admins, role operator or inviter: the free share of all identities together, one row per App installation and account with the full list `/o/:org/github-quota`, and the free share over the section's period, one named line each; ADR-1914)
   - Command: `github quota [--range]`
   - State: done
+- Action: platform-operations
+  - Screen: screens/platform-operations (the state of every item the hub knows for platform admins, role operator or inviter: the number of items per colour and the ten worst on `/platform/operations`, every item by kind on `/platform/operations/all`; ADR-4753)
+  - Command: `platform operations`
+  - State: done
 - Action: platform-device-retire
   - Screen: screens/platform-fleet (retire an offline device that will not return, for platform operators, at the end of `/platform/fleet/:device`, confirmed with a reason; ADR-1006, feature `device_retirement`)
   - Command: `device retire --device --reason`
@@ -1311,7 +1319,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: wg-merge-criteria
   - Screen: screens/wg-settings (merge criteria and separate duties, ADR-094 sections 5 and 6)
-  - Command: `wg settings --wg --merge-verdicts --merge-verdict-profile --merge-checks-green --merge-approvals --separate-duties`
+  - Command: `wg settings --wg --merge-verdicts --merge-verdict-profile --merge-checks-green --merge-approvals --separate-duties`, `wg settings publish --wg`
   - State: done
 - Action: review-verdicts
   - Screen: task-tabs/operations (review verdicts and security reports of a task)
@@ -1425,7 +1433,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/work-config for the resolutions (WM-19a: the organization's resolutions in the hub's order on their page of the category Organization and its full list,
     added, renamed, moved, archived and restored by an admin through `GET /v1/orgs/{org}/resolutions`, `PUT /v1/orgs/{org}/resolutions/{resolution}`, `POST …/archive`, `POST …/unarchive` and the sealed `resolution.profile`);
     screens/topic-settings for the workflow a topic uses (WM-19b: shown on the topic's view Settings with its name and the hub's numbers of its statuses and transitions, `GET /v1/orgs/{org}/topics/{topic}/work`, `GET /v1/orgs/{org}/workflows/{workflow}` and the sealed `workflow.profile`;
-    its change is still the agent tool's `topic workflow`, which moves no task in its request since #2190 and stands as the violation V-PR2190-b of the hub-call inventory until a run of CI measures it within 100 ms (figures in M-PR2190), until a page offers it);
+    its change is still the agent tool's `topic workflow`, which moves no task in its request since #2190 and stands as the violation V-PR2190-b of the hub-call inventory until a run of CI measures it within its maximum (figures in M-PR2190), until a page offers it);
     agent only until the workflow editor of a later part of WM-19 for the workflows of an organization with their statuses, transitions and conditions; behind the feature `work_management`; ADR-906 §1, 06-web.md §12.1c and §12.1e;
     the move of a topic's tasks after a change of its workflow or an archive (inventory V-PR2190-b, M-PR2190: `GET /v1/orgs/{org}/topics/{topic}/workflow/move` and its retry `POST …/workflow/move/retry`, `move_state` of `GET /v1/orgs/{org}/topics/{topic}/work`) is agent only until a page of the topic shows it
   - Command: `workflow list --org --archived`, `workflow show --org --workflow`, `workflow save --org --file --workflow`, `workflow archive --org --workflow`, `workflow unarchive --org --workflow`, `resolution list --org --archived`, `resolution save --org --name --resolution --position`, `resolution archive --org --resolution`, `resolution unarchive --org --resolution`,
@@ -1446,7 +1454,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
     an own type added with its level, icon, colour and name, edited, archived and restored by an admin through `GET /v1/orgs/{org}/issue-types`, `PUT /v1/orgs/{org}/issue-types/{type_id}`, `POST …/archive`, `POST …/unarchive` and the sealed `type.profile`);
     screens/topic-settings for the types a topic offers and its key prefix (WM-19b: on the topic's view Settings the first ten types of its list and its full list, a type offered, hidden, moved or added by an admin through `GET` and `PUT /v1/orgs/{org}/topics/{topic}/types`,
     the prefix set through the sealed `topic.key`, whether the numbers are started from `GET /v1/orgs/{org}/topics/{topic}/work`);
-    the start of the keys with the adoption of an existing number list stays the agent tool's `topic keys-start` until the hub answers it within 100 ms (hub-call inventory V-PR2182-b); behind the feature `work_management`; ADR-906 §2, 06-web.md §12.1c and §12.1e
+    the start of the keys with the adoption of an existing number list stays the agent tool's `topic keys-start` until the hub answers it within its maximum (hub-call inventory V-PR2182-b); behind the feature `work_management`; ADR-906 §2, 06-web.md §12.1c and §12.1e
   - Command: `type list --org --archived`, `type save --org --type --level --icon --color --name`, `type archive --org --type`, `type unarchive --org --type`, `topic types --org --topic --offer --expected-version`, `topic key --org --topic --set`, `topic keys-start --org --topic --adopt --apply`
   - State: done
 - Action: task-hierarchy
@@ -1538,7 +1546,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-list`, `api GET /v1/orgs/{org}/pulls/open-history`, `api GET /v1/orgs/{org}/pulls/open-all`, `api GET /v1/orgs/{org}/pulls/states`
   - State: done
 - Action: github-owner
-  - Screen: screens/github-owner (the overview page of a GitHub owner at `/github/:owner` and its full lists `/tests`, `/endpoints` and `/ignored`: the maintained repositories with their pull requests by state, the CI of their branches, what holds a release, the test runs and endpoints that are red, due, ignored or over 100 ms, and what each repository ignores; live; ADR-2895, ADR-3234)
+  - Screen: screens/github-owner (the overview page of a GitHub owner at `/github/:owner` and its full lists `/tests`, `/endpoints` and `/ignored`: the maintained repositories with their pull requests by state, the CI of their branches, what holds a release, the test runs and endpoints that are red, due, ignored or over their maximum, and what each repository ignores; live; ADR-2895, ADR-3234)
   - Command: `api GET /v1/orgs/{org}/github/{owner}`, `api GET /v1/orgs/{org}/github/{owner}/entries`
   - State: done
 - Action: pull-overview-setting
@@ -2222,6 +2230,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: platform-invites
 - Route: `GET /v1/platform/log`
   - Actions: devices-assign, platform-invites, platform-fleet
+- Route: `GET /v1/platform/operations`
+  - Actions: platform-operations
 - Route: `GET /v1/platform/ops-sources`
   - Actions: platform-ops-sources
 - Route: `POST /v1/recovery/begin`
@@ -2380,6 +2390,14 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: pr-auto-fix
 - Route: `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix`
   - Actions: pr-auto-fix
+- Route: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release`
+  - Actions: merge-release
+- Route: `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release`
+  - Actions: merge-release
+- Route: `GET /v1/tasks/{task}/merge-release`
+  - Actions: merge-release
+- Route: `PUT /v1/tasks/{task}/merge-release`
+  - Actions: merge-release
 - Route: `POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release`
   - Actions: pr-rules-release
 - Route: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee`
@@ -2621,6 +2639,9 @@ persons.
   - Kind: outside
 - Step: next:no_write_access
   - Way without a person: `wg grant` (an admin of the organization, person or agent)
+  - Kind: built
+- Step: next:not_settings_author
+  - Way without a person: `wg settings publish --wg` (the connected agent of the person whose save it was), or `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup saves the settings again as its own; ADR-1316 D-7)
   - Kind: built
 - Step: next:worklog_not_yours
   - Way without a person: `task log-work --task --user`, `task worklogs --task --void` (another person's work: an admin of the organization, person or agent, logs, corrects or voids it; ADR-906 section 9)

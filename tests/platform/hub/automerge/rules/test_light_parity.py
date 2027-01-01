@@ -61,18 +61,20 @@ def workflow_runs(rng: random.Random) -> list[dict[str, Any]]:
         status, conclusion = rng.choice(FORMS)
         raw.append(
             {
-                "id": rng.choice((ident + 1, True, None)),
+                "id": rng.choice((*[ident + 1] * 6, True, None)),
                 "path": rng.choice((CHECK, STATIC, WEB)),
                 "status": status,
                 "conclusion": conclusion,
-                "created_at": rng.choice(("2026-12-15T10:00:00Z", "2026-12-15T11:00:00Z", None)),
+                "created_at": rng.choice((*["2026-12-15T10:00:00Z", "2026-12-15T11:00:00Z"] * 3, None)),
             }
         )
     return raw
 
 
 def test_the_judgement_and_the_refusal_agree() -> None:
-    rng = random.Random(5)
+    """Where GitHub names the ID and the time of each run, both judge alike. Where one is missing, the hub's own rule
+    judges each run no order places (`checks.latest`), so it may refuse more than the original and never less."""
+    rng, compared = random.Random(5), {True: 0, False: 0}
     for config in CONFIGS:
         for labels in (frozenset(), frozenset({"web"})):
             found_light = light.light_of(config, "develop", labels)
@@ -82,17 +84,24 @@ def test_the_judgement_and_the_refusal_agree() -> None:
                 client: Any = FakeGitHub(lists={"/repos/o/r/actions/runs": raw})
                 expected_workflows = asyncio.run(device.workflow_runs(client, "o/r", "a" * 40))
                 workflows = [light.workflow_run_of(item) for item in raw]
-                assert workflows == expected_workflows
+                assert [{key: run[key] for key in run if key != "id"} for run in workflows] == expected_workflows
                 runs = [gate.Status(rng.choice(NAMES), rng.choice(STATES), "", None) for _ in range(rng.randint(0, 4))]
                 ported = [device_merge.Status(*vars(run).values()) for run in runs]
                 bad = light.judge(found_light, workflows, runs)
-                assert bad == device.judge(expected_light, expected_workflows, ported)
+                judged = device.judge(expected_light, expected_workflows, ported)
+                named = all(run["id"] is not None and run["order"][0] for run in workflows)
+                compared[named] += 1
+                if not named:
+                    assert light.code_of(bad) is not None or device.code_of(judged) is None
+                    continue
+                assert bad == judged
                 found_code = light.code_of(bad)
                 assert found_code == device.code_of(bad)
                 expected = None if found_code is None else device.refusal_text(*found_code)
                 if not expected_light.known():
                     expected = None
                 assert light.refusal(found_light, workflows, runs) == expected
+    assert min(compared.values()) > 100  # both kinds are judged
 
 
 def test_the_refusal_of_an_unreadable_file_and_its_texts_agree() -> None:

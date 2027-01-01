@@ -344,9 +344,10 @@ export function PullRow({
         testId: 'pulls.fix',
       }
     : undefined;
-  // not for an unknown state: the hub has no row to answer with, and its stored state stays whatever a read says
+  // not for a stored unknown state, also while a live end shows over it: the hub has no row to answer with, and its
+  // stored state stays whatever a read says
   const more: RowAction[] =
-    pull !== null && display.kind !== 'checking' && display.kind !== 'unknown'
+    pull !== null && display.kind !== 'checking' && link.state !== 'unknown'
       ? [{ id: 'recheck', label: t('pulls.recheck'), onSelect: recheck, testId: 'pulls.recheck' }]
       : [];
   const destructive: RowAction[] =

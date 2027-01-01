@@ -28,11 +28,11 @@ Since [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (2026-12-
    A run with a time in the future that did not fail gives way to a real run of the other side, whichever side it is.
 3. In the list of the response times a row keeps the measurement of the side that measured it.
    When both sides measured the same endpoint, the conflict stays one for the session.
-   A value measured in production goes before a newer one of a test (`CONTRIBUTING.md`, "Every hub call within 100 ms"), and no row says where it was measured.
+   A value measured in production goes before a newer one of a test (`CONTRIBUTING.md`, "Every hub call within its maximum"), and no row says where it was measured.
 4. A test holds the platform and both scripts to the same result.
 5. The kinds of lists stand in one place, `FORMS` of that module, each by its header.
    They hold for every repository and every path, without a file, a setting or a switch in a repository; a new repository has them by itself.
-   The list of response times may have the columns `max_ms` and `max_reason` after `ignored_until`: the side that changed them stays, the lower maximum when both did, and a row without one gets none.
+   The list of response times may have the columns `max_ms` and `max_reason` after `ignored_until`: the side that changed them stays, the lower maximum when both did, and a row without one gets the default (ADR-4525).
    A row with them below a header without them leaves the conflict to the session.
 6. A row one side removed and the other left as it was is gone.
 7. Everything the rows do not decide stays a conflict for the session: another header, a value of another form, a name twice, or a row one side removed and the other renewed.

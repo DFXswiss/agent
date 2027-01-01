@@ -546,6 +546,40 @@
       ],
       "additionalProperties": false
     },
+    "data_pr_links": {
+      "type": "object",
+      "description": "the stored states, lists or figures of the workgroup's linked pull requests changed (PULLS-LINKS-FRAME); content-free, the client reads the lists and figures it shows again",
+      "properties": {
+        "org_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "org_id",
+        "wg_id"
+      ],
+      "additionalProperties": false
+    },
+    "frame_pr_links": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "pr_links"
+        },
+        "data": {
+          "$ref": "#/$defs/data_pr_links"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
     "data_direct_message": {
       "type": "object",
       "description": "a new direct message of the conversation with `with` in `org` (ADR-1050 C6); content-free, the client reads the conversation again",
@@ -576,6 +610,29 @@
         },
         "data": {
           "$ref": "#/$defs/data_direct_message"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "data_platform_operations": {
+      "type": "object",
+      "description": "an item of the operations page changed or was measured again (ADR-4753); without content, the client reads GET /v1/platform/operations again",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "frame_platform_operations": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "platform_operations"
+        },
+        "data": {
+          "$ref": "#/$defs/data_platform_operations"
         }
       },
       "required": [
@@ -642,13 +699,22 @@
           "$ref": "#/$defs/frame_pr_watch"
         },
         {
+          "$ref": "#/$defs/frame_pr_links"
+        },
+        {
           "$ref": "#/$defs/frame_direct_message"
         },
         {
           "$ref": "#/$defs/frame_ci_waits"
         },
         {
+          "$ref": "#/$defs/frame_platform_operations"
+        },
+        {
           "$ref": "#/$defs/frame_org"
+        },
+        {
+          "$ref": "#/$defs/frame_merge_constraints"
         },
         {
           "$ref": "#/$defs/frame_platform_alerts"
@@ -856,6 +922,40 @@
         },
         "data": {
           "$ref": "#/$defs/data_repo_overview"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "data_merge_constraints": {
+      "type": "object",
+      "description": "the state of the merge constraints the hub keeps of the workgroup changed (ADR-1316 D-7: a settings event taken, a publication that set or disputed them): the client reads GET /v1/workgroups/{wg}/merge-constraints again",
+      "properties": {
+        "org_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "org_id",
+        "wg_id"
+      ],
+      "additionalProperties": false
+    },
+    "frame_merge_constraints": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "merge_constraints"
+        },
+        "data": {
+          "$ref": "#/$defs/data_merge_constraints"
         }
       },
       "required": [

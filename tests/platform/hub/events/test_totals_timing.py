@@ -1,5 +1,5 @@
-"""U-HUB-events (timing, rule E-87, ADR-1191 sections 2 and 6): the lists that name their total answer within 100 ms on
-every single call at a volume like production's: `GET /v1/orgs/{org}/invites` (also filtered),
+"""U-HUB-events (timing, rule E-87, ADR-1191 sections 2 and 6): the lists that name their total answer within the
+maximum on every single call at a volume like production's: `GET /v1/orgs/{org}/invites` (also filtered),
 `GET /v1/platform/invites` (every invitation, and a user's own ones), `GET /v1/workgroups/{wg}/logs`, the searches of
 these two (`POST <list>/search`),
 `GET /v1/workgroups/{wg}/agent-profiles`, `GET /v1/me/audit` and the history of a merge request in
@@ -34,7 +34,7 @@ import pytest
 from agent_hub.audit import query as audit_query
 from agent_hub.crypto.encoding import format_time
 from agent_hub.events.tally import TOTAL_MAX
-from agent_hub.http import limits
+from agent_hub.http import limits, maximum
 from tests.platform.hub import statement_budget
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.conftest import HubDatabase
@@ -42,8 +42,8 @@ from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import V7, HubTime, _at_hub
 
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 INVITED = 50_000
 """Invitations of each of the two organizations, and as many of the platform, one a minute."""
 RARE = 20
@@ -293,7 +293,7 @@ def _cold_history(estate: Estate) -> float:
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_lists_with_a_total_answer_within_100_ms_at_production_volume(
+def test_the_lists_with_a_total_answer_within_the_maximum_at_production_volume(
     estate: Estate, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     quiet(migrated_db, *SEEDED)
@@ -332,4 +332,4 @@ def test_the_lists_with_a_total_answer_within_100_ms_at_production_volume(
     _account_audit(estate, measure)
     _history(estate, measure)
     over = {name: f"{seconds * 1000:.1f} ms" for name, seconds in figures.items() if seconds > BOUND}
-    assert over == {}, f"over 100 ms: {over}"
+    assert over == {}, f"over the maximum: {over}"

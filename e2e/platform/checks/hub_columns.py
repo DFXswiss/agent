@@ -466,7 +466,7 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   outside_claim_position:number overflow_at:time compaction_started_at:time compaction_finished_at:time
   turn_failed_at:time turn_finished_at:time answered_at:time context_fact_received_at:time retry_wait_until:time
   retry_wait_at:time requested_by_role:flag@profiles retry_of:uuid active_at:time parent_device_id:uuid
-  join_vm_id:code
+  join_vm_id:code checked_turn_seq:number rest_seq:number rest_workspace:code rest_terminal:flag rest_at:time
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time attempts:number next_at:time gave_up_at:time gave_up_reason:code step_ended_at:time
 step_wake_cursor: notifications | id:number looked_at:time
@@ -702,6 +702,7 @@ core_list: corelists | org_id:uuid repo_id:uuid branch:clear list:code path:clea
   failed_at:time blob_sha:code written_at:time refused_sha:code refused:code asked_at:time
 core_list_row: corelists | org_id:uuid repo_id:uuid branch:clear list:code entry:clear state:code at:time
   duration:number cores:number result:code ignored_until:time ignored_unreadable:flag gone_at:time
+  maximum:number
 core_merge_rule: corepulls | org_id:uuid repo:code base:clear merge_after:code pulls:code set_by:uuid set_at:time
   repair_ignores:flag verified_rows:flag database_notice:flag
 core_pull: corepulls | id:uuid org_id:uuid repo_id:uuid number:number title:clear author:clear draft:flag labels:clear
@@ -728,6 +729,7 @@ core_pull_intent: corepulls | id:uuid org_id:uuid repo_id:uuid number:number hea
   detail:clear recorded_at:time
 core_pull_intent_run: corepulls | id:uuid org_id:uuid key:code outcome:code ran_at:time
 core_pull_acts: corepulls | pull_id:uuid org_id:uuid state:code head_sha:code author_id:number acts:json changed_at:time
+core_pull_merge_after: corepulls | pull_id:uuid org_id:uuid level:code releasable:flag release:json stored_at:time
 core_pull_next: corepulls | pull_id:uuid org_id:uuid wgs:uuids work:json outside:json changed_at:time
 core_pull_shown: corepulls | pull_id:uuid org_id:uuid repo_id:uuid number:number counted:flag state:code rank:number
   blockers:codes next:code age_hours:number release:flag task_id:uuid wg_id:uuid person_id:uuid created_at:time
@@ -735,6 +737,8 @@ core_pull_shown: corepulls | pull_id:uuid org_id:uuid repo_id:uuid number:number
 core_pull_counted: corepulls | org_id:uuid repos:json size:number uncounted:number known:flag
   counted_at:time
 core_pull_figure: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid age:code kind:code name:code key:code
+  value:number stored_at:time
+core_pull_person_figure: corepulls | id:number org_id:uuid reach:uuid who:code age:code kind:code name:code key:code
   value:number stored_at:time
 core_pull_open_slot: corepulls | org_id:uuid slot:time state:code state_aged:code
 core_pull_open_point: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid slot:time open:number
@@ -769,7 +773,7 @@ covered_pull_shown: coveredpulls | pull_id:uuid org_id:uuid repo_id:uuid number:
 covered_repo: coveredpulls | id:uuid org_id:uuid full_name:code github_id:number private:flag archived:flag
   default_branch:clear state:code read_at:time read_error:code read_failure:code reconciled_at:time
   interval_seconds:number due_at:time first_seen_at:time incomplete_since:time
-  only_created:flag archive_told_at:time
+  only_created:flag archive_told_at:time name_taken_at:time
 core_repo: corepulls | id:uuid org_id:uuid full_name:code alias:code github_id:number private:flag default_branch:clear
   listed_at:time unlisted_at:time read_at:time read_error:code open_issues:number reader:code reader_reset_at:time
   reconcile_seconds:number one_review_authors:clear read_failure:code read_failure_status:number
@@ -927,7 +931,11 @@ host_release: operations | user_id:uuid wg_id:uuid org_id:uuid enabled:flag set_
 host_request: operations | operation_id:uuid attempt:number type:code org_id:uuid wg_id:uuid task_id:uuid
   session_id:uuid device_id:uuid owner_id:uuid agent_id:uuid state:code outcome:code sealed:json@ciphertext
   created_at:time take_by:time taken_at:time finished_at:time
+ops_item: metrics | key:code kind:code ref:code name:host state:code colour:code value:json measured_at:time
+  stale_at:time changed_at:time rank:number
 hub_start: metrics | id:uuid kind:code at:time version:code commit_sha:code clean:flag oom_kill:number
+hub_wait: metrics | slot:number minute:time kind:code subject:code holder:clear holder_state:clear place:clear
+  samples:number waiting:number waited_seconds:number held_seconds:number seen_at:time
 installation_reach: corepulls | org_id:uuid repos:codes read_at:time failed_at:time
 issue_type: issuetypes | id:uuid org_id:uuid level:code icon:code color:code created_by:uuid created_at:time
   archived_at:time
@@ -979,6 +987,7 @@ merge_request: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:numbe
   state:code reason:code cancel_requested:flag attempts:number lease_until:time merge_sha:code created_at:time
   updated_at:time ended_at:time claim_id:uuid enqueued_at:time looked_at:time blockers:clear person_act:uuid
   owner_exempt:flag unconfirmed_at:time waits_for:uuid facts_since:time base_since:time
+  review2_follows:flag
 merge_review: corepulls | wg_id:uuid epoch:number tag:code seq:number at:time review1:code review2:code
 metric_latest: metrics | entity_kind:code entity_id:code ts:time device_id:uuid session_id:uuid state:code
   mem_used_bytes:number guest_mem_available_bytes:number mem_reserve_bytes:number load1:number
@@ -999,6 +1008,8 @@ milestone_transition: milestones | milestone_id:uuid seq:number state:code reaso
   notified:uuid
 model_retry_due: tasks | owner_id:uuid written_at:time done_at:time writes:number after_at:time after_id:uuid
   raised_ids:uuids failures:number due_at:time kinds:json
+model_wake: tasks | id:uuid wake_id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:uuid stop_seq:number event:code
+  reason:code attempt:number first_at:time due_at:time device_id:uuid at:time
 monitor: monitors | task_id:uuid org_id:uuid wg_id:uuid state:code reason:code interval_s:number wakes_per_hour:number
   daily_cost_cap_micro_usd:number check_version:number last_started_at:time last_ok_at:time last_reported_at:time
   last_hit_at:time last_error_code:code paused_by:uuid cap_since:time cost_day:time cost_base_micro_usd:number
@@ -1036,6 +1047,8 @@ org_access_totals: logs | org_id:uuid requested_at:time counted_at:time accounts
   removed_passkeys:number agents:number inactive_agents:number sessions:number org_devices:number
   platform_devices:number run_at:time run_after:uuid run_counts:json
 org_current_name: logs | org_id:uuid unique_name:code set_by:uuid set_at:time
+core_pull_merge_release: corepulls | repo_id:uuid number:number org_id:uuid released:flag set_by:uuid set_at:time
+task_merge_release: corepulls | task_id:uuid org_id:uuid released:flag set_by:uuid set_at:time
 org_merge_owner: corepulls | org_id:uuid person_id:uuid set_by:uuid set_at:time ended_at:time
 org_release_branches: logs | org_id:uuid branches:codes set_by:uuid set_at:time
 org_rotation_record: credentials | org_id:uuid user_id:uuid rotation_id:uuid credential_id:uuid kind:code
@@ -1089,7 +1102,7 @@ pull_record_pull: outsidepulls | id:uuid org_id:uuid wg_id:uuid repo:code number
   merge_failure:code merge_built_at:time merge_asked:code head_read_at:time head_seen_at:time
   head_confirmed_at:time head_moved_at:time left_read_at:time registered_at:time noted_by:uuid
   head_observed:code head_observed_at:time hold:code hold_at:time hold_by:code merge_by:code refused_by:code
-  hold_moved_at:time
+  hold_moved_at:time by_person:flag
 pull_record_wait: corepulls | operation_id:uuid org_id:uuid first_at:time
 push_key: notifications | id:number private_key:bytes public_key:bytes created_at:time
 push_subscription: notifications | id:uuid user_id:uuid endpoint:clear service:code p256dh:bytes auth:bytes lang:code
@@ -1254,6 +1267,8 @@ wg_hub_leads: modes | wg_id:uuid org_id:uuid enabled:flag set_by:uuid set_at:tim
 wg_merge_constraints: corepulls | wg_id:uuid org_id:uuid scope_seq:number event_id:uuid passed_verdicts:number
   verdict_profile:code checks_green:flag github_approvals:number separate_duties:flag protected_branches:clear
   published_kind:code published_by:uuid published_at:time disputed_at:time
+wg_merge_constraints_state: corepulls | wg_id:uuid state:code newest_seq:number since:time told_seq:number
+  held_since:time
 work_placement: operations | id:uuid work_start:number session_id:uuid task_id:uuid source:uuid target:uuid cpus:number
   memory_mib:number disk_mib:number state:code reason:code created_at:time expires_at:time accepted_at:time
   started_at:time ended_at:time missing_since:time kept_until:time resumed_at:time scope:code

@@ -98,7 +98,7 @@ Connection = psycopg.Connection[Any]
 clock = time.monotonic
 PAGE_SECONDS = 0.03
 """The time a page plans its steps for, as `agent_hub.events.read.PAGE_SECONDS`: a page whose rows come from the disk
-ends after fewer of them instead of taking longer than the 100 ms of its call."""
+ends after fewer of them instead of taking longer than the maximum of its call."""
 ENTRIES = 5000
 """The index entries one step reads per run at most, over all its ranges; of wide ones fewer (`Kind.weight`)."""
 FIRST_ENTRIES = 1000

@@ -29,8 +29,15 @@ branch. Rules:
   step itself is unread, as the step is told while a notice of its waiting agent is; the two requests below follow it
   as well. Causes that concern the whole workgroup
   (`WG_WIDE`: no computer, computer unreachable, all busy) notify an owner once per workgroup and reason while an
-  earlier such notification is unread (`ref` = `<category>:<reason>:wg`). A `blocked` record of a failed task is covered
-  by `task.failed` and notifies nothing; `created_at` = the hub time of the rule.
+  earlier such notification is unread (`ref` = `<category>:<reason>:wg`). A task that stands still because the provider
+  refused a login (`needs_decision/model_refused` with the task's reason `model_authentication_failed`) notifies the
+  person who can renew that login once, however many tasks wait for it (`subscription.attention`,
+  `agent_hub.models.refused_login`, ADR-4686); without a subscription record the owner is told once per workgroup. Of a
+  subagent that waits for a model access that does not exist (`blocked/model_access_missing`, a deleted credential) the
+  owner is told once per wait, however often its order is renewed or the record changes, and also while the main session
+  of the task works on (`access_rule`). A
+  `blocked` record of a failed task is covered by `task.failed` and notifies nothing; `created_at` = the hub time of the
+  rule.
 - `operator.request` (`request_rule`, ADR-079 section 4, rule E-05): when a task's attention record enters an occasion
   of `credit_empty` (reason `credit_exhausted`) or of `device_missing` with the task waiting
   `platform_access_required`, every user with the platform role `operator` is asked: an account-level row (no org,
@@ -88,6 +95,10 @@ branch. Rules:
   the target's workgroup, once per request and person (`agent_hub.deploy.attention`), `ref` =
   `deploy:<target>:<request ID>`, no task; written in the transaction that inserts the person's attention record and
   sent after its commit (also as a push notification).
+- `workgroup.merge_constraints` (`agent_hub.notifications.constraints`, ADR-1316 D-7): to every admin of the
+  organization when the hub cannot merge for a workgroup because it keeps no current merge constraints of the newest
+  settings event; `ref` = `<cause>:<scope_seq>`, once per admin, workgroup and settings event, no task; written and
+  sent by the notification worker.
 - `measuring.standstill` (`standstill_rule`, ADR-2852): to the assignee, else the owner, of the task the measuring
   runs of an organization belong to when one of its runs stands still, only while that person reads the task's
   workgroup; `ref` = the run. Once per standstill: the job that notices it (`agent_hub.measuring.standstill`) writes
@@ -120,12 +131,22 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.agents.store import acting_user
-from agent_hub.attention.derive import ASSIGNED, BLOCKED, NEEDS_DECISION, OCCASIONS, QUESTION_TYPES, WG_WIDE
+from agent_hub.attention.derive import (
+    ACCESS_MISSING,
+    ASSIGNED,
+    BLOCKED,
+    MODEL_REFUSED,
+    NEEDS_DECISION,
+    OCCASIONS,
+    QUESTION_TYPES,
+    WG_WIDE,
+)
 from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notifications import pings, view
 from agent_hub.push import sender, store
+from agent_hub.sessions.derive import unserved_subagents_sql
 from agent_hub.stream.publish import Audience, publish
 from agent_hub.tasks import requests
 from agent_hub.whiteboards.projection import NOTIFY_ACTION, ORG, BoardEvent
@@ -419,6 +440,33 @@ class Occasion:
     task_state: str
 
 
+_ACCESS_MISSING = (
+    "SELECT t.org_id, t.wg_id, t.owner_id, COALESCE(a.seq, 1), u.missing_since FROM hub.task t"
+    " LEFT JOIN hub.task_attention a ON a.task_id = t.id"
+    f" CROSS JOIN LATERAL {unserved_subagents_sql('t.id')} u WHERE t.id = %s AND u.missing_since IS NOT NULL"
+)
+_ACCESS_TOLD = (
+    "SELECT 1 FROM hub.notification WHERE recipient_id = %s AND kind = %s AND task_id = %s AND ref LIKE %s"
+    " AND created_at >= %s LIMIT 1"
+)
+
+
+def access_rule(connection: Connection, task_id: UUID, now: datetime) -> list[Notification]:
+    """`task.attention` to the owner of a task of which a subagent waits for a model access that does not exist, once
+    per wait (module docstring): from its record, and from the order itself while its main session works on
+    (`agent_hub.models.access.decide`)."""
+    found = connection.execute(_ACCESS_MISSING, (task_id,)).fetchone()
+    if found is None or not _wg_reader(connection, found[1], found[2]):
+        return []
+    org_id, wg_id, owner_id, seq, since = found
+    occasion = ":".join(ACCESS_MISSING)
+    told = connection.execute(_ACCESS_TOLD, (owner_id, TASK_ATTENTION, task_id, f"{occasion}:%", since)).fetchone()
+    if told is not None:
+        return []
+    ref = f"{occasion}:{seq}"
+    return _write(connection, owner_id, TASK_ATTENTION, now, org_id=org_id, wg_id=wg_id, task_id=task_id, ref=ref)
+
+
 def attention_rule(connection: Connection, occasion: Occasion, now: datetime) -> list[Notification]:
     """`task.attention` for a task whose record entered an occasion (module docstring)."""
     if occasion.category == BLOCKED and occasion.task_state == "failed":
@@ -432,12 +480,23 @@ def attention_rule(connection: Connection, occasion: Occasion, now: datetime) ->
     ).fetchone()
     if found is None or not _wg_reader(connection, found[1], found[2]):
         return []
+    if occasion.reason == ACCESS_MISSING[1]:
+        return access_rule(connection, occasion.task_id, now)
     # the person who must act: the owner, or for a task captured for another person that person (ADR-351); `needed`:
     # the agent on an open step waits. The notice of a step and that of its waiting agent say different things, so an
     # unread one holds back only its own kind
     org_id, wg_id, owner_id, needed = found
     step = occasion.reason == ASSIGNED[1]
-    wide = occasion.reason in WG_WIDE
+    login = False
+    if occasion.reason == MODEL_REFUSED[1]:
+        from agent_hub.models import refused_login  # noqa: PLC0415 - it writes its notification through this module
+
+        stop = refused_login.stop_of(connection, occasion.task_id)
+        login = stop is not None
+        told = None if stop is None else refused_login.tell(connection, stop, now, waited=False)
+        if told is not None:
+            return told
+    wide = login or occasion.reason in WG_WIDE
     ref = f"{occasion.category}:{occasion.reason}:{'wg' if wide else occasion.seq}"
     duplicate = connection.execute(
         "SELECT 1 FROM hub.notification WHERE recipient_id = %(owner)s AND kind = %(kind)s AND (org_id = %(org)s"

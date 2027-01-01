@@ -597,6 +597,25 @@
     },
     {
       "notification_id": "01930046-0000-7000-8000-000000000133",
+      "kind": "workgroup.merge_constraints",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "task_id": null,
+      "ref": "stale:7",
+      "detail": {
+        "cause": "stale",
+        "scope_seq": 7
+      },
+      "target": {
+        "kind": "workgroup_settings",
+        "org": "01930001-0000-7000-8000-000000000001",
+        "wg": "01930002-0000-7000-8000-000000000002"
+      },
+      "created_at": "2026-11-21T11:59:53.000Z",
+      "read_at": null
+    },
+    {
+      "notification_id": "01930046-0000-7000-8000-000000000134",
       "kind": "branch.red",
       "org_id": "01930001-0000-7000-8000-000000000001",
       "wg_id": null,
@@ -616,11 +635,11 @@
         "owner": "dfxswiss",
         "name": "agent"
       },
-      "created_at": "2026-11-21T11:59:53.000Z",
+      "created_at": "2026-11-21T11:59:52.000Z",
       "read_at": null
     },
     {
-      "notification_id": "01930046-0000-7000-8000-000000000134",
+      "notification_id": "01930046-0000-7000-8000-000000000135",
       "kind": "branch.green",
       "org_id": "01930001-0000-7000-8000-000000000001",
       "wg_id": null,
@@ -641,7 +660,7 @@
         "owner": "dfxswiss",
         "name": "agent"
       },
-      "created_at": "2026-11-21T11:59:52.000Z",
+      "created_at": "2026-11-21T11:59:51.000Z",
       "read_at": null
     }
   ],

@@ -433,7 +433,8 @@ _CANDIDATES = (
     " LEFT JOIN hub.orchestrator_passes p ON p.user_id = h.user_id ORDER BY h.user_id"
 )
 PAGE = 50
-"""The users one statement looks at, so it stays far below 100 ms however many there are and however much they watch."""
+"""The users one statement looks at, so it stays far below its maximum however many there are and however much they
+watch."""
 NO_JIT = "SET LOCAL jit = off"
 """The look runs without JIT compilation: once the planner's estimate passes the server's JIT threshold, compiling takes
 longer than the look (`agent_hub.pulls.read` and `agent_hub.models.access` found the same for theirs)."""

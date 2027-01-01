@@ -115,7 +115,7 @@ LOOK = 5000
 """The deliveries looked through at most. The time is at most two reconciliations (`PULLS`) and `GRACE` back, so 15
 minutes, in which about 1,600 arrive at the measured peak (`agent_hub.ghmirror.projector.PASS_LIMIT`)."""
 PUSH_BYTES = 2 * 1024 * 1024
-"""The bodies of pushes read at most, so that the request stays within its 100 ms: those of the asked branch in these
+"""The bodies of pushes read at most, so that the request stays within its maximum: those of the asked branch in these
 15 minutes, so large pushes of other branches hold nothing. The 30 pushes a whole repository gets then at 120 an hour
 (ADR-1137) may have 70 kB each."""
 NUMBERS = (

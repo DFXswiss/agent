@@ -15,12 +15,13 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub import signals
 from agent_hub.agents import combinations
 from agent_hub.agents.programs import FAMILY_DEFAULTS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.models import access, limits, moves, quotas
+from agent_hub.models import access, limits, moves, pending, quotas
 from agent_hub.models.access import SHARED, Order
 from agent_hub.models.limits import Limit
 from agent_hub.outbox import bodies
@@ -801,6 +802,36 @@ def test_a_block_of_a_record_ends_at_an_answered_request_after_it(keys: Keys, su
     assert keys.rows("SELECT 1 FROM hub.access_observation WHERE status = 'success'") == []
     _answered(keys, tried, device, _wait(keys, 5), record)
     assert _current(keys, waiting)[1:5] == ("subscription", SHARED, record, None)
+
+
+def test_a_block_and_its_end_are_announced_without_a_live_session(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The number of waiting subscriptions depends on a block as well (`agent_hub.health.signals`, ADR-4753): the push
+    that stored it, or its end, announces it also when no live session is on the record any more."""
+    writer = keys.bill.scene.writer.id
+    device = keys.bill.platform(keys.device)
+    _settings(keys, "subscription")
+    record = _further(keys, writer, 20, fetched=_now(keys))
+    refused, _order = _placed(keys, device)
+    session, _order = _placed(keys, device)
+    monkeypatch.setattr(limits, "sessions_on", lambda *_args, **_options: [])
+    told: list[str] = []
+    emit = signals.emit
+
+    def heard(name: str, **ids: Any) -> int:
+        told.append(name)
+        return emit(name, **ids)
+
+    monkeypatch.setattr(signals, "emit", heard)
+    blocked = _wait(keys, 120)
+    assert _observe(keys, refused, "401", device=device, at=format_time(blocked)) == ("ok", None)
+    assert _held(keys, record) == [("blocked", None, None)]
+    assert pending.SIGNAL in told
+    told.clear()
+    _wait(keys, 5)
+    worked = blocked + timedelta(milliseconds=500)
+    _answered(keys, session, device, worked, record)
+    assert _held(keys, record) == [("blocked", None, worked)]
+    assert pending.SIGNAL in told
 
 
 @each_kind()

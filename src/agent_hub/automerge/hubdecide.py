@@ -113,11 +113,24 @@ import psycopg
 from psycopg_pool import PoolTimeout
 
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
-from agent_hub.automerge import heads, hubfacts, metrics, owners, rulesrelease, selfmerge, store, unlinked
+from agent_hub.automerge import (
+    asked,
+    heads,
+    hubfacts,
+    mergerules,
+    metrics,
+    owners,
+    rulesrelease,
+    selfmerge,
+    store,
+    unlinked,
+)
 from agent_hub.coordinator import noted
 from agent_hub.jobs import wake
 from agent_hub.merging import policy as merging_policy
+from agent_hub.merging import resume
 from agent_hub.merging.requests import EXECUTE_JOB, HEAD_MOVED
+from agent_hub.notifications import constraints as constraints_alarm
 
 LOG = logging.getLogger("agent_hub.automerge")
 Connection = psycopg.Connection[Any]
@@ -303,7 +316,8 @@ def _walk(where: LiteralString) -> LiteralString:
     `where` after the cursor (`after_*`), or of the pull requests a pass reads by name (`{pulls}`, `_named`), and their
     repository; what qualifies is asked of those keys alone (`ok`)."""
     return (
-        " FROM (SELECT p.repo_id, p.number, p.org_id, p.base, p.head_sha, p.changed_at FROM hub.core_pull p WHERE "
+        " FROM (SELECT p.repo_id, p.number, p.org_id, p.base, p.head_sha, p.changed_at, p.release"
+        " FROM hub.core_pull p WHERE "
         + where
         + " AND (p.repo_id, p.number) > (%(after_repo)s::uuid, %(after_number)s::int){pulls}"
         " ORDER BY p.repo_id, p.number LIMIT {window}) p JOIN hub.core_repo r ON r.id = p.repo_id"
@@ -334,9 +348,10 @@ _FINISHED_DRAFTS = _FINISHED_PULLS.replace("NOT p.draft", "p.draft", 1)
 `core_pull_finished_draft`."""
 _REVIEWED_ONCE = (
     "SELECT p.repo_id, p.number, p.built_at,"
-    f" p.ok AND ({owners.ADMIN_OR_OWNER} OR (p.pulls = 'all' AND ({_ORDERED} OR {rulesrelease.CORE}))) AS mine FROM ("
+    f" p.ok AND ({owners.ADMIN_OR_OWNER} OR ((p.pulls = 'all' OR p.released)"
+    f" AND ({_ORDERED} OR {rulesrelease.CORE}))) AS mine FROM ("
     "SELECT p.org_id, p.repo_id, p.number, p.base, p.head_sha, r.full_name, f.built_at, mr.pulls,"
-    f" (mr.org_id IS NOT NULL AND {_OK}) AS ok"
+    f" {mergerules.RELEASED} AS released, ((mr.org_id IS NOT NULL OR {mergerules.RELEASED}) AND {_OK}) AS ok"
     + _walk(
         "p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure'"
         " AND (p.review2_on_head AND p.review2_result = 'defects') IS NOT TRUE"
@@ -345,10 +360,10 @@ _REVIEWED_ONCE = (
     " AND mr.base = p.base AND mr.merge_after = 'review1'" + _FINISHED_FACTS + ") p ORDER BY p.repo_id, p.number"
 )
 """The same for the pull requests, drafts or not, whose Review 2 follows the merge by the setting of their repository
-and base (`agent_hub.automerge.mergerules`; without such a rule a key does not qualify): a clean Review 1 is enough,
-but for a head whose Review 2 has defects: the decision holds it, so it takes no place of another one. Whose they are
-is asked as above (`BY_ADMIN`; under a rule for `admins` neither a merge order nor a release of rules documents stands
-in for it, since Review 2 then follows no merge of a member's pull request), of its window alone.
+and base or by an admin's release (`mergerules.RELEASED`; without either a key does not qualify): a clean Review 1 is
+enough, but for a head whose Review 2 has defects: the decision holds it, so it takes no place of another one. Whose
+they are is asked as above (`BY_ADMIN`; under a rule for `admins` alone neither a merge order nor a release of rules
+documents stands in for it, since Review 2 then follows no merge of a member's pull request), of its window alone.
 Read only while the switch `hub_self_merge` is on, through the partial index `core_pull_review1_clean`. Before its
 window it asked the 1,000 newest of all fresh ones and so hid an older one until its facts were renewed."""
 FINISHED_STATEMENTS = {"pulls": _FINISHED_PULLS, "drafts": _FINISHED_DRAFTS, "reviewed": _REVIEWED_ONCE}
@@ -443,14 +458,18 @@ _UNLINKED_PULLS = (
 )
 _UNLINKED_DRAFTS = _UNLINKED_PULLS.replace("p.state = 'open' AND NOT p.draft", "p.state = 'open' AND p.draft", 1)
 _UNLINKED_REVIEWED = (
-    "SELECT p.repo_id, p.number, p.built_at, " + unlinked.WHOSE + " FROM ("
-    "SELECT p.org_id, p.repo_id, p.number, p.base, r.full_name, f.built_at, mr.pulls, p.head_sha FROM hub.core_pull p"
-    " JOIN hub.core_repo r ON r.id = p.repo_id"
-    " JOIN hub.core_merge_rule mr ON mr.org_id = r.org_id AND mr.repo = lower(r.full_name) AND mr.base = p.base"
+    "SELECT p.repo_id, p.number, p.built_at, (p.ruled OR "
+    + mergerules.RELEASED
+    + ") AND "
+    + unlinked.WHOSE
+    + " FROM (SELECT p.org_id, p.repo_id, p.number, p.base, p.release, r.full_name, f.built_at, p.head_sha,"
+    " mr.org_id IS NOT NULL AS ruled FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " LEFT JOIN hub.core_merge_rule mr ON mr.org_id = r.org_id AND mr.repo = lower(r.full_name) AND mr.base = p.base"
+    " AND mr.merge_after = 'review1'"
     + _UNLINKED_FACTS
     + " WHERE p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure'"
     " AND (p.review2_on_head AND p.review2_result = 'defects') IS NOT TRUE"
-    " AND mr.merge_after = 'review1' AND r.unlisted_at IS NULL AND r.coordinated" + _UNLINKED_WINDOW
+    " AND r.unlisted_at IS NULL AND r.coordinated" + _UNLINKED_WINDOW
 )
 """The same three selections for the pull requests of a person whose pull requests the hub merges at once that no link
 auto-merge would take decides, and whose head needs a request (`unlinked.WHOSE`), decided by
@@ -458,8 +477,11 @@ auto-merge would take decides, and whose head needs a request (`unlinked.WHOSE`)
 (`after_*`) in the order of their keys, through the partial index of its condition (`core_pull_finished`,
 `core_pull_finished_draft`, `core_pull_review1_clean`), the facts of each by their key (`OFFSET 0`, `+ interval '0'`
 as in `_REVIEWED_ONCE`), without those left alone on the same build (`unlinked.LEFT_OUT`), and answers for each whether
-it is one of this path. So no statement reads more than its window, however many pull requests are finished;
-`_UNLINKED_AFTER` says why none is hidden behind the others. Written out in full rather than from `_FINISHED_PULLS` and
+it is one of this path. Whether a rule or a release (`mergerules.RELEASED`) lets a clean Review 1 merge is a part of
+that answer, asked of the window alone: as a condition of the window it was asked of every clean Review 1 until 25 were
+found, so without a rule and with few releases each call walked all of them (`test_mergereleases_timing.py`). So no
+statement reads more than its window, however many pull requests are finished; `_UNLINKED_AFTER` says why none is
+hidden behind the others. Written out in full rather than from `_FINISHED_PULLS` and
 `_REVIEWED_ONCE`, so the link path's statements and this path's change apart."""
 _UNLINKED_START = (UUID(int=0), 0)
 """The cursor before every key: a window from the start."""
@@ -784,14 +806,14 @@ def _asked_live(connection: Connection) -> None:
     it (the executor's outcome is taken and may order again at once), one still live is asked again after the
     others."""
     with _WAITING_LOCK:
-        asked = [pull for pull, entry in WAITING.items() if entry.live]
-        asked = heapq.nsmallest(LIVE_LIMIT, asked, key=lambda pull: WAITING[pull].turn)
-    if not asked:
+        live = [pull for pull, entry in WAITING.items() if entry.live]
+        live = heapq.nsmallest(LIVE_LIMIT, live, key=lambda pull: WAITING[pull].turn)
+    if not live:
         return
-    named = {"repos": [repo for repo, _number in asked], "numbers": [number for _repo, number in asked]}
+    named = {"repos": [repo for repo, _number in live], "numbers": [number for _repo, number in live]}
     still = {(repo, int(number)) for repo, number in connection.execute(_LIVE_OF, named).fetchall()}
     with _WAITING_LOCK:
-        for pull in asked:
+        for pull in live:
             entry = WAITING.get(pull)
             if entry is None or not entry.live:
                 continue
@@ -1351,7 +1373,8 @@ def decide_finished(pool: Any, clock: Any, *, pulls: Collection[Pull] | None = N
 
     now = clock()
     with transaction(pool) as connection:  # the pass sees the age of each newest kept read itself (`heads.expire`)
-        heads.expire(connection, now)
+        expired = heads.expire(connection, now)
+    asked.repos(expired)  # after the commit: what the pages show of them is stored anew
     generation = _generation()  # before the candidates: a write after this read is never lost (`_settle`)
     # before the snapshot: what another pass settles after it is kept (`_settle`); a build's pass voids skipped links
     mark = _mark(() if pulls is None else pulls)
@@ -1463,7 +1486,12 @@ def _decide_unlinked(transaction: Opener, pool: Any, now: datetime, pulls: Colle
 
 
 def sweep(context: Any) -> int:
-    """The job `automerge.hub_decide` (`agent_hub.automerge.jobs`)."""
+    """The job `automerge.hub_decide` (`agent_hub.automerge.jobs`): the merge constraints of the workgroups first - the
+    admins of those that stay without current ones learn of it (`notifications.constraints.overdue`), whether or not a
+    merge waits, and the ordered merges refused for it alone are taken up again once they are current
+    (`merging.resume.take_up`) -, then the finished pull requests."""
+    constraints_alarm.overdue(context.pool, context.clock())
+    resume.take_up(context.pool, context.clock)
     handed = decide_finished(context.pool, context.clock)
     _name_left(context.pool, context.clock)
     return handed

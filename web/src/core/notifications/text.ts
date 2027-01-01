@@ -47,6 +47,9 @@
 //   outage; without a known release: "… for an unknown time") | `{until}` |
 // | `deploy.attention` | "A production deploy in workgroup X waits for your approval" (ADR-849 section 7; the target is
 //   the approval page `/deploy/<target>/<request ID>`) | `{target, request}` |
+// | `workgroup.merge_constraints` | "The hub merges nothing for workgroup X in Y: the merge rules of its newest settings
+//   are not published – publish them on its settings page" / "… are disputed – save its settings again" (ADR-1316 D-7,
+//   to the admins; the target is that page; without a known cause the sentence without it) | `{cause, scope_seq}` |
 // | `measuring.standstill` | "A measuring run of X makes no progress – its page says since when and why" (ADR-2852; the
 //   target is the page of the measuring runs) | `{run}` |
 // | the kinds of the hub's registry of notification kinds (`task.assigned`, `task.status`, `task.changed`,
@@ -146,6 +149,13 @@ export const ACCESS_NONE_KIND = 'model.access_none';
 /** An open deploy request waits for the recipient's approval (ADR-849 section 7); the hub's detail is
  *  `{target, request}` and its target the approval page (`deploy`). */
 export const DEPLOY_ATTENTION_KIND = 'deploy.attention';
+
+/** The hub cannot merge for a workgroup, because it keeps no current merge rules of its newest settings (ADR-1316 D-7);
+ *  the hub's detail is `{cause, scope_seq}` and its target the workgroup's settings, where the page offers the repair. */
+export const MERGE_CONSTRAINTS_KIND = 'workgroup.merge_constraints';
+
+/** The causes of a `workgroup.merge_constraints` (`agent_hub.notifications.view.CONSTRAINTS_RE`). */
+export const CONSTRAINTS_CAUSES = ['stale', 'disputed'];
 
 /** A measuring run under way stands still (ADR-2852); the hub's detail is `{run}` and its target the page of the runs
  *  (`measuring`). */
@@ -312,6 +322,11 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
     }
     case DEPLOY_ATTENTION_KIND:
       return { key: 'notifications.text.deploy.attention', params: { org, wg } };
+    case MERGE_CONSTRAINTS_KIND: {
+      const cause = detailText(row, 'cause');
+      const known = CONSTRAINTS_CAUSES.includes(cause) ? cause : 'unknown';
+      return { key: `notifications.text.workgroup.merge_constraints.${known}`, params: { wg, org } };
+    }
     case MEASURING_STANDSTILL_KIND:
       return { key: 'notifications.text.measuring.standstill', params: { org } };
     case ACCESS_NONE_KIND: {

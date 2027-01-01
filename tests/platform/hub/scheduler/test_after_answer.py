@@ -1076,7 +1076,7 @@ def test_a_main_session_whose_worker_never_ran_is_placed_by_the_job(desk: Desk, 
     task, first = desk.started()
     ended(desk, first)
     with pytest.MonkeyPatch.context() as lost:
-        lost.setattr(scheduler_signals, "_queue", lambda *_args: None)  # nothing reaches the worker any more
+        lost.setattr(scheduler_signals, "_queue", lambda *_args, **_lane: None)  # nothing reaches the worker any more
         created, session = desk.started()
         response = desk.prompt(desk.scene.writer, task)
         assert response.status_code == 200, response.text
