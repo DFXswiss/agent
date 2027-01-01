@@ -119,9 +119,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--name", required=True, help="lower-case letters, digits and hyphens, at most 63")
     sub.add_argument("--origin", help="the public address of a hub environment, https only, without a path")
     sub.add_argument("--no-log-store", action="store_true", help="the hub environment has no log store to report")
-    sub.add_argument(
-        "--interval-seconds", type=int, help="how often the live tests run (60-86400, default a day)"
-    )
+    sub.add_argument("--interval-seconds", type=int, help="how often the live tests run (60-86400, default a day)")
     tree.command(
         source,
         "list",

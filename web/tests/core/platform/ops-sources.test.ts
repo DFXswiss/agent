@@ -70,8 +70,8 @@ describe('readOpsSources', () => {
   });
 
   it('reads the single tests of a run, the failed ones apart', async () => {
-    const test = (name: string) => ({ name, group: 'pages', duration_ms: 5 });
-    const value = { failed_tests: [test('a')], passed_tests: [test('b'), test('c')] };
+    const single = (name: string) => ({ name, group: 'pages', duration_ms: 5 });
+    const value = { failed_tests: [single('a')], passed_tests: [single('b'), single('c')] };
     const [found] = await read({ sources: [source({ items: [item({ value })] })] });
     expect(found!.items[0]!.failedTests).toEqual([{ name: 'a', group: 'pages', durationMs: 5 }]);
     expect(found!.items[0]!.passedTests.map(({ name }) => name)).toEqual(['b', 'c']);

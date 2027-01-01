@@ -205,9 +205,7 @@ PUT = (
 """One row by its key, only of a live source and never by an older measurement."""
 
 
-def put(
-    connection: Any, source: UUID, result: Result, now: datetime, *, interval_seconds: int | None = None
-) -> bool:
+def put(connection: Any, source: UUID, result: Result, now: datetime, *, interval_seconds: int | None = None) -> bool:
     """Store a result: whether it was stored, which it is not when the source was retired or a newer measurement is
     there. One whose `stale_at` has already passed is stored grey (`OUTDATED`). `interval_seconds` is the source's."""
     stale = min(result.measured_at, now) + stale_after(result.kind, interval_seconds)

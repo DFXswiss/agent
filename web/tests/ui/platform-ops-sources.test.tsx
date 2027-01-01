@@ -130,14 +130,14 @@ describe('the operations sources', () => {
 
   it('shows the failed tests below their result and the passed ones on demand, grey once out of date', async () => {
     const w = await world();
-    const test = (name: string, duration_ms: number) => ({ name, group: 'pages', duration_ms });
+    const single = (name: string, duration_ms: number) => ({ name, group: 'pages', duration_ms });
     const live = (name: string, value: object) =>
       source(name, [item('live_tests', 'failed', 'red', { passed: 2, failed: 1, ...value })]);
     w.client.on(READ, () =>
       answer(
         live('live-a', {
-          failed_tests: [test('opens the start page', 1234)],
-          passed_tests: [test('same name', 40), test('same name', 5000)],
+          failed_tests: [single('opens the start page', 1234)],
+          passed_tests: [single('same name', 40), single('same name', 5000)],
         }),
         live('live-b', {}),
       ),

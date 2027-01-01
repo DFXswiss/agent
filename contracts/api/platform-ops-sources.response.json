@@ -36,9 +36,13 @@
             ]
           },
           "log_store": {
-            "type": [
-              "boolean",
-              "null"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
             ],
             "description": "Whether the environment has a log store. Null for live tests and for a source registered before this was asked, which is taken as one with a log store."
           },

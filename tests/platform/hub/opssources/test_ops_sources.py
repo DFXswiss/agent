@@ -351,9 +351,10 @@ def test_live_tests_that_stop_are_seen_after_three_intervals(watch: Watch, inter
     found = items(operator)["live_tests"]
     assert (found["colour"], found["stale_at"]) == ("green", format_time(watch.now() + timedelta(seconds=counts)))
     watch.hub.clock.advance(counts - 1)
-    assert items(operator)["live_tests"]["colour"] == "green"
+    reader = admin(watch)  # the first sign-in does not last that long
+    assert items(reader)["live_tests"]["colour"] == "green"
     watch.hub.clock.advance(1)
-    ended = items(operator)["live_tests"]
+    ended = items(reader)["live_tests"]
     assert (ended["state"], ended["colour"]) == ("outdated", "grey")
 
 
