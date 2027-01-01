@@ -260,6 +260,7 @@ UNSETTLED: LiteralString = (
     "SELECT r.id FROM hub.core_repo r WHERE (%(repos)s::uuid[] IS NULL OR r.id = ANY(%(repos)s::uuid[]))"
     " AND r.blocked <> " + _BLOCKED + " ORDER BY r.id"
 )
+HOLD: LiteralString = "SELECT id FROM hub.core_repo WHERE id = %s FOR NO KEY UPDATE SKIP LOCKED"
 BLOCK: LiteralString = (
     "UPDATE hub.core_repo r SET blocked = NOT r.blocked"
     " WHERE r.id = %(repo)s AND r.blocked <> " + _BLOCKED + " RETURNING r.org_id"
@@ -273,9 +274,16 @@ def unsettled(connection: Any, repos: Sequence[UUID] | None = None) -> list[UUID
     return [row[0] for row in connection.execute(UNSETTLED, asked).fetchall()]
 
 
+def hold(connection: Any, repo: UUID) -> bool:
+    """Lock the row of `repo` for `block` in the same transaction; False, and no lock, while another one holds it."""
+    return connection.execute(HOLD, (repo,)).fetchone() is not None
+
+
 def block(connection: Any, repo: UUID) -> UUID | None:
     """Store whether `repo` is blocked; its organization, None where the stored value is right by now. It locks the row
-    of the repository and no branch."""
+    of the repository and no branch, so a caller that must not wait takes `hold` first. A verdict another hub commits
+    beside this transaction is not in the value, and that hub may have read the value of before: the caller asks
+    `unsettled` once more after its commit."""
     row = connection.execute(BLOCK, {"repo": repo, "blocking": list(BLOCKING)}).fetchone()
     return None if row is None else row[0]
 

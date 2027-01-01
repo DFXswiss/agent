@@ -541,6 +541,7 @@ class Crew:
         self._marks: dict[str, str] = {}
         self._states: dict[str, list[machine.State]] = {}
         self._found: tuple[dict[int, machine.State], dict[str, machine.State]] = ({}, {})
+        self._parked: dict[str, datetime | None] = {}
         self.driver.on_events = self.look
         self.github.on_run = self.run_started
         self.github.on_change = self.webhook
@@ -1441,7 +1442,8 @@ class Crew:
             work.seen = work.seen or number in states
             found = states.get(number) or unread.get(work.task)
             if found is not None and found.order is not None and found.order.delivered_at is None:
-                self.look_at((offered(found.order) - START + UNDELIVERED).total_seconds())
+                begin = offered(found.order, self._freed(found.order))
+                self.look_at((begin - START + UNDELIVERED).total_seconds())
             reason = self.reason(found, work)
             idle = self.idles(work, reason, None if found is None else found.head)
             work.sampled(now, reason, idle=idle)
@@ -1465,6 +1467,7 @@ class Crew:
             self._states[task] = states_of(value or {})
             for state in self._states[task]:
                 self._told_apart(task, state)
+                self._parking(state.order)
         states: dict[int, machine.State] = {}
         unread: dict[str, machine.State] = {}
         for task, own in self._states.items():
@@ -1477,6 +1480,21 @@ class Crew:
                     states[state.number] = state
         self._found = (states, unread)
         return self._found
+
+    def _parking(self, order: machine.Order | None) -> None:
+        """Keep since when a job the crew saw parked no longer is (`machine.Order.parked`), by its own looks and not by
+        what the hub says of it later. A review waits for no turn, so one is never parked (ADR-4700 point 6)."""
+        if order is None or order.kind in (machine.REVIEW_1, machine.REVIEW_2):
+            return
+        ident = str(order.id)
+        if order.parked:
+            self._parked[ident] = None
+        elif ident in self._parked and self._parked[ident] is None:
+            self._parked[ident] = self.driver.clock()
+
+    def _freed(self, order: machine.Order) -> datetime | None:
+        """When the crew saw that the job is parked no longer; None for one it never saw parked, or that still is."""
+        return self._parked.get(str(order.id))
 
     def idles(self, work: Work, reason: str | None, head: str | None) -> bool:
         """Whether the hub names, at its `head`, work nobody does or a run nobody has open, and no disturbance explains
@@ -1544,7 +1562,8 @@ class Crew:
         if task.person_leads:
             return "person: the working mode is off"
         main = None if task.main is None else self.sessions[task.main]
-        found = reason_of(state, work, self.driver.clock())
+        freed = None if state is None or state.order is None else self._freed(state.order)
+        found = reason_of(state, work, self.driver.clock(), freed)
         if found is None and main is not None and main.device.id in self.lost:
             return "disturbance: the device is away"
         if state is None and not work.seen and work.published is not None and self._hidden(work.published):
@@ -1588,17 +1607,21 @@ def states_of(value: Mapping[str, Any]) -> list[machine.State]:
     return [state for state in map(failing.readable, kept) if state is not None]
 
 
-def offered(order: machine.Order) -> datetime:
+def offered(order: machine.Order, freed: datetime | None) -> datetime:
     """Since when a session could get the job: since its order, or since the end of the turn it waited for
-    (`machine.Order.offered`), from which the hub counts its delivery anew (ADR-4700 point 6)."""
-    return order.offered or order.at
+    (`machine.Order.offered`), from which the hub counts its delivery anew (ADR-4700 point 6). The hub's word for that
+    end counts only for a job the trial itself saw parked, and never for a time after `freed`, when it saw that the job
+    no longer was: a wrong word would else hide how long nobody got the job."""
+    if freed is None or order.offered is None:
+        return order.at
+    return max(order.at, min(order.offered, freed))
 
 
-def reason_of(state: machine.State | None, work: Work, now: datetime) -> str | None:
+def reason_of(state: machine.State | None, work: Work, now: datetime, freed: datetime | None = None) -> str | None:
     """What a pull request waits for: work an actor really does, the hub's named reason, or a job on its way for at most
-    `UNDELIVERED` after its offer, then what the hub says on the job itself (`machine.Order.parked`,
-    `machine.Order.held`), as its list of pull requests shows it; None without any. `silent` is the hub's word
-    for having no reason, so it is none."""
+    `UNDELIVERED` after its offer (`offered`, with `freed`), then what the hub says on the job itself
+    (`machine.Order.parked`, `machine.Order.held`), as its list of pull requests shows it; None without any. `silent` is
+    the hub's word for having no reason, so it is none."""
     for kind, count in work.busy.items():
         if count > 0:
             return f"work: {kind}"
@@ -1609,7 +1632,7 @@ def reason_of(state: machine.State | None, work: Work, now: datetime) -> str | N
         return f"wait: {named}"
     if order is None or order.delivered_at is not None:
         return None
-    if now - offered(order) <= UNDELIVERED:
+    if now - offered(order, freed) <= UNDELIVERED:
         return f"job: {order.kind} (undelivered)"
     waits = machine.PARKED if order.parked else order.held
     return None if waits is None else f"wait: {waits}"

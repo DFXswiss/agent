@@ -1149,10 +1149,33 @@ class Task:
         found.sort(key=lambda entry: entry[1], reverse=True)
         return [work for _rank, _at, work in sorted(found, key=lambda entry: entry[0])]
 
-    def since_review_1(self, lives: Sequence[Work], reviewed: datetime) -> list[Work]:
+    def since_review_1(self, key: str, lives: Sequence[Work], reviewed: datetime) -> list[Work]:
         """`lives` without the reviews created until the result of Review 1 came (`reviewed`): while the machine waits
-        for a delivered Review 2, one of them that runs on is not that review (`machine._of_run`)."""
-        return [work for work in lives if work[1].by != REVIEW or self.sessions[work[1].id].created_at > reviewed]
+        for a delivered Review 2 of the pull request `key`, one of them that runs on is not that review
+        (`machine._of_run`). Their operations still hold a job its session has (`machine.Facts.operating`), but none
+        that was lost with its session (`store._lost`), so there they are left out as well."""
+        found = [work for work in lives if work[1].by != REVIEW or self.sessions[work[1].id].created_at > reviewed]
+        left = self._operations_until(reviewed)
+        if not left or self._work(key, reviewed).lost_at is None:
+            return found
+        return [work for work in found if work[1].id not in left]
+
+    def _operations_until(self, reviewed: datetime) -> set[UUID | None]:
+        """The operations that go on of the reviews created until `reviewed`."""
+        if self.working is None:
+            return set()
+        return {
+            item.id
+            for item in self.working.items
+            if item.began is not None and item.ended is None and item.subagent is not None
+            if item.subagent.at <= reviewed and self.working.touches.reviews(cast(UUID, item.session))
+        }
+
+    def _work(self, key: str, reviewed: datetime | None) -> store.Work:
+        """The task's work on the pull request `key` as the machine reads it (`store.work_on`)."""
+        main = self.newest()
+        worked = None if main is None else self.sessions[main[0]].worked
+        return store.work_on(cast(store.Working, self.working), key, main, worked, reviewed)
 
     def around(
         self,
@@ -1174,8 +1197,7 @@ class Task:
         if not (rests or reviews) or self.working is None:
             return Around(untied, checks[0], tuple(at for at in checks[1:] if at is not None))
         main = self.newest()
-        worked = None if main is None else self.sessions[main[0]].worked
-        work = store.work_on(self.working, key, main, worked, reviewed)
+        work = self._work(key, reviewed)
         if work.lost_at is not None:  # what else the task works on holds nothing (`machine.Facts.lost`)
             operated = _after(work.operated_at, DELIVERY_BOUND)
             return Around(None, checks[0], (work.rested_since, checks[1]), operated, work.quiet_since, work.lost_at)
@@ -1346,8 +1368,8 @@ def read(connection: Connection, pulls: Mapping[UUID, Facts], now: datetime) -> 
         live, given, main, around, failure = None, None, None, NOTHING, None
         if task_id is not None:
             task, result = tasks[task_id], reviewed.get(ident)
-            works = lives[task_id] if result is None else task.since_review_1(lives[task_id], result)
             key, main = store.key_of(str(repo), int(number)), task.main()
+            works = lives[task_id] if result is None else task.since_review_1(key, lives[task_id], result)
             current = None if state is None or state.value.get("head") != row[3] else state
             live = task.tied(current, key, works)
             session = _named_sessions([] if state is None else [state.value])

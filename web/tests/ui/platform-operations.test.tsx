@@ -466,6 +466,20 @@ describe('the list of every item', () => {
   const SEARCH = 'POST /v1/platform/operations/search';
   const type = (value: string) => fireEvent.change(screen.getByRole('searchbox'), { target: { value } });
 
+  it.each(['en', 'de'] as const)('finds a device without a name by the whole label it shows (%s)', async (locale) => {
+    const w = await world();
+    const unnamed = item('a', 'green', { name: null, value: { reasons: [], number: 1501 } });
+    w.client.on(ROUTE, () => answer([unnamed]));
+    w.client.on(SEARCH, () => answer([unnamed]));
+    await open(w, ALL, locale);
+    const label = text(rows()[0]!, 'link')!;
+    const words = { en: 'Device without a readable name · no. ', de: 'Gerät ohne lesbaren Namen · Nr. ' };
+    expect(label.startsWith(words[locale])).toBe(true);
+    type(label);
+    await pass(300);
+    expect(w.client.of(SEARCH).at(-1)!.body).toMatchObject({ q: '1501' });
+  });
+
   it('searches every item of the hub, also one the list cuts, and says no number of its own', async () => {
     const w = await world();
     w.client.on(ROUTE, () => answer([item('a', 'red', { state: 'offline' })], { truncated: true }));
@@ -486,6 +500,9 @@ describe('the list of every item', () => {
     await pass();
     expect(w.client.of(SEARCH)).toHaveLength(2); // the live frame reads the search again
     expect(reads(w)).toHaveLength(1);
+    type('device-a · no. 1,501'); // as the page shows the number of one of several equal names
+    await pass(300);
+    expect(w.client.of(SEARCH).at(-1)!.body).toMatchObject({ q: 'device-a 1501' });
     w.client.on(SEARCH, () => answer([]));
     type('nothing like it');
     await pass(300);

@@ -777,6 +777,35 @@ def test_a_branch_unlisted_pushed_and_listed_again_refuses_the_older_answer(
     assert _marks(scene)[1] == marked, "the reconciliation of an older answer was marked"
 
 
+def test_a_branch_unlisted_and_pushed_before_the_write_refuses_the_older_answer(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5265: the branch is unlisted and pushed while GitHub is asked, and listed again only after the
+    answer was written. At the write its row is as it was but for `unlisted_at`. The answer names another head, the one
+    before the push: it writes neither the head nor the lists, and no reconciliation is marked. Red before: the row took
+    the older head, and the branch was listed again with it."""
+    scene.run()
+    repo = scene.repo()
+    others = [name for name in repo.branches if name != "develop"]
+    kept = "SELECT head_sha, lists_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'"
+    before = tuple(scene.one(kept, repo.id))
+    assert before[0] == D_SHA
+    scene.github.repos[NAME].branches["develop"] = FakeBranch(ANCESTOR, "SUCCESS", [check_run("lint", 1)])
+    scene.clock.advance(60)
+    marked = _marks(scene)[1]
+
+    def unlisted_and_pushed() -> None:
+        _list_develop(scene, repo, *others)
+        hand(scene, push_to("develop", D_SHA, PUSHED))
+
+    with monkeypatch.context() as patch:
+        meanwhile(scene, patch, unlisted_and_pushed)
+        scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
+    _list_develop(scene, repo, *others, "develop")
+    assert tuple(scene.one(kept, repo.id)) == before, "the older answer set the branch's head"
+    assert _marks(scene)[1] == marked, "the reconciliation of an older answer was marked"
+
+
 def _list_core(scene: Scene, *entries: CoreRepo) -> None:
     """The organization's list names the repositories `entries` from now on."""
     scene.clock.advance(1)
