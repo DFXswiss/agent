@@ -122,7 +122,7 @@ SHARD_WORKERS = 2
 wait for a CPU and the disk, as in the job `realhub` (`REALHUB_WORKERS`): in the release suites of staging 43e2a805
 (run 51277376431) `COMMIT`, the pool's reset (`RESET ALL; SET ROLE NONE`) and an `INSERT INTO hub.audit` took 100 to
 600 ms in the shards at a load of up to 6.1, a CPU stall of up to 32 % and an I/O stall of up to 44 %, and four shards
-ran out of their 9 minutes. The 100 ms statement budget stays as it is; the shards run half the workers each
+ran out of their 9 minutes. The statement budget stays as it is; the shards run half the workers each
 instead."""
 REALHUB_WORKERS = 2
 """The xdist workers of a part of the job `realhub` (`-n 2`): the tests of `tests/platform/tool/realhub` serve a hub,

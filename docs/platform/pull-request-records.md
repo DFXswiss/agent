@@ -583,7 +583,7 @@ The hub refuses a merge blocker without it, so the class cannot be chosen withou
 | `security` | An access, a secret, a boundary of trust or of encryption is weakened. |
 | `data` | Stored data is lost, corrupted or changed in a way that cannot be taken back. |
 | `money` | A booking, a balance, a price or a payout becomes wrong. |
-| `rule` | Running code breaks a binding rule of the platform, such as the limit of 100 ms for every call. |
+| `rule` | Running code breaks a binding rule of the platform, such as the maximum response time of an endpoint. |
 | `false_rule` | A binding document of the repository states something false that others act on. |
 
 What is a task to-do and no merge blocker:
@@ -690,7 +690,7 @@ The details this concept left open, decided in its sense when the list was built
   The hub stores them in the transaction that creates the task, at positions 1 to n in the order of the list; it reads only the clear headers and never parses the prompt, whose text stays sealed.
   Each to-do of an order keeps as `created_by` the author who signed the creation and its events: the person, or the person's agent with its own identity (ADR-082); the responsible person is the task's owner.
   Each also keeps as `text_event_id` the ID of the event `task.todo` the creation stored as its text.
-  The bound of 20 keeps the creation within 100 ms by construction: one more statement each for the task's organization, its count and the to-dos, besides the events of their texts; a task gets more to-dos afterwards through the routes of a person.
+  The bound of 20 keeps the creation within its maximum by construction: one more statement each for the task's organization, its count and the to-dos, besides the events of their texts; a task gets more to-dos afterwards through the routes of a person.
   A to-do ID that exists already refuses the whole creation (`todo_exists`).
   A repetition of the creation names the same list with the same event IDs in the same order, the events the creation stored; another event of the same to-do is `id_conflict`, and an event without a UUIDv7 as its ID is `request_invalid` with its pointer before any lookup.
   A text of an order is the event `text_event_id` names, and only that event: it must open, and its `ref` must be the to-do and its author `created_by`.
@@ -826,9 +826,9 @@ Clear columns only; every text is a sealed event.
   The records and merge blockers it serves are those of the head the same answer names, the head the route's own read returned, so a count of an older head is never shown and a push between the two reads never mixes two heads.
   Every route is for members only, also for a public repository, and answers as an unknown route while the switch is off.
 
-### Why every call stays within 100 ms
+### Why every call stays within its maximum
 
-The limit and its measurement are those of [every hub API call answers within 100 ms](adr/1191-every-hub-api-call-answers-within-100-ms.md).
+The maximum is that of the endpoint ([ADR-4525](adr/4525-every-endpoint-has-its-own-maximum-response-time.md)), and its measurement that of [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md).
 
 - Every statement of a read reads by key or bounded ranges of an index named above, except the page of the earlier heads (`heads=earlier`, below), and a call has a fixed number of statements.
   No read joins more than the rows of one page.
@@ -840,12 +840,12 @@ The limit and its measurement are those of [every hub API call answers within 10
 - The page of the earlier heads has at most 50 records, but it passes over the records of the current head in the range of the pull request, and no limit bounds how many these are.
   The worst case is a current head with very many records and fewer earlier ones than a page holds: PostgreSQL then reads the whole range of the pull request and sorts the few records it keeps.
   With 12,000 records at the current head, ten times the records of the busiest pull request of the timing test, the page and its total took at most 4.6 ms, and at most 47.8 ms after a restart with the page cache emptied.
-  With 50,000, far above any real number, they took at most 92.2 ms, but up to 161.3 ms after such a restart, which is over 100 ms: the page stays within the limit at the realistic extreme of 12,000, not at every number of records ([P-PR2360](hub-call-inventory/P-PR2360.md)).
-- Every other count the page shows is a column, changed in the transaction that changes what it counts; the count of a release pull request is changed by the job that transaction queues (section "Releases"), and each statement of the queue and of the job stays within 100 ms on its own ([F-PR2406](hub-call-inventory/F-PR2406.md)).
+  With 50,000, far above any real number, they took at most 92.2 ms, and up to 161.3 ms after such a restart ([P-PR2360](hub-call-inventory/P-PR2360.md)).
+- Every other count the page shows is a column, changed in the transaction that changes what it counts; the count of a release pull request is changed by the job that transaction queues (section "Releases"), and each statement of the queue and of the job stays within the default maximum on its own ([F-PR2406](hub-call-inventory/F-PR2406.md)).
 - Every write is one transaction with a fixed number of statements: the findings of a record and the to-dos they open are each one statement with several rows, bounded by the limits above.
 - No call makes a GitHub request: the link line and the dispatch of checks are jobs queued in the transaction, and the decision is recomputed by the next cycle of its job.
 - No call opens a sealed text: the hub cannot, and the browser does it after the answer.
-- Each new call and each changed one gets its row in the [hub call inventory](hub-call-inventory.md) with its statements, and the repository's normal timing tests show that it answers within 100 ms, once before the activation.
+- Each new call and each changed one gets its row in the [hub call inventory](hub-call-inventory.md) with its statements, and the repository's normal timing tests show that it answers within its maximum, once before the activation.
   No measurement at production's volume is needed: for the calls of this concept the owner's decision of 2026-12-23 changes section 6 of that rule ([KONZEPT.md](KONZEPT.md#regel-pull-request-records)).
 
 ## The page
@@ -1179,7 +1179,7 @@ What must hold before the activation pull request merges; its text names each po
    They state the rule by the switch: while `records_decide` is on, the record; while it is off, the comment; they name no environment.
 3. Every device that runs sessions, the approval gate `agent/approval` or the CI controller runs a runner version that reads the records from the hub, as the hub's list of devices shows.
    The minimum runner version does not rise for it ([ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)), so the activation waits until no device runs an older one.
-4. Every new or changed call of the project has its row in the [hub call inventory](hub-call-inventory.md) with its statements, and the repository's normal timing tests show, once before the activation, that it answers within 100 ms on every single request.
+4. Every new or changed call of the project has its row in the [hub call inventory](hub-call-inventory.md) with its statements, and the repository's normal timing tests show, once before the activation, that it answers within its maximum on every single request.
    No measurement at production's volume is needed (the owner's decision in [KONZEPT.md](KONZEPT.md#regel-pull-request-records)).
 5. Every other coordinated repository has its reviewed pull request ready that changes its documents and pinned tests (section "Other coordinated repositories"); a repository without such places needs none.
 6. The tests of section "What must be shown when it is built" are green on the head of `develop`, with all switches on and with all switches off, `e93_agent_db_authority` included.
@@ -1653,7 +1653,7 @@ Nothing is compared in operation, so the proof comes before the activation, by t
 - The same path with all switches off behaves as today, with the comments.
 - A pull request open at the activation with only review comments counts no review until its reviews are records at its current head, and its page shows the one sentence of the section "What follows a record instead of a comment".
 - No answer of the Agent API carries `counts.agreement`, and nothing compares a comment with a record.
-- For every new call, its statements and its timing test within the limit of 100 ms.
+- For every new call, its statements and its timing test within the maximum of its endpoint.
 - A review whose only findings are to-dos lets the pull request merge and leaves the task open with exactly those to-dos.
 - A review with one merge blocker holds the merge, and the stored decision names it.
 - A merge blocker without a harm is refused.

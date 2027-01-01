@@ -1,5 +1,5 @@
 """U-HUB-subscriptions (timing, rule E-87, ADR-1191 section 6), ADR-1892: the routes of an organization's
-subscriptions answer within 100 ms for each call at the most an organization holds - 200 subscriptions
+subscriptions answer within the maximum for each call at the most an organization holds - 200 subscriptions
 (`MAX_SUBSCRIPTIONS`), a transfer job of 200 items and 20 jobs -, and the attention count of an admin, which reads the
 cases of the organization's subscriptions, stays within it too, as does the run of the job behind
 `GET /v1/health/subscriptions`, which reads the same records. Each call is measured through the hub's application,
@@ -175,7 +175,7 @@ def _restart_without_warmed_signatures() -> None:
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_routes_of_an_organizations_subscriptions_answer_within_100_ms(
+def test_the_routes_of_an_organizations_subscriptions_answer_within_the_maximum(
     desk: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every call measured at the hub (`AtHub`); the first call of `GET /v1/orgs/{org}/subscriptions` right after a
@@ -397,7 +397,7 @@ WHERE k.scope = 'cred' AND k.scope_id = %(org)s AND k.recipient_id = %(device)s 
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_device_choice_of_an_admins_login_answers_within_100_ms(
+def test_the_device_choice_of_an_admins_login_answers_within_the_maximum(
     desk: Any, owner: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`GET /v1/me/devices?purpose=subscription_login&org=` of an admin admitted without consent and without own
@@ -450,7 +450,7 @@ def test_the_start_of_a_further_subscription_reads_only_the_outstanding_ones(
     desk: Any, owner: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Second review of #2302, finding 7: with `NOT_COUNTING` pending items towards the organization that count
-    nothing, the start of a job of one further subscription stays within 100 ms, and its count
+    nothing, the start of a job of one further subscription stays within the maximum, and its count
     (`orgowned._PENDING_FURTHER`) reads the partial index of the pending items of further subscriptions - one entry,
     the new item, not the history."""
     from agent_hub.subscriptions import orgowned  # noqa: PLC0415

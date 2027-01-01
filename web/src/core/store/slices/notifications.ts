@@ -65,6 +65,8 @@ export const NOTIFICATION_KINDS = [
   'deploy.attention',
   // a measuring run of the organization stands still, to the person of its task (ADR-2852), once per standstill
   'measuring.standstill',
+  // the hub cannot merge for a workgroup without the merge rules of its newest settings (ADR-1316 D-7), to the admins
+  'workgroup.merge_constraints',
 ] as const;
 
 /** The notification kinds of milestones (ADR-1049 section 4): detail `{milestone, seq}`, target `milestone`. */

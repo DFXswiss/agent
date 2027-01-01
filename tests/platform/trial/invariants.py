@@ -15,7 +15,7 @@ from datetime import datetime
 from typing import Any
 
 from agent_hub.coordinator.machine import REVIEW_2
-from agent_hub.http import timing
+from agent_hub.http.maximum import DEFAULT_MS
 from tests.platform.trial.actors import Explained, Work, explains
 from tests.platform.trial.clock import START
 from tests.platform.trial.github import ACTIONS, BOT, JOBS, OUTSIDE, Check, Pull, Repo
@@ -31,12 +31,13 @@ MISSED_MINUTES = 10
 and its own reading finds an end whose delivery was lost within five minutes (`actors.READ_AGAIN`)."""
 SAME = 0.001
 """The seconds two times may differ and still be the same moment: one is kept as a date, the other as a number."""
-CALL_MS = round(timing.BUDGET_SECONDS * 1000)
-"""The most a call of the hub and a statement behind it may take: the one bound the repository keeps for every one of
-them (`agent_hub.http.timing`; `CONTRIBUTING.md`, "Every hub call within 100 ms")."""
+CALL_MS = int(DEFAULT_MS)
+"""The most a call of the hub and a statement behind it may take where its endpoint has no higher maximum: the default
+of the list of the response times (`agent_hub.http.maximum`; `CONTRIBUTING.md`, "Every hub call within its maximum",
+ADR-4525)."""
 EXEMPT: Mapping[str, int] = {}
-"""The calls and statements with another maximum than `CALL_MS`: only the owner exempts a call (ADR-1191 section 5), and
-none of those of a trial is exempt."""
+"""The calls and statements with another maximum than `CALL_MS`: a higher one needs its reason in the list (ADR-4525),
+and none of those of a trial has one."""
 TEXTS = (".md", ".csv")
 """The files whose conflict keeps the reviews (`docs/a38.md`, "A head that only takes the base branch in")."""
 

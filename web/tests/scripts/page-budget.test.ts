@@ -1,16 +1,16 @@
-// The page budget of the volume gate (06-web.md section 12.2a, `e2e/volume/page-budget.ts`): its bounds per project,
-// the start page of an in-app visit, what a visit breaks and how its times over a bound are reported (ADR-3753).
+// The page budget of the volume gate (06-web.md section 12.2a, `e2e/volume/page-budget.ts`): the maximum of each page and
+// endpoint from the text of a list (`e2e/volume/maximum.ts`), the start page of an in-app visit, what a visit breaks and
+// how its times over a maximum are reported (ADR-3753). It reads no list of the repository, whose change does not run
+// this light test (ADR-2546): `tests/platform/test_page_times.py` checks those.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { over, reportTimes, TIME_OVER_BOUND } from '../../e2e/helpers/time-report.ts';
+import { defaultMaxMs, maximaOf, pageMaximaOf } from '../../e2e/volume/maximum.ts';
 import {
   awayOf,
-  boundOf,
   HELD,
-  HUB_BUDGET_MS,
   overruns,
-  PAGE_BUDGET_MS,
   pageTimeLine,
   type ResourceEntry,
   violations,
@@ -19,14 +19,47 @@ import {
 } from '../../e2e/volume/page-budget.ts';
 import { WEB_DIR } from '../helpers';
 
-describe('the page budget', () => {
-  it('is 100 ms on the desktop and four times that on the phone with its CPU ×4, 50 ms at the hub', () => {
-    expect(PAGE_BUDGET_MS).toBe(100);
-    expect(HUB_BUDGET_MS).toBe(50);
-    expect(boundOf({ project: { name: 'volume' } })).toBe(100);
-    expect(boundOf({ project: { name: 'volume-mobile' } })).toBe(400);
+const HEADER = 'endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason';
+const list = (...rows: string[]): string => `${[HEADER, ...rows].join('\n\n').replace('\n\n', '\n')}\n`;
+const volume = join(WEB_DIR, 'e2e', 'volume');
+
+describe('the maximum response times', () => {
+  it('takes the default from the text of its one place', () => {
+    expect(defaultMaxMs('A = 1\nDEFAULT_MAX_MS = 250.0\n')).toBe(250);
+    expect(() => defaultMaxMs('OTHER = 250.0\n')).toThrow('names no DEFAULT_MAX_MS');
   });
 
+  it('gives each page the maximum of its row on each project, and the default to one without a row', () => {
+    const pages = list(
+      'volume route:/a visit,42,2026-12-28T16:06:45.634Z,,300,',
+      'volume-mobile route:/a visit,0,0,2027-01-10T00:00:00Z,900,"it draws the log, all of it"',
+    );
+    const maximum = pageMaximaOf(pages, 250);
+    expect(maximum('volume', 'route:/a')).toBe(300);
+    expect(maximum('volume-mobile', 'route:/a')).toBe(900);
+    expect(maximum('volume', 'route:/new')).toBe(250);
+    expect(() => pageMaximaOf('endpoint,duration_ms\n', 250)).toThrow('page-times.csv has another header');
+  });
+
+  it('gives a request the maximum of the endpoint it calls, by its method and address', () => {
+    const maximum = maximaOf(
+      list(
+        'GET /v1/tasks/{task},1,2026-12-28T16:06:45.634Z,,300,',
+        'PUT /v1/tasks/{task},0,0,,700,a reason',
+        'GET /v1/tasks/rank,0,0,,200,',
+        'GET /assets/{name:path},0,0,,100,',
+      ),
+    );
+    expect(maximum('GET', '/v1/tasks/7')).toBe(300);
+    expect(maximum('PUT', '/v1/tasks/7')).toBe(700);
+    expect(maximum('GET', '/v1/tasks/rank')).toBe(200);
+    expect(maximum('GET', '/assets/a/b.js')).toBe(100);
+    expect(() => maximum('GET', '/v1/tasks/7/more')).toThrow('no row of GET /v1/tasks/7/more');
+    expect(() => maximaOf('endpoint\n')).toThrow('response-times.csv has another header');
+  });
+});
+
+describe('the page budget', () => {
   it('starts a visit from a light page of the shell, never from the measured page', () => {
     expect(awayOf('/community')).toBe('/settings');
     expect(awayOf('/settings/connections')).toBe('/notifications');
@@ -34,7 +67,6 @@ describe('the page budget', () => {
 
   it('holds pages by an id a volume spec measures with `openView`, with the selector of their content', () => {
     // a typo in an id would switch the check off: every held id is in the COVERS of a volume spec that opens views
-    const volume = join(WEB_DIR, 'e2e', 'volume');
     const specs = readdirSync(volume)
       .filter((name) => name.endsWith('.spec.ts'))
       .map((name) => readFileSync(join(volume, name), 'utf8'))
@@ -51,13 +83,23 @@ describe('the page budget', () => {
     expect([...HELD.values()].every((selector) => selector.length > 0)).toBe(true);
   });
 
-  it('reports a slow visit and a request slow at the hub, and never fails a visit for its time (ADR-3753)', () => {
-    const read = [{ name: '/v1/a', hubMs: 50 }];
-    expect(overruns(100, read, 100, 50)).toEqual([]);
-    expect(overruns(101, read, 100, 50)).toEqual(['in-app visit 101 ms > 100 ms']);
-    expect(overruns(20, [{ name: '/v1/a', hubMs: 51 }], 100, 50)).toEqual(['/v1/a 51 ms at the hub > 50 ms']);
-    expect(overruns(null, [{ name: '/v1/a', hubMs: null }], 100, 50)).toEqual([]);
-    expect(violations(101, [{ name: '/v1/a', hubMs: 51 }])).toEqual([]);
+  it('judges a visit by the maximum of its page and each request by the one of its endpoint, failing none', () => {
+    const endpoints = (method: string, path: string) => (method === 'PUT' ? 700 : path === '/v1/a' ? 200 : 300);
+    const read = [
+      { method: 'GET', name: '/v1/a', hubMs: 200 },
+      { method: 'GET', name: '/v1/b', hubMs: 300 },
+      { method: 'PUT', name: '/v1/a', hubMs: 700 },
+    ];
+    expect(overruns(500, read, 500, endpoints)).toEqual([]);
+    expect(overruns(500.4, read, 500, endpoints)).toEqual(['in-app visit 500.4 ms > 500 ms']);
+    const slow = read.map((request) => ({ ...request, hubMs: request.hubMs + 0.5 }));
+    expect(overruns(20, slow, 500, endpoints)).toEqual([
+      'GET /v1/a 200.5 ms at the hub > 200 ms',
+      'GET /v1/b 300.5 ms at the hub > 300 ms',
+      'PUT /v1/a 700.5 ms at the hub > 700 ms',
+    ]);
+    expect(overruns(null, [{ method: 'GET', name: '/v1/a', hubMs: null }], 500, endpoints)).toEqual([]);
+    expect(violations(501, slow)).toEqual([]);
   });
 
   it('reports a time over its bound as an annotation of the test and fails nothing (`helpers/time-report.ts`)', () => {
@@ -79,38 +121,22 @@ describe('the page budget', () => {
     expect(violations(20, [])).toEqual(['the visit read nothing from the hub']);
     expect(
       violations(20, [
-        { name: '/v1/a', hubMs: 10 },
-        { name: '/v1/b', hubMs: null },
+        { method: 'GET', name: '/v1/a', hubMs: 10 },
+        { method: 'GET', name: '/v1/b', hubMs: null },
       ]),
     ).toEqual(['/v1/b names no hub time']);
   });
 
-  it('writes the line of a visit for the list of the page times, with its times as measured (ADR-3753)', () => {
+  it('writes the line of a visit for the list of the page times, with its time as measured (ADR-3753)', () => {
     const at = new Date('2026-12-28T16:00:00.123Z');
-    const read = [
-      { name: '/v1/a', hubMs: 7 },
-      { name: '/v1/b', hubMs: 61 },
-    ];
-    expect(pageTimeLine(at, 'volume-mobile', 'route:/community', 412, read)).toBe(
-      'PAGE-TIME 2026-12-28T16:00:00.123Z volume-mobile route:/community visit=412 hub=61',
+    expect(pageTimeLine(at, 'volume-mobile', 'route:/community', 400.4)).toBe(
+      'PAGE-TIME 2026-12-28T16:00:00.123Z volume-mobile route:/community visit=400.4',
     );
-    expect(pageTimeLine(at, 'volume', 'route:/o/:org/topics', null, [])).toBe(
-      'PAGE-TIME 2026-12-28T16:00:00.123Z volume route:/o/:org/topics visit=- hub=-',
+    expect(pageTimeLine(at, 'volume', 'route:/o/:org/topics', 0)).toBe(
+      'PAGE-TIME 2026-12-28T16:00:00.123Z volume route:/o/:org/topics visit=0',
     );
-    expect(pageTimeLine(at, 'volume', 'route:/o/:org/topics', 0, [{ name: '/v1/a', hubMs: null }])).toBe(
-      'PAGE-TIME 2026-12-28T16:00:00.123Z volume route:/o/:org/topics visit=0 hub=-',
-    );
-  });
-
-  it('keeps a known overrun of a visit in which a request named no hub time, marked as a lower bound', () => {
-    // the list enters `hub=61+` over its bound and takes `hub=7+` within it for no proof (`scripts/page_times.py`)
-    const at = new Date('2026-12-28T16:00:00.123Z');
-    const blind = { name: '/v1/c', hubMs: null };
-    expect(pageTimeLine(at, 'volume', 'route:/o/:org/topics', 0, [blind, { name: '/v1/b', hubMs: 61 }])).toBe(
-      'PAGE-TIME 2026-12-28T16:00:00.123Z volume route:/o/:org/topics visit=0 hub=61+',
-    );
-    expect(pageTimeLine(at, 'volume', 'route:/o/:org/topics', 20.5, [{ name: '/v1/a', hubMs: 7 }, blind])).toBe(
-      'PAGE-TIME 2026-12-28T16:00:00.123Z volume route:/o/:org/topics visit=20.5 hub=7+',
+    expect(pageTimeLine(at, 'volume', 'route:/o/:org/topics', null)).toBe(
+      'PAGE-TIME 2026-12-28T16:00:00.123Z volume route:/o/:org/topics visit=-',
     );
   });
 
@@ -130,33 +156,20 @@ describe('the page budget', () => {
       entry('/v1/after', 15, 40.1, 1),
       entry('/v1/edge', 10, 40, 0.1),
     ];
-    expect(waitedOf(entries, 10, 40)).toEqual([
-      { name: '/v1/a', hubMs: 50.4 },
-      { name: '/v1/b', hubMs: null },
-      { name: '/v1/edge', hubMs: 0.1 },
+    const methods = new Map([
+      ['https://hub.test/v1/a?x=1', 'GET'],
+      ['https://hub.test/v1/b', 'POST'],
+    ]);
+    const waited = waitedOf(entries, 10, 40, methods);
+    expect(waited).toEqual([
+      { method: 'GET', name: '/v1/a', hubMs: 50.4 },
+      { method: 'POST', name: '/v1/b', hubMs: null },
+      { method: 'GET', name: '/v1/edge', hubMs: 0.1 },
     ]);
     // content that did not show: every request from the start on counts
-    expect(waitedOf(entries, 10, Infinity).map((request) => request.name)).toContain('/v1/after');
+    expect(waitedOf(entries, 10, Infinity, methods).map((request) => request.name)).toContain('/v1/after');
     expect(visitMs(1000.25, 1100.65)).toBeCloseTo(100.4, 10);
     expect(visitMs(1000.25, null)).toBeNull();
-    const waited = waitedOf(entries, 10, 40);
-    expect(overruns(visitMs(1000.25, 1100.65), waited, PAGE_BUDGET_MS, HUB_BUDGET_MS)).toHaveLength(2);
     expect(violations(visitMs(1000.25, null), waited)).toEqual(['the content did not show', '/v1/b names no hub time']);
-  });
-
-  it('keeps a time just over each bound over it: nothing is rounded before the list judges it', () => {
-    const at = new Date('2026-12-28T16:00:00.123Z');
-    const read = [{ name: '/v1/a', hubMs: 50.4 }];
-    expect(pageTimeLine(at, 'volume', 'route:/community', 100.4, read)).toBe(
-      'PAGE-TIME 2026-12-28T16:00:00.123Z volume route:/community visit=100.4 hub=50.4',
-    );
-    expect(pageTimeLine(at, 'volume-mobile', 'route:/community', 400.4, read)).toBe(
-      'PAGE-TIME 2026-12-28T16:00:00.123Z volume-mobile route:/community visit=400.4 hub=50.4',
-    );
-    expect(overruns(100.4, read, PAGE_BUDGET_MS, HUB_BUDGET_MS)).toEqual([
-      'in-app visit 100.4 ms > 100 ms',
-      '/v1/a 50.4 ms at the hub > 50 ms',
-    ]);
-    expect(overruns(100, [{ name: '/v1/a', hubMs: 50 }], PAGE_BUDGET_MS, HUB_BUDGET_MS)).toEqual([]);
   });
 });

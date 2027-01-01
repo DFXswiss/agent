@@ -485,6 +485,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("vault_send_subject",),
             # what the hub derives from a VM's switch status (KONZEPT E-101, migration 20261229181000_vm_upgrade_shown)
             ("vm_upgrade_shown",),
+            # what the merge constraints of a workgroup are worth now (KONZEPT E-101, migration
+            # 20261231214800_merge_constraints_state): moved by a settings event and by a publication or a dispute
+            ("wg_merge_constraints_state_event",),
+            ("wg_merge_constraints_state_kept",),
             # the note of an archive by a writer that records no move (migration 20261223205700_topic_move: the
             # trigger `workflow_status_archive_noted`)
             ("workflow_status_archive_noted",),
@@ -860,6 +864,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "release_request_one_rollout",  # migration 20261230215000_release_request_one_rollout
         "merge_request_one_rollout_record",  # migration 20261230215100_merge_request_one_rollout_record
         "task_combination_program",  # migration 20261231053644_task_agent_program
+        "wg_merge_constraints_state_event",  # migration 20261231214800_merge_constraints_state
+        "wg_merge_constraints_state_kept",
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

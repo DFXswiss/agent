@@ -220,7 +220,7 @@ On a test hub, `scripts/probes/measure_job_threads.py` records it; passes of 11 
     **Estimate**: some 10 ms in one JSON call.
 - The monitoring overview
   - Where it runs: Request thread.
-  - Time: **Measured**: 43.3 ms of Python in the slowest request ([V57](../../hub-call-inventory/V57.md)).
+  - Time: **Measured**: 43.3 ms of Python in the slowest request ([V57](../../hub-call-inventory/M-PR4525.md)).
 - `GET /v1/me/subscriptions/summary`
   - Where it runs: Request thread, encoded there too.
   - Time: **Measured**: 0.45 s of computing for 200 subscriptions over 90 days (`subscriptions/summary.py`); since then the page reads stored steps in pages.

@@ -1,10 +1,10 @@
 """A test that measures every single request of a route of its table, and every statement behind it, as ADR-1191
-section 2 says, at a volume like production's (rule E-87), and reports each one over 100 ms. It never fails for a time
-over the bound (ADR-3753, `overrun.py`): a test checks what the software does, and the measurement of the response times
-alone judges the rule of 100 ms. What fails it: a wrong answer, a scene or a declared state that is not as built, a row
-of `KNOWN_OVER` that stands for no known violation, and a failure of the hub's measurement itself. Not measured here:
-the other routes (it measures a subset of the inventory's route rows); cold cells with an empty page cache; and the
-tables its scene leaves empty ("The scene of a call").
+section 2 says, at a volume like production's (rule E-87), and reports each one over its maximum. It never fails for a
+time over the bound (ADR-3753, `overrun.py`): a test checks what the software does, and the measurement of the response
+times alone judges the rule. What fails it: a wrong answer, a scene or a declared state that is not as built, a row of
+`KNOWN_OVER` that stands for no known violation, and a failure of the hub's measurement itself. Not measured here: the
+other routes (it measures a subset of the inventory's route rows); cold cells with an empty page cache; and the tables
+its scene leaves empty ("The scene of a call").
 
 **The scene** (`scene.py`): one template task built through the hub's own helpers and copied in SQL to `TASKS` tasks,
 with `PAD_AUDIT` further audit rows, at the counts of production that `scene.PRODUCTION` names with their sources. The
@@ -24,22 +24,25 @@ and replaced before the request): the plans and the catalog of that connection a
 pool's renewal. The cold page cache of the operating system is not produced here (the test cannot restart PostgreSQL
 or drop the caches of a runner); `uncertain` in the report says so.
 
-**The report.** Every call with one request or one statement over 100 ms in any cell is reported: strict, no skip, no
-retry, no threshold above 100 ms, no percentile. A call that is not in `KNOWN_OVER` is named at the end of the output
-as over the bound and not listed (`overrun.report`); no call fails the test for a time (ADR-3753). A call of
-`KNOWN_OVER` - a known violation of this scene with its entry of the inventory (`docs/platform/hub-call-inventory.md`,
-ADR-1191 section 7) - is measured every run with `LISTED_WARM` warm requests and reported at the end of the output
-(section "known violations", one line each: over in this run, k of n, worst request and that request's statement
-profile; or held in this run, 0 of n). Every call's cells stand in one JSON line (`volume-report-json:`, also written
-to the file named by `AGENT_HUB_VOLUME_REPORT` when set). A listed call breaks the bound in rare single requests (each
-row's evidence names how rare); on the same head ae7052b one run saw V1 hold (0 of 370) and the next saw it over (6 of
-370). A call is listed when the inventory names it a violation and a run of this test, on the path the call's row
-measures, showed it over; the inventory says for each what is not known (the code or the machine). Which calls are
-listed is in `KNOWN_OVER` and the inventory, not here. A failure of the hub's measurement itself (`Timings.failures`)
-fails the test in every cell and in the baseline (`measured_whole`).
+**The report.** Every call with one request or one statement over its maximum (`agent_hub.http.maximum`) in any cell is
+reported: strict, no skip, no retry, no threshold of its own, no percentile. A call that is not in `KNOWN_OVER` is named
+at the end of the output as over the bound and not listed (`overrun.report`); no call fails the test for a time
+(ADR-3753). A call of `KNOWN_OVER` - a known violation of this scene with its entry of the inventory
+(`docs/platform/hub-call-inventory.md`, ADR-1191 section 7) - is measured every run with `LISTED_WARM` warm requests and
+reported at the end of the output (section "known violations", one line each: over in this run, k of n, worst request
+and that request's statement profile; or held in this run, 0 of n). Every call's cells stand in one JSON line
+(`volume-report-json:`, also written to the file named by `AGENT_HUB_VOLUME_REPORT` when set). A listed call breaks the
+bound in rare single requests (each row's evidence names how rare); on the same head ae7052b one run saw V1 hold (0 of
+370) and the next saw it over (6 of 370). A call is listed when the inventory names it a violation and a run of this
+test, on the path the call's row measures, showed it over; the inventory says for each what is not known (the code or
+the machine). Which calls are listed is in `KNOWN_OVER` and the inventory, not here; since the maxima of 2026-12-30 it
+is empty. A failure of the hub's measurement itself (`Timings.failures`) fails the test in every cell and in the
+baseline (`measured_whole`).
 
 **The scene of a call.** What each call writes, what it reads and at which scope (from the statement list of one
-request each, `agent_hub.http.timing`, probed on 2026-12-16), in the order the calls are measured ("all" = every call):
+request each, `agent_hub.http.timing`, probed on 2026-12-16), in the order the calls are measured ("all" = every call).
+V3, V4, V8, V12 and V27 name their calls by the entries they had until 2026-12-30; their entry is now `M-PR4525`, which
+keeps these names:
 
 | Call | Writes (its own objects) | Reads | Declared state, asserted before each request |
 |---|---|---|---|
@@ -195,7 +198,6 @@ REPORT_VARIABLE = "AGENT_HUB_VOLUME_REPORT"
 """Names a file for the run's JSON document (for a workflow to keep as an artifact); unset: printed only."""
 PROFILED = 6
 """Statement shapes the report names for the slowest warm request of each call."""
-BOUND = timing.BUDGET_SECONDS
 NOT_CONTRACT = {"contract": False}
 V2_COPY = 100
 """The copy (by its number in the scene, `scene.SPECIAL`) whose live session is V2's own object: a copy of another
@@ -635,12 +637,19 @@ CALLS = (
     Call("V1", "GET", "/v1/device/state", Bench.device_state, ready=Bench.assert_batch, check=Bench.check_state),
     Call("V2", "POST", "/v1/device/outbox", Bench.transition, check=Bench.check_outbox),
     Call(
-        "V3", "GET", "/v1/tasks/{task}/queue", Bench.queue, ready=Bench.assert_template_queue, check=Bench.check_queue
+        "M-PR4525",
+        "GET",
+        "/v1/tasks/{task}/queue",
+        Bench.queue,
+        ready=Bench.assert_template_queue,
+        check=Bench.check_queue,
     ),
-    Call("V4", "GET", "/v1/sessions/{session}", Bench.session, ready=Bench.assert_live, check=Bench.check_session),
+    Call(
+        "M-PR4525", "GET", "/v1/sessions/{session}", Bench.session, ready=Bench.assert_live, check=Bench.check_session
+    ),
     Call("V6", "POST", "/v1/tasks/{task}/prompts", Bench.follow_up, check=Bench.check_follow_up),
     Call(
-        "V8",
+        "M-PR4525",
         "POST",
         "/v1/tasks/{task}/prompts/{event}/withdraw",
         Bench.withdraw,
@@ -648,7 +657,7 @@ CALLS = (
         check=Bench.check_withdraw,
     ),
     Call(
-        "V12",
+        "M-PR4525",
         "GET",
         "/v1/orgs/{org}/session-starts",
         Bench.session_starts,
@@ -663,7 +672,7 @@ CALLS = (
         ready=Bench.assert_created_page,
         check=Bench.check_tasks,
     ),
-    Call("V27", "GET", "/v1/me/host", Bench.host, check=Bench.check_host),
+    Call("M-PR4525", "GET", "/v1/me/host", Bench.host, check=Bench.check_host),
     Call(
         "V33",
         "POST",
@@ -701,29 +710,10 @@ class Known:
     newest run: module docstring)."""
 
 
-KNOWN_OVER: dict[str, Known] = {
-    "GET /v1/device/state": Known(
-        "V1",
-        "2026-12-16, 8286b60, 5 of 370 warm (run 2, worst 148.7 ms, 100 statements 62.3 ms in all; 0 of 5 on fresh"
-        " connections); run 1 on the same head, a machine slow overall: 32 of 370 warm (worst 252.2 ms), 5 of 5 fresh",
-    ),
-    "GET /v1/tasks/{task}/queue": Known(
-        "V3",
-        "2026-12-16, 8286b60, 1 of 20 warm (run 1, a machine slow overall, worst 100.3 ms); run 2 on the same head"
-        " held, 0 of 20",
-    ),
-    "POST /v1/tasks": Known(
-        "V7",
-        "2026-12-16, 55c30f5, 1 of 370 warm (run 6, tasks in the scene's workgroup, worst 112.8 ms); run 7 on the same"
-        " head 1 of 370 (worst 101.5 ms, one statement 63.1 ms)",
-    ),
-    "GET /v1/orgs/{org}/session-starts": Known(
-        "V12",
-        "2026-12-16, 65aabb8, 2 of 20 warm (run 9, the declared page, worst 170.9 ms, one read of the listed tasks"
-        " 62.3 ms); run 8 on the same head held, 0 of 20",
-    ),
-}
-"""The calls of `CALLS` that break the bound in this scene; checked by `tests/platform/test_volume_known_over.py`."""
+KNOWN_OVER: dict[str, Known] = {}
+"""The calls of `CALLS` that break their maximum in this scene; checked by `tests/platform/test_volume_known_over.py`.
+Empty since 2026-12-30: the four calls it named were over the former bound of 100 ms, the slowest with 252.2 ms, and
+each is within its maximum of 500 ms."""
 
 
 def known_rows_hold() -> None:
@@ -908,7 +898,7 @@ def world(hub: Any) -> World:
     return World(hub)
 
 
-def test_every_call_holds_100_ms_at_production_volume(
+def test_every_call_holds_its_maximum_at_production_volume(
     world: World, migrated_db: HubDatabase, hub_pool: ConnectionPool[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     known_rows_hold()
@@ -1003,7 +993,7 @@ def test_every_call_holds_100_ms_at_production_volume(
     assert set(KNOWN_OVER) <= {call.name for call in CALLS}
     known_rows_hold()  # again at the end: the rows the report names as known violations, as the process holds them
     # a call over the bound, listed or not, is reported and fails nothing (ADR-3753, `overrun.py`)
-    overrun.report("calls over 100 ms and not in KNOWN_OVER", sorted(broken - set(KNOWN_OVER)))
+    overrun.report("calls over their maximum and not in KNOWN_OVER", sorted(broken - set(KNOWN_OVER)))
 
 
 def known_lines(call: Call, cells: dict[tuple[str, bool], Cell]) -> list[str]:

@@ -1,4 +1,4 @@
-"""The hub's own read and Ready of the pull requests outside the core repositories hold 100 ms at a production-like
+"""The hub's own read and Ready of the pull requests outside the core repositories hold the maximum at a production-like
 volume (the owner's rule for every Agent API endpoint and every statement, ADR-1191 section 6; switch
 `pull_records_outside_hub`, `agent_hub.records.outside_read`, `outside_ready`, `outside_write`), measured at the hub
 (`agent_hub.http.timing`), from the client's call to its answer, and for the jobs' statements from the call to its rows.
@@ -46,7 +46,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import github_access
 from agent_hub.automerge import hubfacts, store
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.merging import requests
 from agent_hub.operations import limits
 from agent_hub.prflow import live
@@ -83,7 +83,7 @@ from tests.platform.hub.quiet import quiet
 
 PULLS, DUE_EVERY, PENDING_EVERY, OUT_EVERY, CHANGED_EVERY = 20_000, 10, 50, 7, 13
 ROUNDS = 20
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 REPO = "example-org/measured"
 HEAD = "c" * 40
 FACTS: dict[str, Any] = {
@@ -172,7 +172,7 @@ def _target() -> dict[str, Any]:
 
 
 @pytest.mark.timing
-def test_the_hubs_read_and_ready_outside_the_core_repositories_stay_below_100_ms(
+def test_the_hubs_read_and_ready_outside_the_core_repositories_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(live, "WRITER", [EveryOrg(True)])
@@ -291,7 +291,7 @@ def _jobs(ops: Ops, took: dict[str, list[float]]) -> None:
 
 
 @pytest.mark.timing
-def test_the_start_of_the_light_checks_outside_the_core_repositories_stays_below_100_ms(
+def test_the_start_of_the_light_checks_outside_the_core_repositories_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     task, session = ops.session()
@@ -411,7 +411,7 @@ REQUEST_SEED = (
 
 
 @pytest.mark.timing
-def test_the_hubs_merge_outside_the_core_repositories_stays_below_100_ms(
+def test_the_hubs_merge_outside_the_core_repositories_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     task, _session = ops.session()
@@ -510,7 +510,7 @@ its build, due."""
 
 
 @pytest.mark.timing
-def test_the_hubs_merge_of_an_owners_pull_requests_outside_the_core_repositories_stays_below_100_ms(
+def test_the_hubs_merge_of_an_owners_pull_requests_outside_the_core_repositories_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     task, session = ops.session()

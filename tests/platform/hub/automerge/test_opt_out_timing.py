@@ -1,6 +1,6 @@
 """U-HUB-automerge (timing, ADR-695 section 1 amendment of 2026-12-22, ADR-1191; Review 2 of #2085): the statements
-that hold an `off` for the pull request stay within 100 ms at a volume like production's, with involvement rows - the
-volume that made the first form of `store.PULL_OFF` cost the square of a pull request's involvement rows.
+that hold an `off` for the pull request stay within the maximum at a volume like production's, with involvement rows -
+the volume that made the first form of `store.PULL_OFF` cost the square of a pull request's involvement rows.
 
 The workgroup of `test_pr_links_timing.py` (6,000 links, 400 open, 40 tasks), each link with `INVOLVEMENTS` involvement
 rows and their task links of one core pull request, 30 links per pull request with two of them open (sessions of one
@@ -11,7 +11,7 @@ without task links (Review 2 of #2085 at 982bf3ce: the case the set of every hel
 of other workgroups lie in `OTHER_WORKGROUPS` workgroups and `MARKED` open links are marked with the other open link of
 their pull request, as in production: the planner's estimate of a workgroup's links rests on both.
 
-Measured, each call asserted below 100 ms (ADR-1191 section 1): the facts of a batch of open links
+Measured, each call asserted below the maximum (ADR-1191 section 1): the facts of a batch of open links
 (`contexts.linkstates._facts_sql`, a statement of the job `contexts.link_states`; the open list reads the rows it
 stores) and what the rows show of their auto-merge (`store.views`), the links of a report of 50 links (`store.links`,
 `_LINKS`
@@ -19,7 +19,7 @@ with `PULL_OFF`), the executor's check before its write and the opt-out of `gith
 (`merging.requests.PULL_OFF`, `OPT_OUT`), the take-back of a person's `inherit` (`store._TAKE_BACK`, rolled back
 after each call), and a new involvement row with its task link of a link with a setting row, whose trigger
 `core_pull_task_link_pull` keeps the row's pull request (rolled back after each call). Every hub statement of the
-test is held to 100 ms by `tests/platform/hub/statement_budget.py` as well. The maximum, 99th percentile and median
+test is held to the maximum by `tests/platform/hub/statement_budget.py` as well. The maximum, 99th percentile and median
 of each are printed only as an aid for reports."""
 
 from __future__ import annotations
@@ -196,7 +196,7 @@ def timed(call: Any) -> list[float]:
 
 
 @pytest.mark.timing
-def test_holding_an_off_for_the_pull_request_stays_below_100_ms(
+def test_holding_an_off_for_the_pull_request_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     scene, desk = checkpoints.scene, checkpoints.outbox.desk
