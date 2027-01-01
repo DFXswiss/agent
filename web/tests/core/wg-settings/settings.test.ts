@@ -1,6 +1,6 @@
 // Workgroup settings (06-web.md section 8.1, 03-api.md section 9): form parsing with the repository regex and the
 // pattern set, the newest verified `settings.workgroup` event, sealing and sending with the concurrent-edit check.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { openEvent } from '../../../src/core/crypto/event';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { formatTime, parseTime } from '../../../src/core/encoding/time';
@@ -15,7 +15,9 @@ import {
   constraintsBody,
   DEFAULTS,
   publishConstraints,
+  publishNewest,
   mergeValues,
+  parseConstraints,
   parseSettings,
   REPO_RE,
   orderOf,
@@ -168,7 +170,13 @@ describe('saveSettings', () => {
       const event = (body as { events: { event: { header: { id: string } } }[] }).events[0]!.event;
       return { results: [{ id: event.header.id, scope_id: t.wg, scope_seq: 12, replayed: false }] };
     });
-    const saved = await saveSettings(t.context, { org: t.org, wg: t.wg, settings: VALID, base: '' });
+    const { order: saved, scopeSeq } = await saveSettings(t.context, {
+      org: t.org,
+      wg: t.wg,
+      settings: VALID,
+      base: '',
+    });
+    expect(scopeSeq).toBe(12);
     const sent = (
       t.client.of('POST /v1/events')[0]!.body as { events: { event: { header: Record<string, unknown> } }[] }
     ).events[0]!.event;
@@ -197,7 +205,8 @@ describe('saveSettings', () => {
     });
     t.client.on(`PUT /v1/workgroups/${t.wg}/merge-constraints`, () => ({}));
     const settings = { ...VALID, merge_criteria: { github_approvals: 2 }, separate_duties: true };
-    await saveSettings(t.context, { org: t.org, wg: t.wg, settings, base: '' });
+    const { publication } = await saveSettings(t.context, { org: t.org, wg: t.wg, settings, base: '' });
+    expect(publication).toEqual({ published: true });
     const sent = (t.client.of('POST /v1/events')[0]!.body as { events: { event: { header: { id: string } } }[] })
       .events[0]!.event;
     expect(t.client.of(`PUT /v1/workgroups/${t.wg}/merge-constraints`).map((call) => call.body)).toEqual([
@@ -211,18 +220,23 @@ describe('saveSettings', () => {
     ]);
   });
 
-  it('keeps the save when the hub refuses the constraints', async () => {
+  it('names a stored event whose constraints the hub refused, with its reason', async () => {
     const t = await taskWorld();
     t.client.on('POST /v1/events', (body) => {
       const event = (body as { events: { event: { header: { id: string } } }[] }).events[0]!.event;
       return { results: [{ id: event.header.id, scope_id: t.wg, scope_seq: 3, replayed: false }] };
     });
     t.client.on(`PUT /v1/workgroups/${t.wg}/merge-constraints`, () => {
-      throw new HubError('conflict', 409);
+      throw new HubError('conflict', 409, { reason: 'settings_stale' });
     });
-    await expect(publishConstraints(t.context, t.wg, DEFAULTS, 3, 'e')).resolves.toBe(false);
     const saved = await saveSettings(t.context, { org: t.org, wg: t.wg, settings: DEFAULTS, base: '' });
-    expect(saved).toContain(' ');
+    expect(saved).toEqual({
+      order: expect.stringContaining(' ') as unknown,
+      scopeSeq: 3,
+      publication: { published: false, reason: 'settings_stale' },
+    });
+    // a refusal is final: nothing is asked again
+    expect(t.client.of(`PUT /v1/workgroups/${t.wg}/merge-constraints`)).toHaveLength(1);
     expect(t.ingested).toHaveLength(1);
     expect(constraintsBody(DEFAULTS, 0, null)).toEqual({
       scope_seq: 0,
@@ -251,12 +265,12 @@ describe('saveSettings', () => {
       base: older,
       overwrite: true,
     });
-    expect(saved > orderOf(selectCurrent(t.wg)(t.store.getState()))).toBe(true);
+    expect(saved.order > orderOf(selectCurrent(t.wg)(t.store.getState()))).toBe(true);
     // the form started from the newest event: no conflict
     const shown = orderOf(selectCurrent(t.wg)(t.store.getState()));
-    await expect(saveSettings(t.context, { org: t.org, wg: t.wg, settings: VALID, base: shown })).resolves.toEqual(
-      expect.any(String),
-    );
+    await expect(
+      saveSettings(t.context, { org: t.org, wg: t.wg, settings: VALID, base: shown }),
+    ).resolves.toMatchObject({ scopeSeq: 7 });
   });
 
   it('signs now, but after the latest signed event when this clock is behind it', async () => {
@@ -416,8 +430,198 @@ describe('saveSettings', () => {
     const sent = (
       t.client.of('POST /v1/events')[0]!.body as { events: { event: { header: Record<string, unknown> } }[] }
     ).events[0]!.event;
-    expect(saved).toBe(`${sent.header.ts as string} ${sent.header.id as string}`);
+    expect(saved.order).toBe(`${sent.header.ts as string} ${sent.header.id as string}`);
+    expect(saved.publication).toEqual({ published: false, reason: 'unauthorized' });
+    expect(t.client.of(`PUT /v1/workgroups/${t.wg}/merge-constraints`)).toEqual([]);
     expect(t.ingested).toEqual([]);
+  });
+
+  it('reads nothing in after a sign-out while the constraints are published', async () => {
+    const t = await taskWorld();
+    t.client.on('POST /v1/events', (body) => {
+      const event = (body as { events: { event: { header: { id: string } } }[] }).events[0]!.event;
+      return { results: [{ id: event.header.id, scope_id: t.wg, scope_seq: 12 }] };
+    });
+    t.client.on(`PUT /v1/workgroups/${t.wg}/merge-constraints`, () => {
+      t.store.reset();
+      return {};
+    });
+    const saved = await saveSettings(t.context, { org: t.org, wg: t.wg, settings: VALID, base: '' });
+    expect(saved.publication).toEqual({ published: true });
+    expect(t.ingested).toEqual([]);
+  });
+});
+
+describe('publishConstraints', () => {
+  const PAUSES = [1, 1];
+  const put = (t: TaskWorld) => `PUT /v1/workgroups/${t.wg}/merge-constraints`;
+  /** The hub fails with each of `failures` in turn, then takes the publication. */
+  const failing = (t: TaskWorld, ...failures: Error[]) =>
+    t.client.on(put(t), () => {
+      const failure = failures.shift();
+      if (failure !== undefined) throw failure;
+      return {};
+    });
+
+  it('asks again after a failure that may pass, with the same event and values', async () => {
+    for (const failure of [
+      new HubError('unavailable', 0),
+      new HubError('unavailable', 503),
+      new HubError('internal', 500),
+      new HubError('rate_limited', 429),
+    ]) {
+      const t = await taskWorld();
+      failing(t, failure);
+      await expect(publishConstraints(t.context, t.wg, VALID, 3, 'e', PAUSES)).resolves.toEqual({ published: true });
+      const sent = t.client.of(put(t)).map((call) => call.body);
+      expect(sent).toEqual([constraintsBody(VALID, 3, 'e'), constraintsBody(VALID, 3, 'e')]);
+    }
+  });
+
+  it('gives up after a bounded number of attempts and names the code', async () => {
+    const t = await taskWorld();
+    failing(t, ...Array.from({ length: 9 }, () => new HubError('unavailable', 503)));
+    await expect(publishConstraints(t.context, t.wg, VALID, 3, 'e', PAUSES)).resolves.toEqual({
+      published: false,
+      reason: 'unavailable',
+    });
+    expect(t.client.of(put(t))).toHaveLength(3);
+  });
+
+  it('takes a refusal, an answer that does not verify and a long wait as final', async () => {
+    for (const [failure, reason] of [
+      [new HubError('conflict', 409, { reason: 'constraints_mismatch' }), 'constraints_mismatch'],
+      [new HubError('conflict', 409, { reason: 'not_settings_author' }), 'not_settings_author'],
+      [new HubError('conflict', 409, { reason: 'something_new' }), 'conflict'],
+      [new HubError('forbidden', 403), 'forbidden'],
+      [new HubError('signature_invalid', 503), 'signature_invalid'],
+      [new HubError('rate_limited', 429, null, 60), 'rate_limited'],
+      [new Error('unexpected'), 'unavailable'],
+    ] as const) {
+      const t = await taskWorld();
+      failing(t, failure);
+      await expect(publishConstraints(t.context, t.wg, VALID, 3, 'e', PAUSES)).resolves.toEqual({
+        published: false,
+        reason,
+      });
+      expect(t.client.of(put(t))).toHaveLength(1);
+    }
+  });
+
+  it('asks nothing again after a sign-out', async () => {
+    const t = await taskWorld();
+    t.client.on(put(t), () => {
+      t.store.reset();
+      throw new HubError('unavailable', 0);
+    });
+    await expect(publishConstraints(t.context, t.wg, VALID, 3, 'e', PAUSES)).resolves.toMatchObject({
+      published: false,
+    });
+    expect(t.client.of(put(t))).toHaveLength(1);
+  });
+
+  it('ends an attempt the hub never answers and counts it as lost', async () => {
+    const t = await taskWorld();
+    vi.useFakeTimers();
+    try {
+      const client = {
+        request: (_method: string, _target: string, options: { signal?: AbortSignal } = {}) =>
+          new Promise<unknown>((_, reject) => {
+            options.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          }),
+      };
+      const outcome = publishConstraints({ ...t.context, client }, t.wg, VALID, 3, 'e', []);
+      await vi.advanceTimersByTimeAsync(8000);
+      await expect(outcome).resolves.toEqual({ published: false, reason: 'unavailable' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('the constraints the hub keeps', () => {
+  const kept = (seq: number, disputed = false) => ({ scope_seq: seq, current: true, disputed });
+
+  it('takes the state the hub names', () => {
+    for (const state of ['current', 'stale', 'disputed', 'unpublished']) {
+      expect(parseConstraints({ constraints: kept(4), newest_seq: 4, state })).toEqual({ state, newestSeq: 4 });
+    }
+  });
+
+  it('works out no state where the hub names none or an unknown one (KONZEPT E-101)', () => {
+    for (const constraints of [null, kept(3), kept(4), kept(4, true)]) {
+      for (const named of [{}, { state: null }, { state: 'paused' }]) {
+        expect(parseConstraints({ constraints, newest_seq: 4, ...named })).toEqual({ state: null, newestSeq: 4 });
+      }
+    }
+  });
+
+  it('refuses an answer of another form', () => {
+    for (const answer of [null, {}, { constraints: null, newest_seq: -1, state: 'current' }, { state: 'current' }]) {
+      expect(() => parseConstraints(answer)).toThrow(HubError);
+    }
+  });
+});
+
+describe('publishNewest', () => {
+  const path = (t: TaskWorld) => `/v1/workgroups/${t.wg}/merge-constraints`;
+  const hub = (t: TaskWorld, newest: number) => {
+    t.client.on(`GET ${path(t)}`, () => ({ constraints: null, newest_seq: newest, state: 'stale' }));
+    t.client.on(`PUT ${path(t)}`, () => ({}));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null }));
+  };
+  const sent = (t: TaskWorld) => t.client.of(`PUT ${path(t)}`).map((call) => call.body);
+  /** The outcome names the settings event it was for. */
+  const published = (scopeSeq: number) => ({ scopeSeq, publication: { published: true } });
+
+  it('publishes the settings of exactly the newest event without a new event', async () => {
+    const t = await taskWorld();
+    hub(t, 5);
+    putEvents(t.store, t.wg, [entry(t, 4, DEFAULTS), entry(t, 5, VALID)]);
+    await expect(publishNewest(t.context, t.org, t.wg)).resolves.toEqual(published(5));
+    expect(sent(t)).toEqual([constraintsBody(VALID, 5, 's5')]);
+    expect(t.client.of('POST /v1/events')).toEqual([]);
+  });
+
+  it('publishes the defaults of a workgroup without settings', async () => {
+    const t = await taskWorld();
+    hub(t, 0);
+    await expect(publishNewest(t.context, t.org, t.wg)).resolves.toEqual(published(0));
+    expect(sent(t)).toEqual([constraintsBody(DEFAULTS, 0, null)]);
+  });
+
+  it('pulls the settings again when the hub holds a newer event', async () => {
+    const t = await taskWorld();
+    hub(t, 6);
+    putEvents(t.store, t.wg, [entry(t, 5, DEFAULTS)]);
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      putEvents(t.store, t.wg, [entry(t, 6, VALID)]);
+      return { events: [], next_after: null };
+    });
+    await expect(publishNewest(t.context, t.org, t.wg)).resolves.toEqual(published(6));
+    expect(sent(t)).toEqual([constraintsBody(VALID, 6, 's6')]);
+  });
+
+  it('publishes nothing for settings it does not hold or cannot read', async () => {
+    const t = await taskWorld();
+    hub(t, 6);
+    putEvents(t.store, t.wg, [entry(t, 5, VALID)]);
+    const unread = { scopeSeq: 6, publication: { published: false, reason: 'settings_unread' } };
+    await expect(publishNewest(t.context, t.org, t.wg)).resolves.toEqual(unread);
+    putEvents(t.store, t.wg, [entry(t, 6, { junk: true })]);
+    await expect(publishNewest(t.context, t.org, t.wg)).resolves.toEqual(unread);
+    expect(sent(t)).toEqual([]);
+  });
+
+  it('names the failure of the read before it', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET ${path(t)}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    await expect(publishNewest(t.context, t.org, t.wg)).resolves.toEqual({
+      scopeSeq: null,
+      publication: { published: false, reason: 'unavailable' },
+    });
   });
 });
 
