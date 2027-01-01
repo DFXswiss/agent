@@ -208,9 +208,7 @@ SUMMARY: LiteralString = (
     + " FROM hub.core_pull p"
     " WHERE p.repo_id = r.id AND p.state = 'open') c"
     " CROSS JOIN LATERAL (SELECT count(*) AS merge_ready FROM hub.core_pull p"
-    " WHERE p.repo_id = r.id AND p.state = 'open' AND "
-    + READY
-    + ") m"
+    " WHERE p.repo_id = r.id AND p.state = 'open' AND " + READY + ") m"
     " CROSS JOIN LATERAL (SELECT coalesce(jsonb_agg(jsonb_build_object('name', b.name, 'head_sha', b.head_sha,"
     " 'ci', b.ci, 'ci_counts', b.ci_counts, 'read_at', b.read_at) ORDER BY b.listed_at, b.name), '[]'::jsonb)"
     " AS branches FROM hub.core_branch b WHERE b.repo_id = r.id AND b.unlisted_at IS NULL) b"
