@@ -115,7 +115,7 @@ def test_a_process_whose_connection_broke_connects_again_and_keeps_the_jobs_runn
 ) -> None:
     runs = Runs()
     connected: list[int] = []
-    hub = of(hub_config, HUB, runs.lanes(HUB), on_connected=lambda: connected.append(1))
+    hub = of(hub_config, HUB, runs.lanes(HUB), on_connected=lambda _own: connected.append(1))
     with started(hub):
         until(lambda: hub.held == ALL)
         before = hub.pid
@@ -173,13 +173,49 @@ def test_a_mirror_process_that_is_not_ready_takes_nothing_from_the_hub(hub_confi
     ready = threading.Event()
     hub = of(hub_config, HUB, runs.lanes(HUB))
     looks: list[int] = []
-    mirror = of(hub_config, MIRROR, runs.lanes(MIRROR), ready=ready.is_set, on_tick=lambda: looks.append(1))
+    mirror = of(hub_config, MIRROR, runs.lanes(MIRROR), ready=ready.is_set, on_tick=lambda _own: looks.append(1))
     with started(hub, mirror):
         until(lambda: hub.held == ALL and len(looks) >= 3)
         assert not mirror.present
         assert mirror.held == frozenset()
         ready.set()
         until(lambda: mirror.held == ALL)
+
+
+def test_a_mirror_process_that_is_ready_no_longer_gives_the_jobs_back_to_the_hub(
+    hub_config: HubConfig, writer: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The hub steps in at once for every job whose pass does not run there, and for that one after its pass. Ready
+    again, the mirror process takes over again."""
+    name = LANE_JOBS[0]
+    ready, began, free = threading.Event(), threading.Event(), threading.Event()
+    ready.set()
+
+    def long(_context: Any) -> None:
+        began.set()
+        assert free.wait(30)
+
+    runs = Runs()
+    lanes = [lane for lane in runs.lanes(MIRROR) if lane.job.name != name]
+    hub = of(hub_config, HUB, runs.lanes(HUB))
+    mirror = of(hub_config, MIRROR, [Lane(Job(name, 0.02, long), None), *lanes], ready=ready.is_set)
+    with started(mirror):
+        until(lambda: mirror.held == ALL)
+        assert began.wait(30)
+        with started(hub):
+            until(lambda: hub.pid is not None)
+            ready.clear()
+            until(lambda: hub.held == ALL - {name})
+            until(lambda: runs.of(HUB) == ALL - {name})
+            until(lambda: not mirror.present and mirror.held == {name})
+            assert not duty.mirror_present(writer)
+            free.set()
+            until(lambda: hub.held == ALL)
+            until(lambda: mirror.held == frozenset())
+            ready.set()
+            until(lambda: mirror.held == ALL)
+            until(lambda: hub.held == frozenset())
+    assert "is ready no longer" in caplog.text
 
 
 def test_the_hub_gives_a_duty_back_only_after_its_running_pass(
@@ -240,7 +276,7 @@ def test_a_quiet_holder_keeps_its_session_and_its_duties(
     monkeypatch.setattr(duty, "IDLE_SECONDS", 1)
     monkeypatch.setattr(duty, "TICK_SECONDS", 0.1)
     connected: list[int] = []
-    holder = of(hub_config, role, Runs().lanes(role), on_connected=lambda: connected.append(1))
+    holder = of(hub_config, role, Runs().lanes(role), on_connected=lambda _own: connected.append(1))
     keys = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = %s AND granted AND pid = %s"
     with started(holder):
         until(lambda: holder.held == ALL)
@@ -248,6 +284,32 @@ def test_a_quiet_holder_keeps_its_session_and_its_duties(
         time.sleep(3.5)
         assert (holder.pid, holder.held, len(connected)) == (pid, ALL, 1)
         assert writer.execute(keys, (LOCK_CLASS, pid)).fetchone() == (len(ALL) + (role == MIRROR),)
+
+
+def test_a_failed_statement_after_a_look_costs_neither_the_session_nor_a_duty(
+    hub_config: HubConfig, writer: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """`on_tick` uses the duty's own connection, whose session holds the locks: an error of the database there leaves
+    the same backend with every lock, and the jobs run on."""
+    runs = Runs()
+    connected: list[int] = []
+    failed: list[int] = []
+
+    def tick(own: psycopg.Connection[Any]) -> None:
+        failed.append(1)
+        own.execute("SELECT 1/0")
+
+    mirror = of(hub_config, MIRROR, runs.lanes(MIRROR), on_connected=lambda _own: connected.append(1), on_tick=tick)
+    keys = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = %s AND granted AND pid = %s"
+    with started(mirror):
+        until(lambda: mirror.held == ALL)
+        pid, looks, seen = mirror.pid, len(failed), len(runs.seen)
+        until(lambda: len(failed) >= looks + 3)
+        assert (mirror.pid, mirror.held, mirror.present, len(connected)) == (pid, ALL, True, 1)
+        assert writer.execute(keys, (LOCK_CLASS, pid)).fetchone() == (len(ALL) + 1,)
+        until(lambda: len(runs.seen) > seen + 10)
+    assert "was not handled" in caplog.text
+    assert "the duties are given up" not in caplog.text
 
 
 def test_a_holder_whose_lock_is_gone_gives_its_duties_up_and_takes_them_again(
@@ -261,10 +323,10 @@ def test_a_holder_whose_lock_is_gone_gives_its_duties_up_and_takes_them_again(
         connections.append(psycopg.connect(**options))
         return connections[-1]
 
-    def tick() -> None:
+    def tick(own: psycopg.Connection[Any]) -> None:
         if loses.is_set():
             loses.clear()
-            connections[-1].execute("SELECT pg_advisory_unlock_all()")
+            own.execute("SELECT pg_advisory_unlock_all()")
 
     mirror = of(hub_config, MIRROR, Runs().lanes(MIRROR), connect=connect, on_tick=tick)
     with started(mirror):

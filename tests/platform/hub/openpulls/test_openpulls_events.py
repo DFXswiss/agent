@@ -30,8 +30,8 @@ from agent_hub.operations.steps import FINISHED_SIGNAL
 from agent_hub.pulls import told
 from agent_hub.sessions.transitions import RESTED_SIGNAL
 from tests.platform.hub.conftest import uuid7
-from tests.platform.hub.held_lock import held
-from tests.platform.hub.openpulls.test_openpulls import HEAD, LATER, NUMBER, _now, _orders, _session, _sweep
+from tests.platform.hub.held_lock import brief, held, passes_until, queued
+from tests.platform.hub.openpulls.test_openpulls import HEAD, LATER, NUMBER, REPO, _now, _orders, _session, _sweep
 from tests.platform.hub.openpulls.test_wakes import (
     UNFINISHED,
     Scene,
@@ -473,17 +473,30 @@ def test_a_held_audit_lock_leaves_the_order_and_the_status_over(ops: Ops) -> Non
     assert attention_jobs.FOLLOWED.left() == {}
 
 
-def test_an_order_under_a_held_audit_lock_is_tried_again_soon(ops: Ops) -> None:
-    """The decision only tries the audit lock (`watch._task_free`): its next try is a deadline, a second later."""
+def test_an_order_under_a_held_audit_lock_comes_with_the_next_pass(ops: Ops) -> None:
+    """The decision waits for the audit lock only for a moment, and the next pass takes it without a new note."""
     scene = _finished(ops)
     at = scene.ended + LATER
     told.announce([_key(scene)])
     with held(ops.hub.pool):
-        assert _step(ops, at) == {"busy": 1}
-        assert _sweep(ops, at) == {"busy": 1}
+        assert brief(lambda: _step(ops, at)) == {}
+        assert brief(lambda: _sweep(ops, at)) == {}
     assert _kinds(ops, scene) == []
-    assert _due(scene) == at + noted.AGAIN
-    assert _step(ops, at + noted.AGAIN) == {"notice": 1}  # nobody noted anything
+    assert list(jobs.NOTED_LEFT.left()) == list(jobs.LEFT.left()) == [_key(scene)]
+    assert _step(ops, at) == {"notice": 1}
+    assert jobs.NOTED_LEFT.left() == {}
+    assert _sweep(ops, at) == {"told": 1}
+
+
+def test_the_events_give_every_order_once_while_writers_queue_for_the_audit_lock(ops: Ops) -> None:
+    """ADR-4716 section 7, as for the sweep: the lock is never free, and each left-over decision waits longer."""
+    scenes = [_idle(ops, name=f"{REPO}-{index}") for index in range(3)]
+    at = max(_after(ops, scene) for scene in scenes)
+    told.announce([_key(scene) for scene in scenes])
+    with queued(ops.hub.config.database):
+        passes_until(lambda: all(_kinds(ops, scene) for scene in scenes), lambda: _step(ops, at))
+    assert _sweep(ops, at) == {"told": len(scenes)}
+    assert [len(_kinds(ops, scene)) for scene in scenes] == [1] * len(scenes)
 
 
 def test_a_decision_another_lock_refused_comes_first_in_the_next_pass(

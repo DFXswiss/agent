@@ -142,11 +142,6 @@ step (a monitor run wakes it all the same).
 The hub stores it with the step (`agent_hub.sessions.transitions`), since the step or a later one overwrites
 what it is made of: a session that ends or is paused again takes the end of its last hold with it (Review 2 of
 #3212)."""
-CONNECTED_SQL = (
-    "SELECT device_id FROM hub.device_presence WHERE disconnected_at IS NULL AND last_heartbeat_at > %s"
-    " ORDER BY device_id"
-)
-"""The devices with a heartbeat after a moment whose connection has not ended."""
 TAKEN_SQL = (
     "SELECT s.device_id::text, s.id::text, s.depth, t.state, t.received_at, t.ready_since"
     " FROM hub.session_transition t JOIN hub.session s ON s.id = t.session_id"
@@ -331,13 +326,11 @@ def measure(connection: Connection, now: datetime, online_after: datetime) -> di
 
 def behind(connection: Connection, now: datetime, online_after: datetime) -> dict[str, float]:
     """The connected devices whose reports run more than `BEHIND_SECONDS` behind at the hub's time `now`, each with the
-    seconds (`watchdog.report_lag`, which caps them). Read per device, so each statement stays small however many
-    devices are connected."""
+    seconds (`watchdog.report_lags`, which caps them)."""
     from agent_hub.failover import watchdog  # noqa: PLC0415 - the failover area imports the scheduler
 
-    devices = connection.execute(CONNECTED_SQL, (online_after,)).fetchall()
-    lags = {str(device): watchdog.report_lag(connection, device, now).total_seconds() for (device,) in devices}
-    return {device: lag for device, lag in lags.items() if lag > BEHIND_SECONDS}
+    lags = watchdog.report_lags(connection, now, online_after)
+    return {device: lag.total_seconds() for device, lag in lags.items() if lag.total_seconds() > BEHIND_SECONDS}
 
 
 def _taken_up(queue: prompts.Routed, state: str, at: datetime) -> prompts.Prompt | None:

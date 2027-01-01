@@ -186,6 +186,10 @@ def test_a_red_run_whose_workflow_run_is_still_going_waits_for_its_end() -> None
         ({notes(1): [], RUNS: {"workflow_runs": [workflow(50, 1), workflow(51, 1)]}}, [run_(1)], {}),
         ({notes(1): [], RUNS: {"workflow_runs": [{**workflow(50, 1), "id": "x"}]}}, [run_(1)], {}),
         ({notes(1): [], RUNS: {"workflow_runs": [{**workflow(50, 1), "run_attempt": 0}]}}, [run_(1)], {}),
+        # an ID out of form names no workflow run; red before, also for a suite out of form (`hubfacts.ODD_SUITE`)
+        ({notes(1): [], RUNS: {"workflow_runs": [{**workflow(50, 1), "id": True}]}}, [run_(1)], {}),
+        ({notes(1): [], RUNS: {"workflow_runs": [workflow(0, 1)]}}, [run_(1)], {}),
+        ({notes(1): [], RUNS: {"workflow_runs": [workflow(50, 0)]}}, [run_(1, suite=0)], {}),
         ({notes(1): [], RUNS: GitHubAppError("unavailable", 502)}, [run_(1)], {}),
         # something else is red as well: the model has to look anyway
         ({notes(1): []}, [run_(1)], {"merge_runs": [run_(9, suite=None)]}),

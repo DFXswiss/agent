@@ -241,7 +241,7 @@ The pass of every minute was the way by which a change reached the guard and the
 - **Without an event** stay the status of a pull request outside the core repositories and a wait whose end a runner never reported: the minute pass corrects them, and the warning names the first ones.
   What the hub works out from several rows, such as the place in the merge queue, reaches the guard with the pass of `coordinator.next_steps` every five seconds.
 - A decision waits for a lock only for a moment; one left over comes first in a pass that follows soon ([ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7).
-  The audit lock and the task are only tried; while another writer holds one, the decision alone is repeated a second later.
+  The task is only tried; while another writer holds it, the decision alone is repeated a second later.
 - Not chosen: a shorter interval of the pass, since it stays a timer and reads every open pull request each time, and a decision inside the write that changed something, since that write would then wait for it.
 
 ## Consequences

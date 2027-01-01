@@ -15,7 +15,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-import psycopg
 import pytest
 
 from agent_hub.attention import jobs as attention_jobs
@@ -30,7 +29,7 @@ from agent_hub.pulls import shown
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.prompts import TYPED_TURN
 from agent_hub.supervision import facts, rules
-from tests.platform.hub.held_lock import brief, held
+from tests.platform.hub.held_lock import brief, held, passes_until, queued
 from tests.platform.hub.openpulls.test_openpulls import (
     HEAD,
     LATER,
@@ -125,11 +124,11 @@ def _own(ops: Ops, repo: str) -> bool:
     return found.own
 
 
-def _idle(ops: Ops, author: str = APP) -> Scene:
+def _idle(ops: Ops, author: str = APP, name: str = REPO) -> Scene:
     ended = _now(ops)
     task, session = ops.session()
     ops.desk.transition(session, "idle")
-    scene = Scene(task, session, _opened_by(ops, _pull(ops, task, role=None), author), ended)
+    scene = Scene(task, session, _opened_by(ops, _pull(ops, task, role=None, name=name), author), ended)
     _head(ops, scene, "created", ended - timedelta(hours=1))
     return scene
 
@@ -1000,16 +999,32 @@ def test_the_guard_holds_no_lock_a_review_waits_for(ops: Ops) -> None:
 
 
 def test_a_held_audit_lock_neither_holds_the_sweep_nor_loses_an_order(ops: Ops) -> None:
-    """ADR-4716 section 7. Red before: the pass waited for the audit lock without a bound. Now it only tries the lock
-    (`watch._task_free`)."""
+    """ADR-4716 section 7. Red before: the pass waited for the audit lock without a bound."""
     scene = _idle(ops)
     _shown(ops, scene, "draft")
     at = scene.ended + LATER
     with held(ops.hub.pool):
-        assert brief(lambda: _sweep(ops, at)) == {"busy": 1}
+        assert brief(lambda: _sweep(ops, at)) == {}
+    assert jobs.LEFT.left() == {(UUID(scene.repo), NUMBER): 1}
     assert _kinds(ops, scene) == []
     assert _sweep(ops, at) == {"notice": 1}
+    assert jobs.LEFT.left() == {}
     assert _kinds(ops, scene) == [("notice", "draft")]
+
+
+def test_the_sweep_gives_every_order_once_while_writers_queue_for_the_audit_lock(ops: Ops) -> None:
+    """ADR-4716 section 7: the audit lock is never free and several writers wait for it; every pull request gets its
+    notice all the same, and none a second one. Red before: a decision only tried the lock, so it ended as `busy`
+    and was not left over for a pass that waits longer."""
+    scenes = [_idle(ops, name=f"{REPO}-{index}") for index in range(3)]
+    for scene in scenes:
+        _shown(ops, scene, "draft")
+    at = scenes[-1].ended + LATER
+    with queued(ops.hub.config.database):
+        passes_until(lambda: all(_kinds(ops, scene) for scene in scenes), lambda: _sweep(ops, at))
+    assert _sweep(ops, at) == {"told": len(scenes)}
+    assert jobs.LEFT.left() == {}
+    assert [_kinds(ops, scene) for scene in scenes] == [[("notice", "draft")]] * len(scenes)
 
 
 def test_a_pull_request_left_over_is_decided_although_the_pass_went_on(
@@ -1020,17 +1035,10 @@ def test_a_pull_request_left_over_is_decided_although_the_pass_went_on(
     _shown(ops, scene, "draft")
     at = scene.ended + LATER
     monkeypatch.setattr(jobs, "SWEEP_LIMIT", 1)
-
-    def refused(*_args: Any, **_named: Any) -> Any:
-        raise psycopg.errors.LockNotAvailable
-
-    with monkeypatch.context() as patch:
-        patch.setattr(store, "step", refused)
+    with held(ops.hub.pool):
         assert _sweep(ops, at) == {}
     assert jobs._after[0] == (UUID(scene.repo), NUMBER)
-    assert jobs.LEFT.left() == {(UUID(scene.repo), NUMBER): 1}
     assert _sweep(ops, at) == {"notice": 1}
-    assert jobs.LEFT.left() == {}
 
 
 def test_a_pull_request_that_was_closed_meanwhile_waits_anew(ops: Ops) -> None:

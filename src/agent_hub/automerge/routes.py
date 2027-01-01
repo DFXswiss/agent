@@ -123,6 +123,8 @@ def _set_link(
         held = outside_hold.moved(connection)
     # after the commit: the open page of a pull request outside the core list whose hold the setting ended (E-105)
     frames.send(held)
+    if held:
+        outside_hold.wake()  # the holds beyond those the setting wrote itself
     # the lists show the stored auto-merge of the links (`agent_hub.contexts.linkstates`): stored before the answer
     linkstates.store_later(context.pool, wg, touched, now=now, online=context.config.device_online_seconds)
     # after the commit: a taken-back `off`, new conditions or the end of a wait for a person (`personwaits.end`) let
@@ -272,6 +274,7 @@ async def put_merge_owner(
     if changed:
         frames.send([org_id])  # after the commit: what the pull request pages say of a waiting merge changed
         hubdecide.again(every=True)  # and what waited for the person's setting is decided again at once
+        outside_hold.wake()  # who can merge a held pull request of the person outside the core list
     return answer
 
 

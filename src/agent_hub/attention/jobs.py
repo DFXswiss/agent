@@ -53,6 +53,7 @@ from agent_hub.attention.derive import (
     PULL_LACKS,
     PULLS_UNFINISHED,
     PULLS_UNHEARD,
+    RESTS,
 )
 from agent_hub.jobs import Job
 from agent_hub.jobs.turns import REFUSED, Turns, bound
@@ -128,8 +129,8 @@ _PULLED = (
 """The records of rule 6 that name a pull request or could: those of an idle task with an open link."""
 _HOLDING = (PULLS_UNFINISHED[1], PULLS_UNHEARD[1])
 """The reasons of rule 6 that come before what a pull request lacks."""
-PULL_REASONS = (MERGE[1], IDLE, *_HOLDING, *PULL_LACKS)
-"""The reasons of rule 6: what the status of an idle task says of its pull requests, or that nothing is open."""
+PULL_REASONS = (MERGE[1], *RESTS, *_HOLDING, *PULL_LACKS)
+"""The reasons of rule 6: what the status of an idle task says of its pull requests, or that it names none (`RESTS`)."""
 
 
 def _moved(connection: Any, now: datetime) -> dict[UUID, str]:
@@ -148,8 +149,10 @@ def _moved(connection: Any, now: datetime) -> dict[UUID, str]:
 
 def _differs(reason: str, lack: str | None) -> bool:
     """The record's reason no longer says what the pull requests of its task lack; one of `_HOLDING` holds until no
-    agent has the next step any more (`NO_AGENT_STEP`)."""
-    return lack in NO_AGENT_STEP if reason in _HOLDING else (lack or IDLE) != reason
+    agent has the next step any more (`NO_AGENT_STEP`), and one of `RESTS` names no pull request, as `IDLE`."""
+    if reason in _HOLDING:
+        return lack in NO_AGENT_STEP
+    return (lack or IDLE) != (IDLE if reason in RESTS else reason)
 
 
 def recheck(context: Any) -> int:

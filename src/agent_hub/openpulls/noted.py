@@ -34,7 +34,7 @@ AGAIN = timedelta(seconds=1)
 PARKED = "parked"
 """The pull request waits for the facts of its newest change, whose build notes it; the sweep leaves it to the job."""
 RETRY = "retry"
-"""Only the decision of the guard is repeated: another writer held the task or the audit lock."""
+"""Only the decision of the guard is repeated: another writer held the task or the pull request."""
 Deadline = tuple[datetime, str | None]
 """When a pull request is due, and why: `PARKED`, `RETRY` or None."""
 

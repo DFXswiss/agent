@@ -96,6 +96,13 @@ class Job:
     at_start: bool = False
     wakeable: bool = False
     """Whether `wake` begins its next pass before its interval ends (module docstring, "Woken by an event")."""
+    on_duty: Callable[[], object] | None = None
+    """Called each time a lane takes the job, before its next pass (`agent_hub.mirror.lane.Lane.begin`), on another
+    thread than the passes, one of which may still run: it only notes that, and neither waits nor fails. This runner
+    never calls it."""
+    on_halt: Callable[[], object] | None = None
+    """What a lane does once no further pass of the job begins there (`agent_hub.mirror.lane`), on the thread of the
+    passes: give back what the job keeps between them. This runner never calls it."""
 
     def __post_init__(self) -> None:
         if _NAME_RE.fullmatch(self.name) is None:
@@ -109,6 +116,17 @@ _LOOPS: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Event]] = {}
 _NEXT: dict[str, float] = {}
 """The seconds the running pass of a wakeable job asked its loop to wait at most (`next_pass`), by the job's name."""
 _LOOPS_LOCK = threading.Lock()
+_WAKES: dict[str, int] = {}
+"""How often `wake` was called for each job in this process (`wakes`), under `_LOOPS_LOCK`."""
+
+
+def wakes(name: str) -> int:
+    """How often `wake` was called for the job `name` in this process, with or without a running loop of it. A pass
+    cannot see whether a wake or its interval began it; a job whose timed pass is only the safety net of its events
+    compares this number from pass to pass to tell what the events brought from what its timer found
+    (`agent_hub.webhooks.relay.run_job`)."""
+    with _LOOPS_LOCK:
+        return _WAKES.get(name, 0)
 
 
 def wake(name: str, after: float = 0.0) -> bool:
@@ -116,6 +134,7 @@ def wake(name: str, after: float = 0.0) -> bool:
     event"); on any thread, after the commit of what the pass is to read. Whether a loop of the job runs in this
     process."""
     with _LOOPS_LOCK:
+        _WAKES[name] = _WAKES.get(name, 0) + 1
         found = _LOOPS.get(name)
     if found is None:
         return False

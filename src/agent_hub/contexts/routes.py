@@ -77,7 +77,7 @@ from agent_hub.pulls import age as pull_age
 from agent_hub.pulls import core_repos, device_pull, device_reviews, device_writer, linked, tasks
 from agent_hub.pulls import routes as pull_routes
 from agent_hub.pulls.covered import created as created_pulls
-from agent_hub.records import contained, device_local_ci, outside
+from agent_hub.records import contained, device_local_ci, outside, outside_hold
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.effects import Effects
@@ -486,6 +486,7 @@ async def post_pr_link(context: Context, principal: ActiveDevice, body: PrLinkRe
     effects.flush()
     if not replayed:
         linkstates.wake()  # the new link's state and the total of its task's list
+        outside_hold.wake()  # its aliases may have marked links same
     return {"replayed": replayed}
 
 
@@ -962,6 +963,7 @@ async def post_pr_links_same(
     places = _tags(body.places, "/places")
     changed = await asyncio.to_thread(_same, context, user, wg_id, places, context.clock())
     linkstates.wake()
+    outside_hold.wake()  # an `off` of a link marked same holds the pull request of the others
     return {"changed": changed}
 
 
@@ -983,6 +985,7 @@ async def delete_pr_link(
     user = cast(UUID, principal.principal_id)
     await asyncio.to_thread(_unlink, context, user, _link_path(wg, epoch, tag), context.clock())
     linkstates.wake()
+    outside_hold.wake()  # an `off` of the link went with it
     return {"deleted": True}
 
 
@@ -1035,6 +1038,7 @@ def _name_pulls(context: HubContext, user: UUID, wg: UUID, body: NamingRequest, 
     linked.LEFT.add(left)  # after the commit, before the pass `store_later` wakes
     linkstates.store_later(context.pool, wg, named, now=now, online=online)
     effects.flush()  # the frames of renamed links, after the commit and once the lists hold what they say
+    outside_hold.wake()  # an `off` of a named link holds the pull request it is named as, and no other one any more
     return found
 
 
@@ -1124,6 +1128,7 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
     effects.flush()  # the frames of a link the row made (`store.new_link`)
     if not replayed:
         linkstates.wake()  # the row may have made a link or named its pull request
+        outside_hold.wake()  # and its task worked on it
         if body.role in created_pulls.ROLES:
             created_pulls.wake()  # the hub keeps the state of a pull request the platform created, in every repository
     return {"replayed": replayed}
