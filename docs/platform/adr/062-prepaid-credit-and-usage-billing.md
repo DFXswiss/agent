@@ -107,18 +107,19 @@ device can therefore neither cause nor avoid a charge.
   The refusal is `origin_seq_conflict` for another body, else `origin_seq_gap` with the hub's position in the same answer.
   One above it is divided: its first tick goes under its number, and the others follow as new items only once the hub acknowledged the first.
   Both hubs may run for a moment, so a push still under way may store the combined item behind that position.
-  The first tick then meets another body under its number (`origin_seq_conflict`), none of the others was sent, and the item gets its combined body back: `replayed` proves that it was charged.
+  The first tick then meets another body under its number (`origin_seq_conflict`), none of the others was sent, and the item gets its combined body back: the runner asks which body the hub has, as after a power cut.
   The hub deletes the receipt of an item after an hour, except the one at its position, and then answers `replayed` whatever the body.
   A push therefore ends at a divided item, and the position in the answer `replayed` to the first tick decides: at the item, the hub has the first tick and the others follow; beyond it, the hub has the combined item and nothing follows.
   A position asked for after that answer proves nothing, because the hub may be restored in between.
   The runner keeps this in the item's row of the outbox, so neither a restart nor a long time without a connection changes anything.
-  Should a power cut take the commit of a division although it was confirmed, the ticks are not charged twice: a combined item in conflict is first asked for by its first tick.
-  The answer `replayed` counts only when the receipt was surely there: the hub's position is the item, or the other of the two bodies, sent after it, still meets a conflict.
-  When the receipt was deleted in between, an item written less than half an hour ago cannot be the one it belonged to, and the conflict is repaired or fatal like any other; an older one stops the outbox for an operator, so nothing is left out or charged twice unseen.
+  Should a power cut take the commit of a division although it was confirmed, the ticks are not charged twice: before a combined item in conflict gets another number, the runner asks in turn with its first tick and with itself, each only compared.
+  `replayed` from a hub whose position is the item settles it, because that receipt is always there.
+  Otherwise three answers in a row that agree, within 10 s, decide: three conflicts are a foreign item, and a conflict between two `replayed` proves the body that was `replayed`.
+  A hub that is restored is away for longer than that, so a push that was still under way and is stored after the restore cannot make the runner give a charged item a new number.
+  When all three are `replayed`, the receipt was deleted: an item written less than half an hour ago cannot be the one it belonged to, and the conflict is repaired or fatal like any other; an older one stops the outbox for an operator, so nothing is left out or charged twice unseen.
   The exception is an older item that is only met while a conflict of several items is narrowed: answered `replayed`, it counts as acknowledged, because its receipt may have gone long before the conflict.
   Ticks that were written and not yet pushed when such a commit is lost may stay uncharged, as nothing proves which of them the hub has.
-  So may one combined item when, after a power cut, the hub is restored between the two questions about it to a state from before it deleted the receipt.
-  Neither is ever charged twice, and the runner's log names the item.
+  They are never charged twice, and the runner's log names the item.
   An item is written when it covers 120 s, and at the tick that does not continue it (another person, capacity, booking or number of sharers, a session that let go of the VM, a stopped VM, metering switched off).
   The tick that reaches a full UTC hour is an item of its own, so no combined item spans two hours or two days.
   The first interval of a dedicated Mac is written at once, because it starts a workgroup's booking.

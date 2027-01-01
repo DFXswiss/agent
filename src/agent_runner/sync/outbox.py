@@ -32,8 +32,8 @@ row versions keep of the task.
 
 `sync_state` keys: `pushed_origin_seq` (advanced only by the hub's `acked_through`, set by `adopt_hub_position`, moved
 back by `rewind` and `realign` for an `origin_seq_gap`),
-`hub_ws_last_connect`, `outbox_asked` (the question of the push loop about the first item after that position,
-`asked`; removed when the hub lost items),
+`hub_ws_last_connect`, `outbox_asked` (the number of the item the push loop asks the hub for, the first after that
+position, `asked`; removed when the hub lost items),
 `sync_fatal` (an `origin_seq_conflict` that is not a lost tail, `adopt_after_loss`, stops pushing until an operator
 clears it), `outbox_numbering` (counted up by every renumbering that moved an item, `position`).
 
@@ -455,14 +455,15 @@ async def pushed_origin_seq(conn: AsyncConnection[Any]) -> int | None:
     return None if value is None else int(value)
 
 
-async def asked(conn: AsyncConnection[Any], pushed: int) -> tuple[int, str] | None:
-    """The question an earlier process left (`agent_runner.sync.push`), None when it is settled: it holds only while
-    its item is the first one after `pushed`, which moves past it with every answer that settles it."""
+async def asked(conn: AsyncConnection[Any], pushed: int) -> int | None:
+    """The number of the item an earlier process asked for (`agent_runner.sync.push`), None when that is settled: it
+    holds only while the item is the first one after `pushed`, which moves past it with every answer that settles it.
+    An earlier state of the program stored the question behind the number, which is not needed."""
     value = await get_state(conn, ASKED)
     if value is None:
         return None
-    number, question = value.split(" ")
-    return (int(number), question) if int(number) == pushed + 1 else None
+    number = int(value.split(" ")[0])
+    return number if number == pushed + 1 else None
 
 
 async def sync_fatal(conn: AsyncConnection[Any]) -> str | None:
