@@ -36,7 +36,10 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
 6. **One row per rule and one per series that is not in order.**
    The states are written by the job alone and served as stored, in the stored order.
    A rule lists at most 20 series and says when there are more.
-   A series that is in order again keeps its row outside the list (E-66).
+   A series that is in order again keeps its row outside the list, and that row is overwritten when the series fires again.
+   When a rule fired and for how long stands nowhere else in the hub, so E-66 covers it: each period in which a rule or a series fired is kept in `hub.row_history`, as the hub keeps every overwritten state.
+   The other states are not kept: they say nothing the input of the rule does not, and a pending row that ends reported nothing.
+   The kept periods name devices by their ID and belong to no organization, so no export carries them.
    The kept past values are working values, not a history, and end with their longest window.
 7. **A frame after every evaluation.**
    `platform_alerts` names the times of the evaluation and whether the list changed.
@@ -61,7 +64,7 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
 - After the deploy `agent-hub-database-growth` is `no_data` for a day, `agent-hub-mirror-process-gone` as well where no mirror process was seen yet, and each rule about a counter for one minute.
 - A change of a rule in `deploy/monitoring/alerting/` needs the same change in the catalogue and its name in the texts of the page, or the test is red.
 - A rule of a runner gets a state as soon as the hub is told its value; that needs a change of the runner's samples.
-- Both tables are derived: no export carries them, and the job fills them again.
+- Both tables are derived: no export carries them, and the job fills them again; a restored hub starts without the kept periods.
 
 ## Alternatives considered
 

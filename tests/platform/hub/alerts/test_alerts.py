@@ -128,6 +128,33 @@ def test_the_list_has_every_rule_with_the_most_urgent_first(watch: Watch, tmp_pa
     assert kept == [(False,)]
 
 
+def test_every_period_in_which_a_rule_fired_is_kept(watch: Watch, tmp_path: Path) -> None:
+    """Rule E-66: when a rule or a series fired and for how long stands nowhere but in its row, which the next state
+    overwrites. A state before it fired is not kept, and no organization's export carries a period."""
+    begun = []
+    for failures in (3, 4, 0, 0, 5, 0):
+        figures(
+            watch,
+            "# TYPE agent_hub_device_start_failures gauge",
+            *([f'agent_hub_device_start_failures{{device="{watch.shared.id}"}} {failures}'] if failures else []),
+            f"{USED} {0.95 if failures else 0.4}",  # pending only: its rule waits five minutes
+        )
+        evaluate(watch, tmp_path)
+        if failures in (3, 5):
+            begun.append(watch.now())
+        watch.hub.clock.advance(60)
+    kept = watch.desk.rows(
+        "SELECT row_key, old_values ->> 'state', (old_values ->> 'since')::timestamptz, op, sel_kind"
+        " FROM hub.row_history WHERE table_name = 'alert_state' ORDER BY 3, row_key -> 'labels'"
+    )
+    fired = [
+        ({"rule": FAILING, "labels": labels}, "firing", since, "update", "none")
+        for since in begun
+        for labels in ({}, {"device": watch.shared.id})
+    ]
+    assert kept == fired
+
+
 def test_nothing_is_evaluated_in_a_request_and_an_old_evaluation_names_its_end(watch: Watch, tmp_path: Path) -> None:
     reader = admin(watch)
     figures(watch, f"{USED} 0.4")

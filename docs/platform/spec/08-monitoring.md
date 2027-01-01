@@ -1546,6 +1546,7 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
 - `ok`: the input is current and the condition does not hold.
 - From `stale_at` on, 150 s after the evaluation, a row counts as unknown whatever its state.
   A violation that was pending before such a gap starts anew, because nobody knows whether it lasted.
+- A period in which a rule or one of its series fired is kept with its begin and end once it is over (`hub.row_history`, [E-66](../KONZEPT.md#e-66)); the one that runs is the row itself, `firing` since `since`.
 
 **When a rule is evaluated.**
 

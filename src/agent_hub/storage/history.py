@@ -41,8 +41,9 @@ Trigger arguments of `hub.keep_row()` (each a comma-separated list, empty for no
    `credential` (the ID is a credential record's: its owner, also when a cascade of the record's delete removed it -
    then the owner its own history row names, which the record's BEFORE DELETE trigger wrote), `agent` (a pairing's
    agent: its user, else the session of an orchestrator pairing, live or from its kept delete row) or `invite` (an
-   invitation: its org; a platform invitation: `hub`). `hub` is only what a trigger names (a hub-wide table);
-1. the columns of the selected ID (`row_history.sel_id`; empty for `hub`), read from the old row: the old values
+   invitation: its org; a platform invitation: `hub`). `hub` is only what a trigger names (a hub-wide table), and a
+   trigger names `none` for the rows of a table of the platform alone (`alert_state`);
+1. the columns of the selected ID (`row_history.sel_id`; empty for `hub` and `none`), read from the old row: the old values
    belong to the scope the row had; a row that had no owner yet takes the new row's (a confirmed pairing belongs to
    its new user); a row without any owner is kept as `none`, which no export selects (it belongs to no org and may
    carry a network address or another org's IDs: KONZEPT part D, E-66 (f));
@@ -528,6 +529,19 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 watched=("target_id", "state", "cancel", "started_at", "placed_at", "memory_mib", "refused"),
                 events="UPDATE",
                 changed=True,
+            ),
+        ),
+        # each period in which an alert rule or one of its series fired (ADR-4754), kept with its end: the old `since` is
+        # its begin, the time of the history row its end, and the period that runs is the live row. The other states
+        # say less than their rule's input and are computed again. The rows are the platform's alone and name devices by
+        # their ID, so they go into no export
+        "alert_state": (
+            Kept(
+                (("none", ""),),
+                ("rule", "labels"),
+                watched=("state", "since"),
+                events="UPDATE",
+                when="OLD.state = 'firing'",
             ),
         ),
         # the newest result of a registered operations source (ADR-4755): every replaced one but the moving figures of a
@@ -1412,11 +1426,6 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the figures of a person's subscriptions a small view shows, computed from the subscriptions, their"
             " readings and their use by the job subscriptions.overview (20261230190000_subscription_overview)",
-        ),
-        "alert_state": (
-            "3c",
-            "the states of the alert rules, computed by the job alerts.evaluate from the hub's own figures and the"
-            " devices' samples (ADR-4754)",
         ),
         "alert_input": (
             "3c",

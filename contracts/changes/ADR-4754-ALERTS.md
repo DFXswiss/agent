@@ -22,3 +22,4 @@ New action `read.platform.alerts` with an empty detail.
 ## Data
 
 Two tables the job `alerts.evaluate` writes: `hub.alert_state` (the state of each rule and of each series that was not in order) and `hub.alert_input` (the past values the rules compare with, removed once no rule reads them).
+When a firing state ends, `hub.row_history` keeps the period with its rule and labels; no export carries it.

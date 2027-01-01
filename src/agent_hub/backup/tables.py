@@ -1333,7 +1333,8 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "alert_state": (
         "the states of the platform's alert rules (ADR-4754), derived from the hub's own figures and the devices'"
-        " samples: a restored hub holds none and its job alerts.evaluate computes them within a minute"
+        " samples: a restored hub holds none and its job alerts.evaluate computes them within a minute; the periods in"
+        " which a rule fired are the platform's alone and name its devices, so no organization's export carries them"
     ),
     "alert_input": (
         "the measured values the windows of the alert rules read (ADR-4754): a restored hub measures again, and a rule"

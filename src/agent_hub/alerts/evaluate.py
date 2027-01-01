@@ -4,8 +4,9 @@
 `pending` until the violation has lasted the rule's `for`, then `firing`, in the first evaluation where `for` is zero.
 The rule's own row carries the worst of these states. A list shows (`listed`) the series that are not in order and, for
 a rule without one, the rule's row; `rank` is its place: firing critical, firing warning, pending, no data, in order. A
-series that is in order again keeps its row, unlisted (rule E-66). A rule lists at most `SERIES_MAX` series, those
-already listed first, then the worst; with more, the rule's own row is listed too (`more_series`).
+series that is in order again keeps its row, unlisted; each period in which a row fired is kept once it is over (rule
+E-66, `agent_hub.storage.history`). A rule lists at most `SERIES_MAX` series, those already listed first, then the
+worst; with more, the rule's own row is listed too (`more_series`).
 
 **No data is never in order.** A rule the hub does not evaluate, or whose input is missing or old, is `no_data` with its
 reason, and its series are listed no more. `stale_at` is `STALE_SECONDS` after the evaluation: a reader shows a row that
