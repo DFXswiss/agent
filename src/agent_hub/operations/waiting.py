@@ -18,8 +18,9 @@ counts anything.
 frame `device_waiting` to the organizations that list the device and to the people who read the platform overview
 (`announce`). What changes the value begins the pass:
 
-- the report that began or ended an operation that counted (`left`, `agent_hub.outbox.handlers_operation`) and the
-  expiry of one (`agent_hub.operations.jobs`), within `GATHER_SECONDS`, so many reports in a row are one pass;
+- the report that began or ended an operation that counted (`reported`, `agent_hub.outbox.handlers_operation`), the
+  expiry of one (`agent_hub.operations.jobs`) and its end with its session on a failed device (`LEFT_SIGNAL`,
+  `agent_hub.failover.sweep.end_operations`), within `GATHER_SECONDS`, so many reports in a row are one pass;
 - the moment an operation passes the limit or the oldest one gets a minute older: each pass sets the time of the next
   such moment (`_next_change`).
 
@@ -37,7 +38,7 @@ from __future__ import annotations
 import json
 import threading
 import time
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -51,6 +52,8 @@ from agent_hub.stream.publish import Audience, publish
 
 Connection = psycopg.Connection[Any]
 JOB = "operations.waiting"
+LEFT_SIGNAL = "operations.left"
+"""The internal signal of a step that ended accepted operations (`agent_hub.operations.signals`)."""
 FRAME = "device_waiting"
 """The frame of `GET /v1/stream` that carries the stored value of one device."""
 WAITING_LIMIT = timedelta(minutes=2)
@@ -136,6 +139,14 @@ def left() -> None:
 def counts(decided_at: datetime | None, now: datetime) -> bool:
     """Whether an accepted operation of this decision counts."""
     return decided_at is not None and decided_at < now - WAITING_LIMIT
+
+
+def reported(decided_at: datetime | None, clock: Callable[[], datetime]) -> None:
+    """A device reported the start or the end of an accepted operation (after the commit): count again soon when it
+    counted. Judged by the hub's clock behind the commit, never by the receive time of the push: a pass may have counted
+    the operation while the push waited for its turn and its locks."""
+    if counts(decided_at, clock()):
+        left()
 
 
 def _next_change(connection: Connection, oldest: list[datetime], now: datetime) -> float | None:

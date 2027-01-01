@@ -2388,7 +2388,7 @@ the age of the oldest in whole minutes (null without one); an older hub does not
 Only the hub's time of the decision counts, never the time the device named.
 The device is the central executor an operation was routed to, else the session's.
 The job `operations.waiting` counts both and stores them with the hub time `at` (`device_presence.operations_waiting`); a request only reads them ([KONZEPT E-101](../KONZEPT.md#e-101)).
-A reported start and the moment a figure changes begin its pass, and each change goes out as the frame `device_waiting` (§5, [KONZEPT E-105](../KONZEPT.md#e-105)).
+A reported start, an end by the hub itself and the moment a figure changes begin its pass, and each change goes out as the frame `device_waiting` (§5, [KONZEPT E-105](../KONZEPT.md#e-105)).
 
 **Short and room (ADR-631 §1).**
 The scheduler places a *new* session; what a task already has stayed on its device

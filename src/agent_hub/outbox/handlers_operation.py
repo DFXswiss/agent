@@ -259,8 +259,8 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
         )
         read_row = operation_row_sent(connection, operation)
     item.effects.org_frame(org, "operation", read_row())
-    if state == "accepted" and waiting.counts(decided_at, item.now):
-        item.after.append(waiting.left)  # the device's backlog is one operation shorter: the open pages learn it
+    if state == "accepted":  # the device's backlog may be one operation shorter: the open pages learn it
+        item.after.append(partial(waiting.reported, decided_at, item.push.clock or (lambda: item.now)))
     if body.state in RELEASES_SLOT:
         reviews.release_ended(connection, operation, item.now)  # the slot, and the claim (ADR-1145)
     if body.state == "succeeded":

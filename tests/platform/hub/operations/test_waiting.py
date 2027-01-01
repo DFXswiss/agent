@@ -14,7 +14,10 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.failover import sweep
 from agent_hub.operations import jobs, waiting
+from agent_hub.outbox import handlers_operation
+from agent_hub.sessions.effects import Effects
 from agent_hub.storage import textfile
 from agent_hub.stream import publish
 from tests.platform.hub.device.support import Fleet
@@ -161,6 +164,41 @@ def test_a_reported_start_counts_again_soon_only_when_the_operation_counted(ops:
     assert begun == [waiting.GATHER_SECONDS]
     assert ops.step(over, "expired", error_code="timeout") == [(3, "ok", None)]
     assert begun == [waiting.GATHER_SECONDS]
+
+
+def test_a_start_is_judged_by_the_time_its_push_was_stored(
+    ops: Ops, begun: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4842: while the push waits for its turn and its locks the operation passes the limit and a pass
+    counts it; judged by the receive time, its start began no pass and the figure stayed too high."""
+    operation = ops.decide(ops.session()[1])[0]
+    real = handlers_operation.append_audit
+
+    def waited(*args: Any, **named: Any) -> Any:
+        ops.hub.clock.advance(10)
+        return real(*args, **named)
+
+    monkeypatch.setattr(handlers_operation, "append_audit", waited)
+    ops.hub.clock.advance(115)
+    assert ops.step(operation, "executing") == [(1, "ok", None)]
+    assert begun == [waiting.GATHER_SECONDS]
+
+
+@pytest.mark.parametrize("started", [False, True])
+def test_the_end_of_a_failed_devices_operations_counts_again_soon(ops: Ops, begun: list[float], started: bool) -> None:
+    """Review 1 of #4842: the hub ends the operations of sessions on a failed device itself, and no report follows."""
+    session = ops.session()[1]
+    operation = ops.decide(session)[0]
+    if started:
+        ops.step(operation, "executing")
+    ops.hub.clock.advance(150)
+    effects = Effects()
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        sweep.end_operations(connection, [UUID(session)], ops.hub.clock(), effects)
+    assert begun == []  # never before the commit
+    effects.flush()
+    assert begun == ([] if started else [waiting.GATHER_SECONDS])
+    assert counted(ops) == {}
 
 
 def test_an_expiry_counts_again_soon(ops: Ops, begun: list[float]) -> None:
