@@ -22,7 +22,8 @@ column alone keeps `undecided_by`, those IDs (`records.DEVICE_ONLY`). The list i
 later cannot have opened a pull request that was open already.
 
 `settle` decides it once each row named is `refused` or `opened`: the find becomes its session's creation when every one
-of them opened nothing or another pull request, and an adoption for good when one of them opened it. Every reader then
+of them opened nothing or another pull request, and an adoption for good when one of them opened it or the session has
+its creation already (of several finds of one pull request by one session only the first becomes it). Every reader then
 sees the creation: `ci.area.Area.pull`, the link (`contexts.prlinks`) and the involvement (`contexts.involvement`); what
 these two registered as adopted before is due again. It runs when an operation ends (`decided`), before each round of
 the two and before each question of the CI controller. Where both sessions lost an answer nothing tells who opened it:
@@ -119,21 +120,37 @@ async def judge(conn: AsyncConnection[Any], found: dict[str, Any]) -> bool | lis
     return others or True
 
 
+_WAITS = (
+    " FROM runner.operation WHERE type = 'github.create_pull_request' AND state = 'succeeded'"
+    " AND result ? 'undecided_by'"
+    " AND (%(repo)s::text IS NULL OR lower(params->>'repo') = lower(%(repo)s::text))"
+)
+LOCK = f"SELECT id{_WAITS} ORDER BY id FOR UPDATE"
+"""The undecided finds, locked before `SETTLE` reads them: what another caller decided meanwhile is then seen."""
 SETTLE = (
-    "WITH undecided AS (SELECT id, result->'undecided_by' AS posts, result->'id' AS pull_id FROM runner.operation"
-    " WHERE type = 'github.create_pull_request' AND state = 'succeeded' AND result ? 'undecided_by'"
-    " AND (%(repo)s::text IS NULL OR lower(params->>'repo') = lower(%(repo)s::text)) ORDER BY id FOR UPDATE),"
+    "WITH undecided AS (SELECT id, session_id, lower(params->>'repo') AS repo, result->>'number' AS number,"
+    f" result->'undecided_by' AS posts, result->'id' AS pull_id{_WAITS}),"
     " judged AS (SELECT u.id, COALESCE(bool_or(p.outcome = 'opened' AND to_jsonb(p.pull_id) = u.pull_id), false) AS"
     " taken, bool_and(COALESCE(p.outcome IN ('refused', 'opened'), false)) AS final FROM undecided u"
     " CROSS JOIN LATERAL jsonb_array_elements_text(u.posts) AS b(id)"
     " LEFT JOIN LATERAL (SELECT c.operation_id, c.outcome, c.pull_id FROM runner.creation_post c"
-    " WHERE c.id = b.id::uuid LIMIT 1) p ON true GROUP BY u.id)"
-    " UPDATE runner.operation t SET result = CASE WHEN j.taken THEN t.result - 'undecided_by'"
-    " ELSE t.result - 'existing' - 'undecided_by' END FROM judged j WHERE t.id = j.id AND (j.taken OR j.final)"
-    " RETURNING t.id::text, j.taken"
+    " WHERE c.id = b.id::uuid LIMIT 1) p ON true GROUP BY u.id),"
+    " ready AS (SELECT u.*, j.taken, row_number() OVER (PARTITION BY u.session_id, u.repo, u.number, u.pull_id"
+    " ORDER BY u.id) AS place FROM judged j JOIN undecided u ON u.id = j.id WHERE j.taken OR j.final),"
+    " decided AS (SELECT r.id, r.taken OR r.place > 1 OR EXISTS (SELECT 1 FROM runner.operation c"
+    " WHERE c.type = 'github.create_pull_request' AND c.state = 'succeeded' AND lower(c.params->>'repo') = r.repo"
+    " AND c.result->>'number' = r.number AND c.session_id = r.session_id"
+    " AND (c.result->'existing') IS DISTINCT FROM 'true'::jsonb"
+    " AND (jsonb_typeof(c.result->'id') IS DISTINCT FROM 'number' OR c.result->'id' = r.pull_id)) AS adopted"
+    " FROM ready r)"
+    " UPDATE runner.operation t SET result = CASE WHEN d.adopted THEN t.result - 'undecided_by'"
+    " ELSE t.result - 'existing' - 'undecided_by' END FROM decided d WHERE t.id = d.id"
+    " RETURNING t.id::text, d.adopted"
 )
 """The undecided finds whose every named row is decided (module docstring). A row that is gone, or whose answer was
-lost, decides nothing. Each row is read by its key (the `LIMIT` keeps the planner from joining the whole table)."""
+lost, decides nothing. Each row is read by its key (the `LIMIT` keeps the planner from joining the whole table). Of
+several finds of one pull request by one session the first alone becomes its creation, and none where the session has it
+already, as `judge` answers for a later find (`CREATED`)."""
 AGAIN = tuple(
     f"UPDATE runner.{table} SET state = 'pending', next_at = NULL, updated_at = now()"
     " WHERE operation_id = ANY(%s::uuid[]) AND state IN ('pending', 'done')"
@@ -147,6 +164,8 @@ async def settle(conn: AsyncConnection[Any], repo: str | None = None) -> int:
     their session's creation. `updated_at` stays: it is the end of the operation. The rows are locked in the order of
     their IDs, so two callers never wait for each other."""
     async with conn.transaction():
+        if not await (await conn.execute(LOCK, {"repo": repo})).fetchall():
+            return 0
         rows = await (await conn.execute(SETTLE, {"repo": repo})).fetchall()
         created = [str(row[0]) for row in rows if not row[1]]
         if created:

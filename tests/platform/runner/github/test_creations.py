@@ -314,6 +314,46 @@ def test_where_both_sessions_lost_an_answer_nobody_is_the_creator(store_dsn: str
     asyncio.run(main())
 
 
+@pytest.mark.parametrize("at_once", [True, False], ids=["decided-at-once", "decided-one-by-one"])
+def test_two_undecided_finds_of_one_session_become_one_creation(store_dsn: str, *, at_once: bool) -> None:
+    """A session finds the pull request twice while another session's `POST`s are on their way, the second find waiting
+    for one more of them: whether one call decides both or each its own, the first find alone becomes the creation and
+    the second the find of a pull request the session has already."""
+
+    async def main() -> None:
+        async with world(store_dsn) as w:
+            mine, other, start = uuid7(), uuid7(), datetime.now(UTC)
+            await w.fails(mine, lost())
+            w.open = [pull(start + timedelta(seconds=1))]
+            posts: list[str] = []
+            finds: list[str] = []
+            for waits in (1, 2):
+                running = await w.kept(other, "executing")
+                async with session(w.env.context.pool) as conn:
+                    posts.append(
+                        await creations.begin(
+                            conn, operation_id=running, session_id=other, repo="o/r", head="h", base="main"
+                        )
+                    )
+                found = await w.run(mine, attempt=2)
+                assert len(found[creations.UNDECIDED]) == waits
+                finds.append(await w.kept(mine, "succeeded", found))
+            became = 0
+            async with session(w.env.context.pool) as conn:
+                for post in posts:
+                    await creations.end(conn, post, "refused")
+                    became += 0 if at_once else await creations.settle(conn)
+                became += await creations.settle(conn)
+            assert became == 1
+            created = await w.rows(
+                "SELECT id::text FROM runner.operation WHERE state = 'succeeded' AND NOT result ? 'existing'"
+            )
+            assert created == finds[:1]
+            assert await w.rows("SELECT id FROM runner.operation WHERE result ? 'undecided_by'") == []
+
+    asyncio.run(main())
+
+
 def test_which_posts_of_another_session_may_have_opened_a_pull_request(store_dsn: str) -> None:
     """One whose answer is missing, or an operation from before the table, unless it ended before GitHub's time or named
     another head or base. One that opened this pull request decides the find at once: an adoption."""

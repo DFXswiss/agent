@@ -13,8 +13,8 @@ request_invalid` at
 retries while the operation's registration or its last transition is still on its way through the outbox), of that
 session and `succeeded` (`400` at `/operation_id`), and its type must allow the role (`ROLES`, `400` at `/role`). The
 row takes the operation's ID, the session's task and the hub's time of the operation's end. The same row again - also
-sealed anew, as a retry does; the stored body stays - is `replayed`; the operation's ID with another tag or role is
-`409 id_conflict`. A new row is audited `pr.involved {epoch, role}` (actor the device). A new row of
+sealed anew, as a retry does, or under a newer epoch with the stored tag among its `aliases`; the stored row stays - is
+`replayed`; the operation's ID with another pull request or role is `409 id_conflict`. A new row is audited `pr.involved {epoch, role}` (actor the device). A new row of
 `github.create_pull_request` or `github.merge_base` (`LINKING`) for a tag no link names yet links it to the session's
 task with the row's body, as the device's link would (`store.new_link`, audited `session.pr_linked`; ADR-608
 amendment of 2026-12-12); a tag linked already - to whichever task - stays as it is. For a core repository (ADR-1137
@@ -425,13 +425,15 @@ def _replay(
     aliases: Sequence[tuple[int, str]],
     now: datetime,
 ) -> None:
-    """A replay of the stored row of `operation_id` (`register`): the same session, epoch, tag and role (`row`), else
+    """A replay of the stored row of `operation_id` (`register`): the same session, role and pull request (the epoch and
+    tag of `row`, or one of `aliases`: the row keeps the tag it was stored with after a rotation of the key), else
     `id_conflict`; it writes nothing but the marks of `aliases` that changed (`same.record`)."""
     epoch, tag, role = row
+    tags = [(epoch, tag), *aliases]
     found = cast(tuple[Any, ...], _find(connection, operation_id))
-    if found[2] != session.session_id or not _same(found, epoch, tag, role):
+    if found[2] != session.session_id or not any(_same(found, *one, role) for one in tags):
         raise HubError("id_conflict")
-    changes = same.record(connection, session.wg_id, [(epoch, tag), *aliases]) if aliases else []
+    changes = same.record(connection, session.wg_id, tags) if aliases else []
     if changes:
         _mark(connection, session, device, changes, now=now)
     else:

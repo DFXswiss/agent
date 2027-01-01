@@ -422,6 +422,41 @@ def test_a_replayed_involvement_row_with_aliases_marks_the_links(ops: Ops) -> No
     ]
 
 
+def test_an_involvement_row_sent_again_after_a_rotation_is_a_replay(ops: Ops) -> None:
+    """A row stored under epoch 1, adopted and then changed to created by a request under epoch 2 that names the stored
+    tag as an alias: the row keeps its tag, and the same request again - its answer was lost - is a replay. Without the
+    alias, for another pull request or in another role the operation's ID stays refused."""
+    task, session = ops.session()
+    operation, _answer = ops.decide(session, "github.create_pull_request")
+    ops.finish(operation)
+    client = ops.fleet.client(ops.device)
+
+    def send(epoch: int, role: str, number: int = 4212, **changes: Any) -> tuple[int, Any]:
+        sent = {
+            "session_id": session,
+            "operation_id": operation,
+            "epoch": epoch,
+            "tag": tag(epoch, number),
+            "role": role,
+            "sealed": body(task, session, ops.scene.wg, epoch, number),
+            **changes,
+        }
+        return error(client.post("/v1/device/pr-involvement", json=sent))
+
+    assert send(1, "adopted") == (200, {"replayed": False})
+    rotate(ops, 2)
+    assert send(2, "adopted", aliases=aliases(1)) == (200, {"replayed": True})
+    assert send(2, "created", aliases=aliases(1)) == (200, {"replayed": False})
+    assert send(2, "created", aliases=aliases(1)) == (200, {"replayed": True})
+    assert ops.desk.rows("SELECT epoch, tag, role FROM hub.pr_involvement WHERE id = %s", operation) == [
+        (1, tag(1), "created")
+    ]
+    conflict = (409, {"error": "id_conflict"})
+    assert send(2, "created") == conflict
+    assert send(2, "created", 4213, aliases=aliases(1, number=4213)) == conflict
+    assert send(2, "adopted", aliases=aliases(1)) == conflict
+
+
 # --- two writers of one pull request's links at once (`same.serialize`, the lock order of `same`) ---------------------
 
 _PUT = (
