@@ -149,6 +149,7 @@ UNHEALTHY = "agent_hub_github_hook_unhealthy"
 START_FAILURES = "agent_hub_device_start_failures"
 PROMPT_WAIT = "agent_hub_device_prompt_wait_seconds"
 START_UNDECIDED = "agent_hub_start_undecided_seconds"
+START_MEASURED_AGE = "agent_hub_start_measured_age_seconds"
 ACCESS_STILL = "agent_hub_access_pending_still_seconds"
 OPERATIONS_WAITING = "agent_hub_device_operations_waiting"
 UNCLEAN = "agent_hub_unclean_starts"
@@ -193,6 +194,7 @@ WANTED = frozenset(
         START_FAILURES,
         PROMPT_WAIT,
         START_UNDECIDED,
+        START_MEASURED_AGE,
         ACCESS_STILL,
         OPERATIONS_WAITING,
         UNCLEAN,
@@ -737,6 +739,15 @@ RULES = (
         10,
         0,
         _latest(START_UNDECIDED, ("kind",)),
+    ),
+    _hub(
+        "start-unmeasured",
+        "The hub no longer measures the starts without a decision",
+        "warning",
+        "gt",
+        120,
+        0,
+        _latest(START_MEASURED_AGE),
     ),
     _hub(
         "access-queue-still",

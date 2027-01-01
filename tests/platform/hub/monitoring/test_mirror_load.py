@@ -70,14 +70,13 @@ BRIEFLY = frozenset(
     {
         "pulls.merge_obligations",
         "attention.recheck",
-        "models.access_children",
         "models.access_pending",
         "models.access_review",
         "monitor.sweep",
     }
 )
-"""The jobs of ADR-4716 section 7 that run as they are; its seventh, `openpulls.sweep`, waits here like all others,
-which is the harder case."""
+"""The jobs of ADR-4716 section 7 that run as they are; its sixth, `openpulls.sweep`, waits here like all others, which
+is the harder case."""
 PROJECTED_S = 2.0
 RECONCILED_S = 120.0
 FOLDED_S = 60.0

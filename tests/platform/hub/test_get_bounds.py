@@ -458,7 +458,7 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/log": "paged",
     "/v1/support/releases": "paged",
     "/v1/platform/ui-health": "capped:10000",
-    "/v1/platform/alerts": "capped:1428",  # ADR-4754: 68 rules, each with at most 20 series beside its own row
+    "/v1/platform/alerts": "capped:1449",  # ADR-4754: 69 rules, each with at most 20 series beside its own row
     "/v1/platform/fleet": "capped:30000",  # 10 000 devices and VMs, the orgs they name
     # ADR-3035: one point per step of the range, at most 360 (the contracts' maxItems)
     "/v1/platform/fleet/series": "capped:360",
