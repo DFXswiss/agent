@@ -97,6 +97,7 @@ The differences that matter for one decision:
 - `agent_hub.mergepolicy.shadow.legacy_of` gives auto-merge's decision on the same facts, with the workgroup's switch and merge account given, which decide whether the hub acts, never what a head is.
 - `compare` gives `agree`, `explained` or `unexplained`.
 - On `feature` agreement is exact: the legacy reason is `not_eligible` exactly for `person_order`, else the first failing rule, and both wishes are equal.
+  While the changed files of the head are not known, the legacy reason of `protected_path` and `rules_mixed` is `files_unread` ([ADR-4767](4767-rules-documents-change-alone-and-with-an-admins-release.md)), the same hold by its true name.
 - `explained` covers only differences in which the assessment is the stricter or the same in effect: `release_flow` (decision 4), `main_direct_profile` (decision 5), `stage_outside_path` and `config_unreadable` (decision 2).
 - A case in which one side would merge and the other not is never explained.
 

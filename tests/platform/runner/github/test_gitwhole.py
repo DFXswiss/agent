@@ -9,6 +9,7 @@ import signal
 import time
 from multiprocessing.context import SpawnProcess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -169,6 +170,37 @@ def test_the_bound_of_a_check_counts_the_start_of_its_process(tmp_path: Path, mo
     with pytest.raises(TimeoutError):
         gitwhole.check_apart(stuck, ["a" * 40], seconds=4.0)
     assert 4.0 <= time.monotonic() - begun < 6.5
+    assert multiprocessing.active_children() == []
+
+
+def test_a_verdict_that_is_there_after_the_bound_is_not_taken(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5232: the start took longer than the bound, and the process has answered and ended by then (its
+    verdict is the error of a file that is not there). The answer waits in the pipe and is no verdict any more."""
+    start = SpawnProcess.start
+
+    def slow(worker: SpawnProcess) -> None:
+        start(worker)
+        worker.join(120)
+        assert worker.exitcode == 0
+        time.sleep(1.1)  # however fast the process was: the bound of 1 s is over now
+
+    monkeypatch.setattr(SpawnProcess, "start", slow)
+    with pytest.raises(TimeoutError):
+        gitwhole.check_apart(tmp_path / "none", ["a" * 40], seconds=1.0)
+    assert multiprocessing.active_children() == []
+
+
+def test_a_verdict_read_after_the_bound_is_not_taken(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5254: time was left when the wait began, but the caller stood still and the clock is past the bound
+    once the verdict (the error of a file that is not there) is read. It is no verdict; the process is collected."""
+    shown = iter([0.0, 0.0])  # at the call and before the wait; afterwards the bound of 60 s is long over
+
+    def clock() -> float:
+        return next(shown, 1000.0)
+
+    monkeypatch.setattr(gitwhole, "time", SimpleNamespace(monotonic=clock))
+    with pytest.raises(TimeoutError):
+        gitwhole.check_apart(tmp_path / "none", ["a" * 40], seconds=60.0)
     assert multiprocessing.active_children() == []
 
 

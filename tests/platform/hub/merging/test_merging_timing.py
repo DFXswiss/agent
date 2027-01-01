@@ -359,10 +359,11 @@ SELECT 4240000 + n, 'dfxswiss', 4242, n, 'closed', true, false, 1, 'dev-one', 'f
   decode(repeat('00', 32), 'hex'), decode(repeat('00', 32), 'hex'), 1, %(now)s, %(now)s, 'delivery'
   FROM generate_series(1, 1000) n;
 INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at, updated_at,
-  state, read_at)
+  state, read_at, facts)
 SELECT {V7}, %(org)s, %(wg)s, 'example-org/other', n, repeat('b', 40),
   (SELECT task_id FROM hub.core_pull_task WHERE org_id = %(org)s LIMIT 1), %(now)s, %(now)s, %(now)s,
-  CASE WHEN n %% 2 = 0 THEN 'merged' ELSE 'open' END, %(now)s
+  CASE WHEN n %% 2 = 0 THEN 'merged' ELSE 'open' END, %(now)s,
+  jsonb_build_object('head_sha', repeat('b', 40), 'merge_commit', CASE WHEN n %% 2 = 0 THEN repeat('e', 40) END)
   FROM generate_series(1, 1000) n;
 INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, read_at)
 SELECT {V7}, %(org)s, r.id, 'develop', %(now)s, repeat('d', 40), %(now)s FROM hub.core_repo r
@@ -628,6 +629,8 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
             executor._OUTSIDE_MERGED_KNOWN,
             {"org": org, "repo": "example-org/other", "number": 500, "head": "b" * 40},
         ),
+        # once per pass while a request waits: whether one still waits for the hub's facts (`executor._settle_overdue`)
+        "executor._ANY_WAITING": (executor._ANY_WAITING, None),
         # when the wait after a refusal that may hide a merge began, and the return to that wait, which keeps it
         # (`executor._waited_out`, `executor._wait_unconfirmed`; Review 2 of #4332 at ac68ad7f), rolled back each call
         "executor._WAIT_BEGAN": (executor._WAIT_BEGAN, (RUNNING_REQUEST,)),
@@ -702,10 +705,11 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
         assert core is not None
         assert core[1] is not None, core
         outside = connection.execute(executor._OUTSIDE_MERGED_KNOWN, statements["executor._OUTSIDE_MERGED_KNOWN"][1])
-        assert outside.fetchone() == (True, None)
+        assert outside.fetchone() == (True, "e" * 40)
         # the measured expiry changed both expired claims, each as `_EXPIRED` changes it (Review 2 of #4418, finding 2)
         with connection.transaction(force_rollback=True):
             expired = connection.execute(executor._EXPIRED, {"now": now}).fetchall()
+            assert connection.execute(executor._ANY_WAITING).fetchone() == (True,)  # the one it put back
         changed = {str(row[executor.ID]): (row[executor.REASON], row[executor.ATTEMPTS]) for row in expired}
         assert changed.get(EXPIRED_REQUEST) == ("lease_expired", 1), changed
         assert changed.get(WAITING_REQUEST) == (executor.MERGE_UNCONFIRMED, 0), changed

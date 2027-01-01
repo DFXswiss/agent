@@ -91,6 +91,23 @@ describe('swallowed', () => {
       `async function run(c) { try { await c.request('POST', '/x'); return true; } catch { return false; } }`,
       'request',
     ],
+    ['a handler that answers true', `const run = (c) => c.request('PUT', '/x').catch(() => true);`, 'request'],
+    [
+      'a second handler that answers that it was done',
+      `const run = (c) => c.request('PUT', '/x').then(done, () => ({ ok: true, left: [], code: null }));`,
+      'request',
+    ],
+    [
+      'a catch that answers true',
+      `async function run(c) { try { await c.request('POST', '/x'); } catch { return true; } }`,
+      'request',
+    ],
+    [
+      'a catch that answers that it was done',
+      `async function run(c) { try { await c.request('POST', '/x'); } catch (e) { return { ok: true, count: -1 } as const; } }`,
+      'request',
+    ],
+    ['a handler that answers a word', `const run = (c) => c.request('PUT', '/x').catch(() => 'saved');`, 'request'],
     ['an import', `import { save } from './save'; const run = (c) => save(c).catch(() => undefined);`, 'save'],
     [
       'an import under another name',
@@ -189,6 +206,10 @@ describe('swallowed', () => {
     [
       'a handler the scan cannot find',
       `import { noop } from 'package'; const run = (c, on) => c.request('PUT', '/x').catch(noop).catch(on.error);`,
+    ],
+    [
+      'a handler that answers with the reason',
+      `const run = (c) => c.request('PUT', '/x').catch((e) => ({ ok: false, code: codeOf(e) }));`,
     ],
     [
       'a handler that shows it',

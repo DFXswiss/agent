@@ -84,8 +84,8 @@ def every_switch() -> Iterator[Conditions]:
     [
         ({"rules_files": "mixed"}, "rules_mixed"),
         ({"rules_files": "mixed", "rules_released": True}, "rules_mixed"),
-        ({"rules_files": None, "rules_released": True}, "rules_mixed"),
-        ({"rules_files": "later", "rules_released": True}, "rules_mixed"),
+        ({"rules_files": None, "rules_released": True}, "files_unread"),
+        ({"rules_files": "later", "rules_released": True}, "files_unread"),
         ({"rules_files": "only"}, "rules_release"),
     ],
 )
@@ -188,7 +188,7 @@ def test_no_lifting_list_names_them() -> None:
     assert lists["agent_hub.automerge.rulesrelease.LIFTED"] is rulesrelease.LIFTED
     for name, value in lists.items():
         named = {value} if isinstance(value, str) else set(value)
-        assert named.isdisjoint(rulesrelease.REASONS), name
+        assert named.isdisjoint(rulesrelease.HELD), name
 
 
 def test_both_reasons_are_conditions_of_the_merge() -> None:

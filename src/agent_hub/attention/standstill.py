@@ -30,15 +30,18 @@ read again under the audit lock, the first lock of every writer of a record, by 
 short transaction of its own, whose waits for a lock are bounded; one that met a held lock is left over, comes first in
 the next pass, and that pass follows soon (`agent_hub.jobs.turns`, ADR-4716 section 7). A task whose step fails for
 another reason is logged and passed over, so it holds back no other task (`alone`). A pass takes `PER_PASS` tasks of
-each step at most and leaves the others to the passes that follow within seconds.
+each step at most and leaves the others to the passes that follow within seconds. It reads them in pages (`_Pages`): one
+statement answers at most `PAGE` records, the search of the standstills also looks at the open work of no more than
+these, and the next page is read only while the pass has a part of its share left.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from itertools import chain
 from typing import Any
 from uuid import UUID
 
@@ -48,7 +51,7 @@ from agent_hub.attention import store
 from agent_hub.attention.derive import NEXT_STEPS, RESTS, UNNAMED_REASONS
 from agent_hub.audit.chain import AuditRow, append_audits, wait_audit_lock
 from agent_hub.jobs.runner import wake
-from agent_hub.jobs.turns import AGAIN_S, Turns, bound
+from agent_hub.jobs.turns import AGAIN_S, Round, Turns, bound
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.prompts import untaken_sql
 
@@ -59,6 +62,8 @@ STANDSTILL_AFTER = timedelta(minutes=10)
 PER_PASS = 100
 """The records one pass derives, and the standstills it counts, at most: each takes the audit lock for its short
 transaction, and the first pass after a deployment finds every task that rests. The rest follows `AGAIN_S` later."""
+PAGE = 500
+"""The records one statement of a search answers or looks at, at most."""
 UNDERIVED: Turns[UUID] = Turns(JOB)
 """The records whose derivation another transaction's lock left over."""
 STANDING: Turns[UUID] = Turns(JOB)
@@ -82,10 +87,10 @@ def _contradictions() -> Iterator[str]:
 
 
 _UNDERIVED = (
-    "SELECT task_id FROM hub.task_attention WHERE reason <> 'closed'"
-    f" AND (hub_next IS NULL OR {' OR '.join(_contradictions())}) ORDER BY task_id"
+    "SELECT since, task_id, true FROM hub.task_attention WHERE reason <> 'closed' AND task_id > %(after)s"
+    f" AND (hub_next IS NULL OR {' OR '.join(_contradictions())}) ORDER BY task_id LIMIT %(page)s"
 )
-"""The open records without a next step, or with one their category and reason never have."""
+"""A page (`_Pages`) of the open records without a next step, or with one their category and reason never have."""
 _PULLED = (
     "(SELECT true FROM (SELECT l.wg_id, l.epoch, l.tag FROM hub.pr_link l WHERE l.task_id = t.id"
     " AND l.session_id IS NOT NULL AND l.outcome IS NULL AND l.created_at <= %(before)s"
@@ -105,15 +110,47 @@ _OPEN = (
     f" WHEN t.open_todos > 0 AND {_TODO} THEN 'todo'"
     f" WHEN {_OWED} THEN 'merge' WHEN {untaken_sql('%(before)s')} THEN 'prompt' END"
 )
-_STANDING = (
+_LONG_ENOUGH = (
+    "a.cause_since IS NOT NULL AND a.reason <> 'closed' AND a.cause_since <= %(before)s"
+    " AND a.standstill_since IS DISTINCT FROM a.cause_since"
+)
+"""The record stands for `STANDSTILL_AFTER` and is not counted for this cause."""
+_FOUND = (
+    "SELECT a.cause_since, a.task_id, k.open IS NOT NULL FROM (SELECT a.task_id, a.cause_since, a.reason"
+    f" FROM hub.task_attention a WHERE {_LONG_ENOUGH} AND (a.cause_since, a.task_id) > (%(since)s, %(after)s)"
+    " ORDER BY a.cause_since, a.task_id LIMIT %(page)s) a JOIN hub.task t ON t.id = a.task_id"
+    f" CROSS JOIN LATERAL (SELECT {_OPEN} AS open) k ORDER BY a.cause_since, a.task_id"
+)
+"""A page (`_Pages`) of the standing records, each with whether its task has open work."""
+_CONFIRMED = (
     "SELECT a.task_id, a.org_id, a.wg_id, a.reason, a.stands_since, k.open"
     " FROM hub.task_attention a JOIN hub.task t ON t.id = a.task_id"
     f" CROSS JOIN LATERAL (SELECT {_OPEN} AS open) k"
-    " WHERE a.cause_since IS NOT NULL AND a.reason <> 'closed' AND a.cause_since <= %(before)s"
-    " AND a.standstill_since IS DISTINCT FROM a.cause_since AND k.open IS NOT NULL"
+    f" WHERE {_LONG_ENOUGH} AND k.open IS NOT NULL AND a.task_id = %(task)s FOR UPDATE OF a"
 )
-_FOUND = f"{_STANDING} ORDER BY a.cause_since, a.task_id"
-_CONFIRMED = f"{_STANDING} AND a.task_id = %(task)s FOR UPDATE OF a"
+FIRST: Mapping[str, Any] = {"since": datetime(1, 1, 1, tzinfo=UTC), "after": UUID(int=0)}
+"""The place before the first record of every search."""
+
+
+class _Pages:
+    """The tasks of one search (`_UNDERIVED`, `_FOUND`), page by page: each page begins behind the last record of the
+    one before, so a task that stays due, because its step fails or its lock is held, never hides the ones behind it."""
+
+    def __init__(self, connection: psycopg.Connection[Any], query: str, **params: Any) -> None:
+        self._connection = connection
+        self._query = query
+        self._params = {**FIRST, **params, "page": PAGE}
+        self.more = True
+        """Whether records are left behind the last page."""
+
+    def __iter__(self) -> Iterator[list[UUID]]:
+        while self.more:
+            with self._connection.transaction():
+                rows = self._connection.execute(self._query, self._params).fetchall()
+            self.more = len(rows) == self._params["page"]
+            if rows:
+                self._params.update(since=rows[-1][0], after=rows[-1][1])
+            yield [task_id for _since, task_id, due in rows if due]
 
 
 @contextmanager
@@ -132,17 +169,31 @@ class _Share:
     """The steps one pass may take (`PER_PASS`): only a step that was done uses one up, never a failed or a refused
     one, so no task that fails keeps the ones behind it from their turn."""
 
-    def __init__(self, found: int) -> None:
-        self.found = found
+    def __init__(self, pages: _Pages) -> None:
+        self._pages = pages
+        self._seen: set[UUID] = set()
         self.done = 0
 
     @property
     def used_up(self) -> bool:
         return self.done >= PER_PASS
 
+    def turns(self, pass_: Round[UUID], left: Iterable[UUID]) -> Iterator[UUID]:
+        """The tasks of the pass until its share is used up: those a lock left over before (`left`, which the step
+        itself looks at again), then the pages of the search, each task once."""
+        for found in chain([list(left)], self._pages):
+            due = [task_id for task_id in found if task_id not in self._seen]
+            self._seen.update(due)
+            for task_id in pass_.turns(due, whole=False):
+                if self.used_up:
+                    return
+                yield task_id
+            if self.used_up or (pass_.cut and pass_.over):
+                return
+
     def rest_follows(self) -> bool:
         """Whether the pass left tasks to the next one, which is woken for them; the search finds them again."""
-        rest = self.used_up and self.found > self.done
+        rest = self.used_up and (self._pages.more or len(self._seen) > self.done)
         if rest:
             wake(JOB, after=AGAIN_S)
         return rest
@@ -151,13 +202,9 @@ class _Share:
 def _derive_open(context: Any) -> bool:
     """Step 1 of the module docstring; whether every record got its turn."""
     with context.pool.connection() as connection:
-        with connection.transaction():
-            found = [task_id for (task_id,) in connection.execute(_UNDERIVED).fetchall()]
-        share = _Share(len(found))
+        share = _Share(_Pages(connection, _UNDERIVED))
         with UNDERIVED.round() as pass_:
-            for task_id in pass_.turns(found):
-                if share.used_up:
-                    break
+            for task_id in share.turns(pass_, UNDERIVED.left()):
                 effects = Effects()
                 with alone(connection, JOB, "derive", task_id), pass_.step(task_id) as wait_ms:
                     with connection.transaction():
@@ -205,14 +252,9 @@ def count(context: Any) -> int:
         return 0  # the lock is busy or records are left: the next pass follows soon
     counted: list[bool] = []
     with context.pool.connection() as connection:
-        with connection.transaction():
-            params = {"before": context.clock() - STANDSTILL_AFTER}
-            found = [row[0] for row in connection.execute(_FOUND, params).fetchall()]
-        share = _Share(len(found))
+        share = _Share(_Pages(connection, _FOUND, before=context.clock() - STANDSTILL_AFTER))
         with STANDING.round() as pass_:
-            for task_id in pass_.turns(found):
-                if share.used_up:
-                    break
+            for task_id in share.turns(pass_, STANDING.left()):
                 with alone(connection, JOB, "count", task_id), pass_.step(task_id) as wait_ms:
                     with connection.transaction():
                         bound(connection, wait_ms)

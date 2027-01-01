@@ -19,6 +19,9 @@
   ],
   "writer": ["SELECT"],
   "keep": true,
+  "triggers": [
+    ["row_history_alert_end", "O", ["row", "before", "insert"], "row_history_alert_end"]
+  ],
   "notes": {
     "columns": [
       "what the hub deletes or overwrites (rule E-66, migration 20261210092540_row_history)"
@@ -29,6 +32,10 @@
       "the owner of a removed credential record for the history of its cascade children (`github_app`)",
       "the subscription record before the stored one and the version a device measured (`agent_hub.subscriptions.outcomes`,",
       "migration 20261228215500_credential_former_indexes)"
+    ],
+    "triggers": [
+      "the end of a kept firing period of an alert is never before its begin; only for the rows of `alert_state`",
+      "(ADR-4754, migration 20270101172500_alert_period_end)"
     ]
   }
 }

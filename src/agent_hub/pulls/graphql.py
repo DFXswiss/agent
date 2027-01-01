@@ -37,7 +37,7 @@ import hashlib
 import json
 import re
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
@@ -977,6 +977,7 @@ LIVES_QUERY = """query Lives($owner: String!, $name: String!, $cursor: String) {
       nodes {
         number title state createdAt updatedAt closedAt
         timelineItems(last: 100, itemTypes: [CLOSED_EVENT, MERGED_EVENT, REOPENED_EVENT]) {
+          pageInfo { hasPreviousPage startCursor }
           nodes {
             __typename
             ... on ClosedEvent { createdAt }
@@ -988,46 +989,95 @@ LIVES_QUERY = """query Lives($owner: String!, $name: String!, $cursor: String) {
     }
   }
 }"""
+LIFE_QUERY = """query Life($owner: String!, $name: String!, $number: Int!, $cursor: String!) {
+  rateLimit { remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    databaseId
+    pullRequest(number: $number) {
+      timelineItems(last: 100, before: $cursor, itemTypes: [CLOSED_EVENT, MERGED_EVENT, REOPENED_EVENT]) {
+        pageInfo { hasPreviousPage startCursor }
+        nodes {
+          __typename
+          ... on ClosedEvent { createdAt }
+          ... on MergedEvent { createdAt }
+          ... on ReopenedEvent { createdAt }
+        }
+      }
+    }
+  }
+}"""
+"""The events of one pull request before the ones `LIVES_QUERY` or this query answered (`Life.older`)."""
 REOPENED = "ReopenedEvent"
+
+
+Events = tuple[tuple[datetime, str], ...]
+"""The times and GitHub's types of events that closed, merged or reopened a pull request."""
 
 
 @dataclass(frozen=True)
 class Life:
-    """When GitHub had a pull request open: `opened` its creation and each reopening, `closed` the end of each of these
-    times, one fewer while it is open."""
+    """A pull request with the events GitHub answered of it so far."""
 
     number: int
     title: str
     created_at: datetime
     updated_at: datetime
-    opened: tuple[datetime, ...]
-    closed: tuple[datetime, ...]
+    ended_at: datetime | None
+    """`closedAt` of one that is not open."""
+    events: Events
+    older: str | None
+    """The cursor of the events before these (`LIFE_QUERY`), None when there are none."""
+
+    def reaches(self, since: datetime) -> bool:
+        """Whether no event since `since` is missing: GitHub answers 100 at a time, the newest first."""
+        return self.older is None or min((at for at, _kind in self.events), default=since) < since
+
+    @property
+    def spans(self) -> tuple[tuple[datetime, ...], tuple[datetime, ...]]:
+        """When it was open: its creation and each reopening, and the end of each of these times, one fewer while it is
+        open. Its present state decides over events that contradict it: an open one was not closed last, and one that is
+        not open ended at `ended_at`, the time the hub's own row has as well, whatever its last event says."""
+        opened, closed = [self.created_at], list[datetime]()
+        for at, kind in sorted(self.events, key=lambda event: event[0]):
+            running = len(opened) > len(closed)
+            if kind == REOPENED and not running:
+                opened.append(at)
+            elif kind != REOPENED and running:
+                closed.append(max(at, opened[-1]))
+        del closed[len(opened) - 1 :]
+        if self.ended_at is not None:
+            closed.append(max(self.ended_at, opened[-1]))
+        return tuple(opened), tuple(closed)
+
+
+def _events(node: Any) -> tuple[Events, str | None]:
+    """The events of one answer and the cursor of the ones before them."""
+    items = _get(node, "timelineItems")
+    info = _get(items, "pageInfo")
+    older = _text(info, "startCursor") if _bool(info, "hasPreviousPage") else None
+    return tuple((_time(item, "createdAt"), _text(item, "__typename")) for item in _list(items, "nodes")), older
 
 
 def _life(node: Any) -> Life:
-    """The times of one pull request from its events. Its present state decides over events that contradict it (GitHub
-    answers only the newest 100): an open one was not closed last, and one that is not open ended at `closedAt`, the
-    time the hub's own row has as well, whatever its last event says."""
-    created, is_open = _time(node, "createdAt"), _text(node, "state") == "OPEN"
-    events = [(_time(item, "createdAt"), _text(item, "__typename")) for item in _list(node, "timelineItems", "nodes")]
-    opened, closed = [created], list[datetime]()
-    for at, kind in sorted(events, key=lambda event: event[0]):
-        running = len(opened) > len(closed)
-        if kind == REOPENED and not running:
-            opened.append(at)
-        elif kind != REOPENED and running:
-            closed.append(max(at, opened[-1]))
-    del closed[len(opened) - 1 :]
-    if not is_open:
-        closed.append(max(_time(node, "closedAt"), opened[-1]))
+    events, older = _events(node)
     return Life(
         number=_id(node, "number", top=NUMBER_MAX),
         title=_text(node, "title")[:MAX_TITLE_CHARS],
-        created_at=created,
+        created_at=_time(node, "createdAt"),
         updated_at=_time(node, "updatedAt"),
-        opened=tuple(opened),
-        closed=tuple(closed),
+        ended_at=None if _text(node, "state") == "OPEN" else _time(node, "closedAt"),
+        events=events,
+        older=older,
     )
+
+
+def with_older(life: Life, answer: GraphQLAnswer) -> Life:
+    """`life` with the events of an answer of `LIFE_QUERY` before its own."""
+    node = pull_of(answer)
+    if node is None:
+        raise AnswerInvalid("pullRequest")
+    events, older = _events(node)
+    return replace(life, events=events + life.events, older=older)
 
 
 def parse_lives(answer: GraphQLAnswer) -> tuple[tuple[Life, ...], str | None]:

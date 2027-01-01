@@ -29,7 +29,8 @@ MESSAGES = {
     "account_unconfirmed": "GitHub has not confirmed the person's account for the hub yet. Ask again in a few minutes.",
     "right_unread": "The hub has not read the person's right in this repository lately. Ask again in a few minutes.",
     "right_missing": "The person is no admin of this repository on GitHub, so their release does not count.",
-    "facts_missing": "The hub has not read the changed files of this head yet. Ask again in a few minutes.",
+    "facts_missing": "The hub does not know all changed files of this head: it has not read them yet, or could not read"
+    " all of them. Ask again in a few minutes; a pull request of 3,000 files or more stays unread and has to be split.",
     "rules_mixed": "The pull request changes rules documents and other files. Split it: no release helps.",
     "rules_unchanged": "The pull request changes no rules document, so it needs no release.",
     "first_refused": "The hub refused this release when it was first registered. Request it with a new operation.",

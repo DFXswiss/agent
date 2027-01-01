@@ -32,7 +32,7 @@ Its text is `docs/a38.md`, "Rules documents", which [E-108](../KONZEPT.md#e-108)
 
 ### 1. Two conditions of the hub's merge
 
-- `rules_mixed`: the head changes rules documents and other files, or the hub could not read the list of its files whole.
+- `rules_mixed`: the head changes rules documents and other files.
   Nothing lifts it; the author splits the pull request.
 - `rules_release`: the head changes rules documents alone, and no admin of the repository released exactly this head.
   Only a release (section 2) lifts it.
@@ -42,8 +42,10 @@ Its text is `docs/a38.md`, "Rules documents", which [E-108](../KONZEPT.md#e-108)
 - The kept fact `rules_files` is worked out where `protected_path` is, from the same list of changed files: `none`, `only` or `mixed`.
   Both paths of a rename count, and paths are compared letter by letter as git names files.
   Moving a rules document out of its place is therefore a mixed change.
-- An unknown list of files holds as `rules_mixed` and is shown as not known in the decision tree.
-  It is the stricter of the two, because no release may pass a list nobody read.
+- An unknown list of files holds as strictly as `rules_mixed`, because no release may pass a list nobody read, and is shown as not known in the decision tree.
+  Since 2027-01-01 its reason is `files_unread`: the hub does not know every changed file of the head.
+  Before, such a head was named `rules_mixed`, or `protected_path` unless a merge owner opened it, though nobody knew that either was true.
+  `files_unread` is no third condition: the same two conditions hold the same heads, only their name is the true one while the files are not known.
 
 ### 2. The release
 
@@ -106,7 +108,7 @@ Its text is `docs/a38.md`, "Rules documents", which [E-108](../KONZEPT.md#e-108)
 - No page releases yet: an admin without an agent merges the pull request with their own account on its page.
 - A pull request no open task links and no merge owner opened the hub does not take up by itself, released or not, as without this rule: after the release a person asks for its merge (`pr merge`).
 - A release cannot be withdrawn before the merge; a new head or an auto-merge set to `off` stops it.
-- Facts of a head built before this version name no `rules_files` and hold as `rules_mixed` until the hub builds them again, at the latest ten minutes later.
+- Facts of a head built before this version name no `rules_files` and hold as `files_unread` until the hub builds them again, at the latest ten minutes later.
 
 ## Alternatives
 

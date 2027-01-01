@@ -1645,7 +1645,7 @@ CLASSED = store.State("merging", None, HEAD, FACTS, MERGING.attempt, classed=Tru
 def test_only_a_request_that_gave_way_refuses_nothing(reason: str, stopped: bool, expected: tuple[Any, ...]) -> None:
     """ADR-1660 section 4: a cancelled request of the hub refuses its head only where a person cancelled that one."""
     nothing: Any = None  # no statement: the report read the request before
-    known: Any = (MERGING.attempt, "cancelled", reason, stopped)
+    known: Any = (MERGING.attempt, "cancelled", reason, stopped, False)
     found = store._executed(nothing, a_link(MERGING), MERGING, gone=False, known=known)
     assert found is not None
     assert (found.outcome, found.code) == expected
@@ -2038,6 +2038,14 @@ def test_the_report_of_an_older_device_is_taken_and_held(checkpoints: Checkpoint
         ({"criteria": False}, "merge_criteria"),
         ({"protected": True}, "protected_path"),
         ({"merge_methods": ["rebase"]}, "merge_method"),
+        # a check still runs, but what holds the head is no wait for it: one failed, nobody knows whether one did
+        # (an older build), or the reason is not the gate's
+        ({"checks": "failure", "red_checks": True, "checks_running": True}, "checks"),
+        ({"checks": "failure", "red_checks": None, "checks_running": True}, "checks"),
+        ({"guard": "failure", "guard_source": "approval", "red_checks": True, "checks_running": True}, "guard"),
+        ({"guard": "failure", "guard_source": "status", "checks_running": True}, "guard"),
+        ({"migrations": "failure", "checks_running": True}, "migrations"),
+        ({"mergeable": False, "checks_running": True}, "not_mergeable"),
     ],
 )
 def test_a_finished_head_that_cannot_be_merged_is_told_once(
@@ -2048,7 +2056,7 @@ def test_a_finished_head_that_cannot_be_merged_is_told_once(
     by_default(checkpoints)
     [first] = full(checkpoints, merge_item(facts(**changes)))
     # a red guard names its source from the hub's own facts, which the device words (ADR-1316 P5)
-    source = {"guard_source": "approval"} if reason == "guard" else {}
+    source = {"guard_source": changes["guard_source"]} if reason == "guard" else {}
     assert first["tell"] == {"event": "waiting", "reason": reason, "code": None, "head_key": HEAD, **source}
     assert first["dispatch"] is None
     [again] = full(checkpoints, merge_item(facts(**changes)))
@@ -2111,6 +2119,31 @@ def test_a_reason_that_becomes_one_to_tell_while_it_stays_is_told_once(
     [again] = full(checkpoints, merge_item(facts(**after, facts_key=THIRD_FACTS)))
     assert again["tell"] is None
     # audited once per head and reason, as before: the tell does not add a second waiting event
+    assert [event for event in events(checkpoints) if event[0] == "waiting"] == [("waiting", reason, None)]
+
+
+@pytest.mark.parametrize(
+    ("rules_files", "reason"), [(None, "files_unread"), ("mixed", "rules_mixed"), ("only", "rules_release")]
+)
+def test_a_reason_an_older_runner_has_no_text_for_is_told_once_its_runner_is_updated(
+    checkpoints: Checkpoints, rules_files: str | None, reason: str
+) -> None:
+    """Review 1 of #4973: a runner before `hold.files` drops a waiting reason it has no text for, and the hub marked it
+    told, so the task never learned why its pull request waits. Such a runner gets no notice of it and nothing is marked
+    told; the updated runner's next report hands it over, once."""
+    desk = checkpoints.outbox.desk
+    by_default(checkpoints)
+    held = merge_item(facts(rules_files=rules_files))
+    desk.execute("UPDATE hub.device SET features = %s", ["ready.hub"])
+    for _report in range(2):
+        [older] = full(checkpoints, held)
+        assert (older["reason"], older["tell"]) == (reason, None)
+        assert desk.rows("SELECT told_key FROM hub.auto_merge_state") == [(None,)]
+    desk.execute("UPDATE hub.device SET features = %s", ["hold.files", "ready.hub"])
+    [updated] = full(checkpoints, held)
+    assert updated["tell"] == {"event": "waiting", "reason": reason, "code": None, "head_key": HEAD}
+    assert desk.rows("SELECT told_key FROM hub.auto_merge_state") == [(f"{hub_key(HEAD)} {reason}",)]
+    assert full(checkpoints, held)[0]["tell"] is None
     assert [event for event in events(checkpoints) if event[0] == "waiting"] == [("waiting", reason, None)]
 
 

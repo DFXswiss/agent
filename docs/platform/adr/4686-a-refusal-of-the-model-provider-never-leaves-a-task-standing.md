@@ -85,8 +85,12 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
   A renewal a device stores without naming it as one counts as a write that keeps the login; then a reading or an answered request shows that the login works.
 - The rules that choose an access stay those of `agent_hub.models.access`.
 - The notification worker looks at the waiting tasks after the changes of accesses, so a renewed login continues them without waiting for a job.
-  It looks once for all changes until then, and only after the last of their decisions, because a look before it would read the former orders.
+  It looks after the decisions that waited at the change, because a look before them would read the former orders, and once for all changes until then.
+  Decisions that arrive later never put the look off, however many keep coming; a change behind them gets a look of its own after them.
+  When the job `models.access_pending` leaves the rest of a decision to the worker, it gives the signal of a change again, so a look comes after that rest as well.
   The job `models.refused_logins` (every 300 seconds) is the safety net, and both go round the same tasks page by page (Bounds).
+  Every change makes its first pass itself, whatever the job does at that moment.
+  A change stays noted until the first page of a circle that began after it was looked at without a failure.
 - The hub continues such a session 330 seconds after the stop at the earliest, because the runner tries a renewed login itself within 300 seconds.
 - The person who can renew the login gets one notification `subscription.attention` with the cause `provider_refused`, however many tasks wait for it: the owner of the subscription, or the admins of the organization that owns it.
 - The notification goes out when the hub counts the access as `blocked`, or with the first look of the job 330 seconds after the stop when the login is still the refused one.
@@ -136,6 +140,10 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - `stop.continues` of the CLI follows the reason of the record, not its category.
 - `diagnose --task` names such a task `task_continues` or `task_needs_person` with the cause and the next step, never `task_running`.
   A refused turn whose record waits for a quota with a known end is `task_continues` with that time: it goes on by itself.
+  So is one whose owner may choose another access before that end (`needs_decision/quota_choice`); a refusal for want of credit never is.
+  While the computer the turn depends on is silent (`hub_next` `unknown`, `pulls_unheard`), nobody knows whether it goes on: `stop.continues` is null, `task wait` does not settle, and `diagnose` answers `task_unknown` or `pulls_unheard`.
+  `diagnose`, `task show` and `task wait` read this from one function (`agent_platform.tasks.provider_stop`), also for a refused turn of a subagent that the task's own row does not name.
+  The class of such a stop is that of the session whose continuation the task waits for; `stop.reason` is null when no session or more than one class comes into question.
 - `get_subagent_result` answers `idle` with the cause and the beginning of the wait for a subagent whose refused turn is still continued.
   The next try it names is the one in force, the end of a hold included, on the same device as on another one; 60 seconds after it none is named.
 - For a subagent on another device the hub names the wait to the parent's device from its own record (`remote_children[].wait`, `agent_hub.sessions.child_wait`).
@@ -166,6 +174,10 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - The job reads at most 100 tasks per pass from the partial index `task_model_stopped`, and decides each stop in a transaction of its own.
 - A look at the tasks that wait for a login takes 25 tasks per pass, each in transactions of its own, and goes on after a second or behind the decisions queued meanwhile until it saw all of them.
   A change of an access during that adds one more circle, however many changes come.
+  A pass that fails or is stopped moves neither the position nor the note of a change.
+  While a circle is open or a change is noted, the job repeats the failed pass after 1 second, and after twice as long with each further failure in a row, up to its interval.
+  Of two passes from the same page the first one to end moves the position, so a late one neither skips a page of a newer circle nor opens a closed one.
+  While a decision goes on in several pieces, the look waits for at most five more rounds of the queue (`agent_hub.notifications.signals.LAPS_MAX`); then it runs, and once more after the piece that still waits.
   A restart of the hub loses the position alone; the next pass begins anew and writes nothing twice.
 - A session with a refused turn counts for its subscription after a further order for as long as the longest wait of the schedule, 30 minutes, and until 60 seconds after the time its continuation names (`agent_hub.models.assigned`).
 - No step of the two jobs and of their event paths waits long for a lock (`agent_hub.jobs.turns`, [ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7).
