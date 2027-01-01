@@ -40,7 +40,6 @@ from tests.platform.hub.hostbridge import test_hostbridge as hostbridge_suite
 from tests.platform.hub.mailboxes import test_writing as mailbox_suite
 from tests.platform.hub.merging.support import VERSION, grant
 from tests.platform.hub.orgs.support import Actor, new_id
-from tests.platform.hub.personacts.support import Acts
 from tests.platform.hub.release import support as release_suite
 from tests.platform.hub.release.canary_support import Release
 from tests.platform.hub.stepconfirm.test_step_confirmation import Appointment, Person, required, victim
@@ -304,15 +303,6 @@ def deploy_sign(stage: Stage) -> None:
     assert bench.post_entry("proposal", device, target, proposal).status_code < 300
     signed = bench.signature(target, device, asked)
     stage.actor.browser.post(f"/v1/deploy-targets/{target}/signatures", json=signed)
-
-
-# --- group C: acts on GitHub with the person's own account ------------------------------------------------------------
-
-
-@case("writer", session_refused=True)
-def person_act(stage: Stage) -> None:
-    acts = Acts(stage.checkpoints, sealer=stage.desk)
-    acts.ask("merge", actor=stage.actor, sealed=acts.sealed(by=stage.actor))
 
 
 # --- group D: screens, bridges and secrets ----------------------------------------------------------------------------

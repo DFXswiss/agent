@@ -97,8 +97,12 @@ AUTHOR_COLUMNS: Mapping[str, frozenset[str]] = {
 """The same for columns of single tables. A column is named here only when nothing but the shown author follows from it
 (the costs of a task opened by an agent are its person's, `agent_hub.costs.attribution`), so any other table whose
 `created_by` holds the agent is a difference: rules may ask such a column for the person."""
-AUTHOR_DETAILS: Mapping[str, frozenset[str]] = {"pr.rules_release": frozenset({"session_id"})}
-"""The same for the detail of single audit actions: the session of the orchestrator the act came through."""
+AUTHOR_DETAILS: Mapping[str, frozenset[str]] = {
+    "pr.person_act": frozenset({"proof"}),
+    "pr.rules_release": frozenset({"session_id"}),
+}
+"""The same for the detail of single audit actions: that the agent signed the act with its own key, and the session of
+the orchestrator the act came through."""
 VOLATILE = frozenset({"count_xid", "nonce", "rank", "rank_last", "xact"})
 """Fields that differ between two runs of one caller: random values, transaction IDs, places derived from an ID."""
 OWN_TABLES = frozenset(

@@ -1172,8 +1172,8 @@ def test_an_agent_without_a_confirmation_and_a_session_order_nothing(checkpoints
     acts.desk.execute("UPDATE hub.passkey SET removed_at = %s WHERE removed_at IS NULL", acts.hub.clock())
     agent = local_client(checkpoints, acts.writer.id)
     assert reason(acts.merge(actor=agent, request=None, node_id=NODE)) == (403, "forbidden", "human_only")
-    # an agent never brings a request of its own
-    assert acts.merge(actor=agent)[0] == 400
+    # an agent never brings the request of its person: it signs its own (`test_agent_acts`)
+    assert acts.merge(actor=agent, account_id=ACCOUNT)[0] in (401, 403)
     assert acts.merge(actor=session_client(checkpoints, acts.writer.id), request=None)[0] == 403
     assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
 

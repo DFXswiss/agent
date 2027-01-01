@@ -531,11 +531,12 @@ def test_a_recorded_review_is_no_condition_of_ready(checkpoints: Checkpoints) ->
     assert set(acts.shown("ready")[1]) <= set(before)
 
 
-def test_an_agent_and_a_session_bring_no_request_of_their_own(checkpoints: Checkpoints) -> None:
-    """Only the person's browser signs an act: an agent asks for it (`test_every_repository`), a session never does."""
+def test_an_agent_and_a_session_bring_no_request_of_the_person(checkpoints: Checkpoints) -> None:
+    """A request the person signed counts for the person alone: an agent with full access signs its own
+    (`test_agent_acts`) or asks for the act (`test_every_repository`), a session does neither."""
     acts = Acts(checkpoints)
     for client in (local_client(checkpoints, acts.writer.id), session_client(checkpoints, acts.writer.id)):
-        assert acts.ask("close", actor=client)[0] in (400, 401, 403)
+        assert acts.ask("close", actor=client)[0] in (401, 403)
     assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
 
 

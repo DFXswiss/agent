@@ -15,7 +15,7 @@ from uuid import UUID
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import LOG_POLICY
+from agent_hub.device.features import LOG_POLICY, PERSON_ACT_AGENT
 from tests.platform.hub import subscription_addresses
 from tests.platform.hub.agents.route_parity_stage import Side, Stage
 from tests.platform.hub.agents.route_parity_table import Role
@@ -33,7 +33,7 @@ from tests.platform.hub.milestones.support import Board
 from tests.platform.hub.model_credentials import test_store as model_credentials_suite
 from tests.platform.hub.orchestration.support import PATH as ORCHESTRATION
 from tests.platform.hub.orgs.support import SESSION_VM_CPUS, new_id
-from tests.platform.hub.personacts.support import Acts, right
+from tests.platform.hub.personacts.support import ACCOUNT, Acts, renew, right
 from tests.platform.hub.release.canary_support import Release
 from tests.platform.hub.release.test_release_reviews import Page
 from tests.platform.hub.subscriptions import test_org_kas as org_kas_suite
@@ -257,6 +257,16 @@ def github_account(stage: Stage) -> None:
     client = stage.actor.browser
     client.put("/v1/me/github-account", json={"account_id": 101})
     client.post(f"/v1/orgs/{stage.scene.org}/person-pulls", json={"repo": "DFXswiss/example", "number": 41})
+
+
+@case("writer", session_refused=True)
+def person_act(stage: Stage) -> None:
+    """Every act on a pull request with the person's own account, each signed by the one who acts (ADR-4749, C1)."""
+    acts = Acts(stage.checkpoints, sealer=stage.desk)
+    acts.announce([*acts.announced, PERSON_ACT_AGENT])
+    renew(stage.hub, stage.person, stage.agent.id)
+    for act in ("merge", "approve", "close"):
+        acts.ask(act, actor=stage.actor, sealed=acts.sealed(by=stage.actor), account_id=ACCOUNT)
 
 
 @case("writer", session_refused=True)

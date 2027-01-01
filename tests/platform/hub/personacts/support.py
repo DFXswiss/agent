@@ -10,6 +10,7 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from agent_hub.automerge.hubfacts import GITHUB_MERGE
+from agent_hub.crypto import agent as agent_format
 from agent_hub.db.pool import transaction
 from agent_hub.merging import requests
 from agent_hub.personacts import offers, settle
@@ -165,10 +166,28 @@ def worked_out(hub: Any) -> None:
     offers.run_job(context)
 
 
+def renew(hub: Any, person: Actor, agent_id: str) -> None:
+    """The person's client renews the full access of their agent (ADR-4880)."""
+    with hub.pool.connection() as connection:
+        found = connection.execute("SELECT gen, sig_pub FROM hub.agent WHERE id = %s", (agent_id,)).fetchone()
+    renewal = agent_format.sign_fresh(
+        person.identity.sig,
+        agent_id=agent_id,
+        agent_sig=bytes(found[1]),
+        gen=found[0],
+        issued_at=hub.clock(),
+        user_id=person.id,
+    )
+    sent = person.browser.put(f"/v1/me/agents/{agent_id}/renewal", json=renewal)
+    assert sent.status_code == 200, sent.text
+
+
 class Acts:
     """The scene's writer with a connected account of role `write` in `REPO`, which GitHub named for their record
     (`record`, the one the executor opens), its open pull request `NUMBER` with no condition, and a central executor
     that carries out acts (`device`). `sealer`: the desk that holds the scene's credential keys already."""
+
+    announced = ("central.requests", KIND)
 
     def __init__(self, checkpoints: Checkpoints, *, role: str | None = "write", sealer: Sealer | None = None) -> None:
         self.checkpoints = checkpoints
@@ -177,7 +196,7 @@ class Acts:
         self.writer = checkpoints.scene.writer
         self.sealer = sealer or Sealer(checkpoints.scene.world, checkpoints.outbox.fleet, checkpoints.scene)
         self.device = central_executor(self.sealer)
-        self.announce(["central.requests", KIND])
+        self.announce([*self.announced])
         self.task = kept_pull(checkpoints, NUMBER, name=KEPT)
         self.set_pull(node_id="PR_node1")
         mirrored(checkpoints, NUMBER)
