@@ -250,6 +250,7 @@ async def deliver(
     retry: bool = False,
     registered: Callable[[AsyncConnection[Any], str], Awaitable[None]] | None = None,
     sending: Callable[[AsyncConnection[Any], str], Awaitable[str | None]] | None = None,
+    sent: Callable[[], None] | None = None,
     answered: Callable[[AsyncConnection[Any], str | None], Awaitable[None]] | None = None,
 ) -> bool:
     """The wake of a working mode with its own prompt ID, text and sender line (`wake`; the monitor's wake with the
@@ -257,7 +258,9 @@ async def deliver(
     prompt (`monitor` for a monitor's notice to the hosted orchestrator, `agent_runner.notices`). `sending` runs in a
     transaction of its own right before the registration goes to the guest, and never when none goes: the caller keeps
     what the prompt holds, so a restart after the hand-over still knows it (`notices.delivery.taken`, #4699). It gets
-    the ID of the VM and answers the identity of this attempt the registration names, None for none. `answered`
+    the ID of the VM and answers the identity of this attempt the registration names, None for none. `sent` runs
+    once that transaction is committed and before the registration goes, so what it does holds whatever becomes of the
+    answer, also when storing that answer fails (#5236). `answered`
     runs in a further one once the guest answered definitively (`_refused`): with None for `2xx`, else with the code of
     the refusal, which tells the caller whether the guest holds this text or an earlier one; never while the answer is
     unknown.
@@ -308,6 +311,8 @@ async def deliver(
         if sending is not None:
             async with env.transaction() as conn:
                 named = await sending(conn, row.id)
+        if sent is not None:
+            sent()
         try:
             async with await env.client(row) as guest:
                 await speaker.register(

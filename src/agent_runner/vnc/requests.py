@@ -23,7 +23,8 @@ Otherwise the device starts the sandbox's VNC server with a one-time password, d
 tunnel at the hub (`GET /v1/device/vnc/{request}`, signed like the device WebSocket), waits up to `pair_wait` for the
 client and then joins the VNC server (`workvm-vnc connect`) with the tunnel (`agent_runner.vnc.tunnel.splice`). The
 connection ends when the process the screen was offered for goes on or ends (`ended`: the check passed, the login or
-the browser session ended), after `idle` seconds without input (`idle`), when the viewer or the server closes it
+the browser session ended), after `idle` seconds without input (`idle`; by default the request's whole time, so
+`timeout` comes first), when the viewer or the server closes it
 (`closed`), when no client joined (`unpaired`) or when the request's time runs out (`timeout`). The VNC server is
 stopped on every path; the final response `{step: "done", reason}` names why. Meanwhile the platform browser of a
 session stays open and the session does not act in it (`Offer.hold`, ADR-106 section 4a).
@@ -56,7 +57,9 @@ UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 BROWSER_ID_RE = re.compile(r"^br-[0-9a-f]{12}$")
 TARGET = "/v1/device/vnc/{request}"
 PAIRED = '{"type":"paired"}'
-IDLE_SECONDS = 120.0
+IDLE_SECONDS = 900.0
+"""The whole time of a request: a viewer sends nothing while its person only looks at a picture that does not change,
+so its silence ends nothing earlier (ADR-106 section 4c)."""
 PAIR_SECONDS = 120.0
 CHECK_SECONDS = 5.0
 MARGIN_SECONDS = 5.0

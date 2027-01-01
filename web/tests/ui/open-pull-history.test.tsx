@@ -1,8 +1,8 @@
 // U-WEB-ui-open-pull-history (ADR-1516 section 17): the course of the open pull requests over time, in jsdom against the
 // core task world and a fake hub. The page reads only the Agent API (`GET /v1/orgs/{org}/pulls/open-history`) for the
 // person and the age of its total, draws the hub's points as they are, says for whom a pull request counts in the past,
-// and draws no line while the hub works the past out. The core read refuses an answer for another filter or outside the
-// contract.
+// and draws no line while the hub works the past out. The total and the line change at the same moment, whatever the
+// order of the two answers. The core read refuses an answer for another filter or outside the contract.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -35,13 +35,13 @@ vi.mock('../../src/ui/charts/UPlotChart', () => ({
 const PERSON = '0193002d-0000-7000-8000-000000000043';
 // the former landing page, on which the chart stands at the top (the one page: `pulls-one-filter.test.tsx`)
 const PAGES = [{ path: '/o/:org/pulls', element: <OpenPullsScreen /> }];
-const COUNTS = {
-  repos: [{ repo: 'example-org/app', open: 7 }],
+const countsOf = (total: number) => ({
+  repos: [{ repo: 'example-org/app', open: total }],
   repos_total: 1,
-  total: 7,
+  total,
   uncounted: 0,
   counted_at: null,
-};
+});
 
 const slot = (index: number) => new Date(Date.UTC(2026, 11, 19, 10, 0) + index * 1_800_000).toISOString();
 
@@ -59,9 +59,9 @@ const course = (query: URLSearchParams, values: readonly number[], state = 'read
 
 const LINE = [5, 4, 0, 6];
 
-function serve(t: TaskWorld, history: (query: URLSearchParams) => unknown) {
+function serve(t: TaskWorld, history: (query: URLSearchParams) => unknown, counts: () => unknown = () => countsOf(6)) {
   const queries: URLSearchParams[] = [];
-  t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => COUNTS);
+  t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, counts);
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-history`, (_body: unknown, target: string) => {
     const query = new URLSearchParams(target.split('?')[1] ?? '');
     queries.push(query);
@@ -192,15 +192,93 @@ describe('the course of the open pull requests over time', () => {
     serve(t, (query) =>
       query.get('days') === '30'
         ? course(query, LINE)
-        : new Promise((resolve) => pending.push(() => resolve(course(query, [1, 2])))),
+        : new Promise((resolve) => pending.push(() => resolve(course(query, [1, 6])))),
     );
     mount(t, PAGES, `/o/${t.org}/pulls`);
     expect(await drawn()).toEqual(LINE);
     fireEvent.click(screen.getByTestId('open-pulls.history.range.7d'));
     await waitFor(() => expect(pending).toHaveLength(1));
     expect(screen.queryByTestId('monitoring.chart')).toBeNull();
+    // the period is the chart's alone: the figures of the same filter stay
+    expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('6');
     act(() => pending[0]!());
-    expect(await drawn()).toEqual([1, 2]);
+    expect(await drawn()).toEqual([1, 6]);
+  });
+
+  it.each(['total', 'line'] as const)(
+    'shows the new total and the new line at once when the answer of the %s comes first',
+    async (first) => {
+      const t = await taskWorld();
+      const held: Record<'total' | 'line', (() => void)[]> = { total: [], line: [] };
+      let hold = false;
+      const later = (part: 'total' | 'line', answer: unknown) =>
+        hold ? new Promise((resolve) => held[part].push(() => resolve(answer))) : answer;
+      serve(
+        t,
+        (query) => later('line', course(query, hold ? [5, 4, 0, 7] : LINE)),
+        () => later('total', countsOf(hold ? 7 : 6)),
+      );
+      mount(t, PAGES, `/o/${t.org}/pulls`);
+      expect(await drawn()).toEqual(LINE);
+      const total = () => screen.getByTestId('open-pulls.overview.figure.total').textContent;
+      const before = total();
+      hold = true;
+      act(() => void window.dispatchEvent(new Event('focus')));
+      await waitFor(() => expect([held.total.length, held.line.length]).toEqual([1, 1]));
+      await act(async () => held[first][0]!());
+      // half of the answer changes nothing
+      expect(total()).toBe(before);
+      expect(await drawn()).toEqual(LINE);
+      await act(async () => held[first === 'total' ? 'line' : 'total'][0]!());
+      await waitFor(() => expect(total()).toBe(before!.replace('6', '7')));
+      expect(await drawn()).toEqual([5, 4, 0, 7]);
+    },
+  );
+
+  it('reads both again when a pull request opened between them, and draws no line that ends elsewhere', async () => {
+    const t = await taskWorld();
+    let open = 7;
+    const queries = serve(
+      t,
+      (query) => course(query, LINE),
+      () => countsOf(open === 6 ? 6 : open--),
+    );
+    mount(t, PAGES, `/o/${t.org}/pulls`);
+    expect(await drawn()).toEqual(LINE);
+    expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('6');
+    expect(queries).toHaveLength(2);
+    cleanup();
+    // it changes with every try: the figures stand, and the line waits for the next read
+    const other = await taskWorld();
+    const tries = serve(
+      other,
+      (query) => course(query, LINE),
+      () => countsOf(9),
+    );
+    mount(other, PAGES, `/o/${other.org}/pulls`);
+    await waitFor(() => expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('9'));
+    expect(screen.queryByTestId('monitoring.chart')).toBeNull();
+    expect(screen.getByTestId('open-pulls.history.loading')).toBeInTheDocument();
+    expect(tries).toHaveLength(3);
+  });
+
+  it.each([
+    ['failed', /^Since .*\d.* the hub has had no usable answer from GitHub to check this line with\./],
+    ['held', /^Since .*\d.* the hub has been waiting to check this line with GitHub/],
+  ])('says beside the line since when its newest check is %s', async (cause, text) => {
+    const t = await taskWorld();
+    let since: string | null = slot(0);
+    serve(t, (query) => ({ ...course(query, LINE), [`${cause}_since`]: since }));
+    mount(t, PAGES, `/o/${t.org}/pulls`);
+    expect(await drawn()).toEqual(LINE);
+    const said = screen.getByTestId('open-pulls.history.unchecked');
+    expect(said).toHaveAttribute('role', 'status');
+    expect(screen.getByTestId(`open-pulls.history.ready-${cause}`)).toHaveTextContent(text);
+    expect(said.querySelectorAll('span')).toHaveLength(1);
+    since = null;
+    act(() => void window.dispatchEvent(new Event('focus')));
+    await waitFor(() => expect(screen.queryByTestId('open-pulls.history.unchecked')).toBeNull());
+    expect(await drawn()).toEqual(LINE);
   });
 
   it('shows a failed read with Reload and no figure', async () => {

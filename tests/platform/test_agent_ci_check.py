@@ -355,6 +355,7 @@ def test_the_platform_suite_runs_like_platform_runner_yml(root: Path) -> None:
         "Chromium (Playwright)",
         "PostgreSQL 5432",
         "password of postgres",
+        "no waits for the disk",
         "npm ci contracts",
         "platform tests (2 targets)",
         "Linux guest tests (root)",
@@ -364,6 +365,7 @@ def test_the_platform_suite_runs_like_platform_runner_yml(root: Path) -> None:
     ):
         assert step in done, step
     commands = {what: argv for what, (argv, _env) in zip(done, recorder.ran, strict=True)}
+    assert commands["no waits for the disk"][-2:] == ["-f", "scripts/ci_postgres_throwaway.sql"]
     tests = commands["platform tests (2 targets)"]
     assert _as_ci(tests)  # initdb refuses root
     assert tests[-2:] == ["tests/platform/runner/ci", "tests/platform/test_x.py"]

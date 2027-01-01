@@ -12,14 +12,16 @@ an interval (KONZEPT E-105). The attempt of a placed test is a part of the task,
 - `log.appended` (`org_id`) and `device.retired`: the devices of an organization or of its workgroups changed, on which
   the record of a task that waits for a place depends (`follow_waiting`, `Inputs.device_assigned`).
 - `attention.timed`: a record began to wait until a time (`store.TIMED`). The subscriber wakes the job `attention.waits`
-  (`follow_times`), which derives the records whose time has passed and begins again at the next such time.
+  (`follow_times`), which derives the records whose time has passed, each with the state of its task (`settle`), and
+  begins again at the next such time.
 
 `follow` looks at the tasks without a lock (`store.moved`) and refreshes only those whose record would change, each in a
 short transaction of its own, after the commit of what changed, on the notification worker. A task whose look or
 refresh fails is logged and holds back no other. It takes the audit lock
 first like every writer of a record. Its wait for a lock is bounded (`agent_hub.jobs.turns`, ADR-4716 section 7): a lock
 held longer ends the work, and `attention.recheck` is woken to finish it, whose search finds the same tasks. That job
-stays the safety net for a signal that was lost with its process, and logs what it still had to correct.
+stays the safety net for a signal that was lost with its process, and logs what it still had to correct, for either
+cause.
 
 The queue is bounded by the organizations and devices it names, not by how often they are named (as
 `agent_hub.sessions.signals`).
@@ -30,15 +32,18 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 from agent_hub import signals
 from agent_hub.attention import store
 from agent_hub.attention.derive import HUB_CONTINUES, HUB_UNKNOWN, MODEL_RETRY
+from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.jobs.runner import wake
 from agent_hub.jobs.turns import AGAIN_S, REFUSED, WAITS_MS, bound
 from agent_hub.notifications import signals as worker
+from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 
 LOG = logging.getLogger("agent_hub.attention")
@@ -65,9 +70,9 @@ WAITING_OF_DEVICE = (
 )
 """The same of every organization the device is or was a member of: a retirement may end its memberships first."""
 TIMED_REASONS = [MODEL_RETRY[1]]
-"""The waits whose time is read when the record is derived, so nothing is written when it passes. Every other wait with
-a time is a part of the task (ADR-4759): its end moves the task's state
-(`agent_hub.operations.jobs.settle_lagging`)."""
+"""The waits whose time is read when the record is derived, so no writer of the task runs when it passes: the job of
+the times settles the task and its record then (`settle`). Every other wait with a time is a part of the task
+(ADR-4759): its end moves the task's state (`agent_hub.operations.jobs.settle_lagging`)."""
 TIMES_PASSED = "SELECT task_id FROM hub.task_attention WHERE reason = ANY(%(timed)s) AND wait_until <= %(now)s"
 """The waits whose time has passed."""
 NEXT_TIME = "SELECT min(wait_until) FROM hub.task_attention WHERE reason = ANY(%(timed)s) AND wait_until > %(now)s"
@@ -92,8 +97,22 @@ def _moved(context: Any, connection: Any, task_ids: Sequence[UUID]) -> list[UUID
     return [found for task_id in task_ids for found in _moved(context, connection, [task_id])]
 
 
-def follow(context: Any, task_ids: Sequence[UUID]) -> int:
-    """Refresh the records of `task_ids` that no longer say what is (module docstring); how many changed."""
+def settle(connection: Any, task_id: UUID, now: datetime, effects: Effects) -> bool:
+    """The task of a wait whose time has passed, in the caller's transaction: its state is derived first and its record
+    with it, both at `now` (`taskstate.settle`), so the two never disagree until the comparison of the operations' job
+    runs (`agent_hub.operations.jobs.settle_lagging`). At the last time of a continuation the task is `idle` with the
+    class of its stop in the step that makes its record `needs_decision/model_refused`. Whether the record changed.
+
+    The audit lock comes first, as for every writer of a task row; the caller bounded the waits (`bound`). A task whose
+    stored state holds costs the one statement that locks its row and reads its parts more than `store.refresh`."""
+    wait_audit_lock(connection)
+    taskstate.settle(connection, task_id, now, taskstate.HUB, effects)
+    return any(frame == store.FRAME for _audience, frame, _data, _wg in effects.frames)
+
+
+def follow(context: Any, task_ids: Sequence[UUID], *, timed: bool = False) -> int:
+    """Refresh the records of `task_ids` that no longer say what is (module docstring); how many changed. `timed`: the
+    time of their wait has passed, so the state of each task is settled with its record (`settle`)."""
     changed = 0
     with context.pool.connection() as connection:
         due: list[UUID] = []
@@ -104,7 +123,10 @@ def follow(context: Any, task_ids: Sequence[UUID]) -> int:
             try:
                 with connection.transaction():
                     bound(connection, WAITS_MS[0])
-                    changed += store.refresh(connection, task_id, context.clock(), effects)
+                    if timed:
+                        changed += settle(connection, task_id, context.clock(), effects)
+                    else:
+                        changed += store.refresh(connection, task_id, context.clock(), effects)
             except REFUSED:
                 wake(RECHECK, after=AGAIN_S)  # it finds this task and the ones after it
                 break
@@ -134,11 +156,11 @@ def follow_waiting(context: Any, query: str, ident: UUID) -> int:
 
 
 def follow_times(context: Any) -> int:
-    """The job `attention.waits`: derive the records whose time has passed, and begin again when the next one passes
-    (module docstring); how many changed."""
+    """The job `attention.waits`: derive the records whose time has passed, each with the state of its task (`settle`),
+    and begin again when the next one passes (module docstring); how many changed."""
     now = context.clock()
     params = {"timed": TIMED_REASONS, "now": now}
-    changed = follow(context, _found(context, TIMES_PASSED, params))
+    changed = follow(context, _found(context, TIMES_PASSED, params), timed=True)
     with context.pool.connection() as connection:
         [(until,)] = connection.execute(NEXT_TIME, params).fetchall()
     if until is not None and (left := (until - now).total_seconds()) < WAITS_INTERVAL_S:

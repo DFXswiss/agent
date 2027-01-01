@@ -175,7 +175,10 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
     The provider of the App finds the commit and the pull request in the hub's record by itself and refuses any other (`agent_hub.dfx_app.pending`, amendment of 2026-12-31, [#4631](https://github.com/DFXswiss/agent/pull/4631)).
     It looks again before each of the two writes, also for a refresh that did not break off, so a pass that another one overtook before that look sends no further write (amendment of 2026-12-31, [#4652](https://github.com/DFXswiss/agent/pull/4652)).
     Between the look and the request to GitHub a short moment remains: the older text of a pass overtaken in it can arrive after the newest one, but such a pass cannot take the branch back, because GitHub moves that only forward.
-    So an older text stays for minutes at most (amendment of 2026-12-31, [#4689](https://github.com/DFXswiss/agent/pull/4689)): the hub keeps every text it wrote, also that of a new run, and sends it once more ten minutes after GitHub took it, when no older request can still be under way.
+    So an older text is replaced again (amendment of 2026-12-31, [#4689](https://github.com/DFXswiss/agent/pull/4689)): the hub keeps every text it wrote, also that of a new run, and sends it once more ten minutes after GitHub took it, when no older request can still be under way.
+    Ten minutes is the time only while the hub runs, GitHub takes that second send and the hub's own commit is still the head of the pull request (corrected on 2026-12-31, [#4828](https://github.com/DFXswiss/agent/pull/4828)).
+    A send that fails is tried again at most every ten minutes, for 72 hours after the run; after that, or while a commit of somebody else is the head, an older text stays until the hub writes the text of a later commit.
+    A time that an earlier version of the hub left beside the text of a newer commit, as after a rollback, neither holds that text back nor replaces its second send (amendment of 2027-01-01, [#4828](https://github.com/DFXswiss/agent/pull/4828)).
     It does so whether an older text arrived or not, because it keeps no texts of pull requests to compare and reads none at GitHub for it (E-93), and because an overtaken pass that ended could not tell.
     It sends the same two writes as for a refresh that broke off, within the same limits; what a person changed in the text in these minutes is written over.
     Of two passes that write a new commit on the same head at once, the run keeps only the first commit, and the other pass ends before it moves the branch.
@@ -242,7 +245,9 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
     Only a begin or an end is written, in a transaction of its own that waits for no lock: a run or the audit chain another transaction holds is tried again for half a second after an event, and is left to the next minute then.
     An error while the hub writes the standstill of one run is logged and holds no other run; the job looks at that run again a minute later.
     The run keeps the kind of the error and since when it happens (`stands_failed`), which the page and `measure list` show until a look works again; the text of the error stays in the log.
-    It is written before the page is told and without the notice, so it stands there also when the frames themselves fail; the first write that works tells the page then.
+    It is written without the notice, and the transaction that writes or empties it sends the frame of the page.
+    When that fails, the kind is written without the frame, so it stands there also when the frames themselves fail; the first write that works tells the page then.
+    It is never emptied without the frame: the next look does both again.
     It starts no session, no model and no VM, and sends nothing to a device: a person decides what to do.
     The notice has no preference and no push variant, as the first step.
 
