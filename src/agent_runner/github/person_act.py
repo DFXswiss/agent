@@ -189,13 +189,15 @@ def _full(flow: Flow) -> bool:
 async def _of_agent(flow: Flow) -> dict[str, Any]:
     """The body of a request the person's agent signed (check 1); `act_invalid` for every agent but one with full
     access, and for an act with an approval, which only the person signs. The logs are read anew once, since the person
-    may have just given the access."""
+    may have just given the access. Logs that could not be read anew, because the hub was not reached or did not
+    answer in form, say nothing about the agent: the act ends `act_unclear` then, as for every other word of the hub
+    that did not come (`_acted`), and never as a refusal of the agent."""
     if flow.body.get("approval") is not None:
         raise Ended(INVALID)
     if not _full(flow):
         await flow.service.refresh()
         if not _full(flow):
-            raise Ended(INVALID)
+            raise Ended(INVALID if flow.service.refresh_complete else UNCLEAR)
     return flow.body
 
 
