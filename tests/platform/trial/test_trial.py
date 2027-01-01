@@ -1972,7 +1972,9 @@ def _not_seen(number: int, head: str) -> str:
 
 
 @pytest.mark.parametrize("lot", [0.5, 2.0], ids=["lost", "late"])
-def test_a_lost_or_late_delivery_explains_only_its_own_pull_request_and_head(lot: float) -> None:
+def test_a_lost_or_late_delivery_explains_only_its_own_pull_request_and_head(
+    lot: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Red before: one lost delivery explained for 35 minutes that the hub knew the head of no pull request at all."""
     crew, github, repo = _disturbed("webhooks")
     for name in ("one", "two"):
@@ -1980,7 +1982,7 @@ def test_a_lost_or_late_delivery_explains_only_its_own_pull_request_and_head(lot
         github.open_pull(repo, name, name, "", "dev-one")
     head = repo.head_of(repo.pulls[5001])
     drawn = [9.0]
-    crew.draw = lambda _key, _span: drawn[0]  # type: ignore[method-assign]
+    monkeypatch.setattr(crew, "draw", lambda _key, _span: drawn[0])
     crew.deliveries(5001)
     assert not _covered(crew, _facts_late(5001))
     drawn[0] = lot
@@ -1993,6 +1995,43 @@ def test_a_lost_or_late_delivery_explains_only_its_own_pull_request_and_head(lot
     crew.deliveries(5001)
     assert not _covered(crew, _facts_late(5001), 2)
     assert not _covered(crew, _not_seen(5001, newer))
+
+
+@pytest.mark.parametrize("beside", [5, 40])
+def test_a_late_pull_request_nothing_explains_is_judged_beside_those_something_does(beside: int) -> None:
+    """The hub's own error, as a trial makes it log and keeps it. Red before: it named the five longest waits alone, so
+    the sixth, which nothing explains, was excused with them; and a long line was cut before it was judged."""
+    crew, github, repo = _disturbed("webhooks")
+    for place in range(beside + 1):
+        _branch(repo, f"p{place}", {f"p{place}.py": "1\n"})
+        github.open_pull(repo, f"p{place}", f"p{place}", "", "dev-one")
+    numbers = sorted(repo.pulls)
+    for number in numbers[:beside]:
+        disturbances._unheard(crew, number)
+    now, ident, process = START + timedelta(hours=1), UUID(int=1), _Process(crew.driver)
+    rows = [
+        (ident, number, REPO, now - timedelta(seconds=900 - place), False, False, True, now)
+        for place, number in enumerate(numbers)
+    ]
+
+    def look(late: list[Any]) -> str:
+        """What the hub logs when `late` wait, the longest first."""
+        hubfacts.reset()
+        answer = SimpleNamespace(fetchall=lambda: late)
+        hubfacts.look(cast(Any, SimpleNamespace(execute=lambda *_asked: answer)), now, [ident])
+        return process.notes.errors[-1][1]
+
+    logger = logging.getLogger("agent_hub")
+    logger.addHandler(process.notes)
+    try:
+        process._patched()
+        explained, mixed = look(rows[:beside]), look(rows)
+    finally:
+        process._patch.undo()
+        logger.removeHandler(process.notes)
+        hubfacts.reset()
+    assert (_covered(crew, explained), _covered(crew, mixed)) == (True, False)
+    assert f"#{numbers[-1]} " in mixed
 
 
 def test_the_refusal_of_a_record_names_its_pull_request_and_its_head() -> None:
@@ -2581,7 +2620,7 @@ def test_an_end_that_fails_keeps_no_other_one_from_its_turn(monkeypatch: pytest.
     with pytest.raises(ExceptionGroup) as raised:
         process.close()
     assert [type(error) for error in raised.value.exceptions] == [ValueError, RuntimeError, ValueError]
-    assert (ended, process.clock.moved, timing.TIMINGS is before) == (["last", "first"], None, True)
+    assert (ended, cast(Any, process.clock).moved, timing.TIMINGS is before) == (["last", "first"], None, True)
     _Process(Driver(VirtualClock())).close()  # nothing fails: nothing is raised
 
 

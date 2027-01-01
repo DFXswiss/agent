@@ -12,7 +12,7 @@ from agent_hub.http import timing
 from tests.platform.trial.actors import SIMPLIFIED, Crew, Work
 from tests.platform.trial.driver import Driver
 from tests.platform.trial.github import GitHub, Write
-from tests.platform.trial.invariants import left, maximum, outside, unexplained
+from tests.platform.trial.invariants import SHOWN, left, maximum, outside, unexplained
 from tests.platform.trial.process import HubProcess
 
 
@@ -173,7 +173,7 @@ def first_breaches(driver: Driver, process: HubProcess, crew: Crew) -> list[tupl
         "wrong job": crew.wrong_jobs,
         "failed": driver.failed_at,
     }
-    return [(at, f"{kind}: {text}") for kind, found in kinds.items() if found for at, text in [min(found)]]
+    return [(at, f"{kind}: {text[:SHOWN]}") for kind, found in kinds.items() if found for at, text in [min(found)]]
 
 
 def result(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:

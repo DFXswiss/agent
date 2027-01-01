@@ -200,6 +200,10 @@ def unproven(expected: Mapping[str, str], effects: Mapping[str, int]) -> list[st
     ]
 
 
+SHOWN = 700
+"""The characters of a refusal or an error a result shows."""
+
+
 def left(said: Iterable[tuple[float, str]], explained: Sequence[Explained]) -> list[tuple[float, str]]:
     """The refusals or errors with their times that no disturbance explains."""
     return [(at, text) for at, text in said if not explains(explained, at, text)]
@@ -207,10 +211,11 @@ def left(said: Iterable[tuple[float, str]], explained: Sequence[Explained]) -> l
 
 def unexplained(what: str, said: Iterable[tuple[float, str]], explained: Sequence[Explained]) -> list[str]:
     """The refusals or errors no disturbance that ran then brings with it, each text once with its count and first
-    time."""
+    time. They are judged whole and shown up to `SHOWN` characters."""
     first: dict[str, float] = {}
     counts: Counter[str] = Counter()
-    for at, text in left(said, explained):
+    for at, whole in left(said, explained):
+        text = whole[:SHOWN]
         counts[text] += 1
         first.setdefault(text, at)
     return [f"{what}: {text} ({count} times, first at {first[text] / 60:.0f}m)" for text, count in counts.items()]

@@ -516,15 +516,19 @@ class Crew:
         """Whether a delivery of the pull request that is due now reaches the hub."""
         self._repo_id: UUID | None = None
         self._asked: set[str] = set()
+        self._watch()
+
+    def _watch(self) -> None:
+        """Nothing was looked at yet (`look`, `_kept`); from now on the crew is told what happens."""
         self._moments: set[float] = set()
         self._marks: dict[str, str] = {}
         self._states: dict[str, list[machine.State]] = {}
         self._found: tuple[dict[int, machine.State], dict[str, machine.State]] = ({}, {})
-        driver.on_events = self.look
-        github.on_run = self.run_started
-        github.on_change = self.webhook
-        process.published = _Hints(self.hinted)
-        publish.set_publisher(process.published)
+        self.driver.on_events = self.look
+        self.github.on_run = self.run_started
+        self.github.on_change = self.webhook
+        self.process.published = _Hints(self.hinted)
+        publish.set_publisher(self.process.published)
 
     def draw(self, key: str, span: Range) -> float:
         """A duration of `span` that depends only on the seed, `key` and how often it was asked for `key`."""

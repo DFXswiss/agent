@@ -216,12 +216,13 @@ class Notes(logging.Handler):
         key = f"{record.name} {record.msg}"[:120]
         self.counts[key] = self.counts.get(key, 0) + 1
         error = record.exc_info[1] if record.exc_info else None
-        # without an exception the whole line: an error over several pull requests names each (`actors.explains`)
-        text = line[:600] if error is None else f"{line[:200]} {_raised(error)}"
+        # without an exception the whole line, however long: an error over several pull requests names each
+        # (`actors.explains`), and what is shown of it is cut only once it is judged (`invariants.unexplained`)
+        text = line if error is None else f"{line[:200]} {_raised(error)}"
         if key not in self.first:
             self.first[key] = f"{self._clock.elapsed():.0f}s {text[:600]}"
         if record.levelno >= logging.ERROR:
-            self.errors.append((self._clock.elapsed(), f"{record.name} {text[:600]}"))
+            self.errors.append((self._clock.elapsed(), f"{record.name} {text}"))
 
 
 class HubProcess:
@@ -325,6 +326,9 @@ class HubProcess:
         put(access, "SPREAD", timedelta(0))
         put(fleet_store, "KEEP_SECONDS", 0.0)
         put(hubfacts, "_monotonic", self.clock.monotonic)
+        # the error over late facts names every late pull request, not the five longest waits alone: one that no
+        # disturbance explains must not hide behind five that one does (`actors.explains`)
+        put(hubfacts, "LATE_SHOWN", hubfacts.WAITING_ROWS)
         put(told, "_monotonic", self.clock.monotonic)
         # the rest of a decided task ends in virtual time, or `coordinator.step` runs again and again until the real
         # clock has moved on; the driver measures the real time of a pass itself
