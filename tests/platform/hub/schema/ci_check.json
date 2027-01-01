@@ -24,11 +24,9 @@
     ["created_at", "timestamp with time zone"],
     ["started_at", "timestamp with time zone"],
     ["ended_at", "timestamp with time zone"],
-    ["base_sha", "text"],
     ["base_url", "text"]
   ],
   "plaintext_allowed": [
-    "base_sha",
     "base_url",
     "command",
     "counts",
@@ -43,7 +41,7 @@
   "notes": {
     "columns": [
       "hub migration 20261230133000_hub_ci_controller: a run of a check of such a head (ADR-1316 P11b); command is the base branch's, url GitHub's short-lived link",
-      "hub migration 20270101124500_ci_check_base: base_sha, the merge base of the head the check runs beside, and base_url, GitHub's short-lived link of it"
+      "hub migration 20270101124500_ci_check_base: base_url, GitHub's short-lived link of the head's merge base (hub.ci_head.base_sha)"
     ],
     "writer": [
       "never deleted (E-66, migration 20261230133000_hub_ci_controller)"

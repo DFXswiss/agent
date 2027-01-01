@@ -82,6 +82,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
     After a Ready that changed nothing else it sends H-14 and the checks of the merge commit, usually 4 requests, in place of a build (note 7, #3487).
   - The same pass → `hubfacts.build_due` → `build` and the rule modules, `mergepolicy.inputs.with_inputs`, `coordinator.basemerge.with_overlap`.
   - The same pass → `coordinator.carry.judge_due` and `coordinator.scope.judge_due`.
+  - The same pass → `pulls.mergebase.read_due` (#5140).
   - Job `glance.stages` → `check_stages` → `run_pass` → `_check` → `stages.decide` → `AppSource.ask`.
   - Job `centralbuilds.loop` → `run` → `Heads.read` → `_one`.
 - **E2, the other paths:**
@@ -152,8 +153,9 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   A build that left such a run out asks for the tip once more at its end; H-124 answers that read of the tip where the build makes it already.
   It also asks for the workflow runs (H-24) of a head with a skipped check run where the lifecycle names no workflow, which such a build did not ask before.
   In such a repository `warm` then also asks for them ahead for the next head built there and its merge commit, whether or not that one has a skipped check run.
-- Amended on 2027-01-01: #5140 lets `cicontrol.links` ask for the merge base of the head as well (H-129, role `reader`, operation `measuring.source`) and for the download link of that commit (H-114); no new caller and no new exit.
-  While GitHub names no merge base, each pass of 3 s asks once more per head, until the check leaves its device after `sources.GIVE_UP`.
+- Amended on 2027-01-01: #5140 lets the pass of `pulls.read` read the merge base of each head whose light checks the hub runs (H-129, `pulls.mergebase.read_due`, the reader client).
+  `cicontrol.links` takes it from the database and asks for the download link of that commit as well (H-114); no new exit.
+  While GitHub names no merge base, the head is asked again after `RETRY_SECONDS` (30 s), as long as a check of it waits.
 - Amended on 2026-12-23 (#2187): package S1c adds to the same job `deliveryledger.compare`, with no new exit:
   - E2, the App's JWT: `DfxAppProvider.hook_redeliver` (`POST /app/hook/deliveries/{id}/attempts`) and `DfxAppProvider.hook_address` (`GET /app/hook/config`, at most once an hour per hook), sent like `hook_page` as requests of the ledger.
   - E3, the reader App's JWT: `AppHookDeliveries.redeliver` and `AppHookDeliveries.address`, the same two endpoints.
@@ -322,7 +324,7 @@ One row per distinct call site: one endpoint in one function.
 | H-126 | src/agent_hub/automerge/hubfacts.py | `_left_out`, `_tip`, `_jobs_of` | REST | `GET …/contents/{path}?ref={sha}`, `GET …/compare/{sha}...{head}`, `GET …/git/ref/heads/{branch}`, a run's jobs | Facts build of a skipped run (note 27) | Once per commit or run, ref ≤ 4 per build | Reader, core bucket; ref 304 free (note 1) | Whether the base deleted the workflow | Now: a push may change it |
 | H-127 | src/agent_hub/automerge/basestate.py | `state` | REST, GraphQL | H-124; two `GET …/compare/{a}...{b}`, `GET …/git/commits/{head}`; for 300 files the directories | Facts build of a pull of the hub's own accounts (#4680) | Per build: ≤ 3, 1 more per 20 directories | Reader, core and graphql bucket (note 1) | What the base changed (`base_state`) | Until the next merge |
 | H-128 | src/agent_hub/merging/base_writer.py | `sender` | REST | `PUT …/pulls/{n}/update-branch` with `expected_head_sha` | `merging.execute` 10 s, a finished pull that is behind in a file of its own (#4680) | Once per head and base tip, ≤ 3 in a row until a push | WRITE; DFX Agent App `pull.base` | The base merge; its new head comes by the delivery | Not replaceable |
-| H-129 | src/agent_hub/cicontrol/mergebase.py | `MergeBases.of` | REST | `GET …/compare/{base}...{head}?per_page=1` | `cicontrol.links` 3 s, a placed check without fresh links (#5140) | Once per head and pass, again after `LINK_FRESH` 2 min while its device has not claimed it | DFX Agent App `measuring.source` | The merge base the check runs beside | Seconds: the base may move |
+| H-129 | src/agent_hub/pulls/mergebase.py | `read` | REST | `GET …/compare/{base}...{head}?per_page=1` without ETag | `pulls.read` pass, `mergebase.read_due` (#5140) | Once per head; ≤ 5 heads per 2 s | Reader, core bucket, always counted (note 1) | The merge base the check runs beside (`hub.ci_head.base_sha`) | Per head |
 
 Notes:
 
@@ -457,7 +459,7 @@ Notes:
     Amended on 2026-12-24: #2531 sets `live.WRITER` at the hub's start while the switch `pull_records_outside_hub` is on and `hub_pr_live` is off, with a writer that writes H-73 alone (`prflow.ready_writer`, every other kind refused before a call); with the switch off nothing sets it.
     The switch is the default predicate of `ready_writer.register` (keyword `wanted`); a later caller may pass its own, and the other conditions stay.
 12. Every REST read of the reader client is a conditional request keyed by path and parameters (`ETAGS_MAX` 4096 addresses).
-    A `304` costs no budget, except for the reads with `keep=False`: H-42, H-58, H-60, H-102, H-105 (`Reads.only_lists` alone), H-106, H-107 and H-109.
+    A `304` costs no budget, except for the reads with `keep=False`: H-42, H-58, H-60, H-102, H-105 (`Reads.only_lists` alone), H-106, H-107, H-109 and H-129.
     Amended on 2026-12-22 (#2101): each client keeps at most 32 MiB of answers (`ETAGS_MAX_BYTES`) and no single answer over 1 MiB (`ETAGS_MAX_ANSWER_BYTES`).
     No answer that carries code - a comparison, a pull request's files, a commit with its files, a git blob (`github_app.carries_code`) - is kept or read with its ETag, so each such read costs budget; the configuration files at a ref stay kept.
 13. `agent_core` is the legacy hub with its own entry point `agent-core` (`pyproject.toml`).
@@ -538,6 +540,7 @@ Notes:
 | `RULE_PAGES` | `mergepolicy/inputs.py` | 10 | H-55, H-98 |
 | `READS`, `WORKFLOW_PAGES` | `coordinator/checks.py` | 10, 10 | H-25, H-26 |
 | `PASS_SECONDS`, `PER_PASS` | `coordinator/carry.py` | 30.0 s, 5 | H-57 to H-60 |
+| `PASS_SECONDS`, `PER_PASS`, `RETRY_SECONDS` | `pulls/mergebase.py` | 2.0 s, 5, 30 s | H-129 |
 | `PASS_SECONDS`, `TAKE`, `RECHECK`, `HORIZON` | `glance/check.py` | 150 s, 5, 30 min, 90 days | H-12 |
 | `INTERVAL_SECONDS` | `centralbuilds/jobs.py` | 60 s | H-13 |
 | `INTERVAL_SECONDS`, `DELAY_SECONDS` | `release/jobs.py` | 30 s, 20 s | H-61 |
@@ -678,7 +681,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-126 | 2 per commit of a base or default branch, 1 per head and commit, 1 per run left out, ≤ 4 ref reads per build (note 27) |
 | H-127 | ≤ 3 × the builds of B of pulls of the hub's own accounts, 1 more per 20 directories only from 300 files on |
 | H-128 | One per base merge, each with one exchange of H-07 (`workflows` is never kept); for a merge owner H-105 to H-108 too |
-| H-129 | Mostly one per head of `light.PLATFORM` the hub checks, one more per 2 min a check waits for the claim of its device |
+| H-129 | One per head of `light.PLATFORM` the hub checks; one more per 30 s while GitHub names none |
 
 Notes to the formulas:
 
@@ -927,7 +930,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-126 | `c-key` | No delivery carries a listing, a comparison or a file, and the mirror keeps no address of a check run | Once per commit, the comparison also per head, the jobs per run, kept; the tips again at the end of such a build | S6 |
 | H-127 | `b` | `push` names the files of a commit; no delivery names a merge base or a signature of a base merge | At a build of the facts, never at the merge | S8 |
 | H-128 | `write` | Its own `pull_request` delivery (`synchronize`) confirms it | The write | - |
-| H-129 | `c-key` | No delivery names a merge base | Once per head and claim; a gap of E-93 until the hub's own rows answer it | - |
+| H-129 | `c-key` | No delivery names a merge base | Once per head, kept | S6 |
 
 Notes to the verdicts:
 

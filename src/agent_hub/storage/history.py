@@ -570,11 +570,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the time the hub last looked and the claim of a pass, move alone; the short-lived download link of a check is
         # never kept
         "ci_controller": (Kept(HUB, ("id",), bumped=("heard_at", "seen_at")),),
-        "ci_head": (Kept(ORG, ("id",), bumped=("post_after",)),),
-        # and neither is that of the merge base (20270101124500_ci_check_base)
-        "ci_check": (
-            Kept(ORG, ("id",), excluded=("url", "base_url"), bumped=("url", "url_at", "base_sha", "base_url")),
-        ),
+        "ci_head": (Kept(ORG, ("id",), bumped=("post_after", "base_sha")),),
+        # and neither is that of the merge base, whose commit stands on the head (20270101124500_ci_check_base)
+        "ci_check": (Kept(ORG, ("id",), excluded=("url", "base_url"), bumped=("url", "url_at", "base_url")),),
         # the check runs of those heads (20261230184500_hub_ci_report): a creation only sent again is no new version
         "ci_report": (Kept(ORG, ("id",), bumped=("asked_at", "failure")),),
         # the creations of a device's CI controller without an answer (20261231083000_ci_creation): every attempt and

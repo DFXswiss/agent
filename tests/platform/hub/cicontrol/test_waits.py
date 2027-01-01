@@ -97,6 +97,7 @@ def test_every_step_that_changes_the_list_tells_the_open_pages_at_once(
     assert new_frames() == []  # and keep it
     round_with(scene, ROOM)
     assert new_frames() == [told] * 2  # each has a device
+    scene.bases()
     jobs.links(scene.context)
     [order, _other] = scene.orders()
     published.clear()

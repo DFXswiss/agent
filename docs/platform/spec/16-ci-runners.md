@@ -2724,13 +2724,13 @@ The hub runs no heavy check, on a release head and on an order neither ([ADR-455
    The minute after which a check run begins to say why ends with such a wake as well.
    The words of a judgement without room stay until the device that gets the check claims it; every other reason ends with the placement.
    A device that refuses the VM or is lost gives the check back, and the hub places it on another one.
-   A check whose links GitHub does not give for 10 minutes leaves its device as well and ends `transfer_failed`, which runs again within the bounds of `ci_retry`.
+   A check whose merge base or links GitHub does not give for 10 minutes leaves its device as well and ends `transfer_failed`, which runs again within the bounds of `ci_retry`.
 4. **Run**: the device reads the check in `ci_checks` of its state, claims it, downloads the head by GitHub's short-lived link, runs the command in a fresh CI VM and reports the end in plain (`agent_runner.ci.hub_checks`).
-   The VM also gets the merge base of the head with its base branch, as GitHub names it when the links are fetched (`agent_hub.cicontrol.mergebase`, `hub.ci_check.base_sha`).
+   The VM also gets the merge base of the head with its base branch, which the hub's synchronizer reads once per head and keeps on it (`agent_hub.pulls.mergebase`, `hub.ci_head.base_sha`).
    It lies unpacked in `/base`, beside `/workspace`, and the command finds it by `AGENT_CI_BASE_DIR` and `AGENT_CI_BASE_SHA`, next to the variables of step 5 of section 18.1.
    So a light check can judge what the change did to a list or to a migration, without history and without a credential.
    It is the code of the same repository the VM already holds a later commit of, so it opens nothing new.
-   Every check gets it, also that of a release; a check waits for both links, so it never runs without the base because GitHub was slow.
+   Every check gets it, also that of a release; a check waits for the merge base and for both links, so it never runs without the base because GitHub was slow.
    An older runner runs the check without these two variables, and so does the controller of a device; a command that needs the base says so in its output and judges the head alone.
    The output goes to the task of the pull request as before and never into the queue.
    A restart of the device's runner hands the check over to the next one (step 5 of section 18.1); one it still cuts runs again each time and counts as no run (`ci_retry.UNCOUNTED`).

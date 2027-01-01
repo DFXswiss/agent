@@ -5451,8 +5451,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Ist der offene Pull Request in Konflikt, liest er dasselbe ohne einen Commit erneut, höchstens alle zehn Minuten und 72 Stunden lang; den Konflikt und den eigenen Head kennt er aus den synchronisierten Daten des Hubs.
     Fehlt nur noch der Text zu einem Commit des Hubs, liest er nichts bei GitHub: Commit und Text hat der Hub behalten, Pull Request und Head synchronisiert.
     `measuring.source` holt je Repository einer Mess-VM den kurzlebigen Link zum Herunterladen des Commits; er ist kein gespeicherter Stand von GitHub, und auf diesem Weg erreicht kein Code den Hub.
-    `cicontrol.links` holt für eine platzierte leichte Prüfung solche Links und liest dazu den Vergleich des Heads mit seinem Basis-Branch, weil noch keine synchronisierte Zeile des Hubs die Merge-Basis eines Heads nennt (#5140).
-    Diese Lesung endet mit dem Paket von [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md), das die Merge-Basis je Head speichert; gespeichert wird hier nur der Commit an der Prüfung (`hub.ci_check.base_sha`).
+    `cicontrol.links` holt für eine platzierte leichte Prüfung solche Links, den ihres Heads und den seiner Merge-Basis (#5140).
+    Die Merge-Basis selbst liest die zentrale Synchronisierung einmal je Head (`pulls.read`, `hub.ci_head.base_sha`); `cicontrol.links` nimmt sie aus der Datenbank.
     `pulls.skips` lädt nach einem neuen Commit, höchstens alle drei Stunden, das Archiv eines Core-Repositorys und zählt die im Code übersprungenen Tests ([ADR-3234](adr/3234-ignored-measurements-and-tests-per-repository.md)).
     Der Code geht dabei nur durch den Arbeitsspeicher; gespeichert werden Pfad, Zeile und Art ([E-67](#e-67)).
     Der Git-Spiegel im lokalen Netz ([ADR-4717](adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)) liest GitHub neben der zentralen Synchronisierung.

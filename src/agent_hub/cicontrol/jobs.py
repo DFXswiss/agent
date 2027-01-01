@@ -5,8 +5,9 @@ When one comes back, the hub brings the heads it took to their end: it follows t
 - `cicontrol.plan` reads the open pull requests from the hub's own records, takes their heads (`store.open_head`), ends
   those that were pushed over or closed, follows the checks on the devices, carries out the starts and fills the queue.
   GitHub is asked only for `.agent/ci.json` of a base it has not read yet (`definition`), outside every transaction.
-- `cicontrol.links` fetches the short-lived download links of the head and of its merge base for each placed check
-  (`mergebase`). The device downloads the code itself; the hub never holds it.
+- `cicontrol.links` fetches the short-lived download links of the head and of its merge base for each placed check. The
+  merge base stands on the head's row, where the hub's synchronizer puts it (`agent_hub.pulls.mergebase`). The device
+  downloads the code itself; the hub never holds it.
 - `cicontrol.statuses` writes `agent/<check>` and `agent/ci` as check runs, and while the hub leads ends those a
   device's controller left (`statuses`, `checkruns`).
 - `cicontrol.migrations` writes the commit status `agent/migrations` (`migrations`).
@@ -34,7 +35,6 @@ from agent_hub.cicontrol import (
     STATUSES_JOB,
     definition,
     lead,
-    mergebase,
     migrations,
     releases,
     statuses,
@@ -221,41 +221,29 @@ def plan(context: Any) -> int:
 
 
 class Fetched:
-    """What one pass of `links` asked GitHub: the links of the heads with their merge bases, each asked once, also after
-    a failure."""
+    """The links one pass of `links` asked GitHub for, each asked once, also after a failure."""
 
     def __init__(self) -> None:
-        self._urls: dict[sources.Commit, str | DfxAppError | NotWritten] = {}
-        self._links: dict[tuple[Any, ...], store.Links | DfxAppError | NotWritten] = {}
+        self._urls: dict[sources.Commit, str | None] = {}
 
-    def _url(self, commit: sources.Commit) -> str:
+    def _url(self, wanted: store.Unlinked, sha: str) -> str | None:
+        commit = sources.Commit(wanted.org, wanted.repo, wanted.alias, sha)
         if commit not in self._urls:
             try:
                 self._urls[commit] = sources.SOURCE[0].link(commit)
             except (NotWritten, DfxAppError) as error:
-                self._urls[commit] = error
-        found = self._urls[commit]
-        if not isinstance(found, str):
-            raise found
-        return found
-
-    def _read(self, wanted: store.Unlinked) -> store.Links:
-        org, repo = wanted.org, wanted.repo
-        url = self._url(sources.Commit(org, repo, wanted.alias, wanted.sha))
-        base = mergebase.READER[0].of(org, repo, wanted.base, wanted.tip, wanted.sha)
-        return store.Links(url, base, self._url(sources.Commit(org, repo, wanted.alias, base)))
+                self._urls[commit] = None
+                LOG.warning("cicontrol.links check=%s not_fetched=%s", wanted.check, error.code)
+        return self._urls[commit]
 
     def links(self, wanted: store.Unlinked) -> store.Links | None:
-        """None when GitHub did not give one of them: a check runs with both or waits."""
-        key = (wanted.repo, wanted.base, wanted.sha)
-        if key not in self._links:
-            try:
-                self._links[key] = self._read(wanted)
-            except (NotWritten, DfxAppError) as error:
-                self._links[key] = error
-                LOG.warning("cicontrol.links check=%s not_fetched=%s", wanted.check, error.code)
-        found = self._links[key]
-        return found if isinstance(found, store.Links) else None
+        """The links of the head and of its merge base. None while the hub does not know the merge base yet, and when
+        GitHub did not give one of the links: a check runs with both or waits."""
+        if wanted.base is None:
+            return None
+        url = self._url(wanted, wanted.sha)
+        base_url = None if url is None else self._url(wanted, wanted.base)
+        return None if url is None or base_url is None else store.Links(url, base_url)
 
 
 def links(context: Any) -> int:

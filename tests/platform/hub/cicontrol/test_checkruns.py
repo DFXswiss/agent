@@ -211,6 +211,7 @@ def test_checks_that_began_while_a_pass_wrote_that_they_wait_are_shown_running(
 
     jobs.plan(scene.context)
     places.run(scene.context)
+    scene.bases()
     jobs.links(scene.context)
     with monkeypatch.context() as patch:
         patch.setattr(statuses, "_every_due", read)

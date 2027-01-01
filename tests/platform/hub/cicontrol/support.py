@@ -3,6 +3,7 @@ the controller asks and tells GitHub, and a device that carries a check."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -10,10 +11,11 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import pytest
 
-from agent_hub.cicontrol import checkruns, definition, jobs, lead, mergebase, statuses, texts
+from agent_hub.cicontrol import checkruns, definition, jobs, lead, statuses, texts
 from agent_hub.ciplace import jobs as places
 from agent_hub.dfx_app import ci_checks, display
 from agent_hub.dfx_app.identity import CI_CHECKS
@@ -21,6 +23,8 @@ from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.measuring import sources
 from agent_hub.measuring.writer import NotWritten
 from agent_hub.prflow import checkrun, live
+from agent_hub.pulls import mergebase
+from agent_hub.pulls.github_app import GitHubAppError, RestAnswer
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import ROOM
 from tests.platform.hub.cistart.support import RECORD_ROW, REVIEW_ROW, device_open
@@ -94,7 +98,7 @@ class GitHub:
         self.fault: Exception | None = None
         self.answer, self.arrives = checkrun.DONE, True
         self.linked = self.based = True
-        self.compared: list[tuple[str, str | None, str]] = []
+        self.compared: list[str] = []
 
     def available(self) -> bool:
         return True
@@ -110,11 +114,13 @@ class GitHub:
             raise NotWritten("source_http_404")
         return BASE_LINK if commit.head == MERGE_BASE else LINK
 
-    def of(self, _org: str, _repo: str, base: str, tip: str | None, head: str) -> str:
-        self.compared.append((base, tip, head))
+    async def rest(self, path: str, _params: Any, *, keep: bool) -> RestAnswer:
+        """The comparison the synchronizer reads (`agent_hub.pulls.mergebase`)."""
+        assert not keep
+        self.compared.append(path.removeprefix(f"/repos/{BACKEND}/compare/"))
         if not self.based:
-            raise NotWritten("merge_base_http_404")
-        return MERGE_BASE
+            raise GitHubAppError("not_found", 404)
+        return RestAnswer({"merge_base_commit": {"sha": MERGE_BASE}})
 
     def post(self, _head: Any, entry: statuses.Entry, url: str) -> None:
         if self.fault is not None:
@@ -208,6 +214,7 @@ class Scene:
 
     def __init__(self, checkpoints: Checkpoints, github: GitHub) -> None:
         self.checkpoints, self.github = checkpoints, github
+        self.pace = mergebase.Pace()
         self.desk, self.hub = checkpoints.outbox.desk, checkpoints.outbox.hub
         config = replace(self.hub.config, public=replace(self.hub.config.public, origin=ORIGIN))
         self.context = SimpleNamespace(pool=self.hub.pool, clock=self.hub.clock, config=config)
@@ -301,10 +308,16 @@ class Scene:
         row = self.desk.rows("SELECT state, reason, by_hub, device_id FROM hub.ci_start WHERE id = %s", start)[0]
         return tuple(row)
 
+    def bases(self) -> int:
+        """The synchronizer's step that reads the merge bases; how many it kept."""
+        app: Any = self.github
+        return asyncio.run(mergebase.read_due(self.context, app, [UUID(str(self.repo))], self.pace))
+
     def turn(self, seconds: int = 5) -> None:
         """One round of every job, and time goes on."""
         jobs.plan(self.context)
         places.run(self.context)
+        self.bases()
         jobs.links(self.context)
         jobs.plan(self.context)
         jobs.write_statuses(self.context)
@@ -430,7 +443,6 @@ def github(monkeypatch: pytest.MonkeyPatch) -> GitHub:
     monkeypatch.setattr(live, "PACE", [live.Pace(burst=200)])  # `test_checkruns.py` tests the real one
     monkeypatch.setattr(checkruns, "_TRIED", {})
     monkeypatch.setattr(sources, "SOURCE", [found])
-    monkeypatch.setattr(mergebase, "READER", [found])
     return found
 
 
