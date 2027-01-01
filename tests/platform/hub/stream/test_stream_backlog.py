@@ -250,9 +250,14 @@ def test_a_socket_that_ends_waits_for_none_of_its_heartbeats_and_keeps_their_mea
 ) -> None:
     """The first heartbeat stands before the end of the connection in the device lane, the second one behind it. The
     second makes the score of the device fresh again, which is announced also after the end; the first is stale itself
-    when it is recorded. Neither counts as a sign of the device once more then."""
+    when it is recorded. Neither counts as a sign of the device once more then. Neither changes the capacity either,
+    which would be announced as well, but only by a heartbeat recorded before the end, and the two race."""
     placement = _running(scene)
     source, device = _device(live, scene, scene.short), uuid.UUID(scene.short.id)
+    source.send(_beat())
+    assert wait_for(
+        lambda: scene.desk.rows("SELECT capacity FROM hub.device WHERE id = %s", scene.short.id) == [(CAPACITY,)]
+    )
     _settled(live, source, placement)
     announced: list[uuid.UUID] = []
     signs: list[datetime] = []

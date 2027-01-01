@@ -1,8 +1,9 @@
 """Which task the checks of a pull request belong to: pull request -> task -> workgroup (decisions D-12 and D-13,
 spec 16 section 18.1 step 1).
 
-`attribute(repo, number, config, pulls)` answers an `Attribution` (the task, its workgroup and organization, and the
-session that bears the checks' runtime) or a `Refusal` with a closed reason; nothing runs for a refused pull request.
+`attribute(repo, number, config, pulls, pull_id)` answers an `Attribution` (the task, its workgroup and organization,
+and the session that bears the checks' runtime) or a `Refusal` with a closed reason; nothing runs for a refused pull
+request.
 
 - Apart from the release rule below, a pull request counts only when a session of agent.dfx.swiss created it
   (`github.create_pull_request`, origin `device`): a pull request a person opened on GitHub, merely linked to a task,
@@ -50,16 +51,20 @@ class Refusal:
 
 
 class Pulls(Protocol):
-    async def find(self, repo: str, number: int) -> Owner | None:
-        """The owner of a pull request a session of this platform created, None otherwise."""
+    async def find(self, repo: str, number: int, pull_id: int | None = None) -> Owner | None:
+        """The owner of a pull request a session of this platform created, None otherwise; `pull_id`: GitHub's ID of
+        the pull request where it is known, so a creation that names another ID does not count (`area.Area.pull`)."""
 
 
-async def attribute(repo: str, number: int, config: CiConfig, pulls: Pulls) -> Attribution | Refusal:
-    """The task of pull request `number` of `repo` (module docstring)."""
+async def attribute(
+    repo: str, number: int, config: CiConfig, pulls: Pulls, pull_id: int | None = None
+) -> Attribution | Refusal:
+    """The task of pull request `number` of `repo` (module docstring); `pull_id`: GitHub's ID of the pull request,
+    None where the controller read none."""
     repository = config.repository(repo)
     if repository is None:
         return Refusal("repository_not_served")
-    found = await pulls.find(repository.repo, number)
+    found = await pulls.find(repository.repo, number, pull_id)
     if found is None:
         return Refusal("pull_request_not_from_agent")
     return Attribution(found, number)

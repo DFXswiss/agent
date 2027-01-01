@@ -584,6 +584,98 @@ def test_a_pull_request_the_session_opened_before_its_answer_was_lost_is_no_adop
     asyncio.run(main())
 
 
+def test_a_pull_request_another_session_of_the_account_may_have_opened_is_an_adoption(store_dsn: str) -> None:
+    """Follow-up of #4598: the same GitHub account does not tell two sessions apart, so a pull request found after a
+    lost answer is the session's own creation only while no operation of another session for the same repository, head
+    and base may have opened it - one that runs, or that ran and whose span holds GitHub's `created_at` - unless that
+    operation's result excludes it (it found one open already, or names another number or another ID; a missing ID
+    excludes nothing). One that never ran, such as a duplicate the hub answered, sent no `POST` and does not count."""
+    opened: list[dict[str, Any]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(502, json={"message": "Bad Gateway"})
+        return httpx.Response(200, json=list(opened))
+
+    async def main() -> None:
+        async with kit_env(store_dsn, github_url="https://api.mock") as env:
+            env.context.github_options = GitHubOptions(transport=rest_only(handle))
+            env.hub.records[(ALICE, "github")] = make_record(github_body())
+            await env.add_ck()
+            run = EXECUTORS["github.create_pull_request"]
+            start, mine, other = datetime.now(UTC), uuid7(), uuid7()
+            opened.append(pull(start + timedelta(seconds=1)))
+            assert "existing" not in await run(ctx(env, PR_PARAMS, start, mine, attempt=2))  # nobody else asked
+
+            async def others(state: str, result: dict[str, Any] | None, **changes: Any) -> None:
+                """The one operation of the other session: from `start` for a minute, unless `changes` say else."""
+                async with session(env.context.pool) as conn:
+                    await conn.execute("DELETE FROM runner.operation WHERE session_id = %s", (other,))
+                    ident = uuid7()
+                    await records.insert(
+                        conn,
+                        operation_id=ident,
+                        session_id=other,
+                        task_id=uuid7(),
+                        wg_id=uuid7(),
+                        org_id=uuid7(),
+                        vm_id="vm-00000001",
+                        pending_id=uuid7(),
+                        op_type="github.create_pull_request",
+                        params={**PR_PARAMS, **changes.get("params", {})},
+                        requested_at=AT,
+                        idempotency_key=None,
+                        local_error=None,
+                        actor_id=ALICE,
+                    )
+                    await conn.execute(
+                        "UPDATE runner.operation SET state = %s, result = %s, created_at = %s, updated_at = %s"
+                        " WHERE id = %s",
+                        (
+                            state,
+                            None if result is None else Jsonb(result),
+                            changes.get("created", start),
+                            changes.get("updated", start + timedelta(minutes=1)),
+                            ident,
+                        ),
+                    )
+
+            async def adopted() -> bool:
+                found = await run(ctx(env, PR_PARAMS, start, mine, attempt=2))
+                return found.get("existing") is True
+
+            # the other session's POST may have opened it: it lost its answer too, or it still runs
+            await others("failed", None)
+            assert await adopted()
+            await others("executing", None, updated=start - timedelta(minutes=5))
+            assert await adopted()
+            # the other session recorded the creation, with the same ID or without one
+            await others("succeeded", {"number": 7, "id": 70})
+            assert await adopted()
+            await others("succeeded", {"number": 7})
+            assert await adopted()
+            # results that exclude it: found open already, another number, another ID
+            excluding: list[dict[str, Any]] = [
+                {"number": 7, "id": 70, "existing": True},
+                {"number": 8, "id": 80},
+                {"number": 7, "id": 71},
+            ]
+            for result in excluding:
+                await others("succeeded", result)
+                assert not await adopted(), result
+            # the other session's executor never ran, so it sent no POST
+            for state in ("received", "accepted", "expired", "duplicate", "denied", "rejected"):
+                await others(state, None)
+                assert not await adopted(), state
+            # another head, or a span that does not hold GitHub's time
+            await others("failed", None, params={"head": "other"})
+            assert not await adopted()
+            await others("failed", None, created=start - timedelta(hours=3), updated=start - timedelta(hours=2))
+            assert not await adopted()
+
+    asyncio.run(main())
+
+
 def test_a_pull_request_found_after_a_422_is_judged_by_the_operation_s_own_span(store_dsn: str) -> None:
     """The `422` of a pull request that exists answers the attempt's own `POST`, which created nothing: on the first
     attempt a pull request of the same account opened within the operation's span is somebody else's (a race of

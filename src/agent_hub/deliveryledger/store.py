@@ -10,7 +10,8 @@ counted on the hook's row as they open and close (`open_failed`, `open_signature
 them.
 
 - `claim`: the lease of one hook until `until` for the pass `holder`, its row made on first use; None while another
-  pass holds it. `hold`, at the start of every later transaction of the pass, locks the row and answers whether the pass
+  pass holds it, and when one ended too recently (`rested`). `hold`, at the start of every later transaction of the
+  pass, locks the row and answers whether the pass
   still holds it, so no write of a pass whose lease ran out lands (`ledger.LeaseLost`). `release` ends it.
 - `stored_of`: which of the listed delivery IDs `hub.github_delivery_raw` holds (its unique index), each with the hook
   whose signature verified it and its arrival.
@@ -114,17 +115,29 @@ CLAIM = (
     "INSERT INTO hub.gh_hook_health AS h (hook, kind, created_at, updated_at, lease_until, lease_holder)"
     " VALUES (%(hook)s, %(kind)s, %(now)s, %(now)s, %(until)s, %(holder)s)"
     " ON CONFLICT (hook) DO UPDATE SET lease_until = EXCLUDED.lease_until, lease_holder = EXCLUDED.lease_holder,"
-    " updated_at = EXCLUDED.updated_at WHERE h.lease_until IS NULL OR h.lease_until <= %(now)s"
+    " updated_at = EXCLUDED.updated_at WHERE (h.lease_until IS NULL OR h.lease_until <= %(now)s)"
+    " AND (%(rested)s::timestamptz IS NULL OR h.updated_at NOT BETWEEN %(rested)s::timestamptz AND %(now)s)"
     " RETURNING compared_through, compared_at, swept_through, walk_cursor, walk_top_at, walk_started_at, walk_missing,"
     " walk_floor, walk_sweep, walk_accepted_at, stored_seq, open_signature, import_since, import_until, import_before,"
     " first_floor, accepted_at, ask_hold_until, ask_holds, address_state, address_at, armed_through"
 )
 
 
-def claim(connection: Any, hook: str, kind: str, *, holder: UUID, until: datetime, now: datetime) -> Claimed | None:
-    """Take the hook's lease for the pass `holder` until `until` (module docstring)."""
+def claim(
+    connection: Any,
+    hook: str,
+    kind: str,
+    *,
+    holder: UUID,
+    until: datetime,
+    now: datetime,
+    rested: datetime | None = None,
+) -> Claimed | None:
+    """Take the hook's lease for the pass `holder` until `until` (module docstring); with `rested` only when no pass of
+    any process wrote the hook's row since then (its end does, `release`). A row written later than `now`, by a clock
+    set back since, counts as rested, so no clock keeps a hook from being compared."""
     row = connection.execute(
-        CLAIM, {"hook": hook, "kind": kind, "now": now, "until": until, "holder": holder}
+        CLAIM, {"hook": hook, "kind": kind, "now": now, "until": until, "holder": holder, "rested": rested}
     ).fetchone()
     if row is None:
         return None

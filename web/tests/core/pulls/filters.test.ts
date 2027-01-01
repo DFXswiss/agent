@@ -7,8 +7,11 @@ import {
   DEFAULT_AGE,
   DEFAULT_PERSON,
   everythingQuery,
+  HIDDEN,
+  isGroup,
   namedAge,
   namedPerson,
+  NOBODY,
   withEverything,
 } from '../../../src/core/pulls/filters';
 import { createStore } from '../../../src/core/store/store';
@@ -20,8 +23,11 @@ describe('the filters of the pull requests in the address', () => {
     expect([DEFAULT_PERSON, DEFAULT_AGE, ALL]).toEqual(['mine', '24h', 'all']);
   });
 
-  it('reads a person: all, mine, an ID in lower case, and nothing else', () => {
+  it('reads a person: all, mine, an ID in lower case, the two groups without one, and nothing else', () => {
     expect(['all', 'mine', ID, ID.toUpperCase()].map(namedPerson)).toEqual(['', 'mine', ID, ID]);
+    expect([NOBODY, HIDDEN]).toEqual(['none', 'hidden']);
+    expect([NOBODY, HIDDEN].map(namedPerson)).toEqual([NOBODY, HIDDEN]);
+    expect([NOBODY, HIDDEN, 'mine', ID, ''].map(isGroup)).toEqual([true, true, false, false, false]);
     expect(['', 'nobody', 'ALL', `${ID}0`].map(namedPerson)).toEqual([null, null, null, null]);
   });
 
