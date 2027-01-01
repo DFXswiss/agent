@@ -131,6 +131,7 @@ On 2027-01-01 #4989 added the item GB-51 (which maximum and which header of a ge
 It also added the module line of `src/agent_runner/operations/rules_release.py` (ADR-4767), which names no item, and counted the module table again, with module lines no count above included: 606 items, 1089 module lines, of which 566 name no item.
 On 2027-01-01 #4717 added the module lines of `src/agent_runner/github/gitmirror.py`, `src/agent_runner/github/gitmirror_facts.py` and `src/agent_runner/github/gitwhole.py`, none of which names an item: 606 items, 1092 module lines, of which 569 name no item.
 On 2027-01-01 #4917 added the module line of `src/agent_runner/queries/elsewhere.py` (ADR-4685), which names no item: 606 items, 1093 module lines, of which 570 name no item.
+On 2027-01-01 #4880 added the module line of `src/agent_runner/crypto/sessionproof.py` (ADR-4749), which names no item: 606 items, 1094 module lines, of which 571 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -5616,6 +5617,8 @@ covers that.
   - Items: none - envelope format
 - Module: `src/agent_runner/crypto/runlog.py`
   - Items: none - format, contract bounds
+- Module: `src/agent_runner/crypto/sessionproof.py`
+  - Items: none - signed format of a browser sign-in and its session key (copy of the hub's module; crypto, ADR-4749)
 - Module: `src/agent_runner/crypto/signed.py`
   - Items: none - sealed object shape
 - Module: `src/agent_runner/crypto/storage.py`

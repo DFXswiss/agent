@@ -226,6 +226,12 @@
       "CORE_WAIT_S": "transport",
       "SOON_S": "transport"
     },
+    "agent_runner.crypto.agent": {
+      "FRESH_SECONDS": "format",
+      "FRESH_SESSION_SECONDS": "format",
+      "FRESH_SIGN_IN_SECONDS": "format",
+      "FRESH_SKEW_SECONDS": "format"
+    },
     "agent_runner.crypto.centralsecrets.buildrule": {
       "TIMEOUT_DEFAULT": "format",
       "TIMEOUT_RANGE": "format"
