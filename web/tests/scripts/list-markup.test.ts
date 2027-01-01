@@ -809,6 +809,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the repositories entered for measuring runs (src/agent_hub/measuring/repositories.json, a handful), what the ' +
       'last start gave for each of them, and the fields of the four bounds of the setting (BOUND_NAMES, ADR-2852)',
   },
+  'src/ui/screens/repos/light.tsx': {
+    count: 3,
+    reason:
+      'the three fixed branches of a repository (BRANCHES), the open causes of a red one (the closed set CAUSES, four) ' +
+      'and the first ten pull requests of a cause (OVERVIEW_LIMIT), all of them on the list page repos.branches',
+  },
   'src/ui/screens/repos/parts.tsx': {
     count: 1,
     reason: 'the three fixed branches of a repository row (develop, staging, main: BRANCHES, ADR-1035)',
