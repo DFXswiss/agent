@@ -53,7 +53,8 @@ the place is not known, and only a write since then counts. After a push GitHub 
 (`ghmirror.losses`) neither the kept place nor a write from before it is known to hold any more, since that push may
 have deleted this branch. `fork` holds until the task writes the branch in the repository again (`_forked`). An open
 pull request from the repository proves its head too. Outside the core repositories the mirror names the repository of
-the head of an open pull request (`hub.gh_pull.head_repository_id`). A deletion delivered before the hub kept them is not known.
+the head of an open pull request (`hub.gh_pull.head_repository_id`). A deletion delivered before the hub kept them is
+not known.
 
 **The account**: the platform's own App (`dfx_app.identity`), a company record of the task's organization (ADR-681)
 enabled for the session's workgroup (`hub.github_enablement`), where its installation reaches the repository as GitHub
