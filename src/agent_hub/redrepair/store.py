@@ -247,7 +247,7 @@ def _begin(turn: _Turn) -> Step:
         again = _again(turn)
         if again is not None:
             return again
-    run = _measured(turn) if case.reason == rules.ROW_EXPIRED else None
+    run = _measured(turn) if case.kind == rules.ROWS else None  # the check of the list names an expired row as well
     if run is not None:
         return _state(turn, MEASURING, "run_covers", run=run)
     return _order(turn)

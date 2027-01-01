@@ -1428,6 +1428,10 @@
    "MAX_ANSWERS": "retry",
    "SCAN_PAGE_LIMIT": "page"
   },
+  "src/agent_hub/notices/repair.py": {
+   "LIST_MAX": "answer",
+   "NAME_MAX": "size"
+  },
   "src/agent_hub/notices/routes.py": {
    "CODE_MAX": "size"
   },
@@ -1845,6 +1849,9 @@
   },
   "src/agent_hub/records/store.py": {
    "EXIT_MAX": "integer"
+  },
+  "src/agent_hub/redrepair/orders.py": {
+   "BEHIND_MAX": "answer"
   },
   "src/agent_hub/relay/paths.py": {
    "MAX_COUNT": "integer"
@@ -3891,6 +3898,12 @@
   },
   "src/agent_hub/pulls/tasks.py": {
    "LIMIT 2": "integer"
+  },
+  "src/agent_hub/redrepair/reruns.py": {
+   "LIMIT 10": "answer"
+  },
+  "src/agent_hub/redrepair/store.py": {
+   "LIMIT 500": "page"
   },
   "src/agent_hub/subscriptions/steps.py": {
    "LIMIT 2": "integer"
@@ -6323,6 +6336,9 @@
   "contracts/audit/board.remap.json": {
    "/properties/added/maximum": "answer",
    "/properties/ended/maximum": "answer"
+  },
+  "contracts/audit/branch.repair.json": {
+   "/properties/attempt/maximum": "retry"
   },
   "contracts/audit/build_rule.put.json": {
    "/properties/version/maximum": "integer"
