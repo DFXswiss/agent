@@ -638,6 +638,14 @@ BEHIND: LiteralString = (
     " WHERE p.repo_id = ANY(%(repos)s) AND p.state = 'open' AND " + _OUTDATED
 )
 """The covered repositories of which not every open pull request is worked out, as `_whole` says it of a core one."""
+UNSTORED: LiteralString = (
+    "SELECT DISTINCT p.repo_id FROM hub.core_pull p LEFT JOIN hub.core_pull_shown s ON s.pull_id = p.id"
+    " WHERE p.repo_id = ANY(%(repos)s) AND p.state = 'open'"
+    " AND (s.pull_id IS NULL OR s.changed_at IS DISTINCT FROM coalesce(p.changed_at, p.read_at))"
+)
+"""The core repositories with an open pull request that has no stored row of its present facts: the test of `settle`
+without a pass (`worked` None), as `BEHIND` is the one of a covered repository. A pass works out every open core pull
+request, so a row of the present facts is at most one pass old."""
 OPENED: LiteralString = (
     "SELECT p.number, p.id FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.state = 'open'"
     " AND p.number > %(after)s ORDER BY p.number LIMIT %(limit)s"
@@ -677,10 +685,10 @@ def first(connection: Connection, org_id: UUID, names: Sequence[str]) -> bool:
     and its stored size with nothing counted, the state this insert stores, so the page reads that state after the
     save's frame `pulls`. When the holding pass commits, the row is the pass's, written from a snapshot without the new
     setting, as after a wait; `counted` reads that row, and so it does when a pass stored the row before any setting,
-    which `FIRST` leaves as it is (`ON CONFLICT DO NOTHING`). In these two cases the page reads the row without the new
-    setting until the next pass of `coordinator.next_steps` that begins after the save settles it: at most the rest of
-    a running pass, the job's interval of 5 s and that pass's own time, an open gap (ADR-1191 V51). The caller's own
-    `lock_timeout` holds again afterwards."""
+    which `FIRST` leaves as it is (`ON CONFLICT DO NOTHING`). In these two cases, as after every other save, the job
+    the save wakes after its commit (`agent_hub.coordinator.nextstore.saved`) settles the organization from the stored
+    rows and sends the frame `pulls`, so the page reads the new setting with its counts within one second (CONTRIBUTING
+    E-105). The caller's own `lock_timeout` holds again afterwards."""
     repos = [{"name": name, "id": None, "current": False, "worked_at": None} for name in names]
     found = connection.execute(_BOUND_FIRST, (f"{FIRST_WAIT_MS}ms",)).fetchone()
     assert found is not None
@@ -847,9 +855,11 @@ def _flip(connection: Connection, statement: LiteralString, asked: Mapping[str, 
         after = max(row[0] for row in rows)
 
 
-def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Collection[UUID]) -> bool:
+def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Collection[UUID] | None) -> bool:
     """Store which repositories of the setting have a current count, which rows count, and the figures; True when any of
-    it changed. `worked` are the pull requests of the core repositories this pass worked out and stored.
+    it changed. `worked` are the pull requests of the core repositories this pass worked out and stored; None when no
+    pass worked out any, after a save of the setting (`agent_hub.coordinator.nextstore.settle_saved`): then a core
+    repository is whole when every open pull request of it has a stored row of its present facts (`UNSTORED`).
 
     A repository gets a current count only here, with a current read and every open pull request of it in `worked` - of
     a covered one, which a pass works out only when it is due, with a row of its present facts and none later than
@@ -866,9 +876,13 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
     present = _with_created(present, own)
     before = connection.execute("SELECT repos FROM hub.core_pull_counted WHERE org_id = %s", (org_id,)).fetchone()
     kept = {repo["id"]: repo for repo in before[0] if repo["id"] is not None} if before is not None else {}
-    done = frozenset(worked)
     read = [(one.repo, one.source) for one in present if one.repo is not None and one.current and not one.only_created]
-    behind = {repo for repo, source in read if source is CORE and not _whole(connection, repo, done)}
+    cores = [repo for repo, source in read if source is CORE]
+    if worked is None:
+        behind = {row[0] for row in connection.execute(UNSTORED, {"repos": cores}).fetchall()}
+    else:
+        done = frozenset(worked)
+        behind = {repo for repo in cores if not _whole(connection, repo, done)}
     asked = {
         "repos": [repo for repo, source in read if source is COVERED],
         "old": now - timedelta(seconds=LATE_SECONDS),

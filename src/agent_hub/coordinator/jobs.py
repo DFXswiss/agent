@@ -222,9 +222,10 @@ JOBS = (
     Job(passes.SWEEP, SWEEP_INTERVAL_SECONDS, sweep),
     Job(noted.JOB, SWEEP_INTERVAL_SECONDS, step_noted, wakeable=True),
     nextstore.JOB,
+    nextstore.SAVED_SETTINGS,
     *writes.JOBS,
     figurestore.JOB,
 )
-"""The decisions of the machine, all of them and those an event noted, the next step of every open pull request
-(`nextstore`), the hub's own GitHub writes of the mode (`writes`, owner decision of 2026-12-21) and the figures somebody
+"""The decisions of the machine, all of them and those an event noted, the next step of every open pull request and the
+figures of a setting right after its save (`nextstore`), the hub's own GitHub writes of the mode (`writes`, owner decision of 2026-12-21) and the figures somebody
 asked for (`figurestore`); the hub discovers jobs only here."""
