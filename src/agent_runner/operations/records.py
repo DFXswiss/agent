@@ -397,17 +397,21 @@ RESULT_KEYS = {
         frozenset({"number", "url", "id", "draft"}),
         frozenset({"existing", "fork", "fork_notice"}),
     ),
+    "github.push": (
+        frozenset({"branch", "sha", "url"}),
+        frozenset({"fork", "commits", "before", "boundaries", "base"}),
+    ),
     "review.verdict": (
         frozenset({"verdict_id", "repo", "number", "head_sha", "outcome", "profile"}),
         frozenset({"review_record"}),
     ),
 }
-"""The required and the further allowed keys of the results of `TASK_COMMIT_TYPES`, of `github.create_pull_request` and
-of `review.verdict` (`contracts/ops/objects.json` `result_github_commit`, `result_github_rebase`,
-`result_github_create_pull_request`, `result_review_verdict`; all `additionalProperties: false`). No other type's result
-has these shapes, so the signed result itself shows its type: a type named for it by someone else (the hub,
-`results.task_commits`, `results.task_pulls`, `results.task_verdicts`) never makes another result - a checkout's
-`commit_sha` - a commit, a pull request or a verdict of the task."""
+"""The required and the further allowed keys of the results of `TASK_COMMIT_TYPES`, of `github.create_pull_request`, of
+`github.push` and of `review.verdict` (`contracts/ops/objects.json` `result_github_commit`, `result_github_rebase`,
+`result_github_create_pull_request`, `result_github_push`, `result_review_verdict`; all `additionalProperties: false`).
+No other type's result has these shapes, so the signed result itself shows its type: a type named for it by someone else
+(the hub, `results.task_commits`, `results.task_pulls`, `results.branch_fork`, `results.task_verdicts`) never makes
+another result - a checkout's `commit_sha` - a commit, a pull request, a push or a verdict of the task."""
 
 
 def shaped(op_type: str, result: Mapping[str, Any]) -> bool:
@@ -465,6 +469,36 @@ async def commit_result(conn: AsyncConnection[Any], task_id: str, sha: str) -> d
     )
     row = await cur.fetchone()
     return None if row is None else dict(row[0])
+
+
+BRANCH_TYPES = ("github.create_branch", "github.commit", "github.push")
+"""The types that write a task's branch where the acting identity may write: the repository or its fork (`fork`)."""
+
+
+async def branch_fork(conn: AsyncConnection[Any], task_id: str, repo: str, branch: str) -> bool | None:
+    """The task's newest succeeded write of the branch **on this device** (`BRANCH_TYPES`) was made in a fork of
+    `repo`; None without one (`results.branch_fork` reads those of another device)."""
+    cur = await conn.execute(
+        "SELECT result->>'fork' IS NOT NULL FROM runner.operation WHERE task_id = %s AND type = ANY(%s)"
+        " AND state = 'succeeded' AND lower(params->>'repo') = lower(%s) AND params->>'branch' = %s"
+        " ORDER BY id DESC LIMIT 1",
+        (task_id, list(BRANCH_TYPES), repo, branch),
+    )
+    row = await cur.fetchone()
+    return None if row is None else bool(row[0])
+
+
+async def pull_opener(conn: AsyncConnection[Any], task_id: str, repo: str, number: int) -> str | None:
+    """The record the task opened the pull request with **on this device** (`github.create_pull_request`, not one it
+    found open), None without such an operation (`github.branch_home.changes_here`)."""
+    cur = await conn.execute(
+        "SELECT checked->'data'->>'github_identity' FROM runner.operation WHERE task_id = %s"
+        " AND type = 'github.create_pull_request' AND state = 'succeeded' AND lower(params->>'repo') = lower(%s)"
+        " AND result->>'number' = %s AND result->'existing' IS NULL ORDER BY id DESC LIMIT 1",
+        (task_id, repo, str(number)),
+    )
+    row = await cur.fetchone()
+    return None if row is None or row[0] is None else str(row[0])
 
 
 async def pull_read(conn: AsyncConnection[Any], task_id: str, repo: str, number: int) -> tuple[str, str] | None:

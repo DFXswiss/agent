@@ -700,8 +700,8 @@ class Inputs:
     """The hub gave up waking the main session for the end of a step, and the session began no turn since (ADR-4685,
     rule 6)."""
     wake_since: datetime | None = None
-    """Since when the hub is waking the live main session: the end of the oldest step it has not been told of and began
-    no turn since (ADR-4685, rule 6), None while it is not."""
+    """Since when the hub is waking the live main session: the end of the oldest step whose wake its device has not
+    confirmed (ADR-4685, rule 6), None while it is not."""
     main_device_away: bool = False
     """The main session's device is offline or retired: what the session does is unknown (KONZEPT E-106)."""
 

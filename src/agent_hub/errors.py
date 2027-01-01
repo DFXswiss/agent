@@ -188,9 +188,11 @@ class HubError(Exception):
 
 def busy() -> HubError:
     """The refusal of a request that finds a row or lock it needs held by another transaction, or a membership log it
-    needs still to be verified, and does not wait for it: `503 unavailable` with `Retry-After: 1`; the request changed
-    nothing and is sent again (the workflow of a status change, `agent_hub.workflows.status`; a pull request's auto-fix
-    rows, `agent_hub.autofix.store.hold`; a log the start left out, `agent_hub.orgs.logs.LaterLogs`)."""
+    needs still to be verified, and does not wait for it: `503 unavailable` with `Retry-After: 1`; the request is sent
+    again (the workflow of a status change, `agent_hub.workflows.status`; a pull request's auto-fix rows,
+    `agent_hub.autofix.store.hold`; a log the start left out, `agent_hub.orgs.logs.LaterLogs`). Such a request changed
+    nothing. The one exception is a device's report of several jobs of which the hub cannot read the state of one: what
+    it says of the others is kept, and the whole report is sent again (`agent_hub.notices.coordinator.AGAIN`)."""
     return HubError("unavailable", headers={"Retry-After": "1"})
 
 
