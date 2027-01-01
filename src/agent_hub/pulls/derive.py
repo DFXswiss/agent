@@ -93,7 +93,7 @@ def superseded_by(row: CheckRow, other: CheckRow) -> bool:
 def newest(rows: Iterable[CheckRow]) -> list[CheckRow]:
     """Every one of the `rows` but a run a newer run of its name among them supersedes."""
     found = list(rows)
-    return [row for row in found if not any(_superseded(row, other) for other in found)]
+    return [row for row in found if not any(superseded_by(row, other) for other in found)]
 
 
 def counted_results(rows: Iterable[CheckRow], answer: Iterable[CheckRow] = ()) -> list[str | None]:
