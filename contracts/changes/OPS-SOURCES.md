@@ -26,4 +26,7 @@ Decisions:
 - The state `outdated` is a result past its `stale_at`; `stale` is a status of the backup and red.
 
 Compatibility: an older web app ignores the new frame and the new fields, and no existing field changes its meaning.
-A report without `tests` stays valid, so a hub and its reporters are released in any order; a hub from before the addition refuses a report with `tests` as `400 request_invalid`, and the reporter sends it again without them.
+A report without `tests` stays valid, so the hub may be released before its reporters.
+A hub from before the addition refuses a report with `tests` as `400 request_invalid`, or as `413 size_exceeded` above 2 KiB.
+A reporter may be released before the hub only if it sends the report again without `tests` after either answer.
+Such a hub also refuses `log_store` and `interval_seconds` as `400 request_invalid`, so a source that needs one is registered after the release of the hub.

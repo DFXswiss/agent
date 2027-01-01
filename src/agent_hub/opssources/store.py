@@ -11,7 +11,7 @@
   job turns a row whose `stale_at` has passed grey (`expire`), and the list does the same between two passes
   (`listed`), so no reader gets an old result as good. A replaced result is kept in `hub.row_history`
   (`agent_hub.storage.history`), with the failed tests of a run, which stand in its `value`; the passed ones have the
-  column `passed_tests`, whose replaced value is not kept, since the next run names them again.
+  column `passed_tests`, whose replaced value is not kept.
 
 `put` answers whether it stored the result. The callers publish every stored one (`announce`), also one that says what
 the row said before: its new `measured_at` and `stale_at` reach the open pages by the event, which never ask for them

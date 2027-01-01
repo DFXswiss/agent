@@ -20,7 +20,7 @@ import math
 from datetime import datetime, timedelta
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, field_validator, model_validator
 
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.launcher.models import Time
@@ -111,6 +111,14 @@ class LiveTestsReport(BaseModel):
     passed: Tests
     failed: Tests
     tests: Annotated[list[SingleTest], Field(max_length=MAX_LISTED)] | None = None
+
+    @field_validator("tests", mode="before")
+    @classmethod
+    def _a_list(cls, value: object) -> object:
+        """A report without single tests leaves the field out; the schema refuses a null."""
+        if value is None:
+            raise ValueError("no list")
+        return value
 
     @model_validator(mode="after")
     def _in_order(self) -> Self:

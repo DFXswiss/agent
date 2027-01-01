@@ -36,5 +36,5 @@
   "value.host": "CPU {cpu_percent} %, memory {mem_percent} %, disk {disk_percent} %",
   "value.live_tests": "{passed} passed, {failed} failed",
   "value.test": "took {seconds} s",
-  "tests.passed": "Passed: {count}"
+  "tests.passed": "Passed tests"
 }

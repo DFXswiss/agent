@@ -119,7 +119,7 @@ function useValue(): (row: Row) => ReactNode {
 }
 
 function useColumns(toggle: (source: string) => void): readonly Column<Row>[] {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const value = useValue();
   return useMemo(
     (): readonly Column<Row>[] => [
@@ -169,14 +169,12 @@ function useColumns(toggle: (source: string) => void): readonly Column<Row>[] {
               open={open}
               onToggle={() => toggle(source.id)}
               testId="platform-ops-sources.item.tests"
-              summary={t('platform-ops-sources.tests.passed', {
-                count: formatNumber(item.passedTests.length, locale),
-              })}
+              summary={t('platform-ops-sources.tests.passed')}
             />
           ),
       },
     ],
-    [t, locale, value, toggle],
+    [t, value, toggle],
   );
 }
 

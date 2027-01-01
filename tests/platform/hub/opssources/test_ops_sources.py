@@ -248,6 +248,7 @@ def test_a_report_out_of_form_is_refused(watch: Watch) -> None:
         host(watch, at=late),
         log_access(watch, ok="yes"),
         live(watch, started_at=late),
+        live(watch, tests=None),
         live(watch, tests=[single("a", "skipped")]),
         live(watch, tests=[single("")]),
         live(watch, tests=[single("a" * 121)]),

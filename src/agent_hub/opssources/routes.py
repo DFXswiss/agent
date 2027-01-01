@@ -43,8 +43,8 @@ router = HubRouter()
 PATH = "/v1/platform/ops-sources"
 OPERATOR_ROLES = ("operator",)
 MAX_BODY = 65_536
-"""The largest report the hub reads: 200 single tests of a run with names of the usual length (`reports.MAX_LISTED`);
-every other report has fewer than 400 bytes."""
+"""The largest report the hub reads, a larger one is `413 size_exceeded`: 200 single tests of a run with names of the
+full length in ASCII (`reports.MAX_LISTED`); every other report has fewer than 400 bytes."""
 BEARER = "bearer "
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 

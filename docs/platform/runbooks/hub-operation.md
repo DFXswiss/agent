@@ -536,6 +536,7 @@ All names here are invented; the real ones are entered with the command and neve
    - `--interval-seconds` says how often the live tests run, from 60 to 86400, a day without it; a run counts for three intervals, at most 26 hours.
    - Each tested environment is a source of its own.
    - Neither can be changed later: retire the source and register it again under the same name, with a new token.
+   - A hub from before these two options refuses them, so release the hub first and register the source then.
 2. Each command prints the report token once.
    Put it on the host of that environment into a file only the reporter can read, never into the hub process of that environment or its settings (`AGENT_HUB_*`), a repository or a log.
    It writes the results of this one source and reads nothing, so the rule of section 2 for DEV and STG holds.
@@ -546,7 +547,8 @@ All names here are invented; the real ones are entered with the command and neve
    - The live tests after each run, from the place that runs them:
      `{"kind":"live_tests","environment":"hub-env-a","started_at":"2026-01-01T00:00:00.000Z","ended_at":"2026-01-01T00:05:00.000Z","exit_code":0,"passed":12,"failed":0}`
      It may also name its single tests, at most 200 and the failed ones first: `"tests":[{"name":"signs in","group":"sign-in","result":"passed","duration_ms":1200}]`.
-     A hub from before that field answers `400`; the reporter then sends the same report without it.
+     A hub from before that field answers `400`, or `413` above its limit of 2 KiB; a hub with it answers `413` above 64 KiB.
+     After either answer the reporter sends the same report without `tests`; one that does not may be released only after the hub.
 5. `200` with `stored` is good, and `superseded` means that the hub has a newer measurement.
    `401` means that the token is wrong or ended, or that the source may not send this kind; the answer does not say which.
 6. A token that is lost or read by somebody else: `agent-platform platform source retire <id>`, then register the source again under the same name.

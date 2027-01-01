@@ -93,14 +93,18 @@ Amended on 2027-01-01 (#5107): a source says what it has, and a run names its si
 3. **A run may name its single tests.**
    The report `live_tests` takes up to 200 of them, each with a name of at most 120 characters, a group of at most 60, `passed` or `failed`, and its duration.
    `passed` and `failed` go on counting the whole run, and a report that names more tests of a result than it counted is refused.
-   A report without them is as valid as before, so the hub and a reporter are released in any order.
+   A report has at most 64 KiB; names with many letters outside ASCII can pass that before the 200th test.
+   A report without them is as valid as before, so the hub may be released before a reporter.
+   A hub from before this amendment refuses a report with them: with `400`, or with `413` above its limit of 2 KiB.
+   A reporter may therefore be released before the hub only if it sends the same report again without them after either answer.
    The page shows the failed ones at once and the passed ones on demand.
 4. **The history keeps the failed tests, not the passed ones.**
    The failed ones stand in the value of the result, which `hub.row_history` keeps.
-   The passed ones have a column of their own that it does not keep: the next run names them again, as the next report of a host carries its figures again, and a run every five minutes would otherwise add all of them each time.
-   How many passed stays in the history with the counts.
+   The passed ones have a column of their own that it does not keep, as it does not keep the moving figures of a host: a run every five minutes would otherwise add all of them each time.
+   How many passed stays in the history with the counts; the names and durations of the passed tests of a replaced run are gone.
 5. **A registration does not change.**
    Another interval or a new log store is a new registration under the same name, with a new token.
+   A hub from before this amendment refuses `log_store` and `interval_seconds`, so a source that needs one is registered only after the release of the hub.
    A source registered before this amendment keeps what it had: a log store is expected, and its runs count for 26 hours.
 
 Each tested environment stays a source of its own.

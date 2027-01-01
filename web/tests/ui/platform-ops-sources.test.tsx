@@ -154,7 +154,7 @@ describe('the operations sources', () => {
     expect(within(tests()[0]!).queryByTestId('platform-ops-sources.item.measured')).toBeNull();
     // only the source whose report named passed tests offers them
     const button = () => screen.getByTestId('platform-ops-sources.item.tests');
-    expect(button()).toHaveTextContent('Passed: 2');
+    expect(button()).toHaveTextContent(/^Passed tests$/);
     expect(button()).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(button());
     expect(button()).toHaveAttribute('aria-expanded', 'true');
