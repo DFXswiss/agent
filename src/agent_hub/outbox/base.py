@@ -42,6 +42,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit.chain import AuditHeld, try_audit_lock
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device import row as device_rows
@@ -71,9 +72,9 @@ class EventsFirst(Exception):
 
 
 class AuditFirst(Exception):
-    """A part without events holds a row other pushes write (`PushContext.took_shared_row`) and would now take the audit
-    lock behind it, while another push may hold that lock and wait for the row. The caller rolls the part back and runs
-    it again with the audit lock before its first item (`process(..., audited=True)`)."""
+    """A part without events holds a row other pushes write (`PushContext.took_shared_row`) and would now wait for the
+    audit lock, which another transaction holds that may wait for the row. The caller rolls the part back and runs it
+    again with the audit lock before its first item (`process(..., audited=True)`)."""
 
 
 @dataclass
@@ -124,7 +125,8 @@ class PushContext:
     """The hub's clock, for a session transition that judges which devices are online under its locks
     (`agent_hub.sessions.transitions.apply`): `now` is from before the push waited for any lock."""
     audited: bool = False
-    """Whether the part took the audit lock before its first item (`agent_hub.outbox.process`, rules 2a and 2c)."""
+    """Whether the part surely holds the audit lock: taken before its first item (`agent_hub.outbox.process`, rules 2a
+    and 2c) or without waiting behind a shared row (`behind_shared_row`)."""
     shared: bool = False
     """Whether the part may hold a row that pushes of other devices write as well (`took_shared_row`)."""
     _device_row: DeviceRow | None = None
@@ -140,10 +142,15 @@ class PushContext:
             raise EventsFirst
 
     def behind_shared_row(self) -> None:
-        """What comes next may wait for the audit lock: a part that holds a shared row and took that lock not before it
-        ends here and runs again with the lock first (`AuditFirst`)."""
+        """What comes next may wait for the audit lock, which a part must not do while it holds a shared row. So the
+        part takes the lock here without waiting, or has it already from an earlier item, and goes on; only while
+        another transaction holds it the part ends and runs again with the lock first (`AuditFirst`)."""
         if self.shared and not self.audited:
-            raise AuditFirst
+            try:
+                try_audit_lock(self.connection)
+            except AuditHeld as held:
+                raise AuditFirst from held
+            self.audited = True
 
     def view(self) -> DeviceView:
         """What the device may read (`agent_hub.device.access`), loaded once per push from the verified logs, in one

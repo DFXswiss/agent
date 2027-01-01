@@ -277,13 +277,15 @@ AUDIT_HELD = (
 )
 
 
+@pytest.mark.parametrize("taken", [True, False])
 @pytest.mark.parametrize("behind", ["audit", "refused", "usage"])
 def test_a_part_without_events_never_waits_for_the_audit_lock_behind_a_shared_row(
-    outbox: Outbox, runs: Runs, monkeypatch: pytest.MonkeyPatch, behind: str
+    outbox: Outbox, runs: Runs, monkeypatch: pytest.MonkeyPatch, behind: str, taken: bool
 ) -> None:
     """The limit of an access is written behind the audit lock by one push and without it by another: a part that wrote
-    one and then needs the lock - for a report or for the audit row of a refused item - runs again with the lock before
-    its first item. A part of measurements alone never takes it."""
+    one and then needs the lock - for a report or for the audit row of a refused item - while another transaction holds
+    it runs again with the lock before its first item; a free lock it takes at once. A part of measurements alone never
+    takes it."""
     session = outbox.session()[1]
     held_at: list[bool] = []
 
@@ -300,10 +302,43 @@ def test_a_part_without_events_never_waits_for_the_audit_lock_behind_a_shared_ro
         "usage": outbox.usage(2, session),
     }[behind]
     status = "rejected" if behind == "refused" else "ok"
-    assert [found for _seq, found, _error in outbox.statuses(first, second)] == ["ok", status]
-    assert held_at == ([False] if behind == "usage" else [False, True])
+    answers: list[Any] = []
+    push = threading.Thread(target=lambda: answers.append(outbox.statuses(first, second)))
+    waits = taken and behind != "usage"
+    with outbox.hub.pool.connection() as holder, holder.transaction():
+        if taken:
+            holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        push.start()
+        if waits:
+            _waits_for_a_lock(outbox)
+            assert held_at == [False]  # it waits before its first item, without the row
+        else:
+            # stored while another holds the lock; the decision that follows the commit takes the lock by itself
+            until = time.monotonic() + 10
+            while outbox.position() < 2:
+                assert time.monotonic() < until, "the push waited for the audit lock"
+                time.sleep(0.005)
+    push.join(30)
+    assert [found for _seq, found, _error in answers[0]] == ["ok", status]
+    assert held_at == ([False, True] if waits else [False])
     assert runs.last == [True] * len(held_at)
     assert outbox.position() == 2
+
+
+def test_a_part_that_has_the_audit_lock_from_an_earlier_item_runs_once(
+    outbox: Outbox, runs: Runs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The report in front took the lock before the limit was written: nothing waits behind the row."""
+    session = outbox.session()[1]
+    monkeypatch.setattr(limits, "worked", lambda *_args, **_kwargs: new_id())  # it ended the block of an access
+    first, last = (
+        outbox.audit(seq, "runner.alert", {"alert": "vm_budget_exceeded", "value": 2}, target_kind="device")
+        for seq in (1, 3)
+    )
+    between = outbox.usage(2, session)
+    between["body"]["at"] = outbox.now()
+    assert {status for _seq, status, _error in outbox.statuses(first, between, last)} == {"ok"}
+    assert runs.last == [True]
 
 
 def test_an_item_with_locks_of_its_own_begins_a_part_and_a_report_takes_the_audit_lock_before_the_heads(

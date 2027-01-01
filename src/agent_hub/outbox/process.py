@@ -56,10 +56,12 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    previous item, no later item is processed and none is answered); any other content refusal (as in rule 3) rejects
    that event. Resealing is only offered for E6: the checks of `append_events` stop at the first failing rule, and
    E7 comes after E6, so an event that also breaks E7 is rejected after its reseal.
-2c. **The audit lock never behind a shared row.** An item of a part without events may write the limit of an access,
-   which other pushes write behind the audit lock (rule 2a). Before an item that may take that lock (`audits`) and
-   before a rejection such a part is rolled back and runs again with the lock before its first item (`AuditFirst`,
-   `audited`). It happens only when a limit was written, so a part of measurements alone takes no lock of the hub.
+2c. **No wait for the audit lock behind a shared row.** An item of a part without events may write the limit of an
+   access, which other pushes write behind the audit lock (rule 2a). Before an item that may take that lock (`audits`)
+   and before a rejection such a part takes the lock without waiting (`behind_shared_row`), which also succeeds when an
+   earlier item took it. While another transaction holds it, the part is rolled back and runs again with the lock before
+   its first item (`AuditFirst`, `audited`). It happens only when a limit was written, so a part of measurements alone
+   takes no lock of the hub.
 3. **Handlers in order.** Every other new item up to the stop runs its handler chain (`agent_hub.outbox.chains`) in
    its own savepoint, with the checked body of its kind (`agent_hub.outbox.bodies`); the bodies of all new items are
    checked before the push takes its first lock (`parse_all`, ADR-1191), and a chain of handlers that run no statement
