@@ -185,7 +185,7 @@ def test_another_person_of_a_task_whose_pull_requests_all_ended_counts_with_the_
     task = story.tasks[wg, reader]
     story.assign(task, admin)
     story.pasts = [replace(past, person=admin) if past.person == reader else past for past in story.pasts]
-    signals.on_task_links(LINKS_SIGNAL,{"task_id": task})
+    signals.on_task_links(LINKS_SIGNAL, {"task_id": task})
     assert course.run_job(story.context) == 1
     check_all(story, scene.admin)
     assert "event lost" not in caplog.text
