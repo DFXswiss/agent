@@ -359,8 +359,22 @@ function openSecret(pair, sealed) {
   throw new Error('The secret was not sealed for this browser (it was started again): run the command once more.');
 }
 
-// every form a page or an answer may carry the value in, the longest first
+// the value in the address of a form of a page in a Western character set (windows-1252): one byte per character
+function legacyForm(value) {
+  const upper = '\u20ac\u0081\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u008d\u017d\u008f' +
+    '\u0090\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u009d\u017e\u0178';
+  return Array.from(value, (char) => {
+    const code = char.codePointAt(0);
+    if (code < 0x80) return new URLSearchParams({ v: char }).toString().slice(2);
+    const byte = upper.includes(char) ? 0x80 + upper.indexOf(char) : code;
+    return byte <= 0xff ? `%${byte.toString(16).toUpperCase()}` : `%26%23${code}%3B`;
+  }).join('');
+}
+
+// every form a page or an answer may carry the value in, the longest first; of a value with characters beyond ASCII
+// also its parts between them, since a page may write those characters in any character set
 function secretForms(value) {
+  const parts = value.split(/[^\x00-\x7f]+/).filter((part) => part !== value && part.length >= 4);
   const json = JSON.stringify(value).slice(1, -1);
   const url = encodeURIComponent(value);
   const base64 = Buffer.from(value, 'utf8').toString('base64');
@@ -378,6 +392,8 @@ function secretForms(value) {
     base64,
     base64.replace(/=+$/, ''),
     Buffer.from(value, 'utf8').toString('base64url'),
+    legacyForm(value),
+    ...parts.flatMap(secretForms),
   ];
   return [...new Set(forms.filter(Boolean))].sort((a, b) => b.length - a.length);
 }

@@ -586,8 +586,10 @@ const forms = secretForms(value);
 const seen = [value, JSON.stringify(value), JSON.stringify(JSON.stringify(value)), encodeURIComponent(value),
   new URLSearchParams({ v: value }).toString(), Buffer.from(value).toString('base64'),
   Buffer.from(value).toString('base64url')].map((form) => maskSecrets('a ' + form + ' b', forms));
+const legacy = (text) => maskSecrets(text, forms);
 const cut = [value.slice(0, 12) + '\u2026', 'x ' + value.slice(0, 9)].map((form) => maskSecrets(form, forms));
-console.log(JSON.stringify({ seen, cut, kept: maskSecrets('a page without it\u2026', forms) }));
+const charsets = [legacy('pw=Pw%221+%3C%26%2B%FC%2FCANARY-42'), legacy('pw=Pw%221+%3C%26%2B%A8%B9%2FCANARY-42')];
+console.log(JSON.stringify({ charsets, seen, cut, kept: maskSecrets('a page without it\u2026', forms) }));
 """
     ran = subprocess.run(
         ["node", "-e", script, str(HELPER), CANARY], env=node_env, capture_output=True, timeout=60, check=False
@@ -598,4 +600,9 @@ console.log(JSON.stringify({ seen, cut, kept: maskSecrets('a page without it\u20
     for text in (*found["seen"], *found["cut"]):
         assert "\u2022\u2022\u2022\u2022" in text
         assert not any(part in text for part in ("Pw", "CANARY", encoded[:8])), text
+    # the address of a form in windows-1252, and in a character set the helper does not know
+    assert found["charsets"] == [
+        "pw=\u2022\u2022\u2022\u2022",
+        "pw=\u2022\u2022\u2022\u2022%A8%B9\u2022\u2022\u2022\u2022",
+    ]
     assert found["kept"] == "a page without it\u2026"
