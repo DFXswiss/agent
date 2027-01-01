@@ -12,11 +12,12 @@ sequential scan.
 
 The rows of the response times alone judge the figures (ADR-3753). The volume: `RUNNING` tasks with a running operation
 of a resting session on one device, `LAGGING` of them stored `idle` against the derivation; `RESTING` further resting
-tasks without one; `HISTORY` ended sessions that were once placed on the same device; `ROWS` ended operations.
+tasks without one, the sessions of `WOKEN` of them on the device and being woken for the end of a step; `HISTORY` ended
+sessions that were once placed on the same device; `ROWS` ended operations; `PINGS` pings that are over.
 
-Both statements start from the running operations (the partial index `operation_task_running`): the search never
-walks the resting tasks of the hub, and the read of a device with a history never walks the sessions the device ever
-had (`session_device`).
+Both statements start from the running operations (the partial index `operation_task_running`), the read of a device
+also from the open wakes (the partial index `session_ping_due`): the search never walks the resting tasks of the hub,
+and the read of a device with a history never walks the sessions the device ever had (`session_device`).
 
 The rows are written by the database's superuser with `session_replication_role = replica`, so no trigger runs for
 them (history, not writes of the hub), as `tests/platform/hub/sessions/test_task_works_timing.py` seeds its rows."""
@@ -59,8 +60,12 @@ HISTORY = 50_000
 """Ended sessions once placed on the measured device, which the read of the device must never walk."""
 ROWS = 200_000
 """Ended operations of the task of that history."""
-SEEDED = ("hub.task", "hub.session", "hub.operation", "hub.device")
-SCANNED = ("Seq Scan on operation", "Seq Scan on session", "Seq Scan on task")
+WOKEN = 200
+"""Further resting tasks whose session on the measured device is being woken for the end of a step (ADR-4685)."""
+PINGS = 200_000
+"""Pings of the ended sessions of that history: all delivered but every hundredth, which the hub gave up."""
+SEEDED = ("hub.task", "hub.session", "hub.operation", "hub.device", "hub.session_ping")
+SCANNED = ("Seq Scan on operation", "Seq Scan on session", "Seq Scan on session_ping", "Seq Scan on task")
 """What the plans never hold: a scan of a table that grows with the hub's history."""
 
 
@@ -84,7 +89,22 @@ _TASKS = (
 _MAINS = (
     "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at, active_at)"
     " SELECT md5('main-' || n)::uuid, md5('task-' || n)::uuid, %(org)s, %(wg)s, %(owner)s, %(device)s, 0, 'idle',"
-    " %(now)s, %(now)s FROM generate_series(1, %(running)s) AS n"
+    " %(now)s, %(now)s FROM generate_series(1, %(mains)s) AS n"
+)
+_WAKES = (
+    "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, attempts, next_at)"
+    " SELECT md5('wake-' || n)::uuid, md5('main-' || n)::uuid, 'operation.finished', NULL,"
+    " md5('step-' || n)::uuid::text, %(now)s, 1, %(now)s + make_interval(secs => n)"
+    " FROM generate_series(%(running)s + 1, %(mains)s) AS n"
+)
+_PINGS = (
+    "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, attempts, next_at, delivered_at,"
+    " gave_up_at, gave_up_reason)"
+    " SELECT md5('ping-' || n)::uuid, md5('past-' || 1 + n %% %(history)s)::uuid, 'operation.finished', NULL,"
+    " md5('ended-' || n)::uuid::text, %(now)s - make_interval(secs => n), 1,"
+    " CASE WHEN n %% 100 = 0 THEN 'infinity'::timestamptz END, CASE WHEN n %% 100 <> 0 THEN %(now)s::timestamptz END,"
+    " CASE WHEN n %% 100 = 0 THEN %(now)s::timestamptz END, CASE WHEN n %% 100 = 0 THEN 'undelivered' END"
+    " FROM generate_series(1, %(pings)s) AS n"
 )
 _RUNNING = (
     "INSERT INTO hub.operation (id, task_id, session_id, org_id, wg_id, device_id, actor_id, type, state, created_at,"
@@ -128,9 +148,16 @@ def _seed(database: HubDatabase) -> tuple[UUID, UUID]:
         for name, each in (("k", device), ("o", other)):
             admin.execute(_DEVICE, (each, name.encode(), (name + "s").encode(), FIXED_NOW, FIXED_NOW))
         values = {"org": org, "wg": wg, "owner": owner, "device": device, "now": FIXED_NOW}
-        counts = {"running": RUNNING, "lagging": LAGGING, "tasks": RUNNING + RESTING + 1}
+        counts = {
+            "running": RUNNING,
+            "lagging": LAGGING,
+            "mains": RUNNING + WOKEN,
+            "tasks": RUNNING + RESTING + 1,
+        }
         admin.execute(_TASKS, {**values, **counts})
         admin.execute(_MAINS, {**values, **counts})
+        admin.execute(_WAKES, {**values, **counts})
+        admin.execute(_PINGS, {**values, "history": HISTORY, "pings": PINGS})
         admin.execute(_RUNNING, {**values, **counts})
         # the last task holds the history: its main session, the ended sessions of the device and the ended operations
         past = admin.execute("SELECT md5('task-' || %s)::uuid", (RUNNING + RESTING + 1,)).fetchone()
@@ -212,6 +239,8 @@ def test_the_statements_that_follow_a_device_and_a_batch_under_the_audit_lock_at
         for name, plan in plans.items():
             assert not [scan for scan in SCANNED if scan in plan], plan
             assert "operation_task_running" in plan, plan  # it starts from the running operations
+            # and the read of a device from the open wakes, never from the pings of the hub's history
+            assert name == "LAGGING_SQL" or "session_ping_due" in plan, plan
             # never from the sessions the device ever had; a device without a session has none to walk, and there the
             # planner may read the empty range of `session_device` first
             assert name.endswith("(no session)") or "session_device" not in plan, plan
@@ -219,7 +248,7 @@ def test_the_statements_that_follow_a_device_and_a_batch_under_the_audit_lock_at
         found = _lagging(connection)
         assert len(found) == jobs.BATCH
         assert found == sorted(found)
-        assert len(_device_tasks(connection, device)) == RUNNING
+        assert len(_device_tasks(connection, device)) == RUNNING + WOKEN
         assert _device_tasks(connection, other) == []
         lagging["a full batch lags"] = _slowest(partial(_lagging, connection))
         of_device["the device"] = _slowest(partial(_device_tasks, connection, device))

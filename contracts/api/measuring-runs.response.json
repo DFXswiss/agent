@@ -32,7 +32,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "the night the hub started it for; null together with started_by for a run that renews rows before they are too old"
           },
           "started_by": {
             "$ref": "#/$defs/person"
@@ -82,6 +83,35 @@
             "anyOf": [
               {
                 "$ref": "../common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stands": {
+            "description": "a run under way that stands still: since when nothing moved it, when the hub noticed and why, as far as it knew then (not_planned, not_published, no_task, no_device, not_started, not_placed, vm_silent or unknown); null while it moves and once it ended, absent from a hub before this field",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "since": {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  "at": {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  }
+                },
+                "required": [
+                  "since",
+                  "at",
+                  "reason"
+                ],
+                "additionalProperties": false
               },
               {
                 "type": "null"
@@ -210,6 +240,95 @@
         }
       ]
     },
+    "given_up": {
+      "description": "the rows of develop that are too old soon or already and that need a person: those whose new result waits in an open pull request for its merge, those the hub starts no further run for, because every try to renew them failed, and those no run can start for, because the hub refused a list of develop or has not read one; how many there are, and one page of ten, the first that is too old first; absent from a hub before this field",
+      "type": "object",
+      "properties": {
+        "total": {
+          "$ref": "#/$defs/count"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "repo": {
+                "$ref": "#/$defs/repo"
+              },
+              "alias": {
+                "$ref": "#/$defs/alias"
+              },
+              "list": {
+                "type": "string",
+                "enum": [
+                  "test-results",
+                  "response-times"
+                ]
+              },
+              "entry": {
+                "type": "string",
+                "minLength": 1
+              },
+              "due_at": {
+                "description": "when the row is too old and turns develop red; a pull request with its new result has to be merged by then",
+                "$ref": "../common.json#/$defs/time"
+              },
+              "tries": {
+                "description": "the runs that were to renew it, 0 for a row whose new result waits for its merge",
+                "$ref": "#/$defs/count"
+              },
+              "reason": {
+                "description": "to_merge: the new result waits in an open pull request for its merge; lists_refused or lists_not_read: no run can start, because the hub refused a list of develop or has not read one, and number is null; else why the last run did not renew it: no_room, too_late, not_finished, not_entered, not_merged, pull_closed, not_taken, stopped, or the reason of the run or of its VM",
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              },
+              "number": {
+                "description": "the open pull request with the new result, null when there is none",
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "repo",
+              "alias",
+              "list",
+              "entry",
+              "due_at",
+              "tries",
+              "reason",
+              "number"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 10
+        }
+      },
+      "required": [
+        "total",
+        "rows"
+      ],
+      "additionalProperties": false
+    },
+    "next_given_from": {
+      "description": "the given_from of the next page of the rows that need a person, null on the last one; absent from a hub before this field",
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "repositories": {
       "type": "array",
       "items": {
@@ -263,6 +382,12 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 64
+            },
+            "renew_hours": {
+              "description": "how many hours before a row of develop is too old the hub renews it; absent from a hub before this field",
+              "type": "integer",
+              "minimum": 4,
+              "maximum": 48
             }
           },
           "required": [

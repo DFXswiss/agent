@@ -116,9 +116,11 @@ _CARRIED1 = "(" + _CARRIED + " AND x.run = 1))"
 _CARRIED2 = "(" + _CARRIED + " AND x.run = 2))"
 CARRIED = _CARRIED1
 """Whether the carry keeps Review 1 without defects for the head of `p` (`agent_hub.automerge.heldchecks`)."""
+_CARRIED_UNFAILED = _CARRIED.replace(" AND f.failure IS NULL", "", 1)
+"""`_CARRIED` also beside a later build of the same head that failed, for the coordinator alone (`CARRIED_REVIEWS`)."""
 CARRIED_REVIEWS = (
     "SELECT y.run, y.result, y.comment_id, y.at, y.model, y.model_read FROM hub.core_pull p CROSS JOIN LATERAL"
-    + _CARRIED.replace(
+    + _CARRIED_UNFAILED.replace(
         " EXISTS (SELECT 1 FROM",
         " (SELECT x.run, v.result, v.comment_id, v.model, v.model_read, v.id,"
         " (SELECT a.at FROM hub.pull_record a WHERE a.id = (c ->> 'record')::uuid) AS at FROM",
@@ -130,11 +132,15 @@ CARRIED_REVIEWS = (
     + _BLOCKED2
     + ")))) y WHERE p.repo_id = %s AND p.number = %s AND p.head_sha = %s ORDER BY y.run, y.at DESC, y.id DESC"
 )
-"""The review rows the same carry (`_CARRIED`) keeps for exactly the head named, for the coordinator
+"""The review rows the same carry (`_CARRIED_UNFAILED`) keeps for exactly the head named, for the coordinator
 (`agent_hub.coordinator.store.review_rows`, whose columns these are), each at the time of the visual record that decided
 it; none of a run whose review record of the head names a merge blocker. Narrower than the columns in one point: a
 Review 1 only once the light checks of the head have a run, because the platform's CI controller starts them on a review
-record of exactly the head alone (docs/platform/pull-request-records.md, "The visual review as a record")."""
+record of exactly the head alone (docs/platform/pull-request-records.md, "The visual review as a record"). A build that
+could not read the workflow runs (`hubfacts.LIGHT_UNREAD`) hides no Review 1: the coordinator only waits on it until the
+next build (ADR-1468, amendment of 2026-12-31). Wider in another: a later build of the same head that failed hides
+nothing, because the row then still holds the facts of the head's last build that worked. Only the coordinator reads
+this statement; every merge reads the columns, which count no carry beside a failed build."""
 _RESULT1 = "CASE WHEN " + _BLOCKED1 + " THEN 'defects' WHEN " + _ON_HEAD1 + " THEN p.review1_result"
 _RESULT1 = _RESULT1 + " WHEN " + _CARRIED1 + " THEN 'no_defect' ELSE p.review1_result END"
 _RESULT2 = "CASE WHEN " + _BLOCKED2 + " THEN 'defects' WHEN " + _ON_HEAD2 + " THEN p.review2_result"

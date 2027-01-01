@@ -1,10 +1,11 @@
 // The runs of the measuring runs (ADR-2852) as both of their pages show them: `MeasuringScreen.tsx` the newest ones,
-// `AllMeasuringScreen.tsx` every one. One run with its state, the counts of its VMs and values and its pull request, all
-// as the hub has them (rule E-58), the question before a run is stopped, and the failed read.
+// `AllMeasuringScreen.tsx` every one. One run with its state, since when and why it stands still, the counts of its VMs
+// and values and its pull request, all as the hub has them (rule E-58), the question before a run is stopped, and the
+// failed read.
 import '../../../core/i18n/lazy/measuring';
 import { useMemo, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
-import { nameOf, type Run, type RunState, stopRun, UNDER_WAY } from '../../../core/measuring/runs';
+import { nameOf, type Run, type RunState, type Standstill, stopRun, UNDER_WAY } from '../../../core/measuring/runs';
 import { Disclosure } from '../../calm/Disclosure';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
@@ -36,6 +37,18 @@ const RUN_REASONS: ReadonlySet<string> = new Set([
   'lists_moved',
   'lists_refused',
   'nothing_changed',
+  'night_began',
+]);
+/** The reasons of a run that stands still with a sentence of their own. */
+const STANDS_REASONS: ReadonlySet<string> = new Set([
+  'not_planned',
+  'not_published',
+  'no_task',
+  'no_device',
+  'not_started',
+  'not_placed',
+  'vm_silent',
+  'unknown',
 ]);
 
 export type Item = Run & {
@@ -52,7 +65,9 @@ function Facts({ item }: { readonly item: Item }) {
       {t(key)} <TimeLabel at={Date.parse(at)} />
     </span>
   );
-  const start = item.night !== null ? t('measuring.run.night') : t('measuring.run.hand');
+  // neither a night nor a person: the hub renews the rows that would soon be too old
+  const byDay = item.startedBy === null ? t('measuring.run.renewal') : t('measuring.run.hand');
+  const start = item.night !== null ? t('measuring.run.night') : byDay;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-700">
       <span>{item.by === undefined ? start : t('measuring.run.hand.by', { name: item.by })}</span>
@@ -103,29 +118,56 @@ function Reason({ code }: { readonly code: string }) {
   );
 }
 
+/** The pull request with the results: a link once the hub knows the repository by its name. */
+export function PullLink({ repo, number, testId }: Pick<Run, 'repo' | 'number'> & { readonly testId: string }) {
+  const { t } = useI18n();
+  if (number === null) return null;
+  const text = t('measuring.run.pull', { number: String(number) });
+  if (repo === null) return <span className="text-sm">{text}</span>;
+  return (
+    <a
+      className="text-sm text-blue-800 underline"
+      href={`https://github.com/${repo}/pull/${number}`}
+      target="_blank"
+      rel="noreferrer"
+      data-testid={testId}
+    >
+      {text}
+    </a>
+  );
+}
+
+/** Since when nothing moved a run under way, when the hub noticed, and why as of that time, in a sentence. */
+function Stands({ stands }: { readonly stands: Standstill }) {
+  const { t } = useI18n();
+  const known = STANDS_REASONS.has(stands.reason);
+  return (
+    <div className="flex min-w-0 flex-col text-sm text-gray-900">
+      <p data-testid="measuring.run.stands" data-code={stands.reason}>
+        {t('measuring.stands.since')} <TimeLabel at={Date.parse(stands.since)} />
+        {'. '}
+        {t('measuring.stands.at')} <TimeLabel at={Date.parse(stands.at)} testId="measuring.run.stands.at" />
+        {': '}
+        {t(`measuring.stands.reason.${known ? stands.reason : 'other'}`)}
+      </p>
+      {!known && <Code code={stands.reason} />}
+    </div>
+  );
+}
+
 /** One run, as both pages show it. */
 export function RunLine({ item }: RowProps<Item>) {
   const { t } = useI18n();
-  const pull = item.number === null ? null : t('measuring.run.pull', { number: String(item.number) });
   return (
     <div className="flex min-w-0 flex-col gap-1" data-testid="measuring.run" data-state={item.state}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
         <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{nameOf(item)}</span>
-        <StateLabel label={t(`measuring.state.${item.state}`)} tone={TONE[item.state]} code={item.state} />
-        {pull !== null &&
-          (item.repo === null ? (
-            <span className="text-sm">{pull}</span>
-          ) : (
-            <a
-              className="text-sm text-blue-800 underline"
-              href={`https://github.com/${item.repo}/pull/${item.number}`}
-              target="_blank"
-              rel="noreferrer"
-              data-testid="measuring.run.pull"
-            >
-              {pull}
-            </a>
-          ))}
+        <StateLabel
+          label={t(`measuring.state.${item.state}`)}
+          tone={item.stands === null ? TONE[item.state] : 'warn'}
+          code={item.state}
+        />
+        <PullLink repo={item.repo} number={item.number} testId="measuring.run.pull" />
         {item.onStop !== null && (
           <button
             type="button"
@@ -140,6 +182,7 @@ export function RunLine({ item }: RowProps<Item>) {
         )}
       </div>
       {item.reason !== null && <Reason code={item.reason} />}
+      {item.stands !== null && <Stands stands={item.stands} />}
       <Counts item={item} />
       <Facts item={item} />
     </div>

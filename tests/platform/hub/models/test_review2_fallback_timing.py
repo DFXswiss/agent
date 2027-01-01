@@ -1,5 +1,5 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6): the calls the ADR-1882 amendment of 2026-12-23 changes answer
-within 100 ms each at a volume like production's.
+within the maximum each at a volume like production's.
 
 The changed calls, each with its fallback path active:
 
@@ -22,7 +22,7 @@ Every call is also measured at the hub (ADR-1191 section 2): the hub's line of e
 The volume is the one of `test_review_child_timing` (`estate`: sessions of many owners, a long log of decisions,
 limits and observations, 20,000 review children of their own combination, 50,000 production-log queries) with
 `FALLBACKS` fallbacks of other tasks added. The calls of `POST /v1/device/pr-outcomes` with `review2_fallback` are
-`test_merge_obligations_timing.test_a_page_of_pull_requests_of_tasks_that_fell_back_answers_within_100_ms`.
+`test_merge_obligations_timing.test_a_page_of_pull_requests_of_tasks_that_fell_back_answers_within_the_maximum`.
 Marked `timing`: it runs only in a measuring run.
 """
 
@@ -117,7 +117,7 @@ def _print(figures: dict[str, list[float]]) -> None:
 
 
 @pytest.mark.usefixtures("fallbacks")
-def test_a_reviewer_that_falls_back_and_the_device_state_answer_within_100_ms(
+def test_a_reviewer_that_falls_back_and_the_device_state_answer_within_the_maximum(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.INFO, logger=timing.LOGGER)

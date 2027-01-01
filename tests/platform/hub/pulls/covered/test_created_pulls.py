@@ -5,6 +5,7 @@ reaches and in one GitHub refuses; how the ones from before are taken in, how on
 from __future__ import annotations
 
 from contextlib import nullcontext
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -12,10 +13,12 @@ from uuid import UUID, uuid4
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_doubles.github import webhooks
+from agent_doubles.github.repos import Repo
 from agent_hub.contexts import jobs as context_jobs
 from agent_hub.contexts import watch
 from agent_hub.pulls import store as core_store
-from agent_hub.pulls.covered import created, reader, store
+from agent_hub.pulls.covered import created, delivery, reader, repos, store
 from agent_hub.tasks import completion, hub_booking, hub_outcomes
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.pulls.covered.support import HEAD, HOME, ORG, OTHER_ORG, World, fact
@@ -219,6 +222,206 @@ def test_one_of_another_organization_is_shown_as_not_reached(scene: Scene) -> No
     assert of(scene, FREE) == []
 
 
+def installed(world: World, org: str) -> None:
+    """The organization named an installation of its own GitHub App on its company record."""
+    record = uuid4()
+    world.writer.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
+        " created_at, is_primary) VALUES (%s, %s, 'github', 1, 1, '{}', %s, %s, now(), 'org', now(), false)",
+        (record, org, b"\x00" * 28, b"\x00" * 64),
+    )
+    world.writer.execute(
+        "INSERT INTO hub.github_app (identity_id, app_id, slug, set_by, set_at, installation_id, account_id)"
+        " VALUES (%s, 9, 'invented-app', %s, now(), 91, 92)",
+        (record, uuid4()),
+    )
+
+
+def test_an_installation_without_a_reader_is_told_from_no_installation(scene: Scene) -> None:
+    """Another organization named an installation of its own, which this hub has no reader for."""
+    world, other = scene.world, UUID(OTHER_ORG)
+    made(world, FREE, 21, "b")
+    world.writer.execute("UPDATE hub.pr_link_pull SET org_id = %s WHERE number = 21", (OTHER_ORG,))
+    world.reach(FREE, org=OTHER_ORG)
+    made(world, NONE, 31, "c")
+    installed(world, ORG)  # the hub's own: no installation of it reaches the repository
+    take(world)
+    assert (scene.failure(FREE), scene.failure(NONE)) == (("not_installed", None, None),) * 2
+    assert repos.unreadable(world.writer, other) == [(FREE, "not_installed")]
+    installed(world, OTHER_ORG)
+    take(world)
+    for _pass in range(2):
+        assert scene.failure(FREE) == ("not_installed", None, "not_configured")
+        assert scene.failure(NONE) == ("not_installed", None, None)
+        assert (repos.unreadable(world.writer, other), repos.totals(world.writer, other)) == ([], (0, 0))
+        assert reason(world, 21) == "read_failed"
+        world.pass_(60)
+    # the organization takes it back
+    world.writer.execute("UPDATE hub.github_app SET installation_id = NULL, account_id = NULL")
+    take(world)
+    assert scene.failure(FREE) == ("not_installed", None, None)
+
+
+def test_a_release_pull_request_without_a_link_is_kept(scene: Scene) -> None:
+    """The CI controller of a device opened it, in a repository without an owner webhook: its registration keeps it at
+    once, and nothing else names it."""
+    world = scene.world
+    for new in (True, False):
+        assert created.keep(world.writer, UUID(ORG), (FREE, 21), HEAD, now=world.clock(), home=ORG) is new
+    assert world.pull(21, "state, head_sha, read_at, responsible_task") == ("open", HEAD, None, None)
+    assert reason(world, 21) == "not_read_yet"
+    assert take(world) == 0
+    scene.run(5)
+    assert of(scene, FREE) == [("pull", 21)]
+    assert world.pull(21, STATE) == READY
+
+
+def kept_by_a_request(world: World, number: int) -> bool:
+    """The registration of a release pull request of `FREE`, on a connection of its own as a request has it. It waits
+    at most two seconds for a lock, so a test of a request that waits fails and does not hang."""
+    with world.pool.connection() as request, request.transaction():
+        request.execute("SET LOCAL lock_timeout = '2s'")
+        return created.keep(request, UUID(ORG), (FREE, number), HEAD, now=world.clock(), home=ORG)
+
+
+def test_the_registration_of_a_release_pull_request_waits_for_no_holder_of_its_repository(scene: Scene) -> None:
+    """Review 1 of #4914 (ADR-1191): the reader holds the row of a repository for a whole write transaction
+    (`store.hold`), and the request took a lock of that row although it changed nothing of it. It adds the row of a
+    repository the hub has none of and locks no row that exists. Red before: the request waited for the reader's
+    transaction, here until its lock timeout."""
+    world = scene.world
+    made(world, FREE, 21, "b")
+    take(world)  # the hub has the row of the repository
+    with world.writer.transaction():
+        store.hold(world.writer, world.repo(FREE))  # a write transaction of the reader, still open
+        assert kept_by_a_request(world, 23)
+        assert not kept_by_a_request(world, 23)  # a replay
+    assert world.pull(23, "state, platform, head_sha") == ("open", True, HEAD)
+    assert world.states()[FREE] == "covered"
+
+
+def test_a_retired_repository_a_request_kept_a_pull_request_in_is_brought_back_by_the_job(scene: Scene) -> None:
+    """The request leaves the row of a retired repository as it is, also while another transaction holds it, and the
+    job it wakes brings the repository back, once: as the job's own walks do for a registration."""
+    world = scene.world
+    closed(scene, 21)
+    scene.github.repos[FREE].pulls[23] = ready(23)
+    held = "SELECT id FROM hub.covered_repo WHERE full_name = %s FOR NO KEY UPDATE"
+    with world.writer.transaction():
+        world.writer.execute(held, (FREE,))
+        assert kept_by_a_request(world, 23)
+    assert (world.states()[FREE], kept(world)) == ("retired", [21, 23])
+    assert take(world) == 0
+    assert world.one("SELECT state, only_created, due_at FROM hub.covered_repo WHERE full_name = %s", FREE) == (
+        *("covered", True),
+        world.clock(),
+    )
+    scene.run(5)
+    assert ("pull", 23) in of(scene, FREE)
+    assert world.pull(23, STATE) == READY
+    # a pull request GitHub was asked for, or one kept longer ago than the window, brings nothing back
+    world.writer.execute("UPDATE hub.covered_repo SET state = 'retired' WHERE full_name = %s", (FREE,))
+    take(world)
+    assert world.states()[FREE] == "retired"
+    world.writer.execute("UPDATE hub.covered_pull SET read_at = NULL, asked_at = NULL WHERE number = 23")
+    world.clock.advance(created.KEPT_WINDOW.total_seconds())
+    take(world)
+    assert world.states()[FREE] == "retired"
+
+
+def test_the_registration_waits_for_no_archive_delivery_of_its_repository(scene: Scene) -> None:
+    """Review 1 of #4914 (to-do 01a2cf8d-56a1-76f0-920d-efc551f2c708, ADR-1191): the relay's transaction of a
+    `repository` delivery held the rows of the repository with the lock of a key change and went on to store the row
+    of the repositories outside the figures. The insert of a pull request needs the row of its repository to stay (its
+    foreign key), so the registration of a release pull request waited for that transaction. Red before: it waited,
+    here until its lock timeout."""
+    world = scene.world
+    made(world, FREE, 21, "b")
+    take(world)
+    ident = world.one("SELECT github_id FROM hub.covered_repo WHERE full_name = %s", FREE)[0] or 75
+    told = webhooks.repository(Repo("Third-Org", "free", ident, ident, "Organization", True, "main", None, 0))
+    with world.writer.transaction():
+        at = world.clock()
+        assert delivery.repository_told(world.writer, "archived", told, at, at) == [UUID(ORG)]  # still open
+        assert kept_by_a_request(world, 23)
+    assert world.pull(23, "state, platform, head_sha") == ("open", True, HEAD)
+    assert world.states()[FREE] == "archived"
+
+
+def read_before_and_not_the_platforms(scene: Scene, number: int) -> None:
+    """The release pull request `number` of the retired `FREE`, which no registration names, is open, read and not one
+    of the platform: as one the hub read while a webhook covered its repository, which is retired since."""
+    world = scene.world
+    closed(scene, 21)
+    scene.github.repos[FREE].pulls[number] = ready(number)
+    assert kept_by_a_request(world, number)
+    take(world)
+    scene.run(5)
+    assert world.pull(number, "read_at IS NOT NULL, asked_at IS NOT NULL") == (True, True)
+    world.writer.execute("UPDATE hub.covered_pull SET platform = false, due_at = NULL WHERE number = %s", (number,))
+    world.writer.execute("UPDATE hub.covered_repo SET state = 'retired' WHERE full_name = %s", (FREE,))
+    take(world)
+    assert world.states()[FREE] == "retired"
+
+
+def test_a_retired_repository_is_brought_back_for_a_pull_request_the_hub_read_before(scene: Scene) -> None:
+    """Review 1 of #4914 (to-do 01a2cf8d-56a1-7982-9732-7ffc7c0f0670): the job brought a retired repository back only
+    for a pull request GitHub was never asked for. One the hub read before and a request now keeps as the platform's
+    was left in a repository nobody reads. The request makes its read due, and the due read brings the repository
+    back; a read the reader put off itself does not."""
+    world = scene.world
+    read_before_and_not_the_platforms(scene, 23)
+    world.clock.advance(created.AGAIN_SECONDS + 1)  # its last ask is no read the reader still has in hand
+    assert kept_by_a_request(world, 23)
+    assert (world.states()[FREE], world.pull(23, "platform, due_at")) == ("retired", (True, world.clock()))
+    take(world)
+    assert world.states()[FREE] == "covered"
+    scene.run(5)
+    assert ("pull", 23) in of(scene, FREE)
+    assert world.pull(23, "state, platform") == ("open", True)
+    # the reader's own next try of a read, a fixed time after its ask, brings nothing back
+    world.writer.execute("UPDATE hub.covered_repo SET state = 'retired' WHERE full_name = %s", (FREE,))
+    world.writer.execute(
+        "UPDATE hub.covered_pull SET asked_at = %s, due_at = %s WHERE number = 23",
+        (world.clock(), world.clock() + timedelta(seconds=store.CLAIM_SECONDS)),
+    )
+    world.clock.advance(store.CLAIM_SECONDS)
+    take(world)
+    assert world.states()[FREE] == "retired"
+    # and one that is due longer than the window brings nothing back either
+    world.writer.execute("UPDATE hub.covered_pull SET asked_at = NULL WHERE number = 23")
+    world.clock.advance(created.KEPT_WINDOW.total_seconds())
+    take(world)
+    assert world.states()[FREE] == "retired"
+
+
+def test_a_repository_brought_back_without_a_wake_is_logged_as_a_lost_event(
+    scene: Scene, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The same to-do (rule E-105 point 6): the request's wake begins the pass that brings the repository back. A timed
+    pass that does so with no wake since the pass before found what the event path lost, and says so by the
+    repository's ID; a pass a wake announced says nothing."""
+    world = scene.world
+
+    def lost() -> list[str]:
+        take(world)
+        said = [record.getMessage() for record in caplog.records if created.LOST_METRIC in record.getMessage()]
+        caplog.clear()
+        return said
+
+    closed(scene, 21)
+    caplog.clear()
+    assert kept_by_a_request(world, 23)
+    [said] = lost()
+    assert f"repos={world.repo(FREE).id}:" in said
+    assert FREE not in said
+    assert lost() == []
+    world.writer.execute("UPDATE hub.covered_repo SET state = 'retired' WHERE full_name = %s", (FREE,))
+    created.wake()  # as `wake_kept` after the request's commit
+    assert lost() == []
+    assert world.states()[FREE] == "covered"
+
+
 # --- why the row is not GitHub's present answer, after the first turn of its repository
 
 
@@ -300,13 +503,126 @@ def test_its_merge_and_its_close_are_stored(scene: Scene, merged: bool) -> None:
     assert take(world) == 0
     assert world.states()[FREE] == "retired"
     world.pass_(60)
-    scene.run(1800)
-    assert (world.states()[FREE], of(scene, FREE)) == ("retired", [])
+    scene.run(1800)  # a closed one is looked at again, a merged one never opens again
+    assert (world.states()[FREE], of(scene, FREE)) == ("retired", [] if merged else [("pull", 21)])
     # a further one the platform creates there begins it anew
     made(world, FREE, 22, "c")
     assert take(world) == 1
     scene.run(5)
     assert of(scene, FREE) == [("pull", 22)]
+
+
+# --- opened again without an event
+
+
+def closed(scene: Scene, *numbers: int) -> None:
+    """The platform created these pull requests of `FREE`, and the reader found each closed: the repository is
+    retired."""
+    for number, tag in zip(numbers, "bcd", strict=False):
+        made(scene.world, FREE, number, tag)
+    take(scene.world)
+    scene.run(5)
+    for number in numbers:
+        pull = scene.github.repos[FREE].pulls[number]
+        pull.state, pull.closed_at, pull.updated = "CLOSED", "2026-11-21T12:04:00Z", "2026-11-21T12:04:00Z"
+    scene.run(300)
+    take(scene.world)
+    assert scene.world.states()[FREE] == "retired"
+
+
+def test_one_that_is_opened_again_is_found_after_its_repository_was_retired(scene: Scene) -> None:
+    world = scene.world
+    closed(scene, 21)
+    pull = scene.github.repos[FREE].pulls[21]
+    pull.state, pull.closed_at, pull.updated = "OPEN", None, "2026-11-21T12:20:00Z"
+    scene.run(created.REOPENED_SECONDS - 1)
+    assert (of(scene, FREE), kept(world)) == ([], [21])
+    scene.run(1)
+    assert of(scene, FREE) == [("pull", 21)]
+    assert (world.states()[FREE], world.pull(21, "state, closed_at")) == ("covered", ("open", None))
+    assert [name for name, _repo, _only in created.repositories(world.writer, UUID(ORG))] == [FREE]
+    # from here on it is read in the lanes as every other one
+    take(world)
+    world.pass_(60)
+    scene.run()
+    assert of(scene, FREE) == [("pull", 21)]
+    assert (world.states()[FREE], world.pull(21, STATE), reason(world, 21)) == ("covered", READY, None)
+
+
+def test_closed_ones_are_asked_for_one_a_pass_and_only_for_a_week(scene: Scene) -> None:
+    world = scene.world
+    closed(scene, 21, 22)
+    asked = []
+    for seconds in (created.REOPENED_SECONDS, 5, 5):
+        scene.run(seconds)
+        asked.append(len(of(scene, FREE)))
+    assert asked == [1, 1, 0]
+    assert world.states()[FREE] == "retired"
+    # a failed read moves only the time it was asked, and is asked again only at the next turn
+    rows = "SELECT to_jsonb(p) - 'asked_at', p.asked_at FROM hub.covered_pull p WHERE p.platform ORDER BY p.id"
+    before = world.writer.execute(rows).fetchall()
+    broken_reads(scene, 21, 22)
+    scene.run(created.REOPENED_SECONDS)
+    scene.run(5)
+    after = world.writer.execute(rows).fetchall()
+    assert [row[0] for row in after] == [row[0] for row in before]
+    assert all(new[1] > old[1] for new, old in zip(after, before, strict=True))
+    assert scene.failure(FREE) == ("retired", None, None)
+    scene.reader.app = scene.app(scene.github.transport())
+    scene.run(5)
+    assert of(scene, FREE) == []
+    ended = world.clock() + timedelta(seconds=created.REOPENED_SECONDS) - created.REOPENED_WINDOW
+    world.writer.execute("UPDATE hub.covered_pull SET closed_at = %s WHERE platform", (ended,))
+    scene.run(created.REOPENED_SECONDS)
+    assert of(scene, FREE) == []
+
+
+@pytest.mark.parametrize("held", ["points", "webhook", "core"])
+def test_closed_ones_wait_for_points_and_for_no_event(scene: Scene, held: str) -> None:
+    """Not below the floor of the budget, not where the owner's webhook tells of a reopening, not in a core one."""
+    closed(scene, 21)
+    if held == "points":
+        scene.github.remaining = reader.FLOOR - 1
+    elif held == "webhook":
+        scene.world.hook("third-org")
+    else:
+        scene.world.core(FREE)
+    scene.run(created.REOPENED_SECONDS)
+    assert of(scene, FREE) == []
+
+
+def test_one_that_is_open_again_before_github_is_asked_keeps_the_read_that_is_due(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #4657 (to-do 01a2ce21-6761-712b-894c-6383170a1dd7): the pass chose a closed pull request, and another
+    writer stored it as open, due at once, before the pass read its turn. That read was the claim of an open row,
+    which puts the next read off by `store.CLAIM_SECONDS`. The turn of an ended row is read without a write now, and an
+    open row is left alone. Red before: the read that was due waited 300 seconds, and GitHub was asked here as well."""
+    world = scene.world
+    closed(scene, 21)
+    turn_of = store.claim_ended
+    seen: list[Any] = []
+
+    def opened_first(connection: Any, repo: store.Repo, number: int, now: Any) -> Any:
+        again = "UPDATE hub.covered_pull SET state = 'open', closed_at = NULL, due_at = %s WHERE number = %s"
+        world.writer.execute(again, (now, number))  # committed by another connection before the turn is read
+        seen.append(turn_of(connection, repo, number, now))
+        return seen[-1]
+
+    monkeypatch.setattr(store, "claim_ended", opened_first)
+    scene.run(created.REOPENED_SECONDS)
+    assert seen == [None]
+    assert of(scene, FREE) == []
+    assert world.pull(21, "state, due_at") == ("open", world.clock())
+    # one that is still ended has its turn read, and nothing of the row changes with it
+    kept = "SELECT to_jsonb(p) FROM hub.covered_pull p WHERE p.number = 21"
+    world.writer.execute("UPDATE hub.covered_pull SET state = 'closed', due_at = NULL WHERE number = 21")
+    (row,) = world.one(kept)
+    ident, github_id = world.one("SELECT id, github_id FROM hub.covered_repo WHERE full_name = %s", FREE)
+    with world.writer.transaction():
+        claim = turn_of(world.writer, store.Repo(ident, UUID(ORG), FREE, None), 21, world.clock())
+    assert claim == store.Claim(world.clock(), row["generation"], github_id)
+    assert world.one(kept) == (row,)
 
 
 # --- the ones from before
@@ -360,6 +676,57 @@ def test_a_renamed_repository_keeps_its_pull_request_once(scene: Scene) -> None:
     assert take(world) == 0
     assert world.one("SELECT count(*) FROM hub.covered_pull WHERE number = 21") == (1,)
     assert world.one("SELECT only_created FROM hub.covered_repo WHERE full_name = %s", new) == (True,)
+    # one registered under both names is one pull request, also in the same batch
+    row = made(world, FREE, 22, "c")
+    world.linked(new, 22, world.task(2022), "d")
+    world.writer.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " SELECT %s, wg_id, epoch, %s, task_id, session_id, 'adopted', sealed, at, created_at FROM hub.pr_involvement"
+        " WHERE id = %s",
+        (uuid4(), "d" * 42 + "A", row),
+    )
+    assert take(world) == 1
+    assert kept(world) == [21, 22]
+    assert world.one(where.replace("21", "22")) == (new,)
+
+
+def test_a_delivery_before_the_rename_is_settled_keeps_its_row(scene: Scene) -> None:
+    """The webhook stored the pull request under the new name already: that row is the platform's from then on."""
+    world, new = scene.world, "third-org/renamed"
+    world.hook("third-org")
+    world.facts = {FREE: fact(github_id=91)}
+    made(world, FREE, 21, "b")
+    take(world)
+    world.pass_(60)
+    repo, now = uuid4(), world.clock()
+    world.writer.execute(
+        "INSERT INTO hub.covered_repo (id, org_id, full_name, state, due_at, first_seen_at)"
+        " VALUES (%s, %s, %s, 'covered', %s, %s)",
+        (repo, ORG, new, now, now),
+    )
+    world.writer.execute(
+        "INSERT INTO hub.covered_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, changed_at) SELECT %s, org_id, %s, number, 'Delivered', author, draft, state, base,"
+        " head, %s, created_at, %s, %s FROM hub.covered_pull WHERE number = 21",
+        (uuid4(), repo, HEAD, now, now),
+    )
+    world.clock.advance(60)
+    world.facts = {new: fact(github_id=91)}
+    world.reach(NAME, QUIET, new)
+    world.pass_()
+    rows = "SELECT c.full_name, p.title, p.head_sha FROM hub.covered_pull p JOIN hub.covered_repo c ON c.id = p.repo_id"
+    ours = [(new, "Delivered", HEAD)]
+    assert world.writer.execute(rows + " WHERE p.platform").fetchall() == ours
+    assert (world.states()[FREE], world.states()[new]) == ("retired", "covered")
+    # the webhook ends: the pull request stays
+    world.retire_hook("third-org")
+    world.pass_(60)
+    assert world.states()[new] == "covered"
+    assert world.one("SELECT only_created FROM hub.covered_repo WHERE full_name = %s", new) == (True,)
+    assert [name for name, _repo, _only in created.repositories(world.writer, UUID(ORG))] == [new]
+    created.STATE.walks = created._State().walks
+    assert take(world) == 0
+    assert world.writer.execute(rows + " WHERE p.platform").fetchall() == ours
 
 
 # --- the bounds of a pass

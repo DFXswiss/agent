@@ -569,6 +569,26 @@ describe('DFX support (ADR-096)', () => {
   });
 });
 
+describe('merge rules the hub does not hold (ADR-1316 D-7)', () => {
+  it('names the workgroup and the cause', () => {
+    const key = (detail: Detail) =>
+      notificationMessage(
+        notification('n1', { kind: 'workgroup.merge_constraints', detail, wg_id: WG }),
+        NAMES,
+        FALLBACK,
+      );
+    for (const cause of ['stale', 'disputed']) {
+      expect(key({ cause, scope_seq: 7 })).toEqual({
+        key: `notifications.text.workgroup.merge_constraints.${cause}`,
+        params: { wg: 'Research', org: 'Acme' },
+      });
+    }
+    for (const detail of [null, { cause: 'other', scope_seq: 7 }]) {
+      expect(key(detail).key).toBe('notifications.text.workgroup.merge_constraints.unknown');
+    }
+  });
+});
+
 describe('subscriptions that need their owner (2026-12-01)', () => {
   it('asks for a check for humans or a login', () => {
     const row = (detail: Detail) =>

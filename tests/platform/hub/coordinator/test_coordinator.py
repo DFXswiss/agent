@@ -90,9 +90,10 @@ def _session(ops: Ops, session: str, state: str) -> None:
     ops.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
 
 
-def _tied(ops: Ops, task: str) -> str:
+def _tied(ops: Ops, task: str, at: datetime | None = None) -> str:
     """A listed repository of the hub's state and the task's link by the title to its pull request `NUMBER`, which the
-    reader has not read yet (ADR-1137)."""
+    reader has not read yet (ADR-1137); the link is of `at`, by default of the database's time. No test can move it
+    later: `hub.core_pull_task` is append-only."""
     repo = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
@@ -103,12 +104,13 @@ def _tied(ops: Ops, task: str) -> str:
     )
     ops.desk.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) VALUES (%s, %s, %s, %s, %s,"
-        " 'title', now())",
+        " 'title', coalesce(%s::timestamptz, now()))",
         str(uuid7()),
         ops.desk.org,
         repo,
         NUMBER,
         task,
+        at,
     )
     return repo
 
@@ -993,7 +995,7 @@ def test_the_wake_leaves_a_held_or_closed_task(ops: Ops) -> None:
         row = lock_task(connection, task)
         assert row is not None
         online = ops.hub.app.state.hub.config.device_online_seconds
-        started: dict[str, Any] = {"wait": timedelta(), "online_seconds": online, "effects": Effects()}
+        started: dict[str, Any] = {"wait": timedelta(), "online_seconds": online, "effects": Effects(), "leads": False}
         kept = store.wake(connection, row, state, later, **started)
     assert kept == state  # a closed task: nothing starts
     assert len(_main_sessions(ops, task)) == 1
@@ -1026,7 +1028,7 @@ def test_the_wake_reads_the_session_again_under_its_locks(ops: Ops) -> None:
         row = lock_task(connection, task)
         assert row is not None
         online = ops.hub.app.state.hub.config.device_online_seconds
-        started: dict[str, Any] = {"wait": timedelta(), "online_seconds": online, "effects": Effects()}
+        started: dict[str, Any] = {"wait": timedelta(), "online_seconds": online, "effects": Effects(), "leads": False}
         kept = store.wake(connection, row, state, later, **started)
     assert kept == state  # the person's session is the newest: nothing starts
     assert [found[0] for found in _main_sessions(ops, task)] == [session, newer]
@@ -1391,6 +1393,53 @@ def test_a_reopened_older_pull_request_starts_over_however_long_it_was_closed(op
     older = machine.State.of(_driver(ops, task)[store.OTHERS][key])
     assert older.order is not None
     assert (older.step, older.order.id, older.closed_head) == ("done", closing.id, True)  # no second closing job
+
+
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
+@pytest.mark.parametrize("read", [False, True], ids=["before its state is read", "after its state was read"])
+def test_an_older_pull_request_reopened_during_a_step_keeps_its_state_for_the_next(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, read: bool
+) -> None:
+    """It is closed when the step reads the open pull requests and open again before or after the step reads the state
+    of the kept ones (`store._states_of`). The next step gives it its closing job together with the closing record.
+    Red before: after that read it got the job without the record, before it its state was dropped, so the next step saw
+    it for the first time and ended it without a closing job."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)  # the older pull request NUMBER
+    _another(ops, task, _second_repo(ops), NUMBER + 5, "e" * 40)  # the newest pull request
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    key = store.key_of(REPO, NUMBER)
+    first = cast(machine.Order, _state(ops, task).order)
+    older = cast(machine.Order, machine.State.of(_driver(ops, task)[store.OTHERS][key]).order)
+    _post(ops, str(first.id), session, covers=[str(first.id), str(older.id)])
+    _turn(ops, session)
+    _review(ops, repo, 1, "no_defect", comment=990, at=now + timedelta(minutes=2))
+    _review(ops, repo, 2, "no_defect", comment=991, at=now + timedelta(minutes=2))
+    _checks(ops, repo, "success", built=now + timedelta(minutes=2))
+    kept = _driver(ops, task)[store.OTHERS][key]
+    _set(ops, repo, state="closed")
+    plain = store._states_of
+
+    def reopened(*args: Any) -> dict[str, str]:
+        found = plain(*args) if read else None
+        _set(ops, repo, state="open")
+        return plain(*args) if found is None else found
+
+    def records() -> list[Any]:
+        return cast(list[Any], ops.desk.rows("SELECT number, head_sha FROM hub.pull_record WHERE kind = 'closing'"))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "_states_of", reopened)
+        _sweep(ops, now + timedelta(minutes=3))
+    assert _driver(ops, task)[store.OTHERS][key] == kept
+    assert records() == []
+    _sweep(ops, now + timedelta(minutes=4))
+    closing = machine.State.of(_driver(ops, task)[store.OTHERS][key]).order
+    assert closing is not None
+    assert closing.kind == "closing"
+    assert records() == [(NUMBER, HEAD)]
 
 
 def test_the_audit_comes_after_every_wake_and_a_closed_older_pull_request_is_decided(
@@ -2242,9 +2291,12 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
     assert due()[(repo, NUMBER)] is False
     _set(ops, repo, mergeable_head_sha=HEAD)
 
+    def changed(*names: str) -> dict[str, Any]:
+        return {"files": [{"filename": name, "status": "modified"} for name in names]}
+
     answers = {
-        f"/repos/{REPO}/compare/develop...{HEAD}": {"files": [{"filename": "src/a.py"}, {"filename": "b.md"}]},
-        f"/repos/{REPO}/compare/{HEAD}...develop": {"files": [{"filename": "src/a.py"}, {"filename": "c.py"}]},
+        f"/repos/{REPO}/compare/develop...{HEAD}": changed("src/a.py", "b.md"),
+        f"/repos/{REPO}/compare/{HEAD}...develop": changed("src/a.py", "c.py"),
     }
     asked: list[str] = []
 
@@ -2276,8 +2328,7 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
         [(facts, failure)] = ops.desk.rows("SELECT facts, failure FROM hub.core_pull_facts WHERE repo_id = %s", repo)
         return {"facts": facts, "failure": failure}
 
-    assert run(None) == {"facts": RUNNING, "failure": None}
-    assert asked == []
+    assert (run(None), asked) == ({"facts": RUNNING, "failure": None}, [])
     every = ops.hub.app.state.hub.config.features
     # the inputs of the merge assessment of ADR-1688 have their own suite (`test_merge_inputs_lifecycle.py`)
     switches = features.Switches(every.environment, every.on - {features.MERGE_EXECUTOR})

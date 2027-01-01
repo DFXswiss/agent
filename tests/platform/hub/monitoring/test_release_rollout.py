@@ -23,10 +23,12 @@ from agent_hub import cli as hub_cli
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
 from agent_hub.device.features import CENTRAL_HOST
+from agent_hub.ops import COLLECT_JOB
 from agent_hub.platform import fleet_store
 from agent_hub.release import cli, rollout
 from agent_hub.scheduler import load
 from agent_hub.stream import presence
+from agent_hub.stream.bus import JOB_CHANNEL
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_device_pause import close, open_again
@@ -383,6 +385,18 @@ def test_devices_and_the_overview_show_the_release_of_each_device(watch: Watch, 
     other = watch.desk.scene.other_device.id
     assert (listed[other]["runner_commit"], listed[other]["pause"]) == (None, None)
     assert shown(watch, other)["runner_commit"] is None
+
+
+def test_each_change_wakes_the_operations_page(watch: Watch, operator: Operator, migrated_db: HubDatabase) -> None:
+    """The commands run outside the hub's process: a pause and a reopening tell every hub process with their commit
+    (ADR-4753), a call that changes nothing tells nobody."""
+    device = watch.desk.scene.device.id
+    with psycopg.connect(migrated_db.writer_url, autocommit=True) as listener:
+        listener.execute(f"LISTEN {JOB_CHANNEL}")
+        for command in ("pause", "pause", "reopen", "reopen"):
+            assert operator(command, device, COMMIT, REQUEST)[0] == 0
+        found = [notice.payload for notice in listener.notifies(timeout=1)]
+    assert found == [COLLECT_JOB] * 2
 
 
 @pytest.mark.parametrize(

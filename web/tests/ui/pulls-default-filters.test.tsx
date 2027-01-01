@@ -1,12 +1,12 @@
 // U-WEB-ui-pulls-default-filters (ADR-1516 sections 9, 11 and 14): the overview "Pull Requests" starts with the reader's
 // own pull requests older than 24 hours, in jsdom against the core task world and a fake hub. An address that names no
 // person means "Mine" and one that names no age "> 24h", each for itself; the controls show it and no read of the page
-// goes out without the person. The figures by age are always read for every age, so a choice of the age only marks one.
+// goes out without the person and the age.
 // "All" is `all` in the address, so it stays with a reload, back and a link. An address with `#people` or with "No task"
-// (`otask=none`) that names no person starts with everyone. When the hub's figure is zero, one sentence below the chart
+// (`otask=none`) that names no person starts with everyone. When the hub's figure is zero, one sentence below the filters
 // offers "Show all". Every link of the page names both choices, and an address that promises everything names `all`.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
@@ -15,12 +15,8 @@ import { idOf } from '../core/log/world';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 
-vi.mock('../../src/ui/charts/UPlotChart', () => ({ default: () => <p data-testid="uplot" /> }));
-
 const ROUTES = [...entryRoutes, ...workgroupRoutes] as never as { path: string; element: never }[];
 const OTHER = '0190f000-0000-7000-8000-0000000000e1';
-const START = Date.parse('2026-12-22T10:00:00.000Z');
-const AGES = ['', '24h', '3d', '7d'];
 
 afterEach(() => cleanup());
 
@@ -62,6 +58,7 @@ function serve(t: TaskWorld, values: Partial<Hub> = {}): Hub {
       total: open,
       uncounted: hub.uncounted,
       figures: null,
+      people: open === 0 ? [] : [{ person: query.get('person') ?? OTHER, open }],
       counted_at: null,
     };
   });
@@ -73,29 +70,6 @@ function serve(t: TaskWorld, values: Partial<Hub> = {}): Hub {
     pulls: [],
     more: false,
     next: null,
-  }));
-  on(`/v1/orgs/${t.org}/pulls/open-history`, (query) => ({
-    slot_seconds: 1800,
-    days: 30,
-    person: query.has('person') ? t.me.id : null,
-    counts: {
-      wg: query.has('person') ? t.wg : null,
-      person: query.has('person') ? t.me.id : null,
-      age: query.get('age'),
-    },
-    slots: 2,
-    complete: 2,
-    gaps: 0,
-    absent: 0,
-    stale: false,
-    first_at: new Date(START).toISOString(),
-    latest_at: new Date(START + 1_800_000).toISOString(),
-    points: [0, 1].map((slot) => ({
-      at: new Date(START + slot * 1_800_000).toISOString(),
-      open: hub.open(query),
-      state: 'complete',
-    })),
-    ...(query.has('age') && { age: query.get('age'), age_since: new Date(START).toISOString() }),
   }));
   on(`/v1/workgroups/${t.wg}/pr-links`, (query) => {
     const open = hub.open(query);
@@ -123,15 +97,13 @@ const asked = (t: TaskWorld, part: string): URLSearchParams[] =>
     .map((call) => new URL(call.target, 'https://hub.example').searchParams);
 /** The queries of every read of the page's data. */
 const reads = (t: TaskWorld) => [...asked(t, '/pulls/open-'), ...asked(t, '/pr-links?')];
-/** The ages of the reads that follow the chosen one: the chart and the figures of the links. */
-const agesOf = (t: TaskWorld) =>
-  new Set([...asked(t, '/open-history'), ...asked(t, '/pr-links?')].map((query) => query.get('age') ?? ''));
+/** The ages of all of them. */
+const agesOf = (t: TaskWorld) => new Set(reads(t).map((query) => query.get('age') ?? ''));
 
-/** Each part of the overview read once at least: the figures, the chart and the workgroup's links. */
+/** Each part of the overview read once at least: the figures and the workgroup's links. */
 async function allRead(t: TaskWorld) {
   await waitFor(() => {
-    for (const part of ['/open-counts', '/open-history', '/pr-links?'])
-      expect(asked(t, part).length, part).toBeGreaterThan(0);
+    for (const part of ['/open-counts', '/pr-links?']) expect(asked(t, part).length, part).toBeGreaterThan(0);
   });
   await act(async () => {
     for (let round = 0; round < 5; round += 1) await new Promise((resolve) => setTimeout(resolve, 0));
@@ -159,10 +131,8 @@ describe('the page without a choice in the address', () => {
     ).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('open-pulls.filter.chip')).toHaveAttribute('data-key', 'person');
     await allRead(t);
-    expect(new Set(reads(t).map((query) => query.get('person')))).toEqual(new Set(['mine', t.me.id]));
+    expect(new Set(reads(t).map((query) => query.get('person')))).toEqual(new Set([t.me.id]));
     expect(agesOf(t)).toEqual(new Set(['24h']));
-    // the figures by age compare the ages, so they are read for each of them
-    expect(asked(t, '/open-counts').map((query) => query.get('age') ?? '')).toEqual(AGES);
     expect(router.state.location.search).toBe('');
   });
 
@@ -186,8 +156,7 @@ describe('the page without a choice in the address', () => {
     mount(t, ROUTES, `/o/${t.org}/pulls`);
     expect(await screen.findByTestId('open-pulls.age.choice')).toBeInTheDocument();
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-    // the chart alone, which asks for the caller's own by name
-    expect(reads(t).every((query) => query.get('person') === 'mine' && query.get('age') === '24h')).toBe(true);
+    expect(reads(t)).toEqual([]);
     act(() => t.store.update('me', (state) => ({ ...state, userId: me })));
     await allRead(t);
     expect(reads(t).every((query) => query.has('person'))).toBe(true);
@@ -391,7 +360,7 @@ describe('the open pull requests of one repository with "Mine" in the address', 
 });
 
 describe('nothing matches the filters', () => {
-  it('says so once directly below the chart, and "Show all" names both filters in one entry of the history', async () => {
+  it('says so once directly below the filters, and "Show all" names both filters in one entry of the history', async () => {
     const t = await taskWorld();
     serve(t);
     switches(t);
@@ -399,13 +368,12 @@ describe('nothing matches the filters', () => {
     const nothing = await screen.findByTestId('pulls.one.nothing');
     expect(nothing).toHaveTextContent('No open pull request in the counted repositories matches these filters.');
     expect(within(nothing).getAllByRole('button')).toHaveLength(1);
-    expect(screen.getByTestId('open-pulls.person').nextElementSibling).toBe(screen.getByTestId('open-pulls.history'));
-    expect(screen.getByTestId('open-pulls.history').nextElementSibling).toBe(nothing);
+    expect(screen.getByTestId('open-pulls.person').nextElementSibling).toBe(nothing);
     fireEvent.click(within(nothing).getByRole('button', { name: 'Show all' }));
     await waitFor(() => expect(router.state.location.search).toBe('?person=all&age=all'));
     expect(screen.queryByTestId('pulls.one.nothing')).toBeNull();
     expect(document.activeElement).toBe(person());
-    await waitFor(() => expect(screen.getByTestId('pulls.one.age.all')).toHaveTextContent('3'));
+    await waitFor(() => expect(screen.getByTestId('pulls.one.total')).toHaveTextContent('3'));
     await act(() => router.navigate(-1));
     await waitFor(() => expect(router.state.location.search).toBe(''));
     expect(person()).toHaveValue('mine');
@@ -486,7 +454,7 @@ describe('the links of the page', () => {
     await waitFor(() => expect(router.state.location.search).toBe(`?person=mine&age=24h&wg=${one}`));
   });
 
-  it('and the reads keep the chosen workgroup, which goes to the hub with a person only', async () => {
+  it('keep the chosen workgroup, while the figures and the lists they lead to count every workgroup', async () => {
     const t = await taskWorld();
     const one = await idOf('wg default filters');
     await t.world.batch(t.ada, [{ type: 'wg_create', wg: one, epoch: 1 }]);
@@ -495,7 +463,7 @@ describe('the links of the page', () => {
     serve(t);
     t.client.on(`GET /v1/workgroups/${one}/pr-links`, () => ({ items: [], next_cursor: null, total: 0 }));
     switches(t);
-    /** The route, the person, the workgroup and the form of every read of the hub's four routes since the call `from`. */
+    /** The route, the person, the workgroup and the form of every read of the hub's routes since the call `from`. */
     const asked = (from = 0) =>
       t.client.calls.slice(from).flatMap((call) => {
         const { pathname, searchParams } = new URL(call.target, 'https://hub.example');
@@ -506,11 +474,11 @@ describe('the links of the page', () => {
       });
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=${OTHER}&wg=${one}`);
     await allRead(t);
-    expect(new Set(asked().map((read) => read.part))).toEqual(new Set(['open-counts', 'open-history']));
-    expect(asked().every((read) => read.person === OTHER && read.wg === one && read.form === '2')).toBe(true);
+    const everywhere = { person: OTHER, wg: null, form: '3' };
+    expect(asked()).toEqual([{ part: 'open-counts', ...everywhere }]);
     // the links to every open pull request and to every repository
     const named = { person: OTHER, age: '24h', wg: one };
-    const every = await screen.findByTestId('pulls.one.age.24h');
+    const every = await screen.findByTestId('pulls.one.total');
     expect(searchOf(every)).toEqual(named);
     const repos = screen.getByTestId('pulls.one.repos');
     expect(searchOf(repos)).toEqual(named);
@@ -521,22 +489,19 @@ describe('the links of the page', () => {
     for (const [href, part, back] of pages) {
       const from = t.client.calls.length;
       await act(() => router.navigate(href));
-      // each list page asks for the same workgroup and leads back to it
+      // each list page counts what the figure counted and leads back with the workgroup
       expect(searchOf(await screen.findByTestId(back)), href).toEqual(named);
-      await waitFor(() => expect(asked(from).some((read) => read.part === part)).toBe(true));
-      expect(asked(from).every((read) => read.person === OTHER && read.wg === one && read.form === '2')).toBe(true);
+      await waitFor(() => expect(asked(from)).toEqual([{ part, ...everywhere }]));
     }
     expect(searchOf(await screen.findByTestId('open-pulls.all.link'))).toEqual({ ...named, orepo: 'example-org/app' });
-    // without a person, and for those of no task, the figures are no workgroup's
-    for (const search of ['person=all', 'person=all&otask=none']) {
+    // for everyone, and for those of no task, no workgroup either
+    for (const [search, part] of [
+      ['person=all', 'open-counts'],
+      ['person=all&otask=none', 'open-all'],
+    ] as const) {
       const from = t.client.calls.length;
       await act(() => router.navigate(`/o/${t.org}/pulls?${search}&wg=${one}`));
-      await waitFor(() =>
-        expect(new Set(asked(from).map((read) => read.part))).toEqual(
-          new Set(search.includes('otask') ? ['open-all'] : ['open-counts', 'open-history']),
-        ),
-      );
-      expect(asked(from).every((read) => read.wg === null)).toBe(true);
+      await waitFor(() => expect(asked(from).map((read) => [read.part, read.wg])).toEqual([[part, null]]));
     }
   });
 

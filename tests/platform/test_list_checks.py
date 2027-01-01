@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 from collections.abc import Mapping
+from datetime import timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -53,8 +54,9 @@ def route(repository: Repository, name: str) -> None:
 
 
 def measured(repository: Repository, **rows: str) -> None:
-    lines = [f"GET /{name},3.0,{at}," for name, at in rows.items()]
-    repository.write(TIMES, "\n".join(["endpoint,duration_ms,measured_at,ignored_until", *lines]) + "\n")
+    lines = [f"GET /{name},3.0,{at},,500," for name, at in rows.items()]
+    header = "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason"
+    repository.write(TIMES, "\n".join([header, *lines]) + "\n")
 
 
 @pytest.fixture
@@ -87,7 +89,7 @@ def test_green_lists_say_what_the_release_gate_says(repository: Repository, hold
     heavy, times = judged(repository, hold, 0)
     assert (heavy["state"], heavy["level"]) == (times["state"], times["level"]) == ("success", "notice")
     assert heavy["description"] == "All 5 heavy test runs passed within 72 h, 0 ignored"
-    assert times["description"] == "All 2 routes measured within 72 h, 0 ignored; 0 over 100 ms"
+    assert times["description"] == "All 2 routes measured within 72 h, 0 ignored; 0 over maximum"
 
 
 @pytest.mark.parametrize(("run", "words"), [(OLD, "1 too old"), (RED, "1 failed"), ("0,0,,", "1 never ran")])
@@ -208,7 +210,7 @@ def test_the_endpoints_are_judged_the_same_way(repository: Repository) -> None:
     measured(repository, a=AGED, b=MEASURED)
     develop(repository)
     _heavy, times = judged(repository, "all", 1)
-    message = "Response times: 0 over 100 ms; 0 ignored, 1 too old; oldest 2026-12-20T11:00Z"
+    message = "Response times: 0 over maximum; 0 ignored, 1 too old; oldest 2026-12-20T11:00Z"
     assert times["description"] == message
     _heavy, times = judged(repository, "own", 0)
     assert times["description"].startswith("Not of this change. Response times: ")
@@ -286,13 +288,13 @@ def test_the_values_beside_the_response_times_count_on_both_sides(
     beside = Path(TIMES).parent
     values = f"endpoint,duration_ms,measured_at\n{A},3.0,{MEASURED}\n"
     repository.write((beside / "production-values.csv").as_posix(), values)
-    repository.write((beside / "volume-values.csv").as_posix(), values.replace("3.0", "180.0"))
+    repository.write((beside / "volume-values.csv").as_posix(), values.replace("3.0", "580.0"))
     develop(repository)
     assert lists.times_before(repository.root, "base")[A].duration_ms == "3.0"
     times = judged(repository, "all", 0)[1]
     assert times["state"] == "success"
-    assert times["description"].endswith("; 0 over 100 ms, 1 in production, 1 at volume")
-    assert f"- `{A}`: 180.0 ms in the volume scenes, measured {MEASURED}\n" in capsys.readouterr().out
+    assert times["description"].endswith("; 0 over maximum, 1 in production, 1 at volume")
+    assert f"- `{A}`: 580.0 ms in the volume scenes, measured {MEASURED}\n" in capsys.readouterr().out
 
 
 def test_what_cannot_be_judged_is_an_error_of_that_list_alone(repository: Repository) -> None:
@@ -374,6 +376,43 @@ def test_a_touched_run_without_its_row_is_open_and_never_red(
     assert with_rows(repository, 0)[1]["state"] == "failure"
     repository.rows[ONE] = f"2026-12-24T11:30:00Z,{RUN}"
     assert with_rows(repository, 0)[1]["state"] == "success"
+
+
+@pytest.mark.parametrize(("newer", "state"), [(None, "success"), ("pass", "success"), ("fail", "failure")])
+def test_a_merge_of_the_base_into_a_finished_branch_makes_no_row_due_again(
+    repository: Repository, newer: str | None, state: str
+) -> None:
+    """The hub takes the base into a finished pull request (ADR-1660 section 4): the rows the branch entered stay its
+    own, although the base changed the same file of the touched runs. Only a newer row of the base for the same run
+    changes the verdict, and only one that failed."""
+    values, file, shared = lists.heavy.results.Run, repository.root / RESULTS, "tests/test_a.py"
+    text = (repository.root / shared).read_text(encoding="utf-8") + "# a line between both changes\n" * 20
+
+    def entered(at: str, result: str, *names: str) -> None:
+        run, minutes = values(f"2026-12-24T{at}:00Z", "1.000", "4", result), 20 if at == "11:30" else 5
+        rows = lists.heavy.results.held(file) | dict.fromkeys(names, run)
+        lists.heavy.results.save(file, rows, NOW - timedelta(minutes=minutes))
+
+    repository.write(shared, text)
+    repository.write(f"{ENTRIES_OF_RUNS}/README.md", "What these files are.\n")
+    develop(repository)
+    repository.git("checkout", "--quiet", "-b", "topic")
+    repository.write(shared, text + "# of the branch\n")
+    entered("11:30", "pass", ONE, GROUP)
+    repository.commit()
+    assert with_rows(repository, 0)[1]["state"] == "success"
+    repository.git("checkout", "--quiet", "base")
+    repository.write(shared, "# of the base\n" + text)
+    if newer:
+        entered("11:45", newer, ONE)
+    repository.commit()
+    repository.git("checkout", "--quiet", "topic")
+    repository.git("merge", "--quiet", "--message", "take the base in", "base")
+    assert repository.git("rev-list", "--count", "--merges", "base..HEAD") == "1"
+    rows = with_rows(repository, 0)[1]
+    assert rows["state"] == state
+    if state == "failure":
+        assert rows["description"] == f"1 heavy runs failed and not ignored: {ONE}"
 
 
 def test_a_failed_run_is_no_result_while_another_one_is_open(repository: Repository) -> None:

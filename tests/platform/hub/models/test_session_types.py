@@ -18,7 +18,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import combinations, hosted_choice, pinning, session_types
+from agent_hub.agents import choice, combinations, hosted_choice, pinning, session_types
 from agent_hub.agents.combinations import ALLOWED
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import (
@@ -29,7 +29,7 @@ from agent_hub.device.features import (
     PROGRAM_SESSIONS,
 )
 from agent_hub.errors import HubError
-from agent_hub.models import access, limits
+from agent_hub.models import access, assigned, limits
 from agent_hub.models.access import SHARED, Order
 from agent_hub.operations import placement
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
@@ -54,6 +54,7 @@ from tests.platform.hub.models.test_access import (
     _task,
     org_credential,
 )
+from tests.platform.hub.models.test_access_placed import _order as _placed_on
 from tests.platform.hub.models.test_pinned import (
     CLAUDE_KEY,
     CODEX_KEY,
@@ -397,16 +398,33 @@ def test_a_tie_between_the_programs_favours_neither(
             _limit(keys, record, "blocked", session)
     placed = dict.fromkeys(of, 0)
 
-    def placements(_connection: Any, _session: Any, asked: Sequence[str], _since: Any) -> dict[str, access.Live]:
-        return {key: access.Live(placed[key], None) for key in asked}
+    def sessions(
+        _connection: Any, _session: Any, asked: Sequence[str], _since: Any, _now: Any
+    ) -> dict[str, assigned.Used]:
+        return {key: assigned.Used(placed[key]) for key in asked}
 
-    monkeypatch.setattr(access, "placements", placements)
+    monkeypatch.setattr(assigned, "sessions", sessions)  # equal counts, whatever orders exist
     smaller, larger = sorted(of)
     assert _hosted(keys) == CHOSEN[of[smaller]]
     placed[smaller] = 1
     assert _hosted(keys) == CHOSEN[of[larger]]
     placed[larger] = 2
     assert _hosted(keys) == CHOSEN[of[smaller]]
+
+
+@EITHER
+def test_the_sessions_on_a_subscription_count_in_the_choice_of_a_hosted_orchestrator(keys: Keys, second: bool) -> None:
+    """KONZEPT E-73 as for every other choice (`assigned.sessions`); an idle session counts no more."""
+    freer, other = _subscription(keys, second, 10), _subscription(keys, not second, 30)
+    assert _hosted(keys) == CHOSEN[second]
+    session = _session(keys)
+    _placed_on(keys, session, freer)
+    assert _hosted(keys) == CHOSEN[not second]
+    keys.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", session)
+    assert _hosted(keys) == CHOSEN[second]
+    keys.execute("UPDATE hub.session SET state = 'working' WHERE id = %s", session)
+    _placed_on(keys, _session(keys), other)
+    assert _hosted(keys) == CHOSEN[second]
 
 
 @EITHER
@@ -425,10 +443,12 @@ def test_a_freer_subscription_that_cannot_serve_now_yields_to_the_other_program(
         )  # fmt: skip
     elif why == "probation":
 
-        def placed(_connection: Any, _session: Any, asked: Sequence[str], _since: Any) -> dict[str, access.Live]:
-            return {key: access.Live(1, T0 if key == freer else None) for key in asked}
+        def placed(
+            _connection: Any, _session: Any, asked: Sequence[str], _since: Any, _now: Any
+        ) -> dict[str, assigned.Used]:
+            return {key: assigned.Used(1, T0 if key == freer else None) for key in asked}
 
-        monkeypatch.setattr(access, "placements", placed)
+        monkeypatch.setattr(assigned, "sessions", placed)
     else:
         for device in (keys.device, keys.issuer) if why == "runner_refused" else (keys.device,):
             _limit(keys, freer, why, session, until=LATER, device_id=device.id)
@@ -907,8 +927,10 @@ def test_a_logged_out_subscription_of_the_first_organization_hides_no_login_of_t
 
     def chosen() -> tuple[str | None, frozenset[str]]:
         root, now = keys.hub.config.platform_root_key, keys.hub.clock()
+        asked = choice.Asked(UUID(host.writer), UUID(keys.org), UUID(host.wg), root, now)
         with keys.hub.pool.connection() as connection:
-            return hosted_choice.program(connection, UUID(host.writer), UUID(host.wg), root, now)
+            found, _key, ended = hosted_choice.program(connection, asked)
+        return found, ended
 
     def counted() -> dict[str, frozenset[str]]:
         """What the login of a failed one is judged by (`model_kinds.pooled`)."""

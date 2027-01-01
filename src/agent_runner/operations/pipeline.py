@@ -31,7 +31,8 @@
    operation_id, operation_type, repo?, for_user, until}` (`for_user`: the task owner, who is asked to connect;
    device-authored, workgroup scope of the session; only checked
    values: a known type, a repository of valid form, device times). Every scan checks it again, and a stored `github`
-   credential of anyone wakes the pipeline at once (`credentials.cache.subscribe_stored`); when the check no longer
+   credential of anyone wakes the pipeline at once (`credentials.cache.subscribe_stored`), as does a key that opens one
+   (`keys_stored`); when the check no longer
    fails with that code the hold ends and the operation goes on (the session's MCP call answered `pending` after 20 s,
    so the result comes with `operation.finished`). At `until` the hold ends with `github_not_connected` and
    `TIMEOUT_MESSAGES` (registered `rejected` like every local rejection). A held operation whose session ended
@@ -151,6 +152,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.github import app as github_app
 from agent_runner.github import (
     dispatch_facts,
+    gitmirror_facts,
     identity,
     label_ci,
     merge_release,
@@ -171,6 +173,7 @@ from agent_runner.operations import (
     child_refusal,
     ci_rerun,
     contentfree,
+    creations,
     drain,
     failures,
     pull_note,
@@ -180,6 +183,7 @@ from agent_runner.operations import (
     results,
     review_pull,
     rules,
+    rules_release,
 )
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
@@ -251,7 +255,7 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
     carries each out. Of a `review.verdict` whether the hub stored its review record (check H3f), which the verdict's
     result names; of an update with `notice` the reason the hub kept no notice record (check H3h), which its result
     names; of a `github.comment` the hub's answer to its release record, by which the executor posts the comment or
-    not."""
+    not. Of a type that reads whole commits the ticket of the Git mirror (ADR-4717)."""
     kept: dict[str, Any] = {}
     if decision.milestone is not None:
         kept[register.MILESTONE_ANSWER] = decision.milestone
@@ -263,6 +267,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept[pull_note.ANSWER] = decision.note  # ADR-2925: the executor returns it, a list with the opened texts
     if decision.ci_start is not None and op.type == ci_rerun.TYPE:
         kept[ci_rerun.ANSWER] = decision.ci_start  # ADR-889: the executor returns it, or fails with its error
+    if decision.rules_release is not None and op.type == rules_release.TYPE:
+        kept[rules_release.ANSWER] = decision.rules_release  # ADR-4767: as the answer of `ci.rerun`
     if decision.merge_request is not None and op.type == merge_release.TYPE:
         kept[merge_release.ANSWER] = decision.merge_request  # ADR-1905: the executor returns it
     if decision.mac_booking is not None and op.type in register.MAC_TYPES:
@@ -273,6 +279,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept[ready_target.DATA] = True  # the hub marks the draft ready itself (WP-29b of ADR-1932)
     if decision.pull_page is not None and op.type in pull_page.TYPES:
         kept[pull_page.DATA] = decision.pull_page  # PR-2279: the executor puts the page address first in the text
+    if decision.git_mirror is not None and op.type in gitmirror_facts.TYPES:
+        kept[gitmirror_facts.DATA] = decision.git_mirror  # ADR-4717: the executor reads the commits there first
     # H3f, H3g, H3h: what the hub answered to the record of the registration, by its kind; the result names it
     kept.update(record_fields.kept(op.type, decision))
     return kept
@@ -1121,6 +1129,7 @@ class Pipeline:
                         mirror_targets=rights.hub_takes(self.env.desired),
                         rerun_targets=rerun_facts.hub_takes(desired),
                         review_pulls=review_pull.hub_takes(desired),
+                        git_mirror=gitmirror_facts.hub_takes(desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}
@@ -1575,6 +1584,8 @@ class Pipeline:
 
         await self._store(write)
         self.line(f"final operation_id={op.id} state={fields['state']} error_code={fields.get('error_code')}")
+        if op.type == "github.create_pull_request" and isinstance(repo := op.params.get("repo"), str):
+            await creations.decided(self.env.context, repo)  # who opened it, and the hub learns it at once
         await self._child_order_settled(op)
         return await self._reload(op.id)
 
@@ -1762,6 +1773,14 @@ class Pipeline:
 def existing(context: Any) -> Pipeline | None:
     found = getattr(context, ATTRIBUTE, None)
     return found if isinstance(found, Pipeline) else None
+
+
+def keys_stored(context: Any) -> None:
+    """This device stored a scope key (`reconcile.wraps.sync_wraps`, `platformkey.sync.sync`): the pipeline of this
+    daemon, if it has one, checks what it holds again at once (`credentials.identities.generation`)."""
+    found = existing(context)
+    if found is not None:
+        found.wake()
 
 
 def install(context: Any, pipeline: Pipeline) -> Pipeline:

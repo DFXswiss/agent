@@ -6,8 +6,9 @@ the assessment in short, the legacy decision of the same facts and their compari
 case and compares it with its file, and fails on any `unexplained` comparison.
 
 The trusted configurations (`configs/`) are the `.github/pr-guard.json` of the default branches as read on
-2026-12-18, those of DFXswiss/app and DFXswiss/wallet-api on 2026-12-31, without `one_review_authors`: its logins name
-people, and the assessment does not read it (a merge never takes its waiver, ADR-1153). The two private
+2026-12-18, those of DFXswiss/app, DFXswiss/front-api and DFXswiss/wallet-api on 2026-12-31, without
+`one_review_authors`: its logins name people, and the assessment does not read it (a merge never takes its waiver,
+ADR-1153). The two private
 repositories of the mandate are stand-ins named `example/...` (CONTRIBUTING.md names no private repository):
 `example/private-api` has the shape of the private three-stage repository with neutral workflow names, and
 `example/private-notes` that of the private repository whose changes go to `main` itself (no file at all).
@@ -120,6 +121,7 @@ def feature_facts(repo: Repo, **changes: Any) -> Facts:
         red_checks=False,
         head_sha=HEAD,
         from_admin=True,
+        rules_files="none",
     )
     return replace(facts, **changes)
 
@@ -190,6 +192,26 @@ def _inputs(repo: Repo, head_ref: str, base_ref: str, facts: Facts | None, **ext
     )
 
 
+def _rules_cases(repo: Repo, branch: str, base: str, owner: Facts) -> Iterator[Case]:
+    """ADR-4767: rules documents alone and with an admin's release of exactly this head, whoever or whatever else
+    orders."""
+    alone = feature_facts(repo, rules_files="only")
+    order, itself = Conditions(merge_order=True), Conditions(self_merge=True)
+    yield Case("feature_rules_mixed", _inputs(repo, branch, base, feature_facts(repo, rules_files="mixed")))
+    yield Case("feature_rules_unread", _inputs(repo, branch, base, feature_facts(repo, rules_files=None)))
+    yield Case("feature_rules_unreleased", _inputs(repo, branch, base, alone))
+    yield Case("feature_rules_unreleased_merge_order", _inputs(repo, branch, base, alone, conditions=order))
+    yield Case("feature_rules_unreleased_self_merge", _inputs(repo, branch, base, alone, conditions=itself))
+    yield Case("feature_rules_unreleased_owner", _inputs(repo, branch, base, replace(owner, rules_files="only")))
+    released = replace(alone, rules_released=True)
+    yield Case("feature_rules_released", _inputs(repo, branch, base, released))
+    # the release lifts whose pull request it is and its class for this head, and nothing else
+    members = replace(released, from_admin=False, change_class="none")
+    yield Case("feature_rules_released_member", _inputs(repo, branch, base, members))
+    unreviewed = replace(members, review2="missing")
+    yield Case("feature_rules_released_member_review2_missing", _inputs(repo, branch, base, unreviewed))
+
+
 def _feature_cases(repo: Repo) -> Iterator[Case]:
     branch, base = "feature/x", repo.default_branch
     feature = feature_facts
@@ -218,6 +240,7 @@ def _feature_cases(repo: Repo) -> Iterator[Case]:
     yield Case("feature_of_an_owner_waits_for_person", _inputs(repo, branch, base, replace(owner, waits_for=True)))
     yield Case("feature_of_an_owner_checks_failed", _inputs(repo, branch, base, replace(owner, checks="failure")))
     yield Case("feature_of_an_owner_draft_ready_wish", _inputs(repo, branch, base, replace(owner, draft=True)))
+    yield from _rules_cases(repo, branch, base, owner)
     yield Case("feature_review2_defects", _inputs(repo, branch, base, feature(repo, review2="defects")))
     yield Case("feature_review1_unreported", _inputs(repo, branch, base, feature(repo, review1=None)))
     yield Case(
@@ -270,6 +293,7 @@ def _release_cases(repo: Repo, pairs: tuple[tuple[str, str], ...]) -> Iterator[C
             return _inputs(repo, head, base, facts, release_gate=gate, **extra)
 
         yield Case(f"release_{stage}_green", release(release_facts(repo)))
+        yield Case(f"release_{stage}_rules_mixed", release(release_facts(repo, rules_files="mixed")))
         yield Case(f"release_{stage}_bot_draft", release(release_facts(repo, draft=True)))
         yield Case(f"release_{stage}_checks_pending", release(release_facts(repo, checks="pending")))
         yield Case(f"release_{stage}_conflict", release(release_facts(repo, mergeable=False)))
@@ -291,6 +315,8 @@ def _off_path_cases(repo: Repo) -> Iterator[Case]:
 def _direct_cases(repo: Repo) -> Iterator[Case]:
     branch = "notes/x"
     yield Case("main_direct_green_without_ci", _inputs(repo, branch, "main", direct_facts(repo)))
+    yield Case("main_direct_rules_mixed", _inputs(repo, branch, "main", direct_facts(repo, rules_files="mixed")))
+    yield Case("main_direct_rules_unreleased", _inputs(repo, branch, "main", direct_facts(repo, rules_files="only")))
     yield Case("main_direct_check_ran_green", _inputs(repo, branch, "main", direct_facts(repo, checks="success")))
     yield Case("main_direct_check_failed", _inputs(repo, branch, "main", direct_facts(repo, checks="failure")))
     yield Case("main_direct_fork", _inputs(repo, branch, "main", direct_facts(repo, fork=True)))

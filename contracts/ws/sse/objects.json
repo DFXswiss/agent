@@ -546,6 +546,40 @@
       ],
       "additionalProperties": false
     },
+    "data_pr_links": {
+      "type": "object",
+      "description": "the stored states, lists or figures of the workgroup's linked pull requests changed (PULLS-LINKS-FRAME); content-free, the client reads the lists and figures it shows again",
+      "properties": {
+        "org_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "org_id",
+        "wg_id"
+      ],
+      "additionalProperties": false
+    },
+    "frame_pr_links": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "pr_links"
+        },
+        "data": {
+          "$ref": "#/$defs/data_pr_links"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
     "data_direct_message": {
       "type": "object",
       "description": "a new direct message of the conversation with `with` in `org` (ADR-1050 C6); content-free, the client reads the conversation again",
@@ -576,6 +610,29 @@
         },
         "data": {
           "$ref": "#/$defs/data_direct_message"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "data_platform_operations": {
+      "type": "object",
+      "description": "an item of the operations page changed or was measured again (ADR-4753); without content, the client reads GET /v1/platform/operations again",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "frame_platform_operations": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "platform_operations"
+        },
+        "data": {
+          "$ref": "#/$defs/data_platform_operations"
         }
       },
       "required": [
@@ -642,15 +699,105 @@
           "$ref": "#/$defs/frame_pr_watch"
         },
         {
+          "$ref": "#/$defs/frame_pr_links"
+        },
+        {
           "$ref": "#/$defs/frame_direct_message"
+        },
+        {
+          "$ref": "#/$defs/frame_ci_waits"
+        },
+        {
+          "$ref": "#/$defs/frame_platform_operations"
         },
         {
           "$ref": "#/$defs/frame_org"
         },
         {
+          "$ref": "#/$defs/frame_merge_constraints"
+        },
+        {
+          "$ref": "#/$defs/frame_platform_alerts"
+        },
+        {
           "$ref": "#/$defs/frame_platform_ops_sources"
+        },
+        {
+          "$ref": "#/$defs/frame_device_waiting"
         }
       ]
+    },
+    "data_device_waiting": {
+      "type": "object",
+      "description": "the operations of a device that wait for their start changed (contracts/changes/DEVICE-OPERATIONS-WAITING.md): the value the device lists show from now on; the newer `at` of a list and a frame counts",
+      "properties": {
+        "device_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "operations_waiting": {
+          "$ref": "../../common.json#/$defs/device_operations_waiting"
+        }
+      },
+      "required": [
+        "device_id",
+        "operations_waiting"
+      ],
+      "additionalProperties": false
+    },
+    "frame_device_waiting": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "device_waiting"
+        },
+        "data": {
+          "$ref": "#/$defs/data_device_waiting"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "data_platform_alerts": {
+      "type": "object",
+      "description": "the hub evaluated the platform's alert rules (ADR-4754): with `changed` reload GET /v1/platform/alerts, else the listed states hold until `stale_at`",
+      "properties": {
+        "evaluated_at": {
+          "$ref": "../../common.json#/$defs/time"
+        },
+        "stale_at": {
+          "$ref": "../../common.json#/$defs/time"
+        },
+        "changed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "evaluated_at",
+        "stale_at",
+        "changed"
+      ],
+      "additionalProperties": false
+    },
+    "frame_platform_alerts": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "platform_alerts"
+        },
+        "data": {
+          "$ref": "#/$defs/data_platform_alerts"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
     },
     "data_platform_ops_sources": {
       "type": "object",
@@ -820,12 +967,88 @@
       ],
       "additionalProperties": false
     },
-    "data_pulls": {
+    "data_merge_constraints": {
       "type": "object",
-      "description": "the stored pull requests of the organization's core repositories changed (ADR-1137 section 7): the hub's reader wrote a change",
+      "description": "the state of the merge constraints the hub keeps of the workgroup changed (ADR-1316 D-7: a settings event taken, a publication that set or disputed them): the client reads GET /v1/workgroups/{wg}/merge-constraints again",
       "properties": {
         "org_id": {
           "$ref": "../../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "org_id",
+        "wg_id"
+      ],
+      "additionalProperties": false
+    },
+    "frame_merge_constraints": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "merge_constraints"
+        },
+        "data": {
+          "$ref": "#/$defs/data_merge_constraints"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "data_ci_waits": {
+      "type": "object",
+      "description": "the checks of the task that wait for a device changed (CI-WAITS): reload GET /v1/tasks/{task}/ci-runs",
+      "properties": {
+        "org_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "org_id",
+        "wg_id",
+        "task_id"
+      ],
+      "additionalProperties": false
+    },
+    "frame_ci_waits": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "ci_waits"
+        },
+        "data": {
+          "$ref": "#/$defs/data_ci_waits"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "data_pulls": {
+      "type": "object",
+      "description": "the stored pull requests of the organization's core repositories changed (ADR-1137 section 7): the hub's reader wrote a change; with measuring true only the standstill of a measuring run began or ended, or the rows of the measuring runs that need a person changed (ADR-2852)",
+      "properties": {
+        "org_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "measuring": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [

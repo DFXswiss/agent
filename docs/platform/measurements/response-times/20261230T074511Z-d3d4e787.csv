@@ -1,7 +1,0 @@
-d3d4e787,2026-12-30T07:42:28.698Z,1.7,,GET /v1/me/audit
-d3d4e787,2026-12-30T07:42:47.168Z,4.8,,GET /v1/me/step-confirmations
-d3d4e787,2026-12-30T07:43:17.945Z,4.4,,GET /v1/platform/invites
-d3d4e787,2026-12-30T07:44:02.174Z,3.6,,GET /v1/workgroups/{wg}/logs
-d3d4e787,2026-12-30T07:44:23.412Z,2.4,,POST /v1/me/step-confirmations/search
-d3d4e787,2026-12-30T07:44:32.287Z,8.2,,POST /v1/platform/invites/search
-d3d4e787,2026-12-30T07:44:40.585Z,7.5,,POST /v1/workgroups/{wg}/logs/search

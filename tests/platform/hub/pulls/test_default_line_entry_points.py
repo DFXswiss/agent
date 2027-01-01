@@ -35,6 +35,7 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -789,14 +790,14 @@ def test_follow_up_of_4589_a_failed_default_branch_never_writes_an_older_branch_
     """Review 1 of #4589, follow-up (MEDIUM): a reader whose first page GitHub failed on the default branch, without a
     name, wrote the branch its pass had read before (`store.listed`) and counted with it; another reader that stored
     `trunk` meanwhile lost it to the older `develop`. Here the other reader holds the row with `trunk` while this read
-    writes the repository, and commits once this one waits for its lock. Now the branch the row has under its lock
-    stays, and the reconciliation counts with it (`store.write_repo`, `derive.counting_base`). Red on develop at
-    6557536f: `develop` was written over `trunk` and counted."""
+    takes its lock to write the repository (`store.superseded`), and commits once this one waits for it. Now the branch
+    the row has under its lock stays, and the reconciliation counts with it (`store.write_repo`,
+    `derive.counting_base`). Red on develop at 6557536f: `develop` was written over `trunk` and counted."""
     scene = Scene(writer, pool, key, github(B, A))
     known(scene)
     assert stored_branch(scene) == "develop"
     whole_page_without_default(scene, monkeypatch, error=True)
-    real_write, real_counting = store.write_repo, derive.counting_base
+    real_lock, real_counting = store.superseded, derive.counting_base
     counted: list[str | None] = []
     written: list[bool] = []
     waited: list[bool] = []
@@ -808,15 +809,15 @@ def test_follow_up_of_4589_a_failed_default_branch_never_writes_an_older_branch_
 
     target = scene.repo().id
 
-    def racing(connection: Any, repo: store.Repo, **values: Any) -> Any:
+    def racing(connection: Any, repo: store.Repo, began: datetime) -> Any:
         if written or repo.id != target:
-            return real_write(connection, repo, **values)
+            return real_lock(connection, repo, began)
         result: list[Any] = []
         pid = connection.info.backend_pid
         with migrated_db.connect(migrated_db.writer_role, autocommit=True) as other:
             with other.transaction():  # the other reader stores `trunk` and holds the row
                 other.execute("UPDATE hub.core_repo SET default_branch = 'trunk' WHERE id = %s", (repo.id,))
-                thread = threading.Thread(target=lambda: result.append(real_write(connection, repo, **values)))
+                thread = threading.Thread(target=lambda: result.append(real_lock(connection, repo, began)))
                 thread.start()
                 deadline = time.monotonic() + 10
                 blocking = "SELECT %s = ANY(pg_blocking_pids(%s))"
@@ -828,13 +829,50 @@ def test_follow_up_of_4589_a_failed_default_branch_never_writes_an_older_branch_
         written.append(True)
         return result[0]
 
-    monkeypatch.setattr(store, "write_repo", racing)
+    monkeypatch.setattr(store, "superseded", racing)
     monkeypatch.setattr(derive, "counting_base", counting)
     read(scene)
     assert waited, "this read did not wait for the other reader's lock of the repository"
     assert written, "the reconciliation wrote no repository"
     assert stored_branch(scene) == "trunk", "a read that failed on the default branch wrote an older branch over trunk"
     assert counted[:1] == ["trunk"], f"the reconciliation counted with another branch than the row has: {counted}"
+
+
+@pytest.mark.parametrize("tip", [True, False], ids=["a whole page", "a page that failed on the tip"])
+def test_follow_up_of_4731_a_read_that_began_before_the_stored_one_never_writes_an_older_default_branch(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, *, monkeypatch: pytest.MonkeyPatch, tip: bool
+) -> None:
+    """Follow-up of #4731 and #4777 (to-do 212, MEDIUM): a read that began before another reader stored `trunk` and
+    answers after it wrote its `develop` over the newer row, its older start too, and marked its reconciliation, so the
+    older answer counted. Reads are ordered by when they began (`hub.core_repo.read_at`): this one writes nothing and
+    marks no reconciliation (`store.superseded`), whether GitHub answered the tip or failed on it (a name that
+    parses beside a failed tip). Red on develop at 12dfc55b: `develop` was written over `trunk`."""
+    scene = Scene(writer, pool, key, github(B, A))
+    known(scene)
+    repo = scene.repo()
+    later = scene.clock() + timedelta(seconds=30)
+    with scene.writer.transaction():  # the other reader's read, which began after this one
+        scene.writer.execute(
+            "UPDATE hub.core_repo SET default_branch = 'trunk', read_at = %s WHERE id = %s", (later, repo.id)
+        )
+    marked = scene.one("SELECT reconciled_at FROM hub.core_repo WHERE id = %s", repo.id)[0]
+    if not tip:
+        original = scene.github._reconcile
+
+        def tipless(fake: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
+            data = original(fake, variables)
+            data["defaultBranchRef"] = {"name": "develop", "target": None}
+            return data
+
+        monkeypatch.setattr(scene.github, "_reconcile", tipless)
+        path = ["repository", "defaultBranchRef", "target"]
+        scene.github.part_errors = [{"type": "INTERNAL", "path": path, "message": "Something went wrong"}]
+    older = SimpleNamespace(**{**vars(scene.context), "clock": lambda: later - timedelta(seconds=1)})
+    changed = scene.reader.loop.run_until_complete(scene.reader.reconcile(older, repo))
+    assert stored_branch(scene) == "trunk", "a read that began before the stored one wrote its older default branch"
+    assert changed is False
+    found = scene.one("SELECT read_at, reconciled_at FROM hub.core_repo WHERE id = %s", repo.id)
+    assert tuple(found) == (later, marked), "the older read moved the row's read or marked a reconciliation"
 
 
 def test_review_2_of_4558_point_3_a_default_branch_missing_without_an_error_breaks_the_chain(

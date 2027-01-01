@@ -363,11 +363,11 @@ A primary record that signs and may only read the repository therefore wrote thr
 
 For `github.create_branch`, `github.commit`, `github.push` and `github.create_pull_request` section 3 therefore changes as point 1 of the addendum of 2026-12-24 did for a prepared merge:
 
-1. When the resolved identity is H's own primary one or the operator's account and may only read the repository, the runner takes the identity of the FIX-03 step that writes the repository itself.
-2. An explicit choice or a default is never replaced: where such an identity exists, the operation is refused `repo_read_only`, and the message names it as the `github_identity` to pass.
+1. When the resolved identity is H's own primary one or the operator's account and may only read the repository, the runner asks the hub and acts with the company record the hub names ([decisions/HOT-33.md](../decisions/HOT-33.md), point 16).
+2. An explicit choice or a default is never replaced: where the hub names such an identity, the operation is refused `repo_read_only`, and the message names it as the `github_identity` to pass.
 3. Where none exists, the way through the fork stays, and the result says what will not run for the branch.
 4. A branch the task already has in its fork stays there ([decisions/HOT-33.md](../decisions/HOT-33.md), point 12).
-5. Points 1 and 2 also hold when `github.update_pull_request` or the state change of `github.update_issue` changes a pull request that identity opened ([decisions/HOT-33.md](../decisions/HOT-33.md), point 15).
+5. Points 1 and 2 also hold when `github.update_pull_request` or the state change of `github.update_issue` changes a pull request a GitHub App of the workgroup opened: the hub names exactly that App ([decisions/HOT-33.md](../decisions/HOT-33.md), point 15).
 
 Who instructs the task plays no part: H is the task owner (ADR-636).
 No identity acts here that H could not have named.

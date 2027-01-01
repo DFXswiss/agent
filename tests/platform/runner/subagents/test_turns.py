@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
+from agent_hub.models import device_state as hub_state
 from agent_runner.billing import pause
 from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
@@ -22,6 +23,7 @@ from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.model import retry
 from agent_runner.operations.extensions import OperationContext, OperationFailed, prechecks
 from agent_runner.prompts.resume import REST_S, RESUMED, RETRY, TERMINAL_WAKE
+from agent_runner.sessions.records import time_text
 from agent_runner.subagents import instructions, results, session_state, store, target_checks, texts, turns
 from agent_runner.subagents.controller import GRACE_S, SETTLE_S, Subagents, ping_id
 from agent_runner.subagents.instructions import Instruction
@@ -367,9 +369,17 @@ def test_a_turn_a_rate_limit_ended_is_continued_and_its_answer_is_the_instructio
         await settle_turn(found)
         assert ("failed", "agent_exited") not in await found.ops.kit.transitions(child)
         assert found.pinged == []
-        assert await result(found, parent, child) == {"session_id": child, "state": "working", "instruction_id": first}
+        # it waits for the next try and does not work, and its answer says so with the beginning of the wait (E-106)
+        waits = await result(found, parent, child)
+        assert "final_text" not in waits
+        assert (waits["session_id"], waits["state"], waits["instruction_id"]) == (child, "idle", first)
+        since = time_text((await failed_at(found, child)).timestamp())
+        assert f"refused the subagent's last request (rate_limit), so it waits since {since};" in waits["cause"]
         continued = retry.prompt_id(child, await failed_at(found, child))
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.turn_retry SET continued_at = now(), attempts = 1")
         await found.state(child, "prompt_accepted", prompt_id=continued)
+        assert await result(found, parent, child) == {"session_id": child, "state": "working", "instruction_id": first}
         await found.output(child, "The review found no defect.", "msg_a", turn=2)
         await turn_ends(found, child)
         await settle_turn(found)
@@ -382,6 +392,52 @@ def test_a_turn_a_rate_limit_ended_is_continued_and_its_answer_is_the_instructio
             first,
         )
         assert await bounds(found, first) == (1, None, "msg_a")
+
+    run(rig, body)
+
+
+def test_a_refused_sign_in_loses_no_instruction_and_ends_no_child(rig: Rig) -> None:
+    """The subagents 01a2cad4-f1f7 and 01a2cad2-db80 of 2026-12-31, 12:04 UTC: their sign-in was refused, each queued
+    instruction was handed over at once, refused as well and lost, and the last refusal ended them with `agent_exited`.
+    Now nothing is handed over while the refused turn waits; once it was continued and answered, the queue goes on."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        schedule = {"waits": [{"after_s": 10, "spread_s": 60}], "attempts": {"authentication_failed": 515}}
+        fallback = {"api": 6, "retry": {**schedule, "worked_s": 900, "pace": {"answer_s": 60, "refused_s": 300}}}
+        session_env = found.ops.kit.session_env
+        session_env.desired = {**(session_env.desired or {}), "model_fallback": fallback}
+        parent, child, first = await full_child(found)
+        a = asyncio.ensure_future(instruct(found, parent, child, "A"))
+        await until(lambda: _count(found, child, 2), "instruction A")
+        b = asyncio.ensure_future(instruct(found, parent, child, "B"))
+        await until(lambda: _count(found, child, 3), "instruction B")
+        _request, row_a, row_b = await rows(found, child)
+        await found.hook(child, "StopFailure")
+        await found.state(child, "idle", stop_error="authentication_failed")
+        await settle_turn(found)
+        await asyncio.sleep(0.05)
+        assert guest(found).registered() == []
+        assert (a.done(), b.done()) == (False, False)
+        assert ("failed", "agent_exited") not in await found.ops.kit.transitions(child)
+        assert found.pinged == []
+        waits = await result(found, parent, child)
+        assert waits["state"] == "idle"
+        assert "until a person signs in again" in waits["cause"]
+        continued = retry.prompt_id(child, await failed_at(found, child))
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.turn_retry SET continued_at = now(), attempts = 1")
+        await found.state(child, "prompt_accepted", prompt_id=continued)
+        await found.output(child, "The first answer.", "msg_a", turn=2)
+        await turn_ends(found, child)
+        await until(a.done, "instruction A handed over")
+        assert [prompt_id for _sid, prompt_id, _text, _line in guest(found).registered()] == [row_a.operation_id]
+        await found.state(child, "prompt_accepted", prompt_id=row_a.operation_id)
+        await turn_ends(found, child)
+        await until(b.done, "instruction B handed over")
+        assert guest(found).registered()[-1][1] == row_b.operation_id
+        assert ((await a).state, (await b).state) == ("succeeded", "succeeded")
+        assert first not in (row_a.operation_id, row_b.operation_id)
 
     run(rig, body)
 
@@ -418,6 +474,7 @@ def test_a_child_whose_login_was_refused_keeps_its_turn_and_its_waiting_instruct
         parent, child, first = await full_child(found)
         waiting = asyncio.ensure_future(instruct(found, parent, child, "A"))
         await until(lambda: _count(found, child, 2), "instruction A")
+        found.service.env.desired = deciding({"model_fallback": hub_state.fallback()})  # the hub orders it
         await found.hook(child, "StopFailure")
         await found.state(child, "idle", stop_error=retry.LOGIN_REFUSED)
         await settle_turn(found)
@@ -436,6 +493,23 @@ def test_a_child_whose_login_was_refused_keeps_its_turn_and_its_waiting_instruct
         assert handed.state == "succeeded"
         assert [prompt_id for _sid, prompt_id, _text, _line in guest(found).registered()] == [handed.id]
         assert (await rows(found, child))[0].operation_id == first
+
+    run(rig, body)
+
+
+def test_a_child_whose_login_was_refused_fails_as_before_without_the_hubs_schedule(rig: Rig) -> None:
+    """An older hub orders no continuation after a refused login, so the runner makes none (KONZEPT E-76)."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, first = await full_child(found)
+        found.service.env.desired = deciding({"model_fallback": {"api": 5}})
+        await found.hook(child, "StopFailure")
+        await found.state(child, "idle", stop_error=retry.LOGIN_REFUSED)
+        await settle_turn(found)
+        assert ("failed", "agent_exited") in await found.ops.kit.transitions(child)
+        await found.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, first)]
 
     run(rig, body)
 

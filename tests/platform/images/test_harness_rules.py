@@ -139,6 +139,8 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "pull.note_list": ({"repo", "number"}, {"before"}),
     # ADR-889, addendum of 2026-12-29
     "ci.rerun": ({"repo", "number", "head_sha", "checks"}, set()),
+    # ADR-4767
+    "github.release_rules": ({"repo", "number", "head_sha"}, set()),
 }
 MANDATORY = [
     "You are a session of agent.dfx.swiss and work on exactly one task of one workgroup.",
@@ -217,7 +219,7 @@ MANDATORY = [
     # what a pull request tests and measures and what a release needs: the one place of the rule; other repositories
     # link to the anchor of this heading, so it never changes
     "(`test,last_run,duration_seconds,cpu_cores,result,ignored_until`)",
-    "(`endpoint,duration_ms,measured_at,ignored_until`)",
+    "(`endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason`)",
     # ADR-2777: a failure of another cause is ignored until a time and holds nothing back
     "at most 30 days ahead",
     # ADR-3374: a new ignore of a test run of this repository names its repair task and lasts at most 3 days

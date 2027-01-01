@@ -2522,6 +2522,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Geltungsbereich:** Solange der Schalter `start_device_capacity` (`src/agent_hub/features.json`) an ist, stehen das Diagramm „Netto frei im Verlauf“ der Geräte und die zwei Stunden-Diagramme auch auf der Startseite `/o/:org`, offen und je unter einer eigenen Überschrift („Abos: netto frei“, „Geräte: netto frei“).
     Sie kommen aus denselben Antworten des Hubs und aus denselben Komponenten wie auf der Monitoring-Seite; nichts wird ein zweites Mal berechnet.
   - **Umsetzung:** [ADR-1291](adr/1291-device-capacity-on-the-start-page.md); die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module von `CapacityChart` mit diesem Entscheid als Grund.
+- **Exception of 2026-12-31 – the state of a runner device, of an operations source and of a firing alert on the operations page:**
+  - **Scope:** The operations page `/platform/operations` and its list page show one line of state per item of every kind, runner devices included; the state of a device therefore stands there and on the platform overview `/platform/fleet`.
+    The line shows the name, the state in words with its colour and the age of its value, for an offline device its last contact, and no other value of the device; it links to the page of the device, the one place of its other values.
+    Both states come from the same rule of the hub (`agent_hub.platform.fleet_state`).
+    The same holds for a registered operations source: one line with its worst stored state, which result that is and its age, from the same stored rows as the page `/platform/operations/sources`, to which it links and which alone shows every result with its values.
+    The same holds for a firing alert: one line with its rule, what it is about, since when it fires and the age of the evaluation, from the same stored rows as the page `/platform/alerts`, to which it links and which alone shows every rule.
+    One further line says that no alert fires, that this is not known, or how many of the rules the hub measures have no data and were not judged (`not_judged`), and notes how many further rules the hub does not measure itself.
+  - **Reason:** The page answers at a glance what works and what does not, as its order asks; without the devices, the sources and the alerts it would not.
+  - **Implementation:** [ADR-4753](adr/4753-an-operations-page-of-stored-items.md) decisions 8, 9 and 10; the check `web/tests/ui/one-place.test.tsx` names this exception at the page.
 - **Keine Ausnahme (2026-12-18) – Offene Pull Requests je Repository:**
   - **Wortlaut** (Entscheid des Auftraggebers zum Release #1560, Befund B2, wie der Auftrag ihn weitergab): „NO exceptions for open pull request overview“ · „Apply normal C2 C3 C14 E-61 rules to /o/:org/open-pulls“
   - **Geltungsbereich:** Die Ausnahme vom 2026-12-17 (#1516) ist aufgehoben.
@@ -2932,6 +2941,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Ich empfehle Ja, nur für diese beiden Listen (#2784).“
   - **Wortlaut** des Entscheids vom 2026-12-26, auf drei offene Empfehlungen zusammen, darunter diese: „mach alles vollständig!“
   - **Umsetzung:** [ADR-2784](adr/2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md).
+- **See also (2026-12-31):** the Git mirror in the local network is a service outside the hub, its database and its backups; the hub signs its tickets and signals changes, and still stores no code ([ADR-4717](adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)).
 
 <a id="e-68"></a>
 
@@ -3318,7 +3328,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Reihenfolge zwischen den Arten von Zugängen (eigenes Abo, eigener API-Schlüssel, Abos der
   Organisation, DFX-Zugang) und die Regeln der Zustimmung bleiben; der Hub bleibt blind ([§5](#k-5)) und entscheidet
   nur auf Metadaten.
-- **Umsetzung:** gebaut bis auf die Wahl des Abos nach der Regel vom 2026-12-31 ([Offene Abweichungen](#d-offen)) – [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md), Schritte 1–6 (§14):
+- **Umsetzung:** gebaut – [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md), Schritte 1–6 (§14):
   Der Hub entscheidet (`agent_hub/models/access.py`), der Runner führt aus und prüft
   (`agent_runner/model/ordered.py`), der Architekturtest `tests/platform/test_runner_decides_nothing.py` hält die
   Wahl aus `src/agent_runner` heraus, und die Session nennt im Web und im Agent-Werkzeug den Grund mit der Zahl
@@ -4202,19 +4212,26 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-87"></a>
 
-### E-87 – Jeder API-Aufruf des Hubs antwortet innerhalb von 100 ms
+### E-87 – Jeder Endpunkt des Hubs hat seine eigene maximale Antwortzeit
 
-- **Datum:** 2026-12-14
-- **Regel:** Kein API-Aufruf des Hubs darf länger als 100 Millisekunden brauchen, für jede einzelne Anfrage jeder Route.
+- **Datum:** 2026-12-14, geändert am 2026-12-30
+- **Regel:** Jeder Endpunkt des Hubs hat seine eigene maximale Antwortzeit; sie steht je Endpunkt in der Liste der Antwortzeiten, und die Voreinstellung ist 500 Millisekunden.
+  Ein Endpunkt bekommt nur mit einer Begründung in derselben Zeile mehr Zeit; dass er heute langsam ist, ist keine.
+  Jede einzelne Anfrage bleibt innerhalb des Maximums ihres Endpunkts; kein Durchschnitt und kein Perzentil entschuldigt eine Überschreitung, und kein Timeout und keine Fehlerantwort verdeckt sie.
+  Eine Datenbankanweisung darf 500 Millisekunden dauern, und hinter einem Endpunkt mit höherem Maximum so lange wie dieser.
   Gemessen wird am Hub von dem Moment, in dem sein Server die Anfrage (Anfragezeile und Kopfzeilen) an die Anwendung übergibt, bis zur Übergabe des letzten Bytes der Antwort an den Transport, oder, wenn der Client vorher geht, bis zum Ende der Arbeit des Hubs an der Anfrage; der Empfang des Körpers und jedes Warten im Hub zählen mit.
-  Das gilt für jede Route (Browser-API, Geräte-API, die Aufrufe des Agent-Werkzeugs, die Synchronisierung, die Live-Kanäle) und für jede Datenbankanweisung dahinter: eine Anweisung, die allein länger braucht, bricht die Regel.
-  Was länger braucht, wird umgebaut, sodass der Aufruf trotzdem innerhalb der Grenze antwortet; die Grenze wird nie angehoben, und eine Ausnahme entscheidet nur der Auftraggeber.
-  Ein Aufruf über der Grenze ist ein Bug und wird in einem eigenen Pull Request mit Zahlen vorher und nachher behoben.
+  Das gilt für jede Route (Browser-API, Geräte-API, die Aufrufe des Agent-Werkzeugs, die Synchronisierung, die Live-Kanäle).
+  Jede Seite hat ebenso ihr eigenes Maximum in der Liste der Seitenzeiten, mit derselben Voreinstellung; eine Anfrage, auf die eine Seite wartet, hält das Maximum ihres Endpunkts.
+  Was länger braucht, wird umgebaut; ein Maximum wird nie ohne schriftliche Begründung angehoben.
+  Ein Aufruf über seinem Maximum ist ein Bug mit Priorität 1 und wird in einem eigenen Pull Request mit Zahlen vorher und nachher behoben.
 - **Wortlaut:** „es ist ganz simple, ein api call bei agent hub darf nie länger brauchen als 100ms, alle api calls oder datenbank sachen die einen längere verarbeitungszeit benötigen müssen umgebaut werden, alles was länger als 100ms zum antworten braucht ist verboten und muss repariert werden, bitte sicherstellen dass das als regel im projekt verankert wird und das es korrekt umgesetzt wird“
+- **Nachtrag (Auftrag des Owners vom 2026-12-30):** Statt der einen Grenze von 100 ms gilt je Endpunkt ein eigenes Maximum, 500 ms als Voreinstellung und mehr nur mit Begründung ([ADR-4525](adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
+  Die eigene Grenze von 100 ms je Datenbankanweisung und die von 50 ms für die Anfragen einer Seite entfallen.
+  Ältere Texte und Messungen, die 100 ms oder 50 ms als Grenze nennen, stammen aus der Zeit davor.
 - **Bezug:** Anlass: Am 2026-12-14 lief eine Abfrage auf `hub.audit` (etwa 11,8 Millionen Zeilen) in 8 Anfragen gleichzeitig 5 bis 16 s, belegte den ganzen Verbindungspool von 10 Verbindungen, und etwa eine Minute lang endeten Anfragen nach 30 s im Pool-Timeout.
-  Ergänzt die Regel „Jede Seite innert 100 ms“ (`CONTRIBUTING.md`, [06-web.md Abschnitt 12.2a](spec/06-web.md#122a-page-budget-100-ms)), die unverändert bleibt und dort, wo sie gilt, strenger ist (50 ms am Hub für die Anfragen einer gehaltenen Seite); diese Regel gilt für jeden Aufruf des Hubs, auch für die, auf die keine Seite wartet.
+  Ergänzt die Regel „Every page within its maximum“ (`CONTRIBUTING.md`, [06-web.md Abschnitt 12.2a](spec/06-web.md#122a-page-budget)); diese Regel gilt für jeden Aufruf des Hubs, auch für die, auf die keine Seite wartet.
   Daten weglassen, um schneller zu sein, ist kein Umbau ([E-66](#e-66)); ein Fehler wird als Fehlerklasse ausgeschlossen ([E-19](#e-19)).
-- **Umsetzung:** offen – [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) (Regel, Messgrösse, erlaubte Umbauten, Anforderungen an die Durchsetzung); die Aufrufe, die ihrer Art nach nicht in 100 ms antworten, und die Stellen des Stands `fc514f6` (ADR-1191 Abschnitt 6), die widersprechen, stehen unter [Offene Abweichungen](#d-offen).
+- **Umsetzung:** offen – [ADR-4525](adr/4525-every-endpoint-has-its-own-maximum-response-time.md) (Maximum je Endpunkt) und [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) (Messgrösse, erlaubte Umbauten, Anforderungen an die Durchsetzung); die Stellen, die widersprechen, stehen unter [Offene Abweichungen](#d-offen).
 
 <a id="e-88"></a>
 
@@ -4364,7 +4381,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Eine VM, die am Arbeitsverzeichnis einer Session arbeitet, sieht es auf einem anderen Gerät genau wie auf demselben, auch mit nicht committeten Änderungen; nichts läuft doppelt, nichts geht verloren, und keine Platzierung verlangt eine Handlung der Person (keinen Push, keinen Commit).
   Es bleibt: Der Hub speichert keine Kopie von Code, auch nicht verschlüsselt ([E-67](#e-67)); Zugangsdaten bleiben, wo ihre Regeln sie halten, und stehen in keinem Log – getrennt nach zwei Regimen:
   die Zugangsdaten der allgemeinen Plattform-Operationen nach den bestehenden Freigaben der Plattform je Task und Job, und die eigenen Zugangsdaten von DFX allein nach dem Verfahren je Gerät (age-Dateien für den YubiKey des Geräts hinter seinem Secrets-Socket); DFX braucht keinen Tresor;
-  das Frontend liest nur die Agent-API; jede Anfrage an den Hub und jede Datenbankanweisung bleibt einzeln innerhalb von 100 ms ([E-87](#e-87)), strengere Grenzen bleiben.
+  das Frontend liest nur die Agent-API; jede Anfrage an den Hub und jede Datenbankanweisung bleibt einzeln innerhalb ihres Maximums ([E-87](#e-87)).
   Keine Lösung sind: die Session oder die Aufgabe umziehen, um einer ihrer VMs Platz zu machen; ein kleineres Disk-Image; die Bindung an das Gerät der Session als Eigenschaft.
   Die Regel wählt keine Technik.
 - **Wortlaut:** „eine vm hat immer in sich selbst geschlossen zu sein, es darf keinen unterschied machen ob zwei vm auf demselben gerät laufen oder auf zwei getrennten geräten, es darf keine elemente geben die dabei einen unterschied machen würde“.
@@ -4410,6 +4427,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Nur die jeweils zuständigen zentralen Executor-Dienste dürfen autorisierte Schreibbefehle an GitHub senden, und sie nutzen dafür die Quellen und die zentralen Schreiboperationen der Plattform.
      Kein Client, keine Session und kein Gerät ruft die GitHub-API selbst auf.
      Der Merge-Executor sendet ausschliesslich den freigegebenen Merge-Befehl, gebunden an genau den geprüften Commit.
+     Sein einziger anderer Schreibbefehl ist der Basis-Merge ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) Abschnitt 4, #4680): Er mergt die Basis in genau den geprüften Commit eines fertigen Pull Requests, höchstens einmal je Commit und Basisstand, und bewegt keine Basis.
   8. **Erfolg nur über die Datenbank.**
      Der Merge-Executor liest nach dem Befehl nichts bei GitHub nach.
      Den Erfolg bestätigen allein die unabhängig synchronisierten Daten in der Agent-Datenbank.
@@ -4420,7 +4438,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Eine ältere Aussage, die einen anderen Lesepfad erlaubt oder verlangt, ist durch diese Regel abgelöst, soweit sie ihr widerspricht (Bezug).
      Keine Ausnahme wird durch einen Text erfunden; sie entscheidet nur der Auftraggeber.
   10. **Es bleibt.**
-      Jeder Aufruf der Agent-API und jede Datenbankanweisung dahinter bleibt einzeln innerhalb von 100 ms ([E-87](#e-87), ADR-1191); strengere Grenzen bleiben.
+      Jeder Aufruf der Agent-API und jede Datenbankanweisung dahinter bleibt einzeln innerhalb ihres Maximums ([E-87](#e-87), ADR-4525).
       Die Synchronisierung läuft ausserhalb des Anfragepfads, und ein Verzug zeigt sich als Synchronisierungsgrund (Punkt 4), nie als Wartezeit eines Aufrufs und nie als angehobene Grenze.
       Zugangsdaten bleiben nach den Regimen von [E-92](#e-92): eigene Zugangsdaten von DFX allein nach dem Verfahren je Gerät (age-Dateien für den YubiKey des Geräts), kein Tresor, kein Geheimnis in einem Text, einem Log oder einem Beispiel.
   11. **Das eigene Update eines Runner-Geräts (Auftraggeber, 2026-12-26).**
@@ -4438,7 +4456,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   und die Aussage in [pull-request-lifecycle.md](../pull-request-lifecycle.md), die Plattform habe einen Merge vollendet, sobald GitHub ihn als gemergt melde, soweit sie eine Lesung bei GitHub verlangt.
   Der erwartete Kopf (`sha`) im Merge-Befehl bleibt: er ist Teil des Schreibbefehls und keine Lesung.
   Bestätigt [E-62](#e-62), [E-76](#e-76) und [E-78](#e-78): Ein Gerät liest GitHub für die Plattform nie, ausser für sein eigenes Update (Punkt 11).
-  Hub-Aufrufe, die innerhalb der Anfrage bei GitHub nachlesen, sind zugleich Lücken von [E-87](#e-87) ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5), keine Ausnahmen.
+  Hub-Aufrufe, die innerhalb der Anfrage bei GitHub nachlesen, sind zugleich Lücken von [E-87](#e-87) ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 4), keine Ausnahmen.
 - **Umsetzung:** teilweise – [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) Teil 1 (Pull Request #1869) baut je offenem Pull Request der koordinierten Core-Repositories eine gespeicherte Entscheidung mit geprüftem Commit, Regelversion und allen Blockierungsgründen (`hub.core_pull_decision`).
   Der Job `evaluation.decide` bewertet sie periodisch allein aus der Agent-Datenbank neu (Punkte 5 und 6), nur hinter dem Schalter `e93_agent_db_authority`; seine Umgebungen stehen in `src/agent_hub/features.json`.
   Die Entscheidung umfasst die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, noch nicht die Bedingungen eines einzelnen Merge-Auftrags; noch liest kein Verbraucher sie.
@@ -4467,7 +4485,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   4. **Es bleibt.**
      Angenommen wird nur eine Meldung, deren Signatur zu einem aktiven Hook gehört.
      Keine gespeicherte Meldung wird gelöscht ([E-66](#e-66)).
-     Jeder Aufruf der Agent-API und jede Datenbankanweisung dahinter bleibt einzeln innerhalb von 100 ms ([E-87](#e-87)).
+     Jeder Aufruf der Agent-API und jede Datenbankanweisung dahinter bleibt einzeln innerhalb ihres Maximums ([E-87](#e-87)).
   5. **Anforderung und Stand sind getrennt.**
      Die Punkte 1 bis 4 sind die Anforderung.
      Was der gebaute Stand noch anders macht, ist eine Umsetzungslücke und steht unter [Offene Abweichungen](#d-offen), nie als Ausnahme.
@@ -4556,6 +4574,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Offen für den Auftraggeber (ADR-2020 Abschnitt 9): was vom Grundbetrieb des Betreibers nach [A25](#a-25) Punkt 4 auf macOS bleibt (O-2020-1), die Netzgrenze der VMs ohne Slot-Konten ([E-10](#e-10), O-2020-2), die Wiederherstellung ohne Anmeldung (O-2020-3) und die Geräte einer Organisation (O-2020-4).
 - **Umsetzung:** offen – [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (Regel, Starter, harte Grenzen, Entscheide D-2020-1 bis D-2020-17, offene Punkte); Bestandsaufnahme und Arbeitspakete ML-01 bis ML-22 in [runner-host-inventory.md](runner-host-inventory.md); ML-01 ist der Pull Request #2019.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-96 Software auf dem macOS der Runner-Geräte“); `AGENTS.md` ergänzt eine Person.
+  What an operation reads from the Git mirror of the local network leaves the device with the operation, as what it reads from GitHub does ([ADR-4717](adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)).
 
 <a id="e-97"></a>
 
@@ -4699,7 +4718,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   stelle sicher dass diese regel im agent repo zentral unmissverständlich klar dokumentiert ist“
 - **Bezug:** Sharpens [E-58](#e-58): the hub no longer computes a shown value while it answers, it computes it beforehand and stores it.
   Extends [E-93](#e-93) from GitHub data to every piece of data a page shows.
-  Keeps [E-87](#e-87) (every call within 100 ms), [E-50](#e-50) (everything is stored centrally) and [E-70](#e-70) (search, filters and a sort on the pages of full lists).
+  Keeps [E-87](#e-87) (every call within its maximum), [E-50](#e-50) (everything is stored centrally) and [E-70](#e-70) (search, filters and a sort on the pages of full lists).
   Changes, as far as they contradict it, [E-84](#e-84) point 8 (the hub computes the result of the public price calculator from the visitor's input) and [E-39](#e-39) (the live picture of the remote control on agent.dfx.swiss); both functions stay ordered, and how they are built today is an open deviation.
   Keeps [E-46](#e-46) (no recording of screen content): how a live picture, also the one of [Idee 28](#k-idee-28), meets both rules is not solved yet and stands in the same row of the open deviations.
   Keeps [E-67](#e-67) (no second copy): a stored result that is derived from other data is none.
@@ -4811,7 +4830,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Changes [A17](#a-17) (the own list of protected branches belongs to the repository) and [A22](#a-22) (repository suggestions of a captured task stay within the reach).
   Narrows [E-60](#e-60) and [E-88](#e-88) in one point: the hub merges and coordinates for a workgroup only in repositories assigned to it.
   Keeps [E-64](#e-64) and [E-72](#e-72): they say which identity acts, and this rule says where.
-  Keeps [E-76](#e-76) (the hub decides), [E-87](#e-87) (100 ms: the decision reads only the hub's own database), [E-93](#e-93) and [E-101](#e-101) (pages read what the hub stored) and [E-94](#e-94) (every webhook delivery is stored).
+  Keeps [E-76](#e-76) (the hub decides), [E-87](#e-87) (the maximum response time: the decision reads only the hub's own database), [E-93](#e-93) and [E-101](#e-101) (pages read what the hub stored) and [E-94](#e-94) (every webhook delivery is stored).
   Keeps [E-102](#e-102): an admin reaches every repository and can make every assignment at once, so nothing GitHub allows the owner is refused for good.
   Within a person's reach nothing is added to what GitHub asks of their own act.
 - **Umsetzung:** offen – [ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md) and the packages RA-01 to RA-12 of [repository-access/specification.md](repository-access/specification.md).
@@ -4828,7 +4847,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Where that program has no access, Review 1 does not run, and no other program takes its place.
   3. Review 2 is not changed by this rule: its model stays the one the platform names ([ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md)).
 - **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-30: „wenn der implementator codex ist dann muss es auch review 1 sein, implementator und review 1 machen wir immer mit demselben programm“.
-- **Bezug:** Keeps [E-76](#e-76) (the hub decides the program), [E-80](#e-80) (a review comment names the model that really ran) and [E-87](#e-87) (100 ms).
+- **Bezug:** Keeps [E-76](#e-76) (the hub decides the program), [E-80](#e-80) (a review comment names the model that really ran) and [E-87](#e-87) (the maximum response time).
 - **Umsetzung:** built – [ADR-4487](adr/4487-review-1-runs-the-implementers-agent-program.md), pull requests #4487 and #4517.
 
 <a id="e-105"></a>
@@ -4939,7 +4958,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der Hub schreibt keinen Status auf GitHub: Schreibrecht auf die Repositories haben nur Admins, alle Mitarbeiter arbeiten und mergen über die Plattform.
   Offene To-dos halten keinen Release auf: Ein Release ist der Entscheid eines Admins in eigener Verantwortung, und die Regeln der Plattform binden ihn dabei nicht.
   Die Einträge zu einem Pull Request sehen nur Mitglieder, auch bei öffentlichen Repositories.
-  Jeder Aufruf der Agent-API bleibt dabei innerhalb von 100 ms.
+  Jeder Aufruf der Agent-API bleibt dabei innerhalb seines Maximums.
   Die Plattform schaltet hart um: Es gibt keine Zeit, in der Einträge und Kommentare nebeneinander laufen und verglichen werden.
   Vor der Umschaltung gelten die Kommentare wie heute; ab ihr gelten nur die Einträge, in allen koordinierten Repositories zugleich.
   Ab dann schreibt die Plattform auf einem koordinierten Pull Request keinen Kommentar mehr für einen Review, einen Bericht, einen visuellen Review, einen Abschluss oder einen Hinweis.
@@ -4959,7 +4978,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ändert für die Einträge die Regel, dass Repository und Nummer eines Pull Requests ausserhalb der Kern-Repositories auf dem Gerät bleiben und die Registrierung ihn nur als versiegeltes Link-Tag nennt ([ADR-1145](adr/1145-one-review-comment-per-head.md)), als letzter Schritt des Konzepts.
   Der Hub hält sie, den Head und den Task im Klartext für jeden Pull Request, den ein Task über die Plattform anlegt oder pusht, aus den Registrierungen dieser Operationen.
   Ändert für die Aufrufe dieses Konzepts Abschnitt 6 von [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) und [E-87](#e-87): Statt Zahlen bei einem Volumen wie dem der Produktion zeigen die normalen Zeittests des Repositories die 100 ms, einmal vor der Umschaltung; die Grenze selbst bleibt.
-  Nach [ADR-3753](adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md) tritt die getrennte Messung der Antwortzeiten an die Stelle dieser Zeittests, und die Grenze selbst bleibt.
+  Nach [ADR-3753](adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md) tritt die getrennte Messung der Antwortzeiten an die Stelle dieser Zeittests.
+  Die Grenze ist seit dem 2026-12-30 das Maximum des Endpunkts ([ADR-4525](adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
   Hält [E-66](#e-66) und [E-67](#e-67).
   **Geändert durch [E-103](#e-103)** (2026-12-28): Die Einträge zu einem Pull Request sehen nur noch Mitglieder einer Workgroup, der das Repository zugewiesen ist, und Admins der Organisation.
 - **Ergänzt am 2026-12-26:** Ein Review bleibt gültig, wenn ein neuer Head nur den Ziel-Branch aufnimmt und die eigene Änderung des Pull Requests dieselbe bleibt; der Hub beweist das mit einem Vergleich, und nur die Checks müssen am neuen Head grün sein.
@@ -4970,7 +4990,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Wortlaut:** «messzeilen sind csv dateien, csv datein zählen nicht als änderung / auch bei merge conflicts in md oder csv dateien zählt es nicht als ändeurng und darf nicht nochmals review 1 verlangen»
   - **Umsetzung:** [ADR-3588](adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md).
 - **Umsetzung:** offen – Konzept in [pull-request-records.md](pull-request-records.md).
-  Ausserhalb der Kern-Repositories liest der Hub die Pull Requests selbst und setzt Ready selbst, hinter dem Schalter `pull_records_outside_hub`, aus in jeder Umgebung (#2531, Abschnitt „The hub acts outside the core repositories“); kein Gerät liest oder schreibt dafür GitHub ([E-88](#e-88), [E-93](#e-93)).
+  Ausserhalb der Kern-Repositories liest der Hub die Pull Requests selbst und setzt Ready selbst, hinter dem Schalter `pull_records_outside_hub`, dessen Stand je Umgebung `src/agent_hub/features.json` nennt (#2531, Abschnitt „The hub acts outside the core repositories“); kein Gerät liest oder schreibt dafür GitHub ([E-88](#e-88), [E-93](#e-93)).
   Den Start ihrer Light-Checks nach einem Review-1-Record ohne Merge-Blocker baut #2549 hinter demselben Schalter; der Merge solcher Pull Requests durch den Hub folgt in einem eigenen Pull Request.
   Ein Head ohne jeden Check gilt nie als grün: Ready verweigert dann `no_checks`, der Hub setzt weder Ready noch merged er, und eine Person setzt Ready und merged wie bisher (#2549).
   Den Merge baut #2558 hinter demselben Schalter und nur mit `merge_executor`: der eine Merge-Executor merged solche Pull Requests nach der Regel und den Bedingungen der Kern-Repositories (`assess.assess`, mit `Conditions.self_merge` von #2550), nie in eine Release-Basis.
@@ -5271,9 +5291,6 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Team-Organisationen brauchen für DFX-Geräte weiter die Freigabe und Plattform-Einladungen die Rolle `inviter`, bis der Auftraggeber nennt, welche Schalter umgelegt werden (gebaut, [ADR-079](adr/079-no-approval-as-precondition.md); ein Startguthaben gibt es nicht, [E-14](#e-14), entschieden 2026-11-25);
     welche Organisationen die Betreiber-Abos nutzen, entscheidet er (Liste im Plattform-Log); das Betreiber-GitHub-Konto bleibt beim Betreiber
   - Schließt: Entscheid des Auftraggebers, KOR-47
-- Regel / Stelle: [E-73](#e-73) Wahl des Abos
-  - Gebauter Stand heute: Der Hub vergleicht nur das freie Kontingent; die Zahl der Sessions entscheidet erst bei Gleichstand (`agent_hub.models.access.order_key`), und mehrere Kommentare im Code wiederholen die frühere Regel.
-  - Schließt: der Code-PR zur Regel vom 2026-12-31, erste Fassung in Pull Request #4726
 - Regel / Stelle: [E-103](#e-103) Zuweisung der Repositories
   - Gebauter Stand heute (`develop` 9daef3ca): Die Liste der Repositories einer Workgroup liegt versiegelt in `settings.workgroup`, der Hub kann sie nicht lesen, und nur das Gerät prüft sie; eine leere Liste erlaubt jedes Repository, das die GitHub-Verbindung erreicht ([ADR-054](adr/054-repository-list-optional.md)).
     Die Lese-Routen zu Pull Requests, Repositories und GitHub-Eigentümern verlangen nur die Mitgliedschaft in der Organisation, auch für private Repositories.
@@ -5287,6 +5304,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Ab RA-05 entscheidet der Hub über Git-Transport, GitHub-Operationen der Aufgaben und deren Tokens, mit RA-06 folgen seine eigenen Ausführer, mit RA-07 die Lese-Routen, mit RA-09 die Deploy-Ziele, RA-11 begrenzt die weiten Tokens, und mit RA-12 stellt kein Gerät mehr selbst Tokens der App aus
 - Regel / Stelle: [E-105](#e-105) Events in under one second
   - Gebauter Stand heute (`develop` 1a6cb8b0): Many pages of the web client read the hub again by an interval of 1 second to 5 minutes, some beside a live frame and some without one, and several jobs of the hub move a state the user sees by an interval, among them `webhooks.relay` and `pulls.read` with a pass every second.
+    Since pull request #4657 the commit of a stored delivery wakes `webhooks.relay` by a database notification, and its pass every second is only the safety net (ADR-4518 section 2); `pulls.read` is unchanged.
     A Reload reads what the hub stored last and orders no comparison with the source.
     A periodic comparison does not log an event it finds as a defect of the event path everywhere.
     [spec/06-web.md](spec/06-web.md) section 1 marks the reads by an interval that document describes.
@@ -5298,21 +5316,21 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     It is enough that a subagent has not arrived yet, from `requested` to `prompt_delivering` or in `resuming`, or that a live session has an operation in `accepted` or `executing`, unless that session or the main session is interrupted or the session's device is offline or retired.
     Neither state of an operation proves that a machine is busy: a `test.run` is `executing` already in the queue for its VM, and a `subagent.request` stays open as long as its subagent stands in `requested`.
     The attention record repeats this: `agent_hub.attention.derive._working` answers `working/operation` for every such operation and `working/subagents` for a subagent that only starts or resumes, from what `src/agent_hub/attention/store.py` reads.
-    The category `working` also holds the reasons `queued`, `starting`, `github_wait` and `model_retry`, which are waits (`agent_hub.attention.derive.CATEGORIES`).
+    The category `working` also holds the reasons `queued`, `starting` and `github_wait`, which are waits (`agent_hub.attention.derive.CATEGORIES`).
+    `model_retry` left it for `blocked`, and `model_refused` is a wait for a person (`needs_decision`), with [ADR-4686](adr/4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md).
     The overview `working`, shown as "Running", counts all of them (`OVERVIEW`).
-    The state word is "starting" for `queued` and `starting` and "paused" for `model_retry`, but `working` for a waiting operation, a starting subagent and `github_wait` (`AGENT_STATES`).
+    The state word is "starting" for `queued` and `starting`, but `working` for a waiting operation, a starting subagent and `github_wait` (`AGENT_STATES`).
     The stored state of a task whose turn the platform will continue after a refusal of the model provider is `idle`, although it waits.
     The counter of active helpers takes every subagent that has not ended, a resting one included (`subagents_active` in `src/agent_hub/attention/store.py`).
     A session that was `working` when its device went offline keeps its task `working` until the device counts as failed, by default after 300 seconds (`agent_hub.failover.sweep`).
     `diagnose` answers `task_running` ("The task runs; nothing to do."), and `healthy` true when it finds nothing else, for a task that is `working` only because a subagent waits in `requested`, and also for one that is `starting` or `idle` (`agent_platform.diagnose._running`).
     It names a stuck start only of the newest session, only in `agent_starting` or `prompt_delivering`, and only after ten minutes.
     The following sections of the specification describe this built state and are corrected together with the code.
-    [spec/02-data-model.md](spec/02-data-model.md) section 2.4 gives a session's GitHub quota wait `working/github_wait` and a pending continuation `working/model_retry`.
+    [spec/02-data-model.md](spec/02-data-model.md) section 2.4 gives a session's GitHub quota wait `working/github_wait`.
     Its section 2.4.1 lets a task work for a subagent that starts or resumes and for every `accepted` or `executing` operation, a wait for checks included, and keeps a task `idle` that the runner will still continue.
-    [spec/03-api.md](spec/03-api.md) names `working/github_wait` in section 4.6.0, `working/queued` for a session without a device in section 4.6.2, and `working/github_wait` and `working/model_retry` as effects of the outbox item `session_wait` in section 6.1.
-    [spec/05-runner.md](spec/05-runner.md) section 10.7 has the task show `working/model_retry` while a continuation is due.
-    [spec/06-web.md](spec/06-web.md) section 4.0 ("One state per card") gives the state word `working` also to `working/operation`, `working/subagents` and `working/github_wait`, and builds `starting` and `paused` on the records `working/queued`, `working/starting` and `working/model_retry`.
-    The same section describes the reasons `github_wait` and `model_retry` as category `working`.
+    [spec/03-api.md](spec/03-api.md) names `working/github_wait` in section 4.6.0, `working/queued` for a session without a device in section 4.6.2, and `working/github_wait` as an effect of the outbox item `session_wait` in section 6.1.
+    [spec/06-web.md](spec/06-web.md) section 4.0 ("One state per card") gives the state word `working` also to `working/operation`, `working/subagents` and `working/github_wait`, and builds `starting` on the records `working/queued` and `working/starting`.
+    The same section describes the reason `github_wait` as category `working`.
     A count in production shows the extent (2026-12-31, around 09:00 UTC).
     The attention category `working` held 81 tasks, and 49 of them did have a session in the state `working`.
     For 18 of the other 32, a session still waiting for its start was all there was: the reason read `model_retry` for 4 and `operation` for 14.
@@ -5391,6 +5409,11 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     `measuring.source` holt je Repository einer Mess-VM den kurzlebigen Link zum Herunterladen des Commits; er ist kein gespeicherter Stand von GitHub, und auf diesem Weg erreicht kein Code den Hub.
     `pulls.skips` lädt nach einem neuen Commit, höchstens alle drei Stunden, das Archiv eines Core-Repositorys und zählt die im Code übersprungenen Tests ([ADR-3234](adr/3234-ignored-measurements-and-tests-per-repository.md)).
     Der Code geht dabei nur durch den Arbeitsspeicher; gespeichert werden Pfad, Zeile und Art ([E-67](#e-67)).
+    Der Git-Spiegel im lokalen Netz ([ADR-4717](adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)) liest GitHub neben der zentralen Synchronisierung.
+    Er holt die Git-Objekte und Refs der abgedeckten Repositories beim Start, nach einem Signal des Hubs, im regelmässigen Abgleich und für einen fehlenden Commit.
+    Ist eine App konfiguriert, fordert er je abgedecktem Repository ein Installations-Token an.
+    Er liest, solange sein Dienst läuft, auch nachdem der Hub seine Adresse nicht mehr nennt; ohne laufenden Dienst liest er nichts.
+    Die Lesung ganzer Commits durch die Runner bei GitHub bleibt daneben bestehen: als Rückfall, und als einziger Weg für nicht abgedeckte Repositories, für Geräte einer Organisation und für einen Hub ohne Adresse des Spiegels.
     Gebaut ist [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) Teil 1: die gespeicherte Entscheidung je offenem Pull Request der koordinierten Core-Repositories und ihre periodische Neubewertung aus der Agent-Datenbank, nur hinter dem Schalter `e93_agent_db_authority` (seine Umgebungen stehen in `src/agent_hub/features.json`).
     Sie bewertet die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, nicht die Bedingungen eines einzelnen Merge-Auftrags (Herkunft des Auftrags, eigene Merge-Kriterien der Arbeitsgruppe, Berechtigung, Sperre, gebundener Commit).
     Kein Verbraucher liest sie, die Agent-API bietet sie nur hinter dem Schalter `pull_decision_read` an, und die Repositories nur der Übersicht haben keine.
@@ -5427,125 +5450,39 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Mit einem geeigneten zentralen Ausführer misst und erneuert kein anderes Gerät eines der beiden; beide verlassen die Lücke gemeinsam.
     Auf dem Hub-Host läuft noch kein zentraler Ausführer.
   - Schließt: die Pull Requests von Gate 3 aus central-executor.md §13.1, dann die Aktivierung nach §13
-- Regel / Stelle: [E-87](#e-87) Aufrufe, die ihrer Art nach nicht mit einer Antwort in 100 ms enden
-  - Gebauter Stand heute: Der Live-Kanal `GET /v1/stream` und die WebSockets `/v1/device/ws`, `/v1/sessions/{session}/terminal/{request}`, `/v1/device/terminal/{request}`, `/v1/vnc/{request}` und `/v1/device/vnc/{request}` bleiben offen.
-    Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s; Terminal und Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
-    `POST /v1/device/host/request` hält die Anfrage des Geräts nach der Zulassung bis zu 20 s, bis die Brücke geantwortet hat (`agent_hub.hostbridge.routes.HOLD`).
-    `POST /v1/device/loki/query` wartet seit #2868 nur noch für einen älteren Runner auf den Log-Speicher, bis zu 20 s (`agent_hub.loki.client.TIMEOUT_SECONDS`); das ist der einzige Aufruf eines anderen Systems innerhalb einer Anfrage des Hubs.
-    Ein Gerät mit `loki.pending` bekommt sofort `pending`, der Hub fragt den Log-Speicher nach der Anfrage, und das Gerät holt die Antwort mit eigenen Aufrufen ab (`agent_hub.loki.pending`).
-    Ganze Dateien in einer Antwort, ohne Grenze ihrer Grösse: `GET /downloads/runner/{name}` und die Auslieferung des Web-Builds (`GET /assets/{name:path}`, `GET /build-manifest.json`, `GET /agents.md`, `GET /manifest.webmanifest`, `GET /sw.js`, `GET /icons/{name}`, die Seite `index.html` für jede Route von `SPA_ROUTES` und die Auffangroute `GET /{rest:path}`).
-    Grosse Körper: die Chunks von Kontexten (bis 2 MiB), Anhängen (bis 1 MiB) und Laufprotokollen (bis 256 KiB), je mit 28 B Versiegelung.
-    Ebenso 17 weitere Routen mit Körpern bis 4 MiB (`EVENT_BATCH_BYTES`), darunter `POST /v1/events`, `POST /v1/device/outbox`, `POST /v1/orgs/{org}/log`, `POST /v1/wraps` und `POST /v1/device/pr-watch`; der Bericht eines Monitor-Laufs (etwa 1,85 MiB).
-    Grosse Antworten: `GET /v1/device/pull` und `GET /v1/scopes/{scope_id}/events` (seit #2704 bis 1 MiB gespeicherter Ereignisbytes je Seite statt 4 MiB, `agent_hub.events.read.PAGE_BYTES`); die Antwort des Log-Speichers an `POST /v1/device/loki/query` (bis 16 MiB gelesen, `agent_hub.loki.client.MAX_BODY_BYTES`).
-    Listen ohne Seite oder mit grosser Seite und Anfragen, die viele Zeilen schreiben, gehören nicht hierher: sie sind gewöhnliche Aufrufe der Regel (ADR-1191 Abschnitt 4).
-    Welche Aufrufe offen sind und was ein Pull Request zeigen muss, der einen Aufruf berührt, steht in ADR-1191 Abschnitt 6.
-    Keine Ausnahme ist erteilt oder angedeutet; jede Route, Grund und Vorschlag stehen in [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5
-  - Schließt: Entscheid des Auftraggebers je Aufruf (Ausnahme oder Umbau)
 - Regel / Stelle: [E-87](#e-87) Grenzen und Timeouts des Hubs, die der Regel widersprechen
   - Gebauter Stand heute: Eine Anweisung einer Aufgabenabfrage darf 10 s dauern (`agent_hub.tasks.query.STATEMENT_TIMEOUT_MS`, [03-api.md Abschnitt 4.6](spec/03-api.md#46-tasks-and-sessions), [ADR-906](adr/906-work-management.md) §6).
     Der Pool des Hub-Prozesses hat 10 Verbindungen (die Voreinstellung `max_size` von `agent_hub.db.pool.open_pool`), und eine Anfrage wartet bis zu 30 s auf eine (`agent_hub.app.POOL_OPEN_TIMEOUT_SECONDS`, als `timeout` an `open_pool` übergeben).
     Eine wiederholte Lesung wartet bis zu 30 s, bis die erste Zeile ihres Schlüssels im Leseprotokoll steht (`agent_hub.http.readlog.FIRST_WAIT_SECONDS`); `GET /v1/health` wartet bis zu 2 s auf eine Verbindung (`agent_hub.health.routes.PROBE_TIMEOUT_SECONDS`).
-    `POST /v1/device/loki/query` eines älteren Runners wartet bis zu 20 s auf den Log-Speicher (`agent_hub.loki.client.TIMEOUT_SECONDS`).
     Beratende Sperren (`pg_advisory_xact_lock`, 55 Stellen im Python-Code von `src/agent_hub` und zwei Trigger) warten ohne Grenze, denn kein Anfrageweg setzt einen `lock_timeout`; die Audit-Sperre `AUDIT_LOCK` (`agent_hub.audit.chain.append_audit`) nimmt jede schreibende Anfrage; alle Stellen stehen in ADR-1191 Abschnitt 9.
     Die erste Lesung jedes Schlüssels im Leseprotokoll nimmt sie seit #1653 nur, wenn sie frei ist (`pg_try_advisory_xact_lock`), und wartet sonst nicht (ADR-063 Abschnitt 3, Nachtrag vom 2026-12-18).
     Aus demselben Grund wartet eine Anfrage ohne Grenze auf jede Zeilensperre (`SELECT ... FOR UPDATE`/`FOR SHARE` ohne `NOWAIT` oder `SKIP LOCKED`, ein widersprechendes `UPDATE` oder `DELETE`); nur die Anweisungen einer Aufgabenabfrage enden bei beiden Sperren nach ihrer Zeitgrenze von 10 s.
     Während die Speicherbereinigung des Betreibers (`agent-hub storage-cleanup`, [Runbook](runbooks/hub-storage.md)) einen Stapel löscht, warten die Verschiebungen des Hubs in dieses Archiv und jede aufbewahrte Änderung einer Tabelle mit Verlauf auf die Sperre dieser Tabelle, gemessen bis zu 1,3 s.
     Während `agent-hub storage-reclaim` ohne `--plain` eine Tabelle kopiert ([Runbook](runbooks/hub-storage.md) Abschnitt 4, ACCESS-EXCLUSIVE-Sperre, etwa eine Minute je GB), warten alle Leser und Schreiber dieser Tabelle mit je einer Verbindung des Pools; bei `context_chunk` dauert das 40 Minuten oder mehr, und die wartenden Anfragen können den Pool erschöpfen und den ganzen Hub anhalten.
     Während `agent-hub rebuild-projections`, auch mit `--check`, bei laufendem Hub neu berechnet ([Runbook](runbooks/export-restore.md) Abschnitt 4, `agent_hub.backup.rebuild`), hält es eine EXCLUSIVE-Sperre auf jeder nicht nur anhängenden Tabelle, und jede schreibende Anfrage auf diese Tabellen wartet ohne Grenze.
-    PERF-06 in [07-testing.md](spec/07-testing.md) lässt für die Gesundheitsprüfung des Hubs 1 s als p95 zu; PERF-03 (und PERF-05, das PERF-03 einhält, wiederholt in ADR-048 und ADR-050) setzt vom Outbox-Eintrag bis zum Browser p95 < 300 ms.
-    Ebenso setzen [03-api.md Abschnitt 5](spec/03-api.md#5-browser-live-channel) vom Empfang bis zum Browser p95 < 300 ms und [05-runner.md Abschnitt 7](spec/05-runner.md#7-terminal-recording-adr-016) vom Fenster bis zum Browser p95 < 1 s; das Terminal und der Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
-    [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (vorgeschlagen) nennt in seiner Zusammenfassung eine Antwort unter 100 ms als p95 und für seine Routen einen Test des p95 unter 100 ms und einen Alarm beim p95; beides ist gebaut.
-    Die Alarmregel `agent-hub-pulls-read-slow` ([08-monitoring.md](spec/08-monitoring.md)) meldet erst, wenn das p95 einer der vier Leserouten der Core-Pull-Requests 10 Minuten über 100 ms liegt, gemessen im Histogramm `agent_hub_pulls_read_seconds`, das weniger als die Messgrösse von E-87 erfasst (ADR-1191 Kontext).
-    [ADR-048](adr/048-outbox-push-pacing-start-to-start.md) wählt seinen Abstand der Pushes so, dass PERF-03 als p95 höchstens 240 ms bleibt.
-    Tests mit Zeitgrenzen, die der Regel widersprechen (5 s je Anfrage oder ein Perzentil statt jeder Anfrage): `tests/platform/hub/contexts/test_pr_who_timing.py` und `test_pr_who.py` (100 ms als p95 oder Median).
-    Ebenso `tests/platform/hub/mainagents/test_volume.py` und `tests/platform/hub/starts/test_volume.py` (5 s).
-    Ebenso `tests/platform/hub/pulls/routes/test_pulls_read_timing.py` und `tests/platform/hub/pulls/test_pulls_read_timing.py` (100 ms als p95 von 200 Aufrufen je Leseroute der Core-Pull-Requests oder je Lesung dahinter).
+    PERF-06 in [07-testing.md](spec/07-testing.md) lässt für die Gesundheitsprüfung des Hubs 1 s als p95 zu.
+    Tests mit Zeitgrenzen über dem Maximum der gemessenen Aufrufe: `tests/platform/hub/mainagents/test_volume.py` und `tests/platform/hub/starts/test_volume.py` (5 s).
     Dazu `tests/platform/hub/models/test_subscription_summary_rules.py` (0,5 s, 2 s und 2,5 s für die Berechnung von `GET /v1/me/subscriptions/summary`).
-    `tests/platform/hub/stream/test_terminal_e2e.py` hielt den Median von der Taste bis zum Echo über das Terminal-WebSocket bis ADR-3753 unter 1000 ms; seither gibt er diese Zeit nur aus und beurteilt keine Grenze.
-    `tests/platform/hub/stream/test_latency.py` (nicht als `timing` markiert) hielt ein Ereignis vom Empfang des Hubs bis zum Bild des Browsers bis ADR-3753 an 300 ms als p95; seither gibt er die Latenz nur aus und beurteilt keine Grenze.
-    Ebenso die End-to-End-Prüfungen `e2e/platform/perf/perf-03-event-latency.spec.ts` (300 ms als p95, `EVENT_LIMIT_MS`), `perf-03-reconnect-latency.spec.ts` (Nachholen nach dem Wiederverbinden in 5 s, `CATCH_UP_LIMIT_MS`), `perf-05-parallel-vms.spec.ts` und `perf-06-device-capacity.spec.ts` (`GET /v1/health` in 1 s als p95).
-    Die Prüfung `web/e2e/volume/page-budget.ts` liest die Zeit des Hubs aus `Server-Timing` (bis zum Beginn der Antwort) und skaliert ihre 50 ms mit der gemessenen Verlangsamung; die Liste mit Routen steht in ADR-1191 Abschnitt 9.
+    Ebenso die End-to-End-Prüfungen `perf-05-parallel-vms.spec.ts` und `perf-06-device-capacity.spec.ts` (`GET /v1/health` in 1 s als p95).
+    Die Liste dieser Stellen am Stand `fc514f6` steht in ADR-1191 Abschnitt 9; welche davon seit dem 2026-12-30 noch widersprechen, sagt [ADR-4525](adr/4525-every-endpoint-has-its-own-maximum-response-time.md) Abschnitt 9.
     Diese Zeile führt Stellen, offen als Stellen, bis ihre Reparatur gemergt ist oder der Auftraggeber entscheidet.
-    Welche Aufrufe offen sind und was ein Pull Request zeigen muss, der einen Aufruf berührt, steht in ADR-1191 Abschnitt 6.
+    Was ein Pull Request zeigen muss, der einen Aufruf berührt, steht in ADR-1191 Abschnitt 6.
     Die Dauer jeder Anfrage und jeder Anweisung misst der Hub seit Pull Request #1199 (`agent_hub.http.timing`).
-    Alarm und Ansicht für den Betreiber sind seit Pull Request #1379 die Alarmregeln `agent-hub-request-over-budget`, `agent-hub-open-call-over-budget` und `agent-hub-statement-over-budget` und das Dashboard `agent-platform-hub` ([08-monitoring.md Abschnitt 3.1](spec/08-monitoring.md#31-durations-of-hub-requests-and-statements)).
-    Die offenen Aufrufe von ADR-1191 Abschnitt 5 alarmieren getrennt in `agent-hub-open-call-over-budget`: offen heisst nicht ausgenommen.
+    Alarm und Ansicht für den Betreiber sind seit Pull Request #1379 die Alarmregeln `agent-hub-request-over-budget` und `agent-hub-statement-over-budget` und das Dashboard `agent-platform-hub` ([08-monitoring.md Abschnitt 3.1](spec/08-monitoring.md#31-durations-of-hub-requests-and-statements)).
     Das Verzeichnis der bekannten Verstösse, das ADR-1191 Abschnitt 7 verlangt, ist [hub-call-inventory.md](hub-call-inventory.md): jede Route des Hubs mit ihrem Stand, jeder gemessene Verstoss mit Zahlen, Quelle und reparierendem Pull Request.
-    `tests/platform/hub/volume/test_hub_calls_at_volume.py` (`make platform-volume`, seit Pull Request #1382) meldet seit Pull Request #3763 jede Anfrage und jede Anweisung, die bei einem Volumen wie in Produktion länger als 100 ms braucht, am Ende seiner Ausgabe und schlägt dafür nicht fehl.
-    Sein JSON-Bericht hält je Aufruf und Zelle die Zahl der Überschreitungen und ihr Maximum; die Regel von 100 ms beurteilt nach ADR-3753 allein die Messung der Antwortzeiten.
+    `tests/platform/hub/volume/test_hub_calls_at_volume.py` (`make platform-volume`, seit Pull Request #1382) meldet seit Pull Request #3763 jede Anfrage und jede Anweisung, die bei einem Volumen wie in Produktion länger als ihr Maximum braucht, am Ende seiner Ausgabe und schlägt dafür nicht fehl.
+    Sein JSON-Bericht hält je Aufruf und Zelle die Zahl der Überschreitungen und ihr Maximum; das Maximum beurteilt nach ADR-3753 allein die Messung der Antwortzeiten.
     Ein Lauf dieses Tests in CI auf einem eigenen Runner ist nicht mehr geschuldet: nach ADR-3753 tritt die getrennte Messung der Antwortzeiten an die Stelle des CI-Tests von ADR-1191 Abschnitt 7.
     Die getrennte Messung muss auch die Routen ausserhalb der Testtabelle, die Aufrufe in `KNOWN_OVER`, kalte Zellen mit leerem Seitencache und die Tabellen erfassen, die der Test leer lässt.
     Ebenso fehlt eine Grenze für gleiche teure Arbeit, die gleichzeitig mehrfach läuft.
     Ebenso fehlen ein Statement-Timeout und Pool-Einstellungen, die zur Regel passen (der Pool des Hubs wartet bis 30 s auf eine Verbindung, ein Statement-Timeout setzt nur `agent_hub.tasks.query` mit 10 s), und eine Grenze für jedes Warten auf eine Sperre in einer Anfrage (ein `lock_timeout` setzt nur `agent_hub.autofix.store`).
   - Schließt: je ein Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6 oder ein Entscheid des Auftraggebers
-- Regel / Stelle: [E-87](#e-87) Die Routen des Routings der Prompts nach Pull Request #1190: der Gerätezustand eines grossen Batches und die kalten Anfragen
-  - Gebauter Stand heute: Pull Request #1190 macht die Lesungen von hub.audit ohne passenden Index im Routing (`MAIN_SESSIONS_SQL` in `agent_hub.sessions.prompts`) und in den Prüfungen um es herum zu Index-Abfragen; den Rest repariert er nicht.
-    Gemessen je Anfrage nach ADR-1191 Abschnitt 2, vom Übergeben der Anfrage an die Anwendung bis zum letzten Byte der Antwort, am echten Hub über HTTP; je Zelle 5 Anfragen kalt (vorher 3) und 50 warm, Median und schlechteste Anfrage, der Wert vor #1190 in Klammern.
-    Volumen: 4'010'959 Audit-Zeilen, 1'864'681 Übergänge, 900'411 Prompt-Ereignisse und 7'756 Sessions in 901 Tasks, dazu ein nicht vakuumierter Rest von 10'000 Übergängen und 10'000 Audit-Zeilen.
-    Ganz kalt heisst: PostgreSQL und der Hub neu gestartet und der Seiten-Cache des Betriebssystems geleert; Audit kalt: ebenso, dann jede Tabelle und jeder Index des Schemas hub ausser hub.audit im Seiten-Cache.
-    `GET /v1/device/state` für ein Gerät mit 30 Tasks (405 Main-Sessions, 108'947 Übergänge, rund 48'000 Prompts) hält 100 ms in keiner Zelle: ganz kalt 4,5 s, schlechteste 5,6 s (29,7 s); Audit kalt 505 ms, schlechteste 676 ms (31,7 s); warm 332 ms, schlechteste 547 ms, alle 50 über 100 ms (965 ms).
-    Ursache warm (Profil einer Anfrage von 335 ms): `prompts.task_prompts` liest und baut bei jeder Anfrage alle Prompts der 30 Tasks (179 ms, davon 64 ms die Anweisung auf hub.event), das Routing braucht dazu 40 ms (`main_sessions` 25 ms, `route` 15 ms), die 30 Einträge der Sessions 41 ms; die 210 Anweisungen der Anfrage zusammen 181 ms.
-    Ursache ganz kalt (Profil einer Anfrage von 5,9 s): die Anweisung von `prompts.task_prompts` braucht 5,37 s, weil sie die Zeilen aller Prompts des Batches aus kalten Seiten von hub.event liest, die in der Reihenfolge des Empfangs über die Tabelle verteilt liegen; `MAIN_SESSIONS_SQL` braucht 153 ms für die Übergänge der 405 Main-Sessions, meist beendeter.
-    Für ein Gerät mit einem Task (15 Main-Sessions, 4'152 Übergänge) hält nur warm: 38 ms, schlechteste 61 ms (64 ms, schlechteste 153 ms); ganz kalt 470 ms (3,0 s), Audit kalt 140 ms (1,5 s).
-    `GET /v1/tasks/{task}/queue` hält nur warm: 18 ms, schlechteste 21 ms (26 ms); ganz kalt 306 ms (2,2 s), Audit kalt 96 ms, schlechteste 119 ms, 2 von 5 über 100 ms (886 ms).
-    Das Zurückziehen eines Prompts (`POST /v1/tasks/{task}/prompts/{event}/withdraw`) hält nur warm: 24 ms, schlechteste 35 ms (47 ms); ganz kalt 309 ms (1,4 s), Audit kalt 100 ms, schlechteste 150 ms, 3 von 5 über 100 ms (822 ms).
-    `POST /v1/device/outbox` mit einem Übergang `idle` hält nur warm: 38 ms, schlechteste 96 ms (36 ms, schlechteste 212 ms); ganz kalt 421 ms, schlechteste 862 ms (385 ms), Audit kalt 100 ms, schlechteste 108 ms, 2 von 5 über 100 ms (87 ms).
-    Zweite Messung (2026-12-15) mit demselben Mass und denselben Zellen: der Kopf 422a84d gegen develop 7a4f964, je auf einer Kopie desselben Bestands, vorher und nachher abwechselnd, je Zelle 5 Anfragen kalt und 50 warm; Median, p95 und schlechteste Anfrage, der Wert vor #1190 in Klammern.
-    Bestand der zweiten Messung: 4'010'980 Audit-Zeilen, 1'966'128 Übergänge, 946'853 Prompt-Ereignisse und 7'824 Sessions in 902 Tasks, dazu ein nicht vakuumierter Rest von 10'000 Übergängen und 10'000 Audit-Zeilen.
-    `POST /v1/device/outbox` mit einem Übergang `idle`, abwechselnd 20 Anfragen ganz kalt, 20 Audit kalt und 200 warm je Seite: warm 29 ms, p95 43 ms, schlechteste 87 ms (30 ms, 44 ms, 71 ms); Audit kalt 66 ms, schlechteste 89 ms (69 ms, 96 ms); ganz kalt 352 ms, schlechteste 491 ms, 20 von 20 über 100 ms (361 ms, 742 ms).
-    Nachher minus vorher im Median, mit dem 95-%-Intervall eines Bootstraps: warm −0,7 ms (−2,3 bis +1,6 ms), Audit kalt −2,9 ms (−10,0 bis +8,6 ms), ganz kalt −8,7 ms (−62,7 bis +11,0 ms); eine Verlangsamung dieser Route durch #1190 zeigt die Messung in keiner Zelle.
-    `POST /v1/device/outbox` mit einem Übergang `stopped`, der eine Main-Session beendet: warm 34 ms, p95 50 ms, schlechteste 110 ms, 1 von 50 über 100 ms (165 ms, p95 365 ms, 33 von 50 über 100 ms); Audit kalt 75 ms, schlechteste 90 ms (249 ms, 565 ms); ganz kalt 258 ms, schlechteste 324 ms, 4 von 5 über 100 ms (618 ms, 1,4 s).
-    `POST /v1/device/outbox` mit der Antwort `busy` (`session_release`) auf eine offene Freigabe: warm 26 ms, p95 34 ms, schlechteste 43 ms (27 ms, 34 ms, 49 ms); Audit kalt 78 ms, schlechteste 79 ms (69 ms, 77 ms); ganz kalt 351 ms, schlechteste 516 ms, 5 von 5 über 100 ms (403 ms, 516 ms).
-    Dieselbe Route Audit kalt nachgemessen, abwechselnd 20 Anfragen je Seite: 67 ms, p95 87 ms, schlechteste 113 ms, 1 von 20 über 100 ms (69 ms, 113 ms, 118 ms, 2 von 20); nachher minus vorher im Median −1,5 ms (95-%-Intervall −8,8 bis +6,3 ms), keine Verlangsamung gezeigt.
-    `POST /v1/device/outbox` mit einem Übergang `idle` einer Session, deren Task `move_after_turn` trägt: warm 32 ms, p95 49 ms, schlechteste 54 ms (33 ms, 49 ms, 62 ms); Audit kalt 77 ms, schlechteste 86 ms (169 ms, 180 ms); ganz kalt 490 ms, schlechteste 660 ms, 5 von 5 über 100 ms (456 ms, 626 ms).
-    Dieselbe Route ganz kalt nachgemessen, abwechselnd 20 Anfragen je Seite: 386 ms, p95 552 ms, schlechteste 769 ms, 20 von 20 über 100 ms (402 ms, 614 ms, 777 ms); nachher minus vorher im Median −16,4 ms (95-%-Intervall −117,0 bis +94,2 ms), keine Verlangsamung gezeigt, bei grosser Streuung der kalten Anfragen.
-    `GET /v1/sessions/{session}` einer Main-Session des Batches: warm 12 ms, p95 18 ms, schlechteste 21 ms (13 ms, 18 ms, 21 ms); Audit kalt 46 ms, schlechteste 53 ms (98 ms, 115 ms); ganz kalt 112 ms, schlechteste 144 ms, 4 von 5 über 100 ms (181 ms, 201 ms).
-    `GET /v1/me/orchestrator` eines Nutzers, dessen gehosteter Orchestrator 16 Main-Sessions hat: warm 24 ms, p95 28 ms, schlechteste 37 ms (32 ms, 36 ms, 41 ms); Audit kalt 56 ms, schlechteste 60 ms (609 ms, 857 ms); ganz kalt 115 ms, schlechteste 259 ms, 4 von 5 über 100 ms (910 ms, 1,0 s).
-    Ursache der kalten Zellen dieser Routen ausser dem Gerätezustand mit 30 Tasks: noch nicht bestimmt, denn keine ihrer kalten Anfragen ist profiliert.
-    Reparatur des Gerätezustands, Pull Request #1341: Der Hub speichert die Starts des Routings (`hub.prompt_route_start`): eine Main-Session, deren Vorgängerin beendet ist (`stopped`/`failed`) und ihr nichts übergibt, aufgezeichnet, wenn jede Main-Session vom neuesten gültigen Start davor (ohne einen solchen: von der ersten Main-Session des Tasks) bis zu ihrer Vorgängerin beendet ist.
-    Ein Start bleibt einer nur, solange nichts vor ihm hinzukommt: kein Prompt mit einer Empfangszeit vor ihm (ein Follow-up liest seine Zeit vor seinem Commit, und eine Main-Session entsteht auch ausserhalb der Prompt-Sperre des Tasks; `POST /v1/events` nimmt gar keine Sperre des Tasks) und keine Main-Session vor ihm.
-    Darum trägt jeder Start seinen Fingerabdruck (`seq_mark`, die höchste `scope_seq` der Prompts des Tasks, und `sessions_before`), und ein Leser nimmt ihn nur, solange kein Prompt über der Marke vor ihm empfangen wurde und die Zahl der Main-Sessions vor ihm gleich ist; Events eines Scopes committen in der Ordnung ihrer `scope_seq` (Review 1 von #1341).
-    Marke und Prüfung zählen nur die Prompts im Scope der Workgroup des Tasks, denn `scope_seq` zählt je Scope und das Routing liest nur diese Prompts; ein Prompt-Ereignis eines anderen Scopes, das den Task nennt, höbe die Marke sonst in eine fremde Zählung (Review 2 von #1341).
-    Er schreibt einen Start in der Transaktion, die die nächste Main-Session anlegt oder die Vorgängerin beendet, und überspringt einen Task, dessen Prompt-Sperre ein Follow-up hält; die Migration füllt die Starts nach einer gescheiterten Session nach, der Job `prompts.route_starts` die übrigen der Geschichte.
-    `prompts.routing_of` routet die Main-Sessions des Geräts vom neuesten gültigen Start vor ihnen an, liest die Prompts eines Tasks seit diesem Start aus dem Index `event_task_prompt_route` allein, und die Felder der Einträge der Sessions (Profil, `orchestrator_kept`, `resume_from`, `overflowed_sessions`) liest er für alle Sessions in einer Lesung statt je Session; die Antwort ist dieselbe.
-    Messung am Endstand von #1341 (2026-12-16, lokal; Kopf 517dbfd mit der Bindung an den Scope der Workgroup gegen develop e7946a8) mit demselben Mass, je auf einer Kopie desselben Bestands, vorher und nachher abwechselnd; Median, p95 und schlechteste Anfrage, der Wert vorher in Klammern.
-    Warm 50 Anfragen (beim Zurückziehen, bei `stopped` und bei der Freigabe 15, weil jede Anfrage eine eigene Session oder einen eigenen Prompt braucht); kalt 20 Anfragen je Seite, wo der Wert nahe 100 ms liegt, sonst 5 oder 10.
-    Bestand: eine Task mit den Test-Helfern des Hubs gebaut (14 Main-Sessions zu je 115 Zügen, 12 `stopped`, 2 `failed`, die letzte `idle` mit einem wartenden Prompt) und in SQL 619-mal kopiert.
-    Das sind 4'072'203 Audit-Zeilen, 2'060'960 Übergänge, 1'007'500 Prompt-Ereignisse, 8'680 Sessions in 620 Tasks, dazu ein nicht vakuumierter Rest von 10'000 Übergängen und 10'000 Audit-Zeilen; das Gerät hat 30 Tasks, 420 Main-Sessions, 99'240 Übergänge und 48'750 Prompts.
-    Für die schreibenden Routen kommen 150 Tasks anderer Geräte hinzu, deren neueste Main-Session beendet ist (ein Follow-up legt dort eine Main-Session an), und ein gehosteter Orchestrator des Schreibers mit den 14 Main-Sessions einer kopierten Task.
-    `GET /v1/device/state` dieses Geräts: warm 54 ms, p95 68 ms, schlechteste 75 ms, 0 von 50 über 100 ms (296 ms, 349 ms, 422 ms, 50 von 50); Audit kalt 123 ms, p95 138 ms, schlechteste 144 ms, 19 von 20 (433 ms, 454 ms, 480 ms, 20 von 20); ganz kalt 218 ms, p95 267 ms, schlechteste 289 ms, 20 von 20 (4,7 s, 6,5 s, 6,7 s).
-    `GET /v1/tasks/{task}/queue`: warm 19 ms, p95 24 ms (20 ms, 24 ms); Audit kalt 41 ms, schlechteste 58 ms (45 ms, 49 ms); ganz kalt 78 ms, p95 110 ms, schlechteste 113 ms, 2 von 20 (213 ms, 337 ms, 344 ms, 19 von 20).
-    `GET /v1/sessions/{session}` einer Main-Session des Geräts: warm 9 ms, p95 16 ms (9 ms, 21 ms); Audit kalt 41 ms, schlechteste 57 ms (37 ms, 46 ms); ganz kalt 102 ms, p95 117 ms, schlechteste 117 ms, 11 von 20 (95 ms, 115 ms, 119 ms, 8 von 20).
-    `GET /v1/me/orchestrator`: warm 11 ms, p95 13 ms (14 ms, 16 ms); Audit kalt 40 ms, schlechteste 43 ms (44 ms, 60 ms); ganz kalt 83 ms, p95 121 ms, schlechteste 133 ms, 4 von 20 (167 ms, 241 ms, 241 ms, 20 von 20).
-    `POST /v1/tasks/{task}/prompts` an eine lebende Main-Session: warm 53 ms, p95 66 ms, schlechteste 77 ms (59 ms, 76 ms, 80 ms); Audit kalt 89 ms, p95 111 ms, schlechteste 115 ms, 5 von 20 (97 ms, 120 ms, 120 ms, 8 von 20); ganz kalt 277 ms, p95 394 ms, 10 von 10 (457 ms, 495 ms, 10 von 10).
-    Dieselbe Route, die eine Main-Session anlegt: warm 70 ms, p95 83 ms, schlechteste 148 ms, 1 von 50 (70 ms, 85 ms, 88 ms, 0 von 50); Audit kalt 109 ms, p95 119 ms, schlechteste 121 ms, 15 von 20 (107 ms, 126 ms, 132 ms, 15 von 20); ganz kalt 380 ms, p95 424 ms, 10 von 10 (505 ms, 561 ms, 10 von 10).
-    `POST /v1/tasks`: warm 46 ms, p95 62 ms, schlechteste 113 ms, 1 von 50 (45 ms, 58 ms, 86 ms, 0 von 50); Audit kalt 94 ms, p95 124 ms, schlechteste 134 ms, 8 von 20 (98 ms, 128 ms, 133 ms, 8 von 20); ganz kalt 147 ms, p95 190 ms, schlechteste 196 ms, 19 von 20 (138 ms, 184 ms, 204 ms, 20 von 20).
-    `POST /v1/tasks/{task}/prompts/{event}/withdraw` eines wartenden Prompts des Geräts: warm 22 ms, p95 25 ms (30 ms, 36 ms); Audit kalt 39 ms, schlechteste 54 ms (47 ms, 53 ms); ganz kalt 98 ms, p95 110 ms, schlechteste 120 ms, 7 von 20 (201 ms, 244 ms, 312 ms, 19 von 20).
-    `POST /v1/device/outbox` mit einem Übergang `idle`: warm 22 ms, p95 32 ms, schlechteste 42 ms (23 ms, 34 ms, 39 ms); Audit kalt 66 ms, schlechteste 76 ms (80 ms, 99 ms); ganz kalt 99 ms, p95 145 ms, schlechteste 157 ms, 9 von 20 (227 ms, 308 ms, 332 ms, 19 von 20).
-    `POST /v1/device/outbox` mit der Antwort auf eine Freigabe (`session_release`): warm 25 ms, p95 34 ms (33 ms, 36 ms); Audit kalt 62 ms, schlechteste 72 ms (57 ms, 78 ms); ganz kalt 96 ms, p95 129 ms, schlechteste 140 ms, 7 von 20 (172 ms, 312 ms, 316 ms, 19 von 20).
-    `POST /v1/device/outbox` mit einem Übergang `stopped`, der eine Main-Session beendet: warm 51 ms, p95 65 ms, schlechteste 70 ms (64 ms, 70 ms, 71 ms); Audit kalt 67 ms, p95 98 ms, schlechteste 114 ms, 1 von 20 (79 ms, 107 ms, 111 ms, 4 von 20); ganz kalt 191 ms, p95 241 ms, 5 von 5 (313 ms, 346 ms, 5 von 5).
-    Keine Zelle wurde langsamer, als das Rauschen erklärt: das 95-%-Intervall (Bootstrap) des Unterschieds der Mediane schliesst in jeder Zelle null ein oder liegt darunter, am höchsten `POST /v1/tasks` ganz kalt mit +9,6 ms (−12,3 bis +34,5 ms) und `GET /v1/sessions/{session}` ganz kalt mit +6,9 ms (−7,4 bis +14,7 ms).
-    Offen über 100 ms bleiben nach #1341: der Gerätezustand Audit kalt und ganz kalt; ganz kalt die Warteschlange (2 von 20), die Session (11 von 20), der Orchestrator (4 von 20), das Zurückziehen (7 von 20), `idle` (9 von 20), die Freigabe (7 von 20) und `stopped` (5 von 5).
-    Ebenso das Follow-up Audit kalt und ganz kalt, mit und ohne neue Main-Session, und mit ihr warm in einer von 50 Anfragen; `POST /v1/tasks` warm in einer von 50, Audit kalt und ganz kalt; `stopped` Audit kalt in einer von 20.
-    Ganz kalt liest eine Anfrage des Gerätezustands die Seiten von rund 85 Anweisungen über viele Tabellen und Indexe und die Einträge des Katalogs für eine frische Verbindung von der Platte.
-    Audit kalt bleiben die Lesungen von hub.audit (die Refusals der Main-Sessions und die Prüfungen der übrigen Abschnitte) aus kalten Indexseiten; die Ursache der übrigen kalten Zellen ist nicht bestimmt, denn keine ihrer Anfragen ist profiliert.
-    Reparatur der übrigen kalten Zellen: je Route ein Profil der kalten Anfrage, das die Ursache bestimmt; die Reparatur folgt aus ihm.
-    Das sind offene Verstösse gegen E-87, keine Ausnahme; sie stehen nicht in ADR-1191 Abschnitt 5 oder 9 (ADR-1191 Abschnitte 5 und 6)
-  - Schließt: je ein eigener Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
-- Regel / Stelle: [E-87](#e-87) Vom Pull Request zu seiner Aufgabe: `GET /v1/me/pr-involvement` und `agent-platform pr responsible` (Auftrag des Owners vom 2026-12-16)
-  - Gebauter Stand heute: Pull Request #1370 liest die Rechte aller genannten Workgroups in einer Anweisung (`agent_hub.orgs.rights.readable_wgs`; `rights.can` nur für eine bekannte Workgroup ohne eigenen Zugang, die Freigabe an den Support) und alle genannten Stellen in einer Lesung (`agent_hub.contexts.involvement.read_places`).
-    Das sind je eine Anweisung für die Links, die Beteiligungszeilen, die Tasks und ihre Sessions und die Fakten der Links einmal für alle statt je Workgroup, Stelle und Task; die Antworten bleiben dieselben, ein Test vergleicht sie auf erzeugten Daten mit dem Code davor.
-    Das Werkzeug las die Profilereignisse einer Organisation zweimal (`GET /v1/scopes/{org}/events`, je ein Zwischenspeicher der Namen in `agent_platform.involvement.read` und `agent_platform.prwho.pr_responsible`); jetzt einmal.
-    Gemessen lokal (2026-12-16) nach ADR-1191 Abschnitt 2 vom Senden der Anfrage bis zum letzten Byte, am echten Hub über HTTP: der Kopf von #1370 gegen develop 907b1e0, je auf einer Kopie desselben Bestands, vorher und nachher abwechselnd; Median, p95 und schlechteste Anfrage, der Wert vorher in Klammern.
-    Bestand: eine Organisation mit 8 Workgroups und 48 Tasks, 401 Pull Requests mit 401 Links und 806 Beteiligungszeilen, 4'000'000 Audit-Zeilen; jede Anfrage nennt 10 Stellen, warm jede Anfrage einen anderen Pull Request.
-    `GET /v1/me/pr-involvement`: warm 12,7 ms, p95 16,1 ms, schlechteste 16,7 ms, 0 von 50 über 100 ms (14,9 ms, 19,7 ms, 20,6 ms); Audit kalt 37,6 ms, p95 45,3 ms, 0 von 20 (42,7 ms, 54,4 ms); ganz kalt 43,1 ms, p95 51,6 ms, schlechteste 61,0 ms, 0 von 20 (47,3 ms, 65,4 ms, 66,2 ms).
-    Anweisungen je Anfrage 23 bis 32 (49 bis 58); ganz kalt kostet jede rund 1 ms, weil eine frische Verbindung ihren Plan und den Katalog erst lädt.
-    `agent-platform pr responsible` von Anfang bis Ende gegen den lokalen Hub, je 20 Läufe: 6 Anfragen (7), Wanduhr 236 ms, p95 251 ms (246 ms, 269 ms); die Anfragen 36 ms (43 ms), das Werkzeug 202 ms (204 ms), davon der Import von `agent_platform.cli` 102 ms und der Parser aller Befehle 18 ms.
-    Offen über 100 ms bleibt der Befehl als Ganzes, durch das Werkzeug selbst; jede Anfrage des Hubs darin hält 100 ms.
-    Offen für eigene Pull Requests: die festen Kosten jeder signierten Anfrage, ein Zwischenspeicher der Logs und Wraps im Werkzeug und ein Werkzeug, das nur die Module seines Befehls lädt.
-    Die festen Kosten sind die Nonce (einfügen, alte löschen), die Prüfung der Orchestrator-Session beim Schlüssel und `last_used_at`: drei Transaktionen und 13 der 35 Anweisungen, die die Datenbank für eine Anfrage dieser Route protokolliert.
-    Seit DFXswiss/agent#1499 und #1510 ist die Nonce eine Anweisung im Autocommit, die nicht auf das Schreiben auf die Platte wartet und keine alten Nonces mehr löscht; offen bleiben die Prüfung beim Schlüssel und `last_used_at`.
-  - Schließt: der Befehl in 100 ms, mit den drei offenen Pull Requests und Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
+- Regel / Stelle: [E-87](#e-87) `POST /v1/device/outbox` mit einem Übergang `idle` einer Session, deren Task `move_after_turn` trägt: ganz kalt über dem Maximum
+  - Gebauter Stand heute: Gemessen am 2026-12-15 mit #1190 nach ADR-1191 Abschnitt 2, am echten Hub über HTTP, bei 4'010'980 Audit-Zeilen und 1'966'128 Übergängen; warm und Audit kalt höchstens 86 ms.
+    Ganz kalt (PostgreSQL und der Hub neu gestartet, der Seiten-Cache des Betriebssystems geleert): 386 ms, p95 552 ms, schlechteste 769 ms von 20 Anfragen; das Maximum des Endpunkts ist 500 ms.
+    Seit #1341 (gespeicherte Starts des Routings) ist diese Zelle nicht neu gemessen; der Übergang `idle` ohne `move_after_turn` braucht seither ganz kalt höchstens 157 ms.
+    Die Ursache der kalten Zelle ist nicht bestimmt, denn keine ihrer Anfragen ist profiliert.
+  - Schließt: eine neue Messung der Zelle innerhalb des Maximums oder ein eigener Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
 - Regel / Stelle: [E-34](#e-34), [A20](#a-20) CI-Runner
   - Gebauter Stand heute: Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss
   - Schließt: Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions))

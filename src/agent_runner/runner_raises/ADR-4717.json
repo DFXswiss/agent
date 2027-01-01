@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "the runner names the repository of a checkout, a bundle or a merge to the hub and reads its commits from the Git mirror first; an older runner reads every commit from GitHub"}

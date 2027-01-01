@@ -1,6 +1,6 @@
 """E-87 / ADR-1191 for the pages and totals of two lists of a task (#2825; inventory entry
 docs/platform/hub-call-inventory/P-PR2825.md): `GET /v1/tasks/{task}/worklogs` and `GET /v1/tasks/{task}/links` answer
-within 100 ms, each single request, and so does each of their statements, on a task at the bounds of both lists.
+within the maximum, each single request, and so does each of their statements, on a task at the bounds of both lists.
 
 The volume, seeded as marked fixture setup (`tests/platform/hub/statement_budget.py`): `TASKS` further tasks of the
 scene's workgroup with `PER_TASK` voided logs and up to `LINKS_PER_TASK` links each, and the measured task with more
@@ -22,7 +22,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.tasks import links
 from agent_hub.watchers.store import OPEN_MAX
 from agent_hub.worklogs import store
@@ -34,8 +34,8 @@ from tests.platform.hub.quiet import quiet
 from tests.platform.hub.whiteboards.support import Board
 from tests.platform.hub.worklogs.support import capture
 
-BOUND_MS = 100.0
-"""ADR-1191 section 1: every call and every statement within 100 ms, each single one."""
+BOUND_MS = maximum.DEFAULT_MS
+"""ADR-1191 section 1: every call and every statement within the maximum, each single one."""
 RUNS = 20
 TASKS = 4_000
 PER_TASK = 50
@@ -131,7 +131,7 @@ def seeded(board: Board, migrated_db: HubDatabase) -> str:
 
 
 @pytest.mark.timing
-def test_the_pages_and_totals_answer_within_100_ms_at_volume(
+def test_the_pages_and_totals_answer_within_the_maximum_at_volume(
     board: Board, seeded: str, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call

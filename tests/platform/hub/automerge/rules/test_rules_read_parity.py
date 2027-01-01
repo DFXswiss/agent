@@ -484,7 +484,7 @@ def light_world(rng: random.Random, config: bytes | None) -> FakeGitHub:
             "conclusion": pair[1],
             "created_at": "2026-12-15T10:00:00Z",
         }
-        for ident in range(rng.randint(0, 3))
+        for ident in range(1, 1 + rng.randint(0, 3))
     ]
     runs = [
         {"id": ident, "name": rng.choice(("check", "static")), "status": "completed", "conclusion": "success"}

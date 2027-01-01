@@ -1,7 +1,8 @@
 // The reads of the list pages of the merge views (the grants, the managers and the decision history): the hub's pages
 // in their order, one after the other while the reader scrolls. A page that could not be read leaves the rows read
 // before it, with "Try again" at the end of the list (`FullListPage`); a first page that could not be read has it in
-// place of the rows (`ListState`, `reload`).
+// place of the rows (`ListState`, `reload`). A page that hears of a change by a live frame reads the pages it shows again
+// without taking them away meanwhile (`refresh`).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { requestErrorCode } from '../../core/requests/client';
 
@@ -38,6 +39,9 @@ export interface HubPages<P> {
   readonly loadMore: () => void;
   /** Reads the list again from its first page. */
   readonly reload: () => void;
+  /** Reads as many pages again as are shown and puts them in their place at once; until then, and when a read fails, the
+   *  rows shown stay. For the news of a live frame. */
+  readonly refresh: () => void;
 }
 
 interface State<P> {
@@ -77,11 +81,44 @@ export function useHubPages<P extends HubPage>(
       live = false;
     };
   }, [key, on, round]);
+  const newest = useNewestRead();
   const reload = useCallback(() => {
+    newest(); // the answer of a `refresh` under way is of the list before this one
     setState(null);
     setRound((value) => value + 1);
-  }, []);
+  }, [newest]);
   const own = state !== null && state.key === key ? state : null;
+  const shown = useRef(own);
+  useEffect(() => {
+    shown.current = own;
+  });
+  const refresh = useCallback(() => {
+    const { key: list, load: read } = reads.current;
+    const before = shown.current;
+    if (read === null) return;
+    const mine = newest();
+    if (before === null || before.code !== null) {
+      // nothing is shown yet: the first page again, in place of one that is under way or could not be read
+      setRound((value) => value + 1);
+      return;
+    }
+    const again = async (): Promise<P[]> => {
+      const first = await read(null, null);
+      const found = [first];
+      // as many as are shown by now: the reader may have scrolled on meanwhile
+      while (found.at(-1)!.next !== null && found.length < (shown.current?.pages.length ?? 0)) {
+        found.push(await read(found.at(-1)!.next, first));
+      }
+      return found;
+    };
+    again().then(
+      (pages) => {
+        if (!mine()) return;
+        setState((now) => (now?.key === list ? { key: list, pages, code: null, loading: false, failed: false } : now));
+      },
+      () => undefined,
+    );
+  }, [newest]);
   const next = own?.pages.at(-1)?.next ?? null;
   const loadMore = useCallback(() => {
     const read = reads.current.load;
@@ -90,7 +127,7 @@ export function useHubPages<P extends HubPage>(
     setState(asked);
     // a further page lands only on the pages it was read for: a new first page, of another filter or of this one again,
     // stays as it is
-    const put = (value: State<P>) => setState((shown) => (shown === asked ? value : shown));
+    const put = (value: State<P>) => setState((now) => (now === asked ? value : now));
     read(next, own.pages[0]!).then(
       (page) => put({ ...own, pages: [...own.pages, page], loading: false, failed: false }),
       () => put({ ...own, loading: false, failed: true }),
@@ -105,5 +142,6 @@ export function useHubPages<P extends HubPage>(
     failed: own?.failed === true,
     loadMore,
     reload,
+    refresh,
   };
 }

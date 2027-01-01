@@ -60,9 +60,12 @@ from agent_hub.automerge.conditions import (
     classed,
     method_of,
     owned,
+    released,
 )
 from agent_hub.automerge.rules import checks as check_rules
+from agent_hub.automerge.rules.paths import RULES_ONLY
 from agent_hub.mergepolicy import constraints
+from agent_hub.mergepolicy import kept as kept_words
 from agent_hub.mergepolicy.assess import AUTHORIZING, MAIN_DIRECT_ORDER, RELEASE_ORDER, Inputs
 from agent_hub.mergepolicy.contract import Assessment, Rule
 
@@ -113,10 +116,13 @@ PLACES: Mapping[str, str] = {
     "release_gate": "release_gate",
     "migrations": "migrations",
     "protected_path": "protected_paths",
+    "rules_mixed": "rules_alone",
+    "rules_release": "rules_released",
     "not_eligible": "change_class",
     NOT_ADMIN: "by_admin",
     # the workgroup
     "merge_criteria": "criteria_kept",
+    **dict.fromkeys(kept_words.BLOCKERS.values(), "criteria_kept"),
     "constraints_unjudged": "criteria_kept",
     "branch_protected": "base_free",
     "merge_verdicts_unread": "verdicts",
@@ -158,6 +164,7 @@ PLACES: Mapping[str, str] = {
     "link_conditions": "last_attempt",
     "link_opened": "last_attempt",  # an owner's merge a link that is open again takes over (ADR-695)
     "owner_changed": "same_policy",  # a merge owner's exemption that no longer holds: assessed again (ADR-695)
+    "review_rule_changed": "same_policy",  # Review 2 no longer follows the merge: assessed again (ADR-1153)
     "github_refused": "last_attempt",
     "workflows_permission_missing": "last_attempt",  # ADR-1759 section 3: GitHub's refusal of a workflow change
     # a refusal that may hide a merge waits for the hub's own facts (`merging.executor.UNCONFIRMED`, KONZEPT E-93); it
@@ -168,10 +175,14 @@ PLACES: Mapping[str, str] = {
     "attempts_exhausted": "last_attempt",
     "unclear": "last_attempt",  # GitHub gave the merge no clear answer (`merging.executor.UNCLEAR`)
     "cancelled": "last_attempt",
-    "superseded": "last_attempt",  # ended for the merge of a person's own account (`merging.requests._end_stopped`)
+    "superseded": "last_attempt",  # ended for the merge a person asked for (`merging.requests.SUPERSEDED`)
     "refused": "last_attempt",
     "outdated": "last_attempt",
     "stopped": "last_attempt",
+    # the hub takes the base in before the merge (ADR-1660 section 4): it runs while the request waits, then opens
+    **dict.fromkeys(("base_taking", "base_place", "base_session", "base_unread", "base_unconfirmed"), "last_attempt"),
+    **dict.fromkeys(("base_rounds", "base_unwritable", "base_unverified", "base_refused"), "last_attempt"),
+    **dict.fromkeys(("base_unknown", "base_occupied", "base_unsent", "base_lost"), "last_attempt"),
     # the GitHub approval of a release (ADR-1821 section 7): `last_attempt` runs while the request waits for it
     "github_approval_pending": "last_attempt",
     "review_not_connected": "last_attempt",
@@ -235,6 +246,14 @@ ATTEMPT_REASONS = frozenset(
         "act_unclear",
         "act_unanswered",
         "act_unconfirmed",
+        "base_rounds",
+        "base_unwritable",
+        "base_unverified",
+        "base_refused",
+        "base_unknown",
+        "base_occupied",
+        "base_unsent",
+        "base_lost",
     }
 )
 """The reasons of an ended merge request that say something no other entry says (`link_conditions` is none of them: it
@@ -242,7 +261,18 @@ holds no merge of auto-merge, and the entries of the extra conditions say which 
 not hold)."""
 RULE_REASON = "rule_"
 """The prefix of the reason that names a protection rule the hub does not know (`automerge.release_hold.RULE`)."""
-WAIT_REASONS = frozenset({"github_approval_pending", "merge_unconfirmed", "merge_unconfirmed_workflows"})
+WAIT_REASONS = frozenset(
+    {
+        "github_approval_pending",
+        "merge_unconfirmed",
+        "merge_unconfirmed_workflows",
+        "base_taking",
+        "base_place",
+        "base_session",
+        "base_unread",
+        "base_unconfirmed",
+    }
+)
 """The reasons a queued merge request waits for that no other entry says."""
 RELEASE_WAIT_REASONS = frozenset({"facts_pending"})
 """The reasons only a queued release waits for that no other entry says: `fresh_facts` is of the facts of the head,
@@ -397,6 +427,8 @@ class Source:
     reviews: tuple[Review, ...] = ()
     kept: tuple[tuple[str, bool | None], ...] = ()
     """`constraints.kept_states` of the workgroup."""
+    kept_state: str = kept_words.CURRENT
+    """What the hub keeps for the workgroup's newest settings event (`agent_hub.mergepolicy.kept`)."""
     facts: tuple[tuple[str, bool | None], ...] = ()
     """`constraints.fact_states` of the head."""
     green_asked: bool = False
@@ -436,6 +468,10 @@ def _migration_word(facts: Facts) -> str:
     return "untouched" if untouched else facts.migrations
 
 
+def _rules_word(facts: Facts) -> str | None:
+    return None if facts.rules_files == RULES_ONLY else "untouched"
+
+
 WORDS: Mapping[str, Callable[[Facts], str | None]] = {
     "review1": lambda facts: facts.review1,
     "review2": lambda facts: facts.review2,
@@ -444,6 +480,7 @@ WORDS: Mapping[str, Callable[[Facts], str | None]] = {
     "checks_without_ci": lambda facts: facts.checks,
     "migrations": _migration_word,
     "merge_method": method_of,
+    "rules_release": _rules_word,
 }
 """The state word of the fact behind a rule, kept with its outcome."""
 HOLD = "hold"
@@ -451,11 +488,18 @@ HOLD = "hold"
 BY_OWNER = "by_owner"
 """The word kept with `not_admin` and `protected_path` of a pull request of a person whose pull requests the hub merges
 at once (`agent_hub.automerge.owners`): the entry shows `from_owner`, not a free path or an admin."""
+BY_RELEASE = "by_release"
+"""The word kept with `not_admin` of nobody's pull request whose rules documents an admin of the repository released at
+this head (`agent_hub.automerge.rulesrelease`): the entry shows `rules_released`, not an admin."""
 
 
-def stored(found: Assessment, inputs: Inputs, head_sha: str, base: str) -> dict[str, Any]:
+def stored(
+    found: Assessment, inputs: Inputs, head_sha: str, base: str, release: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
     """The rules of an assessment as `hub.core_pull_decision.rules` keeps them, with the head and the base they judged:
-    codes and words only (E-67)."""
+    codes and words only (E-67). Where Review 2 follows the merge while an admin's `release` stands
+    (`agent_hub.automerge.mergereleases.shown`), its level, the ID of its person and its time are kept as `release`, so
+    the entry names the release the decision was taken with, never one that came later."""
     facts = inputs.facts
     rules: list[list[str | None]] = []
     for rule in found.rules:
@@ -470,18 +514,22 @@ def stored(found: Assessment, inputs: Inputs, head_sha: str, base: str) -> dict[
         rules.append([rule.code, rule.outcome, word])
     if found.stage == FEATURE and facts is not None:
         # the class is the authorization of the feature stage, not one of its rules (`assess`); while the hub merges
-        # every finished pull request by itself it holds nothing (`Conditions.self_merge`), nor for an owner's
+        # every finished pull request by itself it holds nothing (`Conditions.self_merge`), nor for an owner's or a
+        # released change of rules documents
         holds = classed(facts)
         word = facts.change_class if holds else class_reason(facts)
-        lifted = "not_applicable" if inputs.conditions.self_merge is True or owned(facts) else "fail"
-        rules.append(["not_eligible", "pass" if holds else lifted, word])
+        free = inputs.conditions.self_merge is True or owned(facts) or released(facts)
+        rules.append(["not_eligible", "pass" if holds else "not_applicable" if free else "fail", word])
         # whose pull request it is authorizes the merge as the class does (`assess.AUTHORIZING`)
         if owned(facts):
             rules.append([NOT_ADMIN, "pass", BY_OWNER])
+        elif released(facts) and facts.from_admin is not True:
+            rules.append([NOT_ADMIN, "pass", BY_RELEASE])
         else:
             rules.append([NOT_ADMIN, "pass" if facts.from_admin is True else "fail", None])
-    kept = {"head": head_sha, "base": base, "stage": found.stage, "authorization": found.authorization}
-    return {**kept, "rules": rules}
+    kept = {"head": head_sha, "base": base, "stage": found.stage, "authorization": found.authorization, "rules": rules}
+    follows = any(rule[:2] == ["review2", "not_applicable"] for rule in rules)
+    return {**kept, "release": dict(release)} if release is not None and follows else kept
 
 
 HELD, UNASKED = "held", "unasked"
@@ -642,15 +690,15 @@ DRIVER_WAITS = (
     "checks_pending", "checks_held", "light_missing", "fork_head", "auto_fix", "conflict_list", "rerun_pending",
     "turn_open", "no_change_yet", "merge_unknown", "review_running", "quick_running", "work_running", "fix_running",
     "other_job", "person_asked", "person_wait", "ready_pending", "merge_pending", "change_unread", "carry_pending",
-    "review2_unread", "silent", "person_merge", "earlier_open", "not_read_yet", "read_failed", "read_throttled",
+    "review2_unread", "silent", "person_merge", "earlier_open", "heavy_queue", "base_red", "session_asked",
+    "review_waits_device", "rounds_pause", "not_read_yet", "read_failed", "read_throttled",
 )  # fmt: skip
 """The reasons of its waits (`machine.WAITS`) and of a read the hub could not make (`automerge.reads`)."""
 DRIVER_LATE = ("carry_pending", "change_unread", "light_missing", "merge_unknown", "review2_unread", "silent")
 """The causes of a late start (`machine.LATE_CAUSES`)."""
-DRIVER_PERSON = frozenset(
-    {"driver_job_ask", "driver_waits_person_asked", "driver_waits_person_wait", "driver_waits_person_merge"}
-)
-"""What only a person ends."""
+DRIVER_PERSON = frozenset({"driver_waits_person_asked", "driver_waits_person_wait", "driver_waits_person_merge"})
+"""What only a person ends. The job `ask` is none of it: a session gets it and looks for another way out (ADR-4700
+point 7)."""
 
 FOUND: frozenset[str] = frozenset(
     {
@@ -666,6 +714,7 @@ FOUND: frozenset[str] = frozenset(
         "no_conflict", "conflict", "conflict_unjudged", "method_merge", "method_squash", "no_method",
         "text_ok", "text_broken",
         "review_clean", "review_blocked", "review_missing", "review_follows", "review_found",
+        "review_released_pull", "review_released_task",
         "reviews_not_asked", "no_blockers", "blockers", "blockers_after",
         "harm_build", "harm_regression", "harm_security", "harm_data", "harm_money", "harm_rule", "harm_false_rule",
         "verdict_ok", "verdict_by_reviews", "verdict_failed", "verdict_pending", "verdict_missing",
@@ -679,6 +728,7 @@ FOUND: frozenset[str] = frozenset(
         "gate_passed", "gate_failed", "gate_pending", "gate_missing", "gate_none",
         "migrations_ok", "migrations_untouched", "migrations_failed", "migrations_pending", "migrations_missing",
         "paths_free", "paths_protected",
+        "rules_apart", "rules_mixed", "rules_untouched", "rules_released", "rules_not_released",
         "class_markdown", "class_tests", "class_bugfix", "class_feature_off", "class_ordered", "class_none",
         "class_unproven",
         "criteria_kept", "criteria_missing", "base_free", "base_protected", "not_asked", "verdicts_asked",
@@ -731,14 +781,21 @@ class Tree:
         self.current = judged and same_base
         """The stored rules judged exactly the current commit for the current base."""
         fresh = self.current and "facts" not in _outcomes(rules) and bool(rules.get("rules"))
-        self.fresh = fresh
-        """The decision judged fresh facts of the current commit for the current base."""
         # a row of the hub from before the flag holds no view: its decision alone counts until the next one is stored
         kept = shown.get("head") == source.head_sha and shown.get("base") == source.base and "refreshing" in shown
+        # a view without a time beside judged facts: the background found them built for another base
+        # (`agent_hub.evaluation.decide.view_of`), so nothing they say is shown, also not the stage
+        elsewhere = fresh and kept and source.shown_at is None
+        self.fresh = fresh and not elsewhere
+        """The decision judged fresh facts of the current commit for the current base."""
         found = shown if kept else (rules if fresh else {})
         self.refreshing = found.get("refreshing") is True
         """The hub reads the facts behind `rules` again, as the background stored it."""
         self.rules: dict[str, tuple[str, str | None]] = _outcomes(found)
+        release = found.get("release")
+        self.release: Mapping[str, Any] | None = release if isinstance(release, Mapping) else None
+        """The admin's release the shown outcomes were taken with (`stored`): None without one, then the setting of the
+        repository and base says that Review 2 follows."""
         self.excused: Excused = {
             (kind, ident, status, conclusion): (outcome, word)
             for kind, ident, status, conclusion, outcome, word in found.get("excused", ())
@@ -751,7 +808,8 @@ class Tree:
         self.facts_at = source.shown_at if kept else (source.facts_at if fresh else None)
         """When the facts behind `rules` were built; None while the hub never read any of this head for this base."""
         self.path_known = self.facts_at is not None and found.get("stage") in STAGE_RULES
-        stage = found.get("stage") if self.path_known else (rules.get("stage") if self.current else None)
+        judged_stage = rules.get("stage") if self.current and not elsewhere else None
+        stage = found.get("stage") if self.path_known else judged_stage
         self.stage = str(stage) if stage in STAGE_RULES else guessed(source.base)
 
     def own(self, code: str, holds: bool, met: str, missing: str, **values: str | int) -> Node:
@@ -869,7 +927,12 @@ class Tree:
             given = self.rule(f"review{run}", "review_clean", "review_missing", words=words, link=link)
             if self.rules.get(f"review{run}", ("", None))[0] in NOT_ASKED:  # it follows the merge
                 blocked = given.found == "review_blocked"  # (`Conditions.review2_after`)
-                given = replace(given, found="review_found" if blocked else "review_follows")
+                release = self.release
+                if blocked or release is None:
+                    given = replace(given, found="review_found" if blocked else "review_follows")
+                else:  # an admin's release is why, with who set it and when, as the decision was taken (`stored`)
+                    named = {"by": release["set_by"], "at": release["set_at"]}
+                    given = replace(given, found=f"review_released_{release['level']}", values=named)
         found = [given]
         if "merge_blockers" in self.rules or "review1" not in self.rules:  # not while its switch leaves the rule out
             found.append(self.blockers(run))
@@ -1056,8 +1119,24 @@ class Tree:
         if self.stage == FEATURE:
             owner = {BY_OWNER: "from_owner"}
             found.append(self.rule("protected_path", "paths_free", "paths_protected", words=owner, link=FILES))
+        if self.stage in (FEATURE, DIRECT):
+            found.extend(self.rules_documents())
+        if self.stage == FEATURE:
             found.append(self.change_class())
         return group("files", found)
+
+    def rules_documents(self) -> list[Node]:
+        """The two entries on the repository's rules documents (ADR-4767, `agent_hub.automerge.rulesrelease`)."""
+        released = self.rule(
+            "rules_release",
+            "rules_released",
+            "rules_not_released",
+            words={"untouched": "rules_untouched"},
+            link=FILES,
+        )
+        if released.found == "rules_untouched":
+            released = replace(released, state=NOT_NEEDED)
+        return [self.rule("rules_mixed", "rules_apart", "rules_mixed", link=FILES), released]
 
     def change_class(self) -> Node:
         words = {
@@ -1099,6 +1178,8 @@ class Tree:
         if constraints.CRITERIA in source.decision_blockers and self.current:
             # the hub-wide gate of the decision, or the rule of the same name
             kept = Node(kept.kind, OPEN, "criteria_missing", read_at=source.assessed_at, link=SETTINGS)
+        if kept.state == OPEN and source.kept_state in kept_words.REPAIRS:
+            kept = replace(kept, values={"state": source.kept_state})  # why, which names what repairs it
         verdicts = self.judged(constraints.VERDICTS, "not_asked", "verdicts_asked")
         duties = self.judged(constraints.DUTIES, "not_asked", "duties_asked")
         return [
@@ -1160,9 +1241,11 @@ class Tree:
 
     def author(self) -> Node:
         """Whether the pull request comes from an admin (`agent_hub.automerge.admins`) or from a person whose pull
-        requests the hub merges at once (`from_owner`, `agent_hub.automerge.owners`), or an admin's merge order covers
-        it; without either a person merges it."""
-        found = self.rule(NOT_ADMIN, "from_admin", "from_member", words={BY_OWNER: "from_owner"})
+        requests the hub merges at once (`from_owner`, `agent_hub.automerge.owners`), an admin of the repository
+        released its rules documents at this head (`rules_released`, `agent_hub.automerge.rulesrelease`), or an admin's
+        merge order covers it; without any of them a person merges it."""
+        words = {BY_OWNER: "from_owner", BY_RELEASE: "rules_released"}
+        found = self.rule(NOT_ADMIN, "from_admin", "from_member", words=words)
         if found.state == OPEN and self.source.ordered:
             return Node(found.kind, MET, "ordered_by_admin", read_at=self.source.now)
         return found
@@ -1250,7 +1333,8 @@ class Tree:
     def last_attempt(self) -> Node:
         attempt = self.source.attempt
         if attempt is not None and attempt.head_sha == self.source.head_sha:
-            reason = "cancelled" if attempt.state == "cancelled" else attempt.reason
+            stopped = attempt.state == "cancelled" and attempt.reason != "superseded"  # which names its own reason
+            reason = "cancelled" if stopped else attempt.reason
             named = reason is not None and (reason in ATTEMPT_REASONS or reason.startswith(RULE_REASON))
             if attempt.state in ("refused", "failed", "cancelled") and reason is not None and named:
                 return Node("last_attempt", OPEN, "attempt_failed", values={"reason": reason}, read_at=attempt.at)
@@ -1292,6 +1376,7 @@ class Tree:
                 self.text(),
                 group("reviews", [self.changes()]),
                 self.checks(),
+                group("files", self.rules_documents()),
                 self.workgroup(),
             ]
         else:
@@ -1553,7 +1638,9 @@ def held(
         Source(
             head_sha=str(rules["head"]),
             base=base,
-            state="open",
+            # the tree reads these two from the pull request's row (`Tree.ready`), so the decision says them here
+            state="closed" if {"closed", "not_open"}.intersection(blockers) else "open",
+            draft="draft" in blockers,
             mergeable=None,
             now=now,
             pull_read_at=now,
