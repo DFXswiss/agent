@@ -695,17 +695,20 @@ def _settle(
     """Settle the claimed request a check stopped with `reason`; what it came to (`_conclude`). The request `row` is
     the one its caller read under the row lock (`_fresh`): a cancel it carries comes first, as in `revalidate`, also
     where the reason was found before the cancel came - by `_look` before `_out_of_queue`, or by the check right before
-    the send (`_proof`, `_proof_lost`). Without an attempt no write of it can have merged - every send of this claim
-    before the stopped one got GitHub's definite refusal -, so it ends `cancelled`, as the check would have ended it.
-    With an attempt (`_hides`) an earlier write may merge, or a person merge by hand, after this claim read GitHub's
-    answer (`_retried`), and that merge may be the very reason the send was stopped: the hub's facts settle it
-    (`_unsettled_end`; Review 1 of #4907) - `merged` with the proof (`PROVEN`, which the caller ends with `_proven`),
-    else it waits for them as every request a cancel stops after an attempt. Where the check itself saw the cancel
-    (`reason` `cancelled`), GitHub's answer of this claim still ends it at once, unless the reader's row shows the
-    merge by now. Before the follow-up of #4837 (point 1), a freeze, an exemption that went or facts that moved put
-    the request back to `queued` with its mark, and without a writer and without proof it never ended."""
+    the send (`_proof`, `_proof_lost`). Without an attempt no write of it can have merged - this claim sent nothing, or
+    only what GitHub definitely refused (a merge call it refused for its merge queue or for the permission `workflows`
+    before the check of the next send stopped it, `github_writer._answered`) -, so it ends `cancelled`, as the check
+    would have ended it. With an attempt (`_hides`) an earlier write may merge, or a person merge by hand, after this
+    claim read GitHub's answer (`_retried`), and that merge may be the very reason the send was stopped: the hub's
+    facts settle it (`_unsettled_end`; Review 1 of #4907) - `merged` with the proof (`PROVEN`, which the caller ends with
+    `_proven`), else it waits for them as every request a cancel stops after an attempt. So does one whose check saw
+    the cancel itself (`reason` `cancelled`): GitHub's answer this claim read says nothing of the earlier write landing
+    after it, and before the hub's reader learns of that merge its row cannot show it (follow-up of #4907, point 1;
+    before, it ended `cancelled` at once for good). Before the follow-up of #4837 (point 1), a freeze, an exemption
+    that went or facts that moved put the request back to `queued` with its mark, and without a writer and without
+    proof it never ended."""
     if row[CANCEL]:
-        if _hides(row) and (reason != "cancelled" or _merge_known(connection, row)[0]):
+        if _hides(row):
             return _unsettled_end(connection, row, now, MERGE_UNCONFIRMED, begins=True)
         reason = "cancelled"
     if reason == REQUEUED:
@@ -1659,9 +1662,9 @@ def _write(
     check = _proof(pool, clock, row, assessment)
     try:
         written = writer.merge(replace(scoped(pool, row), check=check), cast(str, assessment.method))
-    except ProofLost as lost:  # nothing was sent: assessed again, or refused for a rules document (`_proof_lost`)
+    except ProofLost as lost:  # that send never went out: settled as `_proof_lost` decides (`_settle`)
         return _proven(pool, clock, row, _proof_lost(pool, clock, row, str(lost)))
-    except WriterError:  # the writer could not begin (its token did not come): nothing was written
+    except WriterError:  # its token did not come: nothing sent, or only what GitHub definitely refused (`_back`)
         written = Written(UNWRITTEN)
     return _record(pool, clock, row, written)
 
@@ -1902,9 +1905,15 @@ def _back(connection: Connection, fresh: tuple[Any, ...], written: Written, now:
     point 2) - `PROVEN` where they prove the merge, which the caller ends `merged` (`_proven`). So does a retry a
     cancel marked whose writer could not begin (`UNWRITTEN`, also `SCOPE_UNKNOWN` of its read, `_unwritten`): before, it
     went back without looking at the cancel, and the next claim read GitHub before the cancel again, so a scope that
-    stayed unknown held it open for ever (follow-up of #4452, point 4 of the second analysis)."""
-    if written.outcome == UNWRITTEN and fresh[CANCEL] and int(fresh[ATTEMPTS]) > 0:
-        return _unsettled_end(connection, fresh, now, MERGE_UNCONFIRMED, begins=True)
+    stayed unknown held it open for ever (follow-up of #4452, point 4 of the second analysis). A first write a cancel
+    marked whose writer could not begin ends `cancelled`: no attempt before, and this claim sent nothing, or only what
+    GitHub definitely refused (`_settle`), so no write of it can have merged; before the follow-up of #4907 (point 2) it
+    went back as `writer_unavailable` with its mark, and without a writer it never ended."""
+    if written.outcome == UNWRITTEN and fresh[CANCEL]:
+        if int(fresh[ATTEMPTS]) > 0:
+            return _unsettled_end(connection, fresh, now, MERGE_UNCONFIRMED, begins=True)
+        _end(connection, fresh, "cancelled", "cancelled", now)
+        return "cancelled"
     if written.outcome == ENQUEUED:
         done = _update(
             connection,
