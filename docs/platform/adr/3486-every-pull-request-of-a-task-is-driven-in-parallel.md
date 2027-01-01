@@ -90,11 +90,44 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
     The hub ties a job to the first review that starts after it, so it counts this one as asked for by that job, for the pull request of that job: it withdraws none and never holds a job of another pull request.
     In both cases the job stays and reaches the session, and its text says what the running review means for it, as for a job the session got in that moment (below).
     A subagent that a review starts for itself is a part of that review and no review of its own (`store.Subagent.lane`).
-    The hub knows no run of a review, but Review 2 starts only after the result of Review 1, so an older review holds and withdraws no Review 2 (`machine._own_review`).
-    A job the session got in that moment says that the review that runs already is its answer when it began at most 15 minutes before the job, and that the job replaces an older one (`texts.OWN_REVIEW`).
+    The hub knows no run of a review, but Review 2 starts only after the result of Review 1, so an older review holds and withdraws no Review 2 (`machine._of_run`), also when it read the pull request and its subagent still runs.
+    A review job says that a review of the same run and head that still works is its answer, and that the job replaces only one that failed, stalled or began more than three and a half hours before the job (`texts.OWN_REVIEW`, `texts.REVIEW_HANGS`).
     Until such a review read a pull request it may be of any head of the task, so it holds each of them, for at most 15 minutes after its creation.
+    A review that works from a bundle and records no read of the pull request is not replaced for that: the job that comes after the 15 minutes is answered by it.
     One without a result holds the head for `REVIEW_WAIT` at most, then the hub orders its own, whose text says that it replaces the review that hangs.
 
+## Amendment of 2026-12-31: three waits instead of three useless jobs
+
+Point 7 allows one test run of the task at a time, but every green head got the job for the rows of its heavy runs at once.
+Their subagents then waited for hours or ran beside each other, and a job older than six hours came again beside its waiting subagent.
+All of this holds while the hub leads.
+
+1. **One pull request of a task runs its heavy runs at a time** (`agent_hub.coordinator.heavyqueue`).
+   The job for the rows goes to the pull request nearest to its merge (`machine.distance`), then to the one that waits longest.
+   The others wait in `checks` with the reason `heavy_queue` and their place, count no round, and no time of a job runs before its turn.
+   A new head, another job of the pull request, its end, or a job nobody works on frees the turn in the same pass.
+   A job that comes again because nobody worked on it stands behind the others.
+   One no session can take now, because stale facts hide it or a turn on its pull request runs, keeps the turn for 15 minutes (`DELIVERY_BOUND`).
+   A turn a session has is never taken away for a nearer pull request, and every other job stays parallel.
+2. **Migrations that do not fit the base are repaired before the next review** (`machine.Facts.unfit`).
+   Their job came only for a finished head, and its new head lost both reviews.
+   It comes now before Review 1 or Review 2, whichever the head lacks, but not beside a fix, findings, a running review or an author who still writes.
+   Migrations the hub could not read order nothing, and end no job for them that was given.
+   A head with both reviews gets the job as before ([ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md)), and no review is carried over that was not before.
+3. **A head whose every red check is red at the tip of its base as well waits with the reason `base_red`** (`agent_hub.coordinator.basered`).
+   Such a check gave one job `fix_checks` per pull request, although no branch but the one that repairs the base can end it.
+   The hub compares the rows GitHub's events brought it, and asks GitHub nothing.
+   A check the base never had a result of is no reason to begin the wait.
+   While a new tip has no result yet, the last one the hub knew counts (`machine.State.base_names`), also while Review 1 or a job runs.
+   Review 1 of the head and the fix of its findings go on, and that fix is not replaced while somebody works on it, whatever becomes of the base meanwhile.
+   Once the check is green at the base the job `fix_checks` comes, whose first step takes the base in.
+   The waits last at most six hours (`CHECKS_WAIT`) together per head: the pull request that repairs the base may have the same red check for a cause of its own.
+   A wait that ended and begins again on the same head goes on with the time already used (`machine.State.base_used`).
+4. **The list of open pull requests names both waits to every client.**
+   It sends each as the step `unknown` with the hub's word, as every step added since [ADR-4700](4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md) (`agent_hub.pulls.every.LATER_STEPS`), and the page reads the word.
+   A page loaded before the deployment shows an unknown step instead of refusing the list, so the request needs no new form.
+
+How these waits stand to the bounds of the turns and of the rounds is decided in [ADR-4700](4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md) (point 9).
 ## Consequences
 
 - A lint, format or type error is found by the light checks after Review 1 and costs a new head with a new Review 1.
@@ -104,7 +137,14 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
 - A runner hands no prompt with a job of an earlier prompt whose delivery the hub has not taken yet; it waits for that report and the listing after it (`agent_runner.notices.delivery._overlaps`).
 - No guest changes: a runner reports `covers` as it was listed, and after a repeated hand-over exactly the jobs the prompt held, so a job that came later is listed again.
   Since #4699 the runner keeps that list with the prompt before the guest gets it (`agent_runner.notices.delivery.taken`), so a restart between the hand-over and its report hands no job a second time.
+  While such a prompt is registered and neither accepted nor refused, a prompt with another ID that holds one of its jobs waits (`agent_runner.notices.delivery.pending`).
+  The acceptance or refusal wakes the fetch as soon as the runner stored it (`agent_runner.notices.session_state`), so the job waits for no tick.
+  The guest can lose a registered prompt without a word, as at a suspension, so that wait ends after 15 minutes of rest of the session (`PENDING_S`), added up over its turns, and the job is handed again.
+  The runner cannot tell a lost prompt from an acceptance it could not read for that long because the link to the guest was down, so the session can then get the job twice.
   An older runner reports the prompt's `id` alone then, and its further jobs are handed again.
+- Limit: when the answer to a registration is lost and the same prompt is registered again with another list, the guest holds one of the two texts, and the runner cannot tell which.
+  Only the jobs both lists name are then held back and reported; a job only one of them names is handed again, so the session can do it twice.
+  Holding it as well would only delay that, because the acceptance does not name the text either; to report it could lose a job the session never got.
 
 - No job ends the instruction of a person: when the session then stops early and no job runs, the early-stop check continues it (`earlystop.store.handed_job`).
 - Jobs that do not fit one prompt (`texts.TEXT_MAX`) are several, and the later one says that the work before it goes on.

@@ -86,6 +86,9 @@ export interface PullLink {
   readonly openedAt?: string | null;
   /** Whether `openedAt` is when GitHub opened the pull request; else it is the time of the link. */
   readonly openedKnown?: boolean;
+  /** The open pull request's branch is in a fork, so the hub starts none of its checks and does not merge it
+   *  (contracts/changes/PR-LINK-FORK.md); absent for every other link and from an older hub. */
+  readonly fork?: true;
 }
 
 export type LinkState = 'open' | 'ended' | 'unknown';
@@ -434,7 +437,7 @@ export type PullOutcome = 'merged' | 'closed';
 export type LinkListStatus = 'loading' | 'ready' | 'error';
 
 export interface LinkList {
-  /** Link IDs newest first. */
+  /** Link IDs in the hub's order. */
   readonly ids: readonly string[];
   readonly nextCursor: string | null;
   readonly status: LinkListStatus;
@@ -453,6 +456,8 @@ export interface LinkList {
   /** The hub's stored total of the whole filtered list, only from a read that asked for it; absent where the hub stores
    *  none for the filters (PULLS-LINK-STATES): then no number is shown. */
   readonly total?: number;
+  /** Whether the hub took the order the list was read in (`readViewed`); absent for a list that offers none that way. */
+  readonly viewed?: boolean;
 }
 
 export type PullStatus =
@@ -524,7 +529,7 @@ function applyWatch(store: Store, data: unknown): void {
   store.update('pulls', (state) => {
     const link = state.links[id];
     if (link === undefined) return state;
-    const { watch: old, untold: _oldUntold, ...rest } = link;
+    const { watch: old, untold: _oldUntold, fork: known, ...rest } = link;
     const again = watch !== null && old?.state === watch.state && old.checkedAt === watch.checkedAt;
     const ends = !again && (watch?.state === 'merged' || watch?.state === 'closed');
     const live = ends || (again && old.live === true);
@@ -532,6 +537,8 @@ function applyWatch(store: Store, data: unknown): void {
       ...rest,
       ...(watch === null ? {} : { watch: live ? { ...watch, live } : watch }),
       ...(untold === null ? {} : { untold }),
+      // a frame without it says nothing of the fork: the row keeps what it knows until it ends (PR-LINK-FORK)
+      ...(!ends && (data.fork === true || known === true) ? { fork: true as const } : {}),
     };
     return {
       ...state,

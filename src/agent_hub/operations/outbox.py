@@ -1,13 +1,13 @@
 """Outbox handler extensions of the operations area (ADR-027 section 4 `<area>/outbox.py:HANDLERS`, ADR-030).
 
-They run after the base handlers of the outbox area (HUB-10), in the same savepoint, and only record signals that are
-sent after the commit (inputs of the session pings of HUB-15):
+They run after the base handlers of the outbox area (HUB-10), in the same savepoint, and record signals that are sent
+after the commit:
 
 - `operation_transition`: when the item ended the operation (`succeeded`, `failed`, `expired`; the base handler
   stored it with `finished_at` = this push's time - a repeated report of the current state changes nothing and
   signals nothing), the signal `operation.finished` (`operation_id`, `session_id`, `task_id`, `org_id`, `state`).
-  The base handler already writes the row, the transition, the audit row, the `operation` frame and releases the
-  dedupe slot on `failed`/`expired`.
+  The base handler already writes the row, the transition, the audit row, the `operation` frame and the wake of the
+  task that waits for it, and releases the dedupe slot on `failed`/`expired`.
 - `session_transition`: when a child session (one with a parent) ended now (`stopped`/`failed`, `ended_at` = this
   push's time), the signal `subagent.finished` (`session_id` = the child, `parent_session_id`, `task_id`, `org_id`).
 - `child_prompt` (ADR-631 section 7): the routing, the acceptance and the refusal of an instruction of a child on

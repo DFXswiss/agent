@@ -19,6 +19,7 @@ import psycopg
 import pytest
 
 from agent_hub import features
+from agent_hub.automerge.rules import policy
 from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.coordinator import store as coordinated
 from agent_hub.crypto.encoding import format_time
@@ -234,6 +235,44 @@ def test_no_author_is_waived_review_2_and_who_acts_on_a_waiting_pull_request(des
         4: ("waiting", ["merge_state"], "ci"),
     }
     assert sorted(numbers(read(desk, state="waiting"))) == [3, 4]
+
+
+def test_a_missing_review_is_named_only_where_it_is_due(desk: Desk, seed: Seed) -> None:
+    """Red before: a release and a head whose Review 2 follows the merge named missing reviews nobody has to give. The
+    rule holds per base (`hub.core_merge_rule`), Review 1 stays due, and defects count wherever they were found."""
+    now = seed.now
+    app = seed.repo("example-org/app", read_at=now, reconciled_at=now)
+    rule = {"org_id": seed.org, "repo": "example-org/app", "base": "develop", "merge_after": "review1", "pulls": "all"}
+    seed.insert("core_merge_rule", {**rule, "set_at": now})
+    release = {"head": "develop", "base": "staging", "counted": False, "release": True, "class": "release"}
+    bad = {"review2_result": "defects", "review2_head_sha": SHA_A, "review2_on_head": True}
+    seed.pull(app, 1, ci="success", merge_ready=True, **CLEAN, **R1_OK)
+    seed.pull(app, 2, ci="success", **CLEAN)
+    seed.pull(app, 3, ci="success", **CLEAN, **R1_OK, **bad)
+    seed.pull(app, 4, ci="success", base="other", **CLEAN, **R1_OK)
+    seed.pull(app, 5, ci="success", merge_ready=True, **CLEAN, **release)
+    seed.pull(app, 6, ci="success", merge_ready=True, **CLEAN, **bad, **release)
+    seed.judge()  # the hub's merge decision holds none of the ready ones
+    put(desk, ["example-org/app"])
+    rows = {item["number"]: item for item in read(desk, kind="all")["pulls"]}
+    assert {number: (row["state"], row["blockers"]) for number, row in rows.items()} == {
+        1: ("ready", []),
+        2: ("review_missing", ["review1_missing"]),
+        3: ("review_defects", ["review2_defects"]),
+        4: ("review_missing", ["review2_missing"]),
+        5: ("ready", ["release"]),
+        6: ("review_defects", ["review2_defects", "release"]),
+    }
+
+
+def test_the_approval_policy_asks_no_review_of_a_release() -> None:
+    """`shown._due` names no missing review of a release because the policy asks for none into its bases."""
+    bases = policy.SHIPPED["bases"]
+    assert {name: rule["reviews"] for name, rule in bases.items()} == {
+        "develop": "a38",
+        "staging": "none",
+        "main": "none",
+    }
 
 
 def test_the_filters_of_the_hub(desk: Desk, seed: Seed) -> None:
@@ -568,6 +607,38 @@ def works(desk: Desk, actor: Any = None, *, stored: bool = True) -> dict[int, Js
     if stored:
         store(desk)
     return {item["number"]: item["work"] for item in read(desk, actor=actor)["pulls"]}
+
+
+def test_a_step_a_page_from_before_does_not_know_comes_as_unknown_with_its_word(desk: Desk, seed: Seed) -> None:
+    """Red before: a page loaded before the deployment refused the whole list for one such row."""
+    assert set(nextstep.STEPS) >= every.LATER_STEPS
+    assert every.UNKNOWN == nextstep.UNKNOWN
+    app = work_world(desk, seed)["app"]
+    before = works(desk)
+    for step in sorted(every.LATER_STEPS):
+        seed.run(
+            f"UPDATE {shown.CORE.shown} SET work = work || jsonb_build_object('step', %(step)s::text)"
+            " WHERE repo_id = %(app)s AND number = 1",
+            {"step": step, "app": app},
+        )
+        for asked in (read, former):
+            found = {item["number"]: item["work"] for item in asked(desk)["pulls"]}
+            assert found == {**before, 1: {**before[1], "step": "unknown", "unknown": step}}, step
+
+
+def test_the_place_in_the_queue_comes_beside_the_word_of_its_step(desk: Desk, seed: Seed) -> None:
+    work_world(desk, seed)
+    since = format_time(seed.now - timedelta(minutes=5))
+    queued = {"wait_reason": "heavy_queue", "queued_since": since, "queue_place": 2}
+    seed.run(
+        "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{others,example-org/app#1}',"
+        " (driver_state #> '{others,example-org/app#1}') || %(queued)s::jsonb)"
+        " WHERE driver_state #> '{others,example-org/app#1}' IS NOT NULL",
+        {"queued": json.dumps(queued)},
+    )
+    found = works(desk)[1]
+    assert (found["kind"], found["step"], found["unknown"]) == ("waiting", "unknown", "heavy_queue")
+    assert (found["by"], found["since"], found["place"]) == ({"kind": "hub", "id": None}, since, 2)
 
 
 def test_the_next_step_of_every_open_pull_request(desk: Desk, seed: Seed) -> None:

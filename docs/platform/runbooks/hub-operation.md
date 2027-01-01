@@ -73,6 +73,8 @@ There
 are three hubs - DEV (`https://dev-agent.dfx.swiss`, branch `develop`), STG (`https://stg-agent.dfx.swiss`, branch
 `staging`) and production (`https://agent.dfx.swiss`, branch `main`) -, each with its own database and its own
 values; DEV and STG never get a secret, a key or data of production.
+The report token of an operations source (§2.7, [ADR-4755](../adr/4755-operations-sources-are-registered-and-report-to-the-hub.md) point 5) does not break this rule: it lies with the reporter on the host of the environment, never in the hub process of that environment or its settings (`AGENT_HUB_*`).
+It only writes the results of its own source at the hub that made it, and it reads nothing.
 An operator registers for a new environment:
 
 - What: `PUBLIC_URL`
@@ -315,7 +317,7 @@ The rules of the code the order rests on:
 - A delivery of an `app` hook is stored and fed to the devices but is not handed to the pull reader until package S5 (`agent_hub.webhooks.relay.APP_HOOK_HANDOFF`), and only an `owner` hook makes its owner live for the devices (`store.FEED_HOOKS`).
 - `check_run` `rerequested` and `requested_action` and `check_suite` `requested` and `rerequested` reach only the App's webhook (the table above, plan section 7).
   So the App's webhook stays signed with an `owner` hook's secret until the production hub runs the code of S5 that hands an `app` hook's deliveries to the pull reader: everything handed to the pull reader today stays handed on.
-- The switch `github_hook_kinds` changes nothing for a delivery signed with an `owner` hook (`agent_hub.webhooks.routes._app_path`), and every hook of production is one today.
+- The switch `github_hook_kinds` changes nothing for a delivery signed with an `owner` hook (`agent_hub.webhooks.intake._app_path`), and every hook of production is one today.
   While the hub reports it off, an `app` hook is checked as an `owner` hook of the account the App belongs to.
 - The binding an `app` hook's delivery needs (`store.BOUND_LOCK`) is no binding of a webhook: it is an organization's choice of the installation the hub acts with through the App (`hub.github_app.installation_id` and `account_id`, ADR-1759 section 1, `agent_hub.dfx_app.binding`), and an `app` hook's delivery of an installation no public organization chose is refused with the reason `installation`.
   For the provider's organization (the hub's setting `AGENT_HUB_CORE_REPOS_ORG`) the provider checks that choice at every verification (`agent_hub.dfx_app.provider.DfxAppProvider.verify`).
@@ -445,6 +447,14 @@ The estimate counts the hour before's asks as if they were spread evenly, so a r
 A gap is asked at most 5 times, after waits of 2 minutes, 15 minutes, 2 hours and 12 hours, and nothing below the budget floor; a burst of 2 000 missing deliveries of an App's webhook therefore takes about 8.3 hours, and more than 2 000 ask for an import instead.
 An ask is counted before its request leaves and its answer recorded after; every answer is in `hub.gh_redelivery`, and an ask whose answer was never recorded (a pass that ended between the two) is recorded `unrecorded` by the next pass.
 An answer that is the webhook's (`unauthorized`, `forbidden`, `rate_limited`, `server_error`) holds the webhook's asks and spends no ask of the gap.
+Amended on 2026-12-31 (#4715): 15 minutes after the fifth ask the job reads the delivery with its content from GitHub (`GET /app/hook/deliveries/{id}`), within the same bounds, and stores it through the route's checks.
+A delivery the route would refuse for good closes its gap `settled`; one GitHub says it has no more closes it `expired`, and the reader reads its repository once more.
+An answer that cannot be read closes nothing: the hub reads again after an hour, until GitHub's three days end.
+The delivery is judged by the hook whose secret signed the App's webhook when GitHub sent it, an `owner` hook today: the one that verified accepted deliveries GitHub lists both before and after it, with none of another hook between them (`hub.gh_hook_health.signing`).
+So a gap of a repository of another owner closes `settled` with the reason `owner`, 4 a pass and without anybody's work.
+Without that proof, or once the proven hook is retired, nothing is read: the gap counts `no_hook`, the reader reads its repository once more, and the gap is looked at again an hour later until it expires after GitHub's three days.
+A gap from before #4715 has a proof only where the walks since then still reach accepted deliveries on both sides of it; the others expire.
+`agent_hub_github_delivery_contents_total` counts what the reads came to.
 It asks only while GitHub names this hub's public webhook address for the App's webhook (`GET /app/hook/config`, read once an hour); otherwise the route shows `redelivery.address` `foreign_address` and nothing is asked.
 A failed read of that address counts as the hour's read and lets nothing be asked until a later read finds this hub's address; the route then shows no `redelivery.address`.
 A read that a busy provider (`provider_busy`) or the source's own hold (`throttled`) kept from leaving is no read: nothing is recorded and the next pass reads again.
@@ -466,7 +476,10 @@ At that bound it stops like below the floor (`throttled`) and goes on by itself 
   With the redelivery on, the job asks for the refused deliveries itself once it sees a later delivery accepted, so the redelivery from GitHub's list is needed only for a gap it no longer asks.
 - The reason `missing`: deliveries GitHub could not deliver are open (the route names them); it stays until each arrives or is older than GitHub's three days.
   Check that the route answers GitHub (§6, the hub's health), then redeliver them from GitHub's "Recent Deliveries"; the reader's reconciliation (§2.1) keeps the core repositories current meanwhile.
-  With the redelivery on, the job asks for them itself within its bounds; a gap whose `ask_at` is absent after 5 asks is not asked again, so redeliver it from GitHub's "Recent Deliveries" after the cause is fixed.
+  With the redelivery on, the job asks for them itself within its bounds; after 5 asks it reads the delivery's content instead (`ask_at` is then the time of that read).
+  A gap that stays open beyond that has an outcome `no_hook`, `no_answer` or `not_sent` in `agent_hub_github_delivery_contents_total`, or its webhook is held; redeliver it from GitHub's "Recent Deliveries" after the cause is fixed.
+  `no_hook` grows by one a gap and hour while no active hook verified accepted deliveries on both sides of it.
+  Of a delivery sent after the newest accepted one it ends once the next is accepted by the same hook; of one sent around a change of the webhook's secret from one hook to another it stays.
 - `agent-hub-github-redelivery-refused`: GitHub refused a redelivery within the last hour (`refused`, `unauthorized`, `forbidden`, `rate_limited`, `server_error` in `agent_hub_github_redeliveries_total`).
   `refused` is the gap's: it is asked again after its wait (2 minutes, 15 minutes, 2 hours, 12 hours), at most 5 times; read GitHub's answer in `hub.gh_redelivery` (`http_status`).
   The other four are the webhook's: its asks are held (the route's `redelivery.held_until`) until GitHub's `Retry-After` or reset, else 5 minutes doubling with each hold in a row up to an hour, and the gap keeps its asks.
@@ -503,6 +516,30 @@ None of them is a secret; a missing or malformed one ends the start with exit co
 - A restart ends the open streams, and the devices open them again.
 - The hub may be away for about four minutes: the ends renew their tickets every minute, and a stream whose ticket runs out after five minutes ends (`expired`).
 - Back to the device sockets: take `AGENT_HUB_RELAY_ORIGIN` from the hub and restart it.
+
+### 2.7 The operations sources (ADR-4755)
+
+The page `/platform/operations/sources` shows how each registered hub environment and the live tests are doing.
+All names here are invented; the real ones are entered with the command and never into a file of the repository.
+
+1. A platform operator registers an environment at the hub that shows the page, and the live tests as a source of their own.
+   `agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example`
+   `agent-platform platform source add --kind live_tests --name live-a`
+2. Each command prints the report token once.
+   Put it on the host of that environment into a file only the reporter can read, never into the hub process of that environment or its settings (`AGENT_HUB_*`), a repository or a log.
+   It writes the results of this one source and reads nothing, so the rule of section 2 for DEV and STG holds.
+3. The hub reads the public health of the environment by itself within a minute; hub, PostgreSQL, tunnel and backup need no reporter.
+4. A reporter on the host sends the rest to `POST /v1/ops/reports` with the header `Authorization: Bearer <token>`; every time is UTC with milliseconds.
+   - The host every 60 seconds: `{"kind":"host","at":"2026-01-01T00:00:00.000Z","cpu_ratio":0.25,"mem_used_bytes":4,"mem_total_bytes":8,"disk_used_bytes":10,"disk_total_bytes":100}`
+   - The log access every 5 minutes: `{"kind":"log_access","at":"2026-01-01T00:00:00.000Z","ok":true}`
+   - The live tests after each run, from the place that runs them:
+     `{"kind":"live_tests","environment":"hub-env-a","started_at":"2026-01-01T00:00:00.000Z","ended_at":"2026-01-01T00:05:00.000Z","exit_code":0,"passed":12,"failed":0}`
+5. `200` with `stored` is good, and `superseded` means that the hub has a newer measurement.
+   `401` means that the token is wrong or ended, or that the source may not send this kind; the answer does not say which.
+6. A token that is lost or read by somebody else: `agent-platform platform source retire <id>`, then register the source again under the same name.
+
+A grey result says that nothing current is known: nothing was reported yet, the last result is too old, or it is not measured there.
+The page is down when its own hub is down, so keep the outside monitor of `GET /v1/health`.
 
 ## 3. Database and start
 
@@ -653,6 +690,14 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 | `503` with retry under load | audit-lock deadlock, retried once (decisions HUB-06/HUB-10/HUB-12) | transient; repeated: check database load |
 | reminders or monitoring values appear twice | more than one hub process | stop the extra process (§1) |
 | a route or statement over 100 ms | slow statement, lock wait, a held request | §7 |
+| alert `agent-hub-coordinator-standstill` | a led pull request stands still by a hub defect (08-monitoring.md) | read the hub's log line of the cause, named below this table |
+
+The alert `agent-hub-coordinator-standstill` comes when the count of a cause stayed above 0 for 5 minutes, not always for the same pull request.
+The attention list of the task shows only the late starts, so read the hub's log line of the cause:
+
+- `silent`: `coordinator task=… pull=… step=… waits without a reason`.
+- `review_late` and `light_late`: `coordinator task=… pull=…` with that word.
+- `step_failed`: `coordinator task=… pull=… failed` with the error; a failure of the whole task reads `coordinator.sweep task=… failed` or `coordinator.step task=… failed`.
 
 ## 7. Durations of requests and statements (the 100 ms rule)
 

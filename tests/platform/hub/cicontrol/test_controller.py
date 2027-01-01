@@ -3,12 +3,15 @@ the routes as a device calls them; GitHub is a double (`support.GitHub`)."""
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import timedelta
+from typing import Any
 
 import psycopg
 import pytest
@@ -22,6 +25,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.events.store import ci_run_binding
 from agent_hub.features import CI_CHECK_ANYWHERE
+from agent_hub.jobs import runner
 from agent_hub.measuring import sources
 from agent_hub.measuring.writer import NotWritten
 from agent_hub.prflow import checkrun
@@ -32,6 +36,7 @@ from tests.platform.hub.cistart.support import device_open
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.merging.support import HEAD
 from tests.platform.hub.prflow.test_cistatus_timing import _each_call
+from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -335,7 +340,7 @@ def too_large(scene: Scene, count: int) -> None:
         " 'large-' || i, 19, c.command, c.cwd, 64, c.timeout_seconds, 1, 1, false, 'queued', c.not_before, c.created_at"
         " FROM hub.ci_check c, generate_series(1, %s) i WHERE c.name = 'checks' RETURNING id, head_id)"
         " INSERT INTO hub.ci_placement (id, check_id, session_id, wg_id, cpus, priority, state, created_at)"
-        " SELECT gen_random_uuid(), m.id, h.session_id, h.wg_id, 64, 0, 'requested', %s"
+        f" SELECT {V7}, m.id, h.session_id, h.wg_id, 64, 0, 'requested', %s"
         " FROM made m JOIN hub.ci_head h ON h.id = m.head_id",
         count,
         scene.hub.clock(),
@@ -388,7 +393,7 @@ WAITERS = (
 FULL = {**ROOM, "memory_free_mib": 1000}
 """A device whose free RAM holds no check."""
 NO_ROOM = "no device had room for a 1-core CI VM at "
-NOT_JUDGED = "not judged yet: earlier checks or other work of the hub went first; waits since "
+NOT_JUDGED = "not judged now: earlier checks or other work of the hub went first; waits since "
 
 
 def said(scene: Scene, name: str) -> str:
@@ -453,7 +458,78 @@ def test_what_a_round_changes_for_a_waiting_check_wakes_the_writer_at_once(
         assert rounds.run(scene.context) == 0
     assert woken == [STATUSES_JOB]
     assert rounds.run(scene.context) == 2
+    assert woken == [STATUSES_JOB] * 3
+
+
+def test_a_step_wakes_the_writer_before_the_next_one_which_may_fail(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    woken: list[str] = []
+    steps: list[int] = []
+    real = rounds.step
+
+    def step(*args: Any, **named: Any) -> Any:
+        steps.append(len(woken))
+        if len(steps) == 2:
+            raise RuntimeError("invented")
+        return real(*args, **named)
+
+    monkeypatch.setattr(rounds, "wake", woken.append)
+    monkeypatch.setattr(rounds, "step", step)
+    scene.review()
+    jobs.plan(scene.context)
+    with pytest.raises(RuntimeError, match="invented"):
+        rounds.run(scene.context)
+    assert (steps, woken) == ([0, 1], [STATUSES_JOB])
+    assert len(scene.orders()) == 1
+
+
+def test_the_end_of_running_checks_of_a_lost_device_wakes_the_writer(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene.review()
+    scene.turn()
+    for order in scene.orders():
+        scene.report(order, "running")
+    scene.desk.offline(scene.checkpoints.outbox.device)
+    scene.hub.clock.advance(int(places.RUNNING_LOST.total_seconds()) + 1)
+    woken: list[str] = []
+    monkeypatch.setattr(rounds, "wake", woken.append)
+    rounds.run(scene.context)
+    assert scene.desk.rows("SELECT state, reason FROM hub.ci_placement") == [("gone", places.VM_LOST)] * 2
     assert woken == [STATUSES_JOB] * 2
+
+
+def test_the_check_run_begins_to_say_why_it_waits_by_an_event(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The job of the check runs runs by wakes alone here. The wake of the time from which a check run says why comes at
+    once, with the scene's clock set to that time; without it the check run would stay `queued`."""
+
+    def wake(name: str, after: float = 0.0) -> bool:
+        if after:
+            scene.hub.clock.advance(int(after))
+        return runner.wake(name)
+
+    monkeypatch.setattr(jobs, "wake", wake)
+    [writer] = [
+        replace(job, interval_seconds=3600, initial_delay_seconds=3600) for job in jobs.JOBS if job.name == STATUSES_JOB
+    ]
+    since = f"{scene.hub.clock():%H:%M} UTC"
+    expected = ("pending", f"in the queue for the next round of placements; waits since {since}")
+    scene.review()
+
+    async def run() -> None:
+        running = runner.JobRunner([writer], scene.context, workers=1, start_offsets=runner.no_offsets)
+        running.start()
+        await asyncio.sleep(0.05)
+        try:
+            await asyncio.to_thread(jobs.plan, scene.context)
+            async with asyncio.timeout(20):
+                while scene.github.last("agent/checks") != expected:
+                    await asyncio.sleep(0.01)
+        finally:
+            await running.stop()
+
+    asyncio.run(run())
 
 
 def test_why_a_check_waits_is_kept_for_each_device_and_none_of_them_is_public(scene: Scene) -> None:
@@ -596,7 +672,7 @@ def test_the_statements_that_keep_why_checks_wait_stay_within_100_ms(scene: Scen
 
     def unjudged() -> None:
         with scene.hub.pool.connection() as connection:
-            assert places.unjudged(connection, idents, next(whys), now) == places.DUE_MAX
+            assert len(places.unjudged(connection, idents, next(whys), now)) == places.DUE_MAX
 
     def named() -> None:
         with scene.hub.pool.connection() as connection:

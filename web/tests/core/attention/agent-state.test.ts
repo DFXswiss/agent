@@ -61,6 +61,9 @@ describe('the one state of a card', () => {
     expect(detail('working', 'working', 'working')).toBe(false);
     expect(detail('working', 'subagents', 'working')).toBe(true);
     expect(detail('blocked', 'quota_wait', 'paused')).toBe(true);
+    // the wait for an agent's wake names its cause (KONZEPT E-106)
+    expect(detail('blocked', 'wake_pending', 'paused')).toBe(true);
+    expect(detail('blocked', 'wake_unknown', 'paused')).toBe(true);
     // an older hub's `working/quota_wait` names when it continues like `blocked/quota_wait`
     expect(detail('working', 'quota_wait', 'paused')).toBe(true);
     expect(detail('done', 'idle', 'result')).toBe(false);

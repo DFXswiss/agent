@@ -77,6 +77,11 @@ only excludes - an ID of it the write's fresh ID is not, a name of it the moved 
 IDs are equal), a kept ID it does not name where it names no repository, and nothing known of it for a write to a
 fork; one of which nothing is known counts only while none fits by an ID or a name; a commit decides nothing.
 
+**A release pull request** (`release`, ADR-4675): the device's CI controller opens it itself, so no operation names it.
+The CI area (`agent_runner.ci.area`, op `release`) hands it over and it is registered at once, with its head and the
+field `release`, for the fixed task of its repository; the hub keeps its state and no row of who took part. The
+controller asks again until that is done, also while the hub refuses the field (`400` at `/release`, its switch is off).
+
 **The head of a write** (ADR-695, addendum of 2026-12-29): a push, rebase or creation of a branch is also tied to its
 repository, branch, head and the head the branch was at before when it succeeds, without waiting for its pull request
 and whether or not a round has work: the `succeeded` transition of the operation names `written` (`written`,
@@ -99,11 +104,13 @@ retried the same way; any other refusal (the item's own) -> `refused` (log line)
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 import time
 from collections.abc import Callable, Mapping
 from datetime import timedelta
 from typing import Any, cast
+from uuid import UUID
 
 from agent_runner.contexts import prlinks, store
 from agent_runner.contexts.checkpoint import RETRY_CODES, current_key, retry_delay
@@ -188,9 +195,10 @@ async def _branched(env: ContextEnv, touch: Touch) -> tuple[str, int | None, str
         # that names no repository of its head (`store.pull_of_branch`)
         "head_repo_kept": result.get("head_repo_id_kept") is True,
     }
-    # the task's own pull request first; another task's only once the wait is over
+    # the task's own pull request first; another task's only once the wait is over; both read one snapshot of the store
     others = env.now() - touch.created_at > RESOLVE_WINDOW
     async with env.sessions.transaction() as conn:
+        await store.snapshot(conn)
         at = touch.created_at
         number = await store.pull_of_branch(conn, touch.task_id, repo, branch, at=at, others=False, **head)
         if number is None and others:
@@ -399,6 +407,91 @@ async def register(env: ContextEnv, touch: Touch, core: Core) -> str:
     return await _post(env, touch, (repo, number), role, core)
 
 
+def _sealed(touch: Touch, key: tuple[int, bytes], pull: tuple[str, int], role: str) -> dict[str, Any]:
+    """The row of a pull request under the workgroup's current key, without anything in the clear."""
+    (epoch, workgroup_key), (repo, number) = key, pull
+    tag = crypto.pr_link_tag(crypto.pr_link_key(workgroup_key), repo, number)
+    sealed = crypto.seal_pr_link(
+        crypto.pr_link_body_key(workgroup_key),
+        wg_id=touch.wg_id,
+        epoch=epoch,
+        tag=tag,
+        task_id=touch.task_id,
+        origin=f"device:{touch.session_id}",
+        repo=repo,
+        number=number,
+    )
+    return {
+        "session_id": touch.session_id,
+        "operation_id": touch.operation_id,
+        "epoch": epoch,
+        "tag": tag,
+        "role": role,
+        "sealed": sealed,
+    }
+
+
+def release_id(session_id: str, repo: str, number: int) -> str:
+    """The ID of the registration of a release pull request (`release`), always the same for it, formed as a UUIDv7."""
+    digest = hashlib.sha256(f"release:{session_id}:{repo.lower()}#{number}".encode()).digest()[:16]
+    value = int.from_bytes(digest, "big") & ~(0xF << 76) & ~(0x3 << 62)
+    return str(UUID(int=value | (0x7 << 76) | (0x2 << 62)))
+
+
+async def release(env: ContextEnv, owner: Mapping[str, str], pull: tuple[str, int], head: str) -> str | None:
+    """Register the pull request `pull` at `head` the device's CI controller opened by a release rule, for the
+    repository's fixed task `owner` (`org_id`, `wg_id`, `task_id`, `session_id`; ADR-4675): the hub keeps its state as
+    that of every other pull request the platform created. None when there is nothing more to do - registered, now or
+    before, one of a listed core repository, whose reader keeps it, or refused for good (one log line) -, else why it
+    has to be asked again. The controller keeps what is not registered yet (`agent_runner.ci.controller`), so nothing is
+    stored here."""
+    repo, number = pull
+    ident = release_id(owner["session_id"], repo, number)
+    touch = Touch(
+        operation_id=ident,
+        session_id=owner["session_id"],
+        task_id=owner["task_id"],
+        wg_id=owner["wg_id"],
+        org_id=owner["org_id"],
+        type="release",
+        params={},
+        result={},
+        created_at=env.now(),
+        attempts=0,
+        waits=0,
+    )
+    core = await core_repos(env)
+    if isinstance(core, str):
+        return "core_repos"
+    if _core_repo(core, touch, repo):
+        return None
+    if not core[2]:
+        return "all_repositories"  # the hub keeps no pull request outside the core repositories now
+    async with env.sessions.transaction() as conn:
+        key = await current_key(conn, env.sessions.storage_key, touch.wg_id)
+    if key is None:
+        return "key_missing"
+    named = {"repo": repo, "number": number, "head_sha": head}
+    return await _send_release(env, ident, {**_sealed(touch, key, pull, "created"), "pull": named, "release": True})
+
+
+async def _send_release(env: ContextEnv, ident: str, body: dict[str, Any]) -> str | None:
+    """`release` once the row is sealed."""
+    try:
+        await env.hub.request("POST", TARGET, body)
+    except HubTransportError as failed:
+        return failed.describe()
+    except HubRefusal as refused:
+        # an older hub does not know the field yet, and one whose switch went off after `release` read the list keeps no
+        # pull request outside the core repositories now (`/release`)
+        if refused.code in RETRY_CODES or prlinks.names(refused, "") or prlinks.names(refused, "/release"):
+            return f"code={refused.code}"
+        env.line(f"release_refused code={refused.code} id={ident}")
+        return None
+    env.line(f"release_registered id={ident}")
+    return None
+
+
 async def _post(env: ContextEnv, touch: Touch, pull: tuple[str, int], role: str, core: Core) -> str:
     """Seal and send the row of a known pull request (module docstring); `pull` in the clear only for a row of the
     core organization and a repository of its list (`core`)."""
@@ -407,30 +500,11 @@ async def _post(env: ContextEnv, touch: Touch, pull: tuple[str, int], role: str,
         key = await current_key(conn, env.sessions.storage_key, touch.wg_id)
     if key is None:
         return await _retry(env, touch, "key_missing")
-    epoch, workgroup_key = key
     try:
-        others = await prlinks.aliases(env, touch.wg_id, epoch, repo, number)
-        tag = crypto.pr_link_tag(crypto.pr_link_key(workgroup_key), repo, number)
-        sealed = crypto.seal_pr_link(
-            crypto.pr_link_body_key(workgroup_key),
-            wg_id=touch.wg_id,
-            epoch=epoch,
-            tag=tag,
-            task_id=touch.task_id,
-            origin=f"device:{touch.session_id}",
-            repo=repo,
-            number=number,
-        )
+        others = await prlinks.aliases(env, touch.wg_id, key[0], repo, number)
+        body = _sealed(touch, key, pull, role)
     except CryptoError:
         return await _state(env, touch, "skipped", "pr_involvement_skipped reason=params")
-    body: dict[str, Any] = {
-        "session_id": touch.session_id,
-        "operation_id": touch.operation_id,
-        "epoch": epoch,
-        "tag": tag,
-        "role": role,
-        "sealed": sealed,
-    }
     outside = core[2] and role in NOTED and not _core_repo(core, touch, repo)
     if outside and (head := await head_of(env, touch, repo)) is not None:
         body["pull"] = {"repo": repo, "number": number, "head_sha": head}  # outside the core repositories

@@ -46,17 +46,28 @@ text asks - a third text was ordered beside a valid text that referred to the me
 write of the previous hub code, and it refuses the second record of a merge that a rollout of that code inserts.
 
 Review 2 of #4614 added one test, red at 6557536f: where an older hub left two records of one merge, a valid text of
-the newer record holds a new rollout, in the approval and in the database, as it holds on the page."""
+the newer record holds a new rollout, in the approval and in the database, as it holds on the page.
+
+The follow-up of #4614 and #4730 added two tests, each red on develop: a running request of the head refuses the
+rollout `duplicate` also where an older `merged` record of that head exists (point 1), and an offer kept as
+`request_ordered` while the job `personacts.offers` stood still turns once it runs again (point 2). It also made the
+tests of the trigger exact at the instant a text expires, added one of a text whose merge request is kept or moved, and
+seeds the unread signatures as real stored approvals (point 4).
+
+The follow-up of #4837 added three tests, each red on develop: a cancel after the second check ends a request whose
+send the check right before it stops, and one after the look ends a request the merge queue gave back, instead of
+putting it back with its mark for ever (point 1); and an offer kept as `facts_missing` turns once the mirror names the
+merge, also after the job's two days (point 7). Review 1 of #4907 added one, red at ed2f0f92: a merge the facts prove
+before a cancel stops a retry ends it `merged`."""
 
 from __future__ import annotations
 
 import ast
 import base64
-import secrets
 import struct
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -66,19 +77,29 @@ import psycopg
 import pytest
 
 from agent_hub.audit import chain
+from agent_hub.automerge import rulesrelease
+from agent_hub.crypto.errors import CryptoError
+from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import P256_ORDER
 from agent_hub.db.pool import transaction
 from agent_hub.deploy import sshsig
-from agent_hub.merging import executor, requests
+from agent_hub.merging import executor, policy, requests
 from agent_hub.merging.github_writer import SCOPE_UNKNOWN, WriterError
-from agent_hub.merging.policy import Pinned
-from agent_hub.personacts import settle
+from agent_hub.merging.policy import Pinned, ProofLost, Written
+from agent_hub.personacts import offers, settle
 from agent_hub.release import approvals, gate
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import Engine, merged_in_facts, requests_path
 from tests.platform.hub.merging.test_executor_workflows import DUE_AGAIN, Counted, crashed, later, queued, run, state
-from tests.platform.hub.merging.test_uncertain_table import CONFIRM_SECONDS, UNCONFIRMED, Taken, _rows, _stopped
+from tests.platform.hub.merging.test_uncertain_table import (
+    CONFIRM_SECONDS,
+    UNCONFIRMED,
+    Taken,
+    _first_order,
+    _rows,
+    _stopped,
+)
 from tests.platform.hub.personacts.support import mirrored, reason, right, settled_meanwhile
 from tests.platform.hub.personacts.test_release_own import AGENT, MERGED, OTHER, Release
 from tests.platform.hub.release.support import HEAD, NUMBER, release_pull, release_text
@@ -495,25 +516,56 @@ def test_an_approval_the_previous_hub_writes_keeps_its_gesture(checkpoints: Chec
     assert (_rows(release), release.rows("release_approval"), release.rows("release_approval_again")) == before
 
 
-@pytest.mark.parametrize("unread", [approvals.UNPARSED_BOUND, approvals.UNPARSED_BOUND + 1])
+def _unreadable(index: int, blob: bytes) -> str:
+    """A stored signature that neither the database (`hub.release_gesture_r`) nor the hub (`approvals._gesture`) can
+    read, five kinds in turn, each text distinct: no armor at all, no base64, an armored blob cut short, the magic
+    alone, and the armor of another format."""
+    kinds = (
+        f"no signature at all {index}",
+        f"{sshsig.ARMOR_BEGIN}\nnot base64 ! {index}\n{sshsig.ARMOR_END}\n",
+        sshsig.armor(blob[: 20 + index]),
+        sshsig.armor(b"SSHSIG" + bytes([index])),
+        sshsig.armor(blob).replace("SSH", "XYZ") + f"\n{index}",
+    )
+    return kinds[index % len(kinds)]
+
+
+@pytest.mark.parametrize("unread", [16, 17])
 def test_unread_signatures_of_a_key_count_up_to_their_bound(checkpoints: Checkpoints, unread: int) -> None:
     """Point 5 of the second analysis, through `POST release-approvals` (Review 2 of #4464, finding 2): the approval
     reads the stored signatures of the key the database could not read itself, at most `approvals.UNPARSED_BOUND` (16).
-    With 16 of them a new gesture orders; with 17 the key counts as used, refused `key_used`, and nothing is written."""
+    With 16 of them a new gesture orders; with 17 the key counts as used, refused `key_used`, and nothing is written.
+    The unread signatures are real stored approvals given again (`hub.release_approval_again`) whose texts neither the
+    database nor the hub can read, so the approval reads and parses each of them; their gestures are the ones the
+    database's trigger keeps with `parsed` false (follow-up of #4614 and #4730, point 4; before, gestures without an
+    approval joined to no signature at all). The figures 16 and 17 are written out, so a change of the bound fails."""
+    assert approvals.UNPARSED_BOUND == 16
     release = Release(checkpoints)
     _stopped(release)
-    _refused_order(release, _signature(release))
-    [(org, wg, fingerprint)] = release.desk.rows("SELECT org_id, wg_id, fingerprint FROM hub.release_approval")
-    for _ in range(unread):
+    used = _signature(release)
+    _refused_order(release, used)
+    [(release_id, org, wg, person, credential, fingerprint)] = release.desk.rows(
+        "SELECT release_id, org_id, wg_id, person_id, credential_id, fingerprint FROM hub.release_approval"
+    )
+    blob = sshsig.blob_of_armored(used)
+    stored = [_unreadable(index, blob) for index in range(unread)]
+    for text in stored:
+        with pytest.raises((CryptoError, ValueError, OverflowError)):
+            approvals._gesture(text)
         release.desk.execute(
-            "INSERT INTO hub.release_gesture (fingerprint, gesture, approval_id, org_id, wg_id, at, parsed)"
-            " VALUES (%s, %s, %s, %s, %s, now(), false)",
-            fingerprint,
-            secrets.token_bytes(32),
+            "INSERT INTO hub.release_approval_again (id, release_id, org_id, wg_id, person_id, credential_id,"
+            " fingerprint, signature, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now())",
             uuid4(),
+            release_id,
             org,
             wg,
+            person,
+            credential,
+            fingerprint,
+            text,
         )
+    read = release.desk.rows(approvals._UNPARSED, fingerprint, 100)
+    assert sorted(str(text) for (text,) in read) == sorted(stored)  # each joins to its stored signature
     gestures = "SELECT count(*) FROM hub.release_gesture"
     before = (
         _rows(release),
@@ -522,7 +574,7 @@ def test_unread_signatures_of_a_key_count_up_to_their_bound(checkpoints: Checkpo
         release.desk.rows(gestures),
     )
     answer = release.approve(*release.own()["conditions"], sealed=release.sealed(), signature=_signature(release))
-    if unread <= approvals.UNPARSED_BOUND:
+    if unread == 16:
         status, body = answer
         assert (status, body["state"], body["merge_request"]["state"]) == (200, "ordered", "queued"), body
         return
@@ -989,10 +1041,29 @@ def test_a_rollout_is_held_by_a_valid_text_of_every_record_of_the_merge(
     assert release.own()["refusal"] == "request_ordered"  # the page says the same
     assert (_rows(release), release.desk.rows(_ORDERED_WITH), release.rows("release_approval")) == before
     third, now = uuid4(), release.hub.clock()  # the previous hub code orders an open text of the same head
-    release.desk.execute(_COPY, third, uuid4().hex * 2, now + timedelta(hours=12), now, now, newer)
+    release.desk.execute(_COPY, third, uuid4().hex * 2, now + timedelta(hours=24), now, now, newer)
+    _held_until_the_exact_expiry(release, newer, third, _REFERS, mine)
+
+
+def _until(release: Release, text: Any) -> Any:
+    """The end of the validity of the release text `text` (`not_after`), as the database keeps it."""
+    [(until,)] = release.desk.rows("SELECT not_after FROM hub.release_request WHERE id = %s", text)
+    return until
+
+
+def _held_until_the_exact_expiry(release: Release, valid: Any, asking: Any, write: str, record: str) -> None:
+    """The write `write` of the open text `asking` (valid longer than `valid`) to the merge request `record`: the
+    trigger `release_request_one_rollout` refuses it one microsecond before the text `valid` expires and passes it at
+    exactly that instant, since a text is valid while `not_after` lies after the write (`not_after > updated_at`); a
+    bound taken as `>=` would refuse it still (follow-up of #4614 and #4730, point 4)."""
+    assert valid is not None
+    until = _until(release, valid)
+    assert _until(release, asking) > until  # the asking text itself is still valid at that instant
     with pytest.raises(psycopg.errors.CheckViolation, match="another valid release text"):
-        release.desk.execute(_REFERS, mine, now, third)
-    release.desk.execute(_REFERS, mine, now + timedelta(hours=13), third)  # B expired by then
+        release.desk.execute(write, record, until - timedelta(microseconds=1), asking)
+    assert release.desk.rows("SELECT state FROM hub.release_request WHERE id = %s", asking) == [("open",)]
+    release.desk.execute(write, record, until, asking)  # `valid` expired at exactly this instant
+    assert release.desk.rows("SELECT state FROM hub.release_request WHERE id = %s", asking) == [("ordered",)]
 
 
 def test_a_text_becomes_the_owner_of_a_record_only_while_no_text_of_the_merge_is_valid(
@@ -1000,8 +1071,8 @@ def test_a_text_becomes_the_owner_of_a_record_only_while_no_text_of_the_merge_is
 ) -> None:
     """Review 1 and Review 2 of #4730: an older hub left two records of one merge, one that no release text owns and one
     owned by the valid text B. The previous hub code reads the owner of the first record alone, finds none and makes a
-    text C its owner. The trigger refuses that write while B is valid and passes it once B expired. Red at 86fb9845: the
-    trigger let every owner's write pass, and the merge had two valid rollouts."""
+    text C its owner. The trigger refuses that write while B is valid and passes it at the instant B expired. Red at
+    86fb9845: the trigger let every owner's write pass, and the merge had two valid rollouts."""
     release = Release(checkpoints)
     mine = _rolled_out_then_expired(release)
     newer = _restored_pair(release, mine, True, repo=None, head=None)
@@ -1009,13 +1080,144 @@ def test_a_text_becomes_the_owner_of_a_record_only_while_no_text_of_the_merge_is
     with transaction(release.hub.pool) as restoring:
         restoring.execute("SELECT pg_catalog.set_config('agent_hub.restoring', 'on', true)")
         restoring.execute(_RESTORED_RECORD, (unowned, None, None, f"restored-{uuid4()}", mine))
-    release.desk.execute(_COPY, third, uuid4().hex * 2, now + timedelta(hours=12), now, now, newer)
+    release.desk.execute(_COPY, third, uuid4().hex * 2, now + timedelta(hours=24), now, now, newer)
     with pytest.raises(psycopg.errors.CheckViolation, match="another valid release text"):
         release.desk.execute(_OWNS, unowned, now, third)
     assert release.desk.rows("SELECT state FROM hub.release_request WHERE id = %s", third) == [("open",)]
-    release.desk.execute(_OWNS, unowned, now + timedelta(hours=13), third)  # B expired by then
+    _held_until_the_exact_expiry(release, newer, third, _OWNS, unowned)
     owned = "SELECT merge_request_id::text, merge_owner FROM hub.release_request WHERE id = %s"
     assert release.desk.rows(owned, third) == [(unowned, True)]
+
+
+_KEEPS = "UPDATE hub.release_request SET updated_at = %s WHERE id = %s"
+"""A write that keeps the merge request of the row and what the row is to it (owner or a text that refers)."""
+_TURNS = "UPDATE hub.release_request SET merge_owner = false, updated_at = %s WHERE id = %s"
+"""A write that keeps the merge request of the row and turns its owner into a text that refers."""
+_MOVES = "UPDATE hub.release_request SET merge_request_id = %s, updated_at = %s WHERE id = %s"
+"""A write that moves the row to another merge request."""
+
+
+def test_the_trigger_judges_a_text_whose_merge_request_moves_and_leaves_one_that_keeps_it(
+    checkpoints: Checkpoints,
+) -> None:
+    """Follow-up of #4614 and #4730, point 4: text A owns the record of the merge and expired, the valid text B refers
+    to it, and an older hub left a second record of the merge that no text owns. While B is valid the trigger
+    `release_request_one_rollout` leaves alone the writes that keep a text's merge request - A's and B's own - but
+    refuses A's write that keeps the merge request and turns A into a text that refers, and A's write that moves it to
+    the second record; once B expired, the move passes."""
+    release = Release(checkpoints)
+    mine = _rolled_out_then_expired(release)
+    _proposed(release, hours=1)
+    status, body = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert (status, body["state"], body["merge_request"]["id"]) == (200, "ordered", mine), body
+    texts = release.desk.rows("SELECT id, merge_owner FROM hub.release_request ORDER BY created_at, id")
+    assert [owner for _ident, owner in texts] == [True, False]  # A owns the record, B refers to it
+    [(first, _owns), (second, _refers)] = texts
+    unowned, now = str(uuid4()), release.hub.clock()
+    with transaction(release.hub.pool) as restoring:
+        restoring.execute("SELECT pg_catalog.set_config('agent_hub.restoring', 'on', true)")
+        restoring.execute(_RESTORED_RECORD, (unowned, None, None, f"restored-{uuid4()}", mine))
+    release.desk.execute(_KEEPS, now, first)  # the owner keeps its merge request: left alone
+    release.desk.execute(_KEEPS, now, second)  # the text that refers keeps it: left alone
+    with pytest.raises(psycopg.errors.CheckViolation, match="another valid release text"):
+        release.desk.execute(_TURNS, now, first)  # kept, but the owner would refer beside the valid B
+    with pytest.raises(psycopg.errors.CheckViolation, match="another valid release text"):
+        release.desk.execute(_MOVES, unowned, now, first)  # moved to the second record of the merge B rolls out
+    moved = "SELECT merge_request_id::text, merge_owner FROM hub.release_request WHERE id = %s"
+    assert release.desk.rows(moved, first) == [(mine, True)]
+    release.desk.execute(_MOVES, unowned, _until(release, second), first)  # B expired at exactly this instant
+    assert release.desk.rows(moved, first) == [(unowned, True)]
+
+
+_OLDER_RECORD = (
+    "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
+    " grant_id, idempotency_key, state, merge_sha, created_at, updated_at, ended_at)"
+    " SELECT %s, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id, %s, 'merged',"
+    " %s, created_at - interval '1 day', created_at - interval '1 day', created_at - interval '1 day'"
+    " FROM hub.merge_request WHERE id = %s"
+)
+"""A restore of a `merged` record of the same head that an older hub left (ADR-1660 section 4, note 15), a day older
+than the request it is copied from."""
+
+
+def test_a_running_request_of_the_head_refuses_the_rollout_also_beside_an_older_record(
+    checkpoints: Checkpoints,
+) -> None:
+    """Follow-up of #4614 and #4730, point 1: text A ordered the merge, its request runs under a live lease, A expired,
+    GitHub merged and the hub's facts prove it, and an older hub left a `merged` record of the same head. The rollout
+    under the valid text B is refused `duplicate` for the moment and writes nothing: the running request is the one
+    candidate for the record, and its worker ends it `merged`. Red before the follow-up of #4614 and #4730: the rollout
+    answered with the older record (`requests._MERGED_AT`) before it looked at the running request, so B was ordered too
+    early, while that request still decided, and the running request then ended `merged` beside it as a second record of
+    the merge. B is the only valid text here; what the test shows is that early order, not two valid approvals at once
+    (follow-up of #4837, point 4)."""
+    release = Release(checkpoints)
+    release.text = release_text(release.hub.clock(), hours=1)
+    release.seq, release.signed = release.target.propose(release.text)
+    mine = _first_order(release, "running")
+    release.merged_on_github()
+    older = str(uuid7())  # a UUIDv7, as the answer's contract wants of a merge request
+    with transaction(release.hub.pool) as restoring:
+        restoring.execute("SELECT pg_catalog.set_config('agent_hub.restoring', 'on', true)")
+        restoring.execute(_OLDER_RECORD, (older, f"restored-{uuid4()}", MERGED, mine))
+    _later(release, 2)  # A expired
+    _proposed(release)
+    before = (_rows(release), release.desk.rows(_ORDERED_WITH), release.rows("release_approval"))
+    answer = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert answer[0] == 409, answer  # not ordered with the older record
+    assert reason(answer) == (409, "conflict", "duplicate")
+    assert (_rows(release), release.desk.rows(_ORDERED_WITH), release.rows("release_approval")) == before
+    assert release.desk.rows("SELECT state FROM hub.merge_request WHERE id = %s", mine) == [("running",)]
+    assert _merged_records(release) == [(older, HEAD, MERGED)]
+
+
+def test_an_offer_kept_while_the_job_stood_still_turns_once_it_runs_again(checkpoints: Checkpoints) -> None:
+    """Follow-up of #4614 and #4730, point 2: GitHub merged the release at T and its row did not change since; a text
+    valid for one hour rolls the merge out and the page names `request_ordered`. The job `personacts.offers` then
+    stands still for more than `offers.RECENT` beyond the text's end. Once it runs again, the page offers the rollout
+    again. Red on develop: the release was in neither `offers.LIVE` (GitHub's row and every text older than `RECENT`)
+    nor `offers.UNANSWERED` (it has an answer), and the stored `request_ordered` stayed for ever."""
+    release = Release(checkpoints)
+    release.merged_on_github()
+    merged_at = release.hub.clock()
+    release.desk.execute("UPDATE hub.core_pull SET updated_at = %s WHERE number = %s", merged_at, NUMBER)
+    _proposed(release, hours=1)
+    status, body = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert (status, body["merge_request"]["state"]) == (200, "merged"), body
+    assert release.own()["refusal"] == "request_ordered"
+    _later(release, 1 + int(offers.RECENT.total_seconds() // 3600) + 1)  # no pass of the job meanwhile
+    stored = "SELECT offer -> 'refusals' ->> 'granted' FROM hub.release_own WHERE number = %s"
+    assert release.desk.rows(stored, NUMBER) == [("request_ordered",)]
+    assert release.desk.rows("SELECT updated_at FROM hub.core_pull WHERE number = %s", NUMBER) == [(merged_at,)]
+    assert release.own()["refusal"] is None
+    assert release.desk.rows(stored, NUMBER) == [(None,)]
+    assert release.own()["refusal"] is None  # and it leaves the job's reads: nothing turns it back
+
+
+def test_an_offer_kept_as_facts_missing_turns_once_the_mirror_names_the_merge(checkpoints: Checkpoints) -> None:
+    """Follow-up of #4837, point 7: GitHub merged the release at T and its row did not change since, but the mirror of
+    GitHub's deliveries does not name the merge commit yet, so the page refuses the rollout `facts_missing`. The
+    delivery is kept only after `offers.RECENT` and after every text of the release expired longer ago than that, with
+    no pass of the job `personacts.offers` meanwhile. Its next pass offers the rollout. Red on develop: the release was
+    in neither `offers.LIVE` (GitHub's row and every text older than `RECENT`) nor `offers.UNANSWERED` (it has an
+    answer), and the stored `facts_missing` stayed for ever."""
+    release = Release(checkpoints)
+    release.merged_on_github(sha=None)
+    merged_at = release.hub.clock()
+    release.desk.execute("UPDATE hub.core_pull SET updated_at = %s WHERE number = %s", merged_at, NUMBER)
+    assert release.own()["refusal"] == "facts_missing"
+    stored = "SELECT offer -> 'refusals' ->> 'granted' FROM hub.release_own WHERE number = %s"
+    assert release.desk.rows(stored, NUMBER) == [("facts_missing",)]
+    _later(release, 12 + int(offers.RECENT.total_seconds() // 3600) + 1)  # past the text of 12 hours and `RECENT`
+    mirrored(checkpoints, NUMBER, name=AGENT, head=HEAD, base="main", merge_sha=MERGED)
+    recent = release.hub.clock() - offers.RECENT
+    texts = release.desk.rows("SELECT not_after FROM hub.release_request")
+    assert all(until < recent for (until,) in texts), texts
+    assert release.desk.rows("SELECT updated_at FROM hub.core_pull WHERE number = %s", NUMBER) == [(merged_at,)]
+    assert release.desk.rows(stored, NUMBER) == [("facts_missing",)]  # no pass meanwhile
+    assert release.own()["refusal"] is None
+    assert release.desk.rows(stored, NUMBER) == [(None,)]
+    assert release.own()["refusal"] is None  # and it leaves the job's reads: nothing turns it back
 
 
 @pytest.mark.parametrize("ending", ["proof", "window"])
@@ -1060,6 +1262,128 @@ def test_a_cancel_during_a_retry_whose_scope_is_unknown_ends_by_proof_or_deadlin
     assert model.end is not None
     assert state(checkpoints, ident)[:2] == model.end
     assert (len(first.calls), reading.calls, off.reads, off.calls) == (1, [], [], [])
+
+
+@dataclass
+class CancelledAtTheSend(Counted):
+    """A writer during whose preparation of the send the person cancels the request, and whose check right before the
+    send then fails with `lost` (`Pinned.check`, `executor._proof`): nothing is sent (`ProofLost`)."""
+
+    desk: Any = None
+    lost: str = policy.FACTS_PENDING
+    stopped: list[str] = field(default_factory=list)
+
+    def merge(self, request: Pinned, method: str) -> Written:
+        self.stopped.append(request.id)
+        self.desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", request.id)
+        raise ProofLost(self.lost)
+
+
+@pytest.mark.parametrize(
+    ("tried", "lost"),
+    [(False, policy.FACTS_PENDING), (True, policy.FACTS_PENDING), (False, executor.OWNER_CHANGED)],
+)
+def test_a_cancel_after_the_second_check_ends_a_request_whose_send_is_stopped(
+    checkpoints: Checkpoints, tried: bool, lost: str
+) -> None:
+    """Follow-up of #4837, point 1: the cancel comes after the second check passed, and the check right before the send
+    stops the write (the kept facts moved, or the merge owner's authority went), so nothing was sent. Without an attempt
+    the request ends `cancelled` in that same pass, as the second check would have ended it a moment earlier. One that
+    was tried before waits for the hub's facts like `S`, since its earlier write may still merge after this claim read
+    GitHub's answer (`_retried`), and ends `cancelled` after the wait without them, also without a writer. Red on
+    develop: it went back to `queued` with its mark (`facts_pending` or `owner_changed`), and without a writer and
+    without proof no pass ever ended it."""
+    engine, desk = Engine(), checkpoints.outbox.desk
+    ident = queued(checkpoints, 3130 + 2 * int(tried) + int(lost == executor.OWNER_CHANGED), engine)
+    first = Counted(answer="unclear")
+    if tried:
+        run(checkpoints, engine, first)
+        assert state(checkpoints, ident) == ("queued", executor.UNCLEAR, 1)
+        later(checkpoints, executor.RECHECK_SECONDS + 1)
+    stopping = CancelledAtTheSend(desk=desk, lost=lost)
+    run(checkpoints, engine, stopping)
+    assert stopping.stopped == [ident]
+    assert state(checkpoints, ident) == (("queued", UNCONFIRMED, 1) if tried else ("cancelled", "cancelled", 0))
+    off = Counted(on=False)
+    later(checkpoints, CONFIRM_SECONDS + 1)
+    run(checkpoints, engine, off)
+    assert state(checkpoints, ident) == ("cancelled", "cancelled", int(tried))
+    read = [ident] if tried else []  # GitHub's answer, read first at the claim after an attempt (`_retried`)
+    assert (len(first.calls), stopping.reads, stopping.calls) == (int(tried), read, [])  # nothing sent
+    assert (off.reads, off.calls) == ([], [])
+
+
+@pytest.mark.parametrize("seen", ["facts-moved", "rules-document", "second-check"])
+def test_a_merge_the_facts_prove_before_a_cancel_stops_a_retry_ends_it_merged(
+    checkpoints: Checkpoints, seen: str
+) -> None:
+    """Review 1 of #4907: the request was tried once (an unclear answer), and its next claim reads GitHub and finds no
+    merge. During the assessment or the preparation of the send the merge lands - of the late first write or by hand -,
+    its delivery is stored, and a cancel comes. Whatever stops the claim then - the facts that moved with the merge, a
+    condition on rules documents, or the cancel the second check sees itself - the request ends `merged` with the commit
+    the mirror names, never `cancelled`, and nothing is written again. Red at ed2f0f92: it ended `cancelled` for good;
+    the second check did so on develop already."""
+    number = {"facts-moved": 3138, "rules-document": 3139, "second-check": 3140}[seen]
+    engine, desk = Engine(), checkpoints.outbox.desk
+    ident = queued(checkpoints, number, engine)
+    first = Counted(answer="unclear")
+    run(checkpoints, engine, first)
+    assert state(checkpoints, ident) == ("queued", executor.UNCLEAR, 1)
+    later(checkpoints, executor.RECHECK_SECONDS + 1)
+
+    def merged_and_cancelled() -> None:
+        merged_in_facts(checkpoints, number, commit="e" * 40)
+        desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", ident)
+
+    @dataclass
+    class MergedAtTheSend(CancelledAtTheSend):
+        """The merge lands and its delivery is stored while the writer prepares the send."""
+
+        def merge(self, request: Pinned, method: str) -> Written:
+            merged_and_cancelled()
+            return super().merge(request, method)
+
+    lost = rulesrelease.REASONS[0] if seen == "rules-document" else policy.FACTS_PENDING
+    stopping = MergedAtTheSend(desk=desk, lost=lost)
+    if seen == "second-check":
+        engine.during = merged_and_cancelled
+    run(checkpoints, engine, stopping)
+    assert state(checkpoints, ident) == ("merged", None, 1)
+    assert desk.rows("SELECT merge_sha FROM hub.merge_request WHERE id = %s", ident) == [("e" * 40,)]
+    assert stopping.stopped == ([] if seen == "second-check" else [ident])
+    assert (len(first.calls), stopping.reads, stopping.calls) == (1, [ident], [])
+
+
+def test_a_cancel_after_the_look_ends_a_request_the_merge_queue_gave_back(checkpoints: Checkpoints) -> None:
+    """Follow-up of #4837, point 1: a request waits in its base's merge queue, the organization is frozen, so the look
+    takes it out of the queue (`_look`, `_out_of_queue`); the cancel comes after the look's checks and while the writer
+    takes it out. GitHub gives it back unmerged, and the request ends `cancelled`, as it does where the look saw the
+    cancel itself. Red on develop: it went back to `queued` with `frozen` and its mark, and it stayed so through the
+    freeze, and for ever without a writer."""
+    engine, desk = Engine(), checkpoints.outbox.desk
+    ident = queued(checkpoints, 3136, engine)
+    run(checkpoints, engine, Counted(answer="enqueued"))
+    assert state(checkpoints, ident)[:2] == ("queued", executor.ENQUEUED)
+    desk.execute(
+        "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, now())",
+        desk.org,
+        checkpoints.scene.admin.id,
+    )
+
+    @dataclass
+    class CancelledWhileLeaving(Counted):
+        """The writer takes the request out of the merge queue while the person cancels it; GitHub did not merge it."""
+
+        def dequeue(self, request: Pinned) -> bool:
+            desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", request.id)
+            return super().dequeue(request)
+
+    leaving = CancelledWhileLeaving()
+    later(checkpoints, executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, leaving)
+    assert leaving.dequeued == [ident]
+    assert state(checkpoints, ident) == ("cancelled", "cancelled", 0)
+    assert leaving.calls == []
 
 
 def test_the_model_of_the_table_takes_nothing_from_the_code() -> None:

@@ -50,10 +50,11 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.deliveryledger import askstore, ledger, listing, redelivery, store
+from agent_hub.deliveryledger import askstore, ledger, listing, redelivery, signing, store
 from agent_hub.ghmirror import figures as mirror_figures
 from agent_hub.ghmirror import totals
 from agent_hub.http import limits
+from agent_hub.webhooks import store as webhooks
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, CALLS, WARM, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.ghmirror import test_timing as mirror_timing
@@ -149,12 +150,25 @@ ASKS_SEED = (
     " attempt_id, ask_at, asks)"
     " SELECT %(measured)s, 'take-' || g, 'push', 0, 'failed', %(before)s, %(before)s, 5000000 + g, %(before)s, 0"
     " FROM generate_series(1, %(rounds)s) g",
+    "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
+    " attempt_id, ask_at, asks, asked_at)"
+    " SELECT %(measured)s, 'content-' || g, 'push', 0, 'failed', %(before)s, %(before)s, 6000000 + g, %(before)s,"
+    f" {askstore.MAX_ASKS}, %(before)s FROM generate_series(1, %(rounds)s) g",
+    "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
+    " attempt_id, asks, asked_at)"
+    " SELECT %(measured)s, 'spent-' || g, 'push', 0, 'failed', %(before)s - interval '1 hour', %(before)s, 7000000 + g,"
+    f" {askstore.MAX_ASKS}, %(before)s FROM generate_series(1, %(spent)s) g",
+    "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
+    " attempt_id) SELECT %(measured)s, 'refused-' || g, 'push', 502, 'failed', %(before)s, %(before)s, 8000000 + g"
+    " FROM generate_series(1, %(refused)s) g",
 )
 """The measured hook's asks of `test_every_statement_of_the_job_stays_below_100_ms` (L5 of
 Review 2): `RECOVERED` pending ones (`pend-`) and `ROUNDS` open due ones (`take-`), each `take`
-call counting one and each `answered` call recording its answer. Sent and listed two days before,
-so no statement measured before them closes one: neither `close_stored` (no stored delivery has
-their IDs), `close_for_import` (the last day) nor `close_expired` (three days)."""
+call counting one and each `answered` call recording its answer; `ROUNDS` whose content is due (`content-`), each read
+counted and closed once; `redelivery.SPENT_ROWS` with spent asks that are due for nothing (`spent-`), a batch of them
+made due by a call while one is left; and a page of open ones for every call that meets their refusal (`refused-`).
+Sent and listed two days before, so no statement measured before them closes one: neither `close_stored` (no stored
+delivery has their IDs), `close_for_import` (the last day) nor `close_expired` (three days)."""
 
 
 def _seed(watch: Watch, owner: psycopg.Connection[Any], share: int = 1) -> None:
@@ -186,6 +200,8 @@ def _seed_asks(owner: psycopg.Connection[Any], now: datetime) -> None:
         "before": now - timedelta(days=2),
         "recovered": RECOVERED,
         "rounds": ROUNDS,
+        "spent": redelivery.SPENT_ROWS,
+        "refused": ROUNDS * listing.PER_PAGE,
     }
     for statement in ASKS_SEED:
         owner.execute(statement, seeded)
@@ -212,7 +228,7 @@ def _assert_asks_changed(pool: Any) -> None:
     assert unanswered == 0  # every measured take counted its ask and every measured answer recorded it
     assert still_pending == 0
     assert unrecorded == RECOVERED  # every measured recover_pending recorded a full batch
-    assert this_hour == ROUNDS
+    assert this_hour == 2 * ROUNDS  # the asks and the reads of a content count in the same hour
 
 
 def _attempts(start: int) -> list[tuple[listing.Attempt, str]]:
@@ -399,7 +415,45 @@ def _plans(now: Any, share: int) -> dict[str, tuple[Any, ...]]:
             {"hook": HOOK, "accepted": now, "now": now, "n": store.BATCH, "waits": list(redelivery.WAITS)},
             "gh_delivery_gap_to_arm",
         ),
-        "DUE": (askstore.DUE, {"hook": HOOK, "now": now, "n": 1}, "gh_delivery_gap_due"),
+        "SETTLE_LISTED": (
+            store.SETTLE_LISTED,
+            {
+                "hook": HOOK,
+                "now": now,
+                "ids": [f"sig-{n}" for n in range(1, listing.PER_PAGE + 1)],
+                "reasons": ["owner"] * listing.PER_PAGE,
+                "attempts": list(range(1, listing.PER_PAGE + 1)),
+                "ats": [now] * listing.PER_PAGE,
+            },
+            KEY,
+        ),
+        **{
+            f"ARM_SPENT {reason}": (
+                askstore.ARM_SPENT,
+                {
+                    "hook": HOOK,
+                    "reason": reason,
+                    "now": now,
+                    "wait": redelivery.CONTENT_SECONDS,
+                    "most": redelivery.SPENT_ROWS,
+                    "n": store.BATCH,
+                },
+                f"gh_delivery_gap_{reason}",
+            )
+            for reason in store.OPEN_REASONS
+        },
+        "TAKE_CONTENT": (askstore.TAKE_CONTENT, {"hook": HOOK, "delivery": newest, "next": now}, KEY),
+        "CLOSE_CONTENT": (
+            askstore.CLOSE_CONTENT,
+            {"hook": HOOK, "delivery": newest, "reason": "owner", "by": "settled", "now": now},
+            KEY,
+        ),
+        "DUE": (askstore.DUE, {"hook": HOOK, "now": now, "n": 1, "contents": True}, "gh_delivery_gap_due"),
+        "DUE without contents": (
+            askstore.DUE,
+            {"hook": HOOK, "now": now, "n": 1, "contents": False},
+            "gh_delivery_gap_due",
+        ),
         "TAKE_GAP": (askstore.TAKE_GAP, {"hook": HOOK, "delivery": newest, "now": now, "next": now}, KEY),
         "ANSWER_GAP": (askstore.ANSWER_GAP, _answer(newest, now), "gh_delivery_gap_pending", KEY),
         "RECOVER_PENDING": (askstore.RECOVER_PENDING, {"hook": HOOK, "n": store.BATCH}, "gh_delivery_gap_pending"),
@@ -443,6 +497,13 @@ def _gap_plans(connection: Any, now: Any, share: int = 1) -> None:
     assert [(kind, found) for kind, found, _ in raw] == [("Index Scan", "github_delivery_raw_pkey")], raw
     # it enters the key at the hook's cursor, the value bound as `after` (a small one is shown with quotes and its type)
     assert re.fullmatch(rf"\(seq > '?{stored_params['after']}'?(::\w+)?\)", raw[0][2]), raw
+    # a listed page's IDs alone, as many of them as the share of the volume: of a small table many IDs read it whole
+    page = [f"raw-{n}" for n in range(1, listing.PER_PAGE // share + 1)]
+    held = _scans(connection, store.STORED_OF, (page,), "github_delivery_raw")
+    assert [found for _, found, _ in held] == ["github_delivery_raw_delivery_id_key"], held
+    assert all("Index" in kind and "delivery_id" in cond for kind, _, cond in held), held
+    settled = _scans(connection, store.SETTLE_LISTED, plans["SETTLE_LISTED"][1], "github_delivery_raw")
+    assert all("Index" in kind for kind, _, _ in settled), settled
     newest = _scans(connection, store.NEWEST_GAPS, {"hooks": store.MAX_HOOKS, "n": store.MAX_GAPS + 1})
     assert sorted(found for _, found, _ in newest) == [
         "gh_delivery_gap_failed",
@@ -456,6 +517,60 @@ def test_every_gap_statement_reads_only_the_hook_s_own_rows(watch: Watch, owner:
     _seed_a_share(watch, owner)
     with watch.hub.app.state.hub.pool.connection() as connection:
         _gap_plans(connection, watch.hub.clock(), SHARE)
+
+
+def _reserve(now: Any) -> dict[str, Callable[[Any], Any]]:
+    """The statements that close a gap by a listed refusal or by the read of its delivery's content."""
+    read, closed_by, met = itertools.count(1), itertools.count(1), itertools.count(0)
+    put_off = askstore.Due("content-1", 6_000_001, askstore.MAX_ASKS, now, "failed")
+    ends = [now - timedelta(minutes=n) for n in range(signing.MAX_RUNS, 0, -1)]
+    runs = [signing.Run(uuid.uuid4(), at, at + timedelta(seconds=30)) for at in ends]
+
+    def took_content(connection: Any) -> None:
+        """The read of the next `content-` gap, counted with the identity's hour."""
+        n = next(read)
+        gap = askstore.Due(f"content-{n}", 6_000_000 + n, askstore.MAX_ASKS, now, "failed")
+        assert askstore.take_content(
+            connection,
+            HOOK,
+            gap,
+            identity=HOOK,
+            bound=10**9,
+            next_at=now + timedelta(seconds=redelivery.CONTENT_AGAIN_SECONDS),
+            hour=redelivery.hour_of(now),
+            rest=redelivery.rest_of(now),
+            now=now,
+        )
+
+    def closed_content(connection: Any) -> None:
+        delivery = f"content-{next(closed_by)}"
+        assert askstore.close_content(connection, HOOK, delivery, by="settled", reason="owner", now=now) == ["failed"]
+
+    def refused(connection: Any) -> None:
+        """A page of listed attempts that all show the refusal of a delivery with an open gap."""
+        first = next(met) * listing.PER_PAGE
+        page = [
+            listing.Attempt(9_000_000 + n, f"refused-{n}", now, True, 403, "push", None, 1, 2)
+            for n in range(first + 1, first + listing.PER_PAGE + 1)
+        ]
+        assert len(store.settle_listed(connection, HOOK, page, now)) == listing.PER_PAGE
+
+    return {
+        "settle_listed (SETTLE_LISTED, 100 refusals)": refused,
+        "arm_spent (ARM_SPENT of each reason)": lambda c: askstore.arm_spent(
+            c, HOOK, now, wait=redelivery.CONTENT_SECONDS, most=redelivery.SPENT_ROWS
+        ),
+        "due without contents (DUE)": lambda c: askstore.due(c, HOOK, now, 1, contents=False),
+        "set_signing (SET_SIGNING, 50 runs)": lambda c: store.set_signing(c, HOOK, runs, now),
+        "signing_of (SIGNING, 50 runs)": lambda c: store.signing_of(c, HOOK) == runs or pytest.fail("other runs"),
+        "content_later (TAKE_CONTENT)": lambda c: askstore.content_later(c, HOOK, put_off, now),
+        "take_content (TAKE_CONTENT, BUDGET_ROW, TAKE_BUDGET)": took_content,
+        "close_content (CLOSE_CONTENT)": closed_content,
+        "active_hook (ACTIVE_HOOK)": lambda c: webhooks.active_hook(c, uuid.uuid4(), now),
+        "repositories (REPOSITORIES)": lambda c: askstore.repositories(c, 7),
+        "ours (OURS)": lambda c: askstore.ours(c, 7),
+        "note_hold": lambda c: askstore.note_hold(c, HOOK, None, now),
+    }
 
 
 @pytest.mark.timing
@@ -615,6 +730,7 @@ def test_every_statement_of_the_job_stays_below_100_ms(
         "take (TAKE_GAP, BUDGET_ROW, TAKE_BUDGET)": run(took),
         "answered (ANSWER_LOG, ANSWER_GAP, ANSWER_HOOK)": run(answer),
         "answered gone (closes a waiting gap)": run(answered_gone),
+        **{name: run(work) for name, work in _reserve(now).items()},
         "note_address": run(lambda c: askstore.note_address(c, HOOK, "ours", now)),
         "budgets (the route's)": run(askstore.budgets),
     }

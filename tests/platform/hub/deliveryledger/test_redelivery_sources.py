@@ -1,10 +1,10 @@
 """U-HUB-delivery-redelivery-sources (ADR-2032 S1c): the redelivery as each source sends it, and the webhook's address.
 
 The App's webhook: the provider of "DFX Agent" and the reader App ask `POST /app/hook/deliveries/{id}/attempts` and
-read `GET /app/hook/config` with the App's JWT, counted by S0's counter, seen by S1b's echo as no write of a
-repository; GitHub's answer is `listing.Answered`, a rate limit answer held to the ledger. The owners' webhooks have no
-source: their list and redelivery need the organization permission "Webhooks", which is not set
-(`sources.organization_hooks`, tested in `test_listing.py`). Everything is built and tested against the doubles;
+read `GET /app/hook/config` and `GET /app/hook/deliveries/{id}` with the App's JWT, counted by S0's counter, seen by
+S1b's echo as no write of a repository; GitHub's answer is `listing.Answered`, a rate limit answer held to the ledger.
+The owners' webhooks have no source: their list and redelivery need the organization permission "Webhooks", which is not
+set (`sources.organization_hooks`, tested in `test_listing.py`). Everything is built and tested against the doubles;
 GitHub's real hooks are checked after the release (the PR's text names what).
 """
 
@@ -60,6 +60,38 @@ def test_the_provider_redelivers_with_the_app_jwt_and_counts_it() -> None:
     assert (call.method, call.path) == ("POST", "/app/hook/deliveries/12/attempts")
     assert call.authorization.startswith("Bearer ey")
     assert added_endpoints(before) == {"POST /app/hook/deliveries/*/attempts": 1}
+
+
+def test_the_provider_reads_a_delivery_s_content_with_the_app_jwt_and_counts_it() -> None:
+    github = GitHub()
+    path = "/app/hook/deliveries/12"
+    told = {"guid": "g", "request": {"headers": {"X-GitHub-Event": "push"}, "payload": {"a": 1}}}
+    github.answers[("GET", path)] = (200, told, {})
+    made = provider(github, installation.key())
+    made.verify()
+    hook = sources.ProviderHook(made)
+    before = github_calls.CALLS.snapshot()
+    answer, body = hook.content(12)
+    assert answer == listing.Answered(200)
+    assert listing.content_of(body) == listing.Content("g", {"x-github-event": "push"}, {"a": 1})
+    [call] = [call for call in github.calls if call.path == path]
+    assert (call.method, call.authorization.startswith("Bearer ey")) == ("GET", True)
+    assert added_endpoints(before) == {"GET /app/hook/deliveries/*": 1}
+    github.answers[("GET", path)] = (404, {}, {})
+    assert hook.content(12)[0].status == 404
+    github.answers[("GET", path)] = (429, {}, limited(NOW))
+    assert hook.content(12)[0] == listing.Answered(429, NOW + 600, True)
+    with pytest.raises(listing.Failed) as failed:
+        hook.content(12)
+    assert failed.value.code == "throttled"
+
+
+def test_a_provider_never_verified_reads_no_content() -> None:
+    github = GitHub()
+    with pytest.raises(listing.Failed) as refused:
+        sources.ProviderHook(provider(github, installation.key())).content(12)
+    assert refused.value.code == "unverified"
+    assert github.calls == []
 
 
 def test_a_rate_limit_answer_to_a_redelivery_names_its_time_and_holds_the_ledger_only() -> None:
@@ -276,11 +308,18 @@ def test_the_reader_app_redelivers_on_the_double_and_the_delivery_arrives(double
         [first] = listing.parse_page(*reader.page(None)).attempts
         assert reader.redeliver(first.id).status == 202
         assert reader.redeliver(99_999).status == 404
+        answer, body = reader.content(first.id)
+        assert answer.status == 200
+        assert reader.content(99_999)[0].status == 404
         assert reader.address() == "https://hub.invalid/v1/github/webhooks"
         page = listing.parse_page(*reader.page(None))
     finally:
         reader.close()
     assert posted == [first.delivery_id, first.delivery_id]
+    content = listing.content_of(body)
+    assert content is not None
+    assert (content.delivery_id, content.headers["x-github-event"]) == (first.delivery_id, "ping")
+    assert content.payload == gh.ping("synthetic-org", 9, 1)
     assert [(a.delivery_id, a.redelivery, a.status_code) for a in page.attempts] == [
         (first.delivery_id, True, 200),
         (first.delivery_id, False, 502),
@@ -288,6 +327,7 @@ def test_the_reader_app_redelivers_on_the_double_and_the_delivery_arrives(double
     assert added_endpoints(before) == {
         "GET /app/hook/deliveries": 2,
         "POST /app/hook/deliveries/*/attempts": 2,
+        "GET /app/hook/deliveries/*": 2,
         "GET /app/hook/config": 1,
     }
 

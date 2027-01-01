@@ -13,6 +13,7 @@ import pytest
 from agent_hub.automation import catalog, engine, store
 from tests.platform.hub.automation.support import capture, ok, rule, run, save, spec
 from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.orders import both_orders
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workitems.support import second_wg
@@ -192,6 +193,17 @@ def test_runs_tell_nothing_of_tasks_a_reader_cannot_read(
     # the hidden tasks' own workgroup throttles them alone: 3 acted there, the rest was throttled
     hidden_outcomes = sorted(row[0] for row in desk.rows("SELECT outcome FROM hub.automation_run WHERE wg_id = %s", wg))
     assert hidden_outcomes == sorted(["done"] * min(hidden, 3) + ["throttled"] * max(hidden - 3, 0))
+
+
+def test_the_runs_on_a_task_come_in_both_orders(desk: Desk) -> None:
+    """LISTS-VIEWS-TIMES: the first run first with `sort=oldest`, by the ID of the run, which begins with its time."""
+    for _ in range(3):
+        rule(desk, spec("task_created", {"kind": "field", "field": "urgency", "value": "high"}))
+    task = capture(desk)
+    run(desk)
+    listed = both_orders(desk.scene.reader.browser, f"/v1/tasks/{task}/rule-runs", "runs")
+    ids = [item["run_id"] for item in listed]
+    assert (len(ids), ids) == (3, sorted(ids, reverse=True))
 
 
 def test_a_support_person_reads_no_run_and_no_offer(desk: Desk) -> None:

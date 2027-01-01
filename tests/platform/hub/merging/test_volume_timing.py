@@ -17,8 +17,9 @@ work had no bound stay below 100 ms on every call at a volume far above producti
 
 The cost of the gesture migration (`20261230080000_release_gesture`) is printed, not bounded: its parse of 10,000 stored
 signatures (`hub.release_gesture_r`) in one statement, which is how long it holds the approval tables
-(`SHARE ROW EXCLUSIVE` of its triggers) at that many rows. Each of `CALLS` calls of every statement stays below 100 ms
-(ADR-1191 section 1); the 99th percentile and the median are printed only as an aid."""
+(`SHARE ROW EXCLUSIVE` of its triggers) at that many rows. The first execution of every statement, before any plan or
+repeated call, and each of the `CALLS` calls after it stay below 100 ms (ADR-1191 section 1); the 99th percentile and
+the median are printed only as an aid."""
 
 from __future__ import annotations
 
@@ -114,10 +115,15 @@ def _signed() -> str:
     return sshsig.armor(blob)
 
 
-def _measured(writer: psycopg.Connection[Any], statements: dict[str, tuple[str, Any]]) -> dict[str, list[float]]:
+def _measured(
+    writer: psycopg.Connection[Any], statements: dict[str, tuple[str, Any]], first: dict[str, list[float]]
+) -> dict[str, list[float]]:
+    """Each statement's `CALLS` calls after its first execution (`_found`), with that first one in front: the printed
+    maximum, 99th percentile and median and the bound all count it (follow-up of #4837, point 5; before, the bound
+    counted it and the printed maximum did not)."""
     measured: dict[str, list[float]] = {}
     for name, (sql, params) in statements.items():
-        durations = []
+        durations = list(first[name])
         for _ in range(CALLS):
             with writer.transaction(force_rollback=True):
                 started = time.perf_counter()
@@ -128,22 +134,38 @@ def _measured(writer: psycopg.Connection[Any], statements: dict[str, tuple[str, 
     return measured
 
 
-def _found(writer: psycopg.Connection[Any], statements: dict[str, tuple[str, Any]]) -> None:
-    """What each statement finds at the volume."""
+def _found(writer: psycopg.Connection[Any], statements: dict[str, tuple[str, Any]]) -> dict[str, list[float]]:
+    """What each statement finds at the volume, and the time of its first execution with its fetch - before any plan
+    or repeated call warmed it, so a slow first plan or first call of the trigger counts against the bound as every
+    later call does (follow-up of #4614 and #4730, point 4)."""
+    first: dict[str, list[float]] = {}
+
+    def timed(name: str) -> list[Any]:
+        started = time.perf_counter()
+        rows = writer.execute(*statements[name]).fetchall()
+        first[name] = [time.perf_counter() - started]
+        return rows
+
     with writer.transaction(force_rollback=True):
-        found = writer.execute(*statements["requests._MERGED_AT (1,000 requests of one pull)"]).fetchall()
+        found = timed("requests._MERGED_AT (1,000 requests of one pull)")
         assert [(row[6], row[14]) for row in found] == [(HEAD, "merged")]
-        texts = writer.execute(*statements["approvals._HOLDING (every record of a head, 10,479 texts)"]).fetchall()
+        texts = timed("approvals._HOLDING (every record of a head, 10,479 texts)")
         merged_at_head = 499 // 50  # the records of the head asked for, each with its owner and `TEXTS` referrers
         assert sorted(owned for owned, _until in texts) == [False] * (merged_at_head * (TEXTS + 1) - 1) + [True]
-        refers = statements["trigger release_request_one_rollout (the same texts)"]
-        assert writer.execute(*refers).fetchall() == [(OPEN_TEXT,)]  # every text expired: the trigger lets it pass
-        assert len(writer.execute(*statements["executor._TRIED_AFTER (middle of 50,000 tried)"]).fetchall()) == 200
-        assert writer.execute(*statements["executor._TRIED_PROVEN (a window of 50,000 tried)"]).fetchall() == []
-        unread = writer.execute(*statements["approvals._UNPARSED (10,000 unread of one key)"]).fetchall()
+        refers = timed("trigger release_request_one_rollout (the same texts)")
+        assert refers == [(OPEN_TEXT,)]  # every text expired: the trigger lets it pass
+        timed("requests._LIVE_LOCK (1,000 requests of one pull)")
+        timed("requests._PROVEN_WAITING (1,000 requests of one pull)")
+        timed("executor._TRIED_AFTER (start of 50,000 tried)")
+        assert len(timed("executor._TRIED_AFTER (middle of 50,000 tried)")) == 200
+        assert timed("executor._TRIED_PROVEN (a window of 50,000 tried)") == []
+        unread = timed("approvals._UNPARSED (10,000 unread of one key)")
         assert len(unread) == approvals.UNPARSED_BOUND + 1
-        usual = statements["approvals._UNPARSED (a key without unread, 60,000 stored)"]
-        assert writer.execute(*usual).fetchall() == []
+        assert timed("approvals._UNPARSED (a key without unread, 60,000 stored)") == []
+    assert set(first) == set(statements)
+    for name, (took,) in first.items():
+        print("ms first", name, round(took * 1000, 1))
+    return first
 
 
 WHOLE = ("merge_request", "release_gesture", "release_request")
@@ -214,9 +236,10 @@ def test_the_statements_without_a_bound_stay_below_100_ms_at_volume(
             (USUAL, approvals.UNPARSED_BOUND + 1),
         ),
     }
-    _found(writer, statements)
+    first = _found(writer, statements)
     _planned(writer, statements)
-    measured = _measured(writer, statements)
+    measured = _measured(writer, statements, first)
+    assert all(measured[name][0] == first[name][0] for name in statements)  # the first execution counts in each
     durations = []
     for _ in range(CALLS):  # the whole check of an approval, its parse of the stored texts included
         with writer.transaction(force_rollback=True):

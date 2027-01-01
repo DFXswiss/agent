@@ -1168,6 +1168,7 @@ That also serves a support person (ADR-096): while the release lasts, they see t
 | merge, auto-merge, release, check start, watch, link (section 5) | section 5 | write or read |
 | `GET /v1/orgs/{org}/person-acts` (RA-07) | the person | read |
 | `POST /v1/orgs/{org}/person-acts` (RA-06), with the locks of section 3.5 | the person | read |
+| `POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release`, also as `github.release_rules` (RA-06, ADR-4767) | the person | read |
 | `POST /v1/device/requests/{id}/person-act` (RA-06), the same locks, before `written_at` is set | the person of the act | read |
 | every read route and every way out (section 6) | the person, or the session's workgroup | read |
 
@@ -1546,7 +1547,7 @@ The groups in short; the numbers in brackets are the notes below the table:
    `/deploy-attention` follows with RA-09, by the releases of its targets, because a deploy target has no repository before.
    The routes `/merge-freeze` and `/merge-managers` need no filter: they hold for the whole organization and name no repository (`contracts/api/org-merge-freeze.response.json`, `org-merge-managers.response.json`).
 5. `/v1/device/github-mirror/…`, which always names an operation, and `/v1/device/core-pulls/…` with `operation`.
-6. Below `/v1/device`: `/core-repos`, `/core-pulls/…` without `operation`, `/core-reviews/…`, `/core-local-ci/…`, `/pr-watch`, `/pr-links/…`, `/ci-starts`, `/fix-orders`, `/notices`, `/state`, `/tasks/…` and `/workgroups/{wg}/…`.
+6. Below `/v1/device`: `/core-repos`, `/core-pulls/…` without `operation`, `/core-reviews/…`, `/core-local-ci/…`, `/core-writer/…`, `/pr-watch`, `/pr-links/…`, `/ci-starts`, `/fix-orders`, `/notices`, `/state`, `/tasks/…` and `/workgroups/{wg}/…`.
 7. `POST /v1/workgroups/{wg}/pr-links` and `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`.
    The second also needs the decision for `write` before it changes the setting of the pull request (section 5.2); switching auto-merge off stays allowed without the assignment, because it opens nothing.
 8. Among them `GET /v1/orgs/{org}/boards/{board}/backlog`, `/backlog/tasks` below it, and `GET /v1/orgs/{org}/session-starts`.

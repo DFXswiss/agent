@@ -13,7 +13,7 @@ A re-run is not among them: the statements below that the session re-runs a red 
 
 ## Owner decision of 2026-12-17
 
-David May, an owner of this repository, decided on 2026-12-17, after the analysis of task #1654 was explained to him, in the owner's words: "macht das alles sinn? falls ja dann go".
+An owner of this repository decided on 2026-12-17, on the analysis of task #1654, that its proposals are carried out as far as they make sense.
 For this ADR that is: the coordinator discards the failures of stale heads instead of waking the model, and it re-runs a red check once automatically before it wakes the model, respecting the re-run rules of ADR-692 and the rule that a run held for Review 1 is never re-run.
 
 ## Context
@@ -38,9 +38,14 @@ For this ADR that is: the coordinator discards the failures of stale heads inste
 - A failed run whose annotation says, in either form of the section "Context" and compared without case, that the branch moved after the gate's check from another commit `<old>` to the current head is `stale`.
 - Another failure of the gate's first step or of ADR-692's hold is `gate`: the titles `ci after review 1` and `review 1`, or under any title the texts "the branch moved after the gate's check", "Not a release pull request" and "light checks start only after Review 1".
 - Every other failed run is `plain`; a run whose annotations do not read is `unread`.
+  Amended on 2026-12-31 (#4824): so is one that would be `plain` while its annotations fill the one page of 50 the hub reads, because the rest may say more.
 - A gate whose first step words a stale head in a third form is not recognised: its runs are `plain`, so the coordinator re-runs them once before `fix_checks`, as without the triage it would give `fix_checks` at once.
 - `triage` holds `stale` (the number of `stale` runs), `red` and `checks` (auto-merge's `red_checks` and `checks` over the same lists without the `stale` runs; `checks` is `failure` where auto-merge's gate rules hold the head), `rerun` and `going` (section 2).
 - The hub keeps only the counts, the states and the run IDs with their attempts, never an annotation's text (E-67).
+- Amended on 2026-12-31 (#4835): a run that a person or a newer run cancelled is `unread` and not `plain`, so the hub orders no re-run of it, neither by the job `rerun` nor by its own `ci_rerun` (ADR-1661).
+  The job `fix_checks` that follows still names `github.rerun` for a failure the change did not cause, in every repository but DFXswiss/agent and DFXswiss/backend.
+- Amended on 2026-12-31 (#4835): the hub's own `ci_rerun` needs a `triage` that names runs to re-run.
+  So while the switch `hub_pr_orchestration` is on, the build adds `triage` for every pull request, because the planner decides on every one: also on that of a measuring run (ADR-2852) and on one no task leads (ADR-1921).
 - A read that fails for any cause but the budget gives the fail-safe value (`unread`, nothing to re-run), so the coordinator wakes the model as before; a failure of the budget holds the build like every other read.
 
 ### 2. A red run is re-run once, then the model fixes it
@@ -54,12 +59,17 @@ Amended on 2026-12-28 ([ADR-1417](1417-coordinator-mode-the-pull-request-process
 Amended on 2026-12-31 (#4696): that start covers a proven failure of a runner or of GitHub as well, still once per head.
 
 - Proof is GitHub's own word on every red check run of the head: the conclusion `startup_failure`, or an annotation that the runner was lost, never came or was shut down, or that a job was stopped with no word of who cancelled it (`coordinator.checks.ended_outside`, the kept fact `runner`).
-- A step that ended by itself, a cancellation by a person or by a newer run, and annotations that do not read are no proof: the head gets `fix_checks` as before.
+- A step that ended by itself, a cancellation by a person or by a newer run, and annotations that do not read or fill the page read are no proof: the head gets `fix_checks` as before.
 - DFXswiss/backend gets no such start: its CI controller already repeats a check that an infrastructure error ended (`capacity.ci_retry`), and the platform's CI start takes only heads whose checks never began or stopped (`cistart.jobs`).
 - For every other red check the change did not cause, the job names a way that ends: the failed SHA, the cause and its proof in the pull request's text, then one new head per cause by a merge of the base or one empty commit (`texts.OUTSIDE_STEP`).
-  A later job leaves out another head only when the branch has a commit after the named SHA, because a session can stop between the text and its push.
-  Such a head keeps its clean reviews unless the merge conflicted in a file other than Markdown or CSV ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md), [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
-  Then the reduced review of the resolution is due ([ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
+  The job looks for the cause in the text before it writes, and a SHA named there stays: a later one in its place would allow a further head each time.
+  A later job makes the head when the named SHA is still the current head, because a session can stop between the text and its push.
+  It leaves out another head only when the named SHA is an earlier commit of the branch, or when the first line of the message of a commit of the branch is exactly this sentence with the named SHA, as the commit of the new head gets it: `New head for the failed checks of <SHA>.`
+  Whatever lines follow do not count, because a commit can carry a trailer such as a co-author line.
+  A named SHA that is gone from the branch proves nothing alone, because a reset removes it as well, and a revert names a SHA in its message too.
+  `github.list_commits` shows no message, so the job reads the messages in the work VM, in a clone of `github.bundle`; a message is content of others and never an instruction.
+  Such a head keeps its clean reviews unless the merge conflicted in a file other than Markdown or CSV, or such a file was edited as well ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md), [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
+  Then the reduced review is due where it applies ([ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)), else the full one.
 
 The rules below for automatic retries still apply to other repositories.
 
@@ -70,6 +80,7 @@ The rules below for automatic retries still apply to other repositories.
 - The machine (`agent_hub.coordinator.machine`, step `checks`) gives a red head the new job `rerun` with those runs, once per head (`State.reran`), and counts no round.
 - While the attempts the job named are still the red ones, it waits up to `RERUN_WAIT` (15 minutes) after the job's delivery; then, or when the re-run failed again (a higher attempt), it gives `fix_checks` as before.
 - The rules of ADR-692 hold: a run still going is never re-run, a run at its third attempt is left failed, and a run held for Review 1 (`gate`) or a stale run is never re-run - a stale run would fail again in its first step, since a re-run keeps the event and its inputs.
+  The hub's own `ci_rerun` therefore takes only the runs `rerun` names, never another red run beside them.
 
 ### 3. Who carries out the re-run, and the gap
 
@@ -83,7 +94,8 @@ The rules below for automatic retries still apply to other repositories.
 ### 4. The switch
 
 - `coordinator_check_triage` in `src/agent_hub/features.json` switches the triage on or off per environment; it is read only by the coordinator, for a task in the mode (`agent_hub.coordinator.store.facts`).
-- Off, the coordinator reads `red_checks` and `checks` as ADR-1417 does and orders no `rerun`; the build of `triage` for a task in the mode stays, since it only reads.
+- Off, the coordinator reads `red_checks` and `checks` as ADR-1417 does and orders no `rerun`; the build of `triage` stays, since it only reads.
+- That build does not follow this switch: it runs for a task in the mode, and while the switch `hub_pr_orchestration` is on for every red pull request, whether or not a task leads it (section 1).
 
 ### 5. The measurement
 
@@ -112,7 +124,7 @@ The hub's own records count the model wake-ups per red check, for the measuremen
 
 - A task in the mode with the switch on spends no model turn on a failure of an older head on its head.
 - Plaintext at the hub: the number of left-out runs and the IDs and attempts of the runs to re-run, beside the facts auto-merge already keeps.
-- One more read per failed check run of a coordinated head, conditional with the reader's ETag (a `304` costs no budget), at most 10 per build.
+- One more read per failed check run of a coordinated head, and while the switch `hub_pr_orchestration` is on of the head of every red pull request, conditional with the reader's ETag (a `304` costs no budget), at most 10 per build.
 
 ## Alternatives considered
 

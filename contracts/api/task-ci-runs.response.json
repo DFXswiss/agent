@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-ci-runs.response.json",
   "title": "GET /v1/tasks/{task}/ci-runs response",
-  "description": "Body of a successful response to GET /v1/tasks/{task}/ci-runs (03-api.md section 4.6, LISTS-CI-RUNS): one page of the runs of the platform's own CI of the task, newest first, each with its newest events.",
+  "description": "Body of a successful response to GET /v1/tasks/{task}/ci-runs (03-api.md section 4.6, LISTS-CI-RUNS): one page of the runs of the platform's own CI of the task, newest first or in the order of sort, each with its newest events, and its checks that wait for a device (CI-WAITS).",
   "type": "object",
   "properties": {
     "runs": {
@@ -73,22 +73,146 @@
           "$ref": "../common.json#/$defs/uuid"
         },
         {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{40,256}$"
+        },
+        {
           "type": "null"
         }
       ],
-      "description": "null at the end"
+      "description": "the ID of the last run, with sort oldest a cursor of that order (LISTS-VIEWS-TIMES); null at the end"
     },
     "total": {
       "type": "integer",
       "minimum": 0,
       "maximum": 1001,
       "description": "the runs of the task whatever the page, also those a later run of the same head replaced; 1001: more than 1000"
+    },
+    "waiting": {
+      "type": "array",
+      "description": "one page of the checks of the hub's own queue for the task that wait for a device, in the order of the queue, a list of its own beside the runs (CI-WAITS); no event tells of them before a device has them",
+      "items": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "$ref": "../common.json#/$defs/uuid",
+            "description": "the ID of the run the check belongs to: the ref of its later events"
+          },
+          "repo": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+          },
+          "number": {
+            "$ref": "../common.json#/$defs/positive",
+            "description": "the pull request"
+          },
+          "head_sha": {
+            "$ref": "../common.json#/$defs/git_sha"
+          },
+          "check": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$",
+            "description": "its name in .agent/ci.json"
+          },
+          "cpus": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 64,
+            "description": "the cores of its VM"
+          },
+          "asked_at": {
+            "$ref": "../common.json#/$defs/time",
+            "description": "since when it stands in the queue"
+          },
+          "why": {
+            "enum": [
+              "room",
+              "queue",
+              "busy",
+              null
+            ],
+            "description": "room: every device was judged and none may take it; queue: it stands behind an earlier check and was not judged; busy: other placements of the hub went first; null: no reason is kept now, as before its first round or after a device gave it back"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "when the devices were judged as listed, or since when it was not judged; null without a reason"
+          },
+          "devices": {
+            "type": "array",
+            "description": "every device of the workgroup with the first point it fails on; empty but for room",
+            "items": {
+              "type": "object",
+              "properties": {
+                "device_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "reason": {
+                  "enum": [
+                    "offline",
+                    "paused",
+                    "outside",
+                    "organization",
+                    "version",
+                    "credit",
+                    "refused",
+                    "feature",
+                    "size",
+                    "cpu",
+                    "memory",
+                    "disk"
+                  ]
+                }
+              },
+              "required": [
+                "device_id",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "run",
+          "repo",
+          "number",
+          "head_sha",
+          "check",
+          "cpus",
+          "asked_at",
+          "why",
+          "since",
+          "devices"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 10
+    },
+    "waiting_next_before": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the waiting_before of the next page of waiting checks; null at the end"
     }
   },
   "required": [
     "runs",
     "next_before",
-    "total"
+    "total",
+    "waiting",
+    "waiting_next_before"
   ],
   "additionalProperties": false
 }

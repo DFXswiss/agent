@@ -70,6 +70,14 @@ not act (it was taken back, another one is named, or for the push the session ha
 moved to another device, checked out again, or another session of the task made it) and the order gives an identity
 that may only read the repository, the pre-checks of both raise `WriterNeeded` as in (a).
 
+**The repository before a fork** (HOT-33 addendum of 2026-12-31, `branch_home.writes_here`): the pre-checks of
+`github.create_branch`, `github.commit`, `github.push` and `github.create_pull_request` raise `WriterNeeded` as well
+when the resolved identity may only read the repository and the hub names the company record that writes it
+(`WriterNeeded.writer`); `resolved` then acts with exactly that record (`_named`). An own account that signs is thus
+replaced where it may only read (step 6 asks only for its signature), and an explicitly chosen one is refused with the
+record to name. The same holds for a change of a pull request that record opened (`branch_home.changes_here`), which
+GitHub refuses to an account that only reads.
+
 Nothing usable is `github_not_connected` (held; `KEY_MISSING` when H's own record exists but this device holds no `CK`
 to open it yet, ADR-470) - on a device that may receive H's credential key (`waiting_helps`, `receives`: the verified
 logs make it a `cred` reader of H, or it is a certified platform device while the platform key can bring H's `CK` - a
@@ -129,7 +137,7 @@ from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.credentials.identities import ORG, USER, Identity
 from agent_runner.crypto.log.platform import CERTIFIED
 from agent_runner.crypto.log.wraps import cred_readers
-from agent_runner.github import app, fork, merge_prep, ops, people, selection
+from agent_runner.github import app, fork, merge_prep, ops, people, quota, selection
 from agent_runner.github.client import TOKEN_RE, GitHubError, settings_for
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 from agent_runner.orgs.book import OrgBook, book_for, user_member
@@ -226,19 +234,40 @@ KEY_MISSING = (
     "The GitHub connection of the task owner exists, but this device has not received the owner's credential key yet;"
     " the operation waits for it and continues by itself once the key arrives."
 )
+KEY_LATE = (
+    "The GitHub identity {identity} may write for this task, but this device has not received its credential key yet;"
+    " the operation waits for it and continues by itself once the key arrives."
+)
 
 
 class Held(Exception):
     """A default that H may use but whose record cannot be read: the operation waits (module docstring)."""
 
 
+class AccountUnread(CheckFailed):
+    """The account check (`check_account`) failed for the moment (`GitHubError.retryable`): it says nothing about the
+    record."""
+
+
+@dataclass(frozen=True)
+class Writer:
+    """The company account the hub named to write the repository (`branch_home`): its record and GitHub's name of it."""
+
+    identity: str
+    login: str
+    installed: bool = True
+    """The hub knows that the App's installation reaches the repository; else `writes` looks first."""
+
+
 class WriterNeeded(Exception):
     """A pre-check needs an identity that writes the repository itself, and the resolved one may only read it (module
-    docstring, "One identity per prepared merge"); `cause` is the sentence of the refusal without its next step."""
+    docstring, "One identity per prepared merge" and "The repository before a fork"); `cause` is the sentence of the
+    refusal without its next step, `writer` the account the hub named, None where the resolution finds it itself."""
 
-    def __init__(self, cause: str) -> None:
+    def __init__(self, cause: str, writer: Writer | None = None) -> None:
         super().__init__(cause)
         self.cause = cause
+        self.writer = writer
 
 
 def not_connected() -> CheckFailed:
@@ -600,11 +629,8 @@ async def keyed(context: Any, operation: Any, session: Any, book: OrgBook, *, li
     is found; else only an owner with nothing cached is listed (`identities.known`)."""
     user = str(acting.identity_user(operation))
     owners = signer_owners(context, book, user, session.org_id)
-    for owner in owners:
-        if listed:
-            await identities.sync_owner(context, owner)  # a failing list is logged; the cache is looked at all the same
-        else:
-            await identities.known(context, owner)
+    for owner in owners:  # a failing list is logged; the cache is looked at all the same
+        await (identities.sync_owner if listed else identities.known)(context, owner)
     async with store_session(context.pool) as conn:
         records = [found for owner in owners for found in await identities.cached_of(conn, owner)]
     out: list[Keyed] = []
@@ -647,7 +673,7 @@ async def may_write(context: Any, operation: Any, item: Keyed, repo: str, *, thr
                 return fork.may_push(answer)  # only an explicit `push` false is no
             await fork.route(client, repo, answer)
             return True
-    except (CheckFailed, ops.NotConnected, GitHubError, app.NotInstalled):
+    except (CheckFailed, GitHubError, ops.NotConnected, app.NotInstalled):
         return False
 
 
@@ -758,16 +784,92 @@ def _acting_as(operation: Any, found: Keyed) -> Resolved:
     return Resolved(item.id, item.owner, item.owner_kind, False, str(found.source), user, item.version)
 
 
+async def _named(request: PrecheckRequest, found: Resolved, cause: str, writer: Writer) -> Resolved:
+    """Exactly the record the hub named to write the repository in place of `found` (`branch_home`); no other one is
+    looked for (`_record`). Where `found` was chosen, the refusal names the record."""
+    if found.chosen:
+        step = USE_WRITER.format(identity=writer.identity, login=writer.login)
+        raise CheckFailed("repo_read_only", message=cause + step)
+    return await _record(request, cause, writer)
+
+
+async def _record(request: PrecheckRequest, cause: str, writer: Writer) -> Resolved:
+    """The record the hub named, as this device may use it. One whose key is still on its way to this device holds the
+    operation (`KEY_LATE`); a hub that cannot answer now is `upstream_error`; a record this device may not use or never
+    opens is `repo_read_only` with what is missing."""
+    context, user = request.context, person(request.operation)
+    record: Identity | None = None
+    try:
+        record = await identities.meta(context, writer.identity)
+        if record is None:
+            raise _no_writer(cause)
+        source = await usable_in(context, await loaded(context), record, user=user, session=request.session)
+        if source is None:
+            raise _no_writer(cause)
+        async with acting.opened_identity(context, request.operation, record) as body:
+            if not valid_body(body, record.owner_kind):
+                raise _no_writer(cause)
+    except RecordRefused as refused:
+        raise (revoked(writer.identity, refused) or _no_writer(cause)) from None
+    except HubRefusal as refusal:
+        if cache.passing(refusal):
+            raise CheckFailed("upstream_error", message=HUB_FAILED) from None
+        raise _no_writer(cause) from None
+    except CredentialUnavailable as unavailable:
+        if unavailable.code == identities.AUTHOR_REVOKED and record is not None:
+            raise unverifiable(record.id, record.owner) from None
+        if unavailable.reason == "key_missing" and record is not None and cache.eligible(context, record.owner):
+            late = KEY_LATE.format(identity=writer.identity)
+            raise CheckFailed("github_not_connected", message=late) from None
+        raise _no_writer(cause) from None
+    return Resolved(record.id, record.owner, record.owner_kind, False, source, user, record.version)
+
+
+async def writes(request: PrecheckRequest, writer: Writer, repo: str) -> bool:
+    """Whether the App of the record the hub named may write `repo`, asked with that App alone (`app_writes`) where the
+    hub keeps no answer of GitHub about its installation (`Writer.installed`). A record this device may not use, or
+    never opens, does not. A failure of the moment is no answer: the operation is held, or `upstream_error` without the
+    hub."""
+    context, operation = request.context, request.operation
+    try:
+        found = await _hub_answered(_record(request, "", writer))
+        data = found.data()
+        await check_account(context, operation, data, found.version)
+        async with ops.identity_body(context, operation, data) as body:
+            installed = app.app_of(body)
+            return installed is not None and await app_writes(context, installed, repo)
+    except AccountUnread:
+        quota.unavailable()
+        raise
+    except CheckFailed as failed:
+        if failed.code == "upstream_error" or failed.message == KEY_LATE.format(identity=writer.identity):
+            raise
+    except GitHubError as error:
+        if error.retryable:
+            quota.unavailable()
+            raise CheckFailed("upstream_error", message=ACCOUNT_FAILED) from None
+    except (ops.NotConnected, app.NotInstalled):
+        pass
+    return False
+
+
+def _no_writer(cause: str) -> CheckFailed:
+    """No account of the task writes the repository on this device: the refusal with what is missing."""
+    return CheckFailed("repo_read_only", message=cause + NO_WRITER)
+
+
 async def _writer(request: PrecheckRequest, found: Resolved, needed: WriterNeeded) -> Resolved:
     """The identity that writes the repository itself in place of `found`, which may only read it (`WriterNeeded`,
-    module docstring): the record of `keyed_writer`; `repo_read_only` with the next step when there is none, or when
-    `found` was chosen - the refusal then names that record."""
+    module docstring): the record the hub named (`_named`), else that of `keyed_writer`; `repo_read_only` with the next
+    step when there is none, or when `found` was chosen - the refusal then names that record."""
+    if needed.writer is not None:
+        return await _named(request, found, needed.cause, needed.writer)
     context, operation, session = request.context, request.operation, request.session
     repo = str(request.params["repo"])
     book = await loaded(context)
     writer = await keyed_writer(context, operation, session, book, repo, skip=found.identity_id)
     if writer is None:
-        raise CheckFailed("repo_read_only", message=needed.cause + NO_WRITER)
+        raise _no_writer(needed.cause)
     if found.chosen:
         step = USE_WRITER.format(identity=writer.found.id, login=writer.login)
         raise CheckFailed("repo_read_only", message=needed.cause + step)
@@ -874,7 +976,8 @@ async def check_account(context: Any, operation: Any, data: Mapping[str, Any], v
     except GitHubError as error:
         if error.kind == "unauthorized":
             raise not_connected() from None
-        raise CheckFailed("upstream_error", message=ops.SSO_REQUIRED if error.sso else ACCOUNT_FAILED) from None
+        failed = AccountUnread if error.retryable else CheckFailed
+        raise failed("upstream_error", message=ops.SSO_REQUIRED if error.sso else ACCOUNT_FAILED) from None
     if not same_account(named, account):
         raise CheckFailed("identity_unavailable", message=OTHER_ACCOUNT if found is None else OTHER_APP)
     checked.add(key)
@@ -924,7 +1027,10 @@ def resolved(check: Check) -> Check:
             try:
                 return await checked(request, found)
             except WriterNeeded as needed:  # its right to write ended since `may_write` read it
-                raise CheckFailed("repo_read_only", message=needed.cause + NO_WRITER) from None
+                raise _no_writer(needed.cause) from None
+            except AccountUnread:  # GitHub did not answer now: held and checked again (HOT-52), never sent elsewhere
+                quota.unavailable()
+                raise
         finally:
             SCANS.reset(scans)
 

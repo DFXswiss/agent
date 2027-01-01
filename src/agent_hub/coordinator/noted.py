@@ -1,14 +1,18 @@
 """What the job `coordinator.step` has to decide next (ADR-3487 amendment "The step runs in a job of its own").
 
-A build that kept the facts of a changed pull request (`agent_hub.automerge.hubfacts`) notes that pull request, and the
-end of a session's turn notes its task (`agent_hub.coordinator.signals`). A note is one entry in memory: it reads and
-decides nothing, so the few workers that build the facts wait for no step. The first note after a pass took them wakes
-the job `SETTLE_S` later; every further one until then joins the same pass, so the pull requests of a task whose facts
-one push to the base changes within that time are one decision of that task.
+A build that kept the facts of a changed pull request (`agent_hub.automerge.hubfacts`) notes that pull request, and so
+do the end of a merge request (`agent_hub.merging.requests.note_ended`) and a decision that took the outcome of an
+attempt or stopped a link (`agent_hub.automerge.hubdecide.note_end`). The end of a session's turn notes its task
+(`agent_hub.coordinator.signals`). The flow notes a pull request whose start of the light checks is lost for good, once
+it recorded the question `ci_lost` (`agent_hub.prflow.jobs`): no build follows that record. A note is one entry in
+memory: it reads and decides nothing, so the few workers that build the facts wait for no step. The first note after a
+pass took them wakes the job `SETTLE_S` later; every further one until then joins the same pass, so the pull requests
+of a task whose facts one push to the base changes within that time are one decision of that task.
 
-The notes live in the hub process only. One lost with a restart, or dropped at the bound, costs the time until the next
-pass of `coordinator.sweep`, which decides every task. Every function is called on any thread, after the commit of what
-the step is to read.
+The notes live in the hub process only. One lost with a restart, or dropped at the bound, costs the time until
+`coordinator.sweep` reaches its task: a pass of it decides at most `jobs.SWEEP_LIMIT` tasks, the first of a new process
+the first ones, and each further pass goes on after the last. Every function is called on any thread, after the commit
+of what the step is to read.
 """
 
 from __future__ import annotations
@@ -23,7 +27,8 @@ JOB = "coordinator.step"
 """The job a note wakes (`agent_hub.coordinator.jobs.step_noted`)."""
 SETTLE_S = 0.3
 """How long the first note waits for others of the same event; with each further wait of the job
-(`agent_hub.coordinator.jobs.REST_S`, `HELD_S`) it stays below one second."""
+(`agent_hub.coordinator.jobs.REST_S`, `HELD_S`) it stays below one second. That is the delay of the job alone, not the
+time of its pass."""
 NOTES_MAX = 4096
 """The most pull requests and the most tasks kept (`tests/platform/fixed_limits.json`), the oldest dropped first."""
 Key = tuple[UUID, int]
@@ -50,6 +55,7 @@ class Noted:
         with self._lock:
             first = not self._called
             self._called = True
+            kept.pop(item, None)  # noted again it is the newest note, also when it was put back
             kept[item] = None
             _bounded(kept)
             return first
@@ -62,21 +68,22 @@ class Noted:
         """Note a task; whether it is the first note since the last `take`."""
         return self._put(self._tasks, task_id)
 
-    def take(self) -> tuple[set[Key], set[UUID]]:
-        """Every noted pull request and task, which are forgotten."""
+    def take(self) -> tuple[list[Key], list[UUID]]:
+        """Every noted pull request and task, each once and the oldest first, which are forgotten."""
         with self._lock:
-            found = set(self._pulls), set(self._tasks)
+            found = list(self._pulls), list(self._tasks)
             self._pulls.clear()
             self._tasks.clear()
             self._called = False
         return found
 
     def back(self, pulls: Iterable[Key], tasks: Iterable[UUID]) -> None:
-        """Note again what a pass took and could not read, as older than every note since. The pass wakes the job for
-        them itself, and the next new note still wakes it as the first one."""
+        """Note again what a pass took and could not read, in its order and as older than every note since; one noted
+        again since keeps the place of that newer note. The pass wakes the job for them itself, and the next new note
+        still wakes it as the first one."""
         with self._lock:
-            self._pulls = dict.fromkeys(pulls) | self._pulls
-            self._tasks = dict.fromkeys(tasks) | self._tasks
+            self._pulls = dict.fromkeys(key for key in pulls if key not in self._pulls) | self._pulls
+            self._tasks = dict.fromkeys(key for key in tasks if key not in self._tasks) | self._tasks
             _bounded(self._pulls)
             _bounded(self._tasks)
 
@@ -86,7 +93,8 @@ NOTED = Noted()
 
 
 def note_pull(key: Key) -> None:
-    """The facts of the pull request changed: the tasks that drive it are due."""
+    """The facts of the pull request changed, a merge of it ended or its start was lost: the tasks that drive it are
+    due."""
     if NOTED.pull(key):
         wake(JOB, after=SETTLE_S)
 

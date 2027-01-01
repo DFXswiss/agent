@@ -2,8 +2,8 @@
 // page"; calm pages C4), on the sub-page of its page (`/github/:owner/:repo/pull/:number/all`), whose section shows the
 // first ten of each (`PullRecords.tsx`):
 //
-// - `RecordsAll` (`?list=records&org=`): every record of its earlier heads, newest first (the one order of
-//   the hub), read from the hub in pages while scrolling, with a search over the kind and the head.
+// - `RecordsAll` (`?list=records&org=`): every record of its earlier heads, the newest or the oldest first as the
+//   hub orders them (`useHubView`), read in pages while scrolling, with a search over the kind and the head.
 // - `FindingsAll` (`?list=findings&org=&record=`): every finding of one review (at most 50), merge blockers first or in
 //   the order of the review, both made by the hub (`order`), with a search over the class, the harm and the position.
 // - `BlockersAll` (`?list=blockers&org=`): everything the stored decision of the head names as missing, in the hub's
@@ -21,6 +21,7 @@ import { blockerWords, type Finding, isUuid } from '../../core/records/model';
 import { ColumnRow } from '../calm/ColumnRow';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
 import { asGiven, byText } from '../calm/orders';
+import { useHubView } from '../calm/useHubView';
 import { useQueryParam } from '../calm/useQuery';
 import { useI18n } from '../i18n';
 import type { RowProps } from '../lists/WindowedList';
@@ -50,11 +51,12 @@ export function RecordsAll({ pull }: { readonly pull: PullRef }) {
   const kind = useKindLabel();
   const [org] = useQueryParam('org');
   const known = isUuid(org);
+  const { view, took, controls } = useHubView<RecordItem>();
   const read = useHubPages<{ readonly rows: readonly RecordRow[]; readonly next: string | null }>(
-    `records ${org}`,
+    `records ${org} ${view.sort}`,
     known
       ? async (before) => {
-          const page = await readRecords(app.tasks, org, pull, before, { earlier: true });
+          const page = took(await readRecords(app.tasks, org, pull, before, { earlier: true, view }));
           return { rows: page.rows, next: page.nextCursor };
         }
       : null,
@@ -73,6 +75,8 @@ export function RecordsAll({ pull }: { readonly pull: PullRef }) {
       text={({ row }) => `${kind(row)} ${row.record.head_sha}`}
       searchLabel={t('records.earlier.all.search')}
       searchPlaceholder={t('records.earlier.all.search')}
+      {...(controls.sorts !== undefined && { sorts: controls.sorts })}
+      sortStays
       ready={read.status === 'ready'}
       hasMore={read.hasMore}
       loading={read.loading}

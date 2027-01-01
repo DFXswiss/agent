@@ -6,10 +6,11 @@ never set by hand. Two sides conflict when both changed one file since their mer
 decides by lines; a trial that wants no conflict lets two pull requests touch different files).
 
 Every request needs a live installation token of `POST /app/installations/{id}/access_tokens`; an expired one answers
-401 as GitHub does. `fault` may answer a request before the state sees it (GitHub down, a rate limit), `after_write`
-runs after GitHub took a write and before the hub gets the answer. A request no rule here answers raises `UnknownRoute`
-and is kept in `unknown`: a trial with one is no result. Every write is kept in `writes` with whether it changed
-anything, the base of the count of doubled writes. Every name of a person here is invented.
+401 as GitHub does. REST and GraphQL have a budget each per hour, and a request over it is refused. `fault` may answer a
+request before the state sees it (GitHub down, a rate limit), `after_write` runs after GitHub took a write and before
+the hub gets the answer. A request no rule here answers raises `UnknownRoute` and is kept in `unknown`: a trial with one
+is no result. Every write is kept in `writes` with whether it changed anything, the base of the count of doubled writes.
+Every name of a person here is invented.
 """
 
 from __future__ import annotations
@@ -47,6 +48,16 @@ JOBS: Mapping[str, tuple[str, ...]] = {
     "platform-static.yml": ("static",),
 }
 """The jobs of each light workflow, the names of their check runs."""
+LOST_RUNNER = (
+    "The runner has received a shutdown signal. This can happen when the runner service is stopped, or a manually"
+    " started runner is canceled.",
+    "The operation was canceled.",
+)
+"""GitHub's annotations of a job whose runner ended (`agent_hub.coordinator.checks.RUNNER_LOST`); only by them the hub
+tells such a run from one somebody cancelled."""
+REPLACED_RUN = ("Canceling since a higher priority waiting request for the same branch exists",)
+CANCELLED_RUN = (f"The run was canceled by @{BOT}.",)
+FAILED_STEP = ("Process completed with exit code 1.",)
 OUTSIDE = f"{LOGIN}/outside"
 """An invented repository of the installation that is no core repository of the hub."""
 KEPT_FILES = (
@@ -120,8 +131,12 @@ class Check:
     conclusion: str | None = None
     completed: datetime | None = None
     run: int | None = None
+    attempt: int = 1
+    """The attempt of the run it belongs to."""
     output: dict[str, Any] = field(default_factory=dict)
     external_id: str = ""
+    notes: tuple[str, ...] = ()
+    """The messages of its annotations."""
 
 
 @dataclass
@@ -138,6 +153,8 @@ class Run:
     attempt: int = 1
     checks: list[int] = field(default_factory=list)
     pull: int | None = None
+    moved: bool = False
+    """It was started for another head than the branch had by then, so its first step ended it (`_dispatch`)."""
 
 
 @dataclass
@@ -177,13 +194,16 @@ class Pull:
 
 @dataclass(frozen=True)
 class Write:
-    """One write GitHub took: what it did, on which pull request or commit, and whether it changed anything."""
+    """One write GitHub was asked for: what it did, on which pull request or commit, and whether it changed anything."""
 
     at: float
     kind: str
     target: str
     detail: str
     effect: bool
+    refused: str | None = None
+    """Why GitHub took it not, though what it asks for was not there already: such a write did nothing twice. Asked
+    once more for the same reason it is doubled all the same (`GitHub._refuse`)."""
 
 
 @dataclass
@@ -220,6 +240,9 @@ class Repo:
         return made
 
     def move(self, branch: str, sha: str) -> None:
+        """The branch gets a new tip. As at GitHub, an open pull request takes the tip of its base as its `base_sha`
+        only with a push to its own head, never when the base moves: the hub knows that (`agent_hub.automerge.hubfacts`,
+        `agent_hub.pulls.store`), and one that read `base.sha` as the tip of the base must fail here."""
         before = self.branches.get(branch, "0" * 40)
         self.branches[branch] = sha
         self.activity.append({"before": before, "after": sha, "ref": f"refs/heads/{branch}", "at": self.clock()})
@@ -325,7 +348,7 @@ class Repo:
                 if theirs.get(name) == root.get(name):
                     continue
                 if ours.get(name) != root.get(name) and ours.get(name) != theirs.get(name):
-                    files[name] = (resolved or {}).get(name, str(ours.get(name, "")) + str(theirs.get(name, "")))
+                    files[name] = (resolved or {}).get(name, _both(ours.get(name) or "", theirs.get(name) or ""))
                 elif name in theirs:
                     files[name] = theirs[name]
                 else:
@@ -378,6 +401,13 @@ class Repo:
         if pull.draft:
             return "draft"
         return "clean" if self.rollup(self.head_of(pull)) in (None, "SUCCESS") else "unstable"
+
+
+def _both(ours: str, theirs: str) -> str:
+    """The lines of both sides of a conflict, each line once: the file grows by what is new, not by all it had."""
+    held = ours.splitlines(keepends=True)
+    known = set(held)
+    return "".join([*held, *(line for line in theirs.splitlines(keepends=True) if line not in known)])
 
 
 def _changed(name: str, old: str | None, new: str | None) -> dict[str, Any]:
@@ -448,13 +478,19 @@ class GitHub:
         self.unchanged = 0
         self.unauthorized = 0
         """The requests refused for an expired token."""
+        self.on_expired: Callable[[], None] | None = None
+        """Told of each of them."""
         self.writes: list[Write] = []
         self.unknown: list[str] = []
         self.fault: Callable[[httpx.Request], httpx.Response | None] | None = None
         self.after_write: Callable[[Write], None] | None = None
         self.on_run: Callable[[Repo, Run], None] | None = None
         self.on_change: Callable[[Repo, int, str], None] | None = None
-        self.window, self.used = 0, 0
+        self.window = 0
+        self.used: Counter[str] = Counter()
+        """The points used of each budget in the hour `window`: REST (`core`) and GraphQL have one each."""
+        self.over_budget = 0
+        """The requests refused because a budget was used up."""
         for index, name in enumerate((REPO, *outside)):
             repo = Repo(name, 700_000 + index, clock)
             first = repo.commit(tree, (), "The start of the trial.", "dev-one", clock() - timedelta(days=1))
@@ -477,8 +513,14 @@ class GitHub:
             if pull.state == "open" and repo.head_of(pull) == sha:
                 self.changed(repo, pull.number, reason)
 
-    def _wrote(self, kind: str, target: str, detail: str, effect: bool) -> None:
-        write = Write(self.clock.elapsed(), kind, target, detail, effect)
+    def _refuse(self, kind: str, target: str, detail: str, why: str) -> None:
+        """Keep a write GitHub refused. The same one refused before for the same reason is a doubled write."""
+        asked = (kind, target, detail, why)
+        again = any((one.kind, one.target, one.detail, one.refused) == asked for one in self.writes)
+        self._wrote(kind, target, detail, False, None if again else why)
+
+    def _wrote(self, kind: str, target: str, detail: str, effect: bool, refused: str | None = None) -> None:
+        write = Write(self.clock.elapsed(), kind, target, detail, effect, refused)
         self.writes.append(write)
         if self.after_write is not None:
             self.after_write(write)
@@ -531,7 +573,7 @@ class GitHub:
         sha = repo.branches[branch]
         for old in repo.runs.values():
             if (old.file, old.branch, old.status) == (file, branch, "in_progress"):
-                self.end_run(repo, old, "cancelled")
+                self.end_run(repo, old, "cancelled", REPLACED_RUN)
         run = Run(self.next_id(), sha, branch, file, event, self.next_id(), self.clock(), pull=pull)
         repo.runs[run.id] = run
         self._jobs(repo, run)
@@ -543,7 +585,8 @@ class GitHub:
     def _jobs(self, repo: Repo, run: Run) -> None:
         run.checks = []
         for name in JOBS[run.file]:
-            check = Check(self.next_id(), run.sha, name, ACTIONS, run.suite, self.clock(), "in_progress", run=run.id)
+            check = Check(self.next_id(), run.sha, name, ACTIONS, run.suite, self.clock(), "in_progress")
+            check.run, check.attempt = run.id, run.attempt
             repo.checks.setdefault(run.sha, []).append(check)
             run.checks.append(check.id)
 
@@ -562,18 +605,20 @@ class GitHub:
             pull.body, pull.updated = body, self.clock()
             self.changed(repo, pull.number, "pull_request")
 
-    def end_run(self, repo: Repo, run: Run, conclusion: str, failed: str | None = None) -> None:
-        """End a run; `failed` names the job a failure is of (default the last)."""
+    def end_run(self, repo: Repo, run: Run, conclusion: str, notes: tuple[str, ...] = ()) -> None:
+        """End a run; a failure is one of its last job. `notes` are the annotations of the jobs that did not pass, by
+        default a failed step's."""
         with self.lock:
             if run.status == "completed":
                 return
             run.status, run.conclusion = "completed", conclusion
-            names = JOBS[run.file]
-            blamed = {failed or names[-1], names[-1]}
+            last = JOBS[run.file][-1]
             for check in repo.checks[run.sha]:
                 if check.id in run.checks:
                     check.status, check.completed = "completed", self.clock()
-                    check.conclusion = conclusion if conclusion != "failure" or check.name in blamed else "success"
+                    check.conclusion = conclusion if conclusion != "failure" or check.name == last else "success"
+                    if check.conclusion != "success":
+                        check.notes = notes or FAILED_STEP
             if run.file == "platform-pr-check.yml" and conclusion in ("success", "failure"):
                 context = "platform-static / static (workflow_dispatch)"
                 creator = "github-actions[bot]"
@@ -607,7 +652,12 @@ class GitHub:
         token = request.headers.get("authorization", "").rpartition(" ")[2]
         if self.tokens.get(token, 0.0) <= self.clock.epoch():
             self.unauthorized += 1
+            if self.on_expired is not None:
+                self.on_expired()
             return httpx.Response(401, json={"message": "Bad credentials"})
+        resource = "graphql" if path == "/graphql" else "core"
+        if self._left(resource) == 0:
+            return self._spent(resource)
         body: Any = json.loads(request.content) if request.content else None
         asked = Asked(dict(request.url.params), body)
         if path == "/graphql":
@@ -637,18 +687,35 @@ class GitHub:
         headers["Content-Type"] = "application/json; charset=utf-8"
         return httpx.Response(status, content=data, headers={**headers, **self._rate("core")})
 
-    def _rate(self, resource: str, cost: int = 1) -> dict[str, str]:
+    def _left(self, resource: str) -> int:
+        """What is left of the budget `resource` in this hour."""
         window = int(self.clock.epoch()) // 3600
         if window != self.window:
-            self.window, self.used = window, 0
-        self.used += cost
+            self.window = window
+            self.used.clear()
+        return max(0, PER_HOUR - self.used[resource])
+
+    def _rate(self, resource: str, cost: int = 1) -> dict[str, str]:
+        """The headers of an answer that costs `cost` points of its budget."""
+        self._left(resource)  # a new hour begins with nothing used
+        self.used[resource] += cost
         return {
             "x-ratelimit-limit": str(PER_HOUR),
-            "x-ratelimit-remaining": str(max(0, PER_HOUR - self.used)),
-            "x-ratelimit-used": str(self.used),
-            "x-ratelimit-reset": str((window + 1) * 3600),
+            "x-ratelimit-remaining": str(self._left(resource)),
+            "x-ratelimit-used": str(self.used[resource]),
+            "x-ratelimit-reset": str((self.window + 1) * 3600),
             "x-ratelimit-resource": resource,
         }
+
+    def _spent(self, resource: str) -> httpx.Response:
+        """The answer to a request over its budget, which does nothing: REST refuses it with 403, GraphQL names the
+        error in an answer with 200."""
+        self.over_budget += 1
+        text = "API rate limit exceeded for installation."
+        headers = self._rate(resource, 0)
+        if resource == "graphql":
+            return httpx.Response(200, json={"errors": [{"type": "RATE_LIMITED", "message": text}]}, headers=headers)
+        return httpx.Response(403, json={"message": text}, headers=headers)
 
     def _app(self, method: str, path: str, request: httpx.Request) -> httpx.Response:
         if (method, path) == ("GET", "/app"):
@@ -717,7 +784,8 @@ class GitHub:
         if "mutation" in query.split("{", 1)[0]:
             return self._mutation(query, variables)
         operation = query.removeprefix("query").strip().partition("(")[0].lower()
-        rate = {"remaining": PER_HOUR - self.used, "resetAt": iso((int(self.clock.epoch()) // 3600 + 1) * 3600)}
+        left = max(0, self._left("graphql") - 1)  # with this query
+        rate = {"remaining": left, "resetAt": iso((self.window + 1) * 3600)}
         repo = self.repos.get(f"{variables.get('owner')}/{variables.get('name')}".lower())
         if repo is None:
             error = {"type": "NOT_FOUND", "path": ["repository"], "message": "Could not resolve to a Repository."}
@@ -1042,7 +1110,7 @@ def _rest_check(check: Check) -> dict[str, Any]:
         "completed_at": _iso(check.completed),
         "app": dict(check.app),
         "check_suite": {"id": check.suite},
-        "output": {"title": None, "summary": None, "annotations_count": 0, **check.output},
+        "output": {"title": None, "summary": None, "annotations_count": len(check.notes), **check.output},
         "details_url": f"https://github.com/{REPO}/actions/runs/{check.run or 0}/job/{check.id}",
         "html_url": f"https://github.com/{REPO}/actions/runs/{check.run or 0}/job/{check.id}",
     }
@@ -1149,11 +1217,15 @@ def _patch_pull(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) 
 def _merge_pull(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) -> Answer:
     pull = repo.pulls[int(found["number"])]
     target, head = f"{repo.name}#{pull.number}", repo.head_of(pull)
+    if pull.merged_at is not None:
+        github._wrote("merge", target, head, False)  # it is merged already: the one refusal that is a doubled write
+        return 405, {"message": "Pull Request is not mergeable"}
     if pull.state != "open" or pull.draft or repo.conflicts(pull):
-        github._wrote("merge", target, head, False)
+        why = "closed" if pull.state != "open" else "a draft" if pull.draft else "a conflict"
+        github._refuse("merge", target, head, why)
         return 405, {"message": "Pull Request is not mergeable"}
     if asked.body.get("sha") not in (None, head):
-        github._wrote("merge", target, head, False)
+        github._refuse("merge", target, str(asked.body["sha"]), "another head")
         return 409, {"message": "Head branch was modified. Review and try the merge again."}
     made = github.merge(repo, pull, BOT)
     github._wrote("merge", target, head, True)
@@ -1388,7 +1460,11 @@ def _get_check_run(github: GitHub, repo: Repo, found: re.Match[str], asked: Aske
 
 @route("GET", r"/check-runs/(?P<ident>\d+)/annotations")
 def _get_annotations(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) -> Answer:
-    return 200, []
+    held = [check for checks in repo.checks.values() for check in checks if check.id == int(found["ident"])]
+    if not held:
+        return NOT_FOUND
+    place = {"path": ".github", "start_line": 1, "end_line": 1, "annotation_level": "failure", "title": ""}
+    return asked.listed([{**place, "message": note} for note in held[0].notes])
 
 
 @route("GET", "/actions/runs")
@@ -1430,7 +1506,7 @@ def _post_run(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) ->
     running = run.status != "completed"
     effect = running if verb == "cancel" else not running
     if effect and verb == "cancel":
-        github.end_run(repo, run, "cancelled")
+        github.end_run(repo, run, "cancelled", CANCELLED_RUN)
     elif effect:
         github.rerun(repo, run)
     github._wrote(f"run_{verb}", f"{repo.name}@{run.sha}", f"{run.id}:{run.attempt}", effect)
@@ -1448,8 +1524,10 @@ def _dispatch(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) ->
     again = any(run.status != "completed" or run.conclusion == "success" for run in held)
     pull = int(inputs["pr"]) if str(inputs.get("pr") or "").isdigit() else None
     run = github.start_run(repo, file, branch, "workflow_dispatch", pull)
-    if inputs.get("head") not in (None, sha):
-        github.end_run(repo, run, "failure")
+    if inputs.get("head") not in (None, sha):  # the first step of the light workflows refuses another head
+        moved = f"the branch moved after the gate's check ({inputs['head']} -> {sha})"
+        run.moved = True
+        github.end_run(repo, run, "failure", (moved,))
     github._wrote("dispatch", f"{repo.name}@{sha}", f"{sha}:{file}", not again)
     return 204, None
 

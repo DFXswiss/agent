@@ -17,6 +17,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.coordinator import noted
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.features import MERGE_EXECUTOR, Switches
@@ -36,6 +37,7 @@ from tests.platform.hub.merging.support import (
     merged_in_facts,
     open_order,
     pull,
+    repo_id,
     requests_path,
     set_pull,
     switch_on,
@@ -113,6 +115,44 @@ def test_a_valid_request_is_merged_once_at_its_pinned_head(checkpoints: Checkpoi
     assert run(checkpoints, engine, writer) == 0  # nothing left: no second write
     events = [row[3]["event"] for row in audit_rows(checkpoints.outbox.desk, requests.AUDIT)]
     assert events == ["queued", "claimed", "merged"]
+
+
+def test_only_the_end_of_a_request_is_noted_for_the_coordinators_step(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also without a link, and once a person's cancel ended it (`requests.note_ended`). Red before: nothing noted
+    it, so the step of the pull request waited for a sweep."""
+    notes = noted.Noted()
+    monkeypatch.setattr(noted, "NOTED", notes)
+    engine = Engine()
+    repo = UUID(repo_id(checkpoints))
+    queued(checkpoints, 61, engine)
+    run(checkpoints, engine, Writer(answer="unclear"))
+    assert notes.take()[0] == []  # it waits for its next attempt
+    queued(checkpoints, 62, engine)
+    run(checkpoints, engine, Writer())
+    assert notes.take()[0] == [(repo, 62)]
+    refused = queued(checkpoints, 63, engine)
+    run(checkpoints, Engine(refuse=("checks_not_green",)), Writer())
+    assert state(checkpoints, refused)[0] == "refused"
+    assert notes.take()[0] == [(repo, 63)]
+    browser = checkpoints.scene.writer.browser
+    marked = queued(checkpoints, 64, engine)
+    running(checkpoints, marked, timedelta(minutes=1))
+    assert error(browser.post(f"{requests_path(checkpoints)}/{marked}/cancel", json={}))[1]["state"] == "running"
+    assert notes.take()[0] == []  # only marked: the executor ends it
+    ended = queued(checkpoints, 65, engine)
+    assert error(browser.post(f"{requests_path(checkpoints)}/{ended}/cancel", json={}))[1]["state"] == "cancelled"
+    assert notes.take()[0] == [(repo, 65)]
+
+
+def test_an_end_that_cannot_be_noted_breaks_nothing(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The end is committed already: a failed read is logged, and the sweep takes the step."""
+    engine = Engine()
+    ident = queued(checkpoints, 66, engine)
+    monkeypatch.setattr(requests, "_ENDED_PULL", "SELECT 1 / 0 WHERE %s IS NOT NULL")
+    assert run(checkpoints, engine, Writer()) == 1
+    assert state(checkpoints, ident)[0] == "merged"
 
 
 def test_without_a_writer_nothing_is_claimed(checkpoints: Checkpoints) -> None:
@@ -1009,7 +1049,7 @@ def built(checkpoints: Checkpoints, ident: str, began: Any = None) -> None:
     checkpoints.outbox.desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
         " source_read_at) SELECT r.id, m.number, r.org_id, m.head_sha, m.base,"
-        " jsonb_build_object('heavy_rows_v2', 'success'), true, %s,"
+        " jsonb_build_object('heavy_rows_v2', 'success', 'rules_files', 'none'), true, %s,"
         " GREATEST(%s, p.read_at) FROM hub.merge_request m"
         " JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo"
         " LEFT JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = m.number WHERE m.id = %s"

@@ -354,6 +354,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_repo", ORG_ROWS),
     TableRule("installation_reach", ORG_ROWS),
     TableRule("core_branch", ORG_ROWS),
+    # the heads of a branch, its red phases and then their causes (ADR-4679)
+    TableRule("core_branch_head", ORG_ROWS),
+    TableRule("core_branch_red", ORG_ROWS),
+    TableRule("core_branch_red_cause", ORG_ROWS),
     # its lists of test runs and response times, the file before its rows (ADR-2784)
     TableRule("core_list", ORG_ROWS),
     TableRule("core_list_row", ORG_ROWS),
@@ -535,6 +539,9 @@ RULES: tuple[TableRule, ...] = (
     # merge grants, merge requests and the merge freeze (ADR-1660)
     TableRule("merge_grant", "wg_id = ANY(%(wgs)s)"),
     TableRule("merge_request", "wg_id = ANY(%(wgs)s)"),
+    # the base merges the hub ordered for a finished pull request (ADR-1660 section 4, 20261231040500_base_take), after
+    # their pull request (foreign key)
+    TableRule("base_take", "org_id = %(org)s"),
     # the starts of checks as a platform action (20261223180000_ci_start)
     TableRule("ci_start", "wg_id = ANY(%(wgs)s)"),
     # the starts and re-runs of workflows a user asked the hub for (20261226100904_workflow_run_request)
@@ -598,11 +605,17 @@ RULES: tuple[TableRule, ...] = (
     TableRule("org_current_name", ORG_ROWS),
     # when the hub merges, per repository and base (ADR-1153, amendment of 2026-12-26)
     TableRule("core_merge_rule", "org_id = %(org)s"),
+    # what the check names of a repository mean (ADR-4679): the org's own rows and those for every org, which the
+    # migration seeds and the exported rows replace
+    TableRule("core_branch_rule", "org_id IS NULL OR org_id = %(org)s", seeded=True),
     # whose finished pull requests the hub merges at once (ADR-695, addendum of 2026-12-28)
     TableRule("org_merge_owner", "org_id = %(org)s"),
     # the heads the platform's writes published, for the merge owner's exemption (ADR-695, addendum of 2026-12-29);
     # append-only: the writer may select and insert, never update or delete, so the rebuild does not lock it
     TableRule("core_head_write", "org_id = %(org)s", append_only=True),
+    # the releases of pull requests that change rules documents (20261231140500_rules_release, ADR-4767), after the
+    # repository (foreign key); append-only by grant
+    TableRule("rules_release", "org_id = %(org)s", append_only=True),
     # the line of each core repository's default branch of before (ADR-695, addendum of 2026-12-29,
     # 20261229160000_core_default_head), after the repository (foreign key); append-only by grant. Since
     # 20261230100000_core_default_ancestry no proof counts against it (GitHub's answers in `hub.core_default_answer`
@@ -639,6 +652,9 @@ RULES: tuple[TableRule, ...] = (
     # never deleted; it holds the hash of a single-use code that expired minutes after the link was made and the
     # guest's public key, no secret
     TableRule("guest_link", DEVICE_ROWS),
+    # the check run creations of a device's CI controller without an answer (ADR-4550, migration
+    # 20261231083000_ci_creation): never deleted; what was authorized once is authorized no second time after a move
+    TableRule("ci_creation", DEVICE_ROWS),
     TableRule("metric_sample", DEVICE_ROWS),
     # the newest sample of each entity (migration 20261219175412_metric_latest), kept like the samples
     TableRule("metric_latest", DEVICE_ROWS),
@@ -926,6 +942,14 @@ EXCLUDED: Mapping[str, str] = {
         "the platform's GitHub webhooks and their secrets, which never leave the hub (ADR-798 A1.2): no org's data; a"
         " restored hub gets new hooks from a platform operator, who enters their secrets at GitHub"
     ),
+    "ops_source": (
+        "the platform's registered operations sources (ADR-4755), no org's data: which environments exist and the"
+        " digests of their report tokens never leave the hub; an operator registers them again at a restored hub"
+    ),
+    "ops_report": (
+        "the newest result of each operations source (ADR-4755), no org's data: the job and the next reports write it"
+        " again"
+    ),
     "github_delivery": (
         "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"
         " end, and a missed delivery is covered by the slow fallback poll"
@@ -960,6 +984,11 @@ EXCLUDED: Mapping[str, str] = {
         "what a list shows of every open pull request, its next step included (migration"
         " 20261229140500_pull_figures), derived: the restored hub's job coordinator.next_steps works it out"
         " again within seconds"
+    ),
+    "core_pull_wait": (
+        "what the next step of an open pull request waits for and since when the guard sees it (migration"
+        " 20261231071500_core_pull_order_limit), derived: the first pass of the restored hub's job openpulls.sweep"
+        " dates the present wait again"
     ),
     "covered_pull_shown": (
         "core_pull_shown for the pull requests of the covered repositories (migration 20261230120622_covered_pulls),"
@@ -1311,6 +1340,14 @@ EXCLUDED: Mapping[str, str] = {
         "the figures of a person's subscriptions a small view shows (ADR-4570, migration"
         " 20261230190000_subscription_overview), derived from the subscriptions, their readings and their use: a"
         " restored hub holds none and its job subscriptions.overview computes them"
+    ),
+    "alert_state": (
+        "the states of the platform's alert rules (ADR-4754), derived from the hub's own figures and the devices'"
+        " samples: a restored hub holds none and its job alerts.evaluate computes them within a minute"
+    ),
+    "alert_input": (
+        "the measured values the windows of the alert rules read (ADR-4754): a restored hub measures again, and a rule"
+        " without its past values has no data until then"
     ),
     "list_total": (
         "the totals of the device lists and of a workgroup's outdated VMs (KONZEPT E-101, migration"
