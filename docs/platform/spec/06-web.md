@@ -415,8 +415,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - the link stands only for an admin of the organization, whom the hub names them (`unreadable`, `pending`); the table lists each after the counted ones with its reason: `archived`, `not_installed`, `forbidden`, and for one not read completely yet `not_read_yet`, `read_failing` or `budget_pause`
     - a setting without a repository shows its sentence in place of these figures, with the link to the list of the release pull requests
     - figures of the pull requests linked to tasks of the workgroup (`counts` of `GET /v1/workgroups/{wg}/pr-links?state=open`): open, auto-merge waiting, not told or not read, merged with reviews or fixes pending, state unknown, and the responsible people while no person is chosen; with an unknown state one figure per reason
-    - refresh: the figures of the setting's repositories and those of the linked ones are read again by the same means, each one read at a time with at most one follow-up: on every live frame `pulls`, every 20 s while the page is visible, when it becomes visible or its window gets the focus again, and after a reconnect (`useOrgRead`, `linkFigures.ts`)
-    - the figures shown stay until the answer, and the frame `pr_watch` reads nothing, because the hub works the figures out only after it
+    - refresh of the figures of the counted repositories: on every live frame `pulls`, every 20 s while the page is visible, when it becomes visible or its window gets the focus again, and after a reconnect (`useOrgRead`)
+    - refresh of the figures of the linked ones: on every live frame `pr_links` of the workgroup, which the hub sends once it stored a changed list or figure, and after a reconnect (`useLinkQuery`); no interval reads them
+    - both are read one at a time with at most one follow-up, and the figures shown stay until the answer
     - then "Who worked on a pull request?", closed until asked for (C6); "Link a pull request" stands on the list of the open linked ones and the entry of the production release on the list of the release pull requests
     - defaults: an address without a person means "Mine" and one without an age "> 24h", each for itself; with `#people` or `otask=none` an address without a person means "All"; the controls show it, nothing is read without it and the address stays as it was opened (`core/pulls/filters.ts`, `open-pulls/filters.ts`, ADR-1516 section 9, amendment of 2026-12-26)
     - "All" stands in the address as `?person=all` and `?age=all`; the links of the page and the way back from one repository name both choices, and a link inside the platform that promises every pull request names both as `all`
@@ -431,6 +432,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - filters repository, state, age, "No task" (while no person is chosen), "Who acts next" and "Kind", orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `onext`, `kind`, `sort`)
     - the filter repository offers every repository the hub counts (`GET /v1/orgs/{org}/pulls/open-counts` without a limit), above ten choices as a searched field
     - it shows the total the hub stored for exactly its filters, and no number where the hub stores none (`total` null); with a person chosen it names the workgroup its pull requests come from and leads to the others
+    - with a person chosen and a `wg` the organization's log does not confirm it reads nothing and says that the workgroup was not found, as the overview does, which leads no former address with a person there before the log confirmed its workgroup
     - every read of a person's pull requests names that workgroup (`wg`) and the form of the answer (`form=2`), and `?ostate=review` of a kept link holds both states of a review with the hub's one figure
     - with `?kind=release` it holds the entry of the production release (`ReleaseCard`) for a person who may release
   - Former addresses: an address of `/o/:org/pulls` with a search text (`#q=`, `#list&q=`), a filter or an order other than the first (`sort`) of the linked list goes on to the list page of the linked pull requests, `#obligations&q=` to that of the merged ones, and one with a filter or order of the list of every open pull request (`osort` among them) to `/o/:org/pulls/open`
@@ -2033,7 +2035,11 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   the hub says that it chooses the program (`agent_program_choice`), the models of both programs, of which a chosen one
   decides the program; when no family is known - an older hub, an agent setup not read yet, the feature `multi_agent` off - only
   the first program's families `claude` and `openrouter`; the model picker of the task details
-  filters the same way by the task's pinned family) with its label, its retirement day ("retires 2027-02-15") and, when no
+  filters the same way by the task's pinned family).
+  Where the access kind of the combination is known - the agent chosen here, the workgroup default being set, the pin of a task - the picker offers of that family only the models that access kind runs (`familyModels` of `core/tasks/combination.ts`, ADR-1027, amendment of 2026-12-31).
+  These are for DFX access the models the hub lists an access `platform` for, without the withheld ones, and for a Claude access never a model of DFX access only, because the hub refuses every other one.
+  A task without a pinned combination walks its owner's settings, so its picker shows a model of DFX access only with the result the hub names for such a task (`unpinned` of the model: `state`, `until` and `selectable`; `unpinnedModels`), and the reason beside the chosen model of a closed task is read from the same list.
+  Each model is shown with its label, its retirement day ("retires 2027-02-15") and, when no
   access offers it now, its reason as the hub names it (`state`, `until` and `selectable` of the model; KONZEPT E-58): "quota used up until 14:05" (every access that serves it has used up a window that
   counts for it) stays selectable and a line below the select says that the task waits until then; "not with your setting
   “Model access”" (only an access the person's access preference does not use would offer it), "not with
@@ -4082,9 +4088,11 @@ The page states no number of the nights, because the hub names none ([E-101](../
   An end (`merged`, `closed`) the frame brings after the row was loaded shows at once over the stored state "open" or "unknown" of that row, until the hub's next row of the link replaces both (`PullWatch.live`).
   Over a stored end only a merge does so, over "closed": a stored merge is final (contracts/changes/PULLS-LINK-STATES.md).
   It is a value the hub stored and sent, no derivation of the client: the frame carries no stored state, and only an end the row was loaded with is no newer than the stored state beside it.
-  After such a frame the lists on the screen that hold the link are read again, as many pages as they hold, so the stored state follows (`core/pulls/queries.ts` `watchList`).
-  They are read 12 s after the last such frame, once for all frames before and one list at a time, because the hub works the stored state out in a pass that follows the frame within 10 s (contracts/changes/PULLS-LINK-STATES.md).
-  Ends that keep arriving postpone that read to 60 s after the first of them at most, and the last of them then gets a read of its own 12 s after its frame.
+  Every list and figure of a workgroup's links on the screen is read again at the live frame `pr_links` (contracts/changes/PULLS-LINKS-FRAME.md), which the hub sends once it stored what they answer now, and after every new connection of the live channel (`core/pulls/queries.ts` `watchQuery`).
+  The first read begins with the frame, one list after the other and as many pages as each holds; what arrives while it runs is one more read after it, and no timer has a part in it.
+  A row of a list always stands as the hub answered it, also over a frame `pr_watch` that arrived before or during its read: that frame leaves before the hub stored what it says and may arrive late, so it decides no order.
+  What the hub stores after that answer, another kept state or another reason of an untold conflict included, is followed by a frame `pr_links` after its commit, and the read it begins shows it.
+  A read of a pull request that says something else than the stored state of its link has the lists of the workgroup read again once, and the label stays the stored one until they answer (`core/pulls/status.ts`).
   A link of an unknown state offers no "Check again": the hub has no row to answer with, and its stored state stays.
   A link whose address does not open shows the stored state and its reason as well, without a link to GitHub.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository, never for a `display_only` pull request) posts the fixed platform
@@ -4374,6 +4382,7 @@ The page states no number of the nights, because the hub names none ([E-101](../
 - While the hub has `merge_requests` on, the card "Merge by the hub" of each workgroup that links the pull request is the first card of the page, above the links.
   What stands below loads meanwhile and is shown once these cards have their first answers, after 2 seconds at the latest (`MergeSections`).
   A card without its first answer by then keeps a fixed height from that moment on and scrolls inside, so what stands below never jumps.
+- The card reads its answers again at once on each live frame `pulls` of the organization, after a reconnect and when the page becomes visible again (KONZEPT E-105); its read every 30 s is only the net for a lost frame.
 - The card reads the newest merge of the pull request alone (`GET /v1/workgroups/{wg}/merge-requests?repo=&number=&limit=1`) and its newest ten transitions (`GET /v1/orgs/{org}/audit?limit=10`), newest first.
   While the hub has more, one link with their number leads to their list page `/github/:owner/:repo/pull/:number/merge-history/:org/:wg` (list `merge.history`).
   The hub counts them up to 1,000 (`total` of the audit); above that the link says "Show all, more than 1,000", and it names no number where the hub names none.
