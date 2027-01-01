@@ -39,6 +39,7 @@ const PAIRS: Readonly<Record<string, Served>> = {
   'blocked/device_unreachable': served('failed', 'blocked', 'no_agent', 'stuck', 'retry'),
   'blocked/no_capacity': served('failed', 'blocked', 'no_agent', 'stuck', 'retry'),
   'blocked/vm_set_aside': served('failed', 'blocked', 'no_agent', 'stuck', 'retry'),
+  'blocked/pulls_unheard': served('unknown', 'unknown', 'no_agent', 'stuck'),
   'blocked/quota_wait': served('paused', 'paused', 'no_agent', 'paused'),
   'blocked/urgency_hold': served('paused', 'paused', 'no_agent', 'paused', 'urgency'),
   'blocked/wake_pending': served('paused', 'paused', 'no_agent', 'paused'),
