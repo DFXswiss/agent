@@ -448,6 +448,53 @@ def test_a_later_process_narrows_a_conflict_it_did_not_see(harness: Harness, mor
     run(body)
 
 
+def fail_once(monkeypatch: pytest.MonkeyPatch, name: str, committed: bool) -> None:
+    """The next call of this function of the outbox fails, before its work or after its commit."""
+    real, waiting = getattr(outbox, name), [name]
+
+    async def failing(conn: Any, *args: Any) -> Any:
+        if not waiting:
+            return await real(conn, *args)
+        waiting.clear()
+        if committed:
+            await real(conn, *args)
+            await conn.commit()
+        raise psycopg.OperationalError
+
+    monkeypatch.setattr(outbox, name, failing)
+
+
+@pytest.mark.parametrize("committed", [False, True], ids=["nothing-stored", "confirmation-lost"])
+@pytest.mark.parametrize(
+    ("name", "behind"),
+    [("set_narrowed", 1), ("set_asked", 0), ("set_asked", 1), ("narrowed", 1), ("adopt_after_loss", 1)],
+)
+def test_a_failure_of_the_store_leaves_no_item_uncharged_and_none_charged_twice(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, name: str, behind: int, committed: bool
+) -> None:
+    """The push loop goes on in the same process, and the hub has deleted the receipts since."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            charged = book(env)
+            items = [await behind_two_lost(env)]
+            for _ in range(behind):
+                items.append(combined_runtime(session_id=uuid()))
+                await env.enqueue("runtime", items[-1])
+            prune_at_a_conflict(env)
+            if name == "narrowed":
+                await env.sync.pusher.push_once()
+                restart(env)
+            fail_once(monkeypatch, name, committed)
+            with pytest.raises(psycopg.OperationalError):
+                await env.sync.pusher.drain()
+            await env.sync.pusher.drain()
+            assert charged() == expected(*items)
+            assert (await state(env))[1] is None
+
+    run(body)
+
+
 def test_a_conflict_of_several_items_is_settled_once_the_hub_stored_something(harness: Harness) -> None:
     """Every item is too old for its receipt, so none of them says which one it was: the next conflict is another."""
 
@@ -825,12 +872,11 @@ def test_the_item_asked_for_is_the_first_after_the_position(harness: Harness) ->
     async def body() -> None:
         async with harness.env() as env, env.pool.connection() as conn:
             # the version before stored more words, and splits what it reads into a number and one of them
-            for word, met in (("first", True), ("again", True), ("check", True), ("back", False)):
+            for word, met in (("first", "first"), ("again", "first"), ("check", "check"), ("back", "back")):
                 await outbox.set_state(conn, outbox.ASKED, f"2 {word}")
                 assert (await outbox.asked(conn, 1), await outbox.asked(conn, 2)) == ((2, met), None)
-            for met, word in ((True, "first"), (False, "back")):
                 await outbox.set_asked(conn, 2, met)
-                assert await outbox.get_state(conn, outbox.ASKED) == f"2 {word}"
+                assert await outbox.get_state(conn, outbox.ASKED) == f"2 {met}"
 
     run(body)
 
@@ -903,6 +949,11 @@ def test_a_combined_item_the_hub_has_in_front_of_a_lost_one_is_not_moved(harness
         async with harness.env() as env:
             charged = book(env)
             items = await in_front_of_a_lost_one(env)
+            for _ in range(2):
+                await env.sync.pusher.push_once()
+            async with env.pool.connection() as conn:
+                # not `first`: the version before would move the item, the conflict of its first tick being foreign then
+                assert await outbox.get_state(conn, outbox.ASKED) == "2 check"
             await env.sync.pusher.drain()
             assert charged() == expected(*items)
             log = env.log()

@@ -89,11 +89,12 @@ PUSHED = "pushed_origin_seq"
 WS_LAST_CONNECT = "hub_ws_last_connect"
 FATAL = "sync_fatal"
 ASKED = "outbox_asked"
-"""The `sync_state` key with the combined item the push loop asks the hub for, `<origin_seq> first` when that item met a
-conflict, else `<origin_seq> back` (`asked`)."""
-MET, UNMET = "first", "back"
-"""The words behind the number. The version before stored its question there: gone back to, it reads `first` as a
-conflict that is open, and after `back` it takes `replayed` as the acknowledgement, as this one does."""
+"""The `sync_state` key with the combined item the push loop asks the hub for, `<origin_seq> <word>` (`asked`)."""
+MET, SUSPECTED, UNMET = "first", "check", "back"
+"""The words behind the number: the item met a conflict, one of several items did and it may be this one, or it met none.
+The version before stored its question there: gone back to, it reads `first` as a conflict that is open, after `check` it
+takes a conflict of the first part as the proof that the hub has the combined item, and after `back` it takes `replayed`
+as the acknowledgement."""
 NARROWED = "outbox_narrowed"
 """The `sync_state` key with the last number of a push of several items that met a conflict, until the push loop knows
 which item it was (`narrowed`)."""
@@ -463,19 +464,20 @@ async def pushed_origin_seq(conn: AsyncConnection[Any]) -> int | None:
     return None if value is None else int(value)
 
 
-async def asked(conn: AsyncConnection[Any], pushed: int) -> tuple[int, bool] | None:
-    """The number of the item an earlier process asked for (`agent_runner.sync.push`) and whether it met a conflict,
-    None when that is settled: it holds only while the item is the first one after `pushed`, which moves past it with
-    every answer that settles it. The version before stored more words, each for a conflict."""
+async def asked(conn: AsyncConnection[Any], pushed: int) -> tuple[int, str] | None:
+    """The number of the item an earlier process asked for (`agent_runner.sync.push`) and whether it met a conflict
+    (`MET`, `SUSPECTED`, `UNMET`), None when that is settled: it holds only while the item is the first one after
+    `pushed`, which moves past it with every answer that settles it. The version before stored one more word, for a
+    conflict."""
     value = await get_state(conn, ASKED)
     if value is None:
         return None
     number, _, word = value.partition(" ")
-    return (int(number), word != UNMET) if int(number) == pushed + 1 else None
+    return (int(number), word if word in (SUSPECTED, UNMET) else MET) if int(number) == pushed + 1 else None
 
 
-async def set_asked(conn: AsyncConnection[Any], origin_seq: int, met: bool) -> None:
-    await set_state(conn, ASKED, f"{origin_seq} {MET if met else UNMET}")
+async def set_asked(conn: AsyncConnection[Any], origin_seq: int, met: str) -> None:
+    await set_state(conn, ASKED, f"{origin_seq} {met}")
 
 
 async def narrowed(conn: AsyncConnection[Any], pushed: int) -> int | None:

@@ -363,8 +363,8 @@ class Pusher:
         # when the last answer about it came, also the one with the hub's position, and whether one took too long
         self._came = 0.0
         self._slow = False
-        # whether the combined item itself met a conflict, or was suspected after one of several items
-        self._met = False
+        # whether the combined item itself met a conflict, or is suspected after one of several items
+        self._met = outbox.UNMET
         # the last number of those items that met a conflict together: one of them has it (`outbox.NARROWED`)
         self._narrowed: int | None = None
         # whether what an earlier process left in the store about both was read (`outbox.asked`, `outbox.narrowed`)
@@ -459,6 +459,8 @@ class Pusher:
     async def _walk(self, conn: Any, pushed: int) -> _Batch:
         """Seal and size one batch after `pushed`; stops at the first event that cannot be sealed."""
         batch = _Batch()
+        if self._asked != pushed + 1:
+            self._asked = None  # its repair was stored, only the confirmation of the commit was lost
         single = self.probe or (self._narrowed or 0) > pushed
         items = await outbox.load_batch(conn, self.storage_key, pushed, 1 if single else self.batch_items)
         size = _ENVELOPE_BYTES
@@ -508,10 +510,10 @@ class Pusher:
                 pushed = await outbox.pushed_origin_seq(conn)
                 assert pushed is not None
             if not self._asked_read:
-                left, self._asked_read = await outbox.asked(conn, pushed), True
+                left, self._narrowed = await outbox.asked(conn, pushed), await outbox.narrowed(conn, pushed)
+                self._asked_read = True  # only now: a failed read is repeated
                 if left is not None:
                     self._asked, self._met = left
-                self._narrowed = await outbox.narrowed(conn, pushed)
             try:
                 await self._release(conn)
                 batch = await self._walk(conn, pushed)
@@ -657,17 +659,18 @@ class Pusher:
                 await conn.rollback()
         raise await self._fail(CORRUPT)
 
-    async def _ask(self, pushed: int, origin_seq: int, body: str, answer: str, *, met: bool) -> PushOutcome:
+    async def _ask(self, pushed: int, origin_seq: int, body: str, answer: str, met: str) -> PushOutcome:
         """Ask which body of a combined item the hub has under its number (module docstring), after its `answer` to this
-        one. The number is stored, so a later process asks as well: the hub may have deleted the receipt by then."""
-        await self._remember(origin_seq, met)
+        one. The number is stored, so a later process asks as well: the hub may have deleted the receipt by then. This
+        one knows it before, so it asks also when the store fails."""
         self._asked, self._question, self._answers, self._row, self._slow = origin_seq, body, [], 0, False
+        await self._remember(origin_seq, met)
         return await self._weigh(pushed, origin_seq, answer)
 
-    async def _remember(self, origin_seq: int, met: bool) -> None:
+    async def _remember(self, origin_seq: int, met: str) -> None:
+        self._met = met
         async with self.pool.connection() as conn:
             await outbox.set_asked(conn, origin_seq, met)
-        self._met = met
 
     async def _weigh(self, pushed: int, origin_seq: int, answer: str) -> PushOutcome:
         """The next step after `answer` to the open question (module docstring): three answers in a row that agree
@@ -675,8 +678,8 @@ class Pusher:
         paused = bool(self._answers) and self._begun - self._came > SERIES_S
         # a pause of the runner says nothing about how long the hub needs
         anew = self._held(self._came if self._answers and not paused else self._begun) or paused
-        if answer == DIFFERS and self._question == COMBINED and not self._met:
-            await self._remember(origin_seq, met=True)
+        if answer == DIFFERS and self._question == COMBINED and self._met != outbox.MET:
+            await self._remember(origin_seq, outbox.MET)
         self._answers = [*self._answers[-2:], (self._begun, self._came, answer)]
         body, self._question = self._question, OTHER[self._question]
         given = [one for _begun, _came, one in self._answers]
@@ -731,10 +734,12 @@ class Pusher:
         # an item old enough may have lost its receipt long before: it is `replayed` like any other
         if not resync.combined(entry["item_kind"], entry["body"]) or not await self._young(number):
             return None
-        return await self._ask(pushed, number, COMBINED, MAYBE, met=True)
+        return await self._ask(pushed, number, COMBINED, MAYBE, outbox.SUSPECTED)
 
     async def _narrow(self, last: int | None) -> None:
-        """Keep in the store that one of the items up to `last` met a conflict, or that this is settled."""
+        """Keep in the store that one of the items up to `last` met a conflict, or that this is settled. While the
+        store fails, this process goes on as if one did."""
+        self._narrowed = last or self._narrowed
         async with self.pool.connection() as conn:
             await outbox.set_narrowed(conn, last)
         self._narrowed = last
@@ -754,7 +759,7 @@ class Pusher:
 
     async def _unproven(self, pushed: int, origin_seq: int) -> PushOutcome:
         """The hub deleted the receipt of the item before it said which one it is (module docstring)."""
-        if not self._met:
+        if self._met == outbox.UNMET:
             return self._taken(origin_seq, UNPROVEN)
         if await self._young(origin_seq):
             return await self._repair(pushed, origin_seq)
@@ -772,7 +777,7 @@ class Pusher:
         async with self.pool.connection() as conn:
             await outbox.undivide(conn, self.storage_key, origin_seq)
         self.line(f"runtime_undivided origin_seq={origin_seq}")
-        return await self._ask(pushed, origin_seq, FIRST, DIFFERS, met=False)
+        return await self._ask(pushed, origin_seq, FIRST, DIFFERS, outbox.UNMET)
 
     async def _gap(self, refusal: HubRefusal, pushed: int) -> PushOutcome:
         expected = _int(refusal.detail.get("expected"))
@@ -836,7 +841,7 @@ class Pusher:
         if divided:
             return await self._undivide(pushed, first)
         if self.conflict_repairable and resync.combined(entry["item_kind"], entry["body"]):
-            return await self._ask(pushed, first, COMBINED, DIFFERS, met=True)
+            return await self._ask(pushed, first, COMBINED, DIFFERS, outbox.MET)
         return await self._repair(pushed, first)
 
     async def _repair(self, pushed: int, first: int) -> PushOutcome:
