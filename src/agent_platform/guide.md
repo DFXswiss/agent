@@ -1286,7 +1286,7 @@ record (the reason as `reason`) with its `since_kind`, `overview`, `situation` a
 Why a task stands still and what comes next (`task show` and `task wait`): `agent_reason` is the reason, and `agent_since` the time that reason began.
 `stands_since` is since when nothing of the task has worked (null while something works), `wait_until` when the task goes on by itself where that is known, and `hub_next` what the hub does next.
 `hub_next` is `works` (an agent works), `continues` (the task waits and goes on by itself), `person` (a person has the next step), `merges` (the hub merges the pull request) or `watches_pull` (the task rests and the hub follows its open pull request).
-It is `nothing` when the hub starts nothing by itself (write to the task), `unknown` when the device it depends on is silent or carries out a test the hub cannot see, and null for a closed task and from an older hub.
+It is `nothing` when the hub starts nothing by itself (write to the task; it may still close a task whose result is delivered), `unknown` when the device it depends on is silent or carries out a test the hub cannot see, and null for a closed task and from an older hub.
 `agent-platform diagnose --task` names a resting task by the same `hub_next`: `task_idle` for `nothing`, else `task_continues`, `task_needs_person`, `task_merges`, `task_watches_pull` or `task_unknown`.
 No session asks a new question; one asked before that rule stays open until a person answers it, also while the agent works on in a turn the platform started (a subagent finished): `agent_state` stays `question`.
 While the task no longer works and waits for that answer (`next_action` `answer` or `approve`), `task wait` returns at once, without waiting for the final message of the turn.
@@ -1297,7 +1297,9 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `task.state` says whether the task works: `scheduling` (it waits for a device), `starting`, `working`, `pending`, `unknown`, `idle`, `failed` or `closed`.
 - `working` holds only while something demonstrably runs: a turn of any session of the task, or a machine that carries out an operation of it, such as a test run whose VM runs it.
 - `pending` means that nothing of the task runs now and that it goes on by itself: `task.state_reason` names the cause of the oldest wait (for example `queued`, `starting`, `test_vm`, `checks` or `github_wait`) and `task.state_at` its beginning.
-  A task whose refused turn the platform continues stays `idle` with the class of the stop as its reason: its wait is listed in `task.waits` with the cause `model_retry`, and its record is `blocked/model_retry`.
+  The reason `model_retry` means that the task waits for nothing but the continuation of a turn the model provider refused: its record is `blocked/model_retry`, and `stop` names the class of the refusal.
+  That class is the one of the session the `model_retry` entry of `task.waits` names, never the one of another session of the task.
+  `stop.reason` is null where the answer does not show the stop of that session, or where such entries name sessions of different classes.
 - `unknown` with the reason `device_silent` means that the device which carries the work does not answer: nobody knows whether the task still runs.
   With the reason `test_unreported` the runner of a test is of an older version and does not report whether the test runs or still waits for its VM.
 - `task.waits` lists every part that waits or is unknown, the oldest first, also while another part of the task works.
@@ -1315,11 +1317,15 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - A task that works for its subagents has `agent_state` `working` with `agent_reason` `subagents`, one that works for an operation `operation`.
 - `stop` is null, or `{reason, at, retry_at, continues}` when the model provider refused the request.
 - `stop.reason` is `model_rate_limit` (a rate limit, HTTP 429), `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error` on an `idle` task or on one that is `pending` for the continuation, and `model_access_unavailable` on a `failed` task whose session got no model access at its start.
+  It is null when the task itself names no class and it is not clear which one holds: no session names one, or the sessions in question name different ones.
 - `stop.at` is the time the hub received the stop that still holds, also after a pause and a resume of the session without a turn.
+  For a stop of a subagent that the task itself does not name it is the `since` of the attention record, or the task's `state_at` when the record has none.
 - `stop.continues` true with `stop.retry_at` says that the platform continues the turn by itself at that time (`agent_state` `paused`, `agent_reason` `model_retry`).
 - The same holds while another state stands in front of the continuation, such as a wait for quota or an operation that waits for a person: `agent_state` and `agent_reason` then name that state, and `stop.retry_at` still names the time of the continuation.
+- It holds as well for a refused turn whose session waits for quota with a known end (`agent_reason` `quota_wait`, or `quota_choice` while the owner may choose another access before it): `stop.retry_at` is then that end, except after a refusal for want of credit.
 - `stop.continues` true without `stop.retry_at` says that the platform itself still waits for GitHub in front of the stop (`agent_state` `waits`, `agent_reason` `github_wait`) and goes on by itself.
-- `stop.continues` false says that nothing continues it at a known time: the task waits for a person (`agent_state` `question` with `agent_reason` `model_refused`, `failed` with `model_access_missing`) or for quota with no continuation due, and a new prompt starts the next turn.
+- `stop.continues` false says that nothing continues it at a known time: the task waits for a person (`agent_state` `question` with `agent_reason` `model_refused`, `failed` with `model_access_missing`) or for quota without a known end, and a new prompt starts the next turn.
+- `stop.continues` null says that nobody knows whether the turn goes on, because the computer it depends on does not answer: `stop.retry_at` is null too, `task wait` goes on, and `diagnose --task` answers `task_unknown` or `pulls_unheard`.
 - `model_access_missing` on an `idle` task says that a subagent of it waits since `since` for a model access that does not exist: it goes on by itself once a login or a key is stored that serves it.
 - A task that waits for its next try after a refusal never counts as working: its attention record is `blocked/model_retry` with `since`, the beginning of the wait.
 - The platform continues a turn ended by a rate limit, an overload or a server error after about 10 seconds, 3 minutes, 10 minutes and then every 15 minutes, each time spread over as long again (the first over a minute), so stopped sessions do not start together.
@@ -2878,6 +2884,7 @@ agent-platform subscriptions check --request <request_id> --relay   # give the a
 agent-platform subscriptions add --name "Ada" --automatic --vnc   # a check for humans opens its screen in your user's VNC viewer by itself
 agent-platform vnc --task <task_id>   # your user is needed: opens the open platform browser in the native viewer on this computer, connected (Screen Sharing on macOS, else vncviewer); or --login <request_id>, --mac <session_id>
 agent-platform vnc --session <session_id>   # the same for the open platform browser of one session
+agent-platform vnc --session <session_id> --trace vnc-trace.jsonl   # only when the viewer loses the screen: type, size and time of every message, never its content
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider
@@ -2954,7 +2961,7 @@ agent-platform platform fleet                                    # every device 
 agent-platform platform fleet-series --range 24h [--device <id>] # the platform's load and work per step (platform admins)
 agent-platform platform fleet-series --range 7d --device <id>    # one device's CPU, memory, disk and load per step
 agent-platform platform alerts                                   # every alert rule with its state (platform admins)
-agent-platform platform operations [--order kind]                # the state of every item in operation (platform admins)
+agent-platform platform operations [--order kind] [--search <text>]   # the state of every item in operation (platform admins)
 agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example  # register a hub environment; its report token is shown once (operators); --no-log-store for one without a log store
 agent-platform platform source add --kind live_tests --name live-a --interval-seconds 300  # register live tests with how often they run; a missing run is seen after three intervals (operators)
 agent-platform platform source list                              # every operations source with its newest results, never a token (admins)
@@ -3029,6 +3036,7 @@ A step the hub's background pass has not computed, also one before the oldest me
 It also names the hub time the answer was built for (`built_at`) and whether it is `outdated` (built more than 5 s before the read, as after a pause in reading); while it is outdated, or the hub has not stored an answer yet (`unavailable` with `retry_after`), the command reads again after a second, at most five times, and then prints the last answer with its `outdated` (or the refusal).
 `platform operations` (ADR-4753) gives the state of every item in operation as the hub stored it: per item its `kind`, `name`, `state`, `colour` (`green`, `yellow`, `red`, `grey`), `measured_at` and `stale_at`, the worst first or with `--order kind` by kind, and in `summary` the number of items per colour (null while the hub holds no current count).
 An item whose measurement is missing or too old is `grey`, never `green`; its `state` is then the last known one.
+The hub sends at most 500 items and says with `truncated` that it has more; `--search <text>` finds an item among all of them: by a part of its name, the number beside equal names, the device or a label of an alert, or the exact code of its `kind`, `state` or alert rule, while `summary` stays that of all items.
 A registered operations source (`hub_env`, `live_tests`) is one item with the state of its worst result, which `value.result` names; `platform source list` gives every result.
 A firing alert (`alert`) is one item with its rule in `ref` and its beginning in `value.since`; the item `alerts` says that none fires (`ok`), that this is not known (`unknown`) or how many of the rules the hub measures have no data and were not judged (`not_judged`), with the number of rules the hub does not measure itself in `value.elsewhere`, and `platform alerts` gives every rule.
 `platform alerts` gives every alert rule of the platform with the state the hub evaluated last (`firing`, `pending`, `no_data` or `ok`), the most urgent first.

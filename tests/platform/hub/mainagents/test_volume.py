@@ -162,7 +162,8 @@ def _expected(situation: Situation, wgs: list[str]) -> list[dict[str, Any]]:
     rows = situation.desk.rows(
         "SELECT t.owner_id::text, count(*), count(*) FILTER (WHERE a.category = 'needs_decision'),"
         " count(*) FILTER (WHERE a.category = 'blocked'), count(*) FILTER (WHERE a.category = 'working'),"
-        " sum(a.subagents_active) FROM hub.task t JOIN hub.task_attention a ON a.task_id = t.id"
+        " sum(a.subagents_active), count(*) FILTER (WHERE a.category = 'pending'),"
+        " count(*) FILTER (WHERE a.category = 'unknown') FROM hub.task t JOIN hub.task_attention a ON a.task_id = t.id"
         " WHERE t.state <> 'closed' AND t.wg_id = ANY(%s::uuid[]) GROUP BY t.owner_id",
         wgs,
     )

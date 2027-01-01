@@ -37,7 +37,7 @@ A test fails when a state or an operation type is added without a meaning.
 | `working` on a device that is offline | unknown | `device.offline_since` | `device_silent`, since `offline_since` |
 | any live state, interrupted because the device failed | wait | `session.interrupted_at` | `device`, since `interrupted_at` |
 | `idle` | rest | `session.state` | |
-| `idle` whose refused turn the runner continues | wait | `retry_wait_until`, `retry_wait_at`; for 60 seconds after the stop the newest `idle` transition with its class | `model_retry`, since the stop; the task stays `idle` with the class of the stop (section 5) |
+| `idle` whose refused turn the runner continues | wait | `retry_wait_until`, `retry_wait_at`; for 60 seconds after the stop the newest `idle` transition with its class | `model_retry`, since the stop; the task is `pending` with this cause while nothing else of it works or waits (section 5) |
 | `idle` subagent whose turn ended with a refused login | wait | as the row above | `model_retry`, as the row above |
 | `idle` whose refused turn nothing continues | rest, and a wait for a person | the `idle` transition with a class of `MODEL_STOPS` | record `needs_decision/model_refused`, since the stop |
 | `idle` or `suspended` with an open question, approval or missing connection, device or credit | rest, and a wait for a person | the attention record | record `needs_decision`, its `since` |
@@ -140,11 +140,12 @@ The hub reads the parts of a task in one statement, and `agent_hub.sessions.deri
    Both are waits, for a place and for a start.
 4. A part is unknown: `unknown`, with the cause of the oldest such part (`device_silent` or `test_unreported`) as `state_reason` and its beginning as `state_at`.
 5. A part waits: `pending`, with the cause of the oldest wait as `state_reason` and its beginning as `state_at`.
-   The wait `model_retry` alone leaves the state to step 7 (section 5).
+   The wait `model_retry` is that reason only when nothing else waits (section 5).
 6. The main session failed: `failed`.
 7. Otherwise `idle`: rest.
 
 The parts that do not work are stored as `hub.task.waits`, oldest first and at most 20: `{cause, since, until, session_id, operation_id}`.
+The bound holds for the list alone, never for the decision: the state is derived from every open operation of the task, and the list always holds the oldest wait of every cause.
 The task object serves them as `waits`.
 The existing `waiting_action` names what a person can do about a missing place and is not the same thing, so it stays.
 
@@ -157,11 +158,16 @@ The names `pending` and `unknown` are chosen because installed command line clie
 ### 5. The attention record
 
 - The category `pending` holds the waits the platform or an outside system ends: `queued`, `starting`, `operation`, `test_vm`, `work_vm`, `github_wait`, `checks`, `mail`, `host`, `subagent`, `quota_wait`, `urgency_hold`, `device`.
-- The wait `model_retry` keeps the stored form and the attention record of [ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md): the task stays `idle` with the class of its stop as its reason, and its record is `blocked/model_retry` with `wait_until` and `since`, state word `paused`.
-  That decision finds the tasks it continues, bounds and hands on by that state and that reason, so this wait alone makes no task `pending`; the record, its notifications and the tools that read it stay as that decision built them.
+- The wait `model_retry` keeps the attention record of [ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md): `blocked/model_retry` with `wait_until` and `since`, state word `paused`.
+  The task itself is `pending` with the reason `model_retry`, so no reader takes it for finished; once nothing continues the turn it is `idle` with the class of its stop as its reason.
+  The continuation of ADR-4686 does not depend on that public state: it finds a task that stands still in both forms (`agent_hub.sessions.derive.stands_still`), by the partial indexes `task_model_stopped` and `task_active`, and reads the class of the stop from the transitions of the session.
+  Another wait beside it is the reason of the task, whichever began first, so this reason always means that the task waits for nothing else.
+  The record, its notifications and the tools that read it stay as that decision built them.
   The wait is listed in `hub.task.waits` and is the meaning of its session like every wait, so the task never shows work and names what it waits for and until when.
   The record reads the time at the moment it is derived, and the wait counts for 60 seconds past its time, while the turn starts, as there.
-  The comparison of the operations' job also reads the tasks that stand still after such a stop, so a listed wait whose time passed leaves the list without a write of the task.
+  When the time of such a wait has passed, the job `attention.waits` settles the state of the task and its record in one step, the task first (`agent_hub.attention.signals.settle`), and so does `attention.recheck` for a time that job lost.
+  At the last time of a continuation the task is therefore `idle` with the class of its stop in the step that makes its record `needs_decision/model_refused`.
+  The comparison of the operations' job also reads the tasks that stand still after such a stop, as the safety net for a listed wait whose time passed without that step.
 - An instruction that waits behind a subagent that stands still, and a subagent whose access order names no access because none exists, are no wait that goes on by itself (ADR-4686 section 4): they are no part of the task, so it rests and its record names what holds it, `needs_decision/model_refused` or `blocked/model_access_missing`.
 - `needs_decision/model_refused` has the state word `question`, as ADR-4686 decided.
 - The cause `confirmation` is no reason of `pending`, because a person ends that wait: its record is `needs_decision/confirmation`.
@@ -170,9 +176,10 @@ The names `pending` and `unknown` are chosen because installed command line clie
   It is an occasion: that person gets one `task.attention`, and the lists and counters of what waits for a person count it for them.
 - The category `unknown` has the reasons `device_silent` and `test_unreported`.
 - `working` keeps `working`, `operation` and `subagents`, each only for something that runs.
-- `since` of a record of `pending` or `unknown` is the `state_at` of the task: the beginning of the wait, not the time of a write.
-- `subagents_active` counts the subagents whose turn runs, no longer every one that is not `stopped` or `failed`.
+- `since` of a record of `pending` or `unknown` is the `state_at` of the task: the beginning of the wait its reason names, not the time of a write, and `wait_until` is the end of that same wait.
+- `subagents_active` counts the subagents whose turn runs by their stored meaning, no longer every one that is not `stopped` or `failed`.
   One that waits, rests or is `stopping` does not count, so a closed task has none as soon as the close stopped its sessions.
+  One whose device is offline or retired does not count either, whatever its stored meaning says: a meaning that could not be written because another transaction held the session never counts a subagent on a silent device as active.
 - Neither `pending` nor `unknown` is an occasion: no notification is sent, and no orchestrator is woken, whatever the reason and the state word of the record.
 - Each has an overview, a situation, a task state of the design DFX Work and a counter of its own (`open_pending`, `open_unknown`).
 - The state words are `starting` and `paused` as before, `waits` for every other wait, and `unknown`.
@@ -200,7 +207,9 @@ A lost change beside a passed end is logged.
 A heartbeat that clears an offline time left on the row of its device sends no signal (ADR-4581 section 1), so the comparison brings the tasks of that device along, with the log entry.
 The return of a device alone makes no task work: its parts are derived again, so an operation the runner carries out right now works again, and one that is only `accepted` or waits for its VM is a wait as before.
 An attempt whose lease ends before its start sends no signal either; the comparison brings its task along, which matters only for a runner that does not say itself that its test waits.
-A switch-off of the placement of test runs cancels attempts in a job that sends no signal; the comparison brings their tasks along.
+The job that cancels the attempts after a switch-off of the placement of test runs sends `run.placement` for each of their tasks after its commit.
+The comparison also finds a resting task by its sessions (the partial index `session_unsettled`): one whose session waits although no hub derived it yet, and one of which a meaning could not be written because another transaction held the session.
+In both cases the row of the session itself keeps the task in the comparison until the derivation is stored.
 The first passes after the release bring the stored tasks to the new states, and `attention.recheck` derives every record again whose category and reason only an earlier hub stored.
 
 ### 7. Compatibility
@@ -228,6 +237,7 @@ The first passes after the release bring the stored tasks to the new states, and
 - The runner version rises with a raise of the kind `rule`; the hub's minimum runner version does not rise.
 - The migration `20261231131318_task_waits` only widens checks and adds a column with a default, so the previous hub version runs on the new schema.
 - The migrations `20261231161500_session_meaning` and `20261231180000_operation_test_vm` each add a column without a value, so the previous hub version runs on them too.
+- The migration `20270101161500_session_unsettled` adds the partial index of the live sessions that may be more than at rest; it changes no row.
 - The migration `20261231131418_task_active` replaces the partial index `task_working` by `task_active`, which holds every task that works, waits or is unknown.
 
 ## Consumers
@@ -291,7 +301,12 @@ The derivation of the task writes it in the statement that stores the waits of t
   It replaces the two statements of `refresh_task`.
   The stored meanings of the live sessions are one more column of that statement, read by `session_task_live`.
 - The write gains no statement: the meanings that changed are written in the statement that stores the waits, by the primary key of the session.
-  A session another transaction holds is skipped, never waited for, and the comparison of section 6 brings it along.
+  A session another transaction holds is skipped, never waited for, and its outdated meaning keeps its task in the comparison of section 6.
+- The running operations are read without a bound on their number, because one left out may be the one that decides; the lookups grow with the open operations of this one task alone, and each of them expires.
+  A `subagent.request` is not read: it is no part.
+- The inputs of the attention record are read without JIT compilation, switched off by the statement that locks the records, so no statement is added to a derivation.
+  The estimate of a part only a rested task reads had passed the limits of the compilation, which took about two seconds for each task under the audit lock.
+- The read of the tasks of a device reaches each session by its primary key in a lookup of its own, so the planner never joins them with a scan of every session.
 - A transition has recorded the `session` frame already, and that frame takes the new meaning.
   Only a meaning that changes without a transition (a device that goes silent or returns, a wait that begins or ends) reads the frame of its session: the three statements of `rows.session_frames`, by the session's ID.
   They run in the background for a device, and in the device's own push for a reported wait.

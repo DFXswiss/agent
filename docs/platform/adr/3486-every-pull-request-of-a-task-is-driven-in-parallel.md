@@ -148,13 +148,18 @@ How these waits stand to the bounds of the turns and of the rounds is decided in
   The runner cannot tell a lost prompt from an acceptance it could not read for that long because the link to the guest was down, so the session can then get the job twice.
   An older runner reports the prompt's `id` alone then, and its further jobs are handed again.
   The wait ends to the second: the fetch sleeps no longer than to the end of the first such wait (`agent_runner.notices.delivery._pause`).
+  A wait that ends while the fetch that left its job still runs is followed by another fetch at once.
+  The wait starts anew once the prompt goes to the guest again, also when storing the guest's answer fails afterwards.
   A session that begins to rest while a job waits wakes the fetch, so a rest shorter than the tick is not missed.
   The rest counted so far changes only with a committed transaction of the journal (`agent_runner.sessions.consume.VmJournal.after_commit`).
   The jobs are found by the job and not by the session (index `platform_prompt_jobs`), so a session with a long history costs no more.
 - A refusal belongs to one registration (guest change `COORDINATOR-ATTEMPT`, added on 2027-01-01).
   The runner can read the refusal of an earlier registration after it registered the same prompt again; counted for the prompt, it released jobs the guest holds, and a second prompt brought them twice.
   Each registration therefore carries an attempt that the guest names in its refusal, and only the refusal of the newest one releases the jobs.
-  A guest without the change names none: after a second registration no refusal releases the jobs, so they wait for the acceptance or for the 15 minutes of rest.
+  Once that refusal was read, the guest holds nothing of the prompt, so all jobs of its next registration are kept until the answer, also a new one, and none waits when the guest refuses that one itself.
+  While a repeated registration waits for its answer, the refusal of the one before it is kept; when the guest does not take the repeated one, that refusal counts again and the jobs are handed at once.
+  It is kept in the runner's memory (`agent_runner.credentials.acting.RETRIES`): after a restart in that moment, or when two answers in a row were lost, the 15 minutes of rest hand the jobs.
+  A guest without the change names none: after a second registration whose predecessor was not seen refused, no refusal releases the jobs, so they wait for the acceptance or for the 15 minutes of rest.
   The place in the guest's journal is no substitute for the attempt, because the guest can refuse the earlier registration between the runner's look at the journal and the new registration.
 - The same prompt can be registered again with another list, when the answer to its first registration was lost.
   The guest never replaces a registered text, so its answer tells which one it holds, and the runner keeps the jobs of that text (`agent_runner.notices.delivery._keeping`).
@@ -164,6 +169,12 @@ How these waits stand to the bounds of the turns and of the rounds is decided in
   Such a report is sent at most once per fetch, and never before the hub's `Retry-After` has passed, however often something else wakes the fetch.
 - Limit: while no such answer tells it - the one to the repeated registration is lost as well, or is `state_conflict` - the runner keeps only the jobs both lists name.
   A job only one of them names is then handed again, so the session can do it twice; to report it could lose a job the session never got.
+- When the guest took the repeated registration and storing its jobs fails, the runner keeps them in its memory and stores them with the next fetch before it hands anything (`agent_runner.notices.delivery._store_taken`, added on 2027-01-01).
+  Only a restart of the runner in between leaves the jobs both lists name, as in the limit above.
+- Limit: when the answers to two registrations of a prompt are lost and the third is answered `id_conflict`, the guest holds the first text with the first attempt, while the runner keeps the second attempt bound.
+  The guest's refusal then names an attempt the runner does not wait for and releases no job.
+  Jobs listed under another ID by then wait for the acceptance or for the 15 minutes of rest.
+  That is accepted: the jobs come late, but none is lost, and to count the refusal of any attempt would hand jobs twice.
 - A new job in one prompt with a job that waits for an earlier prompt waits with it, without a limit of its own while the session works.
   The hub writes one text for all jobs of a session and the device writes none ([KONZEPT E-88](../KONZEPT.md#e-88)), so the device cannot hand the new job alone, and the whole text would bring the held job twice.
   A prompt per job is rejected below; the earlier prompt already waits at the guest for the end of the same turn, so the new job loses the time until that prompt is accepted, refused or lost.

@@ -30,7 +30,6 @@ from agent_runner.mac.restore import DfuRestore
 from agent_runner.mac.screen import MacScreen
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.records import Operation
-from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
 from agent_runner.vm.capacity import NO_USAGE
 from agent_runner.workvm.manager import Identity
@@ -289,9 +288,8 @@ def test_the_reconcile_step(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MacWorld:
-    assert migrate(runner_dsn).status == "applied"
-    created = MacWorld(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MacWorld:
+    created = MacWorld(dsn=migrated_dsn, tmp=tmp_path)
 
     async def guest_for(env: Any, local: Any) -> Any:
         return created.guest()

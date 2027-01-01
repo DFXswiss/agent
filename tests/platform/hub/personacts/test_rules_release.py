@@ -169,7 +169,7 @@ def test_a_release_names_an_open_pull_request_of_rules_documents_at_its_head(
 
 @pytest.mark.parametrize(
     ("facts", "blocker"),
-    [(MIXED, "rules_mixed"), ({"rules_files": None}, "rules_mixed"), (ONLY, "rules_release")],
+    [(MIXED, "rules_mixed"), ({"rules_files": None}, "files_unread"), (ONLY, "rules_release")],
     ids=["mixed", "unread", "unreleased"],
 )
 def test_no_order_merges_past_the_rules_documents(
@@ -307,4 +307,5 @@ def test_a_release_of_the_automation_is_not_held(checkpoints: Checkpoints, files
     changing(checkpoints, {"rules_files": files, "head_release": True, "fork": False})
     assert held(checkpoints) is None
     checkpoints.outbox.desk.execute("UPDATE hub.core_pull_facts SET facts = facts || '{\"fork\": true}'")
-    assert held(checkpoints) == ("rules_release" if files == "only" else "rules_mixed")
+    expected = {"only": "rules_release", "mixed": "rules_mixed", None: "files_unread"}
+    assert held(checkpoints) == expected[files]

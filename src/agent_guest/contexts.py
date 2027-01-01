@@ -12,7 +12,9 @@ stores no copies of code, git holds it (rule E-67, ADR-072 addendum 2026-12-12):
    only), ``unsaved`` what of it git does not hold: ``{changed, deleted, outside, unread, paths}`` against the
    ``trees`` the runner sends (``Unsaved``; paths and counts, at most ``UNSAVED_PATHS`` paths, never content; absent
    when the walk exceeded ``files.MAX_ENTRIES``). Every regular file of the session user is read once to hash it as a
-   git blob and nothing of it is kept; a link counts like a file whose content is its target, an entry the walk
+   git blob and nothing of it is kept; where a tree names its ``executable`` files (``CONTEXT-TREE-MODES``, ADR-4681
+   section 8), a tracked file with another execute bit, or a link in its place, is ``changed`` although its blob is the
+   same; a link counts like a file whose content is its target, an entry the walk
    cannot read (a special file, a file of another owner, an unreadable file or directory) is ``unread``, only
    protected names (``files.path_ok``) are not counted. A runner that sends no ``trees`` (one before
    ``CONTEXT-NO-WORKSPACE``; above ``TREE_DIRS_MAX`` directories, ``TREE_FILES_MAX`` paths or ``TREE_REQUEST_BYTES``;
@@ -968,7 +970,7 @@ class _UnsavedWalk(files._Export):
         self.bytes += info.st_size
         self.added.add(path)
         self.files.append({"path": path})
-        self.counter.file(path, blob)
+        self.counter.file(path, blob, executable=files.git_mode(info.st_mode) == files.MODE_EXEC)
 
     def directory(self, parent: int, name: str, path: str, depth: int) -> None:
         assert self.counter is not None
@@ -988,11 +990,13 @@ class _UnsavedWalk(files._Export):
 @dataclass(frozen=True)
 class Tree:
     """A repository directory of the workspace with the ``{path: blob}`` of its newest commit (the request's
-    ``trees``) and the hash of its object format."""
+    ``trees``), the hash of its object format and its ``executable`` files - None when the request names none: then
+    only contents are compared."""
 
     dir: str
     files: dict[str, str]
     algorithm: str
+    executable: frozenset[str] | None = None
 
 
 REBUILDABLE = frozenset(
@@ -1010,10 +1014,11 @@ UNSAVED_PATHS = 50
 class Unsaved:
     """What of the workspace git does not hold - the rules of ``agent_runner.contexts.gitpart.UnsavedCount``: a file of
     a repository directory whose blob is not the one of its path in the tree, or that git does not track (an untracked
-    ``REBUILDABLE`` directory excepted), is ``changed``; a path of the tree the directory no longer has is
-    ``deleted``; a file outside every repository directory is ``outside`` (``bundles/<owner>/<name>/git.bundle`` of
-    ``github.bundle`` and ``REBUILDABLE`` directories excepted); an entry the walk could not read is ``unread`` (a
-    tracked one is never ``deleted``)."""
+    ``REBUILDABLE`` directory excepted), is ``changed``, and so is one with the same blob whose execute bit differs or
+    that is a link by now, where the request names the tree's ``executable`` files (ADR-4681 section 8); a path of the
+    tree the directory no longer has is ``deleted``; a file outside every repository directory is ``outside``
+    (``bundles/<owner>/<name>/git.bundle`` of ``github.bundle`` and ``REBUILDABLE`` directories excepted); an entry the
+    walk could not read is ``unread`` (a tracked one is never ``deleted``)."""
 
     def __init__(self, trees: list[Tree]) -> None:
         self.trees = {tree.dir: tree for tree in trees}
@@ -1055,7 +1060,9 @@ class Unsaved:
         if path in self.trees:
             self.found.add(path)
 
-    def file(self, path: str, blob: str | None) -> None:
+    def file(self, path: str, blob: str | None, *, executable: bool | None = None) -> None:
+        """A file the walk read: ``executable`` its execute bit as git keeps it, None for a link (the trees hold regular
+        files only, so a link where one was is a changed file)."""
         parts = path.split("/")
         if (len(parts) == 4 and parts[0] == "bundles" and parts[3] == "git.bundle") or path == RESTORE_REFERENCES:
             return
@@ -1068,8 +1075,8 @@ class Unsaved:
         directory, rel = owned
         self.found.add(directory)
         self.seen[directory].add(rel)
-        tree = self.trees[directory].files
-        if blob is not None and tree.get(rel) == blob:
+        tree, modes = self.trees[directory].files, self.trees[directory].executable
+        if blob is not None and tree.get(rel) == blob and (modes is None or executable is (rel in modes)):
             return
         if rel not in tree and self._rebuildable(directory, rel):
             return
@@ -1098,14 +1105,16 @@ def trees_of(request: list[dict[str, Any]]) -> list[Tree]:
     """The request's ``trees`` (checked by the route's contract): a directory or path that breaks the segment rules
     (``files.path_ok``: ``..``, ``.git``, ...) is ``request_invalid``; a protected name a repository tracks
     (``AGENTS.md``, ``CLAUDE.md``) is left out of its tree - the walk never reads it, so it is neither changed nor
-    deleted."""
+    deleted. A tree without ``executable`` (its modes are not known) is compared by contents only."""
     found: list[Tree] = []
     for item in request:
         directory, paths = str(item["dir"]), dict(item["files"])
         if not files.path_ok(directory) or any(".." in path.split("/") for path in paths):
             raise FilesError("request_invalid")
         kept = {path: blob for path, blob in paths.items() if files.path_ok(f"{directory}/{path}")}
-        found.append(Tree(directory, kept, "sha256" if item.get("format") == "sha256" else "sha1"))
+        named = item.get("executable")
+        executable = None if named is None else frozenset(map(str, named))
+        found.append(Tree(directory, kept, "sha256" if item.get("format") == "sha256" else "sha1", executable))
     return found
 
 

@@ -76,6 +76,14 @@ def fail(desk: Desk, device: Actor, seconds: int = FAILOVER) -> None:
         desk.online(other)
 
 
+def reconnect(desk: Desk, device: Actor) -> None:
+    """The failed device connects again, as through the live channel (`offline_since` ends with it), and reports."""
+    window = context(desk).config.device_online_seconds
+    with transaction(desk.hub.pool) as connection:
+        assert presence.connect(connection, UUID(device.id), "test", desk.hub.clock(), window) is False
+    desk.online(device)
+
+
 def mains(desk: Desk, task: str) -> list[tuple[str, str, str | None, str | None, str | None]]:
     """`(session, state, state_reason, device, failover_of)` of the task's main sessions, oldest first."""
     return [
@@ -164,7 +172,7 @@ def test_a_device_back_in_time_goes_on(two: Desk) -> None:
     task, session = working(two)
     fail(two, two.scene.device)
     sweep(two)
-    two.online(two.scene.device)
+    reconnect(two, two.scene.device)
     assert sweep(two) == 0
     assert two.session(session)["interrupted_at"] is None
     assert two.task(task)["state"] == "working"
@@ -212,7 +220,7 @@ def test_a_working_task_moves_with_its_interrupted_instruction_first(
     assert listed["failover_seconds"] == FAILOVER
     assert [item["event_id"] for item in listed["pending_prompts"]] == prompt_ids(two, task)
     # the lost device comes back: nothing is listed for it, its reports are refused
-    two.online(device)
+    reconnect(two, device)
     back = state(fleet, device)
     assert (back["sessions"], back["pending_prompts"], back["failovers"]) == ([], [], [])
     with pytest.raises(HubError):
@@ -415,7 +423,7 @@ def test_a_task_another_writer_holds_is_taken_at_the_next_sweep(two: Desk) -> No
 def test_a_device_that_reconnects_during_the_sweep_is_left_alone(two: Desk) -> None:
     task, _lost = working(two)
     fail(two, two.scene.device)
-    two.online(two.scene.device)
+    reconnect(two, two.scene.device)
     with transaction(two.hub.pool) as connection:
         settings = (FAILOVER, context(two).config.device_online_seconds)
         assert failover.handle(connection, UUID(task), two.hub.clock(), settings, Effects()) is False
@@ -513,7 +521,7 @@ def test_a_device_back_after_a_restart_continues_the_interrupted_session(two: De
     task, lost = working(two)
     fail(two, device)
     sweep(two)
-    two.online(device)
+    reconnect(two, device)
     published.clear()
     two.transition(lost, "failed", "device_shutdown")
     found = mains(two, task)
@@ -543,7 +551,7 @@ def test_a_restart_report_of_an_idle_interrupted_session_ends_it(two: Desk) -> N
     two.scene.writer.browser.post(f"/v1/sessions/{lost}/control", json={"action": "interrupt"})
     fail(two, two.scene.device)
     sweep(two)
-    two.online(two.scene.device)
+    reconnect(two, two.scene.device)
     two.transition(lost, "failed", "guest_unreachable")
     assert len(mains(two, task)) == 1
     assert two.task(task)["state"] == "failed"
@@ -679,7 +687,7 @@ def test_a_sweep_between_the_reconnect_and_the_restart_report_keeps_the_continua
     task, lost = working(two)
     fail(two, device)
     sweep(two)
-    two.online(device)
+    reconnect(two, device)
     sweep(two)
     assert two.session(lost)["interrupted_at"] is None
     assert two.task(task)["state"] == "working"
@@ -694,7 +702,7 @@ def test_a_session_a_user_holds_is_resumed_at_the_next_sweep(two: Desk) -> None:
     task, lost = working(two)
     fail(two, two.scene.device)
     sweep(two)
-    two.online(two.scene.device)
+    reconnect(two, two.scene.device)
     held, release = threading.Event(), threading.Event()
 
     def control() -> None:

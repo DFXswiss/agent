@@ -807,6 +807,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " names of repositories outside the figures",
         ),
         "core_pull_counted": ("entity", "at most one per organization with an overview setting (ADR-1516 section 13)"),
+        "core_repo_worked": ("entity", "at most one per core repository, when a pass last worked out all of it"),
         "core_pull_figure": (
             "entity",
             "per organization with an overview setting at most one per scope (the setting, a workgroup, a person in"
@@ -992,6 +993,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "report_worklog": ("entity", "one per work log booked on a sprint, at most one per row of work_log (WM-12)"),
         "report_cursor": ("latest", "one row: how far the job reports.project read the audit chain"),
         "step_wake_cursor": ("latest", "one row: how far the job notifications.wake_steps looked at the subagents"),
+        "device_ping_turn": ("latest", "one row per device: which pings left out of its full page it shows now"),
         "credential": ("entity", "one per sealed credential record"),
         "central_credential": (
             "entity",
@@ -1236,6 +1238,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "community_request": ("entity", "one per open request to join, removed when decided"),
         "community_reject": ("entity", "one per rejected request"),
         "community_member": ("entity", "one per community member"),
+        "community_reader": (
+            "latest",
+            "one per person or session's agent that joined or posted, and one for everybody else (KONZEPT E-101,"
+            " 20270101140428_community_reader)",
+        ),
         "community_moderator": ("entity", "one per moderator"),
         "community_message": ("entity", "one per community message"),
         "direct_message": ("entity", "one per direct message between two members, rate-limited per person (ADR-1050)"),

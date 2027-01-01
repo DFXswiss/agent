@@ -23,7 +23,6 @@ from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.sessions import moving
-from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import EXIT_TIMEOUT
 from agent_runner.workvm import browser, browser_helper, manager, remote, sync, work_cap
 from agent_runner.workvm import browser_records as rows
@@ -65,9 +64,8 @@ def conforms(kind: str, instance: Any) -> None:
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
-    assert migrate(runner_dsn).status == "applied"
-    created = World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
+    created = World(dsn=migrated_dsn, tmp=tmp_path)
     created.workspace = {"docs/a.txt": b"A", "b.txt": b"BB"}
 
     async def guest_for(env: Any, local: Any) -> Any:

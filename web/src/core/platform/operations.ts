@@ -168,9 +168,13 @@ function summaryOf(value: unknown, offset: number): OperationsSummary | null {
 export function parseOperations(body: unknown, askedAt: number): Operations {
   if (!isRecord(body) || !Array.isArray(body.items) || typeof body.truncated !== 'boolean') return malformed();
   const offset = askedAt - timeOf(body.as_of);
+  const summary = summaryOf(body.summary, offset);
+  const items = body.items.map((item: unknown) => itemOf(item, offset));
+  // the numbers hold no longer than an item they count in a colour; those of an older hub can outlive one
+  const ends = items.flatMap(({ colour, staleAt }) => (colour === 'grey' || staleAt === null ? [] : [staleAt]));
   return {
-    summary: summaryOf(body.summary, offset),
-    items: body.items.map((item: unknown) => itemOf(item, offset)),
+    summary: summary && { ...summary, staleAt: Math.min(summary.staleAt, ...ends) },
+    items,
     truncated: body.truncated,
   };
 }
@@ -183,18 +187,31 @@ export interface OperationsSearch {
   readonly rules: readonly string[];
 }
 
+/** `text` as the hub finds a numbered name: one that ends with what the page shows of the number (`mark` and the number,
+ *  "device-a · no. 1,234") becomes the name and its bare number ("device-a 1234"); every other text stays. The page calls
+ *  a device without a name `unnamed`, which the hub does not know, so of such a one the number alone is left. */
+export function numberedText(text: string, mark: string, unnamed: string): string {
+  const at = text.toLowerCase().lastIndexOf(mark.trim().toLowerCase());
+  if (at < 0) return text;
+  const number = text.slice(at + mark.trim().length);
+  if (!/^[\d\s.,'’]*\d\s*$/.test(number)) return text;
+  const shown = text.slice(0, at).trim();
+  const name = shown.toLowerCase() === unnamed.toLowerCase() ? '' : shown;
+  return `${name} ${number.replace(/\D/g, '')}`.trim();
+}
+
 /** The search for `text`: `says` tells whether the page's word of a text key holds it, `rules` are the alert rules the
- *  page has names for. The evaluation of the rules has a word of its own while nothing fires. */
+ *  page has names for. `quiet` is the hub's search word for the evaluation of the rules while nothing fires, which has a
+ *  word of its own on the page. */
 export function operationsSearch(
   text: string,
   rules: readonly string[],
   says: (key: string) => boolean,
 ): OperationsSearch {
-  const quiet = says('platform-operations.state.quiet');
   return {
     text,
-    kinds: KINDS.filter((kind) => says(`platform-operations.kind.${kind}`) || (quiet && kind === 'alerts')),
-    states: STATES.filter((state) => says(`platform-operations.state.${state}`)),
+    kinds: KINDS.filter((kind) => says(`platform-operations.kind.${kind}`)),
+    states: [...STATES, 'quiet'].filter((state) => says(`platform-operations.state.${state}`)),
     rules: rules.filter((rule) => says(`platform-alerts.rule.${rule}`)),
   };
 }
