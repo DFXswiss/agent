@@ -47,7 +47,10 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    A pass begins when the next stored view reaches 600 s, and within 0.25 s after a change or an unreadable repository outdated kept facts (`decide.outdated`), or right after a pass that still runs.
    Amended on 2027-01-01 (#5145): a running pass repeats the ageing step between two decisions once the last one is 0.5 s ago, and the wait for the next expiry counts from the last ageing step, so a view that ages during a pass waits for no interval.
    Amended on 2027-01-01 (#5302): a running pass also repeats the step before its next decision once a stored view reached 600 s since the last one; it asks for that time 0.1 s after a step at the earliest.
-   The 0.25 s before the next pass count from the last step too, so the time the decisions took is no wait on top and a view that ages during a pass waits for one decision at most.
+   The 0.25 s before the next pass count from the last step too, so the time the decisions took is no wait on top.
+   A view that ages during a pass waits for 0.1 s and one decision at most, and one that another writer stored during the pass for 0.5 s and one decision; the statements that find and mark it come on top.
+   Amended on 2027-01-01 (#5355): the next expiry is compared with the clock after the statement that reads it, in the pass and in the wait after it, so the time of that statement is no wait on top either.
+   An expiry that is known stays known for the next pass until the next step, so no pass reads it a second time.
    A pass that only a named pull request begins leaves the step out within 0.25 s of the last one, so a stream of events costs no walk each.
    A reconciliation wakes the job right after the commit of its first page (`Reader._write_first`), not at its end.
    After a lost wake or a restart the interval of 60 s finds it.
