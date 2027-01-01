@@ -431,6 +431,9 @@ operator_newest: metrics | device_id:uuid label:operator read:flag at:time start
   fable:numbers
 subscription_overview: metrics | user_id:uuid org_ids:uuids releases:json tenths:numbers paused:codes
   lowest_free_percent:number low_runs_again_at:time zone:code day:time tokens:json tokens_prepared:flag computed_at:time
+alert_state: metrics | rule:code labels:json state:code rank:number listed:flag since:time value:number reason:code
+  evaluated_at:time stale_at:time
+alert_input: metrics | metric:code at:time labels:json value:number
 subscription_course: metrics | credential_id:uuid step:number owner_id:uuid since:time at:times general:numbers
   fable:numbers
 operator_course: metrics | device_id:uuid label:operator step:number since:time at:times read:flags general:numbers
@@ -621,6 +624,9 @@ automation_rule: automations | id:uuid org_id:uuid topic_id:uuid trigger:code tr
   archived_at:time since_seq:number
 automation_run: automations | id:uuid rule_id:uuid rule_version:number org_id:uuid wg_id:uuid task_id:uuid trigger:code
   seq:number event_key:clear chain_id:uuid depth:number outcome:code acted_as:uuid at:time
+base_take: corepulls | id:uuid org_id:uuid pull_id:uuid request_id:uuid repo:code number:number base:clear
+  head_sha:code base_tip:code merge_base:code common:clear own:clear round:number state:code reason:code taken_at:time
+  held_until:time sent_at:time
 board: workflows | id:uuid org_id:uuid topic_id:uuid mode:code swimlane:code position:number version:number
   created_by:uuid created_at:time updated_by:uuid updated_at:time archived_at:time estimate_unit:code
 board_column: workflows | id:uuid board_id:uuid org_id:uuid position:number wip_max:number archived_at:time
@@ -655,6 +661,8 @@ ci_placement: cichecks | id:uuid source_id:uuid ticket:code session_id:uuid wg_i
   memory_mib:number order_sealed:code@ciphertext target_id:uuid refused:uuids state:code reason:code cancel:code
   result_sealed:code@ciphertext created_at:time placed_at:time started_at:time ended_at:time check_id:uuid
   priority:number result:json waits:json
+ci_creation: cichecks | id:uuid org_id:uuid device_id:uuid repo:code head_sha:code name:code sent_at:time
+  attempts:number attempted_at:time sent:code granted:number reason:code unproven:codes
 ci_report: cichecks | id:uuid head_id:uuid org_id:uuid name:code n:number check_run_id:number phase:code said:clear
   asked_at:time ended_at:time failure:code
 ci_start: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number head_sha:code checks:clear actor_id:uuid
@@ -957,7 +965,7 @@ merge_request: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:numbe
   actor_kind:code actor_id:uuid origin:code grant_id:uuid order_id:uuid policy_version:code idempotency_key:code
   state:code reason:code cancel_requested:flag attempts:number lease_until:time merge_sha:code created_at:time
   updated_at:time ended_at:time claim_id:uuid enqueued_at:time looked_at:time blockers:clear person_act:uuid
-  owner_exempt:flag unconfirmed_at:time
+  owner_exempt:flag unconfirmed_at:time waits_for:uuid facts_since:time base_since:time
 merge_review: corepulls | wg_id:uuid epoch:number tag:code seq:number at:time review1:code review2:code
 metric_latest: metrics | entity_kind:code entity_id:code ts:time device_id:uuid session_id:uuid state:code
   mem_used_bytes:number guest_mem_available_bytes:number mem_reserve_bytes:number load1:number

@@ -16,7 +16,7 @@ from ..prompts.kit import run, setup
 from ..reconcile.rig import Rig
 from ..sessions.kit import ORG
 
-ACTIVE = {"billing": {"api": 1, "active": True, "orgs": {ORG: {"exhausted": False}}}}
+ACTIVE = {"billing": {"api": 5, "active": True, "orgs": {ORG: {"exhausted": False}}}}
 T0 = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
 
 
@@ -175,9 +175,8 @@ def test_towards_a_hub_of_reservations_every_device_meters_with_the_capacity(rig
         session_env.desired = {"billing": {"api": 2, "active": False, "orgs": {}}}
         context = SimpleNamespace(config=SimpleNamespace(vm_disk_gib=100))
         assert await meter.tick(context, service) == 0  # first sight
-        assert await meter.tick(context, service) == 0
-        async with session_env.transaction() as conn:
-            assert await written(conn, session_env.outbox) == 1
+        assert await meter.tick(context, service) == 1  # at once: a hub before `billing.api` 5 takes no combined item
+        assert await env.rows("SELECT id FROM runner.billing_item") == []
         item = [body for kind, body in await pk.kit.outbox() if kind == "runtime"][-1]
         assert (item["session_id"], item["vm_id"], item["runtime_ms"]) == (first, vm, 4000)
         assert (item["cpus"], item["memory_mib"], item["disk_gib"]) == (cpus, memory, 15 * cpus)  # ADR-1085 D3
@@ -200,7 +199,7 @@ def test_towards_a_hub_of_bearers_every_consumed_capacity_is_recorded_with_its_b
         times = iter([1_700_000_000.0, 1_700_000_004.0, 1_700_000_010.0, 1_700_000_012.0])
         session_env.wall = lambda: next(times)
         session_env.device_kind = "org"
-        session_env.desired = {"billing": {"api": 3, "active": False, "orgs": {}}}
+        session_env.desired = {"billing": {"api": 5, "active": False, "orgs": {}}}
         context = SimpleNamespace(config=SimpleNamespace(vm_class="M5"))
         assert await meter.tick(context, service) == 0  # first sight
         assert await meter.tick(context, service) == 0
@@ -218,7 +217,7 @@ def test_towards_a_hub_of_bearers_every_consumed_capacity_is_recorded_with_its_b
         # a VM of the warm pool, held by no workgroup: this device bears it
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.vm SET state = 'pool', wg_id = NULL, org_id = NULL WHERE id = %s", (vm,))
-        session_env.desired = {"billing": {"api": 3, "active": False, "orgs": {}}}
+        session_env.desired = {"billing": {"api": 5, "active": False, "orgs": {}}}
         session_env.device_id = DEVICE
         times = iter([1_700_000_020.0, 1_700_000_023.0])
         session_env.wall = lambda: next(times)
@@ -289,6 +288,8 @@ def test_a_booked_mac_names_its_booking_only_towards_a_hub_that_takes_it() -> No
     assert "names_booking" not in item
     assert (state.bookings({"billing": {"api": 4}}), state.bookings({"billing": {"api": 3}})) == (True, False)
     assert state.BOOKING_API == 4
+    assert [state.ticks({"billing": {"api": api}}) for api in (4, 5, 6)] == [False, True, True]
+    assert not state.ticks({})
 
 
 def test_a_vm_without_capacity_names_none() -> None:

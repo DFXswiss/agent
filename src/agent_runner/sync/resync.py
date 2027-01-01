@@ -38,16 +38,17 @@ Null is named only to a hub that takes it (`RESETS`), and never in answer to a t
 So one transition is followed by at most two reports, the second without a null, and the answers end.
 
 An item of `NEWER` is followed up in one case (`as_before`): it names what only a newer hub takes - `usage` the requests
-it adds up (`parts`), `run_usage` the record that served them (`subscription_id`) -, and a hub that was rolled back to
-one from before that field refuses the whole body. The refusal counted nothing, so the same item goes once more, as a
-new one and without the field. An item whose refusal was lost is answered `replayed` and not repeated: the
-hub that took it answers the same, and a repeat would count twice.
+it adds up (`parts`), `run_usage` the record that served them (`subscription_id`), `runtime` the measurements it
+combines (`ticks`) -, and a hub that was rolled back to one from before that field refuses the whole body. The refusal
+counted nothing, so the same item goes once more, as a new one and without the field; a `runtime` item goes as one item
+per measurement (`per_tick`), because such a hub could not charge the sums exactly. An item whose refusal was lost is
+answered `replayed` and not repeated: the hub that took it answers the same, and a repeat would count twice.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -67,17 +68,35 @@ SCHEMA_REFUSAL = "request_invalid"
 """The code of a body the hub cannot read; its state machine refuses with the same code and names its `state`."""
 
 
-NEWER = {"usage": "parts", "run_usage": "subscription_id"}
+RUNTIME = "runtime"
+NEWER = {"usage": "parts", "run_usage": "subscription_id", RUNTIME: "ticks"}
 """Item kind -> the field a hub from before it refuses."""
 
 
-def as_before(item_kind: str, sent: Mapping[str, Any], result: Mapping[str, Any]) -> dict[str, Any] | None:
-    """The body that follows a refusal of `sent` as one the hub cannot read (module docstring); None for every other
-    item and answer."""
+def as_before(item_kind: str, sent: Mapping[str, Any], result: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The bodies that follow a refusal of `sent` as one the hub cannot read (module docstring), in their order; none
+    for every other item and answer."""
     refused, newer = result.get("status") == REJECTED and result.get("error") == SCHEMA_REFUSAL, NEWER.get(item_kind)
     if newer is None or newer not in sent or not refused:
-        return None
-    return {name: value for name, value in sent.items() if name != newer}
+        return []
+    if item_kind == RUNTIME:
+        return per_tick(sent)
+    return [{name: value for name, value in sent.items() if name != newer}]
+
+
+def per_tick(sent: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """A `runtime` body as every hub takes it: one per measurement of `ticks` (its length and the bearer's share, in
+    milliseconds), one after the other from `from`; a body without `ticks` is one measurement and stays as it is."""
+    alone = {name: value for name, value in sent.items() if name != "ticks"}
+    if not sent.get("ticks"):
+        return [alone]
+    found, begin = [], datetime.fromisoformat(sent["from"])
+    for length, share in sent["ticks"]:
+        end = begin + timedelta(milliseconds=length)
+        span = {"from": time_text(begin.timestamp()), "to": time_text(end.timestamp()), "runtime_ms": share}
+        found.append(alone | span)
+        begin = end
+    return found
 
 
 def time_text(seconds: float) -> str:

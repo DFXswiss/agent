@@ -558,6 +558,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "ci_check": (Kept(ORG, ("id",), excluded=("url",), bumped=("url", "url_at")),),
         # the check runs of those heads (20261230184500_hub_ci_report): a creation only sent again is no new version
         "ci_report": (Kept(ORG, ("id",), bumped=("asked_at", "failure")),),
+        # the creations of a device's CI controller without an answer (20261231083000_ci_creation): every attempt and
+        # every authorization is a version
+        "ci_creation": (Kept(DEVICE, ("id",)),),
         # an update fires only for a change of what is watched (`changed`): a transition that leaves the reason of the
         # state as it is changes none of these columns; a delete keeps the whole row, as before
         "session": (
@@ -835,6 +838,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "merge_grant": (Kept(WG, ("id",)),),
         # a look at a request in the merge queue moves only `looked_at` (20261219035921_merge_request_enqueued)
         "merge_request": (Kept(WG, ("id",), bumped=("looked_at",)),),
+        # the hub's merge of the base into a finished pull request (ADR-1660 section 4, 20261231040500_base_take): its
+        # answer is written once, a call that never left the hub is ordered again on the same row
+        "base_take": (Kept(ORG, ("id",)),),
         "merge_freeze": (Kept(ORG, ("org_id",)),),
         # a start of checks as a platform action (20261223180000_ci_start): ended once, never deleted
         "ci_start": (Kept(WG, ("id",)),),
@@ -1409,6 +1415,15 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the figures of a person's subscriptions a small view shows, computed from the subscriptions, their"
             " readings and their use by the job subscriptions.overview (20261230190000_subscription_overview)",
+        ),
+        "alert_state": (
+            "3c",
+            "the states of the alert rules, computed by the job alerts.evaluate from the hub's own figures and the"
+            " devices' samples (ADR-4754)",
+        ),
+        "alert_input": (
+            "3c",
+            "measured values the job alerts.evaluate keeps while a window of an alert rule reads them (ADR-4754)",
         ),
         "list_total": (
             "3c",
