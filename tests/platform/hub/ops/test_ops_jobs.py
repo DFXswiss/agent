@@ -384,8 +384,9 @@ def test_a_rule_that_was_not_judged_is_no_all_clear(watch: Watch, reason: str) -
     watch.desk.execute("UPDATE hub.alert_state SET listed = false WHERE labels <> '{}'::jsonb")
     jobs.store_alerts(context_of(watch.hub))
     assert read(watch.hub)["items"][0]["value"]["not_judged"] == 2  # rules, not rows
-    watch.desk.execute("DELETE FROM hub.alert_state WHERE rule = %s", FAILING)
-    state(watch, FAILING, {"device": watch.shared.id}, "firing", 1)
+    series = "UPDATE hub.alert_state SET state = %s, rank = %s, listed = true, reason = NULL WHERE rule = %s AND "
+    watch.desk.execute(series + "labels <> '{}'::jsonb", "firing", 1, FAILING)  # the next evaluation judged the rule
+    watch.desk.execute(series + "labels = '{}'::jsonb", "ok", 4, FAILING)
     jobs.store_alerts(context_of(watch.hub))
     assert alerts(watch) == [("alert", FAILING, "firing", YELLOW), not_judged]  # beside an alert as well
     watch.desk.execute("UPDATE hub.alert_state SET state = 'ok', rank = 4, reason = NULL WHERE state = 'no_data'")
