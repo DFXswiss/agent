@@ -398,8 +398,8 @@ def _keeping(notice: Notice, sent: list[bool]) -> dict[str, Any]:
     `guest_features.JOBS_ATTEMPT` in its refusal; only that one marks the prompt refused
     (`credentials.acting.prompt_refused`, #4786). An older guest names none: the first registration, also the first
     after a refusal that was read, binds none, so its refusal counts, and a later one binds one that no refusal names,
-    so its jobs wait for the acceptance or for `PENDING_S` of rest. A registration the guest refused itself leaves the identity bound before it: the guest took
-    nothing of it. `sent` gets an entry once the registration goes out."""
+    so its jobs wait for the acceptance or for `PENDING_S` of rest. A registration the guest refused itself leaves the
+    identity bound before it: the guest took nothing of it. `sent` gets an entry once the registration goes out."""
     covers = list(notice.covers)
     # the jobs kept before, those kept until the answer, and the attempt bound before
     earlier: list[tuple[list[str], list[str], str | None]] = []
