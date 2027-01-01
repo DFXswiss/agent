@@ -191,8 +191,7 @@ _LINK_OPEN = (
 _SUBAGENT_WORKS = ", ".join(f"'{state}'" for state in (WORKING, *STARTUP, RESUMING))
 """The states of a subagent that works or is on its way to work (rule 5)."""
 _RESTED = (
-    "t.state = 'idle' AND t.state_at <= %(now)s::timestamptz"
-    f" - make_interval(secs => {int(REST.total_seconds())})"
+    f"t.state = 'idle' AND t.state_at <= %(now)s::timestamptz - make_interval(secs => {int(REST.total_seconds())})"
 )
 """The task is idle and rested for `REST`: only then the end of its last turn is judged (rule 6, ADR-4681)."""
 _ESCALATED = (

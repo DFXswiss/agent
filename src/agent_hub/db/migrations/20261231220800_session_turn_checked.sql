@@ -1,5 +1,5 @@
 -- 20261231220800_session_turn_checked: which turn end of a session its guest checked for an early stop
--- requires: 0001_init
+-- requires: 0001_hub
 --
 -- `hub.session.checked_turn_seq` (ADR-4681 section 7): the `seq` of the newest `idle` transition of a main session for
 -- which its guest reported that it applied the hub's early-stop rule and found nothing (outbox audit

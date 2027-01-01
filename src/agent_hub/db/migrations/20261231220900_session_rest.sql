@@ -1,5 +1,5 @@
 -- 20261231220900_session_rest: what a device proved about a main session at rest
--- requires: 0001_init
+-- requires: 0001_hub
 --
 -- ADR-4681 section 8, outbox audit `session.rest` (`agent_hub.contexts.outbox`): the newest report about the session,
 -- `rest_seq` the transition it is bound to, `rest_workspace` (`git`, `git_unsaved`, `unknown`) whether git holds every
