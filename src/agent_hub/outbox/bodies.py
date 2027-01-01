@@ -1675,10 +1675,17 @@ class StoppedEarly(Strict):
 
 class TurnChecked(Strict):
     """`session.turn_checked` (ADR-4681 section 7): the guest of a main session applied the hub's early-stop rule to
-    the final text of the turn that just ended and found no early stop; `rule` the version it applied - never the
-    text."""
+    the final text of the turn that just ended and found no early stop; `rule` the version it applied, `scope` whether
+    the last instruction of a person asked for work or only for an answer - never the text."""
 
     rule: Annotated[int, Field(ge=1, le=2_147_483_647)]
+    scope: Literal["work", "only"] | None = None
+    """Absent from an older guest or runner (contracts/changes/ADR-4681-early-stop-settled.md), never null."""
+
+    @model_validator(mode="after")
+    def _optional(self) -> TurnChecked:
+        _absent_not_null(self, ("scope",))
+        return self
 
 
 class SessionRest(Strict):

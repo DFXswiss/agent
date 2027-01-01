@@ -34,8 +34,9 @@ hub's moved-target rule the ``idle`` record names the rule's version as ``moved_
 started with the hub's early-stop rule whose text the moved-target rule did not match, the ``idle`` record names
 ``early_stop {rule, cause}`` when the text ends the turn early while the last instruction of a person asked for work
 (``agent_guest.early_stop``, pull request #2194); again only the rule's version and the kind, never the text. When the
-rule was applied and found nothing, the record names its version as ``early_stop_checked`` (#4681); a record with
-neither says that nobody checked the turn.
+rule was applied and found nothing, the record names its version as ``early_stop_checked`` (#4681) and as
+``early_stop_scope`` whether that instruction asked for work or only for an answer; a record with neither says that
+nobody checked the turn.
 """
 
 from __future__ import annotations
@@ -162,12 +163,12 @@ def mark_idle(
     moved_target: int | None = None,
     *,
     early: dict[str, Any] | None = None,
-    checked: int | None = None,
+    checked: tuple[int, str] | None = None,
 ) -> bool:
     """``working`` -> ``idle`` (journal and cache in one transaction, with the ``stop_error`` of a failed turn, the
     version of the moved-target rule its final text matched, ``moved_target``, the early stop it ended with,
-    ``early_stop``, and the version of the early-stop rule that found none, ``early_stop_checked``); ``False`` when the
-    session was not working."""
+    ``early_stop``, and the version of the early-stop rule that found none with the scope of the turn,
+    ``early_stop_checked`` and ``early_stop_scope``); ``False`` when the session was not working."""
     at = iso_ms(context.journal.clock.now())
     with context.journal.transaction() as db:
         session = context.state.session(session_id)
@@ -188,7 +189,7 @@ def mark_idle(
         if early is not None:
             body["early_stop"] = early
         if checked is not None:
-            body["early_stop_checked"] = checked
+            body["early_stop_checked"], body["early_stop_scope"] = checked
         context.journal.insert(db, "session.state", body, session_id)
     return True
 

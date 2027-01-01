@@ -453,6 +453,9 @@
     "agent_runner.queries.refetch": {
       "latest_name": "format"
     },
+    "agent_runner.queries.tools.get_operation": {
+      "POLL_S": "transport"
+    },
     "agent_runner.quota.parsers": {
       "MAX_EPOCH_S": "format",
       "MAX_PERCENT": "format",

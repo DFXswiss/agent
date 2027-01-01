@@ -663,8 +663,10 @@ def test_a_turn_that_stopped_early_or_that_nobody_checked_is_no_plain_idle() -> 
     ended session leaves nothing unchecked."""
     early = Attention("blocked", "ended_early", "session", MAIN)
     assert derive.derive(_inputs("idle", main_state="idle", ended_early=True)) == early
-    assert derive.derive(_inputs("idle", main_state="idle", ended_early=True, end_unchecked=True)) == early
     unchecked = Attention("blocked", "end_unchecked", "session", MAIN)
+    # an earlier early stop and a last turn nobody checked: whether that turn finished the work is unknown
+    assert derive.derive(_inputs("idle", main_state="idle", ended_early=True, end_unchecked=True)) == unchecked
+    assert derive.derive(_inputs("idle", main_state="stopped", ended_early=True, end_unchecked=True)) == early
     assert derive.derive(_inputs("idle", main_state="idle", end_unchecked=True)) == unchecked
     assert derive.derive(_inputs("idle", main_state="stopped", end_unchecked=True)) == Attention("done", "idle")
     for field in ("ended_early", "end_unchecked"):
