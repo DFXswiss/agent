@@ -876,8 +876,8 @@ class Pusher:
         if not resealed:
             self._fit(len(batch.wire), acked - pushed)
         self._acked = acked if acked > pushed else None
-        if acked > pushed:
-            self._asked = None  # that conflict is settled; a renumbering may give the number to another item
+        # an acknowledged conflict is settled; a renumbering may give the number to another item
+        self._asked = None if acked > pushed else self._asked
         self._follow_ups, self._again = follow_ups, again
         self._rest = rest
         reported = await self._store_acked() if follow_ups or again or rest else False

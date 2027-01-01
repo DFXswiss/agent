@@ -309,7 +309,9 @@ async def behind_two_lost(env: Env) -> dict[str, Any]:
     return sent
 
 
-@pytest.mark.parametrize("nth", [None, 1, 2, 3, 4], ids=lambda nth: "none-lost" if nth is None else f"answer-{nth}-lost")
+@pytest.mark.parametrize(
+    "nth", [None, 1, 2, 3, 4], ids=lambda nth: "none-lost" if nth is None else f"answer-{nth}-lost"
+)
 @pytest.mark.parametrize(("behind", "question"), [(0, "again"), (1, "check")], ids=["alone", "with-another"])
 def test_a_receipt_deleted_while_the_runner_asks_leaves_no_item_uncharged(
     harness: Harness, behind: int, question: str, nth: int | None
