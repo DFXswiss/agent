@@ -66,6 +66,8 @@ test.describe('with the switch on', () => {
       const box = (await page.getByTestId('home.period.open').boundingBox())!;
       expect(box.height, `${width} px`).toBe(width < 861 ? 44 : 36);
       expect(box.width, `${width} px`).toBeGreaterThanOrEqual(44);
+      // at every width, a touch tablet included, its hit area is at least 44 px high and no wider than the button
+      expect(await periodHits(page), `${width} px`).toEqual({ button: true, beside: false });
     }
     // with the keyboard: directly after the switcher, the arrow keys choose, Escape closes with the focus back
     const button = page.getByTestId('home.period.open');
@@ -89,6 +91,15 @@ test.describe('with the switch on', () => {
     await expect(page.getByTestId('home.period.90d')).toBeFocused();
     await page.setViewportSize({ width: 820, height: 800 });
     await expect(button).toBeFocused();
+    await expect(page.getByTestId('home.period.menu')).toHaveCount(0);
+    // on a tablet a press above the visible button opens the ranges, and one below it closes them: both are the button's
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await settled(page);
+    const box = (await button.boundingBox())!;
+    const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.click(middle.x, middle.y - 21);
+    await expect(page.getByTestId('home.period.menu')).toBeVisible();
+    await page.mouse.click(middle.x, middle.y + 21);
     await expect(page.getByTestId('home.period.menu')).toHaveCount(0);
   });
 
@@ -176,6 +187,22 @@ test.describe('with the switch on', () => {
     }
   });
 });
+
+/** Whether the period's button takes a press at every point 21 px above and below its centre line, at its middle and 1 px
+ *  inside its sides, and whether it takes one 2 px beside it, on those lines or on the centre line. */
+function periodHits(page: Page): Promise<{ button: boolean; beside: boolean }> {
+  return page.getByTestId('home.period.open').evaluate((button) => {
+    const box = button.getBoundingClientRect();
+    const middle = box.top + box.height / 2;
+    const hit = (x: number, y: number) => button.contains(document.elementFromPoint(x, y));
+    return {
+      button: [box.left + 1, box.left + box.width / 2, box.right - 1].every((x) =>
+        [middle - 21, middle + 21].every((y) => hit(x, y)),
+      ),
+      beside: [box.left - 2, box.right + 2].some((x) => [middle - 21, middle, middle + 21].some((y) => hit(x, y))),
+    };
+  });
+}
 
 /** What is wrong with the header: its height, a control outside of it, or one that starts before the last one ends. */
 function headerProblems(page: Page): Promise<string[]> {
