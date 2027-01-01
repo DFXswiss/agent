@@ -2641,7 +2641,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `github_quota_scarcest`
   - Columns: `resource` PK, `identity` NULL, `reset_at` NULL, `written_at`, `rate_limit`, `remaining` bigint NULL, `free_percent` double precision NULL, `usable`, `live` integer NULL
   - Notes: the identity with the smallest current share of the quota left and the reset of its window, computed from the kept words by the job `github_budgets.quota` every ten seconds (`quota.keep_scarcest`; class `3c`, same migration); both NULL while no identity has a live word; not exported.
-    Beside them the free share of all identities with a live word together: the sums of their limits and of what is left, its percentage, and how many are usable of how many (hub migration `20261228161000_github_quota_free`); all five NULL while none has one, or in a row from before that migration.
+    Beside them stand the figures of all identities with a live word (hub migration `20261228161000_github_quota_free`), all five NULL while none has one, or in a row from before that migration.
+    `free_percent` is the product of their free shares in percent, each before its rounding; `rate_limit` and `remaining` are the plain sums of their limits and of what is left, for information and not its source; `usable` of `live` are usable.
     How long they are the current ones is in `github_quota_phase`
 - Table: `github_budget_hour`
   - Columns: (`identity`, `resource`, `hour`) PK, `rate_limit`, `remaining_min`, `counted_*`, `held_*` bigint, `longest_*` (per lane `write`, `read`, `background`), `limit_live` boolean, `share_min`, `hub_share_min` double precision NULL (0 to 1); index (`hour`)
