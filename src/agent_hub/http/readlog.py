@@ -11,8 +11,9 @@ every parameter but `task`: the row never names a query, so its pulls of one win
 (ADR-3022). The first read of a key opens a
 window and is stored at once (`ReadLog.admit`, a worker thread of the request;
 the request pipeline answers `503 unavailable` when that fails, so no read leaves without its committed row). The
-window of a read (`read.*`) lasts `read_window` seconds, in the hub one hour (`READ_COUNT_SECONDS`), so a page that
-polls leaves one row and one count per hour; the window of every other row, and of a read whose first row commits
+window of a read (`read.*`) with the result `ok` lasts `read_window` seconds, in the hub one hour
+(`READ_COUNT_SECONDS`), so a page that polls leaves one row and one count per hour; the window of every other row, of a
+refused read, and of a read whose first row commits
 without waiting for the disk, lasts `window` seconds (300, `READ_WINDOW_SECONDS`; `ReadLog._length`). A read's
 first row is appended to the chain at once when the global audit lock is free; while another transaction holds it, the
 row waits in `hub.audit_read_wait` for its place (`agent_hub.audit.readwait`, ADR-063 section 3 amendment of
@@ -203,8 +204,9 @@ class Recorded:
 
 LOG = logging.getLogger("agent_hub.readlog")
 READ_WINDOW_SECONDS = 300.0
-"""The window of the write log's rows, of the accepted pieces of an upload and of a read whose first row commits without
-waiting for the disk (`agent_hub.subscriptions.orders.PENDING_SECONDS` confirms such a row at most that long)."""
+"""The window of the write log's rows, of the accepted pieces of an upload, of a refused read and of a read whose first
+row commits without waiting for the disk (`agent_hub.subscriptions.orders.PENDING_SECONDS` confirms such a row at most
+that long)."""
 READ_COUNT_SECONDS = 3600.0
 """The window of every other read in the hub: its repeats are counted per hour (ADR-063 section 3, amendment of
 2027-01-01)."""
@@ -402,9 +404,10 @@ class ReadLog:
         return len(self._open), len(self._ended)
 
     def _length(self, row: AuditRow, *, lazy: bool = False) -> float:
-        """How long the window `row` opens lasts: `read_window` for a read, `window` for every other row and for a read
-        whose row commits without waiting for the disk (`lazy`)."""
-        return self.read_window if row.action.startswith(DEFERRABLE) and not lazy else self.window
+        """How long the window `row` opens lasts: `read_window` for a read that was answered (`ok`), `window` for every
+        other row, a refused read included, and for a read whose row commits without waiting for the disk (`lazy`)."""
+        answered = row.action.startswith(DEFERRABLE) and row.result == "ok"
+        return self.read_window if answered and not lazy else self.window
 
     def admit(self, row: AuditRow, query: str = "", *, lazy: bool = False) -> Recorded:
         """Record one read (validated now; `query` is its `query_key`): append the first row of its key, or count a

@@ -7136,7 +7136,7 @@ workgroup (03-api.md §6.1) and keeps only rows of the session's organization an
 form; an audit row's `detail` keeps only flat tokens and an untokenised `target_id` becomes null.
 Every call is a
 `platform.read` event and a `read.session.<tool>` audit item with `read_wg_id` and `triggered_by` (the hub counts
-identical reads within 300 s in one `audit.repeat` row instead of a row each, ADR-063 §3).
+identical reads within one hour, refused ones within 300 s, in one `audit.repeat` row instead of a row each, ADR-063 §3).
 The runner announces
 `platform.analysis` (`Agent-Features`), which the hub requires for analysis tasks.
 A session with the profile

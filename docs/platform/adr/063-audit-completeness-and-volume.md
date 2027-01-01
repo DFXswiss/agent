@@ -297,8 +297,8 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   merged.
 - Amendment of 2027-01-01 (#5331): the repeats of a read are counted per hour.
   The reads and their counts were the largest part of the new rows of `hub.audit`: a page that polls one route left two rows every 300 s.
-  The window of a read (`read.*`, over HTTP and from a runner's outbox) lasts `READ_COUNT_SECONDS` (3600 s); `window_s` of `audit.repeat` names the length.
-  The windows of `request.write`, `request.refused` and the accepted pieces keep `READ_WINDOW_SECONDS` (300 s).
+  The window of an answered read (`read.*` with the result `ok`, over HTTP and from a runner's outbox) lasts `READ_COUNT_SECONDS` (3600 s); `window_s` of `audit.repeat` names the length.
+  The windows of a refused read, `request.write`, `request.refused` and the accepted pieces keep `READ_WINDOW_SECONDS` (300 s).
   So do the windows of the reads whose first row commits without waiting for the disk, because `orders.PENDING_SECONDS` confirms such a row at most that long.
   What holds as before: the first read of a key, every refusal and every read of another target or filter is a row of its own, committed before the answer leaves.
   What changes: between the first row and the count, which comes up to an hour later, the log does not say how often the same read was repeated.

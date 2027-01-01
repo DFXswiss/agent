@@ -9,6 +9,7 @@ import json
 import threading
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
@@ -420,8 +421,8 @@ def test_first_row_repeats_and_windows(hub_pool: ConnectionPool[psycopg.Connecti
 
 
 def test_only_a_read_is_counted_for_the_longer_window(hub_pool: ConnectionPool[psycopg.Connection[Any]]) -> None:
-    """The hub counts a read per hour (`READ_COUNT_SECONDS`); a write's row, a refusal and a read whose row commits
-    without waiting for the disk keep the window of 300 s, whoever opens it."""
+    """The hub counts an answered read per hour (`READ_COUNT_SECONDS`); a write's row, a refused read and a read whose
+    row commits without waiting for the disk keep the window of 300 s, whoever opens it."""
     now = [0.0]
     log = ReadLog(
         hub_pool,
@@ -437,29 +438,51 @@ def test_only_a_read_is_counted_for_the_longer_window(hub_pool: ConnectionPool[p
         result="ok",
         detail={"method": "PUT", "route": "/v1/test/orgs/{org}", "status": 200, "code": "ok"},
     )
+    refused = replace(read, result="denied")
     handed = make_row(resource="me.agents")
     with hub_pool.connection() as connection:
         log.opened(append_audit(connection, handed))
     for _ in range(2):
         log.admit(read)
         log.admit(write)
+        log.admit(refused)
         log.admit(read, lazy=True)
     log.count(handed)
     now[0] = 300.0
-    assert log.flush(all_windows=False) == 2  # the write and the lazy read
+    assert log.flush(all_windows=False) == 3  # the write, the refused read and the lazy read
     assert log.repeated(read) is not None
     assert log.repeat_window(handed) is not None
     now[0] = 3600.0
     assert log.repeated(read) is None
     assert log.repeat_window(handed) is None
     assert log.flush(all_windows=False) == 2
-    repeats = [dict(item.row.detail) for item in stored(hub_pool) if item.row.action == "audit.repeat"]
-    assert [(item["action"], item["repeats"], item["window_s"]) for item in repeats] == [
-        ("request.write", 1, 300),
-        ("read.me", 1, 300),
-        ("read.me.agents", 1, 3600),
-        ("read.me", 2, 3600),
+    repeats = [item.row for item in stored(hub_pool) if item.row.action == "audit.repeat"]
+    assert [(row.detail["action"], row.result, row.detail["repeats"], row.detail["window_s"]) for row in repeats] == [
+        ("request.write", "ok", 1, 300),
+        ("read.me", "denied", 1, 300),
+        ("read.me", "ok", 1, 300),
+        ("read.me.agents", "ok", 1, 3600),
+        ("read.me", "ok", 2, 3600),
     ]
+
+
+@pytest.mark.parametrize("longer_first", [True, False])
+def test_the_oldest_window_ends_first_whatever_its_length(
+    hub_pool: ConnectionPool[psycopg.Connection[Any]], longer_first: bool
+) -> None:
+    """Beyond `max_keys` the window that opened first ends, not the one that would end first."""
+    now = [0.0]
+    log = ReadLog(hub_pool, read_window=readlog.READ_COUNT_SECONDS, max_keys=2, monotonic=lambda: now[0])
+    answered = make_row()
+    rows = [answered, replace(answered, result="denied")]
+    for row in rows if longer_first else rows[::-1]:
+        log.admit(row)
+        log.admit(row)
+        now[0] += 1
+    log.admit(make_row(resource="me.agents"))
+    assert log.flush(all_windows=False) == 1
+    last = stored(hub_pool)[-1].row
+    assert (last.action, last.result) == ("audit.repeat", "ok" if longer_first else "denied")
 
 
 def test_the_oldest_windows_are_ended_beyond_max_keys(hub_pool: ConnectionPool[psycopg.Connection[Any]]) -> None:
