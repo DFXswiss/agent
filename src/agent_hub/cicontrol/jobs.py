@@ -19,8 +19,9 @@ into the checks (`store.follow`) and writes the check runs. A start somebody gav
 `cicontrol.plan`, as does a changed pull request (`agent_hub.pulls.told.announce`), and a plan that changed something
 wakes `cicontrol.statuses` and tells the open pages of the tasks whose waiting checks changed (`waits.tell`). It wakes
 `cicontrol.statuses` once more `statuses.ROOM_AFTER` after checks came into the queue, when the check run of one that
-still waits begins to say why. The intervals are only the net for an event that was lost, as with a restart. The wake
-lives in the process that took the event, which runs these jobs itself."""
+still waits begins to say why. Checks that came into the queue also wake `pulls.ready`, which reads their merge base and
+then wakes `cicontrol.links` (`agent_hub.pulls.mergebase`). The intervals are only the net for an event that was lost,
+as with a restart. The wake lives in the process that took the event, which runs these jobs itself."""
 
 from __future__ import annotations
 
@@ -31,6 +32,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.cicontrol import (
+    LINKS_JOB,
     PLAN_JOB,
     STATUSES_JOB,
     definition,
@@ -47,6 +49,7 @@ from agent_hub.features import CI_START_ACTION, RECORDS_DECIDE
 from agent_hub.jobs import Job, wake
 from agent_hub.measuring import sources
 from agent_hub.measuring.writer import NotWritten
+from agent_hub.pulls import told
 from agent_hub.stream.publish import hint
 
 LOG = logging.getLogger("agent_hub.cicontrol")
@@ -125,6 +128,8 @@ class Pass:
             return "closed"
         if pull.sha != head.sha:
             return "superseded"
+        if pull.base != head.base:  # its checks judged the change against the former base branch
+            return "definition"
         found = self.wanted(pull)
         if self.known(pull) and (found is None or found.digest != head.digest):
             return "definition"
@@ -216,6 +221,7 @@ def plan(context: Any) -> int:
         wake(STATUSES_JOB)
         waits.tell(context.pool, heads=found.queued)
     if found.queued:
+        wake(told.JOB)  # it reads the merge bases these checks wait for
         wake(STATUSES_JOB, after=statuses.ROOM_AFTER.total_seconds())  # one that still waits then says why
     return found.done
 
@@ -301,7 +307,7 @@ def open_releases(context: Any) -> int:
 
 JOBS = (
     Job(PLAN_JOB, PLAN_SECONDS, plan, initial_delay_seconds=PLAN_SECONDS, wakeable=True),
-    Job("cicontrol.links", LINKS_SECONDS, links, initial_delay_seconds=LINKS_SECONDS),
+    Job(LINKS_JOB, LINKS_SECONDS, links, initial_delay_seconds=LINKS_SECONDS, wakeable=True),
     Job(STATUSES_JOB, STATUS_SECONDS, write_statuses, initial_delay_seconds=STATUS_SECONDS, wakeable=True),
     Job("cicontrol.migrations", MIGRATIONS_SECONDS, write_migrations, initial_delay_seconds=MIGRATIONS_SECONDS),
     Job("cicontrol.releases", RELEASES_SECONDS, open_releases, initial_delay_seconds=RELEASES_SECONDS),

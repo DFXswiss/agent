@@ -774,9 +774,17 @@ def test_the_job_builds_with_the_readers_guard_and_repositories(
     reader_app: Any = scene.reader.app
     own = SimpleNamespace(guard=None, rest=reader_app.rest)
     monkeypatch.setattr("agent_hub.github_access.client_for", lambda _config, **_named: own)
+    based: list[tuple[Any, list[UUID]]] = []
+
+    async def bases(_context: Any, app: Any, repos: list[UUID]) -> int:
+        based.append((app, repos))
+        return 0
+
+    monkeypatch.setattr("agent_hub.pulls.mergebase.read_due", bases)
     scene.builds = [GitHubAppError("throttled")]
     assert ready_job.run(scene.context) == 0  # the budget held the build
     assert own.guard is reader_app.guard
+    assert based == [(own, [scene.repo.id])]  # the merge bases of the light checks come before the builds
     # less than the reserve of the window's quota left: a head without a review is left to the reader
     at = scene.context.clock().timestamp()
     stand_in, real = reader_app.guard, RateGuard()

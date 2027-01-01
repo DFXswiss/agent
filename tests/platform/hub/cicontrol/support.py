@@ -98,6 +98,7 @@ class GitHub:
         self.fault: Exception | None = None
         self.answer, self.arrives = checkrun.DONE, True
         self.linked = self.based = True
+        self.merge_base = MERGE_BASE
         self.compared: list[str] = []
 
     def available(self) -> bool:
@@ -112,7 +113,7 @@ class GitHub:
         self.links += 1
         if not self.linked:
             raise NotWritten("source_http_404")
-        return BASE_LINK if commit.head == MERGE_BASE else LINK
+        return BASE_LINK if commit.head == self.merge_base else LINK
 
     async def rest(self, path: str, _params: Any, *, keep: bool) -> RestAnswer:
         """The comparison the synchronizer reads (`agent_hub.pulls.mergebase`)."""
@@ -120,7 +121,7 @@ class GitHub:
         self.compared.append(path.removeprefix(f"/repos/{BACKEND}/compare/"))
         if not self.based:
             raise GitHubAppError("not_found", 404)
-        return RestAnswer({"merge_base_commit": {"sha": MERGE_BASE}})
+        return RestAnswer({"merge_base_commit": {"sha": self.merge_base}})
 
     def post(self, _head: Any, entry: statuses.Entry, url: str) -> None:
         if self.fault is not None:

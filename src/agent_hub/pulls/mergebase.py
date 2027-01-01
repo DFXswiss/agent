@@ -6,10 +6,14 @@ E-93): it takes the commit from the row and waits while there is none.
 
 - **Due** (`due`): the open heads of the readable repositories without a merge base that have a check in the queue which
   waits for no review. That holds for a release as for any other pull request.
-- **Read** (`read`): one comparison of the base branch with the head, in the reader's pass, on its loop and budget, at
-  most every `PASS_SECONDS` and `PER_PASS` heads at a time. Only the commit of the merge base is taken from the answer;
-  the patches in it never stay (`GitHubApp.rest` with `keep` false, E-67).
-- **Kept** (`keep`): once per head. The head is a fixed commit, so the answer stays right for it.
+- **Begun by the event**: `cicontrol.plan` wakes the job `pulls.ready` when it queues checks, and that job reads here
+  before its builds, on the reader's budget. A kept merge base wakes `cicontrol.links`. The interval of `pulls.ready` is
+  the net for a lost wake.
+- **Read** (`read`): one comparison of the base branch with the head, `PER_PASS` heads at a time. Only the commit of the
+  merge base is taken from the answer; the patches in it never stay (`GitHubApp.rest` with `keep` false, E-67).
+- **Kept** (`keep`) until the head's checks are started again: the head is a fixed commit, but its base branch may take
+  in commits the head holds, and the merge base is then a later one (`cicontrol.store.take`). Another base branch makes
+  a new row of the head without a merge base (`cicontrol.jobs.Pass`).
 - **Failed reads**: one the budget holds ends the pass (raised); any other one is logged with its code and tried again
   after `RETRY_SECONDS`. Meanwhile the check waits as it does for a download link, and leaves its device after the same
   time (`cicontrol.store.give_up_link`).
@@ -27,12 +31,13 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.cicontrol import LINKS_JOB
 from agent_hub.db.pool import transaction
+from agent_hub.jobs import wake
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 
 LOG = logging.getLogger("agent_hub.pulls")
 Connection = psycopg.Connection[Any]
-PASS_SECONDS = 2.0
 PER_PASS = 5
 RETRY_SECONDS = 30.0
 HOLDING = frozenset({"throttled", "rate_limited"})
@@ -59,9 +64,8 @@ class Due:
 
 @dataclass
 class Pace:
-    """When this process read last, and when it tries a head again whose read failed."""
+    """When this process tries a head again whose read failed."""
 
-    last: float | None = None
     failed: dict[UUID, float] = field(default_factory=dict)
 
 
@@ -93,9 +97,6 @@ def keep(connection: Connection, head: UUID, sha: str) -> bool:
 async def read_due(context: Any, app: GitHubApp, repos: Collection[UUID], pace: Pace = PACE) -> int:
     """One pass over the heads of `repos` (module docstring); how many got their merge base."""
     at = context.clock().timestamp()
-    if pace.last is not None and at - pace.last < PASS_SECONDS:
-        return 0
-    pace.last = at
     with transaction(context.pool) as connection:
         found = due(connection, repos)
     standing = {item.id for item in found}
@@ -111,5 +112,8 @@ async def read_due(context: Any, app: GitHubApp, repos: Collection[UUID], pace: 
             LOG.warning("pulls.read repo=%s head=%s merge_base=%s", item.repo, item.head, error.code)
             continue
         with transaction(context.pool) as connection:
-            count += keep(connection, item.id, sha)
+            kept = keep(connection, item.id, sha)
+        if kept:
+            count += 1
+            wake(LINKS_JOB)
     return count

@@ -2743,7 +2743,11 @@ Accepted, because the same person can push to `develop` or open a pull request t
    A device that refuses the VM or is lost gives the check back, and the hub places it on another one.
    A check whose merge base or links GitHub does not give for 10 minutes leaves its device as well and ends `transfer_failed`, which runs again within the bounds of `ci_retry`.
 4. **Run**: the device reads the check in `ci_checks` of its state, claims it, downloads the head by GitHub's short-lived link, runs the command in a fresh CI VM and reports the end in plain (`agent_runner.ci.hub_checks`).
-   The VM also gets the merge base of the head with its base branch, which the hub's synchronizer reads once per head and keeps on it (`agent_hub.pulls.mergebase`, `hub.ci_head.base_sha`).
+   The VM also gets the merge base of the head with its base branch, which the hub's synchronizer reads and keeps on the head (`agent_hub.pulls.mergebase`, `hub.ci_head.base_sha`).
+   Checks that come into the queue wake that read (job `pulls.ready`), and a kept merge base wakes `cicontrol.links`, so neither waits for an interval.
+   It is read again when a check of the head is started again, because the base branch may have taken in commits the head holds.
+   A pull request that gets another base branch is checked again as a new head, since the former checks judged another change.
+   Both downloads begin together, because GitHub ends a link after five minutes.
    It lies unpacked in `/base`, beside `/workspace`, and the command finds it by `AGENT_CI_BASE_DIR` and `AGENT_CI_BASE_SHA`, next to the variables of step 5 of section 18.1.
    So a light check can judge what the change did to a list or to a migration, without history and without a credential.
    It is the code of the same repository the VM already holds a later commit of, so it opens nothing new.

@@ -264,3 +264,5 @@ def test_every_statement_of_the_merge_bases_and_links_stays_within_100_ms(
     _each_call("the links of a check", lambda: store.keep_link(writer, next(checks).check, links, now))
     assert len(store.device_orders(writer, device)) == PLACED
     _each_call("the orders of a device", lambda: store.device_orders(writer, device))
+    again = iter(found)
+    _each_call("the merge base given up for a new read", lambda: store._renew_base(writer, next(again).id))

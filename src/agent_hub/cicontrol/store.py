@@ -43,7 +43,7 @@ STARTS_AT_ONCE = 100
 NO_LINK = "transfer_failed"
 """The end of a placement that got no download link in time (`give_up_link`), one of `ci_retry.REASONS`."""
 UNLINKED = "url = NULL, url_at = NULL, base_url = NULL"
-"""Empties the links of a check its device claimed or that is over."""
+"""Empties the links of a check its device claimed, that is over, or whose merge base is read again."""
 
 OWN = (
     "(coalesce(f.facts ->> 'fork' = 'false', false) OR EXISTS (SELECT 1 FROM hub.gh_repo m JOIN hub.gh_pull g"
@@ -118,6 +118,7 @@ class Head:
     repo_id: UUID
     number: int
     sha: str
+    base: str
     digest: str
     wg: UUID
 
@@ -157,7 +158,7 @@ def pull(connection: Connection, records: bool, key: tuple[UUID, int]) -> Pull |
 
 def open_heads(connection: Connection) -> list[Head]:
     rows = connection.execute(
-        "SELECT id, repo_id, number, head_sha, digest, wg_id FROM hub.ci_head WHERE state = 'open' ORDER BY id"
+        "SELECT id, repo_id, number, head_sha, base, digest, wg_id FROM hub.ci_head WHERE state = 'open' ORDER BY id"
     ).fetchall()
     return [Head(*row) for row in rows]
 
@@ -296,7 +297,8 @@ def open_head(
 
 
 def end_head(connection: Connection, head: UUID, reason: str, now: datetime) -> list[str] | None:
-    """End an open head (`superseded`, `closed` or `definition`) with its checks."""
+    """End an open head with its checks: `superseded`, `closed`, or `definition` for other checks or another base branch
+    of the same commit."""
     over = connection.execute(
         "UPDATE hub.ci_head SET state = 'ended', reason = %s, ended_at = %s, post_after = %s"
         " WHERE id = %s AND state = 'open'",
@@ -526,7 +528,7 @@ def take(
         return None
     if reason is not None:
         return []
-    newest = _newest(connection, head.id)
+    newest, again = _newest(connection, head.id), False
     for place, check in enumerate(definition.checks):
         if not start.automatic and check.name not in start.checks:
             continue
@@ -538,7 +540,19 @@ def take(
         if start.rerun or state in (None, "error", "cancelled"):
             held = not cleared and not start.past_review
             _insert(connection, head.id, start.org, check, place, n=n + 1, held=held, now=now)
+            again = True
+    if again:
+        _renew_base(connection, head.id)
     return []
+
+
+def _renew_base(connection: Connection, head: UUID) -> None:
+    """The merge base of the head is read again (`agent_hub.pulls.mergebase`): its base branch may have taken in commits
+    the head holds since the last read. The checks that wait get their links anew with it."""
+    connection.execute("UPDATE hub.ci_head SET base_sha = NULL WHERE id = %s AND base_sha IS NOT NULL", (head,))
+    connection.execute(
+        f"UPDATE hub.ci_check SET {UNLINKED} WHERE head_id = %s AND state = 'queued' AND url IS NOT NULL", (head,)
+    )
 
 
 def refuse(connection: Connection, start: Start, reason: str, now: datetime) -> list[str] | None:

@@ -39,8 +39,7 @@ pass at a time. A pass:
    `store.write_pull`; a repository or a branch by a reconciliation of the repository. GitHub's merge state
    `UNKNOWN` is read again after 2, 4, 8, 16 and 30 seconds and then every 30 seconds (reason `mergeable`);
    After it the pass carries the reviews over to heads that only took the base branch in
-   (`agent_hub.pulls.review_carry.judge_due`, ADR-2930), before the builds that read the reviews, and reads the merge
-   base of each head whose light checks the hub runs, once per head (`agent_hub.pulls.mergebase`). Then the pass reads
+   (`agent_hub.pulls.review_carry.judge_due`, ADR-2930), before the builds that read the reviews. Then the pass reads
    the lists of test runs and response times whose blob ID a reconciliation named as another one than the hub holds
    (`agent_hub.pulls.lists`, ADR-2784): one query per repository for all of them, at most every `LISTS_SECONDS`, also
    across a restart. A failure of that read is logged alone; the next reconciliation names the files again, and until
@@ -122,7 +121,6 @@ from agent_hub.pulls import (
     etag_figures,
     frames,
     lists,
-    mergebase,
     metrics,
     rules,
     store,
@@ -443,8 +441,6 @@ class Reader:
             from agent_hub.pulls import review_carry  # noqa: PLC0415 - the records import the pulls area
 
             changed |= await review_carry.judge_due(context, self.app, [repo.id for repo in readable])
-            # the merge bases the light checks of the hub's own queue wait for (ADR-1316 P11b)
-            await mergebase.read_due(context, self.app, [repo.id for repo in readable])
             await self._read_lists(context, readable, changed)
             # the facts of auto-merge after the reader's own reads, on its loop and budget (ADR-1316 P5)
             await hubfacts.build_due(context, self.app, {repo.id: repo.org_id for repo in readable})

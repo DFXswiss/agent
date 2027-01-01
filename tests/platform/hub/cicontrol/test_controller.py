@@ -18,7 +18,7 @@ import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK, without_audit_lock
 from agent_hub.capacity import ci_retry
-from agent_hub.cicontrol import STATUSES_JOB, jobs, lead, statuses, store
+from agent_hub.cicontrol import LINKS_JOB, STATUSES_JOB, jobs, lead, statuses, store
 from agent_hub.ciplace import jobs as rounds
 from agent_hub.ciplace import store as places
 from agent_hub.crypto.ids import uuid7
@@ -29,7 +29,7 @@ from agent_hub.jobs import runner
 from agent_hub.measuring import sources
 from agent_hub.measuring.writer import NotWritten
 from agent_hub.prflow import checkrun, unled
-from agent_hub.pulls import mergebase
+from agent_hub.pulls import mergebase, told
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.scheduler import diskroom, occupancy
 from tests.platform.hub.capacity.test_moves import ROOM
@@ -1095,7 +1095,7 @@ def test_an_old_link_is_fetched_again_until_the_device_claims(scene: Scene) -> N
     kept = scene.desk.rows("SELECT name, state, url, base_url FROM hub.ci_check WHERE state = 'passed'")
     assert sorted(kept) == [(name, "passed", None, None) for name in ("checks", "format")]
     assert scene.desk.rows("SELECT base_sha FROM hub.ci_head") == [(MERGE_BASE,)]
-    assert scene.github.compared == [f"develop...{HEAD}"]  # the synchronizer reads it once per head
+    assert scene.github.compared == [f"develop...{HEAD}"]  # a new link needs no new read
     assert scene.desk.rows("SELECT count(*) FROM hub.row_history WHERE old_values::text LIKE '%%codeload%%'")[0][0] == 0
 
 
@@ -1137,8 +1137,60 @@ def test_a_read_of_the_merge_base_the_budget_holds_ends_the_pass(scene: Scene, m
         patch.setattr(scene.github, "rest", held)
         with pytest.raises(GitHubAppError):
             scene.bases()
-    scene.hub.clock.advance(int(mergebase.PASS_SECONDS))
     assert scene.bases() == 1  # tried again at once: it was no failure of this head
+
+
+def test_another_base_branch_checks_the_same_head_again_beside_its_merge_base(scene: Scene) -> None:
+    """The checks of the former base branch judged another change, also where both branches define the same checks."""
+    scene.review()
+    scene.turn()
+    scene.carry()
+    scene.turn()
+    scene.branch("other", BASE)
+    scene.set(base="other")
+    scene.github.merge_base = "c" * 40
+    scene.turn()
+    found = [(order["head"]["base_ref"], order["base"]["sha"]) for order in scene.orders()]
+    assert found == [("other", "c" * 40)] * 2
+    assert scene.github.compared == [f"develop...{HEAD}", f"other...{HEAD}"]
+    assert scene.carry() == ["checks", "format"]
+    scene.turn()
+    assert scene.github.last() == ("success", "2 of 2 passed")
+    heads = scene.desk.rows("SELECT base, state, reason FROM hub.ci_head ORDER BY created_at")
+    assert [tuple(row) for row in heads] == [("develop", "ended", "definition"), ("other", "open", None)]
+
+
+def test_a_rerun_reads_the_merge_base_of_the_head_again(scene: Scene) -> None:
+    """The base branch took in commits the head holds: the rerun and the check that still waits get the later one."""
+    scene.review()
+    scene.turn()
+    [order] = [item for item in scene.orders() if item["check"]["name"] == "checks"]
+    scene.report(order, "running")
+    scene.report(order, "ended")
+    scene.turn()
+    scene.github.merge_base = "c" * 40
+    scene.start("checks", rerun=True)
+    scene.turn()
+    assert {item["check"]["name"]: item["base"] for item in scene.orders()} == {
+        name: {"sha": "c" * 40, "url": BASE_LINK} for name in ("checks", "format")
+    }
+    assert scene.github.compared == [f"develop...{HEAD}"] * 2
+
+
+def test_queued_checks_begin_the_read_of_their_merge_base_and_that_the_links(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KONZEPT E-105: neither step waits for the interval of its job."""
+    woken: list[str] = []
+    for module in (jobs, mergebase):
+        monkeypatch.setattr(module, "wake", lambda name, after=0.0: woken.append(name))
+    scene.review()
+    jobs.plan(scene.context)
+    assert told.JOB in woken
+    assert LINKS_JOB not in woken
+    woken.clear()
+    assert (scene.bases(), woken) == (1, [LINKS_JOB])
+    assert (scene.bases(), woken) == (0, [LINKS_JOB])
 
 
 def test_a_check_that_gets_no_link_leaves_its_device_and_is_tried_again_within_the_bounds(scene: Scene) -> None:

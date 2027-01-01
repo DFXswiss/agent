@@ -353,6 +353,8 @@ SCHEDULE_REASON = re.compile(r"[a-z][a-z0-9_]{0,39}")
 have sent, never for one it may send (a digit)."""
 Source = tuple[str | None, str]
 """What the VM of a measuring run downloads: a directory at the root, None for `WORKSPACE`, and the link."""
+VmStep = tuple[str, list[str], bytes | Path | None]
+"""A script run in the VM before the command, its arguments and its stdin."""
 TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 """The contracts' time (`crypto.encoding.format_time`)."""
 
@@ -1819,7 +1821,8 @@ class Area:
 
     async def _filled(self, shell: jobs.Shell, found: Check) -> bool:
         """The commit unpacked in the VM, and beside it a measuring run's files and repositories or the merge base of a
-        check; False ended the check."""
+        check; False ended the check. A check's two downloads begin together: GitHub ends their links after five
+        minutes, and the second one would wait until a large head is unpacked."""
         sources: list[Source] | None = None
         if found.sources is not None:
             sources = await found.sources()
@@ -1830,24 +1833,34 @@ class Area:
             sources = [(None, found.fetch)]
             if found.base is not None:
                 sources.append((BASE_FOLDER, found.base.url))
-        steps: list[tuple[str, list[str], bytes | Path | None]] = []
+        downloads: list[list[VmStep]] = []
         for folder, url in sources or ():
-            if folder is not None:
-                steps.append((BESIDE_SCRIPT, [f"/{folder}"], None))
             to = WORKSPACE if folder is None else f"/{folder}"
             # the link on stdin
-            steps.append((FETCH_SCRIPT, [to, str(ARCHIVE_MAX), str(FETCH_SECONDS)], (url + "\n").encode("ascii")))
+            fetch: VmStep = (FETCH_SCRIPT, [to, str(ARCHIVE_MAX), str(FETCH_SECONDS)], (url + "\n").encode("ascii"))
+            downloads.append([fetch] if folder is None else [(BESIDE_SCRIPT, [to], None), fetch])
+        steps: list[VmStep] = []
         if sources is None:
             steps.append((UNPACK_SCRIPT, [WORKSPACE], found.archive))
         steps += [(PUT_SCRIPT, [f"{MEASURING_DIR}/{name}"], content) for name, content in found.files]
+        if found.fetch is not None:
+            filled = all(await asyncio.gather(*(self._stepped(shell, each) for each in downloads)))
+        else:
+            filled = await self._stepped(shell, [step for each in downloads for step in each])
+        if not (filled and await self._stepped(shell, steps)):
+            found.end("error", reason="transfer_failed")
+            return False
+        return True
+
+    async def _stepped(self, shell: jobs.Shell, steps: list[VmStep]) -> bool:
+        """The steps one after the other in the VM, up to the first one that fails; whether all went through."""
         for script, values, stdin in steps:
             argv = ["sudo", "-n", "/bin/sh", "-c", script, "sh", *values]
             try:
                 done = await shell(argv, stdin=stdin, timeout=SYNC_TIMEOUT, limit=4096)
             except WorkVmError:
-                done = None
-            if done is None or done.returncode != 0:
-                found.end("error", reason="transfer_failed")
+                return False
+            if done.returncode != 0:
                 return False
         return True
 

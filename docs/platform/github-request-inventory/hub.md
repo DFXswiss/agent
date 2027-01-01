@@ -82,7 +82,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
     After a Ready that changed nothing else it sends H-14 and the checks of the merge commit, usually 4 requests, in place of a build (note 7, #3487).
   - The same pass → `hubfacts.build_due` → `build` and the rule modules, `mergepolicy.inputs.with_inputs`, `coordinator.basemerge.with_overlap`.
   - The same pass → `coordinator.carry.judge_due` and `coordinator.scope.judge_due`.
-  - The same pass → `pulls.mergebase.read_due` (#5140).
+  - Job `pulls.ready`, before its builds → `pulls.mergebase.read_due` (#5140).
   - Job `glance.stages` → `check_stages` → `run_pass` → `_check` → `stages.decide` → `AppSource.ask`.
   - Job `centralbuilds.loop` → `run` → `Heads.read` → `_one`.
 - **E2, the other paths:**
@@ -153,7 +153,8 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   A build that left such a run out asks for the tip once more at its end; H-124 answers that read of the tip where the build makes it already.
   It also asks for the workflow runs (H-24) of a head with a skipped check run where the lifecycle names no workflow, which such a build did not ask before.
   `warm` asks none of these reads ahead for the next head built there: what is asked only for a skipped check run is not learned (`hubfacts._only_here`), so a head without one asks neither for the workflow runs nor for a tip.
-- Amended on 2027-01-01: #5140 lets the pass of `pulls.read` read the merge base of each head whose light checks the hub runs (H-129, `pulls.mergebase.read_due`, the reader client).
+- Amended on 2027-01-01: #5140 lets the job `pulls.ready` read the merge base of each head whose light checks the hub runs (H-129, `pulls.mergebase.read_due`, its own client), also below its reserve.
+  A new start of a check has it read once more.
   `cicontrol.links` takes it from the database and asks for the download link of that commit as well (H-114); no new exit.
   While GitHub names no merge base, the head is asked again after `RETRY_SECONDS` (30 s), as long as a check of it waits.
 - Amended on 2026-12-23 (#2187): package S1c adds to the same job `deliveryledger.compare`, with no new exit:
@@ -324,7 +325,7 @@ One row per distinct call site: one endpoint in one function.
 | H-126 | src/agent_hub/automerge/hubfacts.py | `_left_out`, `_tip`, `_jobs_of` | REST | `GET …/contents/{path}?ref={sha}`, `GET …/compare/{sha}...{head}`, `GET …/git/ref/heads/{branch}`, a run's jobs | Facts build of a skipped run (note 27) | Once per commit or run, ref ≤ 4 per build | Reader, core bucket; ref 304 free (note 1) | Whether the base deleted the workflow | Now: a push may change it |
 | H-127 | src/agent_hub/automerge/basestate.py | `state` | REST, GraphQL | H-124; two `GET …/compare/{a}...{b}`, `GET …/git/commits/{head}`; for 300 files the directories | Facts build of a pull of the hub's own accounts (#4680) | Per build: ≤ 3, 1 more per 20 directories | Reader, core and graphql bucket (note 1) | What the base changed (`base_state`) | Until the next merge |
 | H-128 | src/agent_hub/merging/base_writer.py | `sender` | REST | `PUT …/pulls/{n}/update-branch` with `expected_head_sha` | `merging.execute` 10 s, a finished pull that is behind in a file of its own (#4680) | Once per head and base tip, ≤ 3 in a row until a push | WRITE; DFX Agent App `pull.base` | The base merge; its new head comes by the delivery | Not replaceable |
-| H-129 | src/agent_hub/pulls/mergebase.py | `read` | REST | `GET …/compare/{base}...{head}?per_page=1` without ETag | `pulls.read` pass, `mergebase.read_due` (#5140) | Once per head; ≤ 5 heads per 2 s | Reader, core bucket, always counted (note 1) | The merge base the check runs beside (`hub.ci_head.base_sha`) | Per head |
+| H-129 | src/agent_hub/pulls/mergebase.py | `read` | REST | `GET …/compare/{base}...{head}?per_page=1` without ETag | `pulls.ready` pass, `mergebase.read_due` (#5140) | Once per head and new start; ≤ 5 heads per pass | Reader, core bucket, always counted (note 1) | The merge base the check runs beside (`hub.ci_head.base_sha`) | Per head |
 
 Notes:
 
@@ -540,7 +541,7 @@ Notes:
 | `RULE_PAGES` | `mergepolicy/inputs.py` | 10 | H-55, H-98 |
 | `READS`, `WORKFLOW_PAGES` | `coordinator/checks.py` | 10, 10 | H-25, H-26 |
 | `PASS_SECONDS`, `PER_PASS` | `coordinator/carry.py` | 30.0 s, 5 | H-57 to H-60 |
-| `PASS_SECONDS`, `PER_PASS`, `RETRY_SECONDS` | `pulls/mergebase.py` | 2.0 s, 5, 30 s | H-129 |
+| `PER_PASS`, `RETRY_SECONDS` | `pulls/mergebase.py` | 5, 30 s | H-129 |
 | `PASS_SECONDS`, `TAKE`, `RECHECK`, `HORIZON` | `glance/check.py` | 150 s, 5, 30 min, 90 days | H-12 |
 | `INTERVAL_SECONDS` | `centralbuilds/jobs.py` | 60 s | H-13 |
 | `INTERVAL_SECONDS`, `DELAY_SECONDS` | `release/jobs.py` | 30 s, 20 s | H-61 |
@@ -681,7 +682,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-126 | 2 per commit of a base or default branch, 1 per head and commit, 1 per run left out, ≤ 4 ref reads per build (note 27) |
 | H-127 | ≤ 3 × the builds of B of pulls of the hub's own accounts, 1 more per 20 directories only from 300 files on |
 | H-128 | One per base merge, each with one exchange of H-07 (`workflows` is never kept); for a merge owner H-105 to H-108 too |
-| H-129 | One per head of `light.PLATFORM` the hub checks; one more per 30 s while GitHub names none |
+| H-129 | One per head of `light.PLATFORM` the hub checks and per new start; one more per 30 s while GitHub names none |
 
 Notes to the formulas:
 
@@ -930,7 +931,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-126 | `c-key` | No delivery carries a listing, a comparison or a file, and the mirror keeps no address of a check run | Once per commit, the comparison also per head, the jobs per run, kept; the tips again at the end of such a build | S6 |
 | H-127 | `b` | `push` names the files of a commit; no delivery names a merge base or a signature of a base merge | At a build of the facts, never at the merge | S8 |
 | H-128 | `write` | Its own `pull_request` delivery (`synchronize`) confirms it | The write | - |
-| H-129 | `c-key` | No delivery names a merge base | Once per head, kept | S6 |
+| H-129 | `c-key` | No delivery names a merge base | Once per head and new start, kept | S6 |
 
 Notes to the verdicts:
 

@@ -1,13 +1,13 @@
 -- 20270101124500_ci_check_base: a check of the hub's own queue gets the merge base of its head (ADR-1316 P11b)
 -- requires: 20261230133000_hub_ci_controller
 --
--- `hub.ci_head.base_sha` is the merge base of the head with its base branch. The central synchronizer reads it once per
--- head (`agent_hub.pulls.mergebase`). `hub.ci_check.base_url` is GitHub's short-lived download link of that commit. The
+-- `hub.ci_head.base_sha` is the merge base of the head with its base branch. The central synchronizer reads it
+-- (`agent_hub.pulls.mergebase`). `hub.ci_check.base_url` is GitHub's short-lived download link of that commit. The
 -- device unpacks it beside the head, so a command can judge what the change did to a list or a migration.
 --
 -- `base_url` opens a private repository for some minutes, as `url` does: only the device of the check gets it, the hub
 -- empties it once the device claimed the check or the check ended, and no history row holds it. `base_sha` stays with
--- the head; that the synchronizer filled it is no version of the row.
+-- the head until its checks are started again; that the synchronizer filled it is no version of the row.
 --
 -- Additive: the previous hub code reads and writes both tables without the two columns, and orders without a base.
 
