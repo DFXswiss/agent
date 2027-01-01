@@ -336,7 +336,7 @@ def test_a_login_renewed_right_after_the_refusal_tells_nobody(keys: Keys, subscr
 def test_the_owner_of_a_shared_subscription_is_the_one_who_is_told(keys: Keys, subscription_kind: str) -> None:
     keys.kind = subscription_kind
     owner = keys.bill.scene.reader.id
-    record = _further(keys, owner, 20)
+    record = _further(keys, owner, 20, fetched=keys.hub.clock())  # a later reading would show that the login works
     session, order = _placed(keys)
     assert order == Order("subscription", SHARED, record)
     _settled(keys)
@@ -799,7 +799,7 @@ def test_a_reading_after_a_write_that_keeps_the_login_shows_that_it_works(
         record = _record_id(keys, writer)
     else:
         keys.kind = subscription_kind
-        record = _further(keys, keys.bill.scene.reader.id, 20)
+        record = _further(keys, keys.bill.scene.reader.id, 20, fetched=keys.hub.clock())  # before the refusal
         session, _order = _placed(keys)
         _settled(keys)
     stopped_at = keys.hub.clock()
@@ -1118,8 +1118,11 @@ def test_a_refused_record_stays_refused_after_a_move_and_back(keys: Keys, subscr
     with transaction(keys.hub.pool) as connection:  # the history names a record version or nothing, never the record
         identity = records.load_subscription(connection, UUID(record))
         assert identity is not None
-        shown = refusals.answer(connection, identity, UUID(writer), None, keys.hub.clock())
+        shown = refusals.answer(connection, identity, UUID(writer), None, keys.hub.clock(), size=50)
     assert {(item["kind"], item["identity"]) for item in shown["limits"]} == {("blocked", None)}
+    # a block that is kept under both keys since the move back is listed and counted once
+    assert len({item["at"] for item in shown["limits"]}) == len(shown["limits"]) == shown["total"]
+    assert shown["total"] == len(_causes(keys, own))
     keys.hub.clock.advance(60)
     _new_version(keys, writer, subscription_kind)
     with transaction(keys.hub.pool) as connection:
