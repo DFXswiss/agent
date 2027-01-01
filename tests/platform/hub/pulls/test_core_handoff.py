@@ -1258,12 +1258,46 @@ def test_a_late_start_of_a_pass_the_mirror_proves_hides_no_failure_github_names(
     repo = branch_too(writer)
     deliver(writer, 2, 41, None, TORN, at=1100, later=1, name=name)
     mirrored_end(writer, "success", VENDOR)
+    # Review 1 of #4928: nor does it in another read that asked at the same time, as for two branches at one commit
     for _ in range(2):
         read_head(writer, repo, kind, ident=40, conclusion="failure")
-        assert stored_ci(writer, kind)[0] == "failure"  # type: ignore[index]
+        assert stored_ci(writer, kind) == ("failure", {"failure": 1, "pending": 1})
+        assert sync.head_ci(writer, repo, HEAD)[0] == "failure"
         assert ("CI", "build", "completed", "failure", 40) in [item[2:] for item in checks(writer)]
-        # the next read asks GitHub after that delivery
-        writer.execute("UPDATE hub.core_check SET read_at = %s", (FIXED_NOW,))
+    # the next read asks GitHub after that delivery, and it ends the run
+    writer.execute("UPDATE hub.core_check SET read_at = %s", (FIXED_NOW,))
+    read_head(writer, repo, kind, ident=40, conclusion="failure")
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
+    assert ("", "build", "completed", "success", 41) in [item[2:] for item in checks(writer)]
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_late_start_of_a_failure_the_mirror_proves_counts_at_once(writer: Connection, kind: str) -> None:
+    """The other side: no read waits for a run that failed."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, None, TORN, at=1100, later=1)
+    mirrored_end(writer, "failure", VENDOR)
+    for _ in range(2):
+        read_head(writer, repo, kind, ident=40)
+        assert stored_ci(writer, kind) == ("failure", {"failure": 1})
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_later_pass_hides_no_failure_without_a_workflow_that_has_its_name_since(
+    writer: Connection, kind: str
+) -> None:
+    """Review 1 of #4928: GitHub names the failed 40 as `lint` and without a workflow; then a delivery called it
+    `build`, as run 41 of `CI` is called, which began apart and passed by the mirror."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("CI", "Vendor", "success", 500), kind="check_suite")
+    deliver(writer, 2, 40, "failure", VENDOR, at=1050, later=1)
+    deliver(writer, 3, 41, None, TORN, at=1100, later=1)
+    mirrored_end(writer, "success", VENDOR)
+    writer.execute("UPDATE hub.gh_check_run SET suite_id = 500")
+    failed = graphql.Check("check_run", "lint", "", "completed", "failure", 40, None, at(1040))
+    for _ in range(2):
+        read_head(writer, repo, kind, named=(failed,))
+        assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
 
 
 @pytest.mark.parametrize(("workflow", "ci"), [("CI", "success"), ("", "failure"), ("Nightly", "failure")])
@@ -1279,9 +1313,10 @@ def test_a_late_start_of_a_pass_the_mirror_proves_supersedes_only_its_own_workfl
     mirrored_end(writer, "success", VENDOR)
     writer.execute("UPDATE hub.gh_check_run SET suite_id = 500")
     failed = graphql.Check("check_run", "build", workflow, "completed", "failure", 40, None, None)
-    read_head(writer, repo, kind, named=(failed,))
-    assert stored_ci(writer, kind)[0] == ci  # type: ignore[index]
-    assert ("CI", "build", "completed", "success", 41) in [item[2:] for item in checks(writer)]
+    for _ in range(2):
+        read_head(writer, repo, kind, named=(failed,))
+        assert stored_ci(writer, kind)[0] == ci  # type: ignore[index]
+        assert ("CI", "build", "completed", "success", 41) in [item[2:] for item in checks(writer)]
 
 
 @pytest.mark.parametrize("kind", ["pull", "branch"])

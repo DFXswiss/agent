@@ -294,16 +294,15 @@ def _write_checks(
     the App's ID alone, so `parse_checks` cannot tell.
 
     The CI is that of `checks` (`_ci`), and beside them count the rows of four kinds of runs the answer leaves out
-    (`rollup`): one that stands apart; such a newer run, which supersedes the older ones of the answer; one whose end
-    this read took from the mirror and that is a proven check; and one whose place in GitHub's list - it holds one run
-    of a name and workflow - a newer run has taken that takes no run's row: such a display, one that stands apart, or
-    one that has another name since. The last two supersede none that GitHub names, but for the first of them where
-    its row was written after GitHub was asked and is of the same workflow (`later`). A row of an earlier read that the
-    answer leaves out for no such reason counts no more. For the pull request `number` what a heavy check left does not
-    count (`_heavy`)."""
+    (`rollup`): one that stands apart; such a newer run, which supersedes the older ones of the answer (`later`); one
+    whose end this read took from the mirror and that is a proven check; and one whose place in GitHub's list - it holds
+    one run of a name and workflow - a newer run has taken that takes no run's row: such a display, one that stands
+    apart, or one that has another name since. The last two supersede none that GitHub names. What decides stands in the
+    rows, so each read that asked at one time decides alike. A row of an earlier read that the answer leaves out for no
+    such reason counts no more. For the pull request `number` what a heavy check left does not count (`_heavy`)."""
     answered = [check for check in checks if check.kind == "check_run"]
     unfinished = [check.github_id for check in answered if check.status != "completed"]
-    ended = end_apart(connection, repo.id, head_sha, now, besides=unfinished)
+    ended = end_apart(connection, repo.id, head_sha, now, besides=unfinished, defer=True)
     ends = ended_runs(connection, repo.id, head_sha, unfinished, now)
     rows = connection.execute(
         "SELECT id, kind, workflow, name, status, conclusion, github_id, updated_at, started_at, completed_at,"
@@ -351,13 +350,17 @@ def _write_checks(
         )
     ]
     # the runs a delivery wrote after GitHub was asked: no older run of the answer takes their row, and none without a
-    # row gets one beside it, which nothing would end once the later run loses its proof. One whose end this read took
-    # from the mirror is one of them only where its workflow is known (its suite's row) and is that of each run of the
-    # answer in whose place it may stand
+    # row gets one beside it, which nothing would end once the later run loses its proof. One of a known workflow is not
+    # among them where an older run of the name, as the answer or a delivery since calls it, has none at GitHub
     later = {
         row[6]
-        for row, places in unnamed
-        if row[10] > now and (not ended.get(row[6]) or (row[2] and all(check.workflow == row[2] for check in places)))
+        for row, _ in unnamed
+        if row[10] > now
+        and not any(
+            check.github_id < row[6] and row[3] in (check.name, names[check.github_id])
+            for check in answered
+            if row[2] and not check.workflow
+        )
     }
     past = {
         check.github_id
@@ -373,6 +376,7 @@ def _write_checks(
         row[6]
         for row, places in unnamed
         if ended.get(row[6])
+        or row[10] > now
         or any(run > row[6] and (renamed or name == row[3]) for run, name, renamed in skipped)
         or any(
             check.github_id > row[6] and (check.github_id in aside or names[check.github_id] != check.name)
@@ -386,7 +390,7 @@ def _write_checks(
         {
             (row[2], row[3])
             for row, _ in unnamed
-            if row[6] in later or (row[6] in displaced and row[5] not in derive.SUCCESS)
+            if row[10] > now or (row[6] in displaced and row[5] not in derive.SUCCESS)
         },
     )
     for check in checks:
