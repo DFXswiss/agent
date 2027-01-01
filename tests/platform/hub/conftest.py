@@ -594,7 +594,8 @@ def template_copy() -> Iterator[HubDatabase]:
     """A database of its own that is a copy of the process's migrated template, with the template's two roles: its
     objects and privileges are theirs already, so nothing is handed over (`copy_template` does that for other roles,
     which cost as much as the copy itself). Dropped at the end over a connection of its own, also when a step after
-    CREATE DATABASE failed; a database this call did not create is never dropped. The roles stay for the next test of the process, so a test that changes a role puts it back."""
+    CREATE DATABASE failed; a database this call did not create is never dropped. The roles stay
+    for the next test of the process, so a test that changes a role puts it back."""
     template = migrated_template(admin_params(), shared=True)
     database = dataclasses.replace(template.database, name=f"t_hub_{secrets.token_hex(6)}")
     name, owner, writer = map(sql.Identifier, (database.name, database.owner_role, database.writer_role))
