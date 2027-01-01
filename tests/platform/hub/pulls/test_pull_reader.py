@@ -736,32 +736,43 @@ def test_a_base_listed_or_unlisted_while_github_was_asked_counts_as_moved() -> N
     assert never.moved(store.Seen({"develop": gone}, pull), "develop")
 
 
-def _list_develop(scene: Scene, repo: store.Repo, *branches: str) -> None:
+def _list_develop(scene: Scene, repo: store.Repo, *branches: str, seconds: int = 1) -> None:
     """The organization's list names `branches` of the repository from now on (`sync._list_branches`)."""
-    scene.clock.advance(1)
+    scene.clock.advance(seconds)
     with scene.writer.transaction():
         sync._list_branches(scene.writer, str(repo.org_id), str(repo.id), branches, scene.clock())
 
 
-def _unlisted_pushed_and_listed_again(scene: Scene, repo: store.Repo) -> None:
+def _unlisted_pushed_and_listed_again(scene: Scene, repo: store.Repo, seconds: int) -> None:
     """`develop` leaves the list, a push moves it, and it is listed again: its row is as it was but for `listed_at`."""
     others = [name for name in repo.branches if name != "develop"]
     kept = "SELECT head_sha, pushed_sha, linear_since, delivered_pushes FROM hub.core_branch WHERE repo_id = %s"
     kept += " AND name = 'develop'"
     before = scene.one(kept, repo.id)
-    _list_develop(scene, repo, *others)
+    _list_develop(scene, repo, *others, seconds=seconds)
     hand(scene, push_to("develop", D_SHA, PUSHED))
-    _list_develop(scene, repo, *others, "develop")
+    _list_develop(scene, repo, *others, "develop", seconds=seconds)
     assert scene.one(kept, repo.id) == before
 
 
+def _listed_now(scene: Scene, repo: store.Repo) -> None:
+    """The listing of `develop` has the hub's time of this moment."""
+    listed = "UPDATE hub.core_branch SET listed_at = %s WHERE repo_id = %s AND name = 'develop'"
+    with scene.writer.transaction():
+        scene.writer.execute(listed, (scene.clock(), repo.id))
+
+
+CLOCKS = pytest.mark.parametrize("seconds", [1, 0], ids=["the clock advances", "the clock stands still"])
+
+
+@CLOCKS
 def test_a_base_unlisted_pushed_and_listed_again_keeps_no_older_merge_state(
-    scene: Scene, monkeypatch: pytest.MonkeyPatch
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, seconds: int
 ) -> None:
     """Review 2 of #5195: the read of a pull request begins while its base is listed; GitHub computes its answer, then
     the base is unlisted, pushed and listed again before the answer is written. The push left the row of the base as it
     was, so only the time it was listed shows that the merge state of the answer may be that of the head before. Red
-    before: the row said `mergeable_current`."""
+    before: the row said `mergeable_current`. Review 2 of #5265: so it does where the clock shows one time for all."""
     scene.run()
     repo = scene.repo()
     assert scene.pull(11, "mergeable_current") == (True,)
@@ -772,10 +783,11 @@ def test_a_base_unlisted_pushed_and_listed_again_keeps_no_older_merge_state(
         found = answer(fake, variables)
         if not done:
             done.append(True)
-            _unlisted_pushed_and_listed_again(scene, repo)
+            _unlisted_pushed_and_listed_again(scene, repo, seconds)
         return found
 
     scene.clock.advance(60)
+    _listed_now(scene, repo)
     with monkeypatch.context() as patch:
         patch.setattr(scene.github, "_pull", late)
         scene.reader.loop.run_until_complete(scene.reader.read_pull(scene.context, repo, 11, False))
@@ -783,19 +795,21 @@ def test_a_base_unlisted_pushed_and_listed_again_keeps_no_older_merge_state(
     assert scene.pull(11, "mergeable_current") == (False,), "the merge state of the head before is current again"
 
 
+@CLOCKS
 def test_a_branch_unlisted_pushed_and_listed_again_refuses_the_older_answer(
-    scene: Scene, monkeypatch: pytest.MonkeyPatch
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, seconds: int
 ) -> None:
     """Review 2 of #5195: the same cycle during a reconciliation that GitHub answered with another head than the row's,
     the one before the push. The answer writes nothing and no reconciliation is marked. Red before: the row took the
-    older head."""
+    older head, and where the clock shows one time for all it still did (Review 2 of #5265)."""
     scene.run()
     repo = scene.repo()
     scene.github.repos[NAME].branches["develop"] = FakeBranch(ANCESTOR, "SUCCESS", [check_run("lint", 1)])
     scene.clock.advance(60)
+    _listed_now(scene, repo)
     marked = _marks(scene)[1]
     with monkeypatch.context() as patch:
-        meanwhile(scene, patch, lambda: _unlisted_pushed_and_listed_again(scene, repo))
+        meanwhile(scene, patch, lambda: _unlisted_pushed_and_listed_again(scene, repo, seconds))
         scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
     found = scene.one("SELECT head_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'", repo.id)
     assert found == (D_SHA,), "the older answer set the branch's head"
@@ -2646,10 +2660,11 @@ def test_a_pull_request_with_more_comments_than_one_page_is_stored(scene: Scene)
     assert scene.pull(11, "comments, review1_count, comment_id, ci_counts") == (101, 1, 1100, {"success": 2})
 
 
-def test_the_reader_keeps_the_node_id_of_every_pull_request_it_read(scene: Scene) -> None:
+def test_the_reader_keeps_the_ids_of_every_pull_request_it_read(scene: Scene) -> None:
     """WP-29b (E-93, Review 1 of #1939): the hub's Ready write takes the node ID from the reader's row; the reader
-    keeps it with every read of a pull request."""
+    keeps it with every read of a pull request, and with it the database ID a release of a task is compared by
+    (ADR-1153)."""
     scene.run()
-    rows = scene.writer.execute("SELECT number, node_id FROM hub.core_pull ORDER BY number").fetchall()
+    rows = scene.writer.execute("SELECT number, node_id, github_id FROM hub.core_pull ORDER BY number").fetchall()
     assert rows
-    assert all(node == f"PR_node{number}" for number, node in rows)
+    assert all(ids == (f"PR_node{number}", 900000 + number) for number, *ids_ in rows for ids in [tuple(ids_)])

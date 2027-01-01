@@ -1023,6 +1023,7 @@ The subscriber derives the tasks of which a session on the device is being woken
 After that the records of the tasks follow that depend on the device while no part of them does, for example for a waiting prompt or a due continuation of a resting session there (`agent_hub.attention.signals`, ADR-4783).
 The record of a task that waits for a place follows a change of the devices of its organization (`log.appended`, `device.retired`), and that of a continued turn its time (`attention.timed`, which wakes the job `attention.waits`).
 That job settles the state of the task in the same step as its record, so at the last time of a continuation both change together (`agent_hub.attention.signals.settle`).
+The record of a task whose device joined the tunnel of a person's terminal follows that join (`terminal.held`, ADR-4681 section 8).
 A heartbeat that clears an offline time left on the row of a device whose connection lives emits `device.presence` as a connect does; only a connect through a hub process of an older release leaves such a time.
 The signal stores nothing itself: what follows it is the one derivation, so the heartbeat stores no state a connect of the same device would not store (ADR-4581 section 1).
 The job `operations.expire` compares beside that path every 30 seconds (`agent_hub.operations.jobs.settle_lagging`).
@@ -1206,6 +1207,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `setting` text (`on`, `off`, `inherit`), `conditions` jsonb (an object `{github_approvals, checks, quiet_minutes}`), `set_by`, `set_at`,
     `repo_id` uuid NULL → `core_repo` and `number` int NULL (both or none, `20261222193551_pr_link_auto_merge_pull`): the core pull request of the link, its newest task link among its 50 newest involvement rows,
     set by `hub.pr_link_auto_merge_pull()` before the insert of the row and after the insert of a task link of the link; null for a repository the hub does not keep as core and for a link that only its watch row ties to the pull request: its setting counts for that pull request all the same, read through `pr_link_watch` (`merging.requests.settings_of`);
+    the `off` of a link only its name ties to the pull request counts as well, read through `pr_link_pull` (`merging.requests.off_at`);
     partial index `pr_link_auto_merge_off` (`repo_id`,`number`) where `setting = 'off'`: an `off` holds for the pull request (ADR-695 §1, amendment of 2026-12-22)
   - Notes: the auto-merge setting of a link (ADR-695 §10 point 1, hub migration `20261211124936_auto_merge`): set by a person with `wg:write` or an admin of the organization (`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`: the setting replaces the stored one; a request without `conditions` keeps the stored conditions, `{}` clears them);
     without a row `inherit` without extra conditions (a candidate by default since the owner decision of 2026-12-14, ADR-695 "merge by default"; `off` is the opt-out); the extra conditions of decision D1 are the GitHub approvals the head needs, the names of checks that must be `success` and a quiet time after the head's commit
@@ -2885,6 +2887,8 @@ The backup exports none of them: a restored hub projects its audit again.
     `review2_model` NULL (migration `20261221172108_core_review_model`: the policy's Review 2 model the runs were counted under; another one now makes a reconciliation read the pull request again),
     `responsible_task` uuid NULL (migration `20261222190503_core_pull_responsible_task`, ADR-1137 section 6 amendment of 2026-12-22: the responsible task of the rule, kept by the database),
     `changed_files` NULL and `changed_files_head` NULL (both or neither, migration `20261222223012_core_pull_changed_files`, ADR-1417 addendum of 2026-12-22: GitHub's `changedFiles` of the reader's read of the pull request and the head SHA of that answer; the coordinator reads a head without change only while the count is 0 for exactly the row's `head_sha`),
+    `node_id` NULL and `github_id` bigint NULL (above 0, hub migration `20270101234500_merge_release_identity`): GitHub's two immutable IDs of the pull request, as the newest delivery or read that wrote the row names them, so the release of an older pull request of the number never counts for it (ADR-1153);
+    a row from before has no `github_id` until its next delivery or read,
     `open_blockers`, `todos_left` and `contained_open_todos` integer default 0, each CHECK >= 0 (migration `20261223134000_pull_records`, [pull request records](../pull-request-records.md)):
     the merge blockers of the review records of runs 1 and 2 at the current head
     (the sum of both records' counts: a finding has no identity across records, so a blocker both runs name counts twice;
@@ -3324,12 +3328,15 @@ The backup exports none of them: a restored hub projects its audit again.
     A rule with it, of any base, has every deciding statement refuse kept facts of the repository without the current mark of the judged evidence, read as the rule is at the decision (`mergerules.NOTICE_OWED`, ADR-3826, second amendment of 2026-12-29).
     Written by `PUT /v1/orgs/{org}/merge-rules`; an admin's change overwrites the row and `hub.keep_row()` keeps the old one (E-66).
 - Table: `core_pull_merge_release` **(new, ADR-1153, amendment of 2026-12-30)**
-  - Columns: PK (`repo_id`, `number`) (no FK; `number` above 0), `org_id`, `released` boolean, `set_by`, `set_at`, all NOT NULL; writer grants SELECT, INSERT, UPDATE; history trigger `core_pull_merge_release_history`
+  - Columns: PK (`repo_id`, `number`) (no FK; `number` above 0), `org_id`, `released` boolean, `set_by`, `set_at`, all NOT NULL; `pull_node_id` NULL (1 to 128 bytes) (hub migration `20270101234500_merge_release_identity`); writer grants SELECT, INSERT, UPDATE; history trigger `core_pull_merge_release_history`
   - Notes: whether an admin released this one pull request to merge after a clean Review 1 (hub migration `20261230231200_merge_release`); no row and `released` false both leave the word to the next level.
+    `pull_node_id` names the pull request it was given to, by GitHub's node ID as `core_pull` held it at the save, which is refused without one.
+    The release holds only while the present pull request of the number has that ID (`mergerules.released_to`); a row without it releases nothing.
     Written by `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release`; a change overwrites the row and `hub.keep_row()` keeps the old one (E-66).
 - Table: `task_merge_release` **(new, ADR-1153, amendment of 2026-12-30)**
   - Columns: `task_id` PK (no FK), `org_id`, `released` boolean, `set_by`, `set_at`, all NOT NULL; writer grants SELECT, INSERT, UPDATE; history trigger `task_merge_release_history`
-  - Notes: the same for one task and every pull request it wrote to by an operation (`core_pull_task`, `source` `operation`), read with each decision (`mergerules.FACT`; same migration).
+  - Notes: the same for one task and every pull request it created or adopted by an operation (`core_pull_task`, `source` `operation`), read with each decision (`mergerules.FACT`; migration `20261230231200_merge_release`).
+    An operation counts only when its `pull_id` is the `github_id` of the present pull request; without either ID it releases nothing (`mergerules.TASK_RELEASE`).
     Written by `PUT /v1/tasks/{task}/merge-release`, kept like the row above.
 - Table: `core_pull_merge_after` **(new, ADR-1153, amendment of 2026-12-30)**
   - Columns: `pull_id` PK → `core_pull`, `org_id`, `level` NULL (`pull`, `task` or `org`; null: the hub waits for both reviews), `releasable` boolean, `release` jsonb NULL (`{level, set_by, set_at}` of the release that holds, of a task with its `task_id` and `wg_id`), `stored_at`; writer grants SELECT, INSERT, UPDATE

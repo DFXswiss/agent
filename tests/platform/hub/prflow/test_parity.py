@@ -2646,10 +2646,10 @@ def test_the_coordinator_itself_drives_the_one_the_reference_names(  # noqa: PLR
         others = [row[2] for row in connection.execute(coordinator._OPEN, (found.task,)).fetchall()]
     assert (None if newest is None else newest[2]) == drives
     assert others == [n for n in (9, 8, 7) if n not in {*handed, *closed} and (n not in rival)]
-    pulls = [
+    pulls = tuple(
         whose.Pull(str(n), n, (), rival=-60.0 if n in rival else None, ended=0.0 if n in closed else None)
         for n in (7, 8, 9)
-    ]
+    )
     left = frozenset(pull for pull in pulls if pull.number in handed)
     ways = [whose._newest(way - left) for way in whose._ways(pulls, 1.0)]
     assert drives in {pull.number for way in ways for pull in way} or (drives is None and not any(ways))

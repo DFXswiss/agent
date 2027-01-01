@@ -853,12 +853,13 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `task`, `level` and `releasable` are stored (`hub.core_pull_merge_after`): a save of the pull request's own release stores them with it.
     Every other event that may change them - a task's release, the setting, a person whose pull requests the hub merges at once, a new pull request or base, a task's new link - wakes the job `automerge.merge_after` after its commit, which stores them at once and then sends the frame `pulls`; the pass of `coordinator.next_steps` every few seconds is only the safety net.
     Until a new pull request is stored for the first time `level` is null and `releasable` false.
-    `404 not_found` for a pull request the hub does not keep; `PUT` with `review1` answers `409 conflict` with the reason `not_core` (no listed, coordinated core repository), `release_pull` or `release_base` (`staging`, `main`).
+    `404 not_found` for a pull request the hub does not keep; `PUT` with `review1` answers `409 conflict` with the reason `not_core` (no listed, coordinated core repository), `release_pull` or `release_base` (`staging`, `main`),
+    and with `pull_unread` while the hub holds no node ID of the pull request, by which a release names it; the next delivery or read brings it, and taking back works without it.
     Only an admin of the organization changes it, never a session (`403 mode_needs_instruction`) but the admin's hosted orchestrator (ADR-1528); the same value again changes nothing.
     A change counts with the hub's next decision and sends the frame `pulls`; audit `pr.merge_release {repository, number, base, before_merge_after, merge_after}`, which waits for no audit lock; read audit `read.org.pull_merge_release`
 - Endpoint: `GET /v1/tasks/{task}/merge-release` / `PUT /v1/tasks/{task}/merge-release` **(ADR-1153, amendment of 2026-12-30)**
   - Right: task:read / org:admin
-  - Request → Response: → `{task_id, merge_after, set_by, set_at}` / `{merge_after}` → the answer of `GET`: the same for one task and every pull request it wrote to by an operation, now and later (`hub.task_merge_release`).
+  - Request → Response: → `{task_id, merge_after, set_by, set_at}` / `{merge_after}` → the answer of `GET`: the same for one task and every pull request it created or adopted by an operation that named it by GitHub's ID, now and later (`hub.task_merge_release`).
     Who changes it, how it counts and what the same value does are as above; the limits of a release are judged for each pull request at the decision.
     A change sends the frame `pulls` of the organization as well, which the task's page takes, once the answers of the task's pull requests are stored; the save itself writes only the release and its audit row.
     Audit `task.merge_release {before_merge_after, merge_after}` of the task; read audit `read.task.merge_release`
@@ -6991,6 +6992,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
   - Request → Response: the device's end of a terminal tunnel (ADR-544, §4.10): `{"type":"paired","session","access"}` once the person's client joined (the session the client named and the access the hub granted; the device refuses another session than its request's), then binary records relayed unchanged
     The header `Agent-Terminal-Attach: <session>:<number>` names the main session and the number of its terminal (ADR-4681 section 8): the hub stores it before it pairs anybody, and closes the task by itself only after a `session.rest` whose `attaches` is at least that number.
     A session that is not a main session of this device, a closed task or a malformed header refuses the join; an older runner sends none.
+    The answer to the upgrade names the stored number in the header `Agent-Terminal-Held`; the device grants the terminal of a main session only after it (05-runner.md).
 - Endpoint: `GET /v1/device/workgroups/{wg}/tasks`
   - Right: device:wg
   - Request → Response: `?state=&before=&limit=` → task metadata as `GET /v1/workgroups/{wg}/tasks`
@@ -7081,7 +7083,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
   - Request → Response: `{owner_id,record,expected_version,request_id}` → `{version}`; user records only (a company record is written by an admin, `403 forbidden`)
 - Endpoint: `GET /v1/device/subscriptions`
   - Right: eligible for the user's `CK`
-  - Request → Response: `?owner_id=&kind=` → `{subscriptions:[{id,provider,owner_id,primary,version,epoch,created_at,updated_at}]}`: every record of the owner of `kind`, `claude_subscription` without one; clears the device's notice of `(owner, kind)`; `404` otherwise (KOR-69).
+  - Request → Response: `?owner_id=&kind=` → `{subscriptions:[{id,provider,owner_id,primary,version,epoch,created_at,updated_at,sig}]}`: every record of the owner of `kind`, `claude_subscription` without one, `sig` the signature of the stored record; clears the device's notice of `(owner, kind)`; `404` otherwise (KOR-69).
     `kind=openai_subscription` lists the owner's ChatGPT subscriptions, the primary one included (ADR-1882 as amended on 2026-12-24 for an organization, on 2026-12-27 for a person); another kind is `400 request_invalid`
 - Endpoint: `GET /v1/device/subscription-addresses` **(ADR-1892 §6d)**
   - Right: the device that measures the owner now; any other device `404 not_found`

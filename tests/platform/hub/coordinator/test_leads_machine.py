@@ -183,6 +183,27 @@ def test_a_light_run_only_its_time_limit_ended_waits_for_its_second_start() -> N
     assert order_of(step(replace(red, review1=None), State())).kind == "fix_checks"
 
 
+def test_a_light_run_lost_after_the_second_start_left_it_out_is_waited_for_once_more() -> None:
+    """Red before: other lost runs than those of the first wait gave the job `fix_checks` at once, beside the further
+    start of the hub (`prflow.plan._restarted`)."""
+    red = led(review1=clean(1), ci="failure", timed_out=(41,), first_loss=True)
+    waiting = step(red, State())
+    later = replace(red, timed_out=(43,))
+    after = 2 * machine.RERUN_WAIT
+    again = step(later, waiting, after)
+    assert (again.wait_reason, again.order, again.limited, again.limited_since) == (
+        "rerun_pending",
+        None,
+        (43,),
+        NOW + after,
+    )
+    assert step(later, again, after + machine.RERUN_WAIT).wait_reason == "rerun_pending"
+    assert order_of(step(later, again, after + machine.RERUN_WAIT + MINUTE)).kind == "fix_checks"
+    # a workflow that was started again already, and the same runs as before, begin no further wait
+    assert order_of(step(replace(later, first_loss=False), waiting, MINUTE)).kind == "fix_checks"
+    assert order_of(step(red, waiting, after)).kind == "fix_checks"
+
+
 HELD: dict[str, object] = {"wait": (machine.CHECKS_HELD, None, ()), "rows_open": True}
 ABSENT: dict[str, object] = {"wait": (machine.LIGHT_MISSING, None, ()), "light_absent": True}
 PENDING: dict[str, object] = {"wait": (machine.CHECKS_PENDING, None, ())}
