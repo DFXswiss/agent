@@ -932,12 +932,13 @@ commands and options as `agent-platform <group> --help` lists them):
     `subscriptions org` lists such a subscription as `unverifiable` `org_key_missing`;
     so an admin who stays runs `org-rotate` before the admin who made the current epoch is removed or demoted (the error's `next` says so);
     in a session the hub sends no KAS login and refuses the rotation of an organization that holds one (`403` `human_only`), which the tool answers `not_in_session` (nothing changes; without a KAS login it runs there as before)
-- Command: `vnc (--login R | --session S | --task T | --mac S) [--wait S]`
+- Command: `vnc (--login R | --session S | --task T | --mac S) [--wait S] [--trace FILE]`
   - Effect: ADR-106 section 3b: the agent opens for its user the screen of a check for humans (a login's sandbox) of an open platform browser or of a dedicated Mac: `vnc.open {kind,id}` to the device, a listener on `127.0.0.1` only, the viewer started by the tool, connected (Screen Sharing on macOS, else `vncviewer`);
     the tool hands it the one-time password through a script on standard input or a pipe, never in another program's arguments or in the result (on stderr only where no viewer starts),
     only the local connection that answers the one-time password in the tool's own RFB handshake joined, the tunnel through `GET /v1/vnc/{request}` with the tool's own WebSocket client (`agent_platform.wsclient`), encrypted with the key of the device's answer; returns when the connection ends (`reason`).
     Every viewer of RFB 3.x is taken (ADR-106 section 4b).
-    A viewer whose handshake fails is named on stderr at once; when none was joined, the result says `local` `handshake_failed` and `handshake {step, reason, received?}`, while `local` `not_opened` means that nothing connected.
+    A viewer whose handshake fails is named on stderr at once; when none was joined, the result carries `handshake {step, reason, received?}` beside `local`: `handshake_failed` when the time ran out, `refused` or `unpaired` when the device ended first; `local` `not_opened` means that nothing connected.
+    With `--trace` it writes type, size and time of every message of the joined connection to the file (mode 0600), and behind a message it cannot read only size and time of each chunk (`unread`), never a content, and names the file under `trace` (ADR-106 section 4c); `invalid_argument` `output_unwritable` before the request when the file cannot be made.
     A device whose runner is older than ADR-106 section 3b answers `no_device` `device_outdated`; never in a session (`not_in_session`)
 - Command: `settings set [--model-access] [--model] [--subagent-model <model-id|default>] [--locale] [--fallback on|off] [--fallback-platform on|off] [--theme system|light|dark]`
   - Effect: `PUT /v1/me/settings`; the two fallback settings of ADR-081 §1 (sent only when asked for or when the hub's settings carry them); `--model` is the default model of every task that has none of its own (ADR-641, `task model`), the model of the main agent;

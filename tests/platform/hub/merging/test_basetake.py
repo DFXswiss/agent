@@ -19,7 +19,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.automerge import basestate
+from agent_hub.automerge import basestate, store
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.coordinator import noted
 from agent_hub.crypto.ids import uuid7
@@ -510,6 +510,28 @@ def test_what_changes_while_the_token_is_minted_is_never_sent(
     world_.step(build=False)
     assert _ended(world_, ident) == end
     assert (world_.calls, world_.writer.calls) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("change", "answer", "own"),
+    [(None, None, True), (_pushed, None, False), (None, basetake.MOVED, False)],
+    ids=["the hub's base merge", "a push before the send", "a push GitHub saw first"],
+)
+def test_auto_merge_tells_the_hubs_base_merge_from_every_other_moved_head(
+    world_: World, change: Callable[[World], None] | None, answer: str | None, *, own: bool
+) -> None:
+    """ADR-1660 section 4, "No model turn": each request ends `stale_head`, and the rows the executor leaves say whether
+    the hub itself moved the head (`automerge.store._BASE_TAKEN`)."""
+    ident = _behind(world_, "a.py")
+    world_.answer = lambda: answer
+    if change is not None:
+        world_.minting = lambda: change(world_)
+    world_.step()
+    world_.minting = lambda: None
+    world_.step(build=False)
+    assert _ended(world_, ident) == ("refused", "stale_head")
+    taken = world_.desk.rows(f"SELECT {store._BASE_TAKEN} FROM hub.merge_request m WHERE m.id = %s", ident)
+    assert taken == [(own,)]
 
 
 def test_a_request_cancelled_while_the_token_is_minted_is_never_sent(world_: World) -> None:

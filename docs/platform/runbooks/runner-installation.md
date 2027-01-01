@@ -394,7 +394,8 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
 - Marker / symptom: `sync_fatal` (e.g. `origin_seq_conflict`)
   - Meaning: the hub refused the outbox in a way the runner cannot repair.
     A conflict left by a power cut repairs itself (below) and never sets the marker, so this is a real one: the daemon log names it, `runner.sync conflict_fatal reason=…` – `after_answer` (pushes of this daemon run were answered first, or it came again after a repair:
-    two devices with one identity), `hub_behind` (the hub is behind the disputed item), `too_far` (the hub is more than 500 items ahead: a store restored from an old backup), `not_contiguous` (the store has a hole after its position)
+    two devices with one identity), `hub_behind` (the hub is behind the disputed item), `too_far` (the hub is more than 500 items ahead: a store restored from an old backup), `not_contiguous` (the store has a hole after its position), `unproven` (the hub deleted its receipt of a `runtime` item while the runner asked for it, and the item is too old to tell whether the hub charged a part of it)
+    With `unproven`, compare the item's time span with the charges of the hub before the marker is cleared: after that the hub answers the item `replayed` and charges nothing of it.
   - Action: find the cause (store restored from an old backup? two devices with one identity?); then `agent-runner doctor --clear sync_fatal` and restart the daemon
 - Marker / symptom: log `runner.alert outbox_conflict_recovered pushed=P hub=L lost=N`, audit `runner.alert` `outbox_conflict_recovered`
   - Meaning: self-repair after a power cut: the store had lost its last `N` commits (the hub has them), the first push after the start met `origin_seq_conflict`, the hub's position confirmed a short lost tail; the runner moved its unsent items behind the hub's position and pushes on

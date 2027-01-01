@@ -99,8 +99,10 @@ never in the middle of it (closing stops every live session, also the one still 
    starts. No session waits for a person: neither such a question nor an open step it recorded holds a booking.
 
 A report that waits (a link) is checked again by `attention.recheck` every minute
-(`pending_reports`, `recheck_reports`), so the task is booked once the wait ends, without another prompt. Such a late
-booking also needs the device's report that the close loses nothing (`pending.unsaved_sql`, ADR-4681 section 8).
+(`pending_reports`, `recheck_reports`), so the task is booked once the wait ends, without another prompt. Only the end
+transition of the reporting turn itself books without more. Every later booking also needs the device's report that the
+close loses nothing (`pending.unsaved_sql`, ADR-4681 section 8), whatever refreshed the task: that job, a suspension of
+the resting session, the end of an operation or of a subagent.
 
 Then it is closed like `POST /v1/tasks/{task}/close` with the requesting session as actor (`completed_by` `agent`) and
 audited `task.close {by: "agent", reason: "agent_done", operation}`.
@@ -140,7 +142,7 @@ evaluation repeats at no cost of GitHub.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -899,13 +901,14 @@ def reopened_at(connection: Connection, task_id: UUID) -> datetime | None:
 
 
 def agent_done(
-    connection: Connection, task: TaskRow, now: datetime, effects: Effects, *, late: bool = False
+    connection: Connection, task: TaskRow, now: datetime, effects: Effects, *, turns_ended: Collection[UUID] = ()
 ) -> TaskRow | None:
     """Book the locked task as done by its agent when it reported so and the steps hold (module docstring): the closed
     row, None when it stays open. Called at the end of `refresh_task`, after the task's attention record was derived.
-    `late`: the hub books it after the turn (`recheck_reports`), so the device must have shown that the close loses
-    nothing (`waits_sent`, `saved`)."""
-    reported = _done_report(connection, task, late=late)
+    `turns_ended`: the sessions whose turn ends with the transition being recorded. Unless the reporting session is one
+    of them, the hub books the task after that turn, so the device must have shown that the close loses nothing
+    (`waits_sent`, `saved`); a caller that names none always asks for that proof."""
+    reported = _done_report(connection, task, turns_ended)
     if reported is None:
         return None
     from agent_hub.tasks.service import stop_sessions  # noqa: PLC0415 - the service is the tasks area's writer
@@ -922,7 +925,9 @@ def agent_done(
     return closed
 
 
-def _done_report(connection: Connection, task: TaskRow, *, late: bool) -> tuple[UUID, UUID, UUID | None] | None:
+def _done_report(
+    connection: Connection, task: TaskRow, turns_ended: Collection[UUID] = ()
+) -> tuple[UUID, UUID, UUID | None] | None:
     """The report (`_reported`) that books the task as done now, None while a step of `agent_done` does not hold. Reads
     alone: `agent_done` asks with the task locked, `recheck_reports` first without a lock (ADR-4716 section 7)."""
     if task.state != IDLE:
@@ -930,6 +935,7 @@ def _done_report(connection: Connection, task: TaskRow, *, late: bool) -> tuple[
     reported = _reported(connection, task.id)
     if reported is None:
         return None
+    late = reported[1] not in turns_ended
     if waits(connection, task.id, saved=late) is not None or _link_pending(connection, task.id):
         return None
     pulls = _pulls(connection, task.id)
@@ -1325,8 +1331,9 @@ def closes_sql() -> str:
         " AND w.epoch = l.epoch AND w.tag = l.tag AND w.state = 'merged') LIMIT 1)"
     )
     facts = (
-        f"(SELECT true FROM (SELECT l.wg_id, l.epoch, l.tag, l.session_id, l.outcome {own} AND l.outcome IS NOT NULL"
-        f" ORDER BY l.outcome_seen_at DESC LIMIT {CLOSES_LINKS}) l WHERE {obligations.FACTS_UNREAD} LIMIT 1)"
+        f"(SELECT true FROM (SELECT l.wg_id, l.epoch, l.tag, l.task_id, l.session_id, l.outcome {own}"
+        f" AND l.outcome IS NOT NULL ORDER BY l.outcome_seen_at DESC LIMIT {CLOSES_LINKS}) l"
+        f" WHERE {obligations.FACTS_PENDING} LIMIT 1)"
     )
     reopened = (
         "(SELECT true FROM hub.task_transition r JOIN hub.task_transition p ON p.task_id = r.task_id"
@@ -1375,7 +1382,7 @@ def report_holds(connection: Connection, task_id: UUID) -> bool:
     """Whether `recheck_reports` would book the task, read without any lock (`_done_report`): most candidates stay open
     for as long as a person or a pull request takes, and each took the global audit lock in every pass before."""
     task = read_task(connection, task_id)
-    return task is not None and _done_report(connection, task, late=True) is not None
+    return task is not None and _done_report(connection, task) is not None
 
 
 def recheck_reports(connection: Connection, task_id: UUID, now: datetime, effects: Effects) -> bool:
@@ -1383,4 +1390,4 @@ def recheck_reports(connection: Connection, task_id: UUID, now: datetime, effect
     task = lock_task(connection, task_id)
     if task is None:
         return False
-    return agent_done(connection, task, now, effects, late=True) is not None
+    return agent_done(connection, task, now, effects) is not None

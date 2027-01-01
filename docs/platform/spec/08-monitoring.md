@@ -1586,7 +1586,7 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
 - `no_data`: the hub does not hold the input of the rule, or not a current one; the row names the reason.
 - `ok`: the input is current and the condition does not hold.
 - From `stale_at` on, 150 s after the evaluation, a row counts as unknown whatever its state.
-  A violation that was pending before such a gap starts anew, because nobody knows whether it lasted.
+  A violation that was pending before such a gap starts anew, because nobody knows whether it lasted; that of `agent-runner-hub-disconnected` does not, because the hub holds since when a device is lost.
 - A period in which a rule or one of its series fired is kept with its begin and end once it is over (`hub.row_history`, [E-66](../KONZEPT.md#e-66)); the one that runs is the row itself, `firing` since `since`.
 
 **When a rule is evaluated.**
@@ -1597,11 +1597,19 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
   Two of its passes begin at least 0.2 seconds apart, so many devices that reconnect together are at most five passes and frames a second.
   A connection whose heartbeat stops ends when `stream.presence_expire` ends it, and that is its event.
   The job also wakes itself at the moment a pending row has lasted the rule's `for`.
-  A device that connects and is lost again before a pass ends its older violation all the same: the period in which it fired is kept, and the new violation waits for the whole `for` again.
-  A pass reads each connection once, so a change committed while it runs belongs to the next pass as a whole.
+  A device is lost since its connection ended or since its last heartbeat was older than 30 s, whichever was earlier, and never before its newest certification; every pass takes that from the stored times anew.
+  It is pending for ten minutes from then on, and then firing.
+  So a device that connects and is lost again between two passes waits for the whole `for` again, and the period in which it fired is kept until the pass that finds so.
+  After a stop of the hub for ten minutes or longer a device that is not back at the first pass fires at once; after a crash, which stamps no end, up to 30 s later.
+  The time of a pass is PostgreSQL's, one clock for all hub processes; the connections are stamped by the hub's, so the begin of a loss and the age of a heartbeat are off by the difference between the two.
+  Where a row it judges has a later time stored, the pass judges the states at that one, so time never runs backwards for a stored alert; the age of a heartbeat or a figure it always takes from the clock.
+  A firing period that takes the place of another begins at the very time that one ended, or with its pass when that is later.
+  In the first pass of a new release over the rows of the one before, a period that goes on can be split once into two; no device and no alert is lost by it.
+  A pass reads each connection once: what is committed after that read belongs to the next pass as a whole, whatever its stamp ([ADR-4754](../adr/4754-the-hub-evaluates-and-shows-the-alert-rules.md) has the table of the orders).
+  A pass of this job that changes nothing in the list stores and tells nothing; the pass once a minute renews every row.
   On an empty or restored database the first event is judged too; until the first pass over every rule the others are `no_data` and ended, so the evaluation counts as unknown, while the state of the device itself is shown.
 - The pass once a minute is the safety net for the connections: a device that was certified, left or changed its connection and that it finds 15 s or more later is logged as a defect, `metric agent_alert_connection_missed_total` with the ID of the device.
-  With more than 20 lost devices one that only moves up in the list, and did not change since the last evaluation, is none.
+  The count is a lower bound: changes between two passes that cancel each other, a change a whole pass finds within those 15 s and, while more than 20 devices are lost, a loss and the return or leaving of a device outside the list are not logged (ADR-4754 has the table).
 
 **Inputs.**
 
@@ -1683,7 +1691,8 @@ Every item is one row of `hub.ops_item` ([02-data-model.md](02-data-model.md)), 
 - `changed_at`: since when the item has this state and colour without a gap; `write` keeps it, and begins anew after the row had ended
 
 Every writer reads what its items say in its turn (`agent_hub.ops.store.turn`): it takes the one lock of the writers first, so a pass that waited stores nothing older than the row it replaces.
-Figures found before the turn - the backup and the subscriptions in the memory of a hub process, the answer of the log store - never replace a newer stored measurement that still holds.
+Figures found before the turn - the backup and the subscriptions in the memory of a hub process, the answer of the log store - never replace a newer stored measurement.
+This also holds once that one has ended and a pass without any figure said `unknown`: the row keeps the time of its last measurement.
 
 A writer hands over all items of its kinds in every pass: an owned row that is not among them is removed.
 Which items exist lives only in the database.
@@ -1697,7 +1706,7 @@ A migration, a configuration file or a test of the repository never names a real
 | `hub` | `ok` green | `version`, `commit` | 60 s |
 | `database` | `ok` green | - | 60 s |
 | `volume` | `ok` green; `warning` above 0.8 yellow; `critical` above 0.9 red; `unknown`, `not_measured` grey | `used_percent` | 60 s |
-| `backup` | `ok` green; `degraded` yellow; `stale`, `failed` red; `unknown`, `not_measured` grey | `last_success_at` | 60 s after the read of its status file |
+| `backup` | `ok` green; `degraded` yellow; `stale`, `failed` red; `unknown`, `not_measured` grey | `last_success_at` | 60 s after the end of the read of its status file |
 | `subscriptions` | `ok` green; `waiting` yellow; `unknown`, `not_measured` grey | `waiting`, the number alone | 300 s after the count |
 | `log_access` | `ok` green; `failed` red; `not_measured` grey | - | 660 s |
 | `hub_env` | state and colour of the worst stored result of a registered hub environment (§6.4) | `result`, which one decided, unless all are green | as long as that result; all green: until the first of them ends |
@@ -1725,7 +1734,8 @@ The job `ops.alerts` writes the kinds `alert` and `alerts` from the stored rows 
 - The row `more_series` of a rule (§6.5) is a note at the first of its items, no item of its own.
 - `alerts` is green only while the evaluation of every rule the hub measures holds, each was judged and nothing fires.
   Each of these rules counts by its own row, and the line is as old as the oldest of them: a pass over one rule alone, as over the connections, never prolongs it.
-  It is `unknown` when the hub never evaluated and when one of these rows has ended or is dated in the future.
+  It is `unknown` when the hub never evaluated and when one of these rows has ended.
+  The age of an evaluation only says whether it is too old: one dated after the time of the pass counts as made now, for the line and for each alert.
   It is `not_judged` while they hold and a rule the hub measures has no row yet or a listed one that is `no_data`, whatever the reason (§6.5): its figures were too old, it has no series, or no history yet.
   Such a rule was not judged, so the line never says that no alert fires; `value` names how many of how many measured rules that are (`not_judged`, `rules`).
   A rule whose missing series means that all is well by its expression is stored as in order by the evaluation and is none of them.
@@ -1743,7 +1753,6 @@ The page shows a kind or a state it has no word for with a neutral word, never t
 
 - Every pass turns each expired row of any writer grey and counts it as grey, and a pass is due at the moment the next row expires.
 - Every reader of the table applies `stale_at`.
-  A measurement dated in the future, as after a clock that was set back, counts like one that has ended, for writers and readers alike.
   The route serves a row whose `stale_at` has passed grey, orders it among the grey ones, and leaves the summary out once it is old, so also a stopped job leaves no green behind.
 - The page turns a row it shows grey at its `stale_at` on the hub's clock; the agent tool prints the answer of the moment.
 
@@ -1755,6 +1764,7 @@ A pass that wrote anything sends the frame `platform_operations` without content
 It wrote something when an item appeared, left or changed its name, state, colour or figures, and when it renewed a measurement, which moves its `stale_at`.
 So new times reach an open page by the event as well, and the page never asks at an interval.
 A row that says the same as before and would hold less than ten seconds longer stays as it is, so passes that follow each other quickly send nothing.
+Of a later figure found before the turn (§8.1) such a row keeps the time of the measurement alone: its end stays the one the open pages know, and no frame is sent.
 
 A change the hub learns of wakes the collection after its own commit, so it reaches an open page in under a second (KONZEPT E-105):
 
@@ -1780,9 +1790,7 @@ Wakes that follow each other closely are one pass: two passes of the count, two 
 So many devices that report at once start at most 2.5 passes a second, and a change that takes both jobs still arrives in under a second.
 
 The timed pass of the three woken jobs is the safety net of these events.
-A change it finds that no event told is stored and logged as a defect of the event path, with the job and the key of the item (`agent_hub.ops.watch`).
-It is judged when the next pass begins, so an event that was still on its way counts.
-What no event can tell is left out: the sampled data volume, the version of the hub, a renewed measurement and a state the clock alone brings.
+§8.5 says what it stores and what it logs.
 
 How many frames a person gets follows from that:
 
@@ -1811,3 +1819,29 @@ Four things reach the page no faster than the hub can notice them:
   - Delay: up to 15 seconds, the interval of `health.backup_state`; a new state then wakes the collection
   - Why no event: the script runs outside the hub without a connection to it, and the directory is a read-only mount, across which a change of a file is not reliably announced
   - Fastest way that remains: a shorter interval of that read, or a script that reports its end to the hub itself, which would need a way in and a credential on the host of the backup
+
+### 8.5 What a lost event costs
+
+The regular pass writes the right state whatever became of the event, so a lost one costs at most one interval: 15 seconds for the collection, 60 seconds for the sources and the alerts.
+An older reading never replaces a newer one: each pass has the time of PostgreSQL's clock, taken once it holds the lock of the writers, and `agent_hub.ops.store.write` drops a reading from outside the turn that is older than the stored one.
+The clock that dates a value also judges its age: the hub's for heartbeats, for the results of the sources and for the backup and the subscriptions a process holds.
+Where that cannot be, as for the ends of the stored rows, a value dated after the judging clock counts as new.
+In every environment the platform runs, the hub and PostgreSQL share one machine and read the one clock of its kernel, so the two do not differ and a step of that clock reaches both at once.
+Clocks that are set back or more than a second apart are not provided for.
+
+A change the timed pass finds is logged as a defect of the event path (KONZEPT E-105), with the job and the key of the item (`agent_hub.ops.watch`).
+It is judged when the next pass begins, so an event that was still on its way counts.
+The watch counts the wakes of its job and remembers no reading, so the line is a hint and no proof:
+
+| The timed pass finds | Logged |
+|---|---|
+| a change, and no event came before the next pass | yes |
+| a change, and an event of any item came before the next pass | no |
+| a known state again after a pass had stored `unknown` | yes |
+| the same state in its colour again after its time had ended | no: nothing says something else |
+| a renewed measurement, the data volume, the version of the hub | no: these have no event |
+| `unknown` or `outdated` | no: time alone brings them |
+| a device offline by the clock, or back by a late heartbeat, before its connection ended | yes, though no event was lost |
+| a source whose next result decides after the first one ended | yes, though no event was lost |
+
+A change that a pass woken by the event of another item finds is not logged, and neither is one the first pass of a process finds or the one after a failed pass an event woke.

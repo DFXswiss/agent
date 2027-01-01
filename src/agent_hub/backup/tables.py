@@ -1019,6 +1019,11 @@ EXCLUDED: Mapping[str, str] = {
         "which repositories of the overview setting have a current count (migration 20261229140500_pull_figures),"
         " derived: the restored hub's job coordinator.next_steps works it out again within seconds"
     ),
+    "core_repo_worked": (
+        "when a pass last worked out every open pull request of a core repository (migration"
+        " 20270101172000_core_repo_worked), derived: the restored hub's job coordinator.next_steps writes it again"
+        " within seconds"
+    ),
     "core_pull_figure": (
         "the figures of the page Pull Requests (migration 20261229140500_pull_figures), derived: the restored hub's job"
         " coordinator.next_steps counts them again within seconds"
@@ -1273,6 +1278,11 @@ EXCLUDED: Mapping[str, str] = {
         "up to which transition the job notifications.wake_steps looked for the ends of subagents nobody told"
         " (migration 20270101012500_step_wake_ends), a position of the hub's job: no org's data; without a row the job"
         " looks back an hour, so a restored hub does"
+    ),
+    "device_ping_turn": (
+        "which pings left out of a device's full page the device state shows it now (migration"
+        " 20270101180000_device_ping_turn), a position of the hub per device: no org's data; without a row a round"
+        " through all waiting pings begins, so a restored hub loses none"
     ),
     "access_pending": (
         "runtime state: the open model access decisions the hub makes right after the answers of the changes that left"

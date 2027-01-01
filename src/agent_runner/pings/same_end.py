@@ -9,7 +9,9 @@ twice. Whichever of the two comes first is the ping of the end:
   turn is over, the end gets the ping of this device, stored now when it was lost, and `runner.ping.hub_id` keeps the
   hub's ID: the delivery acknowledges both (`journal.ping_delivered`), at once when the session saw the ping before.
   The ping may wake the session again for its whole window, since the hub asks because it was not told. A ping takes one
-  ID of the hub: a second one listed for the same subagent (an earlier end) is a ping of its own.
+  ID of the hub: a second one listed for the same subagent (an earlier end) is a ping of its own. An ID of the hub stays
+  with the ping that took it: listed again after the subagent got another instruction, it makes no second ping and is
+  no end of the newer turn (`_TAKEN`).
 - `told(...)`: this device handles the end only after the hub listed it. The listed ping, stored with the hub's ID as
   its own (`hub_id` = `id`), tells that end when it was stored after it, and no second one is made. One stored before
   it tells an earlier end, listed late while the subagent worked again.
@@ -35,6 +37,11 @@ _OVER = (
     " OR EXISTS (SELECT 1 FROM runner.remote_child r WHERE r.session_id = %(child)s AND r.ended_at IS NOT NULL)"
 )
 """Whether the subagent itself ended, here or on another device."""
+_TAKEN = (
+    "SELECT id <> %(hub)s::uuid FROM runner.ping WHERE id = %(hub)s::uuid"
+    " OR (session_id = %(session)s::uuid AND hub_id = %(hub)s::uuid) ORDER BY id = %(hub)s::uuid DESC LIMIT 1"
+)
+"""The ping that has this ID of the hub: true for one of this device that took it, false for one stored under it."""
 _ADOPT = (
     "INSERT INTO runner.ping (id, session_id, kind, ref, hub_id) VALUES (%s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE"
     " SET hub_id = EXCLUDED.hub_id, wake = true, created_at = now() WHERE runner.ping.session_id = EXCLUDED.session_id"
@@ -68,17 +75,17 @@ async def adopt(pinger: Pinger, session: records.LocalSession, child: str, hub_i
     docstring); False when it is a ping of its own."""
     check(session.id, KIND, None, child, hub_id)
     async with pinger.env.transaction() as conn:
-        cursor = await conn.execute("SELECT 1 FROM runner.ping WHERE id = %s", (hub_id,))
-        if await cursor.fetchone() is not None:  # this device's own ID, or listed before it knew the end (`told`)
-            return False
+        cursor = await conn.execute(_TAKEN, {"hub": hub_id, "session": session.id})
+        taken = await cursor.fetchone()
+        if taken is not None:  # false: this device's own ID, or listed before it knew the end (`told`)
+            return bool(taken[0])
         own = await own_id(conn, session.id, child)
         if own is None or own == hub_id:
             return False
         cursor = await conn.execute(_ADOPT, (own, session.id, KIND, child, hub_id))
         adopted = await cursor.fetchone()
-        if adopted is None:  # taken before: by this ID, or by the one of another end
-            cursor = await conn.execute("SELECT 1 FROM runner.ping WHERE id = %s AND hub_id = %s", (own, hub_id))
-            return await cursor.fetchone() is not None
+        if adopted is None:  # it took the ID of another end
+            return False
         if adopted[0]:
             await acknowledge(pinger.env, conn, session, hub_id, kind=KIND, via=adopted[1] or "hook")
     pinger.line(f"same_end ping_id={own} hub_id={hub_id} session_id={session.id}")

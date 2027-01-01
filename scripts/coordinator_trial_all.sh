@@ -7,7 +7,8 @@
 #          side by side (their times are shown, not judged). Two more give figures only and no verdict: the comparison
 #          without the coordinator, and at last the full width for 8 minutes to measure the seconds per pull request
 #   proof  the checks and trials of small that have a verdict, without its two figures. Its end needs no file: the short
-#          report of each trial, the verdicts and the judgement, together less than 60 KiB
+#          report of each trial, the verdicts and the judgement, together less than 60 KiB. Name 8 cores for the test VM,
+#          it refuses fewer: on those its trials would not all end within one test run
 #   full   100 tasks with 10 pull requests each, every disturbance together, split over 8 hubs that run at once: name 16
 #          cores for the test VM, it refuses fewer. Its times are shown, not judged: the hubs share cores and database
 #   timed  the first hub of full (13 tasks) alone on the machine, so its times are judged; in a test VM of its own
@@ -96,6 +97,7 @@ alone=(undisturbed findings conflicts migrations side_by_side moving_base red_ba
 set=${1:-small}
 case "$set" in
   small | proof)
+    [ "$set" = small ] || [ "$(nproc)" -ge 8 ] || { echo "proof needs 8 cores, this machine has $(nproc)" >&2; exit 2; }
     expected=(format lint types unit fast all twelve_rounds person "${alone[@]}")
     files=(scripts/coordinator_trial.py tests/platform/trial)
     check format ruff format --check --diff "${files[@]}"

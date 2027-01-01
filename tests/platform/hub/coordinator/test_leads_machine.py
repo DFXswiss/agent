@@ -79,8 +79,8 @@ def test_work_the_hub_ties_to_no_pull_request_holds_no_review_1() -> None:
     assert (here.order, here.wait_reason) == (None, "review_running")
 
 
-def test_only_a_refused_review_beside_which_nothing_works_is_named_so() -> None:
-    """ADR-4700 point 4: while work that may be the review goes on, the job waits for its result."""
+def test_a_refused_review_is_named_so_unless_a_review_runs() -> None:
+    """ADR-4700 point 4. Red on the old state: an operation of the task made it a review that runs."""
     review = delivered(step(led(), State()))
     refused = {"helpers_read": True, "review_refused": NOW}
     waits = step(led(**refused), review, MINUTE)
@@ -88,8 +88,12 @@ def test_only_a_refused_review_beside_which_nothing_works_is_named_so() -> None:
     assert State.of(waits.json(NOW)) == waits
     again = step(led(**refused), waits, machine.REVIEW_IDLE + MINUTE)
     assert (order_of(again).kind, order_of(again).rested, again.tries, again.wait_reason) == ("review_1", 1, 1, None)
-    for work in ({"operating": True}, {"helper_busy_since": NOW}):
-        assert step(led(**refused, **work), review, MINUTE).wait_reason == "review_running"
+    # an operation of the task still keeps the run open, for `REVIEW_WAIT`, but is no review
+    operates = step(led(**refused, operating=True), review, MINUTE)
+    assert (operates.wait_reason, operates.wait_until) == ("review_refused", NOW + machine.REVIEW_WAIT)
+    assert order_of(step(led(**refused, operating=True), operates, machine.REVIEW_WAIT)).id == order_of(review).id
+    for work in ({"helper_busy_since": NOW}, {"helper_busy_since": NOW, "operating": True}, {"helpers_read": False}):
+        assert step(led(**{**refused, **work}), review, MINUTE).wait_reason == "review_running"
     assert step(led(**{**refused, "review_refused": NOW - MINUTE}), review, MINUTE).wait_reason == "review_running"
 
 

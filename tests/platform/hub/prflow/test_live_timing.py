@@ -404,19 +404,31 @@ def _branch_order(writer: psycopg.Connection[Any], repo: UUID, now: datetime) ->
     kept = pulls_store.Repo(repo, ORG, "invented-org/invented-volume", None, None, None, "ok", 60, None, (BRANCH,))
     again = {"after": "a" * 40, "before": None, "plain": True, "now": now, "repo": repo, "name": BRANCH}
     writer.execute(pulls_handoff.LINEAR, again)
-    counted = pulls_store.tips(writer, kept)[BRANCH]
-    _each_call("the same push again", lambda: writer.execute(pulls_handoff.LINEAR, again))
+    # the first call of `tips` is the one measured: none before it may warm the statement (Review 2 of #5265)
+    counted = _from_the_first("what the hub knows of the branches", lambda: pulls_store.tips(writer, kept))
+    _from_the_first("the same push again", lambda: writer.execute(pulls_handoff.LINEAR, again))
     known = pulls_store.tips(writer, kept)
     assert len(known) == BRANCHES
-    assert known[BRANCH][:3] == counted[:3]
-    assert known[BRANCH][3] > counted[3]
-    _each_call("what the hub knows of the branches", lambda: pulls_store.tips(writer, kept))
+    assert known[BRANCH][:3] == counted[BRANCH][:3]
+    assert known[BRANCH][3] > counted[BRANCH][3]
     answer = Branch(BRANCH, "b" * 40, None, ())
 
     def refused() -> None:
         assert pulls_store.write_branch(writer, kept, answer, now, known={}).older
 
-    _each_call("an older answer refused under the row's lock", refused)
+    _from_the_first("an older answer refused under the row's lock", refused)
+
+
+def _from_the_first[T](label: str, call: Callable[[], T]) -> T:
+    """`_each_call`, whose first call is measured and printed as well (Review 2 of #5195); what that one answered. In
+    the test of every run `_each_call` judges no time, and neither does this (`planned`)."""
+    started = time.perf_counter()
+    found = call()
+    took = time.perf_counter() - started
+    print(f"ms first {label}: {took * 1000:.1f}")
+    assert _each_call is _once or took <= BOUND, f"{label} first call took {took * 1000:.1f} ms (ADR-1191)"
+    _each_call(label, call)
+    return found
 
 
 def _claims(writer: psycopg.Connection[Any], now: datetime) -> None:

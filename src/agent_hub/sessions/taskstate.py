@@ -33,14 +33,16 @@ lock after it, so with `FOR UPDATE` a writer that held the audit lock first and 
 insert while the insert waited for it (`tests/platform/hub/contexts/test_row_locks.py` keeps the rule).
 Both `refresh_task` and `close_task` end with the refresh of the task's attention record (`agent_hub.attention.store`,
 ADR-076), which takes the audit lock before the attention row. A task that `refresh_task` leaves `idle` is then booked
-as done when its agent reported so in the turn that ended (`agent_hub.tasks.completion.agent_done`, HOT-53); that
-close locks the task's session rows after the attention refresh took the audit lock, like a person's close and the
-system's (`complete_if_done`): the global audit lock serialises these writers, so the order adds no deadlock.
+as done when its agent reported so in the turn that ended (`agent_hub.tasks.completion.agent_done`, HOT-53); only the
+refresh of that turn's own end transition (`turns_ended`) books it without the device's proof that the close loses
+nothing, every other refresh asks for it (ADR-4681 section 8). That close locks the task's session rows after the
+attention refresh took the audit lock, like a person's close and the system's (`complete_if_done`): the global audit
+lock serialises these writers, so the order adds no deadlock.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -414,13 +416,15 @@ def refresh_task(
     scheduling_reason: str | None = None,
     reopen: bool = False,
     derived: Derived | None = None,
+    turns_ended: Collection[UUID] = (),
 ) -> TaskRow:
     """Derive and store the task state with its waits and the meaning of its sessions, touch `last_activity_at`, record
     the `task` frame (module docstring).
 
     `scheduling_reason` is the scheduler's reason while the main session waits for a device; without it a task that
     stays `scheduling` keeps its reason. A closed task is left alone unless `reopen` (a follow-up prompt). `derived`:
-    the derivation the caller read under the lock of the row (`settle_all`).
+    the derivation the caller read under the lock of the row (`settle_all`). `turns_ended`: the sessions whose turn ends
+    with the very transition this refresh follows (`agent_hub.sessions.transitions.record_all` alone names them).
     """
     if task.state == CLOSED and not reopen:
         attention.refresh(connection, task.id, now, effects)
@@ -444,10 +448,10 @@ def refresh_task(
     effects.org_frame(task.org_id, "task", rows.task_json(connection, task.id) or {})
     attention.refresh(connection, task.id, now, effects)
     if task.state == IDLE:
-        # the turn ended: the agent may have booked its task as done in it (HOT-53, `agent_hub.tasks.completion`)
+        # the task rests: its agent may have booked it as done in its last turn (HOT-53, `agent_hub.tasks.completion`)
         from agent_hub.tasks.completion import agent_done  # noqa: PLC0415 - the tasks area builds on this module
 
-        return agent_done(connection, task, now, effects) or task
+        return agent_done(connection, task, now, effects, turns_ended=turns_ended) or task
     return task
 
 

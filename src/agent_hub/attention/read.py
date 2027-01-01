@@ -8,10 +8,10 @@ active member with an unrevoked access; archived workgroups stay readable) - in 
   `needs_decision` (longest waiting first), `since DESC, task_id DESC` otherwise. Filters: `mine` (the records that
   wait for the caller: of the tasks the caller owns, except one that waits for a person its ref names, and those whose
   ref names the caller - `needs_decision/assigned`, a task captured for the person, ADR-351, and
-  `needs_decision/confirmation`, a send the person decides on, ADR-4759) and `since` (records that
-  entered their category at or after it). The cursor `next_before` has the form of the task lists
-  (`agent_hub.device.tasks.encode_cursor`: the `since` of the page's last row and its task ID) and continues in the
-  list order. The first page (without `before`) names the `total` of the list under all its filters, counted up to
+  `needs_decision/confirmation`, a send the person decides on, ADR-4759) and `since` (records whose
+  `since`, the beginning of the reason they name, is at or after it). The cursor `next_before` has the form of the task
+  lists (`agent_hub.device.tasks.encode_cursor`: the `since` of the page's last row and its task ID) and continues in
+  the list order. The first page (without `before`) names the `total` of the list under all its filters, counted up to
   `TOTAL_MAX` + 1, which says "more than `TOTAL_MAX`"; a later page names none.
   With `overview` instead of `category` the list holds the open tasks of one overview (`working`, `pending`,
   `unknown`, `waiting`, `no_agent`; `agent_hub.attention.derive.OVERVIEW`): the records of its categories without
