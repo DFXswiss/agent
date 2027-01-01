@@ -17,7 +17,7 @@ Amended on 2026-12-31 ([#4689](https://github.com/DFXswiss/agent/pull/4689)): th
 Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): half of the measuring VMs an organization may have are placed also while CI checks and test runs wait, so what waits never stops a run (point 12).
 Amended on 2026-12-31 ([#4811](https://github.com/DFXswiss/agent/pull/4811)): a device something waits for gets such a VM only when no measuring VM is there and none ended there within 60 seconds, so two of them never hold it in turns (point 12).
 Amended on 2026-12-31 ([#4804](https://github.com/DFXswiss/agent/pull/4804)): a run with a list the hub refused ends at once with a reason of its own (point 1).
-Amended on 2026-12-31 ([#4819](https://github.com/DFXswiss/agent/pull/4819)): a row that a line of develop the hub cannot read holds back, or that left the list on develop, is named as not finished with this reason, not as newer on develop; below a header it does not know nothing is entered, a CRLF is an ordinary line end, and only another run makes a row newer on develop, not another change of its line (points 7 and 8).
+Amended on 2026-12-31 ([#4819](https://github.com/DFXswiss/agent/pull/4819)): a row an unreadable line of develop holds back, or that left the list there, is named as not finished with this reason; below an unknown header nothing is entered, a CRLF is an ordinary line end, and only another run makes a row newer on develop (points 7 and 8).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no

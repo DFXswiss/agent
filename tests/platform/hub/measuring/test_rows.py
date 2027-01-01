@@ -276,25 +276,26 @@ def test_only_another_run_makes_a_test_run_newer_on_develop(end: str, run: str) 
 
 @ENDS
 @pytest.mark.parametrize(
-    ("was", "held", "becomes", "result", "kept"),
+    ("was", "held", "becomes", "kept"),
     [
-        ("", "", "", "fail", ""),
-        (SOON, SOON, SOON, "fail", SOON),
-        (SOON, SOON, "", "fail", ""),  # an entry took it back, so the new line has none
-        ("", SOON, "", "fail", SOON),  # somebody set, extended or took back the one in the line
-        (SOON, LATER, SOON, "fail", LATER),
-        (SOON, "", SOON, "fail", ""),
-        ("", SOON, "", "pass", ""),  # a good result ends it
-        (SOON, LATER, "", "pass", ""),
+        ("", "", "fail,", "fail,"),
+        (SOON, SOON, f"fail,{SOON}", f"fail,{SOON}"),
+        (SOON, SOON, "fail,", "fail,"),  # an entry took it back, so the new line has none
+        ("", SOON, "fail,", f"fail,{SOON}"),  # somebody set, extended or took back the one in the line
+        (SOON, LATER, f"fail,{SOON}", f"fail,{LATER}"),
+        (SOON, "", f"fail,{SOON}", "fail,"),
+        ("", SOON, "pass,", "pass,"),  # a good result ends it
+        (SOON, LATER, "pass,", "pass,"),
     ],
 )
 def test_the_ignore_of_such_a_line_is_the_one_develop_has_now(
-    end: str, was: str, held: str, becomes: str, result: str, kept: str
+    end: str, was: str, held: str, becomes: str, kept: str
 ) -> None:
-    """The name is written in another way, so the line is never the one from before."""
-    renewed = change("a", f"a,{OLD},1.5,2,pass,{was}", f"a,{AT},1.7,4,{result},{becomes}")
+    """The name is written in another way, so the line is never the one from before. `becomes` and `kept` are the result
+    with the ignore."""
+    renewed = change("a", f"a,{OLD},1.5,2,pass,{was}", f"a,{AT},1.7,4,{becomes}")
     carried = carry(f'{HEAD.strip()}{end}"a",{OLD},1.5,2,pass,{held}{end}', [renewed], entries=True)
-    assert carried.text == f'{HEAD.strip()}{end}"a",{AT},1.7,4,{result},{kept}{end}'
+    assert carried.text == f'{HEAD.strip()}{end}"a",{AT},1.7,4,{kept}{end}'
     assert (carried.newer, carried.refused, carried.unreadable) == ((), (), ())
 
 

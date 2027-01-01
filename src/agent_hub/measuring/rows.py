@@ -55,27 +55,23 @@ def carry(text: str, changes: Iterable[Change], *, entries: bool) -> Carried:
         header, at = lists.header(change.list, plain[0]), places.get(change.was)
         if at is None:
             at = _standing(plain, named.get(change.entry, ()), change)
+        held = None if at is None else plain[at]
         if at is None and change.entry not in named and _in(odd, change.entry):
             unreadable.append(change)
         elif at is None and change.entry in named:
             newer.append(change.entry)
         elif at is None and not (entries and _never(change.was)):
             gone.append(change)
-        elif header is None:
+        elif header is None or (
+            held is not None and held != change.was and not _formed(change.list, held, len(header))
+        ):
             unreadable.append(change)
-        elif at is None or plain[at] == change.was:
-            if not _fits(change, len(header), new=at is None):
-                refused.append(change)
-            elif at is None:
-                added.append(change)
-            else:
-                lines[at] = change.becomes + lines[at][len(plain[at]) :]
-        elif not _formed(change.list, plain[at], len(header)):
-            unreadable.append(change)
-        elif not _formed(change.list, change.becomes, len(lists.HEADERS[change.list])):
+        elif (line := _line(held, change, len(header))) is None:
             refused.append(change)
+        elif at is None:
+            added.append(change)
         else:
-            lines[at] = _onto(plain[at], change) + lines[at][len(plain[at]) :]
+            lines[at] = line + lines[at][len(plain[at]) :]
     for change in added:
         _insert(lines, change, apart="" in plain[1:-1])
     return Carried("\n".join(lines), tuple(newer), tuple(refused), tuple(unreadable), tuple(gone))
@@ -110,6 +106,14 @@ def _formed(name: str, line: str, columns: int) -> bool:
     width = len(form.header)
     known = (width - 1, width, width + len(form.fixed))
     return found is not None and len(found) in known and len(found) <= max(columns, width)
+
+
+def _line(held: str | None, change: Change, columns: int) -> str | None:
+    """The line the list gets for the change below a header of so many `columns`, None when it takes none. `held` is the
+    line of the row there, None for a row without one."""
+    if held is None or held == change.was:
+        return change.becomes if _fits(change, columns, new=held is None) else None
+    return _onto(held, change) if _formed(change.list, change.becomes, len(lists.HEADERS[change.list])) else None
 
 
 def _onto(held: str, change: Change) -> str:
