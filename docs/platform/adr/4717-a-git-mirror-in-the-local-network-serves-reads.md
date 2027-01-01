@@ -157,7 +157,8 @@ There is no cache and no other state on the device.
 The hub decides whether an operation reads from the mirror: it gives a ticket or none, and a runner without a ticket never asks the mirror.
 The order of the operation is to read a commit of GitHub; the mirror is a nearer copy the hub offers for it, and the read from GitHub after a failed read from the mirror is that same order carried out, not a rule the device chose.
 The check of every object is the device's protection against a source it does not trust, which E-76 leaves on the device.
-The bounds of the mirror read (`agent_runner.github.gitmirror`), the bound of the bundle check (`gitwhole.SECONDS`) and the two checks at once (`gitwhole.CHECKS`) are fixed values in the runner's code, the same for every device; the time bounds are listed as values of the transport in `tests/platform/runner_decisions/not-decisions.json`. No device sets or tunes them.
+The bounds of the mirror read (`agent_runner.github.gitmirror`), the bound of the bundle check (`gitwhole.SECONDS`) and the two checks at once (`gitwhole.CHECKS`) are fixed values in the runner's code, the same for every device; the time bounds are listed as values of the transport in `tests/platform/runner_decisions/not-decisions.json`.
+No device sets or tunes them.
 `gitwhole.CHECKS` is a bound that protects the device, not a value of the transport, and is not in that list.
 None of these values is sent by the hub today: they stand in the runner's code and not in the hub's answer.
 
@@ -169,7 +170,9 @@ A runner device gets no new software, service or state with this change; the rea
 The mirror reads GitHub beside the central synchronisation, and point 1 of E-93 covers these reads by its wording.
 They are its fetches of the Git objects and refs of the covered repositories - at its start, after a signal of the hub, in its regular comparison and for a missing commit - and, when an App is configured, its requests for an installation token per covered repository.
 This is a gap of the built state against E-93, not an exception: this record claims none, and only the owner decides one (point 9).
-The gap stands in the row "E-93" of the open deviations of [KONZEPT](../KONZEPT.md#d-offen), beside the reads of whole commits the runners make today, which stay as the fallback.
+The gap stands in the row "E-93" of the open deviations of [KONZEPT](../KONZEPT.md#d-offen), beside the reads of whole commits the runners make today.
+Those stay: as the fallback, and as the only path for a repository that is not covered, for a device of an organization and for a hub without an origin of the mirror.
+The mirror reads while its service runs, also after the hub no longer names its origin; only a stopped service reads nothing.
 [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) leaves the transfer of content where it is; it does not place it outside E-93.
 The mirror holds no data of pull requests, reviews or checks and answers no question about them, so it is no second source of what the agent database holds.
 

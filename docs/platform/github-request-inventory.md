@@ -70,6 +70,8 @@ Every request to GitHub leaves through one of these functions, and each part lis
 | CI setup | `agent_runner/ci/setup.py` `AppApi._request` | an operator's command |
 | Central builds | `agent_runner/central/buildrun.py` `AppReads._client`, `central/external.py` `Git.run` | a build's reads and its Git fetch |
 | Other components | listed in [other-components.md](github-request-inventory/other-components.md) | the legacy CLI's guard reads and the workflows' own calls |
+| Git mirror | `agent_gitmirror/store.py` `Store._fetch` | the Git fetch of a covered repository's objects and refs (ADR-4717, added on 2027-01-01) |
+| Git mirror | `agent_gitmirror/apptoken.py` `AppTokens._mint` | one installation token per covered repository, when an App is configured |
 
 - The web client calls no address of GitHub; [other-components.md](github-request-inventory/other-components.md) holds the proof by search.
 - The modules that mention GitHub and send nothing are named in each part, so a reviewer can tell a missing row from a module without a request.

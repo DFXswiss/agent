@@ -5392,8 +5392,11 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     `measuring.source` holt je Repository einer Mess-VM den kurzlebigen Link zum Herunterladen des Commits; er ist kein gespeicherter Stand von GitHub, und auf diesem Weg erreicht kein Code den Hub.
     `pulls.skips` lädt nach einem neuen Commit, höchstens alle drei Stunden, das Archiv eines Core-Repositorys und zählt die im Code übersprungenen Tests ([ADR-3234](adr/3234-ignored-measurements-and-tests-per-repository.md)).
     Der Code geht dabei nur durch den Arbeitsspeicher; gespeichert werden Pfad, Zeile und Art ([E-67](#e-67)).
-    Der Git-Spiegel im lokalen Netz ([ADR-4717](adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)) liest GitHub neben der zentralen Synchronisierung: Er holt die Git-Objekte und Refs der abgedeckten Repositories beim Start, nach einem Signal des Hubs, im regelmässigen Abgleich und für einen fehlenden Commit, und er fordert je abgedecktem Repository ein Installations-Token an, wenn eine App konfiguriert ist.
-    Solange kein Spiegel konfiguriert ist, liest er nichts; die Lesung ganzer Commits durch die Runner bei GitHub bleibt daneben bestehen, als Rückfall.
+    Der Git-Spiegel im lokalen Netz ([ADR-4717](adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)) liest GitHub neben der zentralen Synchronisierung.
+    Er holt die Git-Objekte und Refs der abgedeckten Repositories beim Start, nach einem Signal des Hubs, im regelmässigen Abgleich und für einen fehlenden Commit.
+    Ist eine App konfiguriert, fordert er je abgedecktem Repository ein Installations-Token an.
+    Er liest, solange sein Dienst läuft, auch nachdem der Hub seine Adresse nicht mehr nennt; ohne laufenden Dienst liest er nichts.
+    Die Lesung ganzer Commits durch die Runner bei GitHub bleibt daneben bestehen: als Rückfall, und als einziger Weg für nicht abgedeckte Repositories, für Geräte einer Organisation und für einen Hub ohne Adresse des Spiegels.
     Gebaut ist [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) Teil 1: die gespeicherte Entscheidung je offenem Pull Request der koordinierten Core-Repositories und ihre periodische Neubewertung aus der Agent-Datenbank, nur hinter dem Schalter `e93_agent_db_authority` (seine Umgebungen stehen in `src/agent_hub/features.json`).
     Sie bewertet die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, nicht die Bedingungen eines einzelnen Merge-Auftrags (Herkunft des Auftrags, eigene Merge-Kriterien der Arbeitsgruppe, Berechtigung, Sperre, gebundener Commit).
     Kein Verbraucher liest sie, die Agent-API bietet sie nur hinter dem Schalter `pull_decision_read` an, und die Repositories nur der Übersicht haben keine.
