@@ -36,10 +36,12 @@ voids the booking of a request the runner ends, in the same outbox item).
 
 Last, every pass compares the stored task states with the derivation (`settle_lagging`, ADR-4581): a task with a
 running operation whose stored `idle` or `working` disagrees with `works_sql`. The states follow a device that goes
-away or returns by the signal of that change (`agent_hub.sessions.signals`), at once; the comparison stands beside
-that path, derives again what it still finds and logs each task it corrected, once and after its commit: a task that
-path lost, or one whose device's offline time a heartbeat cleared, for which there is no signal by decision
-(`settle_lagging`). It reads without a lock, one statement that starts from the running operations, and takes the audit
+away or returns by the signal of that change (`agent_hub.sessions.signals`), at once, also a device whose offline
+time a heartbeat cleared (`agent_hub.stream.presence.Heartbeat.returned`); the comparison stands beside that path,
+derives again what it still finds and logs each task it corrected, once and after its commit, as a task that path
+lost (`settle_lagging`). It compares the stored task state alone: a task without a running operation whose session is
+being woken (ADR-4685) changes only its attention record with its device, is not found here and follows by the signal.
+It reads without a lock, one statement that starts from the running operations, and takes the audit
 lock with a try only when it found a task; at most `BATCH` tasks per pass, the rest in the next one, so more than
 `BATCH` such tasks or a held audit lock take several passes.
 
@@ -258,13 +260,16 @@ def settle_lagging(context: Any) -> int:
     """The comparison beside the event path (ADR-4581): derive again the tasks whose stored state no longer follows
     their running operations. Whether an operation counts depends on the device of its session; the subscriber of
     `device.presence` and `device.retired` settles those tasks when the device changes
-    (`agent_hub.sessions.signals`). A task corrected here is therefore one of two: one that path lost - a hub process
-    that ended before the work ran, or a state stored before ADR-4581 -, which is a defect of that path, or one whose
-    device's offline time a heartbeat cleared (`agent_hub.stream.presence.heartbeat`; only a connect through a hub
-    process of an older release leaves such a time on the row of a device whose connection lives). For the second
-    there is no signal by decision, so the comparison is its only path and its correction no defect (ADR-4581
-    section 1; the code pull request of rule E-106 decides what a returned device means for a task). The comparison
-    cannot tell the two apart, so its log line names both under one metric (`LAGGING_METRIC`).
+    (`agent_hub.sessions.signals`): a disconnect, a connect, a retirement, and a heartbeat that clears an offline time
+    left on the device row (`agent_hub.stream.presence.Heartbeat.returned`). Every such change has its signal, so a
+    task corrected here is one that path lost - a hub process that ended before the work ran, a batch that failed, or
+    a state stored before ADR-4581 -, which is a defect of that path and logged as one (`LAGGING_METRIC`, ADR-4581
+    section 1).
+
+    The search starts from the running operations and compares the stored task state, so it does not find a task
+    without a running operation whose session on the device is being woken (ADR-4685): the state of such a task does
+    not depend on the device, only its attention record does (`blocked/wake_pending` or `blocked/wake_unknown`), and
+    that record follows by the signal alone (`agent_hub.sessions.signals.DEVICE_TASKS`).
 
     At most `BATCH` tasks a pass, found without a lock and settled under the audit lock, which is only tried: while
     another transaction holds it, the pass leaves them to the next one and logs nothing. How many it corrected.
@@ -287,8 +292,8 @@ def settle_lagging(context: Any) -> int:
     effects.flush()
     if corrected:
         LOG.warning(
-            "metric %s tasks=%s: the stored state did not follow a device: the event path lost it, or a heartbeat"
-            " cleared the offline time of the device, for which there is no event by decision (ADR-4581 section 1)",
+            "metric %s tasks=%s: the stored state did not follow a device and the event path lost it, a defect of"
+            " that path (ADR-4581 section 1)",
             LAGGING_METRIC,
             ",".join(str(task) for task in corrected),
         )
