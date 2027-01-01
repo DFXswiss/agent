@@ -278,10 +278,10 @@ def test_a_commit_carries_the_execute_bits_of_its_parent_only_where_the_director
 
         async with ck.pk.env.pool.connection() as conn:
             await gittree.record_checkout(conn, sid, replace(base(), executable=known))
-        assert await executable(modes=True) == {"src/module_1.py", "new.sh"}
+        assert await executable(modes=True) == frozenset({"src/module_1.py", "new.sh"})
         assert await executable(modes=False) is None  # the workspace holds other modes than git
         listed = {"parent_files": dict(base().files), "parent_executable": frozenset({"src/module_2.py"})}
-        assert await executable("9" * 40, modes=True, **listed) == {"src/module_2.py", "new.sh"}
+        assert await executable("9" * 40, modes=True, **listed) == frozenset({"src/module_2.py", "new.sh"})
         async with ck.pk.env.pool.connection() as conn:
             await gittree.record_checkout(conn, sid, base())  # a row of before the column
         assert await executable(modes=True) is None
