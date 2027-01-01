@@ -43,7 +43,7 @@ from agent_hub.errors import HubError
 from agent_hub.mergepolicy import constraints, engine, tree
 from agent_hub.mergepolicy.kept import UNPUBLISHED
 from agent_hub.merging import policy
-from agent_hub.merging.requests import PULL_OFF
+from agent_hub.merging.requests import PULL_OFF, settings_of
 from agent_hub.orgs import rights
 from agent_hub.pulls import leftovers
 from agent_hub.records.lists import DECIDING
@@ -128,14 +128,15 @@ REVIEWS = (
 WORKGROUP = (
     # the nine columns of `constraints.KEPT`, by the workgroup instead of by a merge request
     "SELECT %(base)s::text, c.scope_seq, c.passed_verdicts, c.checks_green, c.github_approvals, c.protected_branches,"
-    " (SELECT n.newest_seq FROM hub.wg_merge_constraints_state n WHERE n.wg_id = %(wg)s),"
+    " " + constraints.SELECTED.format(wg="%(wg)s") + ","
     " c.disputed_at IS NOT NULL, c.separate_duties,"
     " COALESCE(s.enabled, true),"
     " EXISTS (SELECT 1 FROM hub.credential k JOIN hub.github_enablement g ON g.identity_id = k.id"
     " AND g.wg_id = %(wg)s WHERE k.id = s.identity_id AND k.kind = 'github' AND k.owner_kind = 'org'"
     " AND k.owner_id = %(org)s)," + PULL_OFF + ","
-    " (SELECT COALESCE(jsonb_agg(l.conditions), '[]'::jsonb) FROM hub.pr_link_auto_merge l"
-    " WHERE l.repo_id = %(repo_id)s AND l.number = %(number)s AND l.wg_id = %(wg)s AND l.setting <> 'off'),"
+    " (SELECT COALESCE(jsonb_agg(l.conditions), '[]'::jsonb) FROM "
+    + settings_of("%(repo_id)s", "%(number)s")
+    + " l WHERE l.wg_id = %(wg)s AND l.setting <> 'off'),"
     " EXISTS (SELECT 1 FROM hub.auto_merge_order o JOIN hub.task t ON t.wg_id = o.wg_id AND t.owner_id = o.person_id"
     " JOIN hub.core_pull_task ct ON ct.task_id = t.id AND ct.repo_id = %(repo_id)s AND ct.number = %(number)s"
     " WHERE o.wg_id = %(wg)s AND o.ended_at IS NULL AND o.repo = %(repo)s AND o.base = %(base)s"

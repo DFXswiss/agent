@@ -287,7 +287,8 @@ TABLES = {
     # 20261231221100_workvm_unheard: the failures of a work VM its session did not get, for the next call
     "workvm_unheard": ["workvm_id", "kind", "message", "failed_at"],
     # 0043 (HOT-37, ADR-111): what of a session's repository directories is already in git
-    "git_tree": ["session_id", "dir", "commit_sha", "repo", "branch", "files", "pushed", "updated_at"],
+    # 20270101173843_git_tree_executable (ADR-4681) adds executable, NULL where the modes are not known
+    "git_tree": ["session_id", "dir", "commit_sha", "repo", "branch", "files", "pushed", "updated_at", "executable"],
     # 0006 (RUN-09): the last response number of a device request
     "device_request": ["id", "kind", "user_id", "state", "updated_at", "last_seq"],
     # 0002 (RUN-04): latest profile events for the harness context of a session; 0009 (KOR-03): keyed per scope
@@ -1042,7 +1043,7 @@ def test_the_skill_settings_migration_pulls_the_org_scopes_again(runner_dsn: str
 
 
 def test_the_creation_migration_keeps_what_older_operations_may_have_sent(runner_dsn: str, tmp_path: Path) -> None:
-    """`20270101094500_creation_post` and `20270101124500_creation_post_repeated`: a creation of before is the `POST`
+    """`20270101094500_creation_post` and `20270101124537_creation_post_repeated`: a creation of before is the `POST`
     that opened its pull request, and an operation that may have sent one without its answer is `unknown`, whatever its
     failure or its result says; one that found the pull request open at its first attempt, or that its checks refused,
     sent none. Repository, head and base are those its checks passed on; the head is GitHub's label, also of a fork."""
@@ -1104,12 +1105,12 @@ def test_the_creation_migration_keeps_what_older_operations_may_have_sent(runner
 
 
 def test_the_second_creation_migration_leaves_what_ran_after_the_table(runner_dsn: str, tmp_path: Path) -> None:
-    """`20270101124500_creation_post_repeated` on a store that used the table already: an operation from after it sent
+    """`20270101124537_creation_post_repeated` on a store that used the table already: an operation from after it sent
     what its rows say, so a failed one without a row sent none, and a kept row stays as it is."""
     early = tmp_path / "early"
     early.mkdir()
     for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
-        if path.name < "20270101124500_":
+        if path.name < "20270101124537_":
             (early / path.name).write_bytes(path.read_bytes())
     migrate(runner_dsn, early)
     none, lost = uid(), uid()

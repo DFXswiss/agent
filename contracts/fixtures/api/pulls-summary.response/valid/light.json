@@ -68,7 +68,21 @@
                     8
                   ],
                   "pulls_total": 2,
-                  "pulls_unnamed": 0
+                  "pulls_unnamed": 0,
+                  "repair": {
+                    "state": "ordered",
+                    "reason": "failed_check",
+                    "since": "2026-12-31T01:12:05.000Z",
+                    "attempt": 1,
+                    "attempts": 3,
+                    "task": {
+                      "id": "01a2742e-0000-7000-8000-000000000002",
+                      "number": 12
+                    },
+                    "run_id": null,
+                    "pull": null,
+                    "shares": null
+                  }
                 }
               ]
             }
@@ -108,7 +122,12 @@
         "release": 0,
         "open_issues": 2
       },
-      "ignored": 0
+      "ignored": 0,
+      "repair_owner": {
+        "owner_id": "01a2742e-0000-7000-8000-000000000003",
+        "wg_id": "01a2742e-0000-7000-8000-000000000004",
+        "set_at": "2026-12-30T12:00:00.000Z"
+      }
     }
   ],
   "totals": {

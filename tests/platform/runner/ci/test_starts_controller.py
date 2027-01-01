@@ -2480,6 +2480,36 @@ def test_a_start_an_older_ledger_kept_without_its_workgroup_counts_for_the_one_t
     assert control.bearers == {KEY: (SHA, {"lint": WG})}
 
 
+def test_a_start_placed_after_the_update_orders_no_check_that_began_for_it_already(tmp_path: Path) -> None:
+    """Review 2 of #5085: the older controller asked `taken`, the check began for the start (`StartIntent.served`) and
+    the answer was lost. Placing the start in the workgroup the hub names emptied that note with the end, so the
+    confirmed start ordered the check a second time. The note stays, and the start is confirmed without a new run."""
+    control, link, _github, clock, _logs = _setup(tmp_path)
+    link.fits = dict(NO_ROOM)
+    link.hub.starts[START] = start(checks=("lint",))
+    _ticks(control, clock, 3)
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    link.lose = 1
+    _ticks(control, clock, 1)
+    intent = control.start_intents[THIRD]
+    assert intent.end == "taken"
+    link.fits = {}
+    for _ in range(2):
+        _tick(control, poll=False)
+        clock[0] += 10.0
+    assert intent.served == ("lint",)
+    _end_lint(link, "cancelled")
+    _tick(control, poll=False)
+    # as the older controller kept it: of ADR-4463 and without its workgroup, and the hub recorded no end of it
+    intent.poll_only = True
+    assert intent.unplaced
+    link.hub.ended.pop(THIRD, None)
+    link.hub.starts[THIRD], link.beyond = outside_start(THIRD, wg=WG, by_admin=True), {THIRD}
+    _ticks(control, clock, 5)
+    assert THIRD not in control.start_intents
+    assert (link.hub.ended[THIRD][:2], _lints(link)) == (("taken", None), 1)
+
+
 def test_a_start_an_older_ledger_kept_without_its_workgroup_is_left_out_when_the_hub_names_none(
     tmp_path: Path,
 ) -> None:

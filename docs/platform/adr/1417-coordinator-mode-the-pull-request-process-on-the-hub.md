@@ -886,6 +886,8 @@ This amends the addendum "The hub leads every pull request": what it says for th
   Without either sign Review 2 waits for the light checks as always.
   A head without a change is observed again (`observe`) and gets no review.
   So is a new head whose changed files are not counted yet: it waits for the count as every new head does.
+  The same holds for the head of the unreadable state itself when that state names exactly this pull request, was only observing it and names no job, no run and no start of a review, and while no review runs that may be for it.
+  A review the session started itself is such a review as well, also while it waits for a device.
   What reads by itself stays: the rounds and their total (ADR-4718), and for the same head its carried reviews, its scope, the hub's own writes, its closing step, its age in the queue for the heavy runs and its wait for a red base.
   The last two go on through the same pass: the queue reads that age for the place it gives (`store.Decision.start`), and the wait keeps its start, the time used before and the red checks of the base it knew.
   A job `closing` no session got is lost with the state, so the head does not count as closed and the job comes again.
@@ -895,6 +897,7 @@ This amends the addendum "The hub leads every pull request": what it says for th
   A state without a readable repository or number passes on neither its reviews nor its scope nor its writes.
   It may still be of this pull request, so a review of its head counts as one that may be running, and none is ordered twice.
   A head it calls closed then still gets no second closing job, unless the hub's closing record alone counts, which no comment can repeat.
+  Known limit: while the hub does not lead and comments decide, such a head stays `done` without a further job until its next push, because the job `ask` of a finished head exists only while the hub leads.
   A job `write_back` no session got comes again as well: its write counts as not given back yet.
   A pull request that was closed meanwhile becomes `closed`, and one the task no longer has is dropped.
   A hand-back is given once more, because nothing else continues that pull request; while it waits for another job it stays given up and its failures stay counted.

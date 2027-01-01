@@ -939,6 +939,26 @@ describe('slice pulls', () => {
     expect('fork' in shown()).toBe(false);
   });
 
+  it('takes the fork of a row as the hub answered it over a frame that said it while the list was read', () => {
+    // review 1 of DFXswiss/agent#4630 asked for the case of a frame with `fork: true` during a read of the list; the
+    // rule the merge settled on is the one of every part of a row: the row of the read stands, and the hub's frame
+    // `pr_links`, which follows the commit that stored the mark, begins the read that brings it
+    const store = createStore();
+    const key = listKey(WGID, null);
+    const shown = () => store.getState().pulls.links[`${WGID} 1 a`]!;
+    listPage(store, key, [link('a')], null, true);
+    listLoading(store, key);
+    applyFrame(store, 'pr_watch', { wg_id: WGID, epoch: 1, tag: 'a', watch: null, untold: null, fork: true }, 0);
+    // shown at once, while the read runs
+    expect(shown().fork).toBe(true);
+    // the read began before the hub stored the mark, so its row has none
+    listPage(store, key, [link('a')], null, true);
+    expect('fork' in shown()).toBe(false);
+    // the read the frame `pr_links` began answers the stored mark
+    listPage(store, key, [{ ...link('a'), fork: true }], null, true);
+    expect(shown().fork).toBe(true);
+  });
+
   it('sets and clears the untold of a link from the pr_watch frame (ADR-608, the bound)', () => {
     // review 1 of the bound, round 2, defect 1: the frame carried only `watch`, so a told link kept its old reason
     const store = createStore();

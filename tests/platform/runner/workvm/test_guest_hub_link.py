@@ -17,7 +17,6 @@ from typing import Any
 import pytest
 
 from agent_runner.relay.grants import TOKEN_RE
-from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.vm import guest_hub
 from agent_runner.workvm import jobs, service
@@ -439,9 +438,8 @@ def test_the_end_of_a_vm_is_sent_and_a_hub_without_the_route_is_no_failure() -> 
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    return World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path) -> World:
+    return World(dsn=migrated_dsn, tmp=tmp_path)
 
 
 @pytest.mark.parametrize("named", [True, False], ids=["named", "not-named"])

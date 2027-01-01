@@ -95,7 +95,8 @@ record of rule 2b (ADR-4759):
    `blocked/pulls_unheard`; a task whose instruction waits for a suspended subagent until a used-up model quota is free
    and whose state names no wait for it (`Inputs.instruction_until`) → `blocked/quota_wait` (ref: the main session)
    with that time; a task whose main session the hub could not wake for the end of a step it waited for
-   (`Inputs.wake_undelivered`, ADR-4685: the hub's attempts are used up and the session began no turn since) →
+   (`Inputs.wake_undelivered`, ADR-4685: the hub's attempts are used up, nothing proves since that the session was told
+   and it began no turn since but those of the platform's prompts) →
    `blocked/wake_undelivered` (ref: the main session); a task whose live main session is being woken for the end of a
    step (`Inputs.wake_since`, ADR-4685: the hub's attempts still run) → `blocked/wake_pending` (ref: the main session),
    or `blocked/wake_unknown` while the session's device is offline or retired, since nobody knows then what the session
@@ -428,12 +429,13 @@ RESTING: frozenset[Outcome] = frozenset({(DONE, IDLE), ENDED_EARLY, *((BLOCKED, 
 """The records of `RESTS`."""
 WAKE_UNDELIVERED: Outcome = (BLOCKED, "wake_undelivered")
 """Rule 6 (ADR-4685): a step the idle task waited for ended, and the hub could not wake its main session for it within
-its attempts (`agent_hub.notifications.steps`); the reason is stored on the ping. The next turn of the session ends
-it."""
+its attempts (`agent_hub.notifications.steps`); the reason is stored on the ping. A late acknowledgement, a read of the
+step or the next turn that no prompt of the platform began ends it."""
 WAKE_PENDING: Outcome = (BLOCKED, "wake_pending")
 """Rule 6 (ADR-4685, KONZEPT E-106): a step the idle task waited for ended, and the hub is waking its main session for
-it. No agent works yet and the task is not finished: a wait of its own, which ends with the session's next turn or, once
-the attempts are used up, as `WAKE_UNDELIVERED`."""
+it. No agent works yet and the task is not finished: a wait of its own, which ends when the session's device confirms
+the wake or, once the attempts are used up, as `WAKE_UNDELIVERED`. A turn the hub heard of since does not end it: it may
+be one of before the wake."""
 WAKE_UNKNOWN: Outcome = (BLOCKED, "wake_unknown")
 """The same while the device of the main session is offline or retired: whether the agent works is unknown."""
 WAKES = frozenset({WAKE_PENDING, WAKE_UNKNOWN})
@@ -678,9 +680,10 @@ HUB_NEXT = (HUB_WORKS, HUB_CONTINUES, HUB_PERSON, HUB_MERGES, HUB_WATCHES, HUB_N
 gets a prompt nobody took yet or may still be woken for a result it has not read (`RESULT_UNREAD`), or which the hub is
 about to book as finished), `person` (a person has the next step),
 `merges` (the hub merges the pull request), `watches_pull` (the hub follows the resting task's open pull request),
-`nothing` (the hub starts nothing by itself) and `unknown` (nobody knows: the device it depends on is silent, or its
-runner does not say whether a test runs, `Inputs.untold`; also a record not derived since the column exists, for which
-nothing is stored)."""
+`nothing` (the hub starts nothing by itself; a task that rests may still be closed by it once its result counts as
+delivered, `agent_hub.tasks.delivered`, which nobody knows before) and `unknown` (nobody knows: the device it depends on
+is silent, or its runner does not say whether a test runs, `Inputs.untold`; also a record not derived since the column
+exists, for which nothing is stored)."""
 UNNAMED_REASONS = frozenset({IDLE, "pull_late_silent", "pull_undecided", "pull_unread"})
 """The reasons that do not say why a task stands still (ADR-4783): with open work such a record is a standstill without
 a named reason. The reasons of `working` are not among them: such a task works and stands nowhere (`Inputs.works`), and
@@ -875,8 +878,8 @@ class Inputs:
     unsaved: str | None = None
     """What a close of the idle task that rested as long may lose, one of `UNSAVED` (rule 6, ADR-4681 section 8)."""
     wake_undelivered: bool = False
-    """The hub gave up waking the main session for the end of a step, and the session began no turn since (ADR-4685,
-    rule 6)."""
+    """The hub gave up waking the main session for the end of a step, nothing proves that it was told, and it began no
+    turn since but those of the platform's prompts (ADR-4685, rule 6)."""
     wake_since: datetime | None = None
     """Since when the hub is waking the live main session: the end of the oldest step whose wake its device has not
     confirmed (ADR-4685, rule 6), None while it is not."""
@@ -1164,7 +1167,9 @@ def hub_next(inputs: Inputs, record: Attention) -> str | None:
     unread = (record.category, record.reason) == RESULT_UNREAD
     waiting = record.wait_until is not None or word == "paused" or unread
     placed_later = inputs.task_state in ("scheduling", "starting")  # the scheduler tries again by itself
-    if record.category not in (BLOCKED, DONE) or waiting or placed_later:
+    # the hub hands a waiting prompt to the session of a stuck task, or of one whose end is not proven, as to any other
+    handed_on = record.category == BLOCKED and inputs.prompt_waits
+    if record.category not in (BLOCKED, DONE) or waiting or placed_later or handed_on:
         # what it waits for depends on a device: of a silent one nobody knows whether it goes on
         return HUB_CONTINUES if inputs.silent_since is None else HUB_UNKNOWN
     # a blocked one is stuck, or its end is not proven (`UNPROVEN`): whether a guard of its pull request wakes it

@@ -15,6 +15,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub import signals
+from agent_hub.attention import signals as attention_signals
 from agent_hub.attention.derive import agent_state
 from agent_hub.crypto.encoding import format_time
 from agent_hub.notifications import rules
@@ -491,6 +492,30 @@ def test_a_meaning_skipped_for_a_held_session_is_written_by_the_comparison(situa
     assert operation_jobs.settle_lagging(context) == 0
 
 
+def test_a_held_subagent_whose_device_went_silent_is_not_counted_as_active(situation: Situation) -> None:
+    """Review 2 of #5165: another transaction holds the row of a working subagent while its device goes silent. The
+    task is derived as unknown, the meaning `work` stays on the held session, and the record refreshed in the same
+    step still counts no active subagent."""
+    task, _session, child = _helped(situation)
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.subagents_active) == (("working", "subagents"), 1)
+    situation.hub.clock.advance(60)
+    silent = situation.hub.clock()
+    with situation.hub.pool.connection() as holder, holder.transaction():
+        situation.desk.execute(
+            "UPDATE hub.device SET offline_since = %s WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",
+            *(silent, child),
+        )
+        holder.execute("SELECT 1 FROM hub.session WHERE id = %s FOR NO KEY UPDATE", (child,))
+        _derive(situation, task)
+        assert _state(situation, task) == ("unknown", "device_silent")
+        assert situation.desk.rows("SELECT meaning ->> 'kind' FROM hub.session WHERE id = %s", child) == [("work",)]
+        record = situation.record(task)
+        assert record is not None
+        assert (record.kind, record.subagents_total, record.subagents_active) == (("unknown", "device_silent"), 1, 0)
+
+
 def test_the_stop_that_still_holds_gives_the_task_its_time(situation: Situation) -> None:
     task, session = situation.working()
     situation.hub.clock.advance(1)
@@ -531,6 +556,28 @@ def test_the_comparison_names_a_stop_whose_continuation_was_never_reported(situa
     assert record is not None
     assert (record.kind, record.since) == (("needs_decision", "model_refused"), stopped)
     assert _word(situation, task) == "question"
+    assert operation_jobs.settle_lagging(context) == 0
+
+
+def test_the_task_rests_in_the_step_that_names_its_stop_for_a_person(situation: Situation) -> None:
+    """Review 2 of #5165: once the last time of a continuation has passed, the job of the times settles the task
+    together with its record. No reader finds a task that still waits beside a record that asks a person, and the
+    comparison of the operations' job has nothing to correct."""
+    task, session = situation.working()
+    situation.hub.clock.advance(60)
+    situation.step(session, "idle", "model_overloaded")
+    stopped = situation.hub.clock()
+    context = situation.hub.app.state.hub
+    assert (_state(situation, task), situation.kind(task)) == (("pending", "model_retry"), ("blocked", "model_retry"))
+    assert attention_signals.follow_times(context) == 0  # the report of the continuation is still expected
+    assert _state(situation, task) == ("pending", "model_retry")
+    situation.hub.clock.advance(int(STOP_REPORT_WAIT.total_seconds()) + 1)
+    assert attention_signals.follow_times(context) == 1
+    found = situation.desk.rows("SELECT state, state_reason, waits FROM hub.task WHERE id = %s", task)
+    assert found == [("idle", "model_overloaded", [])]
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.since) == (("needs_decision", "model_refused"), stopped)
     assert operation_jobs.settle_lagging(context) == 0
 
 
