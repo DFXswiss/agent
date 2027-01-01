@@ -8,7 +8,8 @@
 - Without an exchange rate a charge is stored in dollars alone.
 - A charge the key refuses adds to no sum, also among good ones.
 - The tokens of `usage` items are charged in the same statement, as their items charged them one by one, and share a
-  part with events and reports, at most `process.USAGE_MOST` of them; two devices that do so for the same persons never wait for each other in a circle.
+  part with events and reports, at most `process.USAGE_MOST` of them; two devices that do so for the same persons
+  never wait for each other in a circle.
 """
 
 from __future__ import annotations
