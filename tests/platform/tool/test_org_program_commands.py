@@ -624,17 +624,21 @@ def test_the_page_of_a_login_is_answered_to_an_agent_that_asks_for_it(
     assert shown["secret_fields"] == ["address", "code"]
     assert shown["waiting_for"] == signinpage.WAITING["authorize"]
     texts = json.dumps({name: value for name, value in shown.items() if name not in ("address", "code")})
-    assert address not in texts and code not in texts
+    assert address not in texts
+    assert code not in texts
     assert "subscriptions login --request r1 --wait 120" in shown["next"]
     out = tmp_path / "page.json"
     filed = _run(found, *argv, "--out", str(out))
-    assert address not in json.dumps(filed) and code not in json.dumps(filed)
+    assert address not in json.dumps(filed)
+    assert code not in json.dumps(filed)
     assert filed["page"] == {"path": str(out), "fields": ["address", "code"]}
     assert json.loads(out.read_text(encoding="utf-8")) == {"address": address, "code": code}
     assert stat.S_IMODE(out.stat().st_mode) == 0o600
     assert opened == []
     printed = capsys.readouterr()
-    assert address not in printed.err and code not in printed.err and code not in printed.out
+    assert address not in printed.err
+    assert code not in printed.err
+    assert code not in printed.out
     # both forms at once are refused before anything is sent
     del sent[:]
     assert _reason(found, *argv, "--show-page", "--out", str(out)) == ("invalid_argument", "page")

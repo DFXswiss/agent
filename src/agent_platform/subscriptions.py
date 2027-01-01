@@ -1720,9 +1720,7 @@ def _held(account: Account, record_id: str, answer: dict[str, Any]) -> tuple[str
     return org, found
 
 
-def _follow(
-    account: Account, request: str, seconds: int, code: str | None
-) -> tuple[dict[str, Any], dict[str, Any]]:
+def _follow(account: Account, request: str, seconds: int, code: str | None) -> tuple[dict[str, Any], dict[str, Any]]:
     """`subscriptions login --request`: the login of either program an earlier call started, until it is done; `code`
     is the authorization code of the first program's one (the second program's takes none, its user enters it there).
     Returns the prepared request and the answer."""

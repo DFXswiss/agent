@@ -794,8 +794,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "command again."
     ),
     ("device_request_failed", "provider_asks_human"): (
-        "Nothing was clicked: the provider's check asks for a human, so the platform gives an agent's click no way into "
-        "it, and the login waits as the answer says. The closest ways: `agent-platform subscriptions check --request "
+        "Nothing was clicked: the provider's check asks for a human, so the platform lets no agent's click into it, "
+        "and the login waits as the answer says. The closest ways: `agent-platform subscriptions check --request "
         "<request_id> --relay` gives the automation up, `agent-platform subscriptions login --id <subscription_id> "
         "--automatic` signs in through the mailbox, a login that exists already or an API key needs no check; a person "
         'answers this one on its screen (`agent-platform vnc --login <request_id>`) or in the web ("Alle Abos").'

@@ -94,7 +94,8 @@ def test_the_agent_gets_address_and_code_in_the_answer_it_asked_for(
     # in no other field and in no text: the fields of the device's step are gone, and `next` names fields, not values
     assert not set(answer) & set(signinpage.PAGE_FIELDS)
     rest = elsewhere(answer, "address", "code")
-    assert ADDRESS not in rest and CODE not in rest
+    assert ADDRESS not in rest
+    assert CODE not in rest
     assert f"--request {REQUEST}" in answer["next"]
     # no browser of the tool, nothing on standard error
     assert scene.opened == []
@@ -116,7 +117,8 @@ def test_the_agent_gets_address_and_code_in_a_file_only_it_reads(
     assert stat.S_IMODE(out.stat().st_mode) == 0o600
     assert answer["page"] == {"path": str(out), "fields": sorted(page)}
     whole = json.dumps(answer)
-    assert ADDRESS not in whole and CODE not in whole
+    assert ADDRESS not in whole
+    assert CODE not in whole
     assert "secret_fields" not in answer
     assert answer["waiting_for"] == signinpage.WAITING[answer["step"]]
     assert scene.opened == []
@@ -132,7 +134,8 @@ def test_a_session_gets_no_page_it_did_not_ask_for_and_learns_how_to_ask(
     with relay.session_mode(SESSION):
         answer = scene.run(command, *START[command])
         whole = json.dumps(answer)
-        assert ADDRESS not in whole and CODE not in whole
+        assert ADDRESS not in whole
+        assert CODE not in whole
         assert answer["waiting_for"] == signinpage.WAITING[answer["step"]]
         assert f"--request {REQUEST} --wait 0 --show-page" in answer["next"]
         assert scene.opened == []
@@ -158,14 +161,16 @@ def test_a_persons_computer_opens_the_page_in_its_browser_as_before(scene: Scene
 
 @COMMANDS
 @pytest.mark.parametrize(
-    "step", [{"step": "waiting"}, {"step": "progress", "stage": "signing_in"}, {"step": "needs_human"}, {"step": "done"}]
+    "step",
+    [{"step": "waiting"}, {"step": "progress", "stage": "signing_in"}, {"step": "needs_human"}, {"step": "done"}],
 )
 def test_a_step_that_has_not_ended_says_what_it_waits_for(scene: Scene, command: str, step: dict[str, Any]) -> None:
     scene.step = {**step, "vnc_available": False} if step["step"] == "needs_human" else step
     answer = scene.run(command, "--request", REQUEST, "--wait", "0", "--show-page")
     assert answer["step"] == step["step"]
     assert answer.get("waiting_for") == signinpage.WAITING.get(step["step"])
-    assert "address" not in answer and "secret_fields" not in answer
+    assert "address" not in answer
+    assert "secret_fields" not in answer
 
 
 @COMMANDS

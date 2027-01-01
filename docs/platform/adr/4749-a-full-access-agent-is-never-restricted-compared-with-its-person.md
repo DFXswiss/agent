@@ -288,7 +288,8 @@ The working rules on who merges into `main` without an order stay as they are (s
   Place: `src/agent_platform/mailsignin.py` with `mailboxes.py`, and `telegramlogin.py` with `vault.py`.
   Blocks: `mailbox signin` needs a listener on the computer of the tool and names its page only on the terminal; `vault telegram` reads phone, code and password from the terminal while it runs.
   In the session of the hosted orchestrator the tool refuses both altogether (`src/agent_platform/relay.py`): the guest has neither the listener's browser nor the client library of the Telegram sign-in.
-  Opened since: `github connect`, `claude login`, `program login`, `subscriptions add` and `subscriptions login` answer the page's address and code to the agent that asks for them (`--show-page`, `--out`, `src/agent_platform/signinpage.py`), `claude login` and `program login` run in a session, and an agent's click into a check for humans is answered by the tool and by the device instead of being refused as a wrong argument or dropped.
+  Opened since: `github connect`, `claude login`, `program login`, `subscriptions add` and `subscriptions login` answer the page's address and code to the agent that asks for them (`--show-page`, `--out`, `src/agent_platform/signinpage.py`), and `claude login` and `program login` run in a session.
+  An agent's click into a check for humans is answered by the tool and by the device instead of being refused as a wrong argument or dropped.
   That click is never carried out: that the provider asks for a human is section 6.
   Set by: [ADR-904](904-hosted-session-with-the-owners-full-capabilities.md) stages S2b and S2c and ADR-1528 section 3; no decision names the agent.
 
