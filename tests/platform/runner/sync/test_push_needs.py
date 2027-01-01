@@ -339,7 +339,9 @@ def test_a_receipt_deleted_while_the_runner_asks_leaves_no_item_uncharged(
 
 
 ASKING = pytest.mark.parametrize(
-    ("behind", "pushes", "question"), [(0, 1, "first"), (0, 2, "again"), (1, 2, "check")], ids=["first", "again", "check"]
+    ("behind", "pushes", "question"),
+    [(0, 1, "first"), (0, 2, "again"), (1, 2, "check")],
+    ids=["first", "again", "check"],
 )
 """How many items wait behind the combined one, and after how many pushes the runner has the question open."""
 
