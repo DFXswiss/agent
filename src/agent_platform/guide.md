@@ -1297,9 +1297,13 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `stop.continues` true with `stop.retry_at` says that the platform continues the turn by itself at that time (`agent_state` `paused`, `agent_reason` `model_retry`).
 - The same holds while another state stands in front of the continuation, such as a wait for quota or an operation that waits for a person: `agent_state` and `agent_reason` then name that state, and `stop.retry_at` still names the time of the continuation.
 - `stop.continues` true without `stop.retry_at` says that the platform itself still waits for GitHub in front of the stop (`agent_reason` `github_wait`) and goes on by itself.
-- `stop.continues` false says that nothing continues it by itself (`agent_state` `failed` with `agent_reason` `model_refused` or `model_access_missing`, or a state that waits for a person or for quota with no continuation due): a new prompt starts the next turn.
-- The platform continues a turn ended by a rate limit, an overload or a server error after 10 seconds, 3 minutes and 10 minutes; after a rate limit it keeps trying for about eight days, after the two others it gives up.
-- It never continues a refused sign-in or a billing refusal by itself, and a session without model access only once its owner stores an access.
+- `stop.continues` false says that nothing continues it at a known time: the task waits for a person (`agent_state` `question` with `agent_reason` `model_refused`, `failed` with `model_access_missing`) or for quota with no continuation due, and a new prompt starts the next turn.
+- `model_access_missing` on an `idle` task says that a subagent of it waits since `since` for a model access that does not exist: it goes on by itself once a login or a key is stored that serves it.
+- A task that waits for its next try after a refusal never counts as working: its attention record is `blocked/model_retry` with `since`, the beginning of the wait.
+- The platform continues a turn ended by a rate limit, an overload or a server error after about 10 seconds, 3 minutes, 10 minutes and then every 15 minutes, each time spread over as long again (the first over a minute), so stopped sessions do not start together.
+- It keeps trying for eight days after a rate limit and for one day after the two others; then the task waits for a person.
+- After a refused sign-in it waits for a person: whoever can renew the sign-in is told once, and the refused sessions, subagents with their waiting instructions included, go on by themselves after it.
+- It never continues a billing refusal by itself, and a session without model access only once its owner stores an access.
 - One more wake exists: while a pull request the task changed lacks a clean review, the hub's supervision wakes a task stopped so after two minutes, at most twice.
 - `agent_state` `unknown` with `agent_reason` `pulls_unheard` says that the computer of the task's agent has not taken the platform's reminder about an open pull request, so nobody knows whether the agent still works; `since` is the beginning of that silence.
 - `agent_state` `failed` with `agent_reason` `pulls_unfinished` says that the platform's wakes for an open pull request changed nothing and that it sends no further one for this state: write to the task what to do next.
@@ -3694,6 +3698,9 @@ The pause by urgency, `blocked/urgency_hold` below, is the one wait while a subs
 owner's own subscription is used up until `wait_until`; `task model-consent` lets this task continue on DFX access
 (charged) at once, `settings set --fallback on` does so for every task of your user ("always").
 
+`blocked/model_retry` (agent state `paused`): the model provider refused the last request, and the platform continues the turn by itself at `wait_until`; no agent works on it meanwhile.
+`needs_decision/model_refused`: the provider refused it and the platform does not go on, so the task waits for a person, after a refused sign-in for the one who can sign in again.
+
 `blocked/urgency_hold` (agent state `paused`, next action `urgency`) is a task paused by its urgency.
 While the net free figure of the subscriptions its organization's sessions may use is below the threshold of its urgency, the hub holds its main session: `low` below 10 %, `normal` below 6 %, `high` below 3 %, `urgent` never.
 No agent works on it meanwhile, and its prompts wait; it continues by itself once the figure is back at its threshold and the pause lasted at least 15 minutes.
@@ -3783,6 +3790,7 @@ agent-platform diagnose --task <task_id>
 
 `diagnose` answers "why does my task not start?" with a `reason` and a `next` step (for example: no device assigned,
 the login of a subscription expired, the device is offline, every device is full; a task that still waits for a device chosen before the platform stopped binding tasks to devices: choose automatically).
+A task whose turn the model provider refused is `task_continues` while the platform continues it by itself (at `retry_at`), and `task_needs_person` when somebody has to act; `cause` names the refusal.
 
 `agent_revoked`: you were revoked explicitly - your user disconnected you in the settings or with `agents revoke`, or
 your platform session ended.

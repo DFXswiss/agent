@@ -53,10 +53,11 @@ then a pass by the schedule brings it, since each takes `EVENTS_MAX` of them."""
 
 
 def kind_of(category: str, reason: str) -> str | None:
-    """The event a new occasion of a record is, None for none. A pause inside `working` ends by itself soon, and so does
-    the wait for the wake of an agent (`attention.derive.QUIET_WAITS`). Whether the agent of a task whose computer is
-    silent works is not known, and no kind of `hub.orchestrator_watch.event` says that, so it is told neither as idle
-    nor as failed; the next pass by the schedule reads the state itself."""
+    """The event a new occasion of a record is, None for none. A pause inside `working` ends by itself soon, and so do
+    the waits for the wake of an agent and for the next try after a refusal of the model provider
+    (`attention.derive.QUIET_WAITS`). Whether the agent of a task whose computer is silent works is not known, and no
+    kind of `hub.orchestrator_watch.event` says that, so it is told neither as idle nor as failed; the next pass by the
+    schedule reads the state itself."""
     if category == WORKING or (category, reason) in QUIET_WAITS or (category, reason) == PULLS_UNHEARD:
         return None
     return _OF_STATE.get(agent_state(category, reason))

@@ -43,7 +43,8 @@ of the step (`step_ended_at`, however late the ping was written or taken over): 
 KONZEPT E-106); neither notifies anybody. Another 10 minutes later the hub gives up, stores the reason on the ping
 (`gave_up_reason`) and the task shows `blocked/wake_undelivered` until it works again.
 No attempt is counted while the session cannot be woken: it is on its way to a turn of its own, it holds its prompts on
-purpose (credit, budget, model quota, `watchdog.HOLDS_SQL`), or its device is offline - after `OFFLINE_LIMIT` the hub
+purpose (credit, budget, model quota, `watchdog.HOLDS_SQL`; a continuation of a refused turn that is due goes first,
+ADR-4686), or its device is offline - after `OFFLINE_LIMIT` the hub
 gives up with `device_offline`. A ping the hub gave up stays in the desired state, so a device that comes back still
 delivers it, and the next main session of the task takes it over like that of a session that ended. Everything is
 stored, so a restart of the hub changes nothing.
@@ -363,10 +364,12 @@ _ONLINE = (
 
 
 def _holds() -> str:
-    """`watchdog.HOLDS_SQL` with a named parameter."""
+    """`watchdog.HOLDS_SQL` with a named parameter, or the time of a continuation of a refused turn is still ahead:
+    every other prompt of the platform waits behind it (`agent_runner.prompts.queue.continuation_due`, ADR-4686)."""
     from agent_hub.failover import watchdog  # noqa: PLC0415 - it ends sessions, which creates their next ones here
 
-    return watchdog.HOLDS_SQL.replace("%s", "%(holding)s")
+    held = watchdog.HOLDS_SQL.replace("%s", "%(holding)s")
+    return f"({held} OR COALESCE(s.retry_wait_until > %(now)s, false))"
 
 
 def _params(context: Any, now: datetime) -> dict[str, Any]:
