@@ -285,7 +285,7 @@
   "auto-merge.reason.pr_text": "Titel oder Text verletzen die Regel des Repositorys für Pull-Request-Texte, oder der Hub konnte das bei GitHub nicht prüfen",
   "auto-merge.reason.merge_criteria": "die Merge-Kriterien der Workgroup sind nicht erfüllt, oder die Kopie des Hubs fehlt, ist veraltet oder strittig: Veröffentliche sie auf der Einstellungsseite der Workgroup oder mit agent-platform wg settings publish erneut, und sind sie strittig, speichere die Einstellungen neu",
   "auto-merge.reason.protected_path": "geschützter Pfad, eine Person merget ihn – oder der Hub konnte bei GitHub nicht alle geänderten Dateien lesen",
-  "auto-merge.reason.rules_mixed": "Regeldokumente zusammen mit anderen Dateien geändert – oder der Hub konnte bei GitHub nicht alle geänderten Dateien lesen",
+  "auto-merge.reason.rules_mixed": "Regeldokumente zusammen mit anderen Dateien geändert",
   "auto-merge.reason.rules_release": "Regeldokumente geändert, wartet auf die Freigabe eines Admins des Repositorys für diesen Commit",
   "auto-merge.reason.merge_method": "GitHub erlaubt auf dieser Basis weder einen Merge-Commit noch einen Squash, oder der Hub konnte das bei GitHub nicht lesen",
   "auto-merge.reason.approvals": "wartet auf die GitHub-Freigaben",

@@ -5,7 +5,8 @@
 - The merge executor writes no merge of rules documents without that release, whoever or whatever ordered it, and none
   of rules documents mixed with other files at all: before the assessment is trusted, at the send and in the merge
   queue.
-- A release counts for no other pull request and no other head, and only while the right `admin` is kept and young.
+- A release counts for no other repository, pull request, head or base, ends with every push, and counts only while the
+  right `admin` is kept and young.
 
 Red on the old state: there was no such condition; every order, grant and owner merged a change of the rules."""
 
@@ -18,8 +19,10 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import rulesrelease
+from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import executor, requests
 from agent_hub.personacts import rights
 from tests.platform.hub.contexts.support import Checkpoints, error
@@ -30,13 +33,14 @@ from tests.platform.hub.merging.support import (
     hosted_client,
     local_client,
     pull,
+    repo_id,
     session_client,
     set_pull,
 )
 from tests.platform.hub.merging.test_assessed_facts import Sending
 from tests.platform.hub.merging.test_executor import automatic, queued, row_of, run, state
 from tests.platform.hub.merging.test_executor_workflows import kept
-from tests.platform.hub.personacts.support import ACCOUNT, Acts, named, reason, right
+from tests.platform.hub.personacts.support import ACCOUNT, KEPT, Acts, named, reason, right
 from tests.platform.hub.tasks.support import audit_rows
 
 NAME = "dfxswiss/agent"
@@ -230,23 +234,112 @@ def test_a_release_of_one_pull_request_never_counts_for_another(checkpoints: Che
     assert (core(checkpoints), core(checkpoints, OTHER)) == (True, False)
 
 
-def held(checkpoints: Checkpoints, head: str = HEAD) -> str | None:
+def held(checkpoints: Checkpoints, head: str = HEAD, base: str = "develop", repo: str = NAME) -> str | None:
     hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
     with hub.pool.connection() as connection:
         return rulesrelease.held(
-            connection, org=UUID(str(desk.org)), repo=NAME, number=NUMBER, head=head, base="develop", now=hub.clock()
+            connection, org=UUID(str(desk.org)), repo=repo, number=NUMBER, head=head, base=base, now=hub.clock()
         )
 
 
-def core(checkpoints: Checkpoints, number: int = NUMBER) -> bool:
+def core(checkpoints: Checkpoints, number: int = NUMBER, repo: str = NAME) -> bool:
     """What the deciding statement reads of the release of the pull request `number` (`rulesrelease.CORE`)."""
     [(found,)] = checkpoints.outbox.desk.rows(
         f"SELECT {rulesrelease.CORE} FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
         " WHERE r.full_name = %s AND p.number = %s",
-        NAME,
+        repo,
         number,
     )
     return bool(found)
+
+
+def test_a_release_in_one_repository_never_counts_in_another(checkpoints: Checkpoints, acts: Acts) -> None:
+    """The same number, head and base there, where the same person is an admin as well."""
+    changing(checkpoints, ONLY)
+    pull(checkpoints, NUMBER, name=KEPT)
+    acts.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT %s, number, org_id, head_sha, base_ref, facts, checks_read, built_at, source_read_at"
+        " FROM hub.core_pull_facts WHERE repo_id = %s AND number = %s",
+        repo_id(checkpoints, name=KEPT),
+        repo_id(checkpoints),
+        NUMBER,
+    )
+    right(checkpoints, "admin", name=KEPT)
+    assert release(acts)[0] == 200
+    assert (held(checkpoints), core(checkpoints)) == (None, True)
+    assert (held(checkpoints, repo=KEPT), core(checkpoints, repo=KEPT)) == ("rules_release", False)
+
+
+def pushed(checkpoints: Checkpoints, head: str) -> None:
+    """The hub saw a push to `head`: the new head with its row in the change feed (`pulls.handoff`, `pulls.store`), and
+    the facts built of it."""
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+        " SELECT %s, org_id, repo_id, number, %s, 'head', head_sha, %s, 'read' FROM hub.core_pull"
+        " WHERE repo_id = %s AND number = %s",
+        str(uuid7()),
+        desk.hub.clock(),
+        head,
+        repo_id(checkpoints),
+        NUMBER,
+    )
+    set_pull(checkpoints, NUMBER, head_sha=head)
+    desk.execute("UPDATE hub.core_pull_facts SET head_sha = %s WHERE number = %s", head, NUMBER)
+
+
+def test_a_push_ends_a_release_also_when_the_head_comes_back(checkpoints: Checkpoints, acts: Acts) -> None:
+    """Red on the old state: after the pushes A -> B -> A the release of A counted again."""
+    changing(checkpoints, ONLY)
+    assert release(acts)[0] == 200
+    for head in (NEW_HEAD, HEAD):
+        pushed(checkpoints, head)
+        assert (held(checkpoints, head), core(checkpoints)) == ("rules_release", False)
+    # the person releases the head that came back once more: counted, audited, and the first row stays as it is
+    acts.hub.clock.advance(5)
+    status, body = release(acts)
+    assert status == 200, body
+    assert (held(checkpoints), core(checkpoints)) == (None, True)
+    assert release(acts) == (200, body)
+    assert (len(acts.desk.rows(ROWS)), len(audit_rows(acts.desk, "pr.rules_release"))) == (1, 2)
+    assert acts.desk.rows("SELECT base, head_moves FROM hub.rules_release_scope ORDER BY head_moves") == [
+        ("develop", 0),
+        ("develop", 2),
+    ]
+
+
+def test_a_release_counts_for_its_base_alone(checkpoints: Checkpoints, acts: Acts) -> None:
+    """Red on the old state: a pull request moved to another base kept its release."""
+    changing(checkpoints, ONLY)
+    assert release(acts)[0] == 200
+
+    def moved(base: str) -> None:
+        set_pull(checkpoints, NUMBER, base=base)
+        acts.desk.execute("UPDATE hub.core_pull_facts SET base_ref = %s WHERE number = %s", base, NUMBER)
+
+    moved("release/next")
+    assert (held(checkpoints, base="release/next"), core(checkpoints)) == ("rules_release", False)
+    assert release(acts)[0] == 200
+    assert (held(checkpoints, base="release/next"), core(checkpoints)) == (None, True)
+    moved("develop")  # the head and the base of the first release again: the same content
+    assert (held(checkpoints), core(checkpoints)) == (None, True)
+
+
+def test_a_release_an_earlier_hub_stored_is_given_again(checkpoints: Checkpoints, acts: Acts) -> None:
+    """It says nothing of its base and of the pushes before it, so it counts for nothing until the person gives it once
+    more."""
+    changing(checkpoints, ONLY)
+    now = acts.hub.clock()
+    acts.desk.execute(
+        "INSERT INTO hub.rules_release (id, org_id, repo_id, number, head_sha, person_id, account_id, role_read_at,"
+        " released_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        *(str(uuid7()), acts.desk.org, repo_id(checkpoints), NUMBER, HEAD, acts.writer.id, ACCOUNT, now, now),
+    )
+    assert (held(checkpoints), core(checkpoints)) == ("rules_release", False)
+    assert release(acts)[0] == 200
+    assert (held(checkpoints), core(checkpoints)) == (None, True)
+    assert len(acts.desk.rows(ROWS)) == 1
 
 
 def test_every_new_head_needs_a_new_release(checkpoints: Checkpoints, acts: Acts) -> None:
@@ -302,10 +395,12 @@ def test_a_release_gone_takes_the_request_out_of_the_merge_queue(checkpoints: Ch
 
 @pytest.mark.parametrize("files", ["mixed", "only", None])
 def test_a_release_of_the_automation_is_not_held(checkpoints: Checkpoints, files: str | None) -> None:
-    """`develop` -> `staging` -> `main` from the repository's own branch carries what was merged under these rules; a
-    fork's branch of that name is no release."""
-    changing(checkpoints, {"rules_files": files, "head_release": True, "fork": False})
+    """It carries what was merged under these rules. One a person opened on the same pair, or whose facts do not say who
+    opened it, is held like every other (red on the old state)."""
+    release_head = {"rules_files": files, "head_release": True, "fork": False}
+    changing(checkpoints, release_head | {"release_automation": True})
     assert held(checkpoints) is None
-    checkpoints.outbox.desk.execute("UPDATE hub.core_pull_facts SET facts = facts || '{\"fork\": true}'")
     expected = {"only": "rules_release", "mixed": "rules_mixed", None: "files_unread"}
-    assert held(checkpoints) == expected[files]
+    for facts in (release_head | {"release_automation": False}, release_head):
+        checkpoints.outbox.desk.execute("UPDATE hub.core_pull_facts SET facts = %s", Jsonb(facts))
+        assert held(checkpoints) == expected[files]

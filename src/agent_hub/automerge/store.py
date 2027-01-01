@@ -477,9 +477,16 @@ class State:
         )
 
 
+MARKED_UNTOLD = frozenset({"rules_mixed", "rules_release"})
+"""The reasons a hub before the feature `hold.files` marked as told also when the runner had no text for them and
+dropped the notice (ADR-4767)."""
+
+
 def told_key_of(head_key: str | None, reason: str) -> str:
-    """The `told_key` of a waiting reason of a head: the head key, a space and the reason."""
-    return f"{head_key} {reason}"
+    """The `told_key` of a waiting reason of a head: the head key, a space and the reason. A reason of `MARKED_UNTOLD`
+    carries `_told` behind it, so the mark an earlier hub left without the task learning of it is none, and the next
+    report of a runner that words the reason tells it, at most once more."""
+    return f"{head_key} {reason}_told" if reason in MARKED_UNTOLD else f"{head_key} {reason}"
 
 
 @dataclass(frozen=True)
@@ -2509,7 +2516,8 @@ def _knows_hub_ready(connection: Connection, device: UUID | None, prefetched: Pr
 def _words(connection: Connection, device: UUID | None, tell: Mapping[str, Any], prefetched: Prefetched) -> bool:
     """The watching device has the right text for the `tell`: for `not_ready` only when it knows the hub's Ready
     (`_knows_hub_ready`), for a waiting reason of `FILE_HOLDS` only when it announced `hold.files` (read only for such a
-    reason, at most once per report: `_announced`), for everything else always."""
+    reason, at most once per report: `_announced`), for everything else always. The hub's own pass has no `device`, so it
+    drops both; nothing is marked told, and the next report of such a device tells the waiting reason."""
     from agent_hub.device.features import HOLD_FILES  # noqa: PLC0415 - kept local like `readying`
 
     if tell["event"] == NOT_READY:

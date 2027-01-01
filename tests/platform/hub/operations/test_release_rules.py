@@ -83,6 +83,36 @@ def test_no_other_session_releases_anything(ops: Ops, acts: Acts) -> None:
     assert ops.desk.rows(ROWS) == []
 
 
+def test_a_subagent_of_the_orchestrator_releases_nothing(ops: Ops, acts: Acts) -> None:
+    """A session of depth above 0 in the orchestrator's own task (`agents.hosted.is_hosted_session`): only the main
+    session speaks for the person."""
+    session, child = orchestrator(ops), new_id()
+    ops.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at) SELECT %s::uuid, task_id, org_id, wg_id, owner_id, device_id, id, 1, 'working', now()"
+        " FROM hub.session WHERE id = %s",
+        child,
+        session,
+    )
+    ops.scene.sessions[child] = ops.scene.sessions[session]
+    assert _release(ops, child)[1] == {"state": "denied", "error_code": "rights_denied"}
+    assert ops.desk.rows(ROWS) == []
+    assert _release(ops, session)[1]["state"] == "accepted"
+
+
+def test_a_repetition_answers_the_kept_release_of_a_repository_that_is_overview_only_now(ops: Ops, acts: Acts) -> None:
+    """Red on the old state: `first_refused`, although the first registration was accepted. A new registration is
+    refused there, and its repetition says so."""
+    session = orchestrator(ops)
+    body, answer = _release(ops, session)
+    ops.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE full_name = %s", NAME)
+    assert ops.register(body).json()[rulesops.ANSWER] == answer[rulesops.ANSWER]
+    assert ops.desk.rows("SELECT count(*) FROM hub.rules_release_scope") == [(1,)]
+    other, refused = _release(ops, session, head_sha="e" * 40)
+    assert refused[rulesops.ANSWER] == {"error": "params_invalid", "reason": "pull_unknown"}
+    assert ops.register(other).json()[rulesops.ANSWER] == {"error": "params_invalid", "reason": "first_refused"}
+
+
 def test_a_refused_release_names_its_reason_and_stores_nothing(
     ops: Ops, acts: Acts, owner: psycopg.Connection[Any]
 ) -> None:

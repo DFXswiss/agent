@@ -17,10 +17,11 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automerge import conditions, owners, rulesrelease
+from agent_hub.automerge import conditions, hubfacts, owners, rulesrelease
 from agent_hub.automerge.conditions import Conditions, dispatch_wanted, first_missing, ready_wanted
 from agent_hub.automerge.rules.paths import rules_document, rules_files
 from tests.platform.hub.automerge.test_conditions import NONE, NOW, broken, missing
+from tests.platform.hub.mergepolicy.corpus import REPOS, Repo
 
 PACKAGES = (
     "agent_hub.automerge",
@@ -46,7 +47,7 @@ def test_rules_documents(path: str) -> None:
         "docs/CONTRIBUTING.md",
         "contributing.md",
         "CONTRIBUTING.md.bak",
-        "CLAUDE.md",
+        "NOTES.md",
         "README.md",
         "rules",
         "rules.md",
@@ -69,6 +70,77 @@ def test_the_kind_of_a_changed_file_list() -> None:
     assert rules_files(["docs/a.md", "rules/a.md"]) == "mixed"
     # a list that is cut or not read says nothing
     assert rules_files(None) is None
+
+
+@pytest.mark.parametrize(
+    ("files", "kind"),
+    [
+        (None, None),
+        ([], "none"),
+        ([{"filename": "REVIEW.md", "status": "modified"}], "only"),
+        ([{"filename": "REVIEW.md", "status": "modified"}, {"filename": "src/a.py", "status": "added"}], "mixed"),
+        # a rename counts with its old path as well
+        ([{"filename": "docs/a.md", "previous_filename": "rules/a.md", "status": "renamed"}], "mixed"),
+        ([{"filename": "rules/b.md", "previous_filename": "docs/b.md", "status": "renamed"}], "mixed"),
+        ([{"filename": "rules/b.md", "previous_filename": "rules/a.md", "status": "renamed"}], "only"),
+        ([{"filename": "docs/b.md", "previous_filename": "docs/a.md", "status": "renamed"}], "none"),
+        # what GitHub left out is not known, whatever the other entries are
+        ([{"filename": "docs/a.md", "status": "renamed"}], None),
+        ([{"filename": "docs/a.md", "previous_filename": "", "status": "renamed"}], None),
+        ([{"filename": "src/a.py", "status": "modified"}, {"status": "modified"}], None),
+        ([{"filename": None, "status": "modified"}], None),
+        ([{"filename": "", "status": "modified"}], None),
+    ],
+)
+def test_the_kind_of_githubs_file_entries(files: list[dict[str, Any]] | None, kind: str | None) -> None:
+    assert hubfacts.rules_files(files) == kind
+
+
+CONFIG = Repo("DFXswiss/agent", "develop", "DFXswiss__agent.json", None).config()
+"""A trusted configuration whose release path is `develop` -> `staging` -> `main`."""
+DIRECT = next(repo for repo in REPOS if repo.name == "DFXswiss/packages").config()
+"""One without a `staging`: `develop` -> `main`."""
+
+
+def opened(head: str, base: str, *, kind: str = "Bot", source: str = "DFXswiss/agent") -> dict[str, Any]:
+    """GitHub's answer of a pull request from `head` of `source` into `base` by an account of `kind`."""
+    return {
+        "user": {"login": "release-bot[bot]" if kind == "Bot" else "dev-one", "type": kind},
+        "head": {"ref": head, "repo": {"full_name": source}},
+        "base": {"ref": base, "repo": {"full_name": "DFXswiss/agent"}},
+    }
+
+
+@pytest.mark.parametrize(
+    ("config", "pull", "expected"),
+    [
+        (CONFIG, opened("develop", "staging"), True),
+        (CONFIG, opened("staging", "main"), True),
+        (DIRECT, opened("develop", "main"), True),
+        # past the `staging` the repository has, and from another branch
+        (CONFIG, opened("develop", "main"), False),
+        (CONFIG, opened("feature/x", "main"), False),
+        (DIRECT, opened("staging", "main"), False),
+        # opened by hand, from a fork, and under a configuration nobody read
+        (CONFIG, opened("develop", "staging", kind="User"), False),
+        (CONFIG, opened("develop", "staging", source="dev-one/agent"), False),
+        (None, opened("develop", "staging"), False),
+        ({}, opened("develop", "staging"), False),
+    ],
+)
+def test_only_the_release_automation_on_the_release_path_is_exempt(
+    config: dict[str, Any] | None, pull: dict[str, Any], expected: bool
+) -> None:
+    """Red on the old state: a pull request a person opened on such a pair skipped both conditions."""
+    assert rulesrelease.release_automation(pull, "DFXswiss/agent", config, "develop") is expected
+
+
+def test_facts_of_a_release_that_do_not_say_who_opened_it_decide_nothing() -> None:
+    """A build of an earlier hub: it is built again at once, and until then nobody takes its silence for an answer."""
+    assert hubfacts.proven({"head_release": False}) is True
+    assert hubfacts.proven({"head_release": True}) is False
+    for said in (True, False):
+        assert hubfacts.proven({"head_release": True, rulesrelease.AUTOMATION: said}) is True
 
 
 def every_switch() -> Iterator[Conditions]:

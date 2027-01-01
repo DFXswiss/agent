@@ -206,7 +206,8 @@ HOLD_REPAIR = {
     " with github.merge_base and commit with merge: true, or commit with allow_empty: true when it answers up_to_date"
     " and no file needs a change. Record the cause in the pull request.",
     machine.NOT_MERGED: "Find what holds it with github.get_pull_request and github.get_checks: a draft, a check that"
-    " never ended, a status that is not green, a queue. Remove it. A finished draft you mark ready yourself with"
+    " never ended, a status that is not green, a queue, or 3,000 changed files or more, which GitHub never lists whole:"
+    " split such a pull request. Remove it. A finished draft you mark ready yourself with"
     " github.update_pull_request. When the hub's own step failed, bring the base in with github.merge_base, commit"
     " with merge: true and push (commit with allow_empty: true instead when it answers up_to_date), so the new head"
     " goes through the steps again, and record the cause in the pull request.",

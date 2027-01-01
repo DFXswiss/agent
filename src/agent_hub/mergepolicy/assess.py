@@ -35,7 +35,9 @@ The rules of a stage, in their order:
   passes, a check that ran must pass), `not_mergeable`, `changes_requested`, `pr_text`, `rules_mixed`, `rules_release`,
   `merge_method`; always `person_order`.
 - Rules documents (ADR-4767): `rules_mixed` and `rules_release` hold a head of the stages `feature` and `main_direct`,
-  whoever authorizes its merge. The release stages ask neither: they carry what was merged under these rules before.
+  whoever authorizes its merge. The release stages ask neither of a release pull request of the release automation
+  (`Facts.release_automation`, `agent_hub.automerge.rulesrelease`): it carries what was merged under these rules
+  before. Of one that anybody else opened on the same pair they ask both, right before `merge_method`.
 - `unknown`: the one rule `stage` fails: the pair of branches is not on the profile's path (`blocked`); it is
   `unknown` when the trusted configuration did not read, so the head waits instead.
 
@@ -211,6 +213,9 @@ RELEASE_ORDER = (
     "changes_requested",
     "merge_method",
 )
+RULES_DOCUMENTS = ("rules_mixed", "rules_release")
+"""The rules a release stage asks besides `RELEASE_ORDER`, before its last one, of a pull request the release automation
+did not open (module docstring, "Rules documents")."""
 MAIN_DIRECT_ORDER = (
     "closed",
     "draft",
@@ -389,7 +394,8 @@ def _release_gate(inputs: Inputs) -> Rule:
 
 def _release_rules(inputs: Inputs, facts: Facts) -> tuple[Rule, ...]:
     rules: list[Rule] = []
-    for code in RELEASE_ORDER:
+    asked = () if facts.release_automation is True else RULES_DOCUMENTS
+    for code in (*RELEASE_ORDER[:-1], *asked, RELEASE_ORDER[-1]):
         if code == "release_head":
             rules.append(_release_head(inputs))
         elif code == "release_reviews":

@@ -1215,7 +1215,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `state` text (`waiting`, `merging`, `merged`, `stopped`), `reason` text NULL (`enums/auto-merge-reasons.json`), `head_key` text NULL, `facts_key` text NULL (43 b64u each), `attempt` uuid NULL, `refusals` int (0–3), `updated_at`, `restarted` bool (default false, `20261212055535_auto_merge_restarted`),
     `classed` bool (default false, `20261214104512_auto_merge_classed`, ADR-695 addendum of 2026-12-14: decided for a link whose setting is `inherit` while its task's mode is off),
     `dispatched` text NULL (43 b64u, `20261214182732_auto_merge_finished`, owner decision of 2026-12-14: the head key the hub ordered the start of the light checks for, once per head), `method` text NULL (`merge`, `squash`: the merge method of the open attempt), `readied` text NULL (43 b64u, same migration: the head key whose draft the hub ordered marked ready for review, once per head),
-    `told_key` text NULL (same migration: the head key, a space and the waiting reason the task was last told of, kept apart from `reason` so a reason that becomes one to tell while it stays is told once per head),
+    `told_key` text NULL (same migration: the head key, a space and the waiting reason the task was last told of - with `_told` behind `rules_mixed` and `rules_release`, since an earlier hub marked these two also when the runner had no text for them -, kept apart from `reason` so a reason that becomes one to tell while it stays is told once per head),
     `ordered` uuid NULL (same migration, owner decision of 2026-12-15: the attempt the hub last ordered for the link, kept when the state lets the attempt go, so a later `merged` outcome of it ends the link and writes its audit row `merged` without a read of `audit`, ADR-1191 §6),
     `reason_detail` jsonb NULL (`20261215194512_auto_merge_read_reasons`, ADR-1316 P5: what the hub knows about a reason without facts of the head - `read_throttled`, `read_failed`, `not_tied`, `not_core`, `not_read_yet` - as `auto_merge_read_detail`, at most 1,024 bytes;
     with `constraints_unjudged` `{code, message}`, why the hub keeps no current merge constraints of the workgroup and what repairs it, ADR-1316 D-7; null with every other reason; `unread` stays allowed for a row a previous hub writes),
@@ -3469,7 +3469,13 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `head_sha` text (40 or 64 hex), `person_id`, `account_id` bigint (the person's GitHub account), `role_read_at` (when the hub read that account's right `admin` in the repository), `agent_id` NULL and `session_id` NULL (who passed the release on; both null for the person's own browser), `released_at`;
     UNIQUE (`repo_id`, `number`, `head_sha`, `account_id`, `person_id`)
   - Notes: an admin of the repository on GitHub released exactly one pull request that changes rules documents alone, at exactly one head (`agent_hub.personacts.rules`).
-    It counts only for that repository, number and head, and only while a live right `admin` of that account in the repository is kept (`github_right`, `agent_hub.automerge.rulesrelease`); a new head needs a new row.
+    It counts only for that repository, number and head, and only with a row of `rules_release_scope` that fits, while a live right `admin` of that account in the repository is kept (`github_right`, `agent_hub.automerge.rulesrelease`); a new head needs a new row.
+    A row is never changed or deleted
+- Table: `rules_release_scope` (ADR-4767, migration `20270101235100_rules_release_scope`)
+  - Columns: (`release_id` → `rules_release`, `base` text, `head_moves` int ≥ 0) PK, `org_id`, `released_at`
+  - Notes: what a release was given for besides its head: the base branch of the pull request, and how many times the hub had seen its head move by then (the rows `head` of `core_pull_change`).
+    The release counts only while both are still so: another base or any push ends it, also when the head comes back, and the person then gives it again, which adds a row here.
+    A release without a row, which an earlier hub stored, counts for nothing until it is given again.
     A row is never changed or deleted
 - Table: `person_pull` (ADR-3819, migration `20261228191500_person_acts_any_repository`)
   - Columns: (`person_id`, `org_id`, `repo`, `number`) PK, `asked_at`, `read_at` NULL (both bump columns of its row history), `outcome` NULL (`read`, `unread`, `unknown`), `account_id` bigint NULL and `role` NULL (as in `person_act`; the account the read judged),

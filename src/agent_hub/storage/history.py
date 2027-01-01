@@ -1941,6 +1941,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never changed or deleted (no UPDATE or DELETE grant): one row per release of a pull request that changes"
             " rules documents, which counts for its head alone (ADR-4767, personacts/rules.py)",
         ),
+        "rules_release_scope": (
+            "kept",
+            "never changed or deleted (no UPDATE or DELETE grant): one row per base and state of the head a release of"
+            " rules documents was given for (ADR-4767, personacts/rules.py)",
+        ),
         "core_default_head": (
             "kept",
             "never changed or deleted (no UPDATE or DELETE grant): one row per delivered push to a listed core"

@@ -15,7 +15,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.coordinator import failing, finish, machine, store
+from agent_hub.coordinator import failing, finish, machine, store, texts
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -325,6 +325,26 @@ def test_reviews_the_hub_could_not_read_are_no_request_for_changes(ops: Ops) -> 
     order = _state(ops, task).order
     assert order is not None
     assert (order.reason, order.requests) == ("changes_requested", (11,))
+
+
+@pytest.mark.parametrize("draft", [True, False], ids=["draft", "ready"])
+def test_files_the_hub_does_not_know_are_its_own_wait_and_then_a_job(ops: Ops, draft: bool) -> None:
+    """Red on the old state: the wait `person_merge` without an end, though no person ends it: the hub reads the files
+    again, and the task splits a list GitHub never gives whole."""
+    now = _now(ops)
+    task, _session_id, _repo = finished(ops, draft=draft, rules_files=None, protected=True)
+    assert _sweep(ops, now) == 0
+    assert _state(ops, task).wait_reason == ("ready_pending" if draft else "merge_pending")
+    assert _sweep(ops, now + 61 * MINUTE) == 1
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.reason) == ("ask", "not_merged")
+    assert "3,000 changed files or more" in texts.text(order, REPO, NUMBER)
+
+
+def test_a_persons_hold_behind_unknown_files_is_still_the_persons(ops: Ops) -> None:
+    task, _session_id, _repo = finished(ops, admin=False, rules_files=None, protected=True)
+    _stays(ops, task, "person_merge")
 
 
 def test_a_merge_order_of_a_person_makes_the_merge_the_hubs_own(ops: Ops) -> None:

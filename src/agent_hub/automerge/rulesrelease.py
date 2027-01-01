@@ -16,23 +16,30 @@ once an admin of the repository decided on exactly this change. Every other cond
 checks, a protected path, a hold, a workgroup that is switched off. The hub's own selections let such a pull request
 through as one under a merge order (`hubdecide.BY_ADMIN`, `prflow.ready`).
 
-**What a release counts for** (`CORE`): the repository, the number and the head it names, while the account that gave it
-still has the right `admin` there as the hub last read it (`hub.github_right`; a right that became too old is marked
-`expired_at` by the job `personacts.settle` and counts no more). A new head has no release, also one that only takes the
-base in, since a release is a statement about exactly the content that was seen.
+**What a release counts for** (`CORE`): the repository, the number, the head and the base it was given for, while the
+account that gave it still has the right `admin` there as the hub last read it (`hub.github_right`; a right that became
+too old is marked `expired_at` by the job `personacts.settle` and counts no more). A new head has no release, also one
+that only takes the base in, since a release is a statement about exactly the content that was seen. Every push the hub
+saw ends it for good: a head that comes back to the released commit has none either, because the release counts only
+while the hub has seen the head move as often as when it was given (`HEAD_MOVES`, `hub.rules_release_scope`). A pull
+request moved to another base has none there.
 
 **Where it is asked.** Every decision on the kept facts reads `CORE` in its own statement (`holds.FACTS`,
 `agent_hub.automerge.conditions`), and the merge executor asks `held` once more, on its own and last before the write,
 whatever the assessment said (`agent_hub.merging.executor`).
 
-**Not asked**: a release of the release automation, whose head is a release branch of the repository itself
-(`head_release` without `fork`): it carries what was merged into the integration branch before, each change under these
-rules. **Outside the core repositories** the hub reads nobody's right in advance, so no release is possible there: such
-a pull request waits for a person who merges it with their own account (ADR-3726).
+**Not asked**: a release pull request of the release automation (the kept fact `AUTOMATION`): a bot opened it from the
+repository's own branch, and it goes from one branch of the repository's release path into the next (`PAIRS`). It carries
+what was merged into the integration branch before, each change under these rules. One a person opened on the same pair,
+and one whose facts do not say so, is asked like every other.
+
+**Outside the core repositories** the hub reads nobody's right in advance, so no release is possible there: such a pull
+request waits for a person who merges it with their own account (ADR-3726).
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, LiteralString
 from uuid import UUID
@@ -41,6 +48,8 @@ import psycopg
 
 from agent_hub.automerge.conditions import FILES_UNREAD as UNREAD
 from agent_hub.automerge.rules.paths import RULES_MIXED, RULES_NONE, RULES_ONLY
+from agent_hub.automerge.rules.pull_text import RELEASE_PAIRS, release_of
+from agent_hub.mergepolicy.profile import profile_of
 from agent_hub.personacts.rights import MAX_AGE
 
 Connection = psycopg.Connection[Any]
@@ -55,19 +64,33 @@ RULES_FILES = "rules_files"
 """The kept fact with what the changed files are of rules documents (`rules.paths.rules_files`)."""
 RELEASED = "rules_released"
 """The fact that an admin released exactly this head, read by the deciding statement (`CORE`)."""
+AUTOMATION = "release_automation"
+"""The kept fact that the release automation opened the pull request on a pair of `PAIRS` (`release_automation`)."""
+PAIRS = RELEASE_PAIRS | {("develop", "main")}
+"""The branch pairs `docs/a38.md` ("Rules documents") exempts, each only where it lies on the repository's release path:
+the last one only without a `staging`."""
 
+HEAD_MOVES: LiteralString = (
+    "(SELECT count(*) FROM hub.core_pull_change mv WHERE mv.repo_id = p.repo_id AND mv.number = p.number"
+    " AND mv.kind = 'head')"
+)
+"""How many times the hub has seen the head of the core pull request `p` move: its `head` rows in the reader's change
+feed, which are written with every new head (`pulls.handoff`, `pulls.store`) and never deleted, by the partial index
+`core_pull_change_head`. A count and no time, so no clock decides whether a push came after the release."""
 _OF_HEAD: LiteralString = (
-    "SELECT 1 FROM hub.rules_release rl JOIN hub.github_right rg ON rg.repo_id = rl.repo_id"
-    " AND rg.account_id = rl.account_id WHERE rl.repo_id = p.repo_id AND rl.number = p.number"
-    " AND rl.head_sha = p.head_sha AND rg.role = 'admin' AND rg.expired_at IS NULL"
+    "SELECT 1 FROM hub.rules_release rl JOIN hub.rules_release_scope rs ON rs.release_id = rl.id AND rs.base = p.base"
+    " JOIN hub.github_right rg ON rg.repo_id = rl.repo_id AND rg.account_id = rl.account_id"
+    " WHERE rl.repo_id = p.repo_id AND rl.number = p.number AND rl.head_sha = p.head_sha"
+    " AND rg.role = 'admin' AND rg.expired_at IS NULL AND rs.head_moves = " + HEAD_MOVES
 )
 CORE: LiteralString = "EXISTS (" + _OF_HEAD + " OFFSET 0)"
-"""`RELEASED` of the core pull request `p` (its row of `hub.core_pull`, or one with its `repo_id`, `number` and
-`head_sha`): the releases of its head by the unique key of `hub.rules_release`, each right by its primary key.
-`OFFSET 0` keeps the planner from one hashed read of every release (`unlinked.head_asked`)."""
+"""`RELEASED` of the core pull request `p` (its row of `hub.core_pull`, or one with its `repo_id`, `number`, `head_sha`
+and `base`): the releases of its head by the unique key of `hub.rules_release`, each with its scope and its right by
+their primary keys; the head's moves are counted only where there is such a release. `OFFSET 0` keeps the planner from
+one hashed read of every release (`unlinked.head_asked`)."""
 _HELD: LiteralString = (
-    "SELECT f.facts ->> 'rules_files', COALESCE(f.facts ->> 'head_release' = 'true' AND f.facts ->> 'fork' = 'false',"
-    " false), EXISTS (" + _OF_HEAD + " AND rg.read_at >= %(since)s)"
+    "SELECT f.facts ->> 'rules_files', COALESCE(f.facts ->> 'release_automation' = 'true', false),"
+    " EXISTS (" + _OF_HEAD + " AND rg.read_at >= %(since)s)"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha"
     " AND f.base_ref = p.base WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL"
@@ -80,6 +103,17 @@ _HELD_OUTSIDE: LiteralString = (
     " AND p.merge_facts IS NOT NULL"
 )
 """The same of a pull request outside the core repositories, by `pull_record_pull_key`."""
+
+
+def release_automation(
+    pull: Mapping[str, Any], repo: str, config: Mapping[str, Any] | None, default_branch: str
+) -> bool:
+    """The fact `AUTOMATION` of GitHub's answer `pull`: a bot opened it from the repository's own branch
+    (`pull_text.release_of`, the proof the rule on its text takes as well) on a pair of `PAIRS` that the repository's
+    trusted configuration names as its release path (`mergepolicy.profile`). A configuration that did not read names
+    none."""
+    path = profile_of(config, default_branch, guard_removed=False).path
+    return release_of(pull, repo, PAIRS & frozenset(path))
 
 
 def held(

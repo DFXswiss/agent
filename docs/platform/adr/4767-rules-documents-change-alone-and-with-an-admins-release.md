@@ -61,8 +61,10 @@ Its text is `docs/a38.md`, "Rules documents", which [E-108](../KONZEPT.md#e-108)
   An agent that acts as a session is refused, and so is the operation from every session but the main one of a hosted orchestrator, whatever its rights profile says.
   A session can therefore not release the change of the rules it wrote.
 - **For what.**
-  It counts for one repository, one number and one head, as long as the account still is an admin of the repository.
+  It counts for one repository, one number, one head and one base, as long as the account still is an admin of the repository.
   Every new head needs a new release.
+  Since 2027-01-01 every push the hub saw ends it for good, also when the head comes back to the released commit, and so does another base.
+  `hub.rules_release_scope` keeps for each release its base and how often the hub had seen the head move (the rows `head` of `hub.core_pull_change`); it counts only while both are still so.
 - **What follows.**
   The store signals the hub's decision, and the hub merges the pull request once every other condition holds.
   The release lifts `not_admin` and `not_eligible` for this pull request and head, as a merge order does, and nothing else.
@@ -75,6 +77,9 @@ Its text is `docs/a38.md`, "Rules documents", which [E-108](../KONZEPT.md#e-108)
 - The protected paths of ADR-695 section 4 stay as they are, beside this rule.
 - Ready and the light checks do not wait for the two conditions; only the merge does.
 - A release pull request of the release automation, from a branch of the repository itself, is not asked: it carries what was merged into the integration branch under this rule before.
+  Since 2027-01-01 the kept fact `release_automation` says so: a bot opened it from the repository's own branch, on a pair of `docs/a38.md` that lies on the repository's release path.
+  One a person opened on the same pair is asked like every other.
+- The coordinator waits for no person while the files are not known: the hub reads them again within its own hour, and then the session gets a job, since it alone can split a list GitHub never gives whole.
 
 ## Decisions and their reasons
 
@@ -88,6 +93,11 @@ Its text is `docs/a38.md`, "Rules documents", which [E-108](../KONZEPT.md#e-108)
   Without that, the release of a member's pull request would lead to no merge.
 - **The right is asked again at the merge.**
   Whoever lost it between the release and the merge no longer has a say over the rules, so the release stops counting and counts again only if the right comes back.
+- **The head's moves are counted, not timed.**
+  The hub's processes have clocks of their own, so a time could place a push before the release that came after it.
+  The change feed gets its row in the transaction of the new head and is never deleted, so its count is exact.
+- **The scope is a table of its own beside `hub.rules_release`.**
+  The unique key of that table stays, because the hub before this version writes by it during a rollout and after a rollback.
 - **The operation needs the head.**
   The hosted orchestrator shows its user a head and passes on their word for that one; the command takes the head the hub keeps when none is named and answers which one it was.
 - **A repository several organizations of the person list refuses the operation** (`several_orgs`), because it would release none of the two for certain.
@@ -108,6 +118,9 @@ Its text is `docs/a38.md`, "Rules documents", which [E-108](../KONZEPT.md#e-108)
 - No page releases yet: an admin without an agent merges the pull request with their own account on its page.
 - A pull request no open task links and no merge owner opened the hub does not take up by itself, released or not, as without this rule: after the release a person asks for its merge (`pr merge`).
 - A release cannot be withdrawn before the merge; a new head or an auto-merge set to `off` stops it.
+- A release from before its scope was kept counts for nothing; the admin gives it again.
+- A pull request moved to another base and back at the same head has its release again: head and base are what was released.
+- A push the hub never saw, because the next one followed before it heard of the first, ends no release; the head it then sees is the released one.
 - Facts of a head built before this version name no `rules_files` and hold as `files_unread` until the hub builds them again, at the latest ten minutes later.
 
 ## Alternatives

@@ -5017,7 +5017,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** Narrows [E-60](#e-60): no way on which the hub merges, by itself, for a merge owner, under a merge order, a grant or a setting, replaces this release.
   Keeps [E-102](#e-102): a person's own act on GitHub or on the platform stays as GitHub allows it.
   Keeps [E-91](#e-91): a locally connected agent and the hosted orchestrator pass a release on alike.
-- **Umsetzung:** built – the hub enforces both parts for every repository it handles (pull request #4767, reasons `rules_mixed` and `rules_release`); the rule text is [docs/a38.md, "Rules documents"](../a38.md#rules-documents).
+- **Umsetzung:** built – the hub enforces both parts for every repository it handles ([ADR-4767](adr/4767-rules-documents-change-alone-and-with-an-admins-release.md), pull request #4767, reasons `rules_mixed` and `rules_release`); the rule text is [docs/a38.md, "Rules documents"](../a38.md#rules-documents).
 
 <a id="regel-pull-request-records"></a>
 

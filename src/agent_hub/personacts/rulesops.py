@@ -13,8 +13,8 @@ repository in the organizations the person belongs to; when several list it, the
 and is refused (`several_orgs`).
 
 The answer (`ANSWER`) is the stored release, or `{"error": "params_invalid", "reason": ...}` with a reason of
-`rules.release`. A repeated registration answers the release as it is kept and writes nothing; when none is kept, the
-first one was refused: `first_refused`.
+`rules.release`. A repeated registration answers the release as it is kept and writes nothing, also once the hub no
+longer coordinates the repository; when none is kept, the first one was refused: `first_refused`.
 
 **Locks.** `rules.release` holds the person's row and account before the audit lock, and a registration takes the audit
 lock early: `hold` takes the two before it.
@@ -54,13 +54,14 @@ _ORGS: LiteralString = (
 """The organizations of the person that list the repository: their memberships by `org_member_principal`, and in each
 the repository by its unique name."""
 _KEPT: LiteralString = (
-    "SELECT k.released_at FROM hub.org_member m JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = %s"
-    " AND r.unlisted_at IS NULL AND r.coordinated"
+    "SELECT COALESCE(s.released_at, k.released_at) AS at FROM hub.org_member m"
+    " JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = %s"
     " JOIN hub.rules_release k ON k.repo_id = r.id AND k.number = %s AND k.head_sha = %s"
-    " AND k.person_id = m.principal_id"
-    " WHERE m.principal_id = %s AND m.kind = 'user' AND m.removed_seq IS NULL ORDER BY k.released_at LIMIT 1"
+    " AND k.person_id = m.principal_id LEFT JOIN hub.rules_release_scope s ON s.release_id = k.id"
+    " WHERE m.principal_id = %s AND m.kind = 'user' AND m.removed_seq IS NULL ORDER BY at DESC LIMIT 1"
 )
-"""The kept release of the person for exactly this head."""
+"""The newest kept release of the person for exactly this head, whether the hub still coordinates the repository or not:
+a release it accepted stays accepted when the repository is only shown in the overview later."""
 
 
 class RulesRelease(Strict):

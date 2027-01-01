@@ -121,7 +121,8 @@ def test_every_blocker_of_the_hub_is_known_to_the_page() -> None:
 
 
 def test_auto_merge_words_are_used_exactly_for_its_own_conditions() -> None:
-    shared = {code for code, _test in conditions.CHECKS} & set(assess.SOURCES)
+    # the assessment stores `rules_mixed` also for files nobody knows, which auto-merge names `files_unread`
+    shared = {code for code, _test in conditions.CHECKS} & set(assess.SOURCES) - {"rules_mixed"}
     assert set(_listed("AUTO_MERGE_BLOCKERS")) == shared - (_decide_words() - NO_BLOCKERS)
 
 

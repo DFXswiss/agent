@@ -72,7 +72,6 @@ export const AUTO_MERGE_BLOCKERS = [
   'changes_requested',
   'pr_text',
   'protected_path',
-  'rules_mixed',
   'rules_release',
   'merge_method',
   'approvals',
@@ -82,8 +81,10 @@ export const AUTO_MERGE_BLOCKERS = [
 /** The codes with words of their own (`records.decision.blocker.<code>`): the gates and failures of
  *  `agent_hub.evaluation.decide` and the rules only the assessment has (`agent_hub.mergepolicy.assess.RULES`).
  *  `merge_criteria` is one of them because it also stands for criteria the hub does not check (`decide.gates`), which
- *  auto-merge's words do not say. */
+ *  auto-merge's words do not say, and `rules_mixed` because the assessment names unknown changed files so as well, which
+ *  auto-merge calls `files_unread`. */
 export const DECISION_BLOCKERS = [
+  'rules_mixed',
   'frozen',
   'assessment_unavailable',
   'assessment_failed',

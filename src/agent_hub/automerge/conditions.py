@@ -337,6 +337,10 @@ class Facts:
     """An admin of the repository released exactly this pull request at exactly this head (`rulesrelease.CORE`),
     read by the deciding statement; false wherever nobody read it. With `rules_files` `only` it lifts `rules_release`,
     `not_admin` and `not_eligible` (`released`)."""
+    release_automation: bool = False
+    """The release automation opened the pull request on a pair of the repository's release path
+    (`rulesrelease.AUTOMATION`): asked only by the release stages of the assessment (`mergepolicy.assess`), which then
+    ask neither condition on rules documents; false in the facts of a build that does not name it."""
     light_open: bool = False
     """A check beside the rows of the heavy runs is red, runs or is missing (`hubfacts.light_open`): shown only, as the
     reason `checks` of a draft (`draft_reason`), and asked by no decision."""
@@ -525,11 +529,15 @@ CHECKS: tuple[tuple[str, Missing], ...] = (
 predicate is true while its condition is missing."""
 
 
+def files_known(facts: Facts) -> bool:
+    """The hub knows every changed file of the head (`FILES_UNREAD`)."""
+    return facts.rules_files in (RULES_NONE, RULES_ONLY, RULES_MIXED)
+
+
 def _named(facts: Facts, reason: str | None) -> str | None:
     """The reason as it is stored and shown: `FILES_UNREAD` for one of `BY_FILES` while the changed files of the head
     are not known (module docstring), else `reason` itself."""
-    known = facts.rules_files in (RULES_NONE, RULES_ONLY, RULES_MIXED)
-    return FILES_UNREAD if reason in BY_FILES and not known else reason
+    return FILES_UNREAD if reason in BY_FILES and not files_known(facts) else reason
 
 
 def waits(facts: Facts) -> str | None:
