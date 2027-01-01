@@ -697,7 +697,9 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   - `hub.statement owner="<owner>" ms= statement=<hash> sql="<start of the statement's shape>"`
 - **Slow requests** on the same logger: one WARNING line per request over `AGENT_HUB_SLOW_REQUEST_MS` (default 1000 ms; a long poll writes none), with where its time went.
   - `hub.slow method= route= kind= status= ms= db_ms= statements= pool_wait_ms= thread_wait_ms= turn_wait_ms= outbound_ms= outbound= in_flight=`
-  - `pool_wait_ms` is the wait for a connection of the pool, the pool's check of the lent connection included; `thread_wait_ms` the wait of its work for a worker thread of the event loop; `turn_wait_ms` the wait of a device call that takes the lock of the audit chain for its turn in the process (`agent_hub.audit.turns`), during which it holds no thread and no connection; `outbound_ms` and `outbound` the time and number of its calls to the log store and to GitHub.
+  - `pool_wait_ms` is the wait for a connection of the pool, the pool's check of the lent connection included; `thread_wait_ms` the wait of its work for a worker thread of the event loop.
+    `turn_wait_ms` is the wait of a device call that takes the lock of the audit chain for its turn in the process (`agent_hub.audit.turns`), during which it holds no thread and no connection.
+    `outbound_ms` and `outbound` are the time and number of its calls to the log store and to GitHub.
 - **The watch of the served hub** (`agent_hub.http.loadwatch`), a thread of its own that writes on the same logger what no request line can show.
   - `hub.stall waited_ms= in_flight= oldest_ms= oldest="<method> <route>" stack="<module.function:line < ...>"` (WARNING): the event loop has not answered for longer than `AGENT_HUB_SLOW_REQUEST_MS`, repeated every 10 s while it lasts; `stack` names where the loop's thread is, code locations only.
   - `hub.stall_end ms=` (WARNING): the loop answered again after a stall.
