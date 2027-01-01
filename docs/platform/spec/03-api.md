@@ -9861,6 +9861,7 @@ a `403` for an organisation's OAuth App restriction, its ban of classic tokens o
 same way with `waiting_for:"github_access"` and `next {action, owner, url?}`: `connect` (a GitHub App token while the
 OAuth App is set up), `install_app`, `approve_app`, `authorize_sso`, `new_token` or `check_access` (the account itself
 has no access); the error message names the same step.
+A `404` with a token of a company account's App is `install_app` only when GitHub then names no installation for the repository, else a failure of the moment (05-runner.md section 12).
 The runner checks the access again every 30 s and at once
 when a new credential of the task owner arrives, so the operation goes on by itself once the step is done at GitHub;
 after 15 minutes it is rejected with `repo_not_accessible`, the timeout text and the step.
