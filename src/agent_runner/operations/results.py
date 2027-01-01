@@ -337,6 +337,9 @@ async def fetch_named(context: Any, pool: Any, wg_id: str, operations: Mapping[s
 
 PULL_TYPE = "github.create_pull_request"
 _PULL_URL_RE = re.compile(r"^https://[^/]+/([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})/pull/([1-9][0-9]{0,9})$")
+PUSH_TYPE = "github.push"
+_PUSH_URL_RE = re.compile(r"https?://[^/]+/[A-Za-z0-9-]{1,39}/([A-Za-z0-9._-]{1,100})/tree/")
+"""The page of a pushed branch; the group is the repository's name without its owner (`branch_fork`)."""
 
 
 async def task_pulls(
@@ -416,3 +419,30 @@ async def commit_result(
             conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested, types=types
         )
     return next((result for _type, result in reversed(remote) if result["commit_sha"] == sha), None)
+
+
+async def branch_fork(
+    context: Any, pool: Any, task_id: str, repo: str, branch: str, *, wg_id: str, storage_key: bytes
+) -> bool | None:
+    """The task's newest write of `branch` was made in a fork of `repo`: a fact for the hub, which decides where the
+    branch goes on (`github.branch_home`). This device's rows first (`records.branch_fork`), else the attested signed
+    results of the pushes on another device (`_attested_results`). Those name the branch and where it was pushed, not
+    the repository: the one whose name, without its owner, is that of `repo` counts, as a fork keeps it. None without
+    any, and when the hub does not answer."""
+    async with store_session(pool) as conn:
+        found = await records.branch_fork(conn, task_id, repo, branch)
+    if found is not None:
+        return found
+    types = (PUSH_TYPE,)
+    attested = await device_api.succeeded_operations(context, task_id, types)
+    await fetch_named(context, pool, wg_id, {item.operation_id: item.result_event_id for item in attested})
+    async with store_session(pool) as conn:
+        remote = await _attested_results(
+            conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested, types=types
+        )
+    name = repo.partition("/")[2].lower()
+    for _type, result in reversed(remote):
+        match = _PUSH_URL_RE.match(str(result["url"]))
+        if result["branch"] == branch and match is not None and match.group(1).lower() == name:
+            return "fork" in result
+    return None

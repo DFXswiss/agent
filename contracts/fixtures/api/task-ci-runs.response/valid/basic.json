@@ -39,5 +39,7 @@
     }
   ],
   "next_before": "01930044-0000-7000-8000-000000000044",
-  "total": 12
+  "total": 12,
+  "waiting": [],
+  "waiting_next_before": null
 }

@@ -246,7 +246,8 @@ def test_notifications_and_pings_hold_no_content(board: Board) -> None:
         ]
         for table in ("notification", "session_ping")
     }
-    delivery = ["attempts", "next_at", "gave_up_at", "gave_up_reason"]  # of the end of a step (ADR-4685)
+    # of the end of a step (ADR-4685)
+    delivery = ["attempts", "next_at", "gave_up_at", "gave_up_reason", "step_ended_at"]
     assert columns == {
         "notification": ["id", "recipient_id", "kind", "org_id", "wg_id", "task_id", "ref", "created_at", "read_at"],
         "session_ping": ["id", "session_id", "kind", "level", "ref", "created_at", "delivered_at", *delivery],

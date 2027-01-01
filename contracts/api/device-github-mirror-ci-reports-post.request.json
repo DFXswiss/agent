@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-github-mirror-ci-reports-post.request.json",
+  "title": "POST /v1/device/github-mirror/{owner}/{name}/ci-reports request",
+  "description": "What the CI controller of a device asks about a commit (ADR-4550, agent_hub.ghmirror.cireports): head_sha, its full SHA; age, how many seconds the controller runs; creations, the check run creations on it whose answer never came; refused, the report GitHub just refused as a check run with 403, null without one (its name and what it says as in creations). id: the controller's own ID of the creation, given before it was sent. name: the check run's. age: seconds since the first attempt. attempts: how often it was sent. known: the newest check run of the name the controller knows, 0 for none. given_up: the controller no longer waits for this creation and only asks how long its check run is to be looked for. sent: what the newest attempt said, null where the controller does not know. report: what the controller has to say now; it goes out only on a create for this creation and this report, and as a commit status only on status.",
+  "type": "object",
+  "properties": {
+    "head_sha": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "age": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647
+    },
+    "creations": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^agent/[a-z0-9][a-z0-9_-]{0,39}$"
+          },
+          "age": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "known": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "given_up": {
+            "type": "boolean"
+          },
+          "sent": {
+            "enum": [
+              "queued",
+              "in_progress",
+              "success",
+              "failure",
+              "cancelled",
+              "neutral",
+              null
+            ]
+          },
+          "report": {
+            "enum": [
+              "queued",
+              "in_progress",
+              "success",
+              "failure",
+              "cancelled",
+              "neutral"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "age",
+          "attempts",
+          "known",
+          "given_up",
+          "sent",
+          "report"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "refused": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^agent/[a-z0-9][a-z0-9_-]{0,39}$"
+            },
+            "report": {
+              "enum": [
+                "queued",
+                "in_progress",
+                "success",
+                "failure",
+                "cancelled",
+                "neutral"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "report"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "head_sha",
+    "age",
+    "creations",
+    "refused"
+  ],
+  "additionalProperties": false
+}
