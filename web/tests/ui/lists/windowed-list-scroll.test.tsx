@@ -168,6 +168,52 @@ describe('a list that brings rows while scrolling', () => {
     expect(onLoadMore).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps its bound when a page arrives after the reader went back, and goes on when they return', () => {
+    // rows 100 px high in a window of 100 px, each end 1 px high beside them; `scrolled` is how far the reader went down
+    let scrolled = 0;
+    const height = window.innerHeight;
+    window.innerHeight = 100;
+    vi.stubGlobal('scrollBy', vi.fn());
+    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const all = [...document.querySelectorAll('[data-key]')];
+      const at = this.dataset.listEnd === 'older' ? all.length : Math.max(0, all.indexOf(this));
+      const size = this.dataset.listEnd === undefined ? 100 : 1;
+      const top = at * 100 - scrolled;
+      return { top, bottom: top + size, height: size } as DOMRect;
+    });
+    try {
+      const onLoadMore = vi.fn();
+      const paging = { hasMore: true, onLoadMore, loading: false, failed: false };
+      const list = render(view({ items: make(6), ...paging }));
+      scrolled = 300;
+      end('older');
+      expect(shown()).toEqual(span(0, 6));
+      for (let loaded = 6; loaded < 14; loaded += 2) {
+        const window = span(loaded - 6, loaded);
+        // down at the loaded end: the next page is read, and the reader goes back up while it is on its way
+        scrolled = 500;
+        end('older');
+        expect(onLoadMore).toHaveBeenCalledTimes(loaded / 2 - 2);
+        list.rerender(view({ items: make(loaded), ...paging, loading: true }));
+        scrolled = 0;
+        list.rerender(view({ items: make(loaded + 2), ...paging }));
+        expect(shown()).toEqual(window);
+        // a late word of the observer moves nothing either, and the end is watched on
+        end('older');
+        expect(shown()).toEqual(window);
+        // back at the end the rows of that page come
+        scrolled = 500;
+        end('older');
+        expect(shown()).toEqual(span(loaded - 4, loaded + 2));
+      }
+    } finally {
+      spy.mockRestore();
+      window.innerHeight = height;
+    }
+  });
+
   it('says a failed read at its end, keeps the rows and reads again on request only', () => {
     const onLoadMore = vi.fn();
     const paging = { hasMore: true, onLoadMore, loading: false, failed: true };
