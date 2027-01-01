@@ -582,6 +582,10 @@ LINK_SEED = (
     " %(now)s FROM hub.pr_link_pull n",
     "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
     " SELECT l.wg_id, l.epoch, l.tag, 'inherit', '{}', %(user)s, %(now)s FROM hub.pr_link l WHERE l.epoch = 2",
+    # the lists count the links still open of a workgroup anew at each setting: one in ten, and those without a name,
+    # which is four times those of `contexts/test_pr_links_timing.py`, where that statement is measured
+    "UPDATE hub.pr_link_state s SET state = 'ended', reason = 'closed' FROM hub.pr_link_pull n"
+    " WHERE s.wg_id = n.wg_id AND s.epoch = n.epoch AND s.tag = n.tag AND n.number %% 10 <> 0",
     # every open pull request is ready for the merge with an old build: with an `off` held for it, else for good
     "UPDATE hub.pull_record_pull SET facts = facts || jsonb_build_object('draft', false, 'head_sha', head_sha),"
     " merge_head = head_sha, merge_base = 'develop', merge_facts = '{}'::jsonb,"
@@ -608,7 +612,7 @@ def test_the_opt_out_of_any_link_outside_the_core_repositories_stays_below_100_m
         owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
     for statement in LINK_SEED:
         owner.execute(statement, {**params, "tasks": tasks, "count": LINK_TASKS, "user": ops.scene.writer.id})
-    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_pull", "hub.pr_link_auto_merge")
+    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_state", "hub.pr_link_pull", "hub.pr_link_auto_merge")
     owner.execute("ANALYZE " + ", ".join(seeded))
     quiet(migrated_db, *seeded)
     links = owner.execute("SELECT wg_id::text, epoch, tag, repo, number FROM hub.pr_link_pull LIMIT 1000").fetchall()
@@ -678,7 +682,7 @@ def test_holds_of_one_unnamed_link_among_many_stay_below_100_ms(
         owner.execute(statement, {**params, "tasks": tasks, "count": LINK_TASKS, "user": ops.scene.writer.id})
     for statement in ONE_UNNAMED:
         owner.execute(statement)
-    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_pull", "hub.pr_link_auto_merge")
+    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_state", "hub.pr_link_pull", "hub.pr_link_auto_merge")
     owner.execute("ANALYZE " + ", ".join(seeded))
     quiet(migrated_db, *seeded)
     held = owner.execute(
@@ -783,7 +787,8 @@ def test_who_can_merge_many_held_pull_requests_follows_below_100_ms(
     for statement in OWNER_SEED[2:5]:  # the creation of each by the one task and its person as an admin
         owner.execute(statement, {**params, "session": session, "sealed": "A" * 379})
     owner.execute(HELD_BY_HUB, {"org": ops.desk.org})
-    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_pull", "hub.pr_link_auto_merge", "hub.pr_involvement")
+    links = ("hub.pr_link", "hub.pr_link_state", "hub.pr_link_pull", "hub.pr_link_auto_merge")
+    seeded = (*SEEDED, *links, "hub.pr_involvement")
     owner.execute("ANALYZE " + ", ".join(seeded))
     quiet(migrated_db, *seeded)
     who = "SELECT hold_by, count(*) FROM hub.pull_record_pull WHERE hold = 'held:pr_text' GROUP BY 1 ORDER BY 1"
@@ -892,7 +897,7 @@ def test_a_persons_setting_that_takes_back_many_offs_stays_below_100_ms(
         owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
     for statement in FAN_SEED:
         owner.execute(statement, {**params, "repo": REPO, "user": ops.scene.writer.id})
-    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_pull", "hub.pr_link_auto_merge")
+    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_state", "hub.pr_link_pull", "hub.pr_link_auto_merge")
     owner.execute("ANALYZE " + ", ".join(seeded))
     quiet(migrated_db, *seeded)
     [(wg, epoch, link_tag)] = owner.execute("SELECT wg_id, epoch, tag FROM hub.pr_link WHERE epoch = 11").fetchall()
