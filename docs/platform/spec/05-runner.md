@@ -5867,7 +5867,7 @@ Pipeline for every `request_operation`:
    **A renamed repository.**
    GitHub answers a former name with a redirect (`301`, a write `307`), which the runner does not follow, since the workgroup's list and the hub's rules go by the name.
    With every kind of connection the operation is refused at once with `repo_not_accessible` and the request to use the current name (`reach.renamed`): without a next step for a person and never held.
-   A redirect of a request for one issue or branch does not count (`client.moved_repo`): GitHub also redirects a transferred issue and a renamed branch, so that stays an ordinary failure.
+   A redirect of a request for one issue, branch or commit (which a branch may name) does not count (`client.moved_repo`): GitHub also redirects a transferred issue and a renamed branch, so that stays an ordinary failure.
    The account check of ADR-078 section 4 is `GET /app` with the JWT naming the record's `app_id`, once per record
    version.
    An App record counts as a signer (FIX-03): `keyed` lists it, `may_write` is its installation's
