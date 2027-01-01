@@ -198,7 +198,7 @@ agent: agents | id:uuid user_id:uuid kem_pub:bytes sig_pub:bytes state:code bund
   remote:flag nonce:bytes handover_ct:bytes@ciphertext own_identity:flag held_identity:flag gen:number cert:bytes
   user_ct:bytes@ciphertext session_id:uuid revoked_reason:code device_id:uuid device_sig:bytes handover_sig:bytes
   vm_claim:code vm_claim_at:time vm_claim_outcome:code vm_claim_missing_since:time
-  fresh_issued_at:time fresh_until:time fresh_sig:bytes
+  fresh_issued_at:time fresh_until:time fresh_sig:bytes confirmed_by:uuid
 audit_checkpoint: audit | hub_key_id:code seq:number hash:code published_at:time signature:bytes
 audit_anchor: audit | seq:number hash:code kept:number kept_digest:code removed:number removed_first:number
   removed_last:number session_reads_before:time device_reads_before:time hub_key_id:code published_at:time
@@ -271,7 +271,7 @@ device_load: metrics | device_id:uuid measured_at:time cpu_use_pct:number memory
   free_milli:number free_binding:code free_cpu_milli:number free_memory_milli:number free_disk_milli:number
 device_presence: metrics | device_id:uuid hub_instance:code connected_at:time last_heartbeat_at:time
   inbox_drained:uuids disconnected_at:time
-  runner_reported:flag reported_states:json@tasks worked_at:json@tasks
+  runner_reported:flag reported_states:json@tasks worked_at:json@tasks operations_waiting:json@operations
 device_request: operations | id:uuid user_id:uuid device_id:uuid kind:code state:code envelope:json@ciphertext
   created_at:time expires_at:time org_id:uuid slot:uuid
   credential_id:uuid

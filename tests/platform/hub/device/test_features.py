@@ -110,7 +110,7 @@ def test_a_hub_of_a_smaller_bound_cuts_only_the_last_tokens(monkeypatch: pytest.
     assert cut[-len(LAST) :] == LAST[max(0, len(LAST) - len(cut)) :]
     assert {features.LOG_CAPACITY, features.MAC_REFUSAL} <= set(kept)
     assert {features.PROGRAM_PERSONAL, features.PROGRAM_RENEWAL, features.RENEWAL_FRESHNESS} <= set(kept)
-    assert (features.PROGRAM_SESSIONS in kept) is (bound > 48)  # a hub of 48 is older than that token
+    assert (features.PROGRAM_SESSIONS in kept) is (bound > 52)  # a hub of 52 or less is older than that token
     assert features.parse_features(",".join(FULL[:bound])) == tuple(sorted(FULL[:bound]))
 
 

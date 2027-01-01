@@ -307,7 +307,8 @@ The hub is operated as exactly one process
   - Request → Response: `{invite_id}` (refused with `invite_unknown` if the invitation is used, revoked, expired, already has a `registered_user` or has no known `pk_inv`;
     the binding happens at `finish` with `inv_sig`, ADR-043) or `{add:true,assertion:{ceremony_id,credential_id,authenticator_data,client_data_json,signature}}` (a further passkey:
     `assertion` of an active own passkey over a `POST /v1/me/recovery/begin` challenge, checked as for the recovery-code replacement – a foreign, used or expired ceremony `400 ceremony_invalid`, a credential that is no active own passkey `credential_invalid`, the assertion like a login, counter included; without it `403 forbidden`;
-    the finished add notifies the user, `passkey_added`); an agent with full access sends `{add:true}` without `assertion` and registers a passkey of its own (ADR-5003 section 8): it signs in that agent alone and ends with it, and the user gets `agent_act`, `passkey_add` → `{ceremony_id,user_id,options}` (`PublicKeyCredentialCreationOptions` JSON: rp, user id = `user_id` bytes, challenge, `pubKeyCredParams` `[{type:"public-key",alg:-7}]` only (ES256/P-256, the only algorithm the reused `agent_core.passkey` verification accepts), `authenticatorSelection{residentKey:"required",userVerification:"required"}`,
+    the finished add notifies the user, `passkey_added`); an agent with full access sends `{add:true}` without `assertion` and registers a passkey of its own (ADR-5003 section 8): it signs in that agent alone and ends with it, and the user gets `agent_act`, `passkey_add`
+    → `{ceremony_id,user_id,options}` (`PublicKeyCredentialCreationOptions` JSON: rp, user id = `user_id` bytes, challenge, `pubKeyCredParams` `[{type:"public-key",alg:-7}]` only (ES256/P-256, the only algorithm the reused `agent_core.passkey` verification accepts), `authenticatorSelection{residentKey:"required",userVerification:"required"}`,
     `extensions.prf.eval.first`, timeout 300000)
 - Endpoint: `POST /v1/passkeys/register/finish`
   - Right: anon / user
@@ -395,7 +396,8 @@ The hub is operated as exactly one process
     or `{proof:{proof_id,signature}}`: the agent's signature over the challenge of the route below; a used, expired or voided one confirms nothing
 - Endpoint: `POST /v1/agent/step-confirmations/{confirmation_id}/proof`
   - Right: an agent with full access, for its own open request
-  - Request → Response: `{}` → `{proof_id,act,agent,person,target,content,challenge,expires}`: a single-use challenge (ADR-4880, `04-crypto.md`) whose `content` is the SHA-256 over the confirmation, its method, its target and the hash of the exact body; another agent's confirmation `404 not_found`, a decided or expired one `409 conflict`, a step the person alone confirms `403 forbidden` (`human_only`)
+  - Request → Response: `{}` → `{proof_id,act,agent,person,target,content,challenge,expires}`: a single-use challenge (ADR-4880, `04-crypto.md`) whose `content` is the SHA-256 over the confirmation, its method, its target and the hash of the exact body;
+    another agent's confirmation `404 not_found`, a decided or expired one `409 conflict`, a step the person alone confirms `403 forbidden` (`human_only`)
 - Endpoint: `POST /v1/me/step-confirmations/{confirmation_id}/decline`
   - Right: user
   - Request → Response: `{}` → the confirmation with `outcome` `declined`; the gate refuses its request `403 forbidden` (`confirmation_declined`) until it expires

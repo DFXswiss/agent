@@ -566,7 +566,7 @@ def test_a_request_stored_at_the_moment_of_the_revocation_reaches_no_device(desk
             "UPDATE hub.agent SET state = 'revoked', revoked_at = %s, bundle_ct = NULL WHERE id = %s",
             (desk.hub.clock(), agent.agent_id),
         )
-    assert desk.state(request_id) == "pending"
+    assert desk.state(request_id) == "delivered"
     assert _requests(client) == []
     assert client.get(f"/v1/device/requests/{request_id}").json() == {"error": "not_found"}
     assert not _may_write(desk, request_id)

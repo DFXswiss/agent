@@ -251,8 +251,8 @@ def stored(scene: Scene) -> Account:
 
 
 def stage(scene: Scene) -> list[str | None]:
-    return [outcome for (outcome,) in rows(scene.hub, "SELECT outcome FROM hub.bundle_stage ORDER BY created_at,
-    outcome")]
+    found = rows(scene.hub, "SELECT outcome FROM hub.bundle_stage ORDER BY created_at, outcome")
+    return [outcome for (outcome,) in found]
 
 
 def test_the_bundle_of_the_agent_waits_beside_the_stored_one(scene: Scene) -> None:

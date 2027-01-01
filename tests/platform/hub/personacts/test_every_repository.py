@@ -1108,7 +1108,7 @@ def test_a_confirmation_of_an_act_needs_the_persons_request_and_no_other_takes_o
     acts.seen()
     ident = required_of(acts, agent)
     assert confirmed(owner, ident, None).status_code == 400
-    other = required(agent.delete(f"/v1/me/approval-passkeys/{b64u_encode(bytes(16))}"))
+    other = required(agent.delete(f"/v1/me/approval-passkeys/{b64u_encode(bytes(16))}"), proof=True)
     assert confirmed(owner, other, acts.sealed()).status_code == 400
     assert acts.desk.rows("SELECT count(*) FROM hub.step_confirmation WHERE outcome IS NOT NULL") == [(0,)]
 

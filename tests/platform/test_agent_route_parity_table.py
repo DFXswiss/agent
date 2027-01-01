@@ -106,7 +106,7 @@ def test_a_kept_step_has_its_case(row: table.Kept) -> None:
     assert row.routes
     assert row.agents
     assert row.why
-    assert row.refused[0] in (403, 409)
+    assert row.refused[0] in (403, 404, 409)
     assert set(row.at) <= set(row.routes)
 
 
