@@ -5,11 +5,9 @@
 // production release.
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { MAX_PAGES } from '../../src/ui/screens/open-pulls/EveryOpenScreen';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
-import { idOf } from '../core/log/world';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { explained } from './explained';
@@ -150,46 +148,21 @@ describe('the list page', () => {
     expect(chips.map((chip) => chip.dataset.key)).toEqual(['onext']);
   });
 
-  it('names the workgroup whose list a chosen person has, and leaves it out without a person', async () => {
+  it('lists a chosen person in every workgroup, whichever the address names', async () => {
     const t = await taskWorld();
     const asked = serve(t, () => ({ ...NOTHING, total: 1, pulls: [row(1)] }));
-    mount(t, ROUTES, `/o/${t.org}/pulls/open?person=${t.me.id}&wg=${t.wg}`);
-    await screen.findByTestId('pulls.every.row');
-    expect([asked.at(-1)!.get('wg'), asked.at(-1)!.get('person')]).toEqual([t.wg, t.me.id]);
-    const named = await screen.findByTestId('pulls.open.wg');
-    expect(named).toHaveAttribute('data-wg', t.wg);
-    expect(named).toHaveTextContent('whose responsible task lies in the workgroup');
-    cleanup();
-    mount(t, ROUTES, `/o/${t.org}/pulls/open?person=all&wg=${t.wg}`);
-    await screen.findByTestId('pulls.every.row');
-    expect(asked.at(-1)!.toString()).toBe('kind=all&form=2');
-    expect(screen.queryByTestId('pulls.open.wg')).toBeNull();
-    // one the organization's log does not name was not found: nothing goes out for it, and it has no name here
-    cleanup();
-    const reads = asked.length;
-    mount(t, ROUTES, `/o/${t.org}/pulls/open?person=${t.me.id}&wg=${id(99)}`);
-    expect(await screen.findByTestId('pulls.not-found')).toBeInTheDocument();
-    expect(screen.queryByTestId('pulls.every.row')).toBeNull();
-    expect(screen.queryByTestId('pulls.open.wg')).toBeNull();
-    expect(asked).toHaveLength(reads);
-  });
-
-  it('leads to the list of another workgroup with the chosen person and the filters', async () => {
-    const t = await taskWorld();
-    const other = await idOf('wg every open');
-    await t.world.batch(t.ada, [{ type: 'wg_create', wg: other, epoch: 1 }]);
-    setLog(t.store, t.org, t.world.log!);
-    addKeys(t.store, t.org, t.world.held.get(t.me.id)!);
-    const asked = serve(t, () => ({ ...NOTHING, total: 1, pulls: [row(1)] }));
-    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls/open?person=${t.me.id}&ostate=red&wg=${t.wg}`);
-    const tabs = await screen.findAllByTestId('pulls.level');
-    expect(tabs.map((tab) => tab.dataset.wg)).toEqual([t.wg, other]);
-    fireEvent.click(tabs[1]!);
-    await waitFor(() => expect(asked.at(-1)!.get('wg')).toBe(other));
-    expect(asked.at(-1)!.get('person')).toBe(t.me.id);
-    expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls/open`);
-    expect(new URLSearchParams(router.state.location.search).get('ostate')).toBe('red');
-    expect(await screen.findByTestId('pulls.open.wg')).toHaveAttribute('data-wg', other);
+    for (const [search, query] of [
+      [`person=${t.me.id}&wg=${t.wg}`, `kind=all&person=${t.me.id}&form=3`],
+      [`person=${t.me.id}&wg=${id(99)}`, `kind=all&person=${t.me.id}&form=3`],
+      [`person=none&wg=${t.wg}`, 'kind=all&person=none&form=3'],
+      ['person=hidden', 'kind=all&person=hidden&form=3'],
+      [`person=all&wg=${t.wg}`, 'kind=all&form=2'],
+    ] as const) {
+      mount(t, ROUTES, `/o/${t.org}/pulls/open?${search}`);
+      await screen.findByTestId('pulls.every.row');
+      expect(asked.at(-1)!.toString(), search).toBe(query);
+      cleanup();
+    }
   });
 
   it("shows the hub's one figure for both states of a review, also against its rows", async () => {
@@ -201,7 +174,7 @@ describe('the list page', () => {
     const asked = serve(t, () => ({ ...NOTHING, total: 7, pulls }));
     mount(t, ROUTES, `/o/${t.org}/pulls/open?person=${t.me.id}&wg=${t.wg}&ostate=review`);
     expect(await screen.findByTestId('pulls.open.total')).toHaveTextContent(/^7 open$/);
-    expect(asked.at(-1)!.toString()).toBe(`kind=all&state=review&person=${t.me.id}&form=2&wg=${t.wg}`);
+    expect(asked.at(-1)!.toString()).toBe(`kind=all&state=review&person=${t.me.id}&form=3`);
     expect(screen.getAllByTestId('pulls.every.state').map((state) => state.textContent)).toEqual([
       'Review found defects',
       'Review missing',

@@ -735,6 +735,8 @@ core_pull_counted: corepulls | org_id:uuid repos:json size:number uncounted:numb
   counted_at:time
 core_pull_figure: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid age:code kind:code name:code key:code
   value:number stored_at:time
+core_pull_person_figure: corepulls | id:number org_id:uuid reach:uuid who:code age:code kind:code name:code key:code
+  value:number stored_at:time
 core_pull_open_slot: corepulls | org_id:uuid slot:time state:code state_aged:code
 core_pull_open_point: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid slot:time open:number
   older_24h:number older_3d:number older_7d:number

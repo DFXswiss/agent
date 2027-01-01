@@ -72,6 +72,7 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
    So does one that started and ended before the hub looked again, while the hour from its end is not over.
    A job stored before the hub kept the start of that time counts from an hour before the job, because that hour was over by then: a merge request takes it back for up to five hours after it was ordered.
    Only the time in which the hub's facts of the head were fresh counts, whether the finish, a check run or a merge request started the hour: while they are only stale, as after a push to the base, the head stays in `done` with their read reason.
+   The same holds while the job `not_merged` is out: stale time since then uses up nothing of the time in which a merge request takes it back.
    Of several stale times each moves an end by the part that lies after it, and by nothing before it.
    Facts that stay stale for `CHECKS_WAIT` end in the job `ask` with the reason `checks`.
 7. **A finished head whose reviews are records gets the closing job only where Ready is left to its session** (#4711).

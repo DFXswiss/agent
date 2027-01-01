@@ -2555,7 +2555,8 @@ def test_the_scale_says_what_one_hub_never_had() -> None:
 
 def test_a_restart_forgets_what_every_module_keeps() -> None:
     """Red before: a list by hand missed `TOLD`, `LEFT`, `_tried_from`, `_noted`, `_last` and the notes of the step."""
-    noted.NOTED._tasks, noted.NOTED._called = {}, False
+    noted.NOTED._tasks.clear()
+    noted.NOTED._called = False
     coordinator_jobs._stepped.clear()
     coordinator_jobs._unread[0] = 0
     merging_jobs._Wired.done = False

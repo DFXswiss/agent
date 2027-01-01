@@ -10,7 +10,8 @@ the figures of the page reads the stored task (`agent_hub.pulls.shown`), and the
 of the person in the workgroup (ADR-1516 section 13).
 
 Measured, every single one through the hub app as a member's signed request on a real PostgreSQL: `CALLS` requests
-each of `open-counts` (also with the age `24h`), `open-list` and `open-all` with the person. Every request and every
+each of `open-counts` (also with the age `24h`), `open-list` and `open-all` with the person, in a workgroup and over
+every workgroup the reader reads, and `open-counts` with the bar of every person. Every request and every
 statement the hub records under these routes (`agent_hub.http.timing`) stays below the maximum - no percentile, no
 second round (ADR-1191 section 2). Then each kind of write that maintains the stored task, as single statements of the
 hub's writer: a link, a changed title (also with the claim locks of `tasks.lock_claims`, the prefix's lock among them),
@@ -212,9 +213,22 @@ def test_every_request_and_maintenance_of_the_person_read_stays_below_the_maximu
     assert answered() == [half] * CLAIMED + [0] * (REPOS - CLAIMED)
     assert reader.get(listed, params={"repo": "example-org/repo-1", **mine}).json()["open"] == half
     assert reader.get(every, params=mine).json()["total"] == half * CLAIMED
+    # the same person over every workgroup the caller reads, one bar of the page, and all the bars (ADR-1516 section 16)
+    whole = {"person": tasks["reader"], "form": every_open.FORM}
+    bars = reader.get(counts).json()
+    assert {bar["person"]: bar["open"] for bar in bars["people"]} == {
+        tasks["reader"]: half * CLAIMED,
+        tasks["writer"]: half * CLAIMED,
+        "none": bars["total"] - 2 * half * CLAIMED,
+    }
+    assert reader.get(every, params=whole).json()["total"] == half * CLAIMED
     recorded = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", recorded)
     took = {
+        "open-counts with every bar": measure(lambda: reader.get(counts)),
+        "open-counts of one bar, age 24h": measure(lambda: reader.get(counts, params={**whole, "age": "24h"})),
+        "open-list of one bar": measure(lambda: reader.get(listed, params={"repo": "example-org/repo-1", **whole})),
+        "open-all of one bar": measure(lambda: reader.get(every, params={**whole, "kind": "all"})),
         "open-counts by person": measure(lambda: reader.get(counts, params=mine)),
         "open-counts by person, age 24h": measure(lambda: reader.get(counts, params={**mine, "age": "24h"})),
         "open-list by person": measure(lambda: reader.get(listed, params={"repo": "example-org/repo-1", **mine})),

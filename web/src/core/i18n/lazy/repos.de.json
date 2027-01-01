@@ -236,6 +236,8 @@
   "open.repo.uncounted": "Der Agent hat keinen aktuellen Stand dieses Repositorys und zeigt darum keinen Pull Request.",
   "open.person": "Verantwortliche Person",
   "open.person.mine": "Meine",
-  "open.person.hint": "Gezählt wird ein Pull Request, wenn sein verantwortlicher Task der gewählten Person gehört und in der gewählten Workgroup steht. Ist keine gewählt, gilt die Standard-Workgroup.",
+  "open.person.none": "Ohne verantwortliche Person",
+  "open.person.hidden": "In einer Workgroup, die du nicht lesen kannst",
+  "open.person.hint": "Gezählt wird ein Pull Request, wenn sein verantwortlicher Task der gewählten Person gehört, in jeder Workgroup, die du lesen kannst. Der Verlauf zählt die der einen Workgroup, die sein Titel nennt.",
   "open.repo.capped": "Nur die neuesten offenen Pull Requests sind geladen; die Reihenfolge gilt für diese."
 }

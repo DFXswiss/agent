@@ -4,11 +4,12 @@
 device's words kept, compared with them by `tests/platform/hub/automerge/rules/test_rules_parity.py`.
 
 A run is `{name, status, conclusion, suite}` (`suite` the check suite's ID or None), a status `{context, state}`, a
-workflow run `{path, status, conclusion, order, suite}` (`order` = `(created_at, id)`).
+workflow run `{path, status, conclusion, order, suite}` (`order` = `(created_at, id)`, the time as `time_of` reads it).
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -245,14 +246,25 @@ def newest(runs: list[dict[str, Any]]) -> dict[str, Any] | None:
     return found
 
 
+_TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+
+def time_of(value: object) -> str:
+    """The `created_at` of a workflow run for its `order`: GitHub's one form of a time, whose texts sort by time; empty
+    for none or one out of form, which has no place in that order (`latest`; the hub's own, no copy)."""
+    return value if isinstance(value, str) and _TIME_RE.fullmatch(value) is not None else ""
+
+
 def latest(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """`newest` and each other workflow run of the same second whose `id` did not read (None): nothing says which of
-    them is the newest, so none replaces another (`undisplaced`; the hub's own, no copy). Empty without a run."""
-    last = newest(runs)
+    """The workflow runs no other one replaced (`undisplaced`; the hub's own, no copy): the `newest` of those with a
+    time, each other one of the same second whose `id` did not read (None), and each one without a time (`time_of`).
+    Nothing says which of them is the newest, so every one is judged. Empty without a run."""
+    last = newest([run for run in runs if run["order"][0]])
+    undated = [run for run in runs if not run["order"][0]]
     if last is None:
-        return []
+        return undated
     unread = [run for run in runs if run is not last and "id" in run and run["id"] is None]
-    return [last, *(run for run in unread if run["order"][0] == last["order"][0])]
+    return [last, *(run for run in unread if run["order"][0] == last["order"][0]), *undated]
 
 
 def workflows_state(paths: tuple[str, ...], runs: list[dict[str, Any]]) -> str:

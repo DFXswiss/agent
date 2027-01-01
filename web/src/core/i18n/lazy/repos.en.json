@@ -236,6 +236,8 @@
   "open.repo.uncounted": "The Agent holds no current read of this repository, so it shows no pull request.",
   "open.person": "Responsible person",
   "open.person.mine": "Mine",
-  "open.person.hint": "A pull request counts when its responsible task is the chosen person's and stands in the chosen workgroup. If none is chosen, it is the default workgroup.",
+  "open.person.none": "Without a responsible person",
+  "open.person.hidden": "In a workgroup you cannot read",
+  "open.person.hint": "A pull request counts when its responsible task is the chosen person's, in every workgroup you can read. The chart over time counts those of the one workgroup its title names.",
   "open.repo.capped": "Only the newest open pull requests are loaded; the order covers those."
 }

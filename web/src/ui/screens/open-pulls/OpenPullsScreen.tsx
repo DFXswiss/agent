@@ -78,12 +78,11 @@ import { usePeople } from '../tasks/tickets';
 import { useQueryParam } from '../../calm/useQuery';
 import { personName } from '../../names/names';
 import { AGE_KEY } from '../../../core/pulls/age';
-import { ALL, MINE, PERSON_KEY } from '../../../core/pulls/filters';
+import { ALL, HIDDEN, MINE, NOBODY, PERSON_KEY } from '../../../core/pulls/filters';
 import { pullsOnePageOn } from '../../../core/work/features';
 import { AgeFilter } from './age';
-import { useAgeChoice, useNamedChoices, usePersonChoice, useWgChoice } from './filters';
+import { useAgeChoice, useNamedChoices, usePersonChoice } from './filters';
 import { REPO_KEY, WG_KEY } from './onePage';
-import { PersonWorkgroup } from './PersonWorkgroup';
 
 /** `path` with the chosen person's query, the chosen age (ADR-1516 section 11) and the chosen workgroup as
  *  `useNamedChoices` names them, so a link keeps the choices ('' adds nothing). */
@@ -132,28 +131,42 @@ export function repoPullsPath(
  *  no read of its own); a person in the address who is no option is named as well, never shown as an ID. The choice
  *  stands in the address under `PERSON_KEY`, so a link, the back button and the live reads keep it; the bar shows it as
  *  a chip with "Reset". With the one page on, "All" is written as `all`, because an address without a person means
- *  "Mine" there (`filters.ts`). */
-export function usePersonFilter(org: string): FilterDef {
+ *  "Mine" there (`filters.ts`). After the people stand the two choices that are no person (`isGroup`, ADR-1516 section
+ *  16); a list of one workgroup's links (`groups` false) offers them only while the address names one. */
+export function usePersonFilter(org: string, groups = true): FilterDef {
   const { t } = useI18n();
   const { app } = useAppEnv();
   const onePage = useStore(pullsOnePageOn, app.store);
   const { choice } = usePersonChoice();
   const people = usePeople(org);
-  const { state } = useOrgView(org);
-  const directory = useDirectory(org, state !== null);
+  const label = usePersonLabel(org);
   return useMemo(() => {
-    const known = choice === '' || choice === MINE || people.some((person) => person.id === choice);
+    const offered = [MINE, ...people.map((person) => person.id), ...(groups ? [NOBODY, HIDDEN] : [])];
+    const values = choice === '' || offered.includes(choice) ? offered : [...offered, choice];
     return {
       key: PERSON_KEY,
       label: t('repos.open.person'),
-      options: [
-        { value: MINE, label: t('repos.open.person.mine') },
-        ...people.map((person) => ({ value: person.id, label: person.name })),
-        ...(known ? [] : [{ value: choice, label: personName(t, directory, choice) }]),
-      ],
+      options: values.map((value) => ({ value, label: label(value) })),
       ...(onePage && { all: ALL }),
     };
-  }, [t, choice, people, directory, onePage]);
+  }, [t, choice, people, label, groups, onePage]);
+}
+
+/** The name of a choice of the filter "Responsible person" and of a bar of the one page: the same word in both places,
+ *  so a click on a bar shows what it chose. */
+export function usePersonLabel(org: string): (choice: string) => string {
+  const { t } = useI18n();
+  const { state } = useOrgView(org);
+  const directory = useDirectory(org, state !== null);
+  return useCallback(
+    (choice) => {
+      if (choice === MINE) return t('repos.open.person.mine');
+      if (choice === NOBODY) return t('repos.open.person.none');
+      if (choice === HIDDEN) return t('repos.open.person.hidden');
+      return personName(t, directory, choice);
+    },
+    [t, directory],
+  );
 }
 
 /** The filter bar of the landing page with the one filter "Responsible person" (`usePersonFilter`), which shows the
@@ -248,8 +261,7 @@ interface ReadControl<T> {
 /** The counts of `org`, read again on every live frame, on "Reload" and as the visible-only fallback, one read at a
  *  time with at most one follow-up (module comment). A failed read drops the rows it replaced, so no figure looks
  *  current that is not; the time of the newest answer stays. With `ready` false (the chosen person is not known yet,
- *  `usePersonChoice`) nothing is read; with `limit` only the first repositories are. The counts of a
- *  person are those in the workgroup of the address (`useWgChoice`). */
+ *  `usePersonChoice`) nothing is read; with `limit` only the first repositories are. */
 export function useOpenCounts(
   org: string,
   person: string | null,
@@ -257,11 +269,8 @@ export function useOpenCounts(
   ready = true,
   limit: number | null = null,
 ): OpenCountsRead {
-  const chosen = useWgChoice();
-  // without a person the workgroup changes nothing, so another one reads nothing anew
-  const wg = person === null ? null : chosen;
-  const load = (tasks: TasksContext) => loadOpenCounts(tasks, org, person, age, limit, wg);
-  return useOrgRead(org, `${person ?? ''} ${age ?? ''} ${limit ?? ''} ${wg ?? ''}`, ready ? load : null);
+  const load = (tasks: TasksContext) => loadOpenCounts(tasks, org, person, age, limit);
+  return useOrgRead(org, `${person ?? ''} ${age ?? ''} ${limit ?? ''}`, ready ? load : null);
 }
 
 /** A read of `org` under `key` (what else it depends on, for example a repository and a page), run as the module
@@ -793,8 +802,6 @@ function All({ org }: { readonly org: string }) {
       back={{ to: openPullsPath(org, named.person, named.age, named.wg), label: t('repos.open.back') }}
       intro={
         <>
-          {/* the hub counts a person within one workgroup, which the page names (ADR-1516 section 15) */}
-          {person !== null && <PersonWorkgroup wg={named.wg} />}
           <AgeFilter />
           {total !== null && (
             <p className="text-sm text-gray-700" data-testid="open-pulls.all.total" data-total={total}>

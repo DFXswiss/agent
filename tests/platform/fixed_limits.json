@@ -1381,6 +1381,9 @@
   "src/agent_hub/mirror/duty.py": {
    "RECONNECT_MAX_SECONDS": "time"
   },
+  "src/agent_hub/mirror/link.py": {
+   "HEARD_MAX": "rate"
+  },
   "src/agent_hub/mirror/standin.py": {
    "POOL_MAX": "rate"
   },
