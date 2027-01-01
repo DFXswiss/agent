@@ -42,6 +42,8 @@ Start a heavy run of the kind `playwright devices` in a test VM of 8 cores (16 G
 For the hub tests a missing variable fails the suite (`pytest.fail`); the runner tests start their own cluster with `initdb` instead.
 One cluster may serve both.
 Use only loopback clusters you own.
+A cluster that holds nothing but test databases runs the tests faster with the settings of `scripts/ci_postgres_throwaway.sql`: it never waits for the disk, which every dropped test database otherwise asks for.
+Never use them for a cluster whose data you keep or for a measurement of response times.
 
 ## 2. Gates
 

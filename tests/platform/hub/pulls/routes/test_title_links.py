@@ -72,18 +72,22 @@ def by_reader(desk: Desk, number: int, title: str, seconds: int) -> None:
         store.write_pull(connection, repo, pull, store.Context(), cause="read", now=now)
 
 
+def payload_of(number: int, title: str, now: datetime, action: str = "edited") -> dict[str, Any]:
+    """A `pull_request` delivery of GitHub."""
+    double = PayloadRepo("Invented-Org", "Titles", 7, 70, "Organization", False, "main", None, 0)
+    double.refs[f"refs/heads/feature-{number}"] = SHA_A
+    return gh.pull_request(
+        double,
+        PayloadPull(number, 1000 + number, title, None, f"feature-{number}", "develop", False, "open", "octocat", 1),
+        action,
+        int(now.timestamp()),
+    )
+
+
 def by_delivery(desk: Desk, number: int, title: str, seconds: int) -> None:
     """The hand-off writes a `pull_request` delivery (`handoff.write_pull`)."""
     now = at(desk, seconds)
-    double = PayloadRepo("Invented-Org", "Titles", 7, 70, "Organization", False, "main", None, 0)
-    double.refs[f"refs/heads/feature-{number}"] = SHA_A
-    payload = gh.pull_request(
-        double,
-        PayloadPull(number, 1000 + number, title, None, f"feature-{number}", "develop", False, "open", "octocat", 1),
-        "edited",
-        int(now.timestamp()),
-    )
-    fields = handoff.pull_fields(payload)
+    fields = handoff.pull_fields(payload_of(number, title, now))
     assert fields is not None
     with desk.hub.pool.connection() as connection, connection.transaction():
         (repo,) = handoff.listed_repos(connection, NAME)
@@ -190,6 +194,29 @@ def test_an_ambiguous_or_unknown_prefix_links_nothing(desk: Desk, seed: Seed, wr
     assert [claimed(desk, repo, number) for number in (1, 2, 3)] == [False, False, False]
     assert [answered(desk, number) for number in (1, 2, 3)] == [None, None, None]
     assert without_task(desk) == {1, 2, 3}
+
+
+def test_any_delivery_that_ties_a_title_the_hub_had_missed_begins_the_pass_of_the_links(desk: Desk, seed: Seed) -> None:
+    """The delivery of the edited title was lost, and the next one of the pull request, of whatever action, writes the
+    title's link: the stored states of the task's links follow at once (`Reads.moved`). Red before: only a delivery
+    that says itself that the title changed began the pass."""
+    repo = seed.repo(NAME)
+    by_delivery(desk, 1, "No task yet", 1)
+    task = task_with(desk, seed, "0aaaaaaa")
+
+    def handed(title: str, seconds: int) -> bool:
+        now = at(desk, seconds)
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            reads = handoff.hand_off_safely(
+                connection, "pull_request", payload_of(1, title, now, "synchronize"), seconds, now
+            )
+        assert isinstance(reads, handoff.Reads)
+        return reads.moved
+
+    assert handed("0aaaaaaa - The title the hub missed", 2)
+    assert title_links(desk, repo, 1) == [task]
+    assert not handed("0aaaaaaa - The title the hub missed", 3)  # the title it has
+    assert not handed("0eeeeeee - No task matches", 4)
 
 
 def waits_before_the_row(desk: Desk, seed: Seed, repo: str, write: Callable[[], None]) -> bool:

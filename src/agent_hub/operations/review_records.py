@@ -1090,7 +1090,8 @@ def record(
         # (`outside_light.mark`, one statement by the row's primary key); off it writes nothing
         outside_light.mark(connection, found, switches=switches, now=now)
         outside_hold.tell(connection, effects)
-        # its task is now one that worked on the pull request, so an `off` of its link may hold it
+        # its task is now one that worked on the pull request, so an `off` of its link may hold it; and it may have
+        # finished a head without any check, whose hold the same job writes (`outside_merge.finished_later`)
         effects.signal(outside_hold.FOLLOW_SIGNAL)
         return
     # the record decides (switch `records_decide`, a listed coordinated repository): the row of `hub.core_review` with

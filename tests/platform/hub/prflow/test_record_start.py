@@ -885,19 +885,32 @@ def test_a_run_its_time_limit_ended_is_started_exactly_once_more(
     assert sent() == [("ci_dispatch", None), ("ci_recover", "time_limit")]
 
 
+OTHER_RUN = ".github/workflows/other.yml"
+
+
 @pytest.mark.parametrize("ended", ["time_limit", "runner"])
-@pytest.mark.parametrize("passed", [[".github/workflows/other.yml"], None], ids=["passed", "older facts"])
-def test_a_second_start_leaves_out_the_workflow_that_passed(  # noqa: PLR0917 - fixtures and parameters
+@pytest.mark.parametrize(
+    ("named", "begun"),
+    [
+        ({"running": [OTHER_RUN]}, ("other.yml",)),
+        ({"passed": [OTHER_RUN]}, ("other.yml",)),
+        ({"first_loss": True}, ()),
+        ({}, ()),
+    ],
+    ids=["the other still runs", "the other passed", "both were lost", "older facts"],
+)
+def test_a_second_start_leaves_out_the_workflow_that_passed_or_still_runs(  # noqa: PLR0917 - fixtures and parameters
     writer: psycopg.Connection[Any],
     owner: psycopg.Connection[Any],
     hub_pool: Pool,
     monkeypatch: pytest.MonkeyPatch,
-    passed: list[str] | None,
+    named: dict[str, Any],
+    begun: tuple[str, ...],
     ended: str,
 ) -> None:
-    """One of two light workflows passed, and the time limit or its runner ended the other one. Red before: the second
-    start sent both, so the one that had passed ran twice (`CONTRIBUTING.md` allows only the ended run). Facts built
-    before they named what passed (`check_details.PASSED`) still send every workflow."""
+    """The time limit or its runner ended one of two light workflows. Red before for the one that still runs: the second
+    start sent both, so it ran twice (`CONTRIBUTING.md` allows only the ended run). Where both were lost, and by facts
+    built before they named the others (`check_details.PASSED`, `RUNNING`), every workflow is sent."""
     on = features.Switches("local", frozenset({features.RECORDS_DECIDE, features.HUB_PR_ORCHESTRATION}))
     monkeypatch.setitem(globals(), "FLOW", on)  # the passes of this module read it
     now = datetime.now(UTC)
@@ -913,8 +926,7 @@ def test_a_second_start_leaves_out_the_workflow_that_passed(  # noqa: PLR0917 - 
         (uuid7(), scene.org, scene.repo, HEAD),
     )
     _facts(owner, scene, checks="failure", red_checks=True, light_missing=False)
-    details: dict[str, Any] = {"not_started": [], "helpers": [], "time_limit": [], ended: [41]}
-    details |= {} if passed is None else {"passed": passed}
+    details: dict[str, Any] = {"not_started": [], "helpers": [], "time_limit": [], ended: [41], **named}
     owner.execute(
         "UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s",
         (json.dumps({"check_details": details}), scene.repo),
@@ -922,10 +934,55 @@ def test_a_second_start_leaves_out_the_workflow_that_passed(  # noqa: PLR0917 - 
     at = now + timedelta(seconds=120)
     jobs.sweep(SimpleNamespace(pool=hub_pool, clock=lambda: at, config=SimpleNamespace(features=on)))
     _passes(hub_pool, now, monkeypatch, dispatcher, first=150, last=300)
-    assert [(write.kind, write.begun) for write in dispatcher.writes] == [
-        ("ci_dispatch", ()),
-        ("ci_recover", () if passed is None else ("other.yml",)),
-    ]
+    assert [(write.kind, write.begun) for write in dispatcher.writes] == [("ci_dispatch", ()), ("ci_recover", begun)]
+
+
+@pytest.mark.parametrize("first_loss", [True, False], ids=["its first loss", "it was started again already"])
+def test_a_workflow_that_still_ran_at_the_second_start_and_is_lost_later_is_started_once_more(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    first_loss: bool,
+) -> None:
+    """The second start leaves out the workflow that still runs; later its runner is lost as well. Red before: the
+    head's one second start was spent, so that workflow stayed behind. It is started once, without the other one, whose
+    second run passed meanwhile, and no later pass starts either of them again."""
+    on = features.Switches("local", frozenset({features.RECORDS_DECIDE, features.HUB_PR_ORCHESTRATION}))
+    monkeypatch.setitem(globals(), "FLOW", on)  # the passes of this module read it
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, WALLET)
+    led(owner, scene)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), on, now=now)
+    dispatcher = Dispatching(listed=LISTED)
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=60)
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " VALUES (%s, %s, %s, %s, 'check_run', 'unit', 'completed', 'cancelled', 41, now())",
+        (uuid7(), scene.org, scene.repo, HEAD),
+    )
+
+    def lost(check: int, **named: Any) -> None:
+        """The facts of the head whose one red check run `check` lost its runner, proven an hour from now."""
+        owner.execute("UPDATE hub.core_check SET github_id = %s WHERE repo_id = %s", (check, scene.repo))
+        _facts(owner, scene, checks="failure", red_checks=True, light_missing=False)
+        details: dict[str, Any] = {"not_started": [], "helpers": [], "time_limit": [], "runner": [check], **named}
+        owner.execute(
+            "UPDATE hub.core_pull_facts SET facts = facts || %s, proven_at = %s WHERE repo_id = %s",
+            (json.dumps({"check_details": details}), now + timedelta(hours=1), scene.repo),
+        )
+
+    lost(41, running=[OTHER_RUN], first_loss=True)
+    at = now + timedelta(seconds=120)
+    jobs.sweep(SimpleNamespace(pool=hub_pool, clock=lambda: at, config=SimpleNamespace(features=on)))
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=150, last=150)
+    started = [("ci_dispatch", ()), ("ci_recover", ("other.yml",))]
+    assert [(write.kind, write.begun) for write in dispatcher.writes] == started
+    lost(42, passed=LIGHT, **({"first_loss": True} if first_loss else {}))
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=1200, last=3000)
+    further = [("ci_recover", ("ci.yml",))] if first_loss else []
+    assert [(write.kind, write.begun) for write in dispatcher.writes] == [*started, *further]
 
 
 @pytest.mark.parametrize("change", ["off", "unled"])

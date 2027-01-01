@@ -15,7 +15,6 @@ import pytest
 
 from agent_runner.github import snapshot
 from agent_runner.sessions.records import LocalSession
-from agent_runner.store.migrate import migrate
 from agent_runner.workvm import manager, records
 from agent_runner.workvm.manager import SIZES, WorkVms
 
@@ -26,10 +25,9 @@ TASK_D = "0193000a-0000-7000-8000-0000000000d1"
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    created = World(dsn=runner_dsn, tmp=tmp_path)
-    with psycopg.connect(runner_dsn, autocommit=True) as conn:  # every VM in use: none gives its slot away
+def world(migrated_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    created = World(dsn=migrated_dsn, tmp=tmp_path)
+    with psycopg.connect(migrated_dsn, autocommit=True) as conn:  # every VM in use: none gives its slot away
         for task_id in (TASK, TASK_B, TASK_C, TASK_D):
             conn.execute(
                 "INSERT INTO runner.session (id, task_id, org_id, wg_id, state, depth, created_at)"

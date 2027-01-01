@@ -289,6 +289,53 @@ def test_a_new_head_nobody_counted_is_observed_when_the_state_cannot_be_read() -
     assert machine.rebuilt({**broken, "number": 8}, facts(change_read=False), NOW).step == "observe"
 
 
+def test_a_head_only_observed_stays_so_while_nobody_counted_it_and_its_state_cannot_be_read() -> None:
+    """Red before: the same head became the wait for a Review 1 nobody ordered, for the whole `REVIEW_IDLE`."""
+    unread = facts(change_read=False)
+    broken = {"repo": REPO, "number": 7, "head": HEAD, "step": "observe", "order": None, "carry": "no list of runs"}
+    found = machine.rebuilt(broken, unread, NOW)
+    assert (found.step, found.head, found.order, found.tries) == ("observe", HEAD, None, 0)
+    counted = step(facts(), found, timedelta(minutes=1)).order
+    assert counted is not None
+    assert (counted.kind, counted.head) == ("review_1", HEAD)
+    late = step(unread, found, machine.REVIEW_IDLE + timedelta(seconds=1)).order
+    assert late is not None
+    assert (late.kind, late.reason) == ("review_1", counted.reason)
+    empty = step(facts(unchanged=True), found, machine.REVIEW_IDLE + timedelta(seconds=1))
+    assert (empty.step, empty.order) == ("observe", None)  # the count came late and says that nothing changed
+    # whatever may stand for a job or a review that runs keeps the wait for it
+    jobs: list[dict[str, object]] = [{"order": "no order"}, {"running": 1}, {"tries": 1}, {"held_run": 1}]
+    signs: list[dict[str, object]] = [*jobs, {"step": "review_1"}]
+    for sign in signs:
+        assert machine.rebuilt({**broken, **sign}, unread, NOW).step == "review_1", sign
+    # and so does a review that runs by the facts: no second one is ordered beside it
+    began = NOW - timedelta(minutes=5)
+    busy = replace(unread, helpers_read=True, helper_busy_since=began)
+    for runs in (busy, replace(busy, leads=True, reviewing_since=began)):
+        waiting = machine.rebuilt(broken, runs, NOW)
+        assert waiting.step == "review_1", runs.leads
+        assert step(runs, waiting, machine.REVIEW_IDLE + timedelta(seconds=1)).order is None, runs.leads
+    # and so does a state that does not say which pull request it is of
+    assert machine.rebuilt({**broken, "number": None}, unread, NOW).step == "review_1"
+
+
+def test_a_review_the_session_started_itself_keeps_its_wait_when_the_state_cannot_be_read() -> None:
+    """ADR-1417, "The way back for a state the machine cannot read". Red before: the hub ties such a review to no pull
+    request yet, so the head was only observed again, with the reason `change_unread`."""
+    began = NOW - timedelta(minutes=5)
+    broken = {"repo": REPO, "number": 7, "head": HEAD, "step": "observe", "order": None, "carry": "no list of runs"}
+    runs = facts(leads=True, change_read=False, helpers_read=True, helper_busy_since=began, own_review_since=began)
+    waits = replace(runs, review_waits=True, review_began=began, review_created=began)
+    for found, reason in ((waits, "review_waits_device"), (runs, "review_running")):
+        state = machine.rebuilt(broken, found, NOW)
+        assert (state.step, state.order) == ("review_1", None), reason
+        for later in (timedelta(), machine.REVIEW_IDLE + timedelta(seconds=1)):
+            waiting = step(found, state, later)
+            assert (waiting.step, waiting.order, waiting.wait_reason) == ("review_1", None, reason)
+    # without the lead the hub reads no such review
+    assert machine.rebuilt(broken, replace(runs, leads=False, helper_busy_since=None), NOW).step == "observe"
+
+
 def test_a_head_without_a_change_is_observed_again_when_its_state_cannot_be_read() -> None:
     """Red before: it became the wait for a Review 1 nobody ordered, which was then ordered for an empty head."""
     empty = facts(unchanged=True)

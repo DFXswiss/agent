@@ -133,6 +133,9 @@ PLACEMENT_LOGGER = "agent_hub.scheduler"
 MIRROR_LOGGER = "agent_hub.mirror"
 """The logger of the lines `mirror duty: role=… took …` of the hub and the mirror process, and of the start and the stop
 of the latter (ADR-4716 section 3)."""
+COORDINATOR_LOGGER = "agent_hub.coordinator"
+"""The logger of the line of each counted pass, `coordinator.sweep pass seconds=…` and `coordinator.step pass seconds=…`
+(`agent_hub.coordinator.passes`), and of `coordinator.writes …`."""
 
 
 class WithoutQuery(logging.Filter):
@@ -152,16 +155,18 @@ def log_config() -> dict[str, Any]:
     """uvicorn's logging configuration plus the placement log (ADR-626 §2), the durations of requests and
     statements (`TIMING_LOGGER`, `agent_hub.http.timing`), the passes of `health.memory_release` (`MEMORY_LOGGER`,
     `agent_hub.health.memory`), the line `hub.start` (`RESTART_LOGGER`, `agent_hub.health.restarts`) and the line
-    `hub.device_connections` (`CONNECTIONS_LOGGER`, `agent_hub.device.rehearsal`), and which process takes and leaves
-    the jobs of the webhook mirror (`MIRROR_LOGGER`), all at INFO on uvicorn's `default` handler (stderr). The timing,
-    memory, start and connection lines are not passed on to the root logger (`propagate` false); the placement and
-    mirror lines are. No line of uvicorn names the query of a request (`WithoutQuery`)."""
+    `hub.device_connections` (`CONNECTIONS_LOGGER`, `agent_hub.device.rehearsal`), which process takes and leaves the
+    jobs of the webhook mirror (`MIRROR_LOGGER`), and the passes of the coordinator (`COORDINATOR_LOGGER`), all at INFO
+    on uvicorn's `default` handler (stderr). The timing, memory, start and connection lines are not passed on to the
+    root logger (`propagate` false); the placement, mirror and coordinator lines are. No line of uvicorn names the query
+    of a request (`WithoutQuery`)."""
     settings: dict[str, Any] = copy.deepcopy(LOGGING_CONFIG)
     settings["filters"] = {"without_query": {"()": WithoutQuery}}
     for handler in settings["handlers"].values():
         handler["filters"] = ["without_query"]
     settings["loggers"][PLACEMENT_LOGGER] = {"handlers": ["default"], "level": "INFO"}
     settings["loggers"][MIRROR_LOGGER] = {"handlers": ["default"], "level": "INFO"}
+    settings["loggers"][COORDINATOR_LOGGER] = {"handlers": ["default"], "level": "INFO"}
     settings["loggers"][TIMING_LOGGER] = {"handlers": ["default"], "level": "INFO", "propagate": False}
     settings["loggers"][MEMORY_LOGGER] = {"handlers": ["default"], "level": "INFO", "propagate": False}
     settings["loggers"][RESTART_LOGGER] = {"handlers": ["default"], "level": "INFO", "propagate": False}

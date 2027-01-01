@@ -11,7 +11,9 @@
   model (``refused_model``; the parts of the central relay's Responses wire,
   ``agent_runner.relay.program_families.REFUSAL_PARTS``, hold the same). As for the first program's gateway
   (``gateway.refusal_of``) the record names the classification and the model, never the provider's text: a journal
-  record holds no answer text, and an error message may repeat parts of the request.
+  record holds no answer text, and an error message may repeat parts of the request;
+* ``overflow``: the provider refused the request as too long (``too_long``), in the event that ends a stream or in an
+  error answer, and ``accepted``: it answered the request without an error.
 
 Which of the two forms an answer has, and where its events begin and end, is read as for the first program
 (``answers.AnswerReader``). A stream that names no ``Content-Type`` was read as JSON before and had zero tokens. That
@@ -59,6 +61,10 @@ version of the program than the pinned one (`400`, "The '<model>' model requires
 to the latest app or CLI."): the pinned program cannot run that model, which for the hub is the same as a refused
 model until a newer program is pinned."""
 MODEL_NOT_IN_PLAN = "model_not_in_plan"
+CONTEXT_OVERFLOW = "context_length_exceeded"
+"""The provider's error code for a request that does not fit the model's context window. The pinned program (0.166.0)
+decides by the same code, not by the message - but only in a stream's ``response.failed``: the same code in an error
+answer (`400`) is an error without a class for it, so the program's own error class does not name every refusal."""
 
 
 def _count(value: object) -> int:
@@ -79,6 +85,12 @@ def refused_model(answer: object) -> bool:
     return isinstance(message, str) and any(part in message.lower() for part in REFUSAL_PARTS)
 
 
+def too_long(answer: object) -> bool:
+    """``answer``, an error answer or the response of a stream's last event, names `CONTEXT_OVERFLOW` as its error."""
+    error = answer.get("error") if isinstance(answer, dict) else None
+    return isinstance(error, dict) and error.get("code") == CONTEXT_OVERFLOW
+
+
 class ResponsesMeter:
     """Reads the usage of one answer (module docstring)."""
 
@@ -89,6 +101,10 @@ class ResponsesMeter:
         """A part of the answer was too long or nested too deeply to read, or its reading failed (``lose``)."""
         self.usage: dict[str, Any] | None = None
         self.refusal: str | None = None
+        self.overflow = False
+        """The provider refused the request as too long for the model's context window (``too_long``)."""
+        self.accepted = False
+        """The answer ended as a response of the model, not as an error; False for one broken off before its end."""
         self._lost = False
         self._reader = AnswerReader(max_json=MAX_ANSWER_BYTES, max_event=MAX_ANSWER_BYTES)
 
@@ -110,6 +126,8 @@ class ResponsesMeter:
             kind = event.get("type")
             if isinstance(kind, str) and kind in END_EVENTS:
                 response = event.get("response")
+                self.accepted = kind != "response.failed"
+                self.overflow = not self.accepted and too_long(response)
                 usage = response.get("usage") if isinstance(response, dict) else None
                 if isinstance(usage, dict):
                     self.usage = usage
@@ -135,8 +153,11 @@ class ResponsesMeter:
         usage = answer.get("usage")
         if isinstance(usage, dict):
             self.usage = usage
+            self.accepted = self.status < 400
         if self.status >= 400 and refused_model(answer):
             self.refusal = MODEL_NOT_IN_PLAN
+        if self.status >= 400 and too_long(answer):
+            self.overflow = True
 
     def tokens(self) -> dict[str, int]:
         """The token counts of the record in the first program's meaning (module docstring)."""

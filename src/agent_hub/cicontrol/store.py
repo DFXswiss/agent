@@ -42,6 +42,8 @@ FINAL = ("passed", "failed", "timed_out", "cancelled", "error")
 STARTS_AT_ONCE = 100
 NO_LINK = "transfer_failed"
 """The end of a placement that got no download link in time (`give_up_link`), one of `ci_retry.REASONS`."""
+UNLINKED = "url = NULL, url_at = NULL, base_url = NULL"
+"""Empties the links of a check its device claimed, that is over, or whose merge base is read again."""
 
 OWN = (
     "(coalesce(f.facts ->> 'fork' = 'false', false) OR EXISTS (SELECT 1 FROM hub.gh_repo m JOIN hub.gh_pull g"
@@ -142,6 +144,7 @@ class Head:
     repo_id: UUID
     number: int
     sha: str
+    base: str
     digest: str
     wg: UUID
 
@@ -186,7 +189,7 @@ def settles(connection: Connection) -> float | None:
 
 def open_heads(connection: Connection) -> list[Head]:
     rows = connection.execute(
-        "SELECT id, repo_id, number, head_sha, digest, wg_id FROM hub.ci_head WHERE state = 'open' ORDER BY id"
+        "SELECT id, repo_id, number, head_sha, base, digest, wg_id FROM hub.ci_head WHERE state = 'open' ORDER BY id"
     ).fetchall()
     return [Head(*row) for row in rows]
 
@@ -219,17 +222,21 @@ def bearers(connection: Connection, found: Iterable[Pull]) -> dict[tuple[UUID, i
 
 def _audit(connection: Connection, head: UUID, now: datetime, detail: Mapping[str, Any], check: UUID | None) -> None:
     """One `ci.job` row; its target is the opaque ID of the head, or of a check of it. Its basis is the one the head was
-    taken on, whoever is responsible for the pull request by now; only a head from before the column
-    (`20270101171500_ci_head_basis`) is judged by the pull request as it stands."""
+    taken on, whoever is responsible for the pull request by now. A head from before the column
+    (`20270101171500_ci_head_basis`) has it in the row of its acceptance; only without that one the pull request as it
+    stands decides."""
+    taken = f"ci:{head.hex[-24:]}"
     row = connection.execute(
-        "SELECT h.org_id, h.wg_id, h.task_id, h.session_id, coalesce(h.basis, CASE WHEN h.priority = %s"
+        "SELECT h.org_id, h.wg_id, h.task_id, h.session_id, coalesce(h.basis, (SELECT a.detail ->> 'basis'"
+        " FROM hub.audit a WHERE a.org_id = h.org_id AND a.target_id = %s AND a.action = 'ci.job'"
+        " ORDER BY (- a.seq) DESC LIMIT 1), CASE WHEN h.priority = %s"
         " OR p.responsible_task IS NULL THEN 'repository_task' ELSE 'pull_request' END)"
         " FROM hub.ci_head h LEFT JOIN hub.core_pull p ON p.repo_id = h.repo_id AND p.number = h.number"
         " WHERE h.id = %s",
-        (RELEASE, head),
+        (taken, RELEASE, head),
     ).fetchone()
     org, wg, task, session, basis = cast(tuple[Any, ...], row)
-    target = f"ci:{head.hex[-24:]}" + ("" if check is None else f":{check.hex[-8:]}")
+    target = taken + ("" if check is None else f":{check.hex[-8:]}")
     append_audit(
         connection,
         AuditRow(
@@ -328,7 +335,8 @@ def open_head(
 
 
 def end_head(connection: Connection, head: UUID, reason: str, now: datetime) -> list[str] | None:
-    """End an open head (`superseded`, `closed` or `definition`) with its checks."""
+    """End an open head with its checks: `superseded`, `closed`, or `definition` for other checks or another base branch
+    of the same commit."""
     over = connection.execute(
         "UPDATE hub.ci_head SET state = 'ended', reason = %s, ended_at = %s, post_after = %s"
         " WHERE id = %s AND state = 'open'",
@@ -355,7 +363,7 @@ def end_head(connection: Connection, head: UUID, reason: str, now: datetime) -> 
         (told, head),
     ).fetchall()
     ended = connection.execute(
-        "UPDATE hub.ci_check SET state = 'cancelled', reason = %s, ended_at = %s, url = NULL, url_at = NULL"
+        f"UPDATE hub.ci_check SET state = 'cancelled', reason = %s, ended_at = %s, {UNLINKED}"
         " WHERE head_id = %s AND state IN ('queued', 'running') RETURNING id, cpus, started_at",
         (reason, now, head),
     ).fetchall()
@@ -430,7 +438,8 @@ AGAIN = (
     " attempt, held, state, reason, not_before, created_at) SELECT %s, head_id, org_id, name, place, command,"
     " cwd, cpus, timeout_seconds, n + 1, attempt + %s, held, 'queued', %s, %s, %s FROM hub.ci_check WHERE id = %s"
 )
-"""The next run of a check a fault of the platform ended; it carries the reason of the run before."""
+"""The next run of a check a fault of the platform ended, with the reason of the run before, or of one that waited
+beside a former merge base (`_renew_base`)."""
 
 
 def follow(connection: Connection, now: datetime) -> list[str] | None:
@@ -439,20 +448,20 @@ def follow(connection: Connection, now: datetime) -> list[str] | None:
     for check, head, attempt, cpus, placement, reason, result, started in rows:
         if placement == "running":
             connection.execute(
-                "UPDATE hub.ci_check SET state = 'running', started_at = %s, url = NULL, url_at = NULL WHERE id = %s",
+                f"UPDATE hub.ci_check SET state = 'running', started_at = %s, {UNLINKED} WHERE id = %s",
                 (started, check),
             )
             continue
         if placement in ("requested", "placed"):  # its device refused it after the claim: nothing ran
             connection.execute(
-                "UPDATE hub.ci_check SET state = 'queued', started_at = NULL, url = NULL, url_at = NULL WHERE id = %s",
+                f"UPDATE hub.ci_check SET state = 'queued', started_at = NULL, {UNLINKED} WHERE id = %s",
                 (check,),
             )
             continue
         end = _end_of(placement, reason, result)
         connection.execute(
             "UPDATE hub.ci_check SET state = %s, reason = %s, exit_code = %s, duration_ms = %s, counts = %s,"
-            " started_at = COALESCE(%s, started_at), ended_at = %s, url = NULL, url_at = NULL WHERE id = %s",
+            f" started_at = COALESCE(%s, started_at), ended_at = %s, {UNLINKED} WHERE id = %s",
             (
                 end.state,
                 end.reason,
@@ -558,7 +567,7 @@ def take(
         return None
     if reason is not None:
         return []
-    newest = _newest(connection, head.id)
+    newest, again = _newest(connection, head.id), False
     for place, check in enumerate(definition.checks):
         if not start.automatic and check.name not in start.checks:
             continue
@@ -570,7 +579,32 @@ def take(
         if start.rerun or state in (None, "error", "cancelled"):
             held = not cleared and not start.past_review
             _insert(connection, head.id, start.org, check, place, n=n + 1, held=held, now=now)
-    return []
+            again = True
+    return _renew_base(connection, head.id, now) if again else []
+
+
+def _renew_base(connection: Connection, head: UUID, now: datetime) -> list[str]:
+    """The merge base of the head is read again (`agent_hub.pulls.mergebase`): its base branch may have taken in commits
+    the head holds since the last read. The checks that wait get their links anew with it. The devices to tell.
+
+    A device may have read the order of a check that has its links and not claimed it yet. That order names the former
+    merge base and is claimed by the ID of its placement alone, so the placement ends and the check waits as a new run
+    with one of its own (`queue`): a claim of the former order is refused. One claimed before goes on."""
+    connection.execute("UPDATE hub.ci_head SET base_sha = NULL WHERE id = %s AND base_sha IS NOT NULL", (head,))
+    replaced = connection.execute(
+        "UPDATE hub.ci_placement p SET state = 'ended', cancel = 'superseded', reason = 'cancelled', ended_at = %s"
+        " FROM hub.ci_check c WHERE c.head_id = %s AND c.state = 'queued' AND c.url IS NOT NULL AND p.check_id = c.id"
+        " AND p.state IN ('requested', 'placed') RETURNING c.id, p.target_id::text",
+        (now, head),
+    ).fetchall()
+    for check, _device in replaced:
+        connection.execute(
+            "UPDATE hub.ci_check SET state = 'cancelled', reason = 'superseded', ended_at = %s WHERE id = %s",
+            (now, check),
+        )
+        connection.execute(AGAIN, (uuid7(int(now.timestamp() * 1000)), 0, None, now, now, check))
+    connection.execute(f"UPDATE hub.ci_check SET {UNLINKED} WHERE head_id = %s AND url IS NOT NULL", (head,))
+    return [device for _check, device in replaced if device is not None]
 
 
 def refuse(connection: Connection, start: Start, reason: str, now: datetime) -> list[str] | None:
@@ -580,33 +614,65 @@ def refuse(connection: Connection, start: Start, reason: str, now: datetime) -> 
 # -- the downloads -----------------------------------------------------------------------------------------------------
 
 
-def without_link(connection: Connection, before: datetime) -> list[tuple[Any, ...]]:
-    """The placed checks whose device has no download link, or one from before `before`: check, organization,
-    repository, its alias, commit and device."""
-    return connection.execute(
-        "SELECT c.id, h.org_id::text, r.full_name, r.alias, h.head_sha, p.target_id::text FROM hub.ci_placement p"
+@dataclass(frozen=True)
+class Unlinked:
+    """A placed check whose device has no download link, or an old one. `base` is the merge base of the head, None until
+    the hub's synchronizer read it (`agent_hub.pulls.mergebase`)."""
+
+    check: UUID
+    org: str
+    repo: str
+    alias: str | None
+    sha: str
+    base: str | None
+    device: str
+
+
+@dataclass(frozen=True)
+class Links:
+    """GitHub's short-lived download links of a head and of its merge base."""
+
+    url: str
+    base_url: str
+
+
+def without_link(connection: Connection, before: datetime) -> list[Unlinked]:
+    """The placed checks whose device lacks one of the two download links, or has them from before `before`. A hub from
+    before the merge base kept the link of the head alone."""
+    rows = connection.execute(
+        "SELECT c.id, h.org_id::text, r.full_name, r.alias, h.head_sha, h.base_sha, p.target_id::text"
+        " FROM hub.ci_placement p"
         " JOIN hub.ci_check c ON c.id = p.check_id JOIN hub.ci_head h ON h.id = c.head_id"
-        " JOIN hub.core_repo r ON r.id = h.repo_id WHERE p.state IN ('placed', 'running') AND p.state = 'placed'"
-        " AND (c.url_at IS NULL OR c.url_at <= %s) ORDER BY p.priority, p.placed_at, p.id",
+        " JOIN hub.core_repo r ON r.id = h.repo_id"
+        " WHERE p.state IN ('placed', 'running') AND p.state = 'placed'"
+        " AND (c.url_at IS NULL OR c.url_at <= %s OR c.base_url IS NULL) ORDER BY p.priority, p.placed_at, p.id",
         (before,),
     ).fetchall()
+    return [Unlinked(*row) for row in rows]
 
 
-def keep_link(connection: Connection, check: UUID, url: str, now: datetime) -> bool:
+def keep_link(connection: Connection, wanted: Unlinked, links: Links, now: datetime) -> bool:
+    """Keep the links on the check while its head still has the merge base they were fetched for: a new start may have
+    emptied or renewed it meanwhile (`_renew_base`), and the check then gets its links in a later pass. So it does while
+    another transaction changes either row: it may be that start, before its commit."""
     done = connection.execute(
-        "UPDATE hub.ci_check SET url = %s, url_at = %s WHERE id = %s AND state = 'queued'", (url, now, check)
+        "WITH held AS MATERIALIZED (SELECT c.id FROM hub.ci_check c JOIN hub.ci_head h ON h.id = c.head_id"
+        " WHERE c.id = %s AND c.state = 'queued' AND h.base_sha = %s"
+        " FOR NO KEY UPDATE OF c SKIP LOCKED FOR SHARE OF h SKIP LOCKED)"
+        " UPDATE hub.ci_check c SET url = %s, url_at = %s, base_url = %s FROM held WHERE c.id = held.id",
+        (wanted.check, wanted.base, links.url, now, links.base_url),
     )
     return done.rowcount > 0
 
 
 def give_up_link(connection: Connection, check: UUID, before: datetime, now: datetime) -> str | None:
-    """Release the placement of a check placed up to `before` that got no link; its device, or None while it may still
+    """Release the placement of a check placed up to `before` that lacks a link; its device, or None while it may still
     wait. `follow` takes it as a fault of the platform, so the check runs again within the bounds of `ci_retry`. A check
-    that has a link is never touched: its device may be about to claim it."""
+    that has both links is never touched: its device may be about to claim it."""
     row = connection.execute(
         "UPDATE hub.ci_placement p SET state = 'gone', reason = %s, ended_at = %s FROM hub.ci_check c"
-        " WHERE c.id = %s AND p.check_id = c.id AND p.state = 'placed' AND p.placed_at <= %s AND c.url IS NULL"
-        " RETURNING p.target_id::text",
+        " WHERE c.id = %s AND p.check_id = c.id AND p.state = 'placed' AND p.placed_at <= %s"
+        " AND (c.url IS NULL OR c.base_url IS NULL) RETURNING p.target_id::text",
         (NO_LINK, now, check, before),
     ).fetchone()
     return None if row is None else str(row[0])
@@ -617,7 +683,9 @@ def orders_read(device: UUID) -> kept.Read:
     return kept.Read(
         "SELECT p.id::text, p.wg_id::text, p.cpus, p.state, p.cancel, h.id::text, h.org_id::text, h.task_id::text,"
         " h.session_id::text, c.id::text, c.name, c.command, c.cwd, c.timeout_seconds, r.full_name, h.number,"
-        " h.head_sha, h.base, c.created_at, CASE WHEN p.state = 'placed' THEN c.url END, p.placed_at"
+        " h.head_sha, h.base, c.created_at,"
+        " CASE WHEN p.state = 'placed' AND c.base_url IS NOT NULL THEN c.url END, p.placed_at,"
+        " CASE WHEN p.state = 'placed' AND c.url IS NOT NULL THEN c.base_url END, h.base_sha"
         " FROM hub.ci_placement p"
         " JOIN hub.ci_check c ON c.id = p.check_id JOIN hub.ci_head h ON h.id = c.head_id"
         " JOIN hub.core_repo r ON r.id = h.repo_id"
@@ -627,8 +695,8 @@ def orders_read(device: UUID) -> kept.Read:
 
 
 def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
-    """The open checks of the hub's queue placed on the device (`ci_checks` of its desired state). The link stands only
-    in an order the device has not claimed yet."""
+    """The open checks of the hub's queue placed on the device (`ci_checks` of its desired state). The links stand only
+    in an order the device has not claimed yet, and only both together; `base` is the merge base of the head."""
     return [
         {
             "id": row[0],
@@ -650,6 +718,7 @@ def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
             "queued_at": row[18],
             "url": row[19],
             "placed_at": row[20],
+            "base": None if row[21] is None else {"sha": row[22], "url": row[21]},
         }
         for row in kept.rows(connection, orders_read(device))
     ]

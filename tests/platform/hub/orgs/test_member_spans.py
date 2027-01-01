@@ -286,21 +286,54 @@ FLUSH_SECONDS = FLUSH["commit_delay"] / 1_000_000
 longer delay, so the wait is told by its own length."""
 
 
+def slow_pool(admin: psycopg.Connection[Any], database: HubDatabase) -> Pool:
+    """A pool of one connection of the hub's writer with the settings of `FLUSH`. The role has them only while this
+    connection is opened, also when that fails: the tests of a process share the role."""
+    role = sql.Identifier(database.writer_role)
+    try:
+        for name, value in FLUSH.items():
+            admin.execute(sql.SQL("ALTER ROLE {} SET {} = {}").format(role, sql.Identifier(name), sql.Literal(value)))
+        return open_pool(parse_connection_string(database.writer_url), min_size=1, max_size=1)
+    finally:
+        admin.execute(sql.SQL("ALTER ROLE {} RESET ALL").format(role))
+
+
 @contextmanager
 def slow_flush(database: HubDatabase) -> Iterator[Pool]:
     """A pool of one connection of the hub's writer whose waiting commits take over `FLUSH_SECONDS`; no other
-    connection gets the settings: the role has them only while this one is opened."""
-    role = sql.Identifier(database.writer_role)
+    connection gets the settings (`slow_pool`)."""
     with database.admin() as admin:
         assert admin.execute("SHOW fsync").fetchone() == ("on",), "without fsync no commit waits for the disk"
-        for name, value in FLUSH.items():
-            admin.execute(sql.SQL("ALTER ROLE {} SET {} = {}").format(role, sql.Identifier(name), sql.Literal(value)))
-        pool = open_pool(parse_connection_string(database.writer_url), min_size=1, max_size=1)
+        pool = slow_pool(admin, database)
         try:
-            admin.execute(sql.SQL("ALTER ROLE {} RESET ALL").format(role))
             yield pool
         finally:
             pool.close()
+
+
+@pytest.mark.parametrize(
+    ("fails", "error"), [("a setting", psycopg.errors.UndefinedObject), ("the pool", RuntimeError), ("nothing", None)]
+)
+def test_a_slow_pool_leaves_the_shared_role_without_its_settings(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, fails: str, error: type[Exception] | None
+) -> None:
+    """Also when a setting after the first ones or the pool itself fails."""
+
+    def no_pool(*_args: object, **_options: object) -> Pool:
+        raise RuntimeError("no pool")
+
+    if fails == "a setting":
+        monkeypatch.setitem(FLUSH, "no_such_setting", 1)
+    elif fails == "the pool":
+        monkeypatch.setitem(globals(), "open_pool", no_pool)
+    with migrated_db.admin() as admin:
+        if error is None:
+            slow_pool(admin, migrated_db).close()
+        else:
+            with pytest.raises(error):
+                slow_pool(admin, migrated_db)
+        kept = "SELECT setconfig FROM pg_catalog.pg_db_role_setting WHERE setrole = %s::regrole"
+        assert admin.execute(kept, (migrated_db.writer_role,)).fetchall() == []
 
 
 def waiting_commit(database: HubDatabase) -> float:

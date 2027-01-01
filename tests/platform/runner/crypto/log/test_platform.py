@@ -4,12 +4,15 @@ U-HUB-log (platform part): P1-P4, certification state, platform access (agent_hu
 
 from __future__ import annotations
 
+import copy
+
 import pytest
 
+from agent_runner.crypto.encoding import canonical
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.identity import sign_identity
 from agent_runner.crypto.log import platform, verify
-from agent_runner.crypto.log.entries import Head
+from agent_runner.crypto.log.entries import Head, entry_hash
 from agent_runner.crypto.log.vectors import (
     ALICE_CERT_SEQ,
     BOB_CERT_SEQ,
@@ -84,6 +87,32 @@ def test_append_platform(plat: PlatformBuilder) -> None:
         platform.append_platform(None, [], ROOT)
     with pytest.raises(CryptoError, match="seq_conflict"):
         platform.append_platform(None, plat.entries[1:2], ROOT)
+
+
+def test_a_batch_equals_its_entries_one_by_one_and_leaves_the_state_before_it(plat: PlatformBuilder) -> None:
+    """`apply_batch` changes mappings of its own: the state it starts from stays as it is, also after a refusal, and
+    the state it returns holds none that a later batch would change."""
+    entries = plat.entries
+    states = platform.verify_platform_log(entries, ROOT).states
+    for start in range(len(entries)):
+        before = states[start - 1] if start else None
+        kept = copy.deepcopy(before)
+        after, accepted, refused = platform.apply_batch(before, entries[start:], ROOT)
+        assert (after, refused) == (states[-1], None)
+        assert [(item.seq, item.hash) for item in accepted] == [(state.seq, state.head) for state in states[start:]]
+        assert [item.text for item in accepted] == [canonical(entry).decode("ascii") for entry in entries[start:]]
+        assert [item.hash for item in accepted] == [entry_hash(entry) for entry in entries[start:]]
+        assert [item.body for item in accepted] == [entry["body"] for entry in entries[start:]]
+        assert before == kept
+        assert {type(value) for value in vars(after).values()} == {str, int, dict}
+    after, accepted, refused = platform.apply_batch(states[0], [entries[1], entries[3]], ROOT)
+    assert (after, len(accepted)) == (states[1], 1)
+    assert refused is not None
+    assert refused.code == "log_chain"
+    after, accepted, refused = platform.apply_batch(None, entries[1:], ROOT)
+    assert (after, accepted) == (None, [])
+    assert refused is not None
+    assert refused.code == "seq_conflict"
 
 
 def test_root_key_pinning(plat: PlatformBuilder) -> None:

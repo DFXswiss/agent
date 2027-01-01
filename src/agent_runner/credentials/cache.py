@@ -1526,8 +1526,9 @@ OWED = "credentials_owed"
 def owed(context: Any) -> dict[tuple[str, str], str]:
     """What a change notice of the hub still owes a read of the subscription records by ID: `(owner, kind)` until the
     owner's list was read, then `(record ID, kind)` of each record it named until that one was read; the value is the
-    owner. A list names versions alone, so only the read tells a record that was stored again at its former version
-    (`subscriptions.sync_listed`). One read of each record per notice. Kept in memory, as `unread`."""
+    owner. An older hub's list names versions alone, so only the read tells a record that was stored again at its former
+    version; a list with signatures settles a record this device holds without one (`subscriptions.sync_listed`). One
+    read of each record per notice. Kept in memory, as `unread`."""
     found = getattr(context, OWED, None)
     if not isinstance(found, dict):
         found = {}

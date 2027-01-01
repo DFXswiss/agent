@@ -16,7 +16,8 @@ there: no statement here reads the hub's merge decision to say what holds a pull
   repositories. With a `Choice` (contracts/changes/LISTS-REPOSITORIES.md) the
   repositories are filtered, ordered and cut; the totals stay those of every listed repository. Each branch has the
   stored verdict of the hub in `light`: green or red, since when and why (`agent_hub.pulls.redbranch`, ADR-4679), read
-  in a second statement.
+  in a second statement. Each cause there has its `repair`, and a repository its `repair_owner`
+  (`agent_hub.redrepair.read`, ADR-4983), one more statement each.
 - `pulls`: the pull requests of the listed repositories with every stored field of section 4 and their task, filtered
   (`Filter`), at most `PULLS_MAX` per page, newest repository row and number first; `next` names the last one for the
   next page (`after`); `limit` makes a page shorter, and the first page can count the pull requests of the filter
@@ -61,6 +62,7 @@ from agent_hub.errors import HubError
 from agent_hub.pulls import overview, owner, review_source, tasks
 from agent_hub.pulls.ignores import IGNORED, NOT_IGNORED
 from agent_hub.pulls.redbranch.store import Light, lights, shown
+from agent_hub.redrepair import read as redrepair
 
 PULLS_MAX = 1000
 CHANGES_MAX = 1000
@@ -469,9 +471,12 @@ def _pull(row: Sequence[Any], ci_counts: Any) -> dict[str, Any]:
     }
 
 
-def _branch(item: Mapping[str, Any], light: Light | None, *, evidence: bool = False) -> dict[str, Any]:
-    """A branch of the summary; `light` is the hub's last verdict on it, null until there is one (ADR-4679)."""
-    verdict = None if light is None else shown(light, whole=evidence)
+def _branch(
+    item: Mapping[str, Any], light: Light | None, repairs: Mapping[UUID, Any], *, evidence: bool = False
+) -> dict[str, Any]:
+    """A branch of the summary; `light` is the hub's last verdict on it, null until there is one (ADR-4679), each of its
+    causes with its repair (ADR-4983)."""
+    verdict = None if light is None else shown(light, repairs, whole=evidence)
     return {**item, "read_at": _json_time(item["read_at"]), "light": verdict}
 
 
@@ -481,11 +486,12 @@ def summary(connection: Any, org: UUID, user: UUID, *, choice: Choice | None = N
     connection.execute(NO_JIT)
     rows = connection.execute(SUMMARY, {"org": org, "user": user}, prepare=PREPARE).fetchall()
     verdicts = {(light.repo_id, light.branch): light for light in lights(connection, org)}
+    repairs, repairers = redrepair.repairs(connection, org), redrepair.owners(connection, org)
     evidence = choice is not None and choice.evidence
     repos: list[dict[str, Any]] = []
     totals = dict.fromkeys((*COUNTS, "open_issues"), 0)
     for row in rows:
-        branches = [_branch(item, verdicts.get((row[0], item["name"])), evidence=evidence) for item in row[20]]
+        branches = [_branch(item, verdicts.get((row[0], item["name"])), repairs, evidence=evidence) for item in row[20]]
         counts: dict[str, Any] = {name: int(value) for name, value in zip(COUNTS, row[13:20], strict=True)}
         counts["open_issues"] = row[9]
         for name, value in counts.items():
@@ -506,6 +512,7 @@ def summary(connection: Any, org: UUID, user: UUID, *, choice: Choice | None = N
                 "blocked": row[22],
                 "counts": counts,
                 "ignored": int(row[21]),
+                "repair_owner": repairers.get(row[0]),
             }
         )
     blocked = [repo for repo in repos if repo["blocked"]]

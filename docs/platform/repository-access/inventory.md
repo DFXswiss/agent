@@ -811,7 +811,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - `hub.core_pull_next`, since #4386 `hub.core_pull_shown`: the next step of a pull request, computed by the hub; the column `wgs` hides details from readers of other workgroups, and the filter of Part 3 comes before it.
 - `hub.core_pull_merge_after` (ADR-1153): by which level Review 2 follows the merge of a pull request, worked out by the hub; the filter of Part 3 comes before it.
 - `hub.core_pull_wait` (#4684): what the next step of an own open pull request waits for and since when, worked out by the hub for its guard; no route shows it.
-- `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_pull_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window` (#4386): what the page of the open pull requests shows, worked out by the hub from rows examined here.
+- `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_repo_worked`, `hub.core_pull_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window` (#4386): what the page of the open pull requests shows, worked out by the hub from rows examined here.
   Their scopes are the setting, a workgroup and a person in it; the figures per reach of Part 3 become one more scope.
 - `hub.core_pull_person_figure` (#4725): the figures of the same page per responsible person, already per reach, here the workgroups a member reads; the repositories of Part 3 become a second part of that reach.
 - `hub.pull_life`, `hub.pull_life_repo`, `hub.pull_course`, `hub.pull_course_line` (#4735): when the pull requests of the repositories that page counts were open, and its chart over time per the same reach; Part 3 changes that reach alone.
@@ -820,6 +820,8 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   Since [ADR-4675](../adr/4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md) they also hold the pull requests the platform created in any further repository, whose name every member sees with the reason why the hub cannot read it.
 - `hub.covered_pull_shown` (ADR-4518): what the page shows of these pull requests, worked out by the hub as `hub.core_pull_shown`; the filter of Part 3 comes before it.
 - `hub.core_branch_head`, `hub.core_branch_red`, `hub.core_branch_red_cause` ([ADR-4679](../adr/4679-the-hub-names-a-red-branch-with-its-cause.md)): bound to a listed branch of a core repository, for display only; they follow `hub.core_branch`.
+- `hub.core_branch_repair`, `hub.core_branch_repair_order` ([ADR-4983](../adr/4983-the-hub-orders-the-repair-of-a-red-branch.md)): bound to a cause of such a branch and to the task that repairs it; they follow `hub.core_branch`.
+- `hub.core_branch_repair_owner` (ADR-4983): a setting per core repository; the named owner needs the right to write in its workgroup each time the hub creates a task.
 - `hub.core_branch_notice` ([ADR-4979](../adr/4979-the-responsible-people-hear-once-of-a-red-branch.md)): one row per red phase and side with the people told; its rows in `hub.notification` name the repository and the branch.
   They go to admins of the organization and to people whose task is responsible for a pull request of that repository.
 - `hub.core_branch_rule` (ADR-4679): a rule per repository by its name, for one organization or, without one, for every organization that lists the repository.

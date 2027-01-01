@@ -269,6 +269,7 @@ def _left_over(**changes: object) -> machine.Facts:
     """Review 1 is clean, and a second Review 1 created before that result still waits for a device."""
     before = cases.NOW - MINUTE
     waits: dict[str, object] = {"helper_busy_since": before, "reviewing_since": before, "review_began": before}
+    waits["review_created"] = before
     base: dict[str, object] = {"review1": cases.clean(1), "ci": "success", "helpers_read": True, "review_waits": True}
     return led(**{**base, **waits, **changes})
 
@@ -287,8 +288,56 @@ def test_a_left_over_review_1_without_a_device_holds_no_refused_review_2() -> No
     # a review created after the result may be that Review 2: it holds the second start while it waits
     after = cases.NOW + MINUTE
     newer = replace(refused, helper_busy_since=after, reviewing_since=after, review_began=after, review_refused=None)
+    newer = replace(newer, review_created=after)
     kept = cases.step(newer, given, machine.REVIEW_WAIT + 2 * MINUTE)
     assert (order_of(kept).id, kept.wait_reason) == (order_of(given).id, "review_waits_device")
+
+
+def _second_waits(read: bool, reviewed: datetime | None) -> store.Work:
+    """A Review 1 that read the pull request runs on after its result at `reviewed`, and the session started a Review 2
+    itself a minute after that time, which waits for a device, so it read nothing unless `read`."""
+    now, main, first, second, number = cases.NOW, UUID(int=1), UUID(int=2), UUID(int=3), 7
+    subagents = {
+        first: store.Subagent(now - 30 * MINUTE, runs=True, reviews=True, worked=now - 29 * MINUTE),
+        second: store.Subagent(now + MINUTE, runs=True, reviews=True, waits=True),
+    }
+    written = [(main, cases.REPO, number, now - 40 * MINUTE)]
+    links = [(session, cases.REPO, number, now) for session in ((first, second) if read else (first,))]
+    working = store.attributed(subagents, [], written, links, None, now=now + 2 * MINUTE)
+    return store.work_on(working, store.key_of(cases.REPO, number), reviewed=reviewed)
+
+
+@pytest.mark.parametrize("read", [False, True], ids=["untied", "tied"])
+def test_a_review_1_that_runs_on_hides_no_review_2_that_waits_for_a_device(read: bool) -> None:
+    """Red on the old state where the waiting one is untied: the facts spoke of the Review 1 the hub ties to the pull
+    request, so the Review 2 was shown as one that runs."""
+    after = cases.NOW + MINUTE
+    work = _second_waits(read, cases.NOW)
+    assert (work.review_waits, work.review_created, work.own_review_since) == (True, after, after)
+    found = led(
+        **{"review1": cases.clean(1), "ci": "success", "helpers_read": True, "helper_busy_since": work.busy_since},
+        reviewing_since=work.reviewing_since,
+        review_waits=work.review_waits,
+        review_began=work.review_began,
+        review_created=work.review_created,
+        own_review_since=work.own_review_since,
+    )
+    held = cases.step(found, machine.State(), 2 * MINUTE)
+    assert (held.order, held.wait_reason, held.held_run) == (None, "review_waits_device", 2)
+    # so does the Review 2 the hub ordered itself, whose job the session has
+    first = led(review1=cases.clean(1), ci="success", helpers_read=True)
+    given = cases.delivered(cases.step(first, machine.State()))
+    waits = cases.step(replace(found, own_review_since=None), given, machine.REVIEW_WAIT + 2 * MINUTE)
+    assert (order_of(waits).id, waits.wait_reason) == (order_of(given).id, "review_waits_device")
+
+
+def test_without_a_result_of_review_1_the_review_tied_to_the_pull_request_goes_first() -> None:
+    """As before: a review the hub can tie to no pull request may be of another one."""
+    began = cases.NOW - 29 * MINUTE
+    work = _second_waits(False, None)
+    assert (work.review_waits, work.review_began, work.review_created) == (False, began, began - MINUTE)
+    late = _second_waits(False, cases.NOW + 2 * MINUTE)  # both are older than the result
+    assert (late.review_waits, late.review_created) == (False, began - MINUTE)
 
 
 def test_a_left_over_review_1_without_a_device_does_not_hold_the_job_for_migrations() -> None:

@@ -1166,13 +1166,15 @@ def task_pin(connection: Connection, task_id: UUID | str) -> Pin | None:
 def pinned_tasks(connection: Connection, tasks: Iterable[UUID]) -> set[UUID]:
     """The tasks among `tasks` with a `task_pin`, in one statement (ADR-1191: `GET /v1/device/state` read two per main
     session with a stored VM)."""
+    wanted = set(tasks)
+    return {row[0] for row in kept_reads.rows(connection, pinned_tasks_read(wanted))} if wanted else set()
+
+
+def pinned_tasks_read(tasks: Iterable[UUID]) -> kept_reads.Read:
+    """The read of `pinned_tasks`."""
     from agent_hub.platform.pause import OPERATOR_ROLES  # noqa: PLC0415 - pause imports fleet
 
-    wanted = sorted(set(tasks))
-    if not wanted:
-        return set()
-    rows = connection.execute(PINNED_TASKS_SQL, (uuid_array(wanted), list(OPERATOR_ROLES))).fetchall()
-    return {row[0] for row in rows}
+    return kept_reads.Read(PINNED_TASKS_SQL, (uuid_array(sorted(set(tasks))), list(OPERATOR_ROLES)))
 
 
 PINNED_TASKS_SQL = (

@@ -1191,7 +1191,8 @@
   },
   "src/agent_hub/health/backup.py": {
    "MAX_FIGURE": "integer",
-   "MAX_STATUS_BYTES": "size"
+   "MAX_STATUS_BYTES": "size",
+   "MAX_STATUS_OPENS": "retry"
   },
   "src/agent_hub/health/restarts.py": {
    "MAX_EVENTS_BYTES": "size",
@@ -1448,6 +1449,10 @@
   "src/agent_hub/notices/model_wake.py": {
    "DUE_PAGE_LIMIT": "page"
   },
+  "src/agent_hub/notices/repair.py": {
+   "LIST_MAX": "answer",
+   "NAME_MAX": "size"
+  },
   "src/agent_hub/notices/routes.py": {
    "CODE_MAX": "size"
   },
@@ -1462,7 +1467,8 @@
   },
   "src/agent_hub/notifications/steps.py": {
    "MAX_ATTEMPTS": "retry",
-   "OFFLINE_LIMIT": "time"
+   "OFFLINE_LIMIT": "time",
+   "READ_ROWS_MAX": "page"
   },
   "src/agent_hub/notifications/view.py": {
    "SEQ_MAX": "integer"
@@ -1622,15 +1628,15 @@
    "MAX_HOURS": "time",
    "MAX_LISTED": "page"
   },
-  "src/agent_hub/platform/log.py": {
-   "MAX_DETAIL_DEVICES": "answer"
-  },
   "src/agent_hub/platform/pause.py": {
    "REASON_MAX": "size"
   },
   "src/agent_hub/platform/routes.py": {
    "DEFAULT_LOG_LIMIT": "page",
    "MAX_LOG_ENTRIES": "page"
+  },
+  "src/agent_hub/platform/rules.py": {
+   "MAX_DETAIL_DEVICES": "answer"
   },
   "src/agent_hub/platformkey/routes.py": {
    "MAX_WRAPS": "answer"
@@ -1895,6 +1901,12 @@
   },
   "src/agent_hub/records/store.py": {
    "EXIT_MAX": "integer"
+  },
+  "src/agent_hub/redrepair/__init__.py": {
+   "NOTES_MAX": "size"
+  },
+  "src/agent_hub/redrepair/orders.py": {
+   "BEHIND_MAX": "answer"
   },
   "src/agent_hub/relay/paths.py": {
    "MAX_COUNT": "integer"
@@ -3984,6 +3996,15 @@
   },
   "src/agent_hub/pulls/tasks.py": {
    "LIMIT 2": "integer"
+  },
+  "src/agent_hub/redrepair/orders.py": {
+   "LIMIT 50": "answer"
+  },
+  "src/agent_hub/redrepair/reruns.py": {
+   "LIMIT 10": "answer"
+  },
+  "src/agent_hub/redrepair/store.py": {
+   "LIMIT 500": "page"
   },
   "src/agent_hub/subscriptions/steps.py": {
    "LIMIT 2": "integer"
@@ -6449,6 +6470,9 @@
   "contracts/audit/board.remap.json": {
    "/properties/added/maximum": "answer",
    "/properties/ended/maximum": "answer"
+  },
+  "contracts/audit/branch.repair.json": {
+   "/properties/attempt/maximum": "retry"
   },
   "contracts/audit/build_rule.put.json": {
    "/properties/version/maximum": "integer"

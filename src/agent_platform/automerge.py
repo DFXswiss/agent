@@ -21,8 +21,8 @@ protected path.
   ends one (`POST .../{id}/end`). The hub merges every covered pull request once its conditions hold; a session never
   sets an order and never merges.
 - `pr merge-after --pr <pull> [review1|inherit]` and `task merge-after --task <task> [review1|inherit]`: whether an
-  admin released the pull request, or every pull request of the task, to merge after a clean Review 1; with a value an
-  admin sets it (`agent_platform.mergeafter`, ADR-1153).
+  admin released the pull request, or every pull request the task created, to merge after a clean Review 1; with a value
+  an admin sets it (`agent_platform.mergeafter`, ADR-1153).
 """
 
 from __future__ import annotations
@@ -306,8 +306,8 @@ def register(tree: Tree) -> None:
         tree.group("task", "tasks (sealed and opened on this computer)"),
         "merge-after",
         _task_after,
-        "whether every pull request of the task merges after a clean Review 1 with Review 2 following the merge: shown,"
-        " released (review1) or taken back (inherit) by an admin of the organization",
+        "whether every pull request the task created merges after a clean Review 1 with Review 2 following the merge:"
+        " shown, released (review1) or taken back (inherit) by an admin of the organization",
         writes=True,
         example="agent-platform task merge-after --task <task_id> review1",
         words="merge freigeben freigabe release review 1 ohne review 2 warten aufgabe alle pullrequests admin inherit"
