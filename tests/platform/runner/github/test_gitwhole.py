@@ -126,9 +126,11 @@ class Inline:
     def submit(self, run: Callable[..., None], *args: Any) -> Future[None]:
         done: Future[None] = Future()
         try:
-            done.set_result(run(*args))
+            run(*args)
         except Exception as error:
             done.set_exception(error)
+        else:
+            done.set_result(None)
         return done
 
 

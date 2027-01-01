@@ -590,8 +590,10 @@ How to read whether it works:
 | `slow` | the load of the mirror's VM; for a bundle also the size of the repository |
 | `refused` | the public key at the mirror, the clocks of hub and mirror |
 | `miss` | whether the mirror covers the repository, and its access to GitHub |
-| `busy` | the mirror's limit of reads at once, or a mirror that just started; with `cause=verification` in the runner's log line the device already checked two bundles at once |
+| `busy` | the mirror's limit of reads at once, or a mirror that just started; for `cause=verification` see below |
 | `invalid` | the `cause` in the runner's log line; a certificate shows as `unreachable` |
+
+`busy` with `cause=verification` in the runner's log line comes from the device, not from the mirror: it was checking two bundles already, its bound at once.
 
 ## 3. Database and start
 
