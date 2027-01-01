@@ -531,19 +531,19 @@ async def _post(env: ContextEnv, touch: Touch, pull: tuple[str, int], role: str,
         if refused.code in RETRY_CODES:
             return await _retry(env, touch, f"code={refused.code}")
         return await _state(env, touch, "refused", f"pr_involvement_refused code={refused.code}")
-    if role == "adopted":
-        async with env.sessions.transaction() as conn:
-            if await store.still_adopted(conn, touch.operation_id):
-                await store.involvement_state(conn, touch.operation_id, "done")
-                again = False
-            else:  # decided meanwhile (`operations.creations`): due at once as the creation it is
-                await store.involvement_state(conn, touch.operation_id, "pending", waited=True)
-                again = True
-        env.line(f"pr_involvement_registered role={role} operation_id={touch.operation_id}")
-        if again:
-            env.involved.set()
-        return "done"
-    return await _state(env, touch, "done", f"pr_involvement_registered role={role}")
+    return await _registered(env, touch, role)
+
+
+async def _registered(env: ContextEnv, touch: Touch, role: str) -> str:
+    """The hub has the row: done, unless the adoption it was sent as was decided to be the creation meanwhile
+    (`operations.creations`); then it is due again at once as the creation it is."""
+    async with env.sessions.transaction() as conn:
+        again = role == "adopted" and not await store.still_adopted(conn, touch.operation_id)
+        await store.involvement_state(conn, touch.operation_id, "pending" if again else "done", waited=again)
+    env.line(f"pr_involvement_registered role={role} operation_id={touch.operation_id}")
+    if again:
+        env.involved.set()
+    return "done"
 
 
 async def _state(env: ContextEnv, touch: Touch, state: str, line: str) -> str:

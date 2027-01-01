@@ -243,7 +243,7 @@ def owned(monkeypatch: pytest.MonkeyPatch) -> None:
     """A pull request found that account 77 opened is the session's own creation: what the device keeps says so
     (`operations.creations`, whose decision `test_creations.py` tests)."""
 
-    async def own(_ctx: Any, client: Any, pull: dict[str, Any], *_branches: str) -> bool:
+    async def own(_ctx: Any, client: Any, pull: dict[str, Any], **_branches: str) -> bool:
         return bool(pull["user"]["id"] == client.account)
 
     monkeypatch.setattr(pulls, "_own", own)
