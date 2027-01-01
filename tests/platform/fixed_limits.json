@@ -1954,7 +1954,8 @@
    "RAISED_MAX": "page"
   },
   "src/agent_hub/sessions/model_wake.py": {
-   "HISTORY_LIMIT": "page",
+   "HISTORY_PAGE": "page",
+   "LOGIN_PAGE": "page",
    "PAGE_LIMIT": "page"
   },
   "src/agent_hub/sessions/of_task.py": {

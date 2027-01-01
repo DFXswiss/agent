@@ -57,7 +57,8 @@ have been open for more than `DECISIONS_SECONDS` (`access_decisions` of `GET /v1
 
 A task whose turn the model provider refused stands still and is no `task_running` either (KONZEPT E-106, ADR-4686):
 `task_continues` while the platform continues it, else `task_needs_person`, each with the `cause`. Both follow the
-hub's attention record and the task's stop (`agent_platform.tasks.provider_stop`); the findings above come first.
+hub's attention record and the task's stop (`agent_platform.tasks.provider_stop`); the findings above come first. A stop
+behind which the session waits for quota (`quota_wait` with its `wait_until`) is continued at that time.
 
 A resting task with an open pull request that nobody moves on is not healthy either (ADR-1517 section 10): the hub's
 attention record names it, and its reason is the finding instead of `task_running` (`STANDING`) - `pulls_unheard` while
@@ -310,6 +311,8 @@ REFUSED: dict[str, str] = {
         " itself."
     ),
 }
+CREDIT_STOP = "model_billing_error"
+"""The stop no wait for quota ends: a person adds credit."""
 STANDING = frozenset({"pulls_unheard", "pulls_unfinished"})
 """The reasons of the task's attention record that are a finding of the same name (module docstring)."""
 TAKING = frozenset({"idle", "suspended", "resuming"})
@@ -659,6 +662,10 @@ def _refused(answer: dict[str, Any]) -> dict[str, Any] | None:
         return None  # a silent computer: unknown whether the turn goes on (`_recorded`)
     if stop is not None:
         cause, retry_at, continues = stop["reason"], stop["retry_at"], stop["continues"]
+        until = cast(dict[str, Any], record).get("wait_until") if named == tasks.QUOTA_WAIT else None
+        if not continues and isinstance(until, str) and cause != CREDIT_STOP:
+            # the session got an access that waits for quota: the turn goes on with it, and no person has to act
+            retry_at, continues = until, True
     else:  # a subagent's turn was refused: the task's own row names no stop
         reasons = [session.get("state_reason") for _created, session, _transitions in _listed(answer)]
         cause = next((reason for reason in reasons if reason in tasks.MODEL_STOPS), None)

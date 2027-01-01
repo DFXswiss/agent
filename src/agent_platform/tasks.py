@@ -175,6 +175,8 @@ MODEL_RETRY = "model_retry"
 """The attention reason of a task whose refused turn the platform continues by itself at the record's `wait_until`."""
 MODEL_REFUSED = "model_refused"
 """The attention reason of a task of whose refused turn no continuation is known (`diagnose`)."""
+QUOTA_WAIT = "quota_wait"
+"""The attention reason of a task whose session waits for model quota until the record's `wait_until` (`diagnose`)."""
 ACCESS_MISSING = "model_access_missing"
 """The attention reason of an `idle` task of which a subagent waits for a model access that does not exist
 (`provider_stop`, `diagnose`)."""

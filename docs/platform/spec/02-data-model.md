@@ -2017,7 +2017,9 @@ The backup exports none of them: a restored hub projects its audit again.
 
 - Table: `credential`
   - Columns: `id` PK, `owner_id` (a user, or an organization for a company GitHub account, a subscription it owns, ADR-1892, its subscriptions of the second agent program, ADR-1882 as amended, or its KAS login, ADR-418 as amended), `owner_kind` CHECK in (`user`,`org`), `kind`, `version` int, `epoch` int, `header_text`, `ct`, `sig`, `created_at`, `updated_at`, `is_primary` bool (KOR-47),
-    `address` NULL (exactly 496 characters), `address_epoch` NULL, `address_legacy` bool, `ended_version` integer NULL CHECK ≥ 1
+    `address` NULL (exactly 496 characters), `address_epoch` NULL, `address_legacy` bool, `ended_version` integer NULL CHECK ≥ 1, `login_at` timestamptz NULL, `login_kept_version` integer NULL CHECK ≥ 1
+  - Time of the login: while `login_kept_version` equals `version`, `login_at` is the time the login of the record was written, else `updated_at` is (hub migration `20270101102500_credential_login_at`, ADR-4686 section 3).
+    A write that keeps the login (a new name, a new key, a transfer) carries the time along; a login needs no write of the two, because it raises `version`, as a write of a hub from before the migration does.
   - Logout: `ended_version` is the version of a subscription record that holds no login any more, because its owner logged out (hub migration `20261229090909_credential_ended_version`, ADR-1882 as amended on 2026-12-29).
     While it equals `version`, the record counts for no task that waits for an access; a write that keeps the login (a new name, a new key, a transfer) moves it along, and a login sets it NULL.
     NULL for a record from before the migration, and after a logout a hub from before it stored.

@@ -4,11 +4,13 @@ A turn that ended with `model_authentication_failed` ran on an access whose logi
 it: it goes on once the session has an access that works.
 
 - `renewed(connection, session, stopped_at, now)`: the session's current order names an access without a wait that no
-  `blocked` limit holds, and something changed since the stop: the hub made the order after it (another access the task
+  `blocked` limit holds, and something changed since the stop: the hub ordered another access after it (one the task
   may use, chosen by the unchanged rules of `agent_hub.models.access`), the login of the access was written after it, or
   a `blocked` limit of the access ended after it, because a reading or an answered request showed that it works. A
   login written up to `limits.REACH` before the stop counts too: the refused request may still have carried the former
-  token. All kinds of access are read alike - an own subscription, one of the organization, an own API key.
+  token. A write that keeps the login - a new name, a new key, a transfer - is no renewal
+  (`agent_hub.credentials.records.LOGIN_AT`), nor is a new order for the same record. All kinds of access are read
+  alike - an own subscription, one of the organization, an own API key.
 - `tell(connection, stop, now, waited=...)`: one account-level notification `subscription.attention` (cause
   `provider_refused`) to the person who can renew the login - the owner of the record, for an organization's one its
   admins (`agent_hub.subscriptions.need.recipients`) -, however many tasks wait for it: none while one was written since
@@ -32,7 +34,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.credentials.records import LOGGED_IN, load_subscription
+from agent_hub.credentials.records import LOGGED_IN, LOGIN_AT, load_subscription
 from agent_hub.models import access, limits
 from agent_hub.notifications.rules import Notification, write_account
 from agent_hub.sessions.derive import MODEL_STOPS
@@ -66,7 +68,7 @@ _AT_STOP = (
     + " WHERE o.session_id = %s AND o.decided_at <= %s ORDER BY o.decided_at DESC, o.seq DESC LIMIT 1"
 )
 """The order in effect when the provider refused the session, as `agent_hub.models.limits._IN_EFFECT` reads it."""
-_RECORD = f"SELECT c.id, c.owner_id, c.kind, c.updated_at, {LOGGED_IN} FROM hub.credential c WHERE "
+_RECORD = f"SELECT c.id, c.owner_id, c.kind, {LOGIN_AT}, {LOGGED_IN} FROM hub.credential c WHERE "
 _STOP = (
     "SELECT q.id, x.received_at FROM hub.task t JOIN hub.session q ON q.task_id = t.id"
     " CROSS JOIN LATERAL (SELECT n.state, n.reason, n.received_at FROM hub.session_transition n"
@@ -97,7 +99,7 @@ class Record:
     id: UUID
     owner: UUID
     kind: str
-    updated_at: datetime
+    login_at: datetime
     logged_in: bool
 
 
@@ -135,31 +137,44 @@ def _blocked(connection: Connection, order: Order, now: datetime) -> bool:
     return held is not None and held.kind == limits.BLOCKED
 
 
+def _order_at(connection: Connection, session: UUID, at: datetime) -> Order | None:
+    """The order the session had at `at` (`_AT_STOP`)."""
+    row = connection.execute(_AT_STOP, (session, at)).fetchone()
+    return None if row is None else Order(*row)
+
+
 def renewed(connection: Connection, session: UUID, stopped_at: datetime, now: datetime) -> bool:
     """The session has an access that may work again since the stop (module docstring)."""
     row = connection.execute(_CURRENT, (session,)).fetchone()
     order = None if row is None else Order(*row)
     if order is None or order.kind is None or order.waits or _blocked(connection, order, now):
         return False
-    if order.decided_at > stopped_at:
-        return True
     record = record_of(connection, order)
+    if order.decided_at > stopped_at:
+        former = _order_at(connection, session, stopped_at)
+        refused = None if former is None else record_of(connection, former)
+        if record is None or refused is None or record.id != refused.id:
+            return True
     if record is None or not record.logged_in:
         return False
     return (
-        record.updated_at > stopped_at - limits.REACH
+        record.login_at > stopped_at - limits.REACH
         or _works_since(connection, [order.key] if order.key else [], record) > stopped_at
     )
 
 
-_UNBLOCKED = "SELECT max(ended_at) FROM hub.access_limit WHERE access_key = ANY(%s) AND kind = %s"
+_SHOWN = (limits.ENDED_BY_READING, limits.ENDED_BY_SUCCESS)
+"""The ends of a `blocked` limit that show that the login works; a new version of the record alone shows nothing."""
+_UNBLOCKED = (
+    "SELECT max(ended_at) FROM hub.access_limit WHERE access_key = ANY(%s) AND kind = %s AND ended_by = ANY(%s)"
+)
 
 
 def _works_since(connection: Connection, keys: list[str], record: Record) -> datetime:
-    """The newest fact that made the login of `record` usable: its last write, or the end of a `blocked` limit of one of
-    its access keys (a reading or an answered request showed that it works, `agent_hub.models.limits`)."""
-    ((ended,),) = connection.execute(_UNBLOCKED, (keys, limits.BLOCKED)).fetchall()
-    return record.updated_at if ended is None else max(record.updated_at, ended)
+    """The newest fact that made the login of `record` usable: its writing (`Record.login_at`), or the end of a
+    `blocked` limit of one of its access keys by a reading or an answered request (`_SHOWN`)."""
+    ((ended,),) = connection.execute(_UNBLOCKED, (keys, limits.BLOCKED, list(_SHOWN))).fetchall()
+    return record.login_at if ended is None else max(record.login_at, ended)
 
 
 def _keys(connection: Connection, record: Record) -> list[str]:
@@ -185,8 +200,7 @@ _CLOSE = "UPDATE hub.notification SET read_at = %s WHERE id = ANY(%s::uuid[]) AN
 
 def tell(connection: Connection, stop: Stop, now: datetime, *, waited: bool) -> list[Notification] | None:
     """The notifications written for the refused login of `stop` (module docstring)."""
-    row = connection.execute(_AT_STOP, (stop.session, stop.at)).fetchone()
-    order = None if row is None else Order(*row)
+    order = _order_at(connection, stop.session, stop.at)
     record = None if order is None else record_of(connection, order)
     if order is None or record is None or record.kind not in SUBSCRIPTION_KINDS:
         return None

@@ -995,6 +995,32 @@ RETRY_AT = "2026-12-31T12:10:00.000Z"
             "model_overloaded",
             "write to the task",
         ),
+        # its session got another access, which waits for quota: the turn goes on at that time
+        (
+            "model_authentication_failed",
+            None,
+            {"category": "blocked", "reason": "quota_wait", "wait_until": RETRY_AT},
+            "task_continues",
+            "model_authentication_failed",
+            "continues it by itself",
+        ),
+        # without a time, or without credit, nothing says that it goes on
+        (
+            "model_authentication_failed",
+            None,
+            {"category": "blocked", "reason": "quota_wait", "wait_until": None},
+            "task_needs_person",
+            "model_authentication_failed",
+            "signs in to it again",
+        ),
+        (
+            "model_billing_error",
+            None,
+            {"category": "blocked", "reason": "quota_wait", "wait_until": RETRY_AT},
+            "task_needs_person",
+            "model_billing_error",
+            "Add credit",
+        ),
         # a subagent's turn was refused: the record says it, the task's own row does not
         (
             None,
