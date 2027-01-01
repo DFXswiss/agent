@@ -46,6 +46,7 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
 from agent_hub.orgs import rights
 from agent_hub.pulls import frames
+from agent_hub.records import outside_hold
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -114,6 +115,9 @@ def _set_link(
             session=session,
             touched=touched,
         )
+        held = outside_hold.moved(connection)
+    # after the commit: the open page of a pull request outside the core list whose hold the setting ended (E-105)
+    frames.send(held)
     # the lists show the stored auto-merge of the links (`agent_hub.contexts.linkstates`): stored before the answer
     linkstates.store_later(context.pool, wg, touched, now=now, online=context.config.device_online_seconds)
     # after the commit: a taken-back `off`, new conditions or the end of a wait for a person (`personwaits.end`) let

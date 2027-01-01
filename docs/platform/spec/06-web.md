@@ -5091,6 +5091,10 @@ all still shown, in these places:
   Below the name and the model a row says "Differs from the other devices" / "Weicht von den anderen Geräten ab" for a device the hub names a `feature_difference` for (rule E-78, contracts/changes/FEATURE-DIFFERENCE.md), followed by the features it has more and those it lacks: "only here: ci.checks · missing here: vnc" / "nur hier: ci.checks · fehlt hier: vnc".
   That is no state and no reason of one: it describes the device, so it stands with its name, never beside its one state.
   The page compares no devices; without the field, or with a malformed one, it shows nothing.
+  Below it a row says what fills the device's disk, from the hub's `storage_notice` (contracts/changes/STORAGE-NOTICE.md): "Disk too full for another VM" / "Speicher zu voll für eine weitere VM", or "Disk too full for the next image build" / "Speicher zu voll für den nächsten Image-Bau" where the hub names that need, with the free and the needed space,
+  and "Stopped VMs held for long" / "Gestoppte VMs lange festgehalten" with their number and size.
+  The page of the device also names each cause with its number of VMs and since when the oldest holds; the causes it does not know stand together as "Another reason" / "Anderer Grund".
+  This is no state either; without the field, or with a malformed one, the page shows nothing.
   **One figure of the free capacity**: the column "Free capacity" / "Freie Kapazität" shows the hub's `load_use.free_pct` as one percentage with one bar, "38% free" / "38 % frei", the bar the free part; the resource that binds (`load_use.binding`: CPU, memory or disk) and the time of the measurement are the hint of the cell.
   The bar warns from 20 % free down, the limit of the meter (§12.3a) read from the free side; at 0 % it is empty and the figure itself is red, grey once it is the last report.
   No row states the use: every percentage of a device on these pages is what is free of it.
