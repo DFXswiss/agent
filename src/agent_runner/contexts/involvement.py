@@ -112,6 +112,7 @@ import hashlib
 import re
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -404,6 +405,7 @@ async def register(env: ContextEnv, touch: Touch, core: Core) -> str:
     """`done`, `retry`, `skipped` or `refused`; `core` the hub's answer of `core_repos` (required: no default)."""
     if touch.type in UNMOVED and touch.result.get("up_to_date") is True:
         return await _state(env, touch, "skipped", "pr_involvement_skipped reason=up_to_date")
+    touch = await _current(env, touch)
     found = await target(env, touch, core)
     if isinstance(found, str):
         return await _state(env, touch, "skipped", f"pr_involvement_skipped reason={found}")
@@ -413,6 +415,15 @@ async def register(env: ContextEnv, touch: Touch, core: Core) -> str:
             return await _state(env, touch, "skipped", "pr_involvement_skipped reason=no_pull_request")
         return await _retry(env, touch, "no_pull_request", waiting=True)
     return await _post(env, touch, (repo, number), role, core)
+
+
+async def _current(env: ContextEnv, touch: Touch) -> Touch:
+    """The operation with the role the store names now: one the round read as an adoption and that was decided to be its
+    session's creation since is the creation from here on (`_decided`). A decision after this read makes it due again."""
+    async with env.sessions.transaction() as conn:
+        if not await _decided(conn, touch):
+            return touch
+    return replace(touch, result={key: value for key, value in touch.result.items() if key != "existing"})
 
 
 def _sealed(touch: Touch, key: tuple[int, bytes], pull: tuple[str, int], role: str) -> dict[str, Any]:
@@ -428,7 +439,7 @@ def _sealed(touch: Touch, key: tuple[int, bytes], pull: tuple[str, int], role: s
         origin=f"device:{touch.session_id}",
         repo=repo,
         number=number,
-        adopted=role == "adopted",  # the link the hub makes of the row takes its body (`register` there, `LINKING`)
+        adopted=role == "adopted",  # no reader of the body takes the session for the creator
     )
     return {
         "session_id": touch.session_id,

@@ -232,11 +232,16 @@ def test_a_pull_request_a_task_works_on_without_any_link_is_linked_to_it(ops: Op
     """ADR-608, amendment of 2026-12-12 (cause d): a task that continued a pull request nothing linked was watched only
     on its device, and the hub never knew of it. Now a new row of `github.merge_base` or `github.create_pull_request`
     for a tag no link names links it to the row's task with the row's body, as the device's link would - so the hub's
-    watch assigns it to the device of the task's newest main session; a read or a comment links nothing, and a tag
-    linked already (to whichever task) stays as it is."""
+    watch assigns it to the device of the task's newest main session; a read, a comment or an adoption links nothing
+    (the device sends the link of an adoption itself, `POST /v1/device/pr-links`), and a tag linked already (to
+    whichever task) stays as it is."""
     desk = ops.desk
     task, session = ops.session()
-    for op_type, role in (("github.get_pull_request", "read"), ("github.comment", "commented")):
+    for op_type, role in (
+        ("github.get_pull_request", "read"),
+        ("github.comment", "commented"),
+        ("github.create_pull_request", "adopted"),
+    ):
         operation = done(ops, session, op_type)
         assert involve(ops, session, operation, role, tag=OTHER) == (200, {"replayed": False})
     assert desk.rows("SELECT count(*) FROM hub.pr_link") == [(0,)]

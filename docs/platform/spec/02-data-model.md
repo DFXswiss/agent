@@ -4581,9 +4581,9 @@ wipe never changes the identity (legacy rule).
 - Table: `creation_post` (runner migration `20270101094500_creation_post`, follow-up of #5010)
   - Columns: `id` uuid PK, `operation_id`, `session_id`, `repo` (`owner/name` in lower case), `head` (GitHub's label `<owner>:<branch>`, the owner in lower case), `base`, `sent_at`, `ended_at` NULL, `outcome` CHECK in (`sent`,`refused`,`opened`,`unknown`), `pull_id` NULL (GitHub's ID, exactly with `opened`)
   - Keys: index `creation_post_branch` (`repo`, `head`, `base`, `sent_at`), index `creation_post_operation` (`operation_id`)
-  - Notes: one row per `POST` of `github.create_pull_request`, committed before it leaves the device and ended with its answer; still `sent` when that was lost (`operations.creations`).
+  - Notes: one row per `POST` of `github.create_pull_request`, committed before it leaves the device and ended with its answer; still `sent` when that was lost, and then a proof for its own session only with `ended_at` (`operations.creations`).
     `unknown` is an operation from before the table that may have sent one: its own session claims nothing by it, and a find of another session stays undecided beside it.
-    One that failed at its second attempt or later counts whatever its last failure was (runner migration `20270101124500_creation_post_repeated`).
+    Each one that passed its checks and has no other row gets it, whatever its last failure was, and the rows of before name repository, head and base as the checks passed them to GitHub (runner migration `20270101124500_creation_post_repeated`).
     References only, never content; the rows of a task go with its operations when the task is deleted
 - Table: `guest_cursor`
   - Columns: `vm_id` PK, `journal_seq`

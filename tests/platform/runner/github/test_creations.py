@@ -167,19 +167,50 @@ def test_a_pull_request_the_session_opened_before_its_answer_was_lost_is_no_adop
     asyncio.run(main())
 
 
-def test_a_post_whose_end_was_never_kept_counts_for_the_time_of_one_request(store_dsn: str) -> None:
-    """The daemon stopped while the `POST` was on its way: its row has no end, and it may have opened what GitHub
-    created within `creations.SENT_SPAN_S`, nothing later."""
+def test_a_post_whose_end_was_never_kept_proves_nothing_for_its_own_session(store_dsn: str) -> None:
+    """The daemon stopped while the `POST` was on its way: its row has no end. Its session adopts what it finds, and a
+    session that lost an answer itself waits for it, for what GitHub created within `creations.SENT_SPAN_S`."""
+
+    async def main() -> None:
+        async with world(store_dsn) as w:
+            mine, other, start = uuid7(), uuid7(), datetime.now(UTC)
+            async with session(w.env.context.pool) as conn:
+                await creations.begin(conn, operation_id=uuid7(), session_id=mine, repo="O/R", head="h", base="main")
+            w.open = [pull(start + timedelta(seconds=1))]
+            assert adopted(await w.run(mine))
+            await w.fails(other, lost())
+            assert len((await w.run(other, attempt=2))[creations.UNDECIDED]) == 1
+            assert adopted(await w.run(mine))
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("restarted", [False, True], ids=["same-attempt", "after-a-restart"])
+def test_an_answer_the_store_did_not_take_makes_no_find_the_session_s_own(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, restarted: bool
+) -> None:
+    """GitHub answered the `POST` with the `422` of a pull request that exists, and the store did not take that end:
+    what the session finds then, in the same attempt or with a later operation after a restart, is an adoption. Once
+    an answer of the session was lost and that is kept, its find is its own again."""
 
     async def main() -> None:
         async with world(store_dsn) as w:
             mine, start = uuid7(), datetime.now(UTC)
-            async with session(w.env.context.pool) as conn:
-                await creations.begin(conn, operation_id=uuid7(), session_id=mine, repo="O/R", head="h", base="main")
-            w.open = [pull(start + timedelta(seconds=60))]
-            assert "existing" not in await w.run(mine)
-            w.open = [pull(start + timedelta(seconds=creations.SENT_SPAN_S + creations.OWN_SKEW_S + 10))]
-            assert adopted(await w.run(mine))
+            end = creations.end
+
+            async def fails(*_args: Any, **_kept: Any) -> None:
+                raise OSError("the store is gone")
+
+            monkeypatch.setattr(creations, "end", fails)
+            w.open = [pull(start + timedelta(seconds=1))]
+            w.lists.append([])
+            w.posts.append(httpx.Response(422, json=EXISTS))
+            found = await w.run(mine)
+            assert await w.rows("SELECT outcome FROM runner.creation_post WHERE ended_at IS NULL") == ["sent"]
+            monkeypatch.setattr(creations, "end", end)
+            assert adopted(await w.run(mine, attempt=2) if restarted else found)
+            await w.fails(mine, lost())
+            assert "existing" not in await w.run(mine, attempt=2)
 
     asyncio.run(main())
 

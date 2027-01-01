@@ -536,7 +536,8 @@ async def _send(
 
 async def _ended(ctx: OperationContext, post: str, outcome: str, pull_id: int | None = None) -> None:
     """Keep how the `POST` ended and decide what waited for it. GitHub's answer stands whatever the store does: a
-    failure is logged and the row stays `sent`, as after a lost answer."""
+    failure is logged and the row stays without an end, which makes no later find the session's own
+    (`operations.creations`)."""
     try:
         async with session(ctx.context.pool) as conn:
             await creations.end(conn, post, outcome, pull_id)

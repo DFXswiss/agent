@@ -13,7 +13,9 @@ leaves (`begin`) and ended once its answer is known (`end`):
 | `unknown` | an operation from before the table: its session claims nothing by it, another's find stays undecided |
 
 A row is kept as it is when the operation goes on: an operation that finds or opens another pull request later says
-nothing about what its earlier `POST` opened, and an operation without a row sent none.
+nothing about what its earlier `POST` opened, and an operation without a row sent none. A row `sent` without an end
+(`ended_at`: the daemon stopped, or the store did not take the end) says only that a `POST` left, not that its answer
+was lost: for a find of another session it may have opened the pull request, for its own session it proves nothing.
 
 `judge` answers for a pull request of the account: the session's own where a lost `POST` of its own covers GitHub's
 `created_at` and no `POST` of another session may have opened it, whatever base that one named (the base of an open pull
@@ -47,9 +49,9 @@ GitHub and of this device differ, and GitHub keeps whole seconds. Not `sync.hint
 which the runner logs `clock_skew` against the hub and goes on working, so a working device may well be further off; a
 bound too tight here turns a creation into an adoption."""
 SENT_SPAN_S = 180.0
-"""How long a `POST` whose end was not recorded (the daemon stopped) counts for its own session: above the client's
-timeouts of one request (30 s each for connecting, sending and reading, `github.client.TIMEOUT_S`). For another session
-it counts until its operation ended."""
+"""How long a `POST` whose end was not kept and whose operation is gone counts for a find of another session: above the
+client's timeouts of one request (30 s each for connecting, sending and reading, `github.client.TIMEOUT_S`). While its
+operation is there it counts until that ended."""
 _SKEW = f"make_interval(secs => {OWN_SKEW_S})"
 _SPAN = f"p.sent_at + make_interval(secs => {SENT_SPAN_S})"
 _OPENED = "%(opened_at)s::timestamptz"
@@ -64,9 +66,7 @@ CREATED = (
 """The session has the creation of this pull request already (the index `operation_pull_created`)."""
 POSTS = (
     "SELECT p.id::text, p.session_id = %(session_id)s::uuid AS own, p.outcome, p.pull_id,"
-    " p.base = %(base)s"
-    f" AND COALESCE(p.ended_at, LEAST(CASE WHEN o.state = 'executing' THEN now() ELSE o.updated_at END, {_SPAN}))"
-    f" >= {_OPENED} - {_SKEW} AS own_span,"
+    f" COALESCE(p.base = %(base)s AND p.ended_at >= {_OPENED} - {_SKEW}, false) AS own_span,"
     " COALESCE(p.ended_at, CASE WHEN o.state = 'executing' THEN 'infinity'::timestamptz ELSE o.updated_at END,"
     f" {_SPAN}) >= {_OPENED} - {_SKEW} AS other_span"
     " FROM runner.creation_post p LEFT JOIN runner.operation o ON o.id = p.operation_id"
@@ -74,8 +74,9 @@ POSTS = (
     f" AND p.sent_at <= {_OPENED} + {_SKEW} ORDER BY p.sent_at, p.id"
 )
 """The rows that may have opened the pull request by its head and GitHub's time (the index `creation_post_branch`), and
-whether the end of each reaches that time: for its own session (`own_span`, only with the base the session asks for)
-and for another (`other_span`, with whatever base: the base of an open pull request can be changed)."""
+whether the end of each reaches that time: for its own session (`own_span`, only an end that was kept and only with the
+base the session asks for) and for another (`other_span`, also without a kept end and with whatever base: the base of
+an open pull request can be changed)."""
 
 
 def label(repo: str, head: str) -> str:

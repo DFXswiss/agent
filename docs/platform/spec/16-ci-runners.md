@@ -2947,6 +2947,8 @@ was lost, each end widened by `operations.creations.OWN_SKEW_S` (30 s).
 The device keeps every such `POST` before it leaves and how it ended (`runner.creation_post`, 02-data-model.md): `opened`
 with GitHub's ID, `refused` (a refusal, such as the `422` of a pull request that exists, or a `POST` that never left the
 device), or `sent` while it is on its way and for good once its answer is lost.
+A `POST` whose end was not kept (the daemon stopped, or the store did not take it) has no such proof: its own session
+adopts what it finds, and for a find of another session it may have opened the pull request.
 The row stays whatever the operation does afterwards, and an operation without one sent nothing: an attempt that failed
 before its `POST` makes no pull request the session's own.
 Its link is then sealed as created; a pull
@@ -2976,6 +2978,8 @@ An adoption is registered
 operation at the earliest: the hub keeps the first link of a tag, and only the registering session may seal its body
 again, so an adopter of the same task that registered first would keep a late creator's registration from counting;
 waiting lets the creation's link arrive first, and the adopter's registration then finds it and is settled.
+The involvement row of the adoption goes out at once and makes no link (`agent_hub.contexts.involvement.LINKING`), so
+it never takes that place either, whatever session, task or epoch the creator registers from.
 A creator's
 registration that comes later than that bound comes too late for the controller as well (it has refused the pull
 request by then).

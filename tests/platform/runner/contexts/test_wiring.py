@@ -555,7 +555,7 @@ def test_an_undecided_find_is_registered_at_once_and_again_as_the_creation_it_is
         posts = [await undecided(env, mine), await undecided(env, late)]
         assert await involvement.round(ck.contexts) == 2
         assert {key: sent["role"] for key, sent in ck.store.involved.items()} == {mine: "adopted", late: "adopted"}
-        assert sealed_as(ck, "owner/repo", ck.store.involved[mine]["sealed"])  # a link the hub makes of it says so too
+        assert sealed_as(ck, "owner/repo", ck.store.involved[mine]["sealed"])  # its body says so too
         assert await prlinks.round(ck.contexts) == 1
         assert sealed_as(ck, "owner/late", None)
         assert await involvement.round(ck.contexts) == 0  # registered: nothing due while nobody knows more
@@ -666,6 +666,39 @@ def test_a_find_decided_while_its_registration_fails_is_due_at_once(
         else:
             assert not sealed_as(ck, "owner/repo", None)
         assert await step(ck.contexts) == 0
+
+    run(rig, body)
+
+
+def test_a_find_decided_before_its_round_names_its_role_goes_out_once_as_the_creation(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The decision falls after the round read the find as an adoption and before it names the role: the same round says
+    created, and the find is never taken for an earlier creation of its session."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        mine = await succeeded_pull(env, existing=True)
+        post = await undecided(env, mine)
+        listed = involvement.core_repos
+
+        async def meanwhile(contexts: ContextEnv) -> Any:
+            async with env.pool.connection() as other:
+                await creations.end(other, post, "refused")
+                await creations.settle(other)
+            return await listed(contexts)
+
+        monkeypatch.setattr(involvement, "core_repos", meanwhile)
+        assert await involvement.round(ck.contexts) == 1
+        assert ck.store.involved[mine]["role"] == "created"
+        assert not any("reason=own_creation" in line for line in ck.lines)
+        assert await involvement.round(ck.contexts) == 0
+
+        async with env.pool.connection() as conn:
+            assert not await store.own_creation(conn, mine)  # the creation is no earlier one of itself
+        again = await succeeded_pull(env, 2, existing=True)
+        async with env.pool.connection() as conn:
+            assert await store.own_creation(conn, again)
 
     run(rig, body)
 

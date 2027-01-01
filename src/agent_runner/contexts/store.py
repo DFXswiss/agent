@@ -759,12 +759,13 @@ finding C of the review of #4532): a repository made anew under the same name nu
 so name and number alone take a new pull request for the session's own old one."""
 OWN_CREATION = (
     "EXISTS (SELECT 1 FROM runner.operation p WHERE p.type = 'github.create_pull_request' AND p.state = 'succeeded'"
-    " AND p.session_id = o.session_id AND (p.result->'existing') IS DISTINCT FROM 'true'::jsonb"
+    " AND p.id <> o.id AND p.session_id = o.session_id AND (p.result->'existing') IS DISTINCT FROM 'true'::jsonb"
     " AND jsonb_typeof(p.params->'repo') = 'string' AND lower(p.params->>'repo') = lower(o.params->>'repo')"
     f" AND jsonb_typeof(p.result->'number') = 'number' AND p.result->'number' = o.result->'number' AND {SAME_PULL})"
 )
-"""The session of the operation `o` created that pull request itself (a succeeded `github.create_pull_request`
-without `existing` of the same name and number that names no other immutable ID, `SAME_PULL`); migration
+"""The session of the operation `o` created that pull request itself with another operation (a succeeded
+`github.create_pull_request` without `existing` of the same name and number that names no other immutable ID,
+`SAME_PULL`; never `o` itself, which `operations.creations.settle` may have made the creation since); migration
 `0070_adopted_pr_links` holds the text of its time, without `SAME_PULL`."""
 ADOPTED = "(o.result->'existing') IS NOT DISTINCT FROM 'true'::jsonb"
 
