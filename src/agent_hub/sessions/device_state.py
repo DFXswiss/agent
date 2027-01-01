@@ -42,6 +42,8 @@
 
 - `transition_resets` (always true): this hub takes null for `model_id` and `agent_version` of a `session_transition`
   as "none any more" (`agent_hub.sessions.transitions`); a device leaves the two fields out for a hub without it.
+- `starts_ahead` (always true): this hub takes the steps of a start ahead of the device's outbox
+  (`agent_hub.outbox.ahead`, ADR-048); a device sends none ahead to a hub without it.
 
 - `review2_models` (ADR-1882): the hub's decision of the Review 2 model of every base of the approval policy that names
   a preferred one (`agent_hub.sessions.review2`), which the device's gates take instead of deciding it.
@@ -226,6 +228,8 @@ LOGS_READ_OUTCOME = "ok"
 or its hub restarted before it finished) counts as well, one that ended otherwise does not (module docstring)."""
 TRANSITION_RESETS = "transition_resets"
 """The field of the device state that says this hub takes null in a `session_transition` (module docstring)."""
+STARTS_AHEAD = "starts_ahead"
+"""The field that says this hub takes the steps of a start ahead of the outbox (module docstring)."""
 SETTING_MODEL = access.SETTING_MODEL
 """SQL over a session `s`: the model of its owner's setting for subagents the hub kept with a child (ADR-1032), the
 column the hub's decision reads (`agent_hub.models.access.DECIDED_MODEL`)."""
@@ -646,6 +650,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         },
         start_failures.RESTORE_REPORTS: True,
         TRANSITION_RESETS: True,
+        STARTS_AHEAD: True,
     }
 
 
@@ -674,6 +679,7 @@ SECTION = Section(
         "prompt_queue",
         start_failures.RESTORE_REPORTS,
         TRANSITION_RESETS,
+        STARTS_AHEAD,
     ),
     provide=provide,
 )

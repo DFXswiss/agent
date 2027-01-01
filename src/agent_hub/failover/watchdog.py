@@ -315,7 +315,8 @@ def _lag_sql(device: str) -> str:
     return (
         "SELECT t.received_at - t.at FROM hub.session s CROSS JOIN LATERAL (SELECT r.at, r.received_at"
         " FROM hub.session_transition r WHERE r.session_id = s.id AND COALESCE(r.reported_by = s.device_id, false)"
-        f" ORDER BY r.seq DESC LIMIT 1) t WHERE s.device_id = {device} AND s.state NOT IN ('stopped', 'failed')"
+        " AND NOT r.ahead ORDER BY r.seq DESC LIMIT 1) t"
+        f" WHERE s.device_id = {device} AND s.state NOT IN ('stopped', 'failed')"
         " AND t.received_at > %s ORDER BY t.received_at DESC LIMIT 1"
     )
 
@@ -323,12 +324,17 @@ def _lag_sql(device: str) -> str:
 LAG_SQL = _lag_sql("%s")
 """How late the newest transition the device reported for one of its open sessions reached the hub, when it came after
 a moment: its hub time less its device time. The open sessions of the device by the index `session_device_open`, the
-newest report of each by the primary key of its transitions."""
+newest report of each by the primary key of its transitions. The steps of a start that came ahead of the device's outbox
+(`agent_hub.outbox.ahead`) are on time whatever waits there, so they say nothing of it and are left out."""
 CONNECTED_LAGS_SQL = (
     f"SELECT p.device_id, ({_lag_sql('p.device_id')}) FROM hub.device_presence p"
     " WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %s ORDER BY p.device_id"
 )
 """`LAG_SQL` for every device with a heartbeat after a moment whose connection has not ended, in one statement."""
+NO_JIT = "SELECT pg_catalog.set_config('jit', 'off', true)"
+"""JIT off for the rest of the transaction of `report_lags`, as `agent_hub.automerge.hubdecide.NO_JIT` for its
+statements: with hundreds of devices the planner counts `CONNECTED_LAGS_SQL` as expensive, and the first call of a
+connection then took up to 140 ms, the later ones 64 to 79 ms."""
 
 
 ON_TIME_SECONDS = 10
@@ -370,6 +376,7 @@ def report_lags(connection: Connection, now: datetime, online_after: datetime) -
     """`report_lag` of every device with a heartbeat after `online_after` whose connection has not ended, read with one
     statement however many devices are connected."""
     fresh = now - timedelta(seconds=LAG_FRESH_SECONDS)
+    connection.execute(NO_JIT)
     rows = connection.execute(CONNECTED_LAGS_SQL, (fresh, online_after)).fetchall()
     return {str(device): _bounded(cast("timedelta | None", lag)) for device, lag in rows}
 

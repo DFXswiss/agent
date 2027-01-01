@@ -24,10 +24,15 @@ rest and that nothing keeps:
   and two only the hub knows: its device failed within a turn (`INTERRUPTED_SQL`), and an instruction it gave runs
   (`subagent.instruct`, `accepted` or `executing`), which may be one for this very child on its way here;
 - the child itself is kept for the same reasons: an instruction routed to it is open, or its own turn is continued
-  later (`_KEPT`).
+  later (`_KEPT`);
+- the child is kept as well while a job runs in one of its work VMs (`_JOBS`, `hub.child_jobs`: the report of its
+  device, ADR-631 section 5): its end tears the work VM down and would end the job with it. A suspended child starts
+  no job, so a run that is reported ended stays ended until the child works again.
 
-What only the child's device can see - an instruction being handed over, a person's terminal at the child - that device
-still checks itself before it ends the child (`agent_runner.subagents.turns.Turns.release`).
+What only the child's device can see - an instruction being handed over, a person's terminal at the child, a job the
+hub has no report of (the device reports its jobs only for a child whose parent runs elsewhere, and only to a hub that
+moves tasks) - that device still checks itself before it ends the child
+(`agent_runner.subagents.turns.Turns.release`).
 """
 
 from __future__ import annotations
@@ -84,11 +89,14 @@ _KEPT = (
     f" AND i.type = '{INSTRUCT}' AND i.state IN {LIVE_SQL}))"
 )
 """SQL over a `suspended` `hub.session s`: it is about to work again (module docstring)."""
+_JOBS = "EXISTS (SELECT 1 FROM hub.child_jobs j WHERE j.session_id = s.id AND j.ended_at IS NULL)"
+"""SQL over the child `hub.session s`: its device reported a job running in one of its work VMs and no end of it
+(`agent_hub.operations.remote.jobs`). The end of the child tears its work VM down and the job with it."""
 RESTING_SQL = (
     "WITH RECURSIVE chain (child, id) AS ("
     " SELECT c.id, c.parent_session_id FROM unnest(%s::uuid[]) w(id)"
     " CROSS JOIN LATERAL (SELECT s.id, s.parent_session_id, s.state = 'suspended' AND s.parent_session_id IS NOT NULL"
-    f" AND NOT {_KEPT} AS rests FROM hub.session s WHERE s.id = w.id LIMIT 1) c WHERE c.rests"
+    f" AND NOT {_KEPT} AND NOT {_JOBS} AS rests FROM hub.session s WHERE s.id = w.id LIMIT 1) c WHERE c.rests"
     " UNION SELECT chain.child, a.parent_session_id FROM chain"
     " CROSS JOIN LATERAL (SELECT s.parent_session_id, s.state FROM hub.session s WHERE s.id = chain.id LIMIT 1) a"
     " WHERE a.state = 'suspended' AND a.parent_session_id IS NOT NULL)"
@@ -104,7 +112,8 @@ prompts are not read here (`of`). The chain goes up from the child and ends abov
 `session_pkey` each, which the planner can neither pull up nor turn into a scan of `hub.session`, whatever it guesses
 for the rows of a recursive query. The other reads are index probes per child and suspended ancestor:
 `session_transition_pkey`,
-`child_prompt_session` and the partial index `operation_task_running`, whose literal states `LIVE_SQL` names."""
+`child_prompt_session` and the partial index `operation_task_running`, whose literal states `LIVE_SQL` names; the
+child's running job is one probe of the partial index `child_jobs_running`."""
 
 
 def of(connection: Connection, children: list[str], routed: Mapping[str, prompts.Routed]) -> set[str]:
