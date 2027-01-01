@@ -867,6 +867,32 @@ def test_a_green_head_the_release_before_wrote_counts_by_its_last_verdict(
     assert world.writer.execute(origin.CHAIN, asked).fetchall()[0][3] is proof
 
 
+@pytest.mark.parametrize("read", [True, False])
+def test_a_green_head_the_release_before_wrote_keeps_its_proof_when_it_turns_red(world: World, read: bool) -> None:
+    """Its first verdict with the kinds is a red one. Red on the old state: it replaced what the green one had proved
+    before the lookup read it, so a row that failed later blamed the commit, and the kinds stayed unknown."""
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    assert world.step(60)
+    world.push("b", "a", pull=12)
+    world.check("b", types="success")
+    if read:
+        world.light_checks("b")
+        world.runs(missing=MINUTE)
+    assert not world.step(60)
+    was = world.rows("SELECT kinds, unsure FROM hub.core_branch_head WHERE head_sha = %s", sha("b"))
+    assert was == [([], [] if read else ["rows"])]
+    world.writer.execute("UPDATE hub.core_branch_head SET green_kinds = NULL WHERE head_sha = %s", (sha("b"),))
+    world.runs(missing=None)
+    world.status("b", TESTS, "failure")
+    assert world.step(1)
+    brought = Origin(sha("b"), sha("a"), pulls=(12,))
+    assert world.causes()["rows"].came == (Origin(None, sha("b"), pulls=()) if read else brought)
+    proven = ["code", "infrastructure", *(["rows"] if read else []), "unclear"]
+    assert world.rows("SELECT green_kinds FROM hub.core_branch_head WHERE head_sha = %s", sha("b")) == [(proven,)]
+
+
 def test_an_ignored_row_fails_from_the_time_it_is_no_longer_ignored(world: World) -> None:
     world.rule()
     world.push("a")

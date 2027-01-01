@@ -59,7 +59,8 @@ FOLLOWED = (
 """The branches the hub judges - every listed one of a listed repository in effect - with their head and with what the
 check names of their repository mean: the organization's own row, else the one for every organization."""
 LOCK: LiteralString = "SELECT id FROM hub.core_branch WHERE id = %s FOR NO KEY UPDATE SKIP LOCKED"
-"""One branch for its judgement. A delivery that writes it at this moment is not waited for: it announces the branch."""
+"""One branch for its judgement. A delivery that writes it at this moment is not waited for: it announces the branch
+where it changes it, and the job asks again in any case."""
 CHECKS: LiteralString = (
     "SELECT b.id, c.kind, c.workflow, c.name, c.github_id, c.conclusion, COALESCE(c.completed_at, c.updated_at),"
     " c.started_at FROM hub.core_branch b JOIN hub.core_check c ON c.repo_id = b.repo_id AND c.head_sha = b.head_sha"
@@ -389,9 +390,19 @@ def standings(
         )
         came = {} if red is None else _again(connection, red, facts)
         kinds = None if row[8] is None else tuple(row[8])
-        stand = (row[6] is not None, frozenset(row[10] or ()), kinds, frozenset(row[9] or ()))
+        stand = (row[6] is not None, _proven(*row[7:11]), kinds, frozenset(row[9] or ()))
         result.append(Standing(key, row[1], row[2], row[4], row[5], *stand, red, facts, came))
     return result
+
+
+def _proven(green_at: datetime | None, kinds: Any, unsure: Any, stored: Any) -> frozenset[str]:
+    """The kinds of cause the green verdicts of a head proved it free of: as they are stored, and where the release
+    before wrote the verdict without them, what it proved. A green verdict leaves only the rows open, so those count
+    there only while it is still the last one (`origin.CHAIN` judges such a row in the same way)."""
+    if stored is not None or green_at is None:
+        return frozenset(stored or ())
+    last = kinds == [] and rules.ROWS not in (unsure or ())
+    return frozenset(rules.KINDS) - (frozenset() if last else {rules.ROWS})
 
 
 def _lists_count(rule: rules.Rule | None, branch: str) -> bool:
@@ -480,12 +491,24 @@ def _proves(verdict: rules.Verdict) -> frozenset[str]:
     return frozenset(rules.KINDS) - verdict.unsure if verdict.state == rules.GREEN else frozenset()
 
 
+def _late(one: Standing) -> list[tuple[Cause, Cause]]:
+    """The open causes whose origin the hub knows better by now, as stored and as to be stored: a merge names its pull
+    request although the newest head still waits for its verdict. Of rows only on the head judged last: on a newer one
+    nothing says yet which of them fail."""
+    if one.red is None:
+        return []
+    here = one.red.head_sha == one.head
+    known = [cause for cause in one.red.causes if cause.id in one.came and (here or cause.kind != rules.ROWS)]
+    found = [(cause, replace(cause, came=one.came[cause.id])) for cause in known]
+    return [(old, new) for old, new in found if old != new]
+
+
 def news(one: Standing, verdict: rules.Verdict | rules.Wait) -> bool:
     """Whether `step` would write something: only then does the job lock the branch."""
     if not one.seen:
         return True
     if isinstance(verdict, rules.Wait):
-        return False
+        return bool(_late(one))
     green = verdict.state == rules.GREEN
     if (one.state, one.kinds, one.unsure) != (verdict.state, tuple(verdict.kinds), verdict.unsure):
         return True
@@ -502,16 +525,26 @@ def news(one: Standing, verdict: rules.Verdict | rules.Wait) -> bool:
     )
 
 
-def by_time(one: Standing, verdict: rules.Verdict, since: datetime, now: datetime) -> bool:
-    """Whether time alone brought what is new in `verdict` at `now`, so that no event could have announced it: a run
-    stayed open too long, or a row of a list expired on a head that had its verdict. The job's sweep finds these. Only
-    what a clock shows counts so: a row that expired since the last sweep, at `since`, and without which there would be
-    nothing new. Everything else - a check, a list, a commit, a pull request named late - an event brought."""
-    if one.kinds is None:  # a run that stays open beside a stopped one is no cause of its own
-        return rules.open_run(one.facts, now)
-    held = {(held.kind, held.reason) for held in one.facts.held}
-    if any(cause.reason == rules.UNFINISHED and (cause.kind, cause.reason) not in held for cause in verdict.causes):
-        return True
+def by_time(
+    one: Standing, verdict: rules.Verdict | rules.Wait, since: datetime, now: datetime, due: Sequence[datetime] = ()
+) -> bool:
+    """Whether time alone brought what is new in `verdict` at `now`, so that no event could have announced it. The job's
+    sweep finds these. Only what a clock shows counts so, and only since the last sweep, at `since`:
+
+    - the wait of the head ended: its last open run has been open too long since then (`rules.timeout`), or one of the
+      times `due` came that it waited for (`rules.waited`). The wait held its causes back, but no origin of an open one
+      (`_late`), so a pull request named late beside it is the work of an event;
+    - a row of a list expired on a head that had its verdict, and without it there would be nothing new.
+
+    Everything else - a check, a list, a commit, a pull request named late, a run first seen after its time - an event
+    brought."""
+    if isinstance(verdict, rules.Wait):
+        return not _late(one)
+    ends = rules.timeout(one.facts)
+    if (ends is not None and since < ends <= now) or any(rules.waited(one.facts, at) for at in due):
+        return not _late(one)
+    if one.kinds is None:
+        return False
     stored = {(row["list"], row["entry"]) for cause in (one.red.causes if one.red else ()) for row in cause.entries}
     left = [
         entry
@@ -725,10 +758,15 @@ def _change(connection: Any, one: Standing, red: Episode, verdict: rules.Verdict
     return True
 
 
+def take(connection: Any, branch_id: UUID) -> bool:
+    """Lock one branch for `step`; False while another transaction holds it."""
+    return connection.execute(LOCK, (branch_id,)).fetchone() is not None
+
+
 def step(connection: Any, branch_id: UUID, now: datetime) -> UUID | None:
     """Judge one branch and write what changed (module docstring); the organization whose page shows it differently
-    now, None where nothing changed or there is no verdict yet."""
-    if connection.execute(LOCK, (branch_id,)).fetchone() is None:
+    now, None where nothing changed. Without a verdict only the origin of an open cause can (`_late`)."""
+    if not take(connection, branch_id):
         return None
     found = standings(connection, now, branch=branch_id)
     if not found:
@@ -742,7 +780,10 @@ def step(connection: Any, branch_id: UUID, now: datetime) -> UUID | None:
         )
     verdict = rules.decide(one.facts, now)
     if isinstance(verdict, rules.Wait):
-        return None
+        late = _late(one)
+        for _old, new in late:
+            _write(connection, new)
+        return one.org_id if late else None
     green = verdict.state == rules.GREEN
     connection.execute(
         "UPDATE hub.core_branch_head SET kinds = %(kinds)s, unsure = %(unsure)s, green_at = CASE WHEN %(green)s"
@@ -754,7 +795,8 @@ def step(connection: Any, branch_id: UUID, now: datetime) -> UUID | None:
             "kinds": verdict.kinds,
             "unsure": sorted(verdict.unsure),
             "green": green,
-            "proven": sorted(one.proven | _proves(verdict)) if green else None,
+            # also of a red verdict, before it replaces the kinds by which the lookup of an origin reads an older row
+            "proven": sorted(one.proven | _proves(verdict)) or None,
             "now": now,
             "branch": one.id,
             "head": one.head,
@@ -779,7 +821,8 @@ def step(connection: Any, branch_id: UUID, now: datetime) -> UUID | None:
 
 
 class Unlisted(NamedTuple):
-    """A branch the hub no longer follows, whose state it forgot; `red`: a red phase ended with it."""
+    """A branch the hub no longer follows, whose state it forgot (`close_unlisted`) or could not take (`unclosed`);
+    `red`: a red phase ended with it."""
 
     id: UUID
     org_id: UUID
@@ -788,16 +831,25 @@ class Unlisted(NamedTuple):
     red: bool
 
 
-UNLISTED: LiteralString = (
+UNCLOSED: LiteralString = (
     "SELECT b.id, b.org_id, b.repo_id, b.head_sha FROM hub.core_branch b JOIN hub.core_repo r ON r.id = b.repo_id"
     " WHERE b.light_state IS NOT NULL AND (%(repos)s::uuid[] IS NULL OR r.id = ANY(%(repos)s::uuid[]))"
-    " AND NOT (" + _FOLLOWED + ") FOR NO KEY UPDATE OF b SKIP LOCKED"
+    " AND NOT (" + _FOLLOWED + ")"
 )
+UNLISTED: LiteralString = UNCLOSED + " FOR NO KEY UPDATE OF b SKIP LOCKED"
+"""`UNCLOSED` with a lock on each, without the ones another transaction holds."""
+
+
+def unclosed(connection: Any, repos: Sequence[UUID] | None = None) -> list[Unlisted]:
+    """The branches `close_unlisted` left out in the same transaction, because another one holds them. Nothing says that
+    it announces them, so the job asks again. It takes no lock."""
+    rows = connection.execute(UNCLOSED, {"repos": None if repos is None else list(repos)}).fetchall()
+    return [Unlisted(branch, org, repo, head, red=False) for branch, org, repo, head in rows]
 
 
 def close_unlisted(connection: Any, now: datetime, repos: Sequence[UUID] | None = None) -> list[Unlisted]:
     """End the red phases of the branches the hub no longer follows, of `repos` alone or of every repository, and forget
-    their state: nothing says any more whether they are red."""
+    their state: nothing says any more whether they are red. `unclosed` names those another transaction holds."""
     rows = connection.execute(UNLISTED, {"repos": None if repos is None else list(repos)}).fetchall()
     if not rows:
         return []

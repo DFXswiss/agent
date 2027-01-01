@@ -74,12 +74,12 @@ class Told:
             self._later.add((at, repo))
         wake(JOB, max((at - now).total_seconds(), 0.0) + MARGIN)
 
-    def due(self, now: datetime) -> set[UUID]:
-        """The repositories whose time has come."""
+    def due(self, now: datetime) -> set[tuple[datetime, UUID]]:
+        """The times that have come, each with its repository: no event announced these."""
         with self._lock:
             found = {item for item in self._later if item[0] <= now}
             self._later -= found
-            return {repo for _at, repo in found}
+            return found
 
 
 TOLD = Told()
