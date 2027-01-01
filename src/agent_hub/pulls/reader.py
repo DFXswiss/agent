@@ -30,8 +30,8 @@ pass at a time. A pass:
    before were lost with a restart or failed), whose current head has a valid Review 2 row whose model was never read
    (`store.Stored.unmodelled`, once per pull request after migration `20261221172108_core_review_model`), whose runs
    were counted under another Review 2 model than the policy names for its base now (`store.Stored.review2_model`),
-   whose red CI rests on runs superseded by one that GitHub's last answer did not list, or whose last answer is ten
-   minutes old (`Reader._judged`),
+   whose red or pending CI rests on runs that newer ones supersede, until one answer of GitHub lists all of these as
+   stored, after three answers without that only once the last one is ten minutes old (`Reader._judged`),
    and every one the hub holds open that GitHub no longer lists, into the dirty queue (`queue.QUEUE`, reason
    `reconcile`);
 3. reads the repositories again (a reconciliation may have written a default branch) and then what the dirty queue
@@ -154,6 +154,7 @@ from agent_hub.pulls.graphql import (
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Item, Key
 from agent_hub.pulls.redbranch import told as red_told
 from agent_hub.records import contained
+from agent_hub.sessions.effects import Effects
 
 LOG = logging.getLogger("agent_hub.pulls")
 PASS_SECONDS = 1.0
@@ -208,9 +209,9 @@ class Reconciling:
 @dataclass(frozen=True)
 class Answer:
     """GitHub's last answer on a pull request that this reader wrote: the head, its checks and the CI its check runs
-    give (none and None before the first one). `awaited` are the stored runs a read was ordered for that no answer
-    listed yet (`_awaiting`), `missed` the answers since the last of them came that left one out or gave another CI than
-    the stored one, `at` when the read of the answer began."""
+    give (none and None before the first one). `awaited` are the stored runs a read was ordered for, until one answer
+    settles all of them (`_awaiting`, `_left`), `missed` the answers since the last of them came that left one out or
+    gave another CI than the stored one, `at` when the read of the answer began."""
 
     head: str
     checks: frozenset[derive.CheckState] = frozenset()
@@ -234,11 +235,26 @@ def _settles(check: Check, run: derive.CheckRow) -> bool:
 
 def _awaiting(awaited: frozenset[derive.CheckRow], news: Collection[derive.CheckRow]) -> frozenset[derive.CheckRow]:
     """The runs to wait for once the stored runs `news` came beside the `awaited` ones: of each workflow and name the
-    newest, because GitHub's answer holds no older one beside it, and a run of both as `news` stores it. The same rows
+    newest, because GitHub's answer holds no older one beside it, and a run of both as `news` stores it, but with the
+    awaited result where `news` has none: a run that ended is unfinished in an outdated listing alone. The same rows
     again change nothing."""
+    results = {row.github_id: row.conclusion for row in awaited}
+    told = [row._replace(conclusion=row.conclusion or results.get(row.github_id)) for row in news]
     stored = {row.github_id for row in news}
-    both = [*(row for row in awaited if row.github_id not in stored), *news]
+    both = [*(row for row in awaited if row.github_id not in stored), *told]
     return frozenset({row[:3]: row for row in sorted(both, key=lambda row: row.github_id)}.values())
+
+
+def _left(awaited: frozenset[derive.CheckRow], checks: Collection[Check]) -> frozenset[derive.CheckRow]:
+    """The `awaited` runs to wait for after an answer that lists `checks`: none once it settles all of them, else every
+    one, also those it settles. Of two outdated answers each may list another run as unfinished, and the later one
+    takes back what the earlier one settled. A run the answer lists is awaited under the workflow it names there, so a
+    later run of that workflow settles it."""
+    if all(any(_settles(check, run) for check in checks) for run in awaited):
+        return frozenset()
+    workflows = {check.github_id: check.workflow for check in checks if check.kind == "check_run"}
+    named = [run._replace(workflow=workflows.get(run.github_id, run.workflow)) for run in awaited]
+    return _awaiting(frozenset(), named)
 
 
 @dataclass(frozen=True)
@@ -791,7 +807,7 @@ class Reader:
         """The stored pull request as `_differs` judges it at `now`: `miscounted` says whether a red CI beside the
         status of a heavy check orders a read. Where no row gives the CI (`Stored.miscounted`) it always does: an answer
         may have named a failed run beside the one that replaced it, and the next one names the newer one alone. For
-        the superseding runs (`Stored.superseded_by`) it does until an answer gave this CI and answers listed each of
+        the superseding runs (`Stored.superseded_by`) it does until an answer gave this CI and one answer listed all of
         them as stored; an awaited run orders reads also when its row is gone. After `TRIES` answers without one, and
         after the one that settled the last, a read is ordered once the newest answer is `AGAIN_SECONDS` old, so no
         answer keeps a wrong CI for good."""
@@ -817,7 +833,7 @@ class Reader:
         elif ci is not None:
             last = self._last(key, pull.head_sha)
             given, _ = derive.rollup(check.conclusion for check in pull.checks if check.kind == "check_run")
-            awaited = frozenset(run for run in last.awaited if not any(_settles(check, run) for check in pull.checks))
+            awaited = _left(last.awaited, pull.checks)
             missed = last.missed + (bool(awaited) or given != ci)
             checks = frozenset(map(_said, pull.checks))
             self.answers[key] = Answer(pull.head_sha, checks, given, awaited, missed, began)
@@ -1073,9 +1089,12 @@ class Reader:
         listed branch moved after `mark`, the newest move before the read asked GitHub (`moves.newest`), and this answer
         names another head than the row or none (`store.BranchWritten.older`): writing that one would take the move
         back, so the branch is queued again, the blob IDs of its lists this answer named are not kept, and this
-        reconciliation is not marked (ADR-3826, fourth amendment)."""
+        reconciliation is not marked (ADR-3826, fourth amendment). Rows of the measuring runs that wait for the lists
+        are stored anew in the same transaction (`agent_hub.measuring.renewal.seen`)."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
+        from agent_hub.measuring import renewal  # noqa: PLC0415 - the measuring runs import the pulls area
 
+        effects = Effects()
         began = self._chain(context, repo, now, ask=ask, page=page, answers=answers, decide=False)
         with transaction(context.pool) as connection:
             store.lock_branches(connection, repo, page.branches)  # before the repository's row, as a delivery does
@@ -1098,13 +1117,14 @@ class Reader:
             )
             outdated: frozenset[int] = frozenset()
             refused: set[str] = set()
+            relisted = False
             store.lock_pulls(connection, repo, page.branches)
             late = moves.since(connection, repo.id, [branch.name for branch in page.branches], mark)
             for branch in page.branches:
-                wrote, moved, older = store.write_branch(
+                wrote, moved, older, listed = store.write_branch(
                     connection, repo, branch, now, written=context.clock(), late=branch.name in late
                 )
-                changed, outdated = wrote or changed, outdated | moved
+                changed, outdated, relisted = wrote or changed, outdated | moved, relisted or listed
                 if older:  # it moved while GitHub was asked: read the branch again (`store.BranchWritten`)
                     refused.add(branch.name)
                     self.queue.enqueue(Key.branch_of(repo.id, branch.name), "push")
@@ -1125,6 +1145,9 @@ class Reader:
             named = {file: lists.identity(*found) for file, found in objects.items()}
             seen, wanted = lists.see(connection, repo, files, named, now)
             wanted = tuple(lists.Wanted(item.spec, item.sha, *objects[item.spec]) for item in wanted)
+            if page.branches:  # last: it holds the row of the setting
+                renewal.seen(connection, repo.org_id, context.clock(), changed=seen, effects=effects)
+        effects.flush()
         self.repeated.discard(repo.id)
         if page.guard is not None:
             self.guard_read[repo.id] = now.timestamp()
@@ -1132,11 +1155,10 @@ class Reader:
             heads.decide_again(repo.id)
         if changed:  # GitHub's ID of the repository or its default branch, which a proof and the author rest on
             asked.repos([repo.id])
-        for file in files:
-            if file not in named:
-                LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
+        for file in (each for each in files if each not in named):
+            LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
         self.wanted_lists[repo.id] = wanted
-        if changed or seen:
+        if changed or seen or relisted:  # also where a pushed head has the lists of the one before
             red_told.announce([repo.id])
         return changed or seen, outdated, default_branch, bool(refused)
 
@@ -1166,7 +1188,11 @@ class Reader:
 
     async def read_lists(self, context: Any, repo: store.Repo, wanted: tuple[lists.Wanted, ...]) -> bool:
         """Read the content of the files `wanted` with one query and write their rows; False when GitHub did not answer
-        the repository (its next reconciliation keeps that read error)."""
+        the repository (its next reconciliation keeps that read error). A new or refused list of develop stores the rows
+        that need a person anew in the same transaction (`agent_hub.measuring.renewal.keep`)."""
+        from agent_hub.dfx_app.results import BASE  # noqa: PLC0415 - the measuring runs import the pulls area
+        from agent_hub.measuring import renewal  # noqa: PLC0415 - the same
+
         assert self.app is not None
         owner, name = _owner_name(repo)
         objects = {f"list{index}": item.blob or item.sha for index, item in enumerate(wanted)}
@@ -1179,6 +1205,7 @@ class Reader:
         answer = await self.app.graphql(query, variables(owner, name, **objects))
         if repository_error(answer) is not None:
             return False
+        effects = Effects()
         for item, found in zip(wanted, parse_lists(answer, len(wanted), folders, production), strict=True):
             if found is None:
                 LOG.warning("pulls.read lists repo=%s %s of %s: no blob", repo.id, item.spec.list, item.spec.branch)
@@ -1192,9 +1219,16 @@ class Reader:
                 LOG.warning("pulls.read lists repo=%s %s of %s: %s", repo.id, item.spec.list, item.spec.branch, error)
                 with transaction(context.pool) as connection:
                     lists.refuse(connection, repo, item, error.code)
+                    if item.spec.branch == BASE:
+                        renewal.keep(connection, repo.org_id, context.clock(), effects=effects)
+                effects.flush()
                 continue
             with transaction(context.pool) as connection:
-                lists.write(connection, repo, item, rows, context.clock())
+                now = context.clock()
+                lists.write(connection, repo, item, rows, now)
+                if item.spec.branch == BASE:  # last: it holds the row of the setting
+                    renewal.keep(connection, repo.org_id, now, effects=effects)
+            effects.flush()
             red_told.announce([repo.id])
         return True
 
@@ -1362,10 +1396,10 @@ class Reader:
             count_contained=contained.on(context.config.features),
             seen=seen,
         )
+        cause, effects = "reconcile" if by_reconcile else "read", Effects()
         with transaction(context.pool) as connection:
-            written = store.write_pull(
-                connection, repo, whole, context_of, cause="reconcile" if by_reconcile else "read", now=now
-            )
+            written = store.write_pull(connection, repo, whole, context_of, cause=cause, now=now, effects=effects)
+        effects.flush()
         if written.refused:  # a delivery wrote the row after this read began: read it again, a reconciliation's read
             # as `reconcile`, any other as `pull_request`
             self.overtaken.add(key)

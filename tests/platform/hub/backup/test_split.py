@@ -104,6 +104,11 @@ def tables_of(data: bytes) -> set[str]:
     return {item["table"] for item in lines(data)[1:-1]}
 
 
+def row_bytes(data: bytes) -> int:
+    """The bytes of the row lines of an export file, without its header and its trailer."""
+    return sum(len(raw) for raw in data.splitlines(keepends=True)[1:-1])
+
+
 def resign_hub_wide(data: bytes, estate: Estate, change: Change) -> bytes:
     """The hub-wide file after `change` edited its header and rows, signed again with the test hub key."""
     body = lines(data)[:-1]
@@ -182,7 +187,9 @@ def test_the_hub_wide_tables_are_written_once(estate: Estate, backup: tuple[byte
     assert {name: header[name] for name in ("schema", "platform_head", "audit_head")} == {
         name: lines(full)[0][name] for name in ("schema", "platform_head", "audit_head")
     }
-    assert len(first) + len(second) + len(shared) < len(full) + len(other_full)
+    # the rows alone: every file has a header of its own, and its list of migrations grows with the schema
+    split_rows = row_bytes(first) + row_bytes(second) + row_bytes(shared)
+    assert split_rows < row_bytes(full) + row_bytes(other_full)
 
 
 def test_rows_written_during_the_backup_belong_to_no_file(

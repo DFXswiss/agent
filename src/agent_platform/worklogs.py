@@ -34,7 +34,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import weblinks, work
+from agent_platform import refusals, weblinks, work
 from agent_platform.account import Account, unverified
 from agent_platform.agentnames import handle
 from agent_platform.commands import Context, Tree
@@ -216,7 +216,11 @@ def log_work(
         raise unverified("response_invalid")
     if note is not None:
         wg, org = row["wg_id"], row["org_id"]
-        posted(account, seal(account, org, (WG, wg), NOTE_KIND, {"note": note}, wg=wg, task=task, ref=worklog))
+        try:
+            posted(account, seal(account, org, (WG, wg), NOTE_KIND, {"note": note}, wg=wg, task=task, ref=worklog))
+        except PlatformError as error:  # the time is logged and stands: only its note is missing
+            refusals.refuse("note", error, task_id=task, worklog_id=worklog)
+            note = None
     return {
         "task": _named(Keys(account), row),
         "worklog": {**stored, "note": note},

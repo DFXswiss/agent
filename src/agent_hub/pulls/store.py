@@ -64,6 +64,7 @@ from agent_hub.pulls.graphql import Branch, Check, Pull
 from agent_hub.pulls.sync import TICK, end_apart, ended_runs, head_rows, lock_head, new_id, own_displays, rollup
 from agent_hub.records import contained
 from agent_hub.records.lists import DECIDING
+from agent_hub.sessions.effects import Effects
 
 READ_ERRORS = frozenset({"not_installed", "forbidden"})
 MAX_VALUE_BYTES = 1024
@@ -620,11 +621,13 @@ def lock_pulls(connection: Any, repo: Repo, branches: Sequence[Branch]) -> None:
 
 class BranchWritten(NamedTuple):
     """What `write_branch` did: whether its head, CI or a check changed, the open pull requests into it to read again,
-    and whether the branch moved while GitHub was asked, so the answer wrote nothing (`older`)."""
+    whether the branch moved while GitHub was asked, so the answer wrote nothing (`older`), and whether the lists belong
+    to another head than before (`listed`)."""
 
     changed: bool
     outdated: frozenset[int]
     older: bool = False
+    listed: bool = False
 
 
 def write_branch(
@@ -659,14 +662,14 @@ def write_branch(
     checks under their own order (`_write_checks`), and the row's time never goes back."""
     outdated: frozenset[int] = frozenset()
     row = connection.execute(
-        "SELECT head_sha, ci, ci_counts FROM hub.core_branch WHERE repo_id = %s AND name = %s FOR UPDATE",
+        "SELECT head_sha, ci, ci_counts, lists_sha FROM hub.core_branch WHERE repo_id = %s AND name = %s FOR UPDATE",
         (repo.id, branch.name),
     ).fetchone()
     if late and row is not None and row[0] != branch.head_sha:
         return BranchWritten(False, outdated, older=True)
     if branch.head_sha is None:
         return BranchWritten(False, outdated)
-    before = None if row is None else tuple(row)
+    before = None if row is None else tuple(row[:3])
     if before is not None and before[0] != branch.head_sha:
         moves.move(connection, repo.id, repo.org_id, branch.name, written or now)
         moved = {"now": written or now, "repo": repo.id, "base": branch.name}
@@ -677,7 +680,8 @@ def write_branch(
         " read_at = GREATEST(read_at, %s) WHERE repo_id = %s AND name = %s",
         (branch.head_sha, branch.head_sha, ci, Jsonb(counts), now, repo.id, branch.name),
     )
-    return BranchWritten((before or ()) != (branch.head_sha, ci, counts) or checks, outdated)
+    listed = row is not None and row[3] != branch.head_sha
+    return BranchWritten((before or ()) != (branch.head_sha, ci, counts) or checks, outdated, listed=listed)
 
 
 def pushed_sha(connection: Any, repo_id: UUID, branch: str) -> str | None:
@@ -1235,7 +1239,16 @@ def _default_branch(connection: Any, repo: Repo) -> str | None:
     return None if row[0] is None else str(row[0])
 
 
-def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cause: str, now: datetime) -> Written:
+def write_pull(
+    connection: Any,
+    repo: Repo,
+    pull: Pull,
+    context: Context,
+    *,
+    cause: str,
+    now: datetime,
+    effects: Effects | None = None,
+) -> Written:
     """One pull request in full (module docstring); `cause` is `read` or `reconcile`. A new pull request or a changed
     title writes the title's task link in the same transaction (`tasks.link_title`); the repository's claim lock is
     taken before the row's (`tasks.lock_claims`), and before it the lock of the head's checks (`lock_head`) and then
@@ -1249,7 +1262,9 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     author and creation time would count for the new one (follow-up of #4777, to-do 210). The delivery's payload lacks
     fields only a read gives, so that read is `refused` and read again; a read that began at the same time writes. A
     push of the base leaves `read_at`, so it refuses no read. The class counts with the default branch the repository's
-    row has now, not the one of the pass's start (`repo`)."""
+    row has now, not the one of the pass's start (`repo`). A pull request of a measuring run that is new or changed its
+    state or base stores the rows that need a person anew (`agent_hub.measuring.renewal.moved`); `effects` takes the
+    frame that tells it, sent after the commit."""
     lock_head(connection, repo.id, pull.head_sha)
     locks.lock_heads(connection, repo.id)
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
@@ -1364,7 +1379,13 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         reviews = _write_reviews(connection, repo, pull, reviewed, now, classes=context.classes)
         mark_unlisted(connection, repo, pull.number, [comment.comment_id for comment, _review in reviewed])
     if context.count_contained and contained.moves_count(before, values, linked=linked is not None):
-        contained.queue_repo(connection, repo.id, now)  # last: after the pull request's row and its links
+        contained.queue_repo(connection, repo.id, now)  # after the pull request's row and its links
+    if before is None or (before["state"], before["base"]) != (pull.state, pull.base):
+        from agent_hub.measuring import renewal  # noqa: PLC0415 - the measuring runs import the pulls area
+
+        announced = Effects() if effects is None else effects
+        # last: it holds the row of the setting
+        renewal.moved(connection, repo.org_id, repo.id, pull.number, now, effects=announced)
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
     return Written(
         answered or checks or reviews,

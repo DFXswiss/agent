@@ -18,6 +18,8 @@
 //   answer comes. An answer of a read that left before the page was shown again is shown, but never as current: the
 //   number of the read decides. One without a `built_at` (an older hub) stays as it is. A page that becomes hidden
 //   changes nothing and reads nothing.
+// - After each new round of the live channel (`connection.round`: a reconnect, a resync) it reads at once and, since
+//   that answer may have been built before what the page missed, once more after `REBUILT_MS`.
 // One timer for such a read at a time, none while the page is hidden; the poll skips its read while such a read is
 // scheduled (it comes within `POLL_MS`) and while a younger read is still out, and a page shown again reads at once
 // in place of the scheduled one; an answer older than the one shown is dropped, and nothing changes after the page is
@@ -26,12 +28,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { HubError } from '../../../core/net/signedFetch';
 import { actionErrorCode } from '../../../core/org/batch';
 import { type Fleet, readFleet, WHOLE_FLEET } from '../../../core/platform/fleet';
+import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
 
 /** The overview is read again this often while the page is visible (the runners sample every 15 s). */
 export const POLL_MS = 15_000;
 /** An outdated answer is read again this soon: the hub builds a fresh one with the read that got it. */
 export const OUTDATED_RETRY_MS = 1_000;
+/** After a reconnect the answer is read a second time this soon: the first read made the hub build a new one. */
+export const REBUILT_MS = 2_000;
 /** The most outdated answers in a row read again that soon; then the poll goes on. */
 export const OUTDATED_READS = 5;
 /** The most "being built" answers in a row read again after their `Retry-After`; the last one shows the failure. */
@@ -95,6 +100,8 @@ function notCurrent(fleet: Fleet | null): Fleet | null {
 export function useFleet(enabled: boolean, target: string = WHOLE_FLEET): Loaded {
   const { app } = useAppEnv();
   const [loaded, setLoaded] = useState<Loaded>({ fleet: null, code: null, asked: null });
+  const round = useStore((state) => state.connection.round, app.store);
+  const opened = useRef(round);
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
@@ -105,6 +112,7 @@ export function useFleet(enabled: boolean, target: string = WHOLE_FLEET): Loaded
     let building = 0; // "being built" answers in a row
     let outdated = 0; // outdated answers read again in a row
     let resumed = 0; // the number of the first read after the page was shown again
+    let missed = round > opened.current; // frames may have been missed: the first answer may be from before them
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     /** What the page shows is no longer known as current (`notCurrent`). */
@@ -141,8 +149,13 @@ export function useFleet(enabled: boolean, target: string = WHOLE_FLEET): Loaded
           building = 0;
           // a read that left before the page was shown again tells nothing about now: shown, but not as live
           setLoaded({ fleet: mine < resumed ? notCurrent(next) : next, code: null, asked: target });
-          if (next.outdated !== true) outdated = 0;
-          else if (outdated < OUTDATED_READS) {
+          if (next.outdated !== true) {
+            outdated = 0;
+            if (missed) {
+              missed = false;
+              again(mine, REBUILT_MS);
+            }
+          } else if (outdated < OUTDATED_READS) {
             outdated += 1;
             again(mine, OUTDATED_RETRY_MS);
           }
@@ -190,6 +203,6 @@ export function useFleet(enabled: boolean, target: string = WHOLE_FLEET): Loaded
       clearInterval(interval);
       document.removeEventListener('visibilitychange', shown);
     };
-  }, [app, enabled, target]);
+  }, [app, enabled, target, round]);
   return loaded;
 }

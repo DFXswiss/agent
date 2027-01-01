@@ -37,7 +37,7 @@ from agent_hub.registry import JOBS, SIGNAL_SUBSCRIBERS, discover
 from agent_hub.storage import textfile
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.usage.outbox import REPORTED
-from tests.platform.hub.alerts.test_alerts import FAILING, USED, VOLUME, evaluate, figures
+from tests.platform.hub.alerts.test_alerts import FAILING, USED, VOLUME, connections, evaluate, figures
 from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.device.support import new_device
 from tests.platform.hub.loki.support import PASSWORD, URL, USER, LogStore, streams_body
@@ -455,6 +455,40 @@ def test_every_evaluation_wakes_their_job(
         watch.hub.clock.advance(60)
     jobs.store_alerts(context_of(watch.hub))
     assert ("alert", VOLUME, "firing", RED) in alerts(watch)
+
+
+def test_a_pass_over_the_connections_wakes_their_job_on_a_change_and_prolongs_no_evaluation(
+    watch: Watch, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, woken: list[tuple[str, float]]
+) -> None:
+    """`alerts.connections` judges one rule alone: what it changed reaches the page at once, and the line of the
+    evaluation still ends with the last pass over every rule."""
+    monkeypatch.setitem(textfile.LATEST, "text", "")  # the figures belong to the process
+    context = context_of(watch.hub)
+    figures(watch, f"{USED} 0.4")
+    evaluate(watch, tmp_path)
+    begun = watch.now()
+    watch.hub.clock.advance(STALE_SECONDS - 10)
+    watch.desk.offline(watch.shared)
+    woken.clear()
+    assert connections(watch, tmp_path) is True
+    assert woken == [(ALERTS_JOB, 0.0)]
+    assert connections(watch, tmp_path) is False
+    assert woken == [(ALERTS_JOB, 0.0)]  # nothing new to show
+    jobs.store_alerts(context)
+    (line,) = [found for found in read(watch.hub)["items"] if found["kind"] == "alerts"]
+    assert line["measured_at"] == format_time(begun)
+    assert line["stale_at"] == format_time(begun + timedelta(seconds=STALE_SECONDS))
+    watch.hub.clock.advance(10)
+    jobs.store_alerts(context)
+    assert alerts(watch) == [("alerts", None, "unknown", GREY)]  # though the rule about the connections is current
+
+
+def test_a_label_that_is_no_device_keeps_no_alert_from_the_page(watch: Watch) -> None:
+    state(watch, FAILING, {"device": "device-a"}, "firing", 1)
+    state(watch, VOLUME, {"scope": "platform"}, "firing", 0)
+    assert jobs.store_alerts(context_of(watch.hub)) == 2
+    assert alerts(watch) == [("alert", VOLUME, "firing", RED), ("alert", FAILING, "firing", YELLOW)]
+    assert [line["value"]["device_name"] for line in read(watch.hub)["items"]] == [None, None]
 
 
 # --- what wakes the collection ---------------------------------------------------------------------------------------

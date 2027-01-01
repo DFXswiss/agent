@@ -1,0 +1,25 @@
+{
+  "items": [
+    {
+      "origin_seq": 5042,
+      "item_kind": "session_transition",
+      "body": {
+        "session_id": "01930028-0000-7000-8000-000000000028",
+        "state": "vm_assigning",
+        "reason": null,
+        "at": "2027-01-01T12:00:00.000Z"
+      }
+    },
+    {
+      "origin_seq": 5047,
+      "item_kind": "session_transition",
+      "body": {
+        "session_id": "01930028-0000-7000-8000-000000000028",
+        "state": "vm_ready",
+        "reason": null,
+        "at": "2027-01-01T12:00:02.000Z"
+      }
+    }
+  ],
+  "ahead": true
+}

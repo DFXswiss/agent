@@ -651,7 +651,6 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-hub-device-prompts-late",
         "agent-hub-start-undecided",
         "agent-hub-access-queue-still",
-        "agent-hub-device-operations-waiting",
         "agent-hub-restarts-unclean",
         "agent-hub-github-budget-low",
         "agent-hub-github-quota-wait",

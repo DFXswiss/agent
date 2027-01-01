@@ -11,8 +11,8 @@ accepts its prompt and ends its turn itself.
   interrupted turn is no such turn end, and a subagent reports to its main agent: both get neither.
 - `piped_turn_ended`: `turn_ended` on the piped programs' path, only for a session whose start carried the early-stop
   rule; without it (the switch `work_through` off, an older hub or runner) that path reads no final text, as before.
-- `checked`: the version of the early-stop rule that was applied to the turn's end and found nothing (#4681), for both
-  ways; none when the rule was not applied, whatever the reason.
+- `checked`: the version of the early-stop rule that was applied to the turn's end and found nothing (#4681), with the
+  scope of the last instruction of a person, for both ways; none when the rule was not applied, whatever the reason.
 
 Either rule that cannot be applied changes nothing about the prompt or the turn's end: the failure is written to the
 control process's error output, and the turn ends as any other. Nothing of either text is kept or journaled.
@@ -104,10 +104,11 @@ def checked(
     session_id: str,
     final_text: str | None,
     found: tuple[int | None, dict[str, Any] | None],
-) -> int | None:
-    """The version of the early-stop rule that was applied to the end of this successful turn and found nothing (module
-    docstring). None when either rule matched (`found`, the answer of `turn_ended`), for a subagent, and whenever the
-    rule was not applied (`agent_guest.early_stop.applied`): the hub then counts the turn as not checked."""
+) -> tuple[int, str] | None:
+    """The version of the early-stop rule that was applied to the end of this successful turn and found nothing, and
+    the scope it was read with (module docstring). None when either rule matched (`found`, the answer of
+    `turn_ended`), for a subagent, and whenever the rule was not applied (`agent_guest.early_stop.applied`): the hub
+    then counts the turn as not checked."""
     if final_text is None or found != (None, None) or subagent(meta):
         return None
     try:

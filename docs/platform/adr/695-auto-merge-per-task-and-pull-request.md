@@ -883,17 +883,18 @@ A refusal whose reason passes (a new policy version, an assessment that was unav
 A request GitHub gave no answer (`merging.requests.PASSING_ENDS`) is none of the three: the next one follows at the pace of the executor's growing waits.
 A request of the hub that gave way to the merge a person asked for (`superseded`, [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4) is none of the three either and stops nothing.
 Once the person's request ended without the merge for a reason that says nothing about the head, for example a grant that ended, the next pass asks again.
-A pull request the pass decided without an order is left out of its selections on the same build for 60 seconds (`unlinked.LEFT`, as `hubdecide.WAITING` lets a pull request with links wait `TRIED_SECONDS`), before their limit, so pull requests that wait hide no finished older one.
-A write that lets a waiting link pass (`hubdecide.again`), and a change of these persons, frees them as well (`unlinked.forget`).
+A pull request the pass decided without an order counts as none of this path's in its selections on the same build for 60 seconds (`unlinked.LEFT`, as `hubdecide.WAITING` lets a pull request with links wait `TRIED_SECONDS`), so pull requests that wait take no place of the decisions of a finished older one.
+A write that lets a waiting link pass (`hubdecide.again`), and a change of these persons, frees them as well (`unlinked.forget`), and a decision whose read came before such a write leaves nothing alone (`unlinked._LEFT_GENERATION`, follow-up of Review 2 of #3829).
 That filter is one hashed `NOT IN` that runs before the question of whose the pull request is.
-Each selection reads a window of at most 25 finished pull requests (`hubdecide.UNLINKED_ASKED_LIMIT`) after its cursor, in the order of their keys, through the partial index of its condition, with the facts of each read by its key.
+Each selection reads a window of at most 25 keys of the partial index of its condition (`hubdecide.UNLINKED_ASKED_LIMIT`) after its cursor, in the order of their keys, and nothing else bounds the window.
+Fresh facts of the head, read by its key, a listed repository and the filter above are asked of those keys alone, so stale facts or many pull requests left alone never make a window walk further (follow-up of Review 2 of #3829).
 For each it asks first whether a link auto-merge would take is open, which ends the question for the usual pull request; each question is one probe by the keys of the pull request, and it runs without JIT compilation and with a plan of its own values on every call.
 So no read grows with the number of finished pull requests, and the first call of a new connection with every cache empty stays within 100 ms.
 The cursor moves past a window once the pass has gone through it, but never past a pull request of this path the pass did not decide (`hubdecide._UNLINKED_AFTER`).
 A short window ends the round, and the next round begins at the start, so no pull request of the owner is hidden behind those of others.
 A facts build that names the pull request decides it at once in any case.
 The selections are written out on their own, apart from the link path's, so a change of either path's parameters leaves the other alone.
-Why such a head waits is audited `pr.merge_held` on the pull request, once per head and reason.
+Why such a head waits is audited `pr.merge_held` on the pull request, once per head and reason; the reason counts as audited only once its row committed, so a decision that was rolled back audits it again.
 A draft the hub marks ready no more by itself names `draft_hold`, `attempts_exhausted` or `ready_final` and waits for a person (ADR-1939).
 This path covers the core repositories only: outside them, a pull request without a platform task has no row of the hub (see "Whose pull request").
 

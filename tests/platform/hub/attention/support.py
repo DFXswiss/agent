@@ -21,7 +21,13 @@ from tests.platform.hub.events.support import Json
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
 
-MAIN_SESSION_STATES = {"scheduling": "requested", "starting": "agent_starting", "closed": "stopped"}
+MAIN_SESSION_STATES = {
+    "scheduling": "requested",
+    "starting": "agent_starting",
+    "pending": "idle",
+    "unknown": "working",
+    "closed": "stopped",
+}
 """The main session's state behind a task state of `Situation.insert_task` (the others are the same word)."""
 
 

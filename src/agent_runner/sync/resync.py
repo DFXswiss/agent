@@ -43,6 +43,10 @@ combines (`ticks`) -, and a hub that was rolled back to one from before that fie
 counted nothing, so the same item goes once more, as a new one and without the field; a `runtime` item goes as one item
 per measurement (`per_tick`), because such a hub could not charge the sums exactly. An item whose refusal was lost is
 answered `replayed` and not repeated: the hub that took it answers the same, and a repeat would count twice.
+
+For a `runtime` item that gap is closed before it opens: a push with a combined one names what it needs (`NEEDS`), so a
+hub from before `ticks` refuses the push as a whole and keeps no receipt of the item (`agent_runner.sync.push`). What
+is left here is a combined item refused by a hub that knows the field.
 """
 
 from __future__ import annotations
@@ -71,6 +75,13 @@ SCHEMA_REFUSAL = "request_invalid"
 RUNTIME = "runtime"
 NEWER = {"usage": "parts", "run_usage": "subscription_id", RUNTIME: "ticks"}
 """Item kind -> the field a hub from before it refuses."""
+NEEDS = "ticks"
+"""What a push with a combined `runtime` item names in `needs` (`contracts/api/device-outbox.request.json`)."""
+
+
+def combined(item_kind: str, sent: Mapping[str, Any]) -> bool:
+    """Whether an item combines several measurements, which only a hub that takes `ticks` can charge."""
+    return item_kind == RUNTIME and "ticks" in sent
 
 
 def as_before(item_kind: str, sent: Mapping[str, Any], result: Mapping[str, Any]) -> list[dict[str, Any]]:

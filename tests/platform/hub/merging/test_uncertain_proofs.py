@@ -1500,6 +1500,56 @@ def test_a_cancel_the_second_check_of_a_retry_sees_waits_for_the_late_merge(chec
     assert (len(first.calls), retry.reads, retry.calls, off.reads, off.calls) == (1, [ident], [], [], [])
 
 
+@pytest.mark.parametrize("seen", ["look", "dequeue"])
+def test_a_cancel_of_a_retry_in_the_merge_queue_waits_for_the_late_merge(checkpoints: Checkpoints, seen: str) -> None:
+    """Follow-up of #4997: the first write's answer was unclear, and the retry put the pull request into GitHub's merge
+    queue. The person cancels before the look (`look`), or while the writer takes it out for a freeze (`dequeue`).
+    GitHub gives it back unmerged, but the first write may still land, so the request waits for the hub's facts like
+    `S` and ends `merged` with the commit the mirror names, also without a writer. Red for `look` without the repair of
+    #4997: it ended `cancelled` at once and for good."""
+    engine, desk = Engine(), checkpoints.outbox.desk
+    number = 3146 if seen == "look" else 3148
+    ident = queued(checkpoints, number, engine)
+    run(checkpoints, engine, Counted(answer="unclear"))
+    assert state(checkpoints, ident) == ("queued", executor.UNCLEAR, 1)
+    later(checkpoints, executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, Counted(answer="enqueued"))
+    assert state(checkpoints, ident) == ("queued", executor.ENQUEUED, 1)
+
+    def cancelled() -> None:
+        desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", ident)
+
+    @dataclass
+    class Leaving(Counted):
+        """The writer takes the request out of the merge queue, in the case `dequeue` while the person cancels it."""
+
+        def dequeue(self, request: Pinned) -> bool:
+            if seen == "dequeue":
+                cancelled()
+            return super().dequeue(request)
+
+    if seen == "look":
+        cancelled()
+    else:
+        desk.execute(
+            "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, now())",
+            desk.org,
+            checkpoints.scene.admin.id,
+        )
+    leaving = Leaving()
+    later(checkpoints, executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, leaving)
+    assert state(checkpoints, ident) == ("queued", UNCONFIRMED, 1)
+    assert (leaving.dequeued, leaving.calls) == ([ident], [])
+    merged_in_facts(checkpoints, number, commit="e" * 40)  # the first write landed; its delivery comes now
+    off = Counted(on=False)
+    later(checkpoints, DUE_AGAIN)
+    run(checkpoints, engine, off)
+    assert state(checkpoints, ident) == ("merged", None, 1)
+    assert desk.rows("SELECT merge_sha FROM hub.merge_request WHERE id = %s", ident) == [("e" * 40,)]
+    assert (off.reads, off.calls) == ([], [])
+
+
 def test_a_cancel_while_the_first_write_cannot_begin_ends_the_request(checkpoints: Checkpoints) -> None:
     """Follow-up of #4907, point 2: the first write of a request, no attempt before; the person cancels while the
     writer waits for its token, which does not come (`WriterError`), so nothing was sent. The request ends `cancelled`

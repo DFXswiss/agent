@@ -18,7 +18,8 @@ alias has no mapping (`read_error` `alias_unmapped`: kept, never skipped). A pas
    mapped to another repository, mapped for the first time or no longer mapped is therefore a new pair: the old row is
    unlisted with what it read, and the new pair takes its own row.
 4. lists the branches of each entry the same way in `hub.core_branch`: new ones `listed_at`, removed ones
-   `unlisted_at`, returning ones listed again.
+   `unlisted_at`, returning ones listed again. Once the pass committed, the job `pulls.red_branches` is told of the
+   repositories with such a branch (`agent_hub.pulls.redbranch.told`): it ends the red phase of an unlisted one.
 
 An entry with `when: reached` (ADR-2869) takes part in a pass only while the App reaches its repository: while
 `hub.installation_reach` of the organization names it, GitHub's last answer that the job `pulls.linked` keeps. A
@@ -44,7 +45,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 from uuid import UUID
@@ -56,6 +57,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.dfx_app import display
 from agent_hub.pulls import core_repos, derive, leftovers, overview
 from agent_hub.pulls.core_repos import CoreRepo
+from agent_hub.sessions.effects import Effects
 
 LOG = logging.getLogger("agent_hub.pulls")
 LOCK_KEY = 1137_0001
@@ -76,6 +78,11 @@ class SyncResult:
     unlisted: tuple[str, ...] = ()
     unmapped: tuple[str, ...] = ()
     turned: tuple[str, ...] = ()
+    moved: tuple[UUID, ...] = field(default=(), compare=False)
+    """The rows of the repositories of which a branch was listed or unlisted, for `redbranch.told.announce`."""
+    changed: bool = field(default=False, compare=False)
+    """Whether the pass changed the list at all, also only whether a repository is coordinated or one of its
+    branches."""
 
 
 def new_id(now: datetime) -> str:
@@ -331,7 +338,8 @@ def _list_repo(
     return row_id, "listed"
 
 
-def _list_branches(connection: Any, org_id: str, repo_id: str, branches: Sequence[str], now: datetime) -> None:
+def _list_branches(connection: Any, org_id: str, repo_id: str, branches: Sequence[str], now: datetime) -> bool:
+    """List the branches of a repository (module docstring, step 4); whether one was listed or unlisted."""
     rows = connection.execute(
         "SELECT id, name, unlisted_at FROM hub.core_branch WHERE repo_id = %s", (repo_id,)
     ).fetchall()
@@ -350,6 +358,7 @@ def _list_branches(connection: Any, org_id: str, repo_id: str, branches: Sequenc
     for name, (row_id, unlisted_at) in known.items():
         if name not in branches and unlisted_at is None:
             connection.execute("UPDATE hub.core_branch SET unlisted_at = %s WHERE id = %s", (now, row_id))
+    return set(branches) != {name for name, (_, unlisted_at) in known.items() if unlisted_at is None}
 
 
 _LOCK_REPOS = "SELECT id FROM hub.core_repo WHERE org_id = %s ORDER BY id FOR NO KEY UPDATE"
@@ -419,6 +428,7 @@ def write_list(
     _lock_claims(connection, org_id, coordinated)
     listed: dict[Pair, str] = {}
     unlisted: list[str] = []
+    moved: list[UUID] = []
     rows = connection.execute(
         "SELECT id, alias, full_name FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL"
         " ORDER BY alias NULLS FIRST, full_name",
@@ -430,19 +440,48 @@ def write_list(
             listed[pair] = str(row_id)
         else:
             connection.execute("UPDATE hub.core_repo SET unlisted_at = %s WHERE id = %s", (now, row_id))
-            connection.execute(
+            branches = connection.execute(
                 "UPDATE hub.core_branch SET unlisted_at = %s WHERE repo_id = %s AND unlisted_at IS NULL", (now, row_id)
             )
+            if branches.rowcount:
+                moved.append(row_id)
             unlisted.append(_row_key(pair))
     came: dict[str, list[str]] = {"listed": [], "relisted": [], "turned": [], "kept": []}
+    changed = bool(unlisted)
     for entry, pair in wanted:
         row_id, how = _list_repo(connection, org_id, pair, listed, now, coordinated=coordinated[pair])
         came[how].append(entry.key)
-        _list_branches(connection, org_id, row_id, entry.branches, now)
+        relisted = _list_branches(connection, org_id, row_id, entry.branches, now)
+        if relisted:
+            moved.append(UUID(row_id))
+        changed = relisted or how != "kept" or changed
     unmapped = tuple(entry.key for entry, (_, full_name) in wanted if full_name is None)
     return SyncResult(
-        tuple(came["listed"]), tuple(came["relisted"]), tuple(unlisted), unmapped, turned=tuple(came["turned"])
+        tuple(came["listed"]),
+        tuple(came["relisted"]),
+        tuple(unlisted),
+        unmapped,
+        turned=tuple(came["turned"]),
+        moved=tuple(moved),
+        changed=changed,
     )
+
+
+def _tell(result: SyncResult) -> None:
+    """After the commit of a pass: the job of the red branches ends the red phases of the branches it unlisted and
+    judges the ones it listed."""
+    from agent_hub.pulls.redbranch import told  # noqa: PLC0415 - its job imports this module
+
+    told.announce(result.moved)
+
+
+def _measured(connection: Any, org_id: UUID | str, result: SyncResult, now: datetime, effects: Effects) -> None:
+    """A changed list changes which repositories are measured, and under which name: store the rows of the measuring
+    runs that need a person anew (`agent_hub.measuring.renewal.keep`), last in the pass that wrote the list."""
+    from agent_hub.measuring import renewal  # noqa: PLC0415 - the measuring runs import the pulls area
+
+    if result.changed:
+        renewal.keep(connection, UUID(str(org_id)), now, effects=effects)
 
 
 def sync_repos(context: Any) -> SyncResult | None:
@@ -451,15 +490,20 @@ def sync_repos(context: Any) -> SyncResult | None:
     if org_id is None:
         return None
     entries = core_repos.load()
+    effects = Effects()
     with transaction(context.pool) as connection:
+        now = context.clock()
         result = write_list(
             connection,
             org_id,
             entries,
             context.config.core_repo_aliases,
-            context.clock(),
+            now,
             overview_names=_locked_setting(connection, org_id),
         )
+        _measured(connection, org_id, result, now, effects)
+    _tell(result)
+    effects.flush()
     _written(org_id, result)
     return result
 
@@ -504,6 +548,7 @@ def sync_overview(context: Any) -> SyncResult | None:
     org_id = context.config.core_repos_org
     if org_id is None:
         return None
+    effects = Effects()
     with transaction(context.pool) as connection:
         if not _lags(connection, org_id):
             return None
@@ -512,14 +557,18 @@ def sync_overview(context: Any) -> SyncResult | None:
         if taken[0] is not True or not _lags(connection, org_id):
             return None
         names = overview.setting(connection, org_id)  # under the lock of the list (`_locked_setting`)
+        now = context.clock()
         result = write_list(
             connection,
             org_id,
             core_repos.load(),
             context.config.core_repo_aliases,
-            context.clock(),
+            now,
             overview_names=names,
         )
+        _measured(connection, org_id, result, now, effects)
+    _tell(result)
+    effects.flush()
     _written(org_id, result)
     return result
 
@@ -565,10 +614,14 @@ def answer(connection: Any, config: Any, org_id: UUID) -> dict[str, Any]:
 
 def _written(org_id: UUID | str, result: SyncResult) -> None:
     """After the commit of a pass: the log, and where a repository came to the core repositories or left them, what the
-    pages show of its pull requests is stored anew (`agent_hub.automerge.asked`)."""
+    pages show of its pull requests is stored anew (`agent_hub.automerge.asked`), and the held ones outside them follow:
+    which `off` counts for one depends on whether its repository is listed (`merging.requests.OUTSIDE_OFF`)."""
     if result.listed or result.relisted or result.unlisted or result.turned:
         asked.org(org_id)
     if result.listed or result.relisted or result.unlisted:
+        from agent_hub.records import outside_hold  # noqa: PLC0415 - the records area imports the pulls area
+
+        outside_hold.wake()
         LOG.info(
             "pulls.sync listed=%d relisted=%d unlisted=%d",
             len(result.listed),

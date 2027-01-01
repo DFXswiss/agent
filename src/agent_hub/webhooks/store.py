@@ -139,6 +139,9 @@ class Stored:
     body: bytes
     received_at: datetime
     kind: str = OWNER
+    action: str | None = None
+    repo: str | None = None
+    """`action` and `repo` as the route stored them (`deliveries.action_of`, `deliveries.repo_of`), of every event."""
 
 
 STORE_RAW = (
@@ -229,9 +232,9 @@ def relay_lock(connection: Any) -> bool:
 
 
 NEXT_RAW = (
-    "SELECT p.seq, r.seq, r.delivery_id, r.hook_id, r.event, r.body, r.received_at, COALESCE(h.kind, 'owner')"
-    " FROM hub.github_delivery_relay p"
-    " LEFT JOIN LATERAL (SELECT x.seq, x.delivery_id, x.hook_id, x.event, x.body, x.received_at"
+    "SELECT p.seq, r.seq, r.delivery_id, r.hook_id, r.event, r.body, r.received_at, COALESCE(h.kind, 'owner'),"
+    " r.action, r.repository FROM hub.github_delivery_relay p"
+    " LEFT JOIN LATERAL (SELECT x.seq, x.delivery_id, x.hook_id, x.event, x.body, x.received_at, x.action, x.repository"
     " FROM hub.github_delivery_raw x WHERE x.seq > p.seq ORDER BY x.seq LIMIT 1) r ON true"
     " LEFT JOIN hub.github_hook h ON h.id = r.hook_id WHERE p.id = 1"
 )
@@ -248,11 +251,11 @@ def next_step(connection: Any) -> tuple[int, Stored | None]:
     row = connection.execute(NEXT_RAW).fetchone()
     if row is None:  # no position row: the migration writes it, so only a broken database lacks it
         return 0, None
-    position, seq, delivery_id, hook_id, event, body, received, kind = row
+    position, seq, delivery_id, hook_id, event, body, received, kind, action, repo = row
     if seq is None:
         return int(position), None
     return int(position), Stored(
-        int(seq), str(delivery_id), UUID(str(hook_id)), str(event), bytes(body), received, str(kind)
+        int(seq), str(delivery_id), UUID(str(hook_id)), str(event), bytes(body), received, str(kind), action, repo
     )
 
 

@@ -864,8 +864,11 @@
     },
     "device_operations_waiting": {
       "type": "object",
-      "description": "Task 01a2cba7: the operations the hub accepted for the device more than limit_seconds ago whose start the device has not reported (count), and how long the oldest of them waits (oldest_seconds, null without one). Judged by the hub; an older hub does not send it.",
+      "description": "Task 01a2cba7: the operations the hub accepted for the device more than limit_seconds ago whose start the device has not reported (count), and how long the oldest of them waits in whole minutes (oldest_seconds, null exactly without one). at: the hub time the figures were stored at, absent while none ever waited; of a list and a frame device_waiting the newer one counts. Judged by the hub; an older hub does not send it.",
       "properties": {
+        "at": {
+          "$ref": "#/$defs/time"
+        },
         "count": {
           "$ref": "#/$defs/count"
         },
@@ -1166,12 +1169,79 @@
         "support"
       ]
     },
+    "wait_cause": {
+      "type": "string",
+      "description": "what a part of a task waits for or why the hub cannot see it (contracts/enums/attention.json: the reasons of the categories pending and unknown; ADR-4759). device_silent: its device does not answer; test_unreported: the runner that carries a test out does not report whether it runs; confirmation: a send waits until a person confirms it, which is shown as needs_decision/confirmation and not as pending",
+      "enum": [
+        "queued",
+        "starting",
+        "operation",
+        "test_vm",
+        "work_vm",
+        "github_wait",
+        "checks",
+        "mail",
+        "host",
+        "subagent",
+        "model_retry",
+        "quota_wait",
+        "urgency_hold",
+        "device",
+        "confirmation",
+        "device_silent",
+        "test_unreported"
+      ]
+    },
+    "session_meaning": {
+      "type": "object",
+      "description": "what a session does (ADR-4759, contracts/changes/TASK-WAITS.md): work while its turn runs, wait with a cause and a beginning, rest after an ended turn, end, or unknown while its device does not answer (cause device_silent) or before the hub derived it (cause null). The hub stores it where it derives the task; a client shows it and derives nothing. Absent from older hubs.",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "work",
+            "wait",
+            "rest",
+            "end",
+            "unknown"
+          ]
+        },
+        "cause": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/wait_cause"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "since": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "cause",
+        "since"
+      ],
+      "additionalProperties": false
+    },
     "task_state": {
       "type": "string",
       "enum": [
         "scheduling",
         "starting",
         "working",
+        "pending",
+        "unknown",
         "idle",
         "failed",
         "closed"
@@ -1288,6 +1358,8 @@
         "needs_decision",
         "blocked",
         "working",
+        "pending",
+        "unknown",
         "done"
       ]
     },

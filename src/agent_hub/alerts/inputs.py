@@ -12,14 +12,15 @@
   kept as long as the longest window that reads it, and removed then (`KEPT_MARGIN`, at most `PRUNED` rows per metric
   and pass). They are working values of the rules, not a history: the operator's monitoring holds that.
 - **The devices**: the connection of each active platform device (the other end of the connection its runner reports),
-  and the newest samples not older than `STALE_SECONDS` of the VMs.
+  and the newest samples not older than `STALE_SECONDS` of the VMs. The connections alone (`connected`) are the input
+  of the job `alerts.connections` as well, which begins with the event of their change.
 """
 
 from __future__ import annotations
 
 import json
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -42,6 +43,7 @@ CONNECTED = (
     " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id"
     " WHERE d.kind = 'platform' AND d.state = 'active'"
 )
+BEGUN = "SELECT device_id::text, connected_at FROM hub.device_presence WHERE device_id = ANY(%s::uuid[])"
 DEVICES = "SELECT entity_id FROM hub.metric_latest WHERE entity_kind = 'device' AND ts >= %s"
 VMS = (
     "SELECT l.entity_kind, l.entity_id, l.device_id::text, l.state, cardinality(m.mem_alarms) > 0"
@@ -115,9 +117,18 @@ def with_mirror(own: Figures, text: str, now: datetime) -> Figures:
     return replace(own, series={**own.series, **joined})
 
 
+def connected(connection: Any, now: datetime, online_seconds: int) -> dict[str, bool]:
+    """Each active platform device with whether its connection stands."""
+    return dict(connection.execute(CONNECTED, (now - timedelta(seconds=online_seconds),)).fetchall())
+
+
+def begun(connection: Any, devices: Collection[str]) -> dict[str, datetime]:
+    """When the newest connection of each of `devices` began, whether it stands or ended since."""
+    return dict(connection.execute(BEGUN, (sorted(devices),)).fetchall()) if devices else {}
+
+
 def devices(connection: Any, now: datetime, online_seconds: int) -> rules.Devices:
     """What the devices reported (module docstring)."""
-    connected = dict(connection.execute(CONNECTED, (now - timedelta(seconds=online_seconds),)).fetchall())
     since = now - timedelta(seconds=STALE_SECONDS)
     set_aside = {device: 0 for (device,) in connection.execute(DEVICES, (since,)).fetchall()}
     memory = {}
@@ -126,7 +137,7 @@ def devices(connection: Any, now: datetime, online_seconds: int) -> rules.Device
             set_aside[device] += 1
         if alarm is not None:
             memory[(device, vm, KINDS[entity])] = alarm
-    return rules.Devices(connected, set_aside, memory)
+    return rules.Devices(connected(connection, now, online_seconds), set_aside, memory)
 
 
 def keep(connection: Any, figures: Figures) -> None:

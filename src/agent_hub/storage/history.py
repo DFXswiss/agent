@@ -41,13 +41,14 @@ Trigger arguments of `hub.keep_row()` (each a comma-separated list, empty for no
    `credential` (the ID is a credential record's: its owner, also when a cascade of the record's delete removed it -
    then the owner its own history row names, which the record's BEFORE DELETE trigger wrote), `agent` (a pairing's
    agent: its user, else the session of an orchestrator pairing, live or from its kept delete row) or `invite` (an
-   invitation: its org; a platform invitation: `hub`). `hub` is only what a trigger names (a hub-wide table);
-1. the columns of the selected ID (`row_history.sel_id`; empty for `hub`), read from the old row: the old values
-   belong to the scope the row had; a row that had no owner yet takes the new row's (a confirmed pairing belongs to
-   its new user); a row without any owner is kept as `none`, which no export selects (it belongs to no org and may
+   invitation: its org; a platform invitation: `hub`). `hub` is only what a trigger names (a hub-wide table), and a
+   trigger names `none` for the rows of a table of the platform alone (`alert_state`);
+1. the columns of the selected ID (`row_history.sel_id`; empty for `hub` and `none`), read from the old row: the old
+   values belong to the scope the row had; a row that had no owner yet takes the new row's (a confirmed pairing belongs
+   to its new user); a row without any owner is kept as `none`, which no export selects (it belongs to no org and may
    carry a network address or another org's IDs: KONZEPT part D, E-66 (f));
 2. the key columns (`row_history.row_key`);
-3. the excluded columns (secrets): never written;
+3. the excluded columns (secrets, and what the hub derives from other kept rows): never written;
 4. the watched columns: an update writes a row only when one of them changed (empty: every column);
 5. the digested columns: written as `<column>_sha256`, the hex SHA-256 of the UTF-8 text, instead of the value;
 6. optional (migration `20261212095639_row_history_bumps`, task 01a2699c): the bump columns, a time the writer sets
@@ -532,6 +533,19 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
+        # each period in which an alert rule or one of its series fired (ADR-4754), kept with its end: the old `since`
+        # is its begin, the time of the history row its end, and the period that runs is the live row. The other states
+        # say less than their rule's input and are computed again. The rows are the platform's alone and name devices by
+        # their ID, so they go into no export
+        "alert_state": (
+            Kept(
+                (("none", ""),),
+                ("rule", "labels"),
+                watched=("state", "since"),
+                events="UPDATE",
+                when="OLD.state = 'firing'",
+            ),
+        ),
         # the newest result of a registered operations source (ADR-4755): every replaced one but the moving figures of a
         # host, of which only a change of state is kept; selected by the source's own ID, which is no device's, so no
         # organization's export carries it; the hub deletes no row
@@ -907,8 +921,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "measuring_row": (Kept(ORG, ("run_id", "list", "entry")),),
         # 20261227073000_measuring_sources: a link opens a private repository for some minutes, so it is never kept
         "measuring_source": (Kept(ORG, ("job_id", "placement"), excluded=("links",)),),
-        # 20261226190000_measuring_placements: the setting is overwritten by an admin's next change
-        "measuring_setting": (Kept(ORG, ("org_id",)),),
+        # 20261226190000_measuring_placements: the setting is overwritten by an admin's next change; the rows the hub
+        # stores beside it for the pages (20261231184500_measuring_renewal) follow from tables with a history of their
+        # own, and each change would copy the whole list
+        "measuring_setting": (Kept(ORG, ("org_id",), excluded=("given_up", "given_up_at")),),
         # 20261230102058_measuring_nights: a night is opened, gets what its passes found and is closed
         "measuring_night": (Kept(ORG, ("id",)),),
         # the notes of tasks about a pull request (ADR-2925, 20261226153000_pull_note): only their delivery to the
@@ -961,6 +977,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_branch_head": (Kept(ORG, ("branch_id", "head_sha")),),
         "core_branch_red": (Kept(ORG, ("id",)),),
         "core_branch_red_cause": (Kept(ORG, ("id",)),),
+        # the notices of a red phase (ADR-4979, 20270101040000_core_branch_notice)
+        "core_branch_notice": (Kept(ORG, ("red_id", "side")),),
         # the row for every organization has none and is kept as `none`
         "core_branch_rule": (Kept(ORG, ("id",), events="UPDATE"),),
         # the lists of test runs and response times (ADR-2784, 20261226090000_core_lists): only a changed file or row is
@@ -1433,11 +1451,6 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the figures of a person's subscriptions a small view shows, computed from the subscriptions, their"
             " readings and their use by the job subscriptions.overview (20261230190000_subscription_overview)",
-        ),
-        "alert_state": (
-            "3c",
-            "the states of the alert rules, computed by the job alerts.evaluate from the hub's own figures and the"
-            " devices' samples (ADR-4754)",
         ),
         "alert_input": (
             "3c",
