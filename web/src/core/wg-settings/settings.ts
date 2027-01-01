@@ -38,6 +38,9 @@
 //     idempotent for one event and its values); saveSettings runs it after every save.
 //   - `publishNewest`: publishes the constraints of the newest settings again, without a new settings event.
 //   - `loadConstraints`: what the hub says about the constraints it keeps (`ConstraintsState`).
+//   - `loadCompared`: the same for the settings page, which also compares constraints the hub calls current with the
+//     settings this browser holds of that event (`keptDiffers`); on a difference a writer publishes the held ones, so
+//     the hub disputes the kept ones and stops the workgroup's merges until the settings are saved again.
 import { bodyJson } from '../encoding/json';
 import { isUuid7, uuid7 } from '../encoding/ids';
 import { formatTime, parseTime } from '../encoding/time';
@@ -575,6 +578,64 @@ export function parseConstraints(answer: unknown): KeptConstraints {
 /** What the hub says about the merge constraints it keeps of the workgroup (`wg:read`). */
 export async function loadConstraints(context: TasksContext, wg: string): Promise<KeptConstraints> {
   return parseConstraints(await context.client.request('GET', constraintsPath(wg)));
+}
+
+/** Whether the hub's answer about the kept constraints (`answer`, of `GET .../merge-constraints`) names other
+ *  constraints for the newest settings event this browser holds of `wg` than its settings hold. Both sides are compared
+ *  in the form of the publication (`constraintsBody`: every criterion named with its default, the patterns in their
+ *  order), so settings that name no criterion equal kept defaults. False whenever there is nothing to compare: the
+ *  settings do not fit the contract, a settings event exists that this browser cannot read, the kept constraints are of
+ *  another event, the hub's newest event is another one, or the answer does not name them. Twin of
+ *  `agent_platform.wgsettings.kept_differs`. */
+export function keptDiffers(context: TasksContext, wg: string, answer: unknown): boolean {
+  const state = context.store.getState();
+  const scope = state.events[wg];
+  const current = selectCurrent(wg)(state);
+  if (!isRecord(answer) || !isRecord(answer.constraints) || current.status === 'invalid') return false;
+  if (current.status === 'none' && scope !== undefined && newestTsOf(scope) !== null) return false;
+  const kept = answer.constraints;
+  const seq = current.status === 'none' ? 0 : current.seq;
+  const id = current.status === 'none' ? null : current.id;
+  if (answer.newest_seq !== seq || kept.scope_seq !== seq || kept.event_id !== id) return false;
+  const criteria = kept.merge_criteria ?? {};
+  const patterns = kept.protected_branches ?? [];
+  if (!isRecord(criteria) || !Array.isArray(patterns)) return false;
+  const duties = kept.separate_duties ?? null;
+  const named: WorkgroupSettings = {
+    ...DEFAULTS,
+    merge_criteria: criteria as MergeCriteria,
+    protected_branches: patterns as string[],
+    ...(duties === null ? {} : { separate_duties: duties as boolean }),
+  };
+  const theirs = JSON.stringify(constraintsBody(named, seq, id));
+  return theirs !== JSON.stringify(constraintsBody(settingsOf(current), seq, id));
+}
+
+/** The hub's answer about the kept constraints, compared with the settings this browser holds. */
+export interface ComparedConstraints extends KeptConstraints {
+  /** The answer the state was read from, for a later `keptDiffers` once the settings are loaded. */
+  readonly answer: unknown;
+}
+
+/** `loadConstraints`, and constraints the hub calls `current` are compared with the settings this browser holds
+ *  (`keptDiffers`). On a difference a `writer` publishes the constraints of the held settings once: the hub then holds
+ *  two publications of one event that differ, stops the workgroup's merges and tells the organization's admins, and
+ *  the state is read again. It is only ever the hub's answer (KONZEPT E-101), except that `current` with a difference
+ *  that stays is no state this client shows (null). */
+export async function loadCompared(context: TasksContext, wg: string, writer: boolean): Promise<ComparedConstraints> {
+  const path = constraintsPath(wg);
+  const first = await context.client.request('GET', path);
+  const found = parseConstraints(first);
+  if (found.state !== 'current' || !keptDiffers(context, wg, first)) return { ...found, answer: first };
+  const current = selectCurrent(wg)(context.store.getState());
+  if (writer && current.status === 'none') await publishConstraints(context, wg, DEFAULTS, 0, null, []);
+  if (writer && current.status === 'set') {
+    await publishConstraints(context, wg, current.settings, current.seq, current.id, []);
+  }
+  const second = writer ? await context.client.request('GET', path) : first;
+  const after = parseConstraints(second);
+  const open = after.state === 'current' && keptDiffers(context, wg, second);
+  return { ...after, state: open ? null : after.state, answer: second };
 }
 
 /** Publishes the constraints of the newest settings again, without a new settings event: those this browser decrypted
