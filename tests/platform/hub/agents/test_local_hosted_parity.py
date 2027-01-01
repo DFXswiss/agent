@@ -203,6 +203,11 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     "orchestration/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "orchestration/store.py": (1, "a handover names an agent paired to no session, or the hosted orchestrator"),
     "modes/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
+    "redrepair/routes.py": (
+        1,
+        "a session rule (E-72): a session never decides who owns the tasks that repair a red branch (ADR-4983); the "
+        "hosted orchestrator is its user, like a local agent",
+    ),
     "automerge/routes.py": (
         7,
         "a session rule (E-72): the hosted orchestrator is its user, like a local agent; the last four are the merge "

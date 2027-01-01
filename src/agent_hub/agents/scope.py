@@ -18,8 +18,8 @@ alone, rule E-27, KOR-62) confirms a further orchestrator itself (ADR-432: next 
 replaced). The client end of a VNC tunnel
 (`GET /v1/vnc/{request}`) is admitted as well, and its handler (`agent_hub.vnc.routes`) takes the one who signed the
 request, the user or the user's agent, or the user's agent with full access for a screen the user opened, and closes
-it for every other key unless it presents a one-time pass to that one screen (ADR-106 sections 3a and 3b). Where the web client
-needs a passkey gesture (adding a passkey), the agent tool opens the page in the user's browser. A `confirmed` agent
+it for every other key unless it presents a one-time pass to that one screen (ADR-106 sections 3a and 3b). Where the
+web client needs a passkey gesture (adding a passkey), the agent tool opens the page in the user's browser. A `confirmed` agent
 (paired, not yet claimed) may only claim and fetch the handover of a remote pairing (`CONFIRMED_ROUTES`, ADR-067);
 agents also have their own routes (authentication class `agent`). `tests/platform/hub/agents/test_scope.py` checks
 every registered route against this rule.

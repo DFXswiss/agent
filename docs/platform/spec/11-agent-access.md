@@ -934,7 +934,9 @@ commands and options as `agent-platform <group> --help` lists them):
     so an admin who stays runs `org-rotate` before the admin who made the current epoch is removed or demoted (the error's `next` says so);
     in a session the hub sends no KAS login and refuses the rotation of an organization that holds one (`403` `human_only`), which the tool answers `not_in_session` (nothing changes; without a KAS login it runs there as before)
 - Command: `vnc (--join R | --pass R)`
-  - Effect: ADR-5429: the screen the user opened, for the user's agent with full access. `--join` sends the follow-up `vnc.open {join: true}` of the user's request to its device, which answers with the key and the one-time password of the offered screen, sealed to the agent, and bridges it like a screen the tool asked for itself; `--pass` returns the one-time pass of `POST /v1/vnc/{request}/passes` as the command's result.
+  - Effect: ADR-5429: the screen the user opened, for the user's agent with full access.
+    `--join` sends the follow-up `vnc.open {join: true}` of the user's request to its device, which answers with the key and the one-time password of the offered screen, sealed to the agent, and bridges it like a screen the tool asked for itself.
+    `--pass` returns the one-time pass of `POST /v1/vnc/{request}/passes` as the command's result.
     The hub decides both for an agent with full access only (`403 forbidden` otherwise), audits `agent.proof` and tells the user; neither runs in a session.
 - Command: `vnc (--login R | --session S | --task T | --mac S) [--wait S] [--trace FILE]`
   - Effect: ADR-106 section 3b: the agent opens for its user the screen of a check for humans (a login's sandbox) of an open platform browser or of a dedicated Mac: `vnc.open {kind,id}` to the device, a listener on `127.0.0.1` only, the viewer started by the tool, connected (Screen Sharing on macOS, else `vncviewer`);

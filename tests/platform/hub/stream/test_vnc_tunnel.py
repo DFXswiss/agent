@@ -272,9 +272,7 @@ def test_a_pass_ends_after_a_minute_and_with_its_request(hub: HubHarness, live: 
     _helper_refused(live, key, request_id, token)
 
 
-def test_only_the_person_and_its_agent_with_full_access_get_a_pass(
-    hub: HubHarness, live: LiveHub, desk: Desk
-) -> None:
+def test_only_the_person_and_its_agent_with_full_access_get_a_pass(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
     """E-39 and ADR-5429: no other user and no agent without full access - an agent whose certificate is not its
     person's, the agent of a session, a revoked one. The person's agent with full access takes it like the person."""
     writer, reader = desk.scene.writer, desk.scene.reader

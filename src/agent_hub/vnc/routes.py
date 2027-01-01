@@ -2,7 +2,7 @@
 
 | Route | Right |
 |---|---|
-| `GET /v1/vnc/{request}` (WebSocket) | `owner`: who signed the active `vnc.open` root: the user or the user's agent; the user's agent with full access also for a root the user signed |
+| `GET /v1/vnc/{request}` (WebSocket) | `owner`: who signed the active root, or the user's agent with full access |
 | `POST /v1/vnc/{request}/passes` | `owner`: the user of its own root, or the user's agent with full access |
 | `GET /v1/device/vnc/{request}` (WebSocket) | `device_addressed`: the serving device of an active `vnc.open` root |
 
@@ -21,8 +21,8 @@ end whose key does not act as the one who signed the request and presents no unu
 person holds the screens it asked for itself for its user (ADR-106 section 3b), never those of the user's web session or
 of another agent. One agent is no stranger to its person's screen: the agent to which the person gave full access takes
 the pass and joins the screen its person opened, as itself, decided in the transaction that admits it, audited
-`agent.proof` and told to the person (`agent_hub.agents.ownact`, ADR-5429). The client end ends with its key: a revoked agent or an ended session keeps no open screen
-(`relay.Tunnels.close_keys`). An agent paired to a platform session gets no screen (`require_computer`). The work
+`agent.proof` and told to the person (`agent_hub.agents.ownact`, ADR-5429). The client end ends with its key: a
+revoked agent or an ended session keeps no open screen (`relay.Tunnels.close_keys`). An agent paired to a platform session gets no screen (`require_computer`). The work
 happens in `agent_hub.vnc.relay`.
 """
 
@@ -183,6 +183,7 @@ async def _tunnel(
     request: str,
     find: Callable[[Any, UUID | None, datetime], store.RequestRow],
     key: str | None = None,
+    *,
     told: list[Notification] | None = None,
 ) -> None:
     """Hold one end; `told`: the notices `find` wrote in its transaction, published once it is committed."""
@@ -229,7 +230,7 @@ async def client_tunnel(websocket: WebSocket, principal: CurrentPrincipal, reque
             return joined_row(connection, principal, request_id, now, told)
         return passed_row(connection, user, request_id, token, now)
 
-    await _tunnel(websocket, relay.CLIENT, request, find, principal.key_id, told)
+    await _tunnel(websocket, relay.CLIENT, request, find, principal.key_id, told=told)
 
 
 def _issue(context: HubContext, principal: Principal, request: str) -> dict[str, Any]:

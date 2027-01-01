@@ -37,7 +37,8 @@ def test_host_off_in_a_session_is_the_switch_at_the_hub_alone(guest: Home, monke
     assert closing == []
     assert not hostgate.is_off(guest)
     with relay.session_mode({}):
-        assert hostbridge._off(account, SimpleNamespace(), SimpleNamespace(environ={}))["enabled"] is False
+        local: Any = SimpleNamespace(environ={})
+        assert hostbridge._off(account, SimpleNamespace(), local)["enabled"] is False
     assert len(closing) == 1
     assert hostgate.is_off(guest)
 
@@ -46,8 +47,9 @@ def test_host_off_in_a_session_is_the_switch_at_the_hub_alone(guest: Home, monke
 def test_host_release_in_a_session_is_the_release_at_the_hub(guest: Home, off: bool) -> None:
     path = f"/v1/workgroups/{WG}/host"
     account: Any = FakeAccount(guest, {("PUT", path): {"wg_id": WG, "enabled": not off, "set_at": "t"}})
+    context: Any = SimpleNamespace(environ=RELAY)
     with relay.session_mode(RELAY):
-        found = hostbridge._release(account, SimpleNamespace(wg=WG, off=off), SimpleNamespace(environ=RELAY))
+        found = hostbridge._release(account, SimpleNamespace(wg=WG, off=off), context)
     assert found["enabled"] is not off
     assert account.calls == [("PUT", path, {"enabled": not off})]
 

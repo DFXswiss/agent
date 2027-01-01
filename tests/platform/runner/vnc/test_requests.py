@@ -360,7 +360,7 @@ def test_the_owners_agent_joins_the_screen_its_person_opened() -> None:
 def test_a_follow_up_that_may_not_join_gets_no_key(
     requester: str, body: dict[str, Any], closed: Exception | None, answer: dict[str, Any] | None, line: str
 ) -> None:
-    flow = FakeFlow({"kind": "login", "id": LOGIN}, requester=requester, closed=closed)
+    flow = FakeFlow({"kind": "login", "id": LOGIN}, requester=requester, gone=closed)
     flow.context.vnc_options = opts()
 
     async def asks(offered: dict[str, Any]) -> None:

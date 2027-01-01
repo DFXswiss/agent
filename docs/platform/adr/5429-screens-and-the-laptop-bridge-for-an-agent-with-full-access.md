@@ -23,7 +23,7 @@ The hosted orchestrator of a person could neither switch the laptop bridge nor r
 1. `agents/ownact.acted(connection, principal, act, target, now)` runs inside the transaction of the act, after the rows of the act are locked (lock order of ADR-4880 section 2).
 2. It calls `fullaccess.require_active_full`: an agent without full access gets `403 forbidden`, a revoked one `401 key_revoked`, and nothing of the act is kept.
 3. It writes one audit row `agent.proof` with the step `acted`, the agent, the act and its target.
-   The actor of the row is the agent; no record says that the person made a gesture.
+   The row names the person the agent acts for and, as `agent_id`, the agent; its proof is `agent_key`, so no record says that the person made a gesture.
 4. It returns the notification `agent.account_change` with the action `agent_act` for the person, which the route publishes after the commit and which never holds the act back.
 5. The acts are `screen_pass`, `screen_key`, `screen_join`, `host_switch` and `host_release`.
 
