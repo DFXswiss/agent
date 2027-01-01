@@ -2,7 +2,10 @@
 
 `python -m agent_runner.install.build (--checkout DIR | --source DIR --commit-time SECONDS) --commit REF --hub URL
 --root-key KEY --release-key-file FILE --work DIR --out DIR [--sign-identity ID] [--installer-identity ID] [--notarized]
-[--expires-days N]`
+[--expires-days N] [--feed-only]`
+
+With `--feed-only` nothing is built: only step 7 runs again, over the package and `release.json` that a build of the same
+commit left in `--out` (after `xcrun stapler staple`, which changes the package's bytes; `feed_only`).
 
 Everything comes from one commit (`git archive`) and its lock (`scripts/macos-package/lock.json`,
 `scripts/macos-package/requirements.lock`):
@@ -159,6 +162,7 @@ class Options:
     source: Path | None = None
     commit_time: int | None = None
     trust_build_key: bool = False
+    feed_only: bool = False
 
 
 @dataclass
@@ -581,18 +585,47 @@ def write_feed(tools: Tools, options: Options, version: str, output: Path, manif
     return feed
 
 
-def origin(tools: Tools, options: Options) -> tuple[str, str, int, Path]:
-    """Commit, version, commit time and the source tree of the build."""
+def identity(tools: Tools, options: Options) -> tuple[str, str, int]:
+    """Commit, version and commit time of the build, from the checkout or from `--commit` and `--commit-time`."""
     if options.source is None:
         commit = full_commit(tools, options)
         version, seconds = version_of(tools, options)
-        source = options.work / "source"
-        export(tools, options, source)
-        return commit, version, seconds, source
+        return commit, version, seconds
     if release.COMMIT_RE.fullmatch(options.commit) is None or options.commit_time is None:
         raise RunnerError("build_failed", "source")
     seconds = options.commit_time
-    return options.commit, datetime.fromtimestamp(seconds, UTC).strftime("%Y.%m.%d.%H%M"), seconds, options.source
+    return options.commit, datetime.fromtimestamp(seconds, UTC).strftime("%Y.%m.%d.%H%M"), seconds
+
+
+def origin(tools: Tools, options: Options) -> tuple[str, str, int, Path]:
+    """Commit, version, commit time and the source tree of the build."""
+    commit, version, seconds = identity(tools, options)
+    if options.source is not None:
+        return commit, version, seconds, options.source
+    source = options.work / "source"
+    export(tools, options, source)
+    return commit, version, seconds, source
+
+
+def feed_only(options: Options, tools: Tools) -> Result:
+    """`--feed-only`: a new signed feed for the package and `release.json` a build of the same commit left in `--out`.
+    Stapling the notarisation ticket changes the package's bytes, so the feed is signed after stapling, over the stapled
+    file, without building (and so changing) the package again. `release.json` must name the commit, its version and
+    `--hub`; the package must be the one of that version."""
+    commit, version, _ = identity(tools, options)
+    try:
+        manifest = (options.out / release.MANIFEST).read_bytes()
+        named = release.manifest_from(json.loads(manifest))
+    except (OSError, ValueError, TypeError, AttributeError, RunnerError):
+        raise RunnerError("build_failed", "feed_only_manifest") from None
+    if (named.version, named.commit, named.hub) != (version, commit, options.hub):
+        raise RunnerError("build_failed", "feed_only_manifest")
+    output = options.out / f"DFX-Agent-Runner-{version}.pkg"
+    if not output.is_file():
+        raise RunnerError("build_failed", "feed_only_package")
+    feed = write_feed(tools, options, version, output, manifest)
+    tools.log.append(f"feed version={version} package={output.name} notarized={options.notarized}")
+    return Result(version, output, feed.package_sha256, feed.manifest_sha256)
 
 
 def trust(options: Options, tree: Path) -> None:
@@ -613,6 +646,8 @@ def trust(options: Options, tree: Path) -> None:
 
 
 def build(options: Options, tools: Tools) -> Result:
+    if options.feed_only:
+        return feed_only(options, tools)
     options.work.mkdir(parents=True, exist_ok=True)
     commit, version, seconds, source = origin(tools, options)
     lock = read_lock(source)
@@ -649,6 +684,7 @@ def parse(argv: Sequence[str]) -> Options:
     parser.add_argument("--installer-identity")
     parser.add_argument("--notarized", action="store_true")
     parser.add_argument("--trust-build-key", action="store_true")
+    parser.add_argument("--feed-only", action="store_true")
     parser.add_argument("--expires-days", type=int, default=90)
     args = parser.parse_args(list(argv))
     try:
@@ -670,6 +706,7 @@ def parse(argv: Sequence[str]) -> Options:
         source=None if args.source is None else Path(args.source),
         commit_time=args.commit_time,
         trust_build_key=args.trust_build_key,
+        feed_only=args.feed_only,
     )
 
 
