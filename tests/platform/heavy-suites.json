@@ -2846,7 +2846,8 @@
       "tests/platform/trial/test_trial.py"
     ],
     "src/agent_platform/alone.py": [
-      "tests/platform/tool/test_alone.py"
+      "tests/platform/tool/test_alone.py",
+      "tests/platform/tool/test_session_orchestrator.py"
     ],
     "src/agent_platform/automation.py": [
       "tests/platform/tool/test_automation.py"

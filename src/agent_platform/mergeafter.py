@@ -21,6 +21,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from agent_platform import refusals
 from agent_platform.account import Account, unverified
 from agent_platform.errors import PlatformError
 from agent_platform.hub import segment
@@ -140,5 +141,7 @@ def shown(account: Account, keeper: Callable[[], str | None], repo: str, number:
         found = None if org is None else of_pull(account, org, repo, number)
     except PlatformError as error:
         named = error.fields.get("hub_error")
-        failed = None if named == "not_found" else str(named or error.fields.get("reason") or error.code)
+        if named != "not_found":
+            failed = str(named or error.fields.get("reason") or error.code)
+            refusals.not_read("merge_release", error, repo=repo, number=number)
     return {"merge_release": found, "merge_release_line": line(found), "merge_release_error": failed}
