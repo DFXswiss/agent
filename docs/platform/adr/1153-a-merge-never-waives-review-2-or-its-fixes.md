@@ -316,6 +316,17 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
   It holds for every pull request the task wrote to, those of today and those of later, while the release stands.
   Such a link counts only from an operation of the task that the hub carried out (`hub.core_pull_task`, `source` `operation`, a role that wrote); a link guessed from a title, or a task that read, commented or reviewed, releases nothing.
   With several tasks one released task is enough; the oldest release is named.
+- **Only the pull request it was given to** (amended 2027-01-01).
+  The hub keeps one pull request per repository name and number, so after a repository was replaced under the same name another pull request has the number.
+  A release never passes to it: every gate waits for Review 2 again, and the page shows no release.
+  - The release of one pull request keeps which one it was given to: GitHub's creation time, author and node ID (migration `20270101120000_merge_release_identity`, `mergerules.released_to`).
+    The time and the author must be the same, and a node ID that differs refutes it.
+    A row without them, from before that migration, releases nothing until an admin releases again; production held none.
+  - A task's operation counts only when it is proven to be one on the present pull request, as [ADR-695](695-auto-merge-per-task-and-pull-request.md) proves a creation (addendum of 2026-12-31, `admins.creation_counts`): by GitHub's ID, and where one of the two IDs is missing by the times.
+    So one registered late releases nothing either.
+  - Two gaps stay, as there.
+    A pull request the same login opened in the same second is told apart only once the reader read its node ID.
+    An operation without an ID whose end the hub received after the replacement counts by its time.
 - **Which pull requests.**
   Those of a listed, coordinated core repository, never a release pull request and never one into `staging` or `main`.
   The write refuses the others with `409 conflict` and the reason `not_core`, `release_pull` or `release_base`, and every decision asks again, so one retargeted there since waits for both reviews.
@@ -342,6 +353,7 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
   The save of a pull request's own release writes it in its transaction.
   Every other event that may change it - a task's release, the setting, a person of the merge owners, a new, reopened or retargeted pull request, a task's new link, a change of the core repositories or of whose work the head is - wakes the job `automerge.merge_after` after its commit (`automerge.asked` names each one).
   The job stores the pull requests concerned at once, in bounded pages outside the request, and only then sends the frame `pulls`, so a page that reads on the frame finds the new level ([KONZEPT E-105](../KONZEPT.md#e-105)).
+  When more is asked for than its queue keeps, the job goes through every open pull request and through those of every release, closed ones too, so each of these is still decided again at once (`asked.RELEASES`).
   The job `coordinator.next_steps` works every open one out again every few seconds, only as the safety net for a wake a restart lost.
   The stored decision keeps the level, the person and the time of the release it was taken with (`release` in `hub.core_pull_decision.rules`), and the tree names that one.
   So an old decision is never shown beside another admin or another release; a later one shows with the next decision, which every change of a release orders: the job `evaluation.decide` begins its pass at once and not with its timer.

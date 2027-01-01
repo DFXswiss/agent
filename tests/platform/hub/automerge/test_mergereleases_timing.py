@@ -188,12 +188,18 @@ STORE_PAGES = 50
 """Pages of the job of each case of `mergereleases.store`, none left out as a warm-up."""
 REVIEWED = """
 UPDATE hub.core_pull SET review2_on_head = false, review2_result = NULL, ci = 'success', base = 'develop',
-  release = false WHERE org_id = %(org)s AND number %% 4 = 0
+  release = false, created_at = created_at - interval '1 day' WHERE org_id = %(org)s AND number %% 4 = 0
 """
-"""Every finished pull request of the seed has a clean Review 1 alone, into `develop`."""
+"""Every finished pull request of the seed has a clean Review 1 alone, into `develop`, and is older than the operations
+of its tasks, so each of them is one on the present pull request (`admins.creation_counts`)."""
+MIRRORED = """
+UPDATE hub.gh_pull SET created_at = created_at - interval '1 day' WHERE owner = 'dfxswiss' AND number %% 4 = 0
+"""
+"""The mirror's rows of them keep the same creation time."""
 RELEASED_PULLS = """
-INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at)
-SELECT repo_id, number, org_id, true, %(org)s, %(now)s FROM hub.core_pull
+INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at, pull_created_at,
+  pull_author, pull_node_id)
+SELECT repo_id, number, org_id, true, %(org)s, %(now)s, created_at, author, node_id FROM hub.core_pull
 WHERE org_id = %(org)s AND number %% 4 = 0 AND number %% 50 <> 0 ORDER BY repo_id DESC, number DESC LIMIT 5
 RETURNING repo_id, number
 """
@@ -227,6 +233,7 @@ def released(
     hub, _scene, org, now = seeded(checkpoints, owner, migrated_db, monkeypatch)
     values = {"org": org, "now": now}
     owner.execute(REVIEWED, values)
+    owner.execute(MIRRORED, values)
     five = {(repo, int(number)) for repo, number in owner.execute(RELEASED_PULLS, values).fetchall()}
     owner.execute(RELEASED_TASK, values)
     quiet(migrated_db, "hub.core_pull", *TABLES)
@@ -321,9 +328,10 @@ def test_the_pages_an_event_asks_for_are_measured(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every page of the job `automerge.merge_after` as its pass runs it, read and stored in one transaction: of two
-    repositories with 1,000 open pull requests each, of a released task and of one pull request, each once with every
-    answer new and once with none changed, as after most events."""
-    hub, org, _now, (five, _ones) = released(checkpoints, owner, migrated_db, monkeypatch)
+    repositories with 1,000 open pull requests each, of a released task, of one pull request, and, as after a queue that
+    ran over, of every release beside 50,000 others of each kind; each once with every answer new and once with none
+    changed, as after most events."""
+    hub, org, now, (five, _ones) = released(checkpoints, owner, migrated_db, monkeypatch)
     context = hub.app.state.hub
     durations: list[float] = []
     page = mergestore._page
@@ -338,6 +346,9 @@ def test_the_pages_an_event_asks_for_are_measured(
     monkeypatch.setattr(mergestore, "_page", timed)
     monkeypatch.setattr(frames, "send", lambda _orgs: None)
     [(task,)] = owner.execute("SELECT task_id FROM hub.task_merge_release WHERE released").fetchall()
+    for statement in (OTHER_PULLS, OTHER_TASKS):
+        owner.execute(statement, {"org": org, "admin": org, "now": now})
+    quiet(migrated_db, *TABLES)
     keys = sorted(five)
     repos = sorted({repo for repo, _number in keys})[:1]
     others = owner.execute("SELECT id FROM hub.core_repo WHERE NOT (id = ANY(%s)) ORDER BY id LIMIT 1", (repos,))
@@ -346,6 +357,7 @@ def test_the_pages_an_event_asks_for_are_measured(
         "a repository": lambda: asked.repos(repos),
         "a task": lambda: asked.task(task, UUID(org)),
         "one pull request": lambda: asked.pulls(keys),
+        "every release": lambda: asked.ask([(asked.RELEASES,)]),
     }
     for name, ask in asks.items():
         for case in ("changed", "unchanged"):

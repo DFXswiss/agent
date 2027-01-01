@@ -31,7 +31,8 @@ of 2026-12-26), never a constant of the code.
   pull request retargeted since is never decided by the rule of its old base (`selfmerge.review2_after`).
 - **A release of one pull request or one task** (ADR-1153, amendment of 2026-12-30, `agent_hub.automerge.mergereleases`)
   says for that pull request alone, or for every pull request of that task, what `review1` says here for all. `FACT`
-  answers for the release and the setting together, so whatever reads the fact follows both.
+  answers for the release and the setting together, so whatever reads the fact follows both. Both hold only for the
+  pull request they were given to, never for another one that got its number (`released_to`, `TASK_RELEASE`).
 - **Nothing else is loosened.** The setting lifts the condition `review2` alone (`conditions.Conditions.review2_after`),
   and only for a Review 2 that is not there yet: a merge blocker recorded at the head holds
   (`conditions.review2_holds`). Conflicts, checks, protected paths, holds, the freeze and a link's `off` stay, and
@@ -58,7 +59,7 @@ import psycopg
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AuditRow
 from agent_hub.audit.recorder import deferred, unchanged
-from agent_hub.automerge import owners
+from agent_hub.automerge import admins, owners
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db import kept
 from agent_hub.errors import HubError
@@ -93,19 +94,40 @@ KEY = "review2_after"
 _WHOSE: LiteralString = "(mr.pulls = 'all' OR " + owners.ADMIN_OR_OWNER + ")"
 """Whether the rule `mr` holds for the pull request `p`: a rule for all, or for admins and the pull request is an
 admin's or an owner's (`agent_hub.automerge.owners`)."""
+
+
+def released_to(row: LiteralString, pull: LiteralString) -> LiteralString:
+    """Whether the release `row` (an SQL alias of `hub.core_pull_merge_release`) was given to the pull request `pull`
+    (one of `hub.core_pull`), null or false when that is not proven. The hub keeps one pull request per repository name
+    and number, so after the repository was replaced under the same name another pull request has the number (ADR-695,
+    addendum of 2026-12-31; `admins.creation_counts` proves a task's operation the same way). The row names GitHub's
+    creation time and author of the pull request it was given to, and its node ID where the reader had one; a node ID
+    that differs refutes it, whatever the time and the author say. A row without them releases nothing. One gap stays,
+    as there: a replacement the same login opened in the same second, until the reader read its node ID."""
+    return (
+        f"({row}.pull_created_at = {pull}.created_at AND lower({row}.pull_author) = lower({pull}.author)"
+        f" AND ({row}.pull_node_id = {pull}.node_id) IS NOT FALSE)"
+    )
+
+
 PULL_RELEASE: LiteralString = (
-    "FROM hub.core_pull_merge_release pm WHERE pm.repo_id = p.repo_id AND pm.number = p.number AND pm.released"
+    "FROM hub.core_pull_merge_release pm JOIN hub.core_pull pc ON pc.repo_id = pm.repo_id AND pc.number = pm.number"
+    " WHERE pm.repo_id = p.repo_id AND pm.number = p.number AND pm.released AND " + released_to("pm", "pc")
 )
-"""The standing release of the pull request `p` itself (`agent_hub.automerge.mergereleases`), by the primary key."""
+"""The standing release of the pull request `p` itself (`agent_hub.automerge.mergereleases`), given to the present one
+of the number (`released_to`): both rows by their unique keys."""
 TASK_RELEASE: LiteralString = (
-    "FROM hub.core_pull_task lt JOIN hub.task_merge_release tm ON tm.task_id = lt.task_id AND tm.org_id = p.org_id"
-    " AND tm.released WHERE lt.repo_id = p.repo_id AND lt.number = p.number AND lt.source = 'operation'"
-    " AND lt.role IN " + owners.WRITES
+    "FROM (SELECT ts.task_id, ts.set_by, ts.set_at, lt.repo_id, lt.number, lt.pull_id, lt.at"
+    " FROM hub.core_pull_task lt JOIN hub.task_merge_release ts ON ts.task_id = lt.task_id AND ts.org_id = p.org_id"
+    " AND ts.released WHERE lt.repo_id = p.repo_id AND lt.number = p.number AND lt.source = 'operation'"
+    " AND lt.role IN " + owners.WRITES + " OFFSET 0) tm WHERE " + admins.creation_counts("tm")
 )
 """The standing releases of the tasks of the pull request `p`: one range of `core_pull_task_pull`, each task by the
 primary key. A task counts only by a verified link, an operation of its own that wrote to the pull request
 (`owners.WRITES`): a row of a title is a guess, and a task that read, commented or reviewed does not own the pull
-request."""
+request. And only by an operation on the present pull request of the number (`admins.creation_counts`, which takes a row
+of any role): one of an older pull request releases nothing, also when it was registered late. `OFFSET 0` keeps
+PostgreSQL from asking that of a link whose task is not released."""
 RELEASABLE: LiteralString = "(NOT p.release AND lower(p.base) NOT IN ('staging', 'main'))"
 """The pull request `p` may be released, as it is now: never a release pull request, never one into a base of
 `REFUSED_BASES`. Judged with every decision, so one retargeted there since waits for both reviews again."""

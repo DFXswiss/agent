@@ -8,7 +8,7 @@
 // - An admin of the organization releases or takes back with one button; everybody else only reads. The hub decides who
 //   may, and a refusal is said in words with its code.
 // - Both cards are live: another person's change shows without a reload (`useRelease`). When such a read fails, the card
-//   keeps its last answer and says so with "Try again".
+//   keeps its last answer and says so with "Try again". A late answer of the own change never hides a newer read.
 // - A pull request that takes no release (into `staging` or `main`) and one the hub does not keep have no card.
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { meOrgs } from '../../core/account/session';
@@ -56,23 +56,33 @@ const NOTHING = { value: null, failed: null };
  *  read again on every live frame `pulls` of `org`, which the hub sends after each change of a release, of a pull request
  *  as of a task, and after every reconnect, since missed frames are not replayed. The answer shown stays until a newer
  *  one arrives; when reading again fails it stays with the failure beside it. Only an answer of another `read` is never
- *  kept. */
+ *  kept.
+ *
+ *  `begin` is called when a change is sent and gives what takes its answer. That answer may arrive late, after a read
+ *  that saw another person's newer change: it never takes the place of a read that began after the change was sent, and a
+ *  change that overlapped a read is followed by a new one, so the last word is always what the hub holds then. */
 function useRelease<T>(org: string, read: () => Promise<T>) {
   const { app } = useAppEnv();
   const changes = useChanges(org);
   const [load, setLoad] = useState<Load<T>>(NOTHING);
   const [attempt, setAttempt] = useState(0);
   const answered = useRef<typeof read | null>(null);
+  /** The reads so far: what the newest one reads, its number, whether it still waits, and the newest one answered. */
+  const reads = useRef({ of: read, begun: 0, waiting: false, answered: 0 });
   useEffect(() => {
     let live = true;
+    const turn = reads.current.begun + 1;
+    reads.current = { ...reads.current, of: read, begun: turn, waiting: true };
     read().then(
       (value) => {
         if (!live) return;
         answered.current = read;
+        reads.current = { ...reads.current, waiting: false, answered: turn };
         setLoad({ value, failed: null });
       },
       (caught: unknown) => {
         if (!live) return;
+        reads.current = { ...reads.current, waiting: false };
         const none = caught instanceof HubError && caught.code === 'not_found';
         const same = answered.current === read;
         setLoad((last) => (none ? NOTHING : { value: same ? last.value : null, failed: requestErrorCode(caught) }));
@@ -84,8 +94,16 @@ function useRelease<T>(org: string, read: () => Promise<T>) {
   }, [read, attempt, changes]);
   const again = useCallback(() => setAttempt((value) => value + 1), []);
   useLiveReload(app.store, again);
-  const keep = useCallback((value: T) => setLoad({ value, failed: null }), []);
-  return { ...load, again, keep };
+  const begin = useCallback(() => {
+    const before = reads.current;
+    return (value: T) => {
+      const now = reads.current;
+      if (now.of !== read) return; // the card shows another pull request or task by now
+      if (now.answered <= before.begun) setLoad({ value, failed: null });
+      if (before.waiting || now.begun !== before.begun) again();
+    };
+  }, [read, again]);
+  return { ...load, again, begin };
 }
 
 /** Whether the person is an admin of the organization by its verified log. */
@@ -161,11 +179,12 @@ function AfterCard({
 function Change<T extends Release>({
   value,
   save,
-  onSaved,
+  begin,
 }: {
   readonly value: T;
   readonly save: (released: boolean) => Promise<T>;
-  readonly onSaved: (value: T) => void;
+  /** What takes the answer of a change sent now (`useRelease`). */
+  readonly begin: () => (value: T) => void;
 }) {
   const { t } = useI18n();
   const { busy, failed, act } = useChange();
@@ -175,7 +194,7 @@ function Change<T extends Release>({
         type="button"
         className={BUTTON}
         disabled={busy}
-        onClick={() => void act(() => save(!value.released), onSaved)}
+        onClick={() => void act(() => save(!value.released), begin())}
         data-testid={value.released ? 'merge.after.take_back' : 'merge.after.release'}
       >
         {t(value.released ? 'merge.after.take_back' : 'merge.after.release')}
@@ -229,7 +248,7 @@ function OrgMergeAfter({
   const admin = useAdmin(org);
   const { repo, number } = pull;
   const read = useCallback(() => loadPullRelease(app.tasks, org, repo, number), [app, org, repo, number]);
-  const { value, failed, again, keep } = useRelease<PullRelease>(org, read);
+  const { value, failed, again, begin } = useRelease<PullRelease>(org, read);
   if (value === null ? failed === null || !named : !value.releasable && !value.released) return null;
   const set = value === null ? null : value.level === 'pull' ? value.set : value.level === 'task' ? value.task : null;
   return (
@@ -245,7 +264,7 @@ function OrgMergeAfter({
         <Change
           value={value}
           save={(released) => savePullRelease(app.tasks, org, repo, number, released)}
-          onSaved={keep}
+          begin={begin}
         />
       )}
     </AfterCard>
@@ -259,7 +278,7 @@ export function TaskMergeAfter({ row }: { readonly row: TaskRow }) {
   const { task_id: task, org_id: org } = row;
   const admin = useAdmin(org);
   const read = useCallback(() => loadTaskRelease(app.tasks, task), [app, task]);
-  const { value, failed, again, keep } = useRelease<Release>(org, read);
+  const { value, failed, again, begin } = useRelease<Release>(org, read);
   if (value === null && failed === null) return null;
   return (
     <AfterCard
@@ -270,7 +289,7 @@ export function TaskMergeAfter({ row }: { readonly row: TaskRow }) {
     >
       {failed !== null && <Failed code={failed} again={again} />}
       {value !== null && admin && (
-        <Change value={value} save={(released) => saveTaskRelease(app.tasks, task, released)} onSaved={keep} />
+        <Change value={value} save={(released) => saveTaskRelease(app.tasks, task, released)} begin={begin} />
       )}
     </AfterCard>
   );

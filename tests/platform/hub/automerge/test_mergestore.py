@@ -33,7 +33,7 @@ from agent_hub.pulls.queue import DirtyQueue
 from agent_hub.pulls.shown import Contended
 from agent_hub.webhooks import relay
 from agent_hub.webhooks import store as webhook_store
-from tests.platform.hub.automerge.support import NUMBER, creation, merge_rule
+from tests.platform.hub.automerge.support import NUMBER, creation, merge_rule, task_release
 from tests.platform.hub.automerge.test_decision import facts
 from tests.platform.hub.automerge.test_hubdecide import hub_pass
 from tests.platform.hub.automerge.test_merge_owners import PROTECTED, authored, on_line, owner_role
@@ -485,7 +485,48 @@ def test_the_queue_is_bounded_and_drops_nothing() -> None:
     assert found.take() == ((asked.ORG, org), frozenset({org}))
     found.ask((asked.ORG, org), (org,))
     found.ask((asked.LINKED, OTHER, asked.KEYS_MAX))
-    assert (found.take(), found.take()) == (((asked.EVERY,), frozenset({org})), None)
+    told = frozenset({org})
+    assert [found.take() for _ in range(3)] == [((asked.RELEASES,), told), ((asked.EVERY,), told), None]
+    for number in range(asked.KEYS_MAX + 1):  # none of a release
+        found.ask((asked.MIRRORED, 1, number))
+    assert (found.take(), found.take()) == (((asked.EVERY,), frozenset()), None)
+    found.ask((asked.RELEASES,))
+    for number in range(asked.KEYS_MAX):  # it runs over again before its releases were worked out
+        found.ask((asked.MIRRORED, 1, number))
+    assert [item and item[0] for item in (found.take(), found.take())] == [(asked.RELEASES,), (asked.EVERY,)]
+
+
+def test_a_queue_that_ran_over_still_decides_every_release_and_stores_closed_ones(
+    checkpoints: Checkpoints, page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4556, KONZEPT E-105. Red before: the queue became `EVERY`, which found no change of the release the
+    save stored itself, so its decision waited for the 60-second batch, and left out the closed pull request of the
+    released task."""
+    waiting_for_review_2(checkpoints)
+    desk, repo = checkpoints.outbox.desk, pull_of(checkpoints)[0]
+    closed, own, other = range(NUMBER + 1, NUMBER + 4)
+    seed = Seed(desk.hub.pool, desk.org, desk.hub.clock())
+    seed.pull(str(repo), closed, state="merged")
+    seed.pull(str(repo), own)
+    seed.pull(str(repo), other)
+    creation(checkpoints, str(repo), task_of(checkpoints), number=closed, role="pushed")
+    for _ in range(3):  # released tasks without a pull request end no round of pages and repeat none
+        task_release(desk, str(uuid7()), str(checkpoints.scene.admin.id))
+        task_release(desk, str(uuid4()), str(checkpoints.scene.admin.id))
+    page.settle()
+    monkeypatch.setattr(asked, "KEYS_MAX", 2)
+    monkeypatch.setattr(mergestore, "PAGE", 1)
+    named: list[tuple[UUID, int]] = []
+    monkeypatch.setattr(decide, "again", lambda repo_id, number: named.append((repo_id, number)))
+    for wanted, of_task, of_pull in (("review1", "task", "pull"), ("inherit", None, None)):
+        assert save(checkpoints, task_path(task_of(checkpoints)), wanted)[0] == 200
+        assert save(checkpoints, pull_path(checkpoints, number=own), wanted)[0] == 200
+        asked.org(desk.org)
+        assert page.run() == 2
+        assert sorted(named) == [(repo, number) for number in (NUMBER, closed, own)]
+        levels = [page.shown(number) for number in (NUMBER, closed, own, other)]
+        assert levels == [(of_task, True), (of_task, True), (of_pull, True), (None, True)]
+        named.clear()
 
 
 def test_the_same_ask_waits_once_and_keeps_whom_to_tell() -> None:

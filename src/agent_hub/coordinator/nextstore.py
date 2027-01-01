@@ -314,7 +314,7 @@ def run_job(context: Any) -> int:
 
 
 class Pass(NamedTuple):
-    """What the last pass of `JOB` in this process that ended worked out: the core pull requests (`Kept`), and when it
+    """What the last pass of `JOB` in this process that ended worked out: the core pull requests (`Worked`), and when it
     ended."""
 
     ended: datetime

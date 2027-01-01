@@ -201,16 +201,19 @@ def merge_rule(
 
 def pull_release(desk: Any, repo: str, number: int, by: str, *, released: bool = True) -> None:
     """The release of one pull request (ADR-1153, amendment of 2026-12-30), or with `released` false the one taken
-    back, as an admin's save stores it; `repo` is the ID of its repository."""
+    back, as an admin's save stores it for the present pull request of the number; `repo` is its repository's ID."""
     desk.execute(
-        "INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at)"
-        " VALUES (%s, %s, %s, %s, %s, now()) ON CONFLICT (repo_id, number) DO UPDATE"
-        " SET released = EXCLUDED.released, set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at",
-        repo,
-        number,
+        "INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at, pull_created_at,"
+        " pull_author, pull_node_id) SELECT p.repo_id, p.number, %s, %s, %s, now(), p.created_at, p.author, p.node_id"
+        " FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s ON CONFLICT (repo_id, number) DO UPDATE"
+        " SET released = EXCLUDED.released, set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at,"
+        " pull_created_at = EXCLUDED.pull_created_at, pull_author = EXCLUDED.pull_author,"
+        " pull_node_id = EXCLUDED.pull_node_id",
         desk.org,
         released,
         by,
+        repo,
+        number,
     )
 
 

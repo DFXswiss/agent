@@ -2,7 +2,7 @@
 // task in jsdom against the core task world and a fake hub - what holds with its level, who released it and when, an
 // admin's release and take back, no button for a member, a refused change, no card for a pull request that takes no
 // release or that the hub does not keep, a failed read with "Try again", another person's change shown by the live
-// frame `pulls` and after a reconnect; the core reads refuse an answer outside the contract.
+// frame `pulls` and after a reconnect, never hidden by a late answer of the own change; the core reads refuse an answer outside the contract.
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { loadPullRelease, loadTaskRelease } from '../../src/core/merges/mergeAfter';
@@ -143,6 +143,61 @@ async function kept(
   expect(await screen.findByTestId('merge.after.line')).toHaveTextContent(waits);
 }
 
+/** An answer the test gives when it wants to. */
+function later() {
+  let give: (answer: object) => void = () => undefined;
+  const answer = new Promise<object>((resolve) => {
+    give = resolve;
+  });
+  return { answer, give: (value: object) => act(async () => give(value)) };
+}
+
+/** The answers arrive in the reversed order. First: the own release is sent, another admin takes it back, the read of
+ *  that frame is answered before the release - the card keeps the newer read, and reads once more. Then: a read that
+ *  began before the change is answered after it - the card shows the change and reads what holds. Last: a change no
+ *  read overlapped is shown without another read. */
+async function reversed(
+  card: typeof pullCard | typeof taskCard,
+  none: object,
+  given: object,
+  waits: string,
+  holds: string,
+) {
+  let read = (): unknown => none;
+  let save = later();
+  const { t, reads } = await card({ read: () => read(), save: () => save.answer });
+  const frame = () => act(() => frames.pulls(t.store, { org_id: t.org }));
+  const settled = async (text: string, count: number) => {
+    await waitFor(() => expect(reads()).toHaveLength(count));
+    await act(async () => undefined);
+    expect(part('line')).toHaveTextContent(text);
+    expect(reads()).toHaveLength(count);
+  };
+  fireEvent.click(await screen.findByTestId('merge.after.release'));
+  const before = reads().length;
+  frame();
+  await settled(waits, before + 1);
+  await save.give(given);
+  await settled(waits, before + 2);
+
+  const old = later();
+  read = () => old.answer;
+  frame();
+  await waitFor(() => expect(reads()).toHaveLength(before + 3));
+  save = later();
+  fireEvent.click(part('release'));
+  read = () => given;
+  await save.give(given);
+  await settled(holds, before + 4);
+  await old.give(none);
+  await settled(holds, before + 4);
+
+  save = later();
+  fireEvent.click(part('take_back'));
+  await save.give(none);
+  await settled(waits, before + 4);
+}
+
 const GIVEN = { merge_after: 'review1', set_by: '0190f000-0000-7000-8000-0000000000aa', set_at: AT };
 
 describe('the release of a pull request', () => {
@@ -185,6 +240,11 @@ describe('the release of a pull request', () => {
   it('keeps the last answer when reading again fails, and says so until a read succeeds', async () => {
     const given = { ...ANSWER, ...GIVEN, level: 'pull' };
     await kept(pullCard, ANSWER, given, 'The hub waits for both reviews', 'This pull request is released');
+  });
+
+  it('never hides a newer read behind the late answer of a change', async () => {
+    const given = { ...ANSWER, ...GIVEN, level: 'pull' };
+    await reversed(pullCard, ANSWER, given, 'The hub waits for both reviews', 'This pull request is released');
   });
 
   it('says a refused change and keeps what holds', async () => {
@@ -252,6 +312,11 @@ describe('the release of a task', () => {
   it('keeps the last answer when reading again fails, and says so until a read succeeds', async () => {
     const none = { task_id: TASK, ...NONE };
     await kept(taskCard, none, { ...none, ...GIVEN }, 'Not released', 'Every pull request of the task is released');
+  });
+
+  it('never hides a newer read behind the late answer of a change', async () => {
+    const none = { task_id: TASK, ...NONE };
+    await reversed(taskCard, none, { ...none, ...GIVEN }, 'Not released', 'Every pull request of the task is released');
   });
 
   it('is only read by a member', async () => {

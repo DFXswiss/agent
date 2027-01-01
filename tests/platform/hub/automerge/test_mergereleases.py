@@ -46,7 +46,7 @@ from tests.platform.hub.automerge.test_decision import HEAD, facts, hosted_agent
 from tests.platform.hub.automerge.test_executor_handover import request_of
 from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, requests
 from tests.platform.hub.automerge.test_merge_orders import admin_session_agent
-from tests.platform.hub.automerge.test_merge_owners import creator, named, owner_role, unlink
+from tests.platform.hub.automerge.test_merge_owners import creator, mirrored, named, owner_role, unlink
 from tests.platform.hub.automerge.test_mergerules import frames, waiting_for_review_2
 from tests.platform.hub.automerge.test_selfmerge import (
     AGENT,
@@ -376,15 +376,15 @@ def test_a_changed_release_orders_the_next_stored_decision_at_once(
     waiting_for_review_2(checkpoints)
     told(checkpoints)
     stored(checkpoints)
-    named: set[tuple[UUID, int]] = set()  # the safety net may name it as well (`decide.again` keeps one of each)
-    monkeypatch.setattr(decide, "again", lambda repo_id, number: named.add((repo_id, number)))
-    pull = (UUID(str(pull_of(checkpoints)[0])), NUMBER)
+    named: list[tuple[UUID, int]] = []
+    monkeypatch.setattr(decide, "again", lambda repo_id, number: named.append((repo_id, number)))
+    once = [(UUID(str(pull_of(checkpoints)[0])), NUMBER)]
     for wanted, changes in (("inherit", False), ("review1", True), ("review1", False), ("inherit", True)):
         assert save(checkpoints, path_of(checkpoints, level), wanted)[0] == 200
-        stored(checkpoints)
-        told(checkpoints)
-        assert named == ({pull} if changes else set())
-        named.clear()
+        for job in (stored, told):  # each of the two jobs names it, and none of them twice
+            job(checkpoints)
+            assert named == (once if changes else []), job.__name__
+            named.clear()
     assert [job.wakeable for job in jobs.JOBS if job.name == decide.JOB] == [True]
 
 
@@ -713,6 +713,153 @@ def test_a_release_taken_back_after_the_hand_over_holds_the_write(checkpoints: C
     assert assessed(checkpoints) is None
     assert save(checkpoints, path, "inherit")[0] == 200
     assert assessed(checkpoints) == "review2"
+
+
+# --------------------------------------------------------------------------------- another pull request of the number
+
+REPLACED = {
+    "another creation time": "created_at = now() - interval '1 hour'",
+    "another author": "author = 'somebody-else'",
+    "another ID": "node_id = 'PR_new'",
+}
+"""The repository was replaced under the same name: what tells the new pull request of the number from the old one."""
+INHERITED = [("task", "another creation time"), *(("pull", how) for how in REPLACED)]
+
+
+def rebuilt(checkpoints: Checkpoints) -> None:
+    """The facts of the head built anew, still without a Review 2."""
+    finished(checkpoints, facts(**UNCLASSED, review2="missing"))
+    unreviewed(checkpoints, "missing")
+
+
+def worked(
+    checkpoints: Checkpoints, task: str, *, hours: int = 0, role: str = "pushed", pull_id: int | None = None
+) -> None:
+    """An operation of `task` wrote to the pull request, whose end the hub received `hours` ago; only now registered."""
+    ident = str(uuid7())
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at, pull_id)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, 'operation', now() - make_interval(hours => %s), %s)",
+        ident,
+        checkpoints.outbox.desk.org,
+        str(pull_of(checkpoints)[0]),
+        NUMBER,
+        task,
+        ident,
+        role,
+        hours,
+        pull_id,
+    )
+
+
+def given(checkpoints: Checkpoints, level: str) -> tuple[str, str]:
+    """A pull request three hours old, released by itself or by a task that pushed to it two hours ago: the path of the
+    release and that task. The task that created it is an admin's and was heard of just now, so the hub merges the new
+    pull request as well, and the release alone decides."""
+    waiting_for_review_2(checkpoints)
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_pull SET created_at = now() - interval '3 hours', author = 'the-owner', node_id = 'PR_old'"
+        " WHERE number = %s",
+        NUMBER,
+    )
+    rebuilt(checkpoints)
+    task = other_task(checkpoints, admin=True)
+    worked(checkpoints, task, hours=2)
+    path = pull_path(checkpoints) if level == "pull" else task_path(task)
+    assert save(checkpoints, path)[0] == 200
+    told(checkpoints)
+    assert read(checkpoints, pull_path(checkpoints))["level"] == level
+    return path, task
+
+
+def replace(checkpoints: Checkpoints, how: str) -> None:
+    checkpoints.outbox.desk.execute(f"UPDATE hub.core_pull SET {REPLACED[how]} WHERE number = %s", NUMBER)
+
+
+def holds(checkpoints: Checkpoints) -> tuple[bool, bool]:
+    """Whether the decision lets Review 2 follow, and whether a release is named."""
+    fact = f"SELECT {mergerules.FACT} IS NOT NULL, {mergereleases.STANDING} IS NOT NULL FROM hub.core_pull p"
+    [(follows, named_)] = checkpoints.outbox.desk.rows(fact + " WHERE p.number = %s", NUMBER)
+    return follows, named_
+
+
+@pytest.mark.parametrize(("level", "how"), INHERITED)
+def test_another_pull_request_of_the_number_never_inherits_a_release(
+    checkpoints: Checkpoints, level: str, how: str
+) -> None:
+    """Review 2 of #4556. Red before: the release was found by the repository's row and the number alone, so the hub
+    merged the new pull request without a Review 2."""
+    path, task = given(checkpoints, level)
+    assert holds(checkpoints) == (True, True)
+    replace(checkpoints, how)
+    rebuilt(checkpoints)
+    assert holds(checkpoints) == (False, False)
+    assert again(checkpoints) == 0
+    asked.pulls([pull_of(checkpoints)])
+    told(checkpoints)
+    shown = read(checkpoints, pull_path(checkpoints))
+    assert (shown["merge_after"], shown["set_by"], shown["set_at"]) == ("inherit", None, None)
+    assert (shown["level"], shown["task"], shown["releasable"]) == (None, None, True)
+    if level == "pull":  # the old release is none of this one: nothing to take back, and a new one is a change
+        assert save(checkpoints, path, "inherit")[1]["merge_after"] == "inherit"
+        assert len(audited(checkpoints, mergereleases.PULL_AUDIT)) == 1
+        assert save(checkpoints, path)[1]["level"] == "pull"
+        detail = audited(checkpoints, mergereleases.PULL_AUDIT)[1][5]
+        assert (detail["before_merge_after"], detail["merge_after"]) == ("inherit", "review1")
+        assert save(checkpoints, path)[1]["level"] == "pull"
+        assert len(audited(checkpoints, mergereleases.PULL_AUDIT)) == 2
+    else:
+        worked(checkpoints, task)  # the released task writes to the new one
+    assert holds(checkpoints) == (True, True)
+    assert again(checkpoints) == 1
+
+
+@pytest.mark.parametrize(("level", "how"), INHERITED)
+def test_a_pull_request_replaced_after_the_hand_over_holds_the_write(
+    checkpoints: Checkpoints, level: str, how: str
+) -> None:
+    given(checkpoints, level)
+    assert again(checkpoints) == 1
+    assert assessed(checkpoints) is None
+    replace(checkpoints, how)
+    assert assessed(checkpoints) == "review2"
+
+
+def test_an_operation_on_an_older_pull_request_registered_late_releases_nothing(checkpoints: Checkpoints) -> None:
+    """An operation counts by GitHub's ID, and without one by the time the hub heard of its end (`admins`)."""
+    waiting_for_review_2(checkpoints)
+    desk, task = checkpoints.outbox.desk, other_task(checkpoints, admin=True)
+    desk.execute("UPDATE hub.core_repo SET github_id = 9001 WHERE id = %s", str(pull_of(checkpoints)[0]))
+    desk.execute(
+        "UPDATE hub.core_pull SET created_at = now() - interval '1 hour', author = 'the-owner' WHERE number = %s",
+        NUMBER,
+    )
+    mirrored(checkpoints, earlier=None)  # the present pull request, 424242 at GitHub
+    rebuilt(checkpoints)
+    assert save(checkpoints, task_path(task))[0] == 200
+    worked(checkpoints, task, hours=2)
+    worked(checkpoints, task, role="adopted", pull_id=111)
+    assert (holds(checkpoints), again(checkpoints)) == ((False, False), 0)
+    worked(checkpoints, task, role="adopted", pull_id=424242)
+    assert (holds(checkpoints), again(checkpoints)) == ((True, True), 1)
+
+
+def test_a_release_that_names_no_pull_request_releases_nothing(checkpoints: Checkpoints) -> None:
+    """A row from before migration `20270101120000_merge_release_identity`, or of the previous hub code."""
+    waiting_for_review_2(checkpoints)
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at)"
+        " VALUES (%s, %s, %s, true, %s, now())",
+        str(pull_of(checkpoints)[0]),
+        NUMBER,
+        desk.org,
+        checkpoints.scene.admin.id,
+    )
+    assert (holds(checkpoints), again(checkpoints)) == ((False, False), 0)
+    assert read(checkpoints, pull_path(checkpoints))["merge_after"] == "inherit"
+    assert save(checkpoints, pull_path(checkpoints))[1]["level"] == "pull"
+    assert again(checkpoints) == 1
 
 
 def test_a_release_taken_back_after_the_merge_leaves_the_merge_and_the_tasks_release(checkpoints: Checkpoints) -> None:
