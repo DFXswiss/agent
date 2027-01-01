@@ -49,8 +49,8 @@ pull request with.
   the fork, so neither place is named. Without an account that writes the repository the fork is the only way
   (`no_writer`).
 
-With `unread`, `unknown` and `history` the device writes nothing and says so: missing data is a gap to close here, never a reason
-to ask GitHub from a device or to fall back to a fork (E-76, E-93).
+With `unread`, `unknown` and `history` the device writes nothing and says so: missing data is a gap to close here,
+never a reason to ask GitHub from a device or to fall back to a fork (E-76, E-93).
 
 **Where a branch is** (`_Row`): the hub's hand-off keeps the last delivered push or deletion of every branch of a core
 repository (`hub.core_branch_place`, `agent_hub.pulls.handoff`). A write of a task counts until a later deletion, so a

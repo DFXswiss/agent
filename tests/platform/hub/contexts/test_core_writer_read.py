@@ -218,7 +218,8 @@ def test_the_mirror_says_where_an_open_pull_request_outside_the_core_repositorie
     there = named(writer)
     ask = path(session, "someone-else/tool", branch="feature", login="someone")
     assert error(client.get(ask)) == none("unknown")
-    assert error(client.get(f"{ask}&chosen=1")) == none("chosen")
+    assert error(client.get(f"{ask}&chosen=1")) == none("unknown")  # a choice says nothing about the place
+    assert error(client.get(f"{ask}&chosen=1&named=1")) == none("fork")
     mirrored(ops, None)  # a fork that is gone, or one GitHub did not name
     assert error(client.get(ask)) == none("unknown")
     mirrored(ops, 71)
@@ -279,13 +280,45 @@ def test_only_a_session_of_the_asking_device_gets_an_account(
 
 
 def test_a_chosen_account_opens_the_pull_request_of_the_repositorys_branch_itself(ops: Ops, core_org: CoreOrg) -> None:
-    core(ops, core_org)
+    """Review 2 of #4995: only where the hub knows the branch there. A choice for the session or the task is no answer
+    to where a branch is; naming the account in the operation is one, its fork."""
+    repo_id = core(ops, core_org)
     writer = record(ops)
     client = ops.fleet.client(ops.device)
     _task, session = ops.session()
-    assert error(client.get(path(session, act="pull", branch="work", chosen=1))) == none("chosen")
-    assert error(client.get(path(session, branch="work", chosen=1))) == named(writer)
-    assert error(client.get(path(session, act="pull", branch="work", chosen=1, fork=1))) == none("fork")
+    ask = path(session, act="pull", branch="work", chosen=1)
+    assert error(client.get(ask)) == none("unknown")
+    assert error(client.get(f"{ask}&named=1")) == none("fork")
+    assert error(client.get(f"{ask}&here=1")) == none("chosen")
+    placed(ops, repo_id, present=True, at=5, branch="work")
+    for known in (ask, f"{ask}&named=1"):
+        assert error(client.get(known)) == none("chosen")
+    assert error(client.get(path(session, branch="work", chosen=1, named=1))) == named(writer)
+    assert error(client.get(f"{ask}&fork=1")) == none("fork")
+
+
+def test_history_the_device_could_not_read_names_no_place(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #4995: the device only says what is missing. The missing write may be newer than the open pull
+    request from the fork and than all else the hub keeps, so the hub names no place where an account writes the
+    repository; without one the fork is the only way."""
+    repo_id = core(ops, core_org)
+    client = ops.fleet.client(ops.device)
+    _task, session = ops.session()
+    pulled(ops, repo_id, fork=True)
+    asks = [path(session, act=act, branch="feature", login="someone", missing=1) for act in ("branch", "pull")]
+    for ask in asks:
+        assert error(client.get(ask)) == none("no_writer")
+    other = record(ops, app=OTHER_APP, slug="other-app")
+    for ask in asks:
+        assert error(client.get(ask)) == none("unread")
+    ops.desk.execute("DELETE FROM hub.github_enablement WHERE identity_id = %s", other)
+    record(ops)
+    placed(ops, repo_id, present=True, at=5)
+    for ask in asks:
+        assert error(client.get(ask.replace("&missing=1", ""))) == none("fork")
+        assert error(client.get(ask)) == none("history")
+        assert error(client.get(f"{ask}&chosen=1")) == none("history")
+        assert error(client.get(f"{ask}&chosen=1&named=1")) == none("fork")
 
 
 def test_the_head_of_a_new_pull_request_nobody_wrote_in_the_repository_is_unknown(ops: Ops, core_org: CoreOrg) -> None:
@@ -446,7 +479,8 @@ def test_a_push_the_hub_never_stored_makes_the_kept_place_unknown(ops: Ops, core
         assert error(client.get(ask)) == kept_place
         lost(ops, repo_named, event_named, at=30)
         assert error(client.get(ask)) == none("unknown")
-    assert error(client.get(f"{ask}&chosen=1")) == none("chosen")  # the way out
+    assert error(client.get(f"{ask}&chosen=1")) == none("unknown")
+    assert error(client.get(f"{ask}&chosen=1&named=1")) == none("fork")  # the way out
     older = named(writer) if present else none("unknown")  # a write from before the deletion proves nothing
     assert error(client.get(f"{ask}&here=1&wrote={written(ops, 19)}")) == older
     wrote(ops, repo_id, task, at=25)
@@ -587,6 +621,7 @@ def test_every_branch_name_an_operation_takes_can_be_asked_for(ops: Ops) -> None
         ({"chosen": "yes", "session": ""}, ["/session", "/chosen"]),
         ({"here": "0"}, ["/here"]),
         ({"here": "1", "wrote": "x"}, ["/wrote"]),
+        ({"missing": "0", "named": "0"}, ["/missing", "/named"]),
         ({"login": "octo-app[bot]"}, ["/login"]),
         ({"opened": "x"}, ["/opened"]),
     ],

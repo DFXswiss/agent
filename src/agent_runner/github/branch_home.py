@@ -15,8 +15,9 @@ the one the pre-check has already; nothing else is read at GitHub for it (E-93).
 With the request go the device's facts: whether the task's own operations wrote the branch last, or made the commit to
 push, in a fork or in the repository, and the event of that write (`_place`; the newest counts on whichever device of a
 moved session it ran, and one that cannot be read is a fact of its own, `MISSING`), whether the acting identity was
-chosen (`identity.Resolved.chosen`) and whether the operation itself named it, the login of the acting account, and the record the task opened a pull request with here (`records.pull_opener`), which counts until the hub
-keeps that pull request.
+chosen (`identity.Resolved.chosen`) and whether the operation itself named it, the login of the acting account, and the
+record the task opened a pull request with here (`records.pull_opener`), which counts until the hub keeps that pull
+request.
 
 An answer with a writer raises `identity.WriterNeeded` with exactly that record: the pre-check runs once more with it,
 or is `repo_read_only` and names it where the acting account was chosen. With the reasons of `GOES_ON` the hub decided
@@ -25,8 +26,8 @@ that the acting account goes on as before.
 Everything else is no decision, and without one nothing is written and nothing goes to a fork: the operation fails
 visibly (`upstream_error`) and says what is missing and what helps. So it is with a hub that does not know where the
 branch is (`unknown`) or which App reaches the repository (`unread`, and an account named without `installed` true,
-`_writer`), one that says the missing history decides (`history`), one that does not know the session (`session`), one of before this route (`404`) and one that cannot answer
-now.
+`_writer`), one that names no place because of the missing history (`history`), one that does not know the session
+(`session`), one of before this route (`404`) and one that cannot answer now.
 """
 
 from __future__ import annotations

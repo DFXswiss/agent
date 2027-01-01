@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner decides itself what a write it could not read means, and looks at GitHub for the fork of a chosen account"}

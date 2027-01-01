@@ -32,9 +32,10 @@ identity's token:
   `may_label` from the answer's `permissions` (`labeller.may_label_of`): whether the identity may label, so the
   executor knows without a read of its own whether the company App writes the label (`labeller.labeller`).
   `github.create_pull_request` opens a pull request from that fork when the identity may only read the repository
-  and its fork holds the head (`fork.pull_route`), unless the hub knows the head in the repository itself. Before either way through a fork the repository itself is taken
-  while the hub names an account that writes it (`branch_home.writes_here`, HOT-33 addendum of 2026-12-31), and the
-  changes of a pull request that account opened are made with it (`branch_home.changes_here`).
+  and its fork holds the head (`fork.pull_route`), unless the hub knows the head in the repository itself. Before
+  either way through a fork the repository itself is taken while the hub names an account that writes it
+  (`branch_home.writes_here`, HOT-33 addendum of 2026-12-31), and the changes of a pull request that account opened are
+  made with it (`branch_home.changes_here`).
 
 RUN-10 registers its own pre-checks for `github.checkout`, `github.commit` and `github.push` (the registry allows one
 per type) and calls `repo_access` first, so every `github.*` type gets the same connection and access checks.
