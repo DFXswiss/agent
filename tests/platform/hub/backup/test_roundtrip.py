@@ -65,6 +65,7 @@ the numbers of open sessions per workgroup and VM, counted from the restored ses
 `20261222182519_session_active_order`), so the restored hub holds the source's numbers (`open_numbers`: the totals and
 the deltas summed, as the overview reads them; how they are split between the two tables depends on the folds)."""
 REFILLED_EXCLUDED = (
+    "community_reader",
     "merge_obligation_open",
     "subscription_address_head",
     "subscription_usage_hour",
@@ -76,7 +77,8 @@ current address per subscription record and organization, kept from the restored
 (migration `20261224090137_subscription_address_head`), the token use of a subscription per hour, summed from the
 restored rows of `subscription_usage` (migration `20261225031248_subscription_usage_hour`), and what the kept merge
 constraints of a workgroup are worth, from its restored settings events and constraints (migration
-`20261231214800_merge_constraints_state`), so the restored hub holds the source's rows."""
+`20261231214800_merge_constraints_state`), and the community figures of each reader, from the restored members and
+messages (migration `20270101140428_community_reader`), so the restored hub holds the source's rows."""
 COMPUTED_EXCLUDED = "task_figure"
 """The table no export carries whose row the trigger of `hub.task` gives every restored task, still without a figure:
 the job `consumption.task_figures` computes them (migration `20261229023000_task_figures`)."""

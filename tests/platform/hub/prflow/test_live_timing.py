@@ -17,7 +17,8 @@ starts that may have reached GitHub (`live.TRIED`, `RUN` of them on one head, wi
 newest start of that head (`live.STARTS`),
 the draft changes of a pull request since a Ready (`facts.DRAFT_CHANGES`, `CHANGES` of them among `OLD` changes),
 the node ID (`live.NODE`) and the base's chain of pushes among `BRANCHES` listed branches (`live.LINEAR`) with the write
-of that chain (`agent_hub.pulls.handoff.LINEAR`), the view the revalidation reads (`store.read_pull`), what was
+of that chain (`agent_hub.pulls.handoff.LINEAR`) and what orders the reads of a branch (`_branch_order`), the view the
+revalidation reads (`store.read_pull`), what was
 recorded with the runs (`store._DONE`), the assessor's facts (`facts._FACTS`, and `facts._FACTS_RECORDED` of the
 switch `records_decide`) and the workgroup of the merge handoff
 (`handoff._WORKGROUP`, of a pull request whose oldest link alone is one auto-merge would take, behind `CLOSED` ones).
@@ -45,6 +46,8 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.http import maximum
 from agent_hub.prflow import dispatch, facts, handoff, live, store
 from agent_hub.pulls import handoff as pulls_handoff
+from agent_hub.pulls import store as pulls_store
+from agent_hub.pulls.graphql import Branch
 from tests.platform.hub.automerge.test_opt_out_timing import TAG
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
@@ -385,12 +388,35 @@ def _named(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
         writer.execute(pulls_handoff.LINEAR, chain)
 
     _each_call("chain of pushes", pushed)
+    _branch_order(writer, repo, now)
 
     pull = store.read_pull(writer, repo, middle)
     assert pull is not None
     # the only link auto-merge would take is the oldest, behind `CLOSED` newer ones of closed tasks: the worst case
     assert handoff.workgroup(writer, pull) == ORG
     _each_call("workgroup", lambda: handoff.workgroup(writer, pull))
+
+
+def _branch_order(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
+    """What orders the reads of a listed branch among `BRANCHES` (follow-up of #5025): a push that leaves the chain as
+    it is and writes its count alone, what the hub knows of every branch before a read (`pulls.store.tips`), and the
+    read of the row under its lock that refuses an older answer (`pulls.store.write_branch`)."""
+    kept = pulls_store.Repo(repo, ORG, "invented-org/invented-volume", None, None, None, "ok", 60, None, (BRANCH,))
+    again = {"after": "a" * 40, "before": None, "plain": True, "now": now, "repo": repo, "name": BRANCH}
+    writer.execute(pulls_handoff.LINEAR, again)
+    counted = pulls_store.tips(writer, kept)[BRANCH]
+    _each_call("the same push again", lambda: writer.execute(pulls_handoff.LINEAR, again))
+    known = pulls_store.tips(writer, kept)
+    assert len(known) == BRANCHES
+    assert known[BRANCH][:3] == counted[:3]
+    assert known[BRANCH][3] > counted[3]
+    _each_call("what the hub knows of the branches", lambda: pulls_store.tips(writer, kept))
+    answer = Branch(BRANCH, "b" * 40, None, ())
+
+    def refused() -> None:
+        assert pulls_store.write_branch(writer, kept, answer, now, known={}).older
+
+    _each_call("an older answer refused under the row's lock", refused)
 
 
 def _claims(writer: psycopg.Connection[Any], now: datetime) -> None:

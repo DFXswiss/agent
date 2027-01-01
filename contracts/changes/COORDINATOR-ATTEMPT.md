@@ -20,6 +20,7 @@ It extends `WORK-THROUGH-HANDOVER.md`; everything it says of a continuation hold
 - While an attempt is bound, only a refusal that names it marks the prompt refused (`agent_runner.credentials.acting.prompt_refused`).
   So the refusal of an earlier registration that the runner reads after the prompt was registered again releases none of its jobs.
 - When the guest refuses the registration itself, the attempt bound before it is bound again, since the guest took nothing of this one.
+  A refusal of that earlier attempt read in the meantime is stored with it (`agent_runner.credentials.acting.RETRIES`, raise file `runner_raises/PR-5236.json` of both packages), so its jobs are handed at once.
 - Limit: when the answers to two registrations are lost and the third is `409 id_conflict`, the guest holds the first attempt while the second stays bound.
   The refusal of the first then releases no job, so the jobs wait for the acceptance or for `PENDING_S` (15 minutes) of the session's rest.
 - Once the refusal was read, the guest holds nothing of the prompt (#5229).

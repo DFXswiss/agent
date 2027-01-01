@@ -97,15 +97,17 @@ The order of 2026-12-27 names every feature pull request and every repository th
 1. The hub's own CI controller (`agent_hub.cicontrol`) runs the light checks of a pull request no task leads without a Review 1, by the rule of point 7 (`prflow.unled.IS_ONE`): no open task is linked to it, and five minutes passed since it was opened.
    As in point 7 a draft gets them too, and every new head does.
    A held pull request and one with a merge conflict get them as well, because these checks read the head alone and their result holds and merges nothing.
+   Narrower than point 7, since the follow-up of #5134: an open task that is responsible for the pull request in another way, such as one that took it over, keeps the Review 1 hold, and the pull request has to go into the default branch.
 2. Only a head that is proven to lie in the repository itself gets them, by the kept facts or by the hub's mirror of GitHub.
    A fork gets none, and neither does a head nobody has proven yet.
 3. The task the pull request still has bears them, also a closed one; where there is none the fixed task of the organization does, as for a release.
-   The audit row then has the basis `repository_task`.
+   The audit row then has the basis `repository_task`, and every later row of the head keeps the basis it was taken on.
    An organization without a fixed task gets no such check.
 4. That extends D-12 of [spec 16](../spec/16-ci-runners.md) a second time, after the release rule; its security review stands there in section 18.1c.
 5. It changes nothing else: no review is ordered, nothing is marked ready or merged on this ground, and a start by hand still needs a task.
 6. The controller of a device keeps its rule.
    While one still asks for its starts the hub takes no head, so the amendment takes effect by itself once none does.
+   Nor does the hub then let a head it took before go without a Review 1.
 
 ## Context
 

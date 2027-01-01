@@ -11,6 +11,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from agent_runner.credentials.acting import RETRIES, Retry
 from agent_runner.crypto.ids import uuid7, uuid7_ms
 from agent_runner.github import events
 from agent_runner.modes import drivers
@@ -334,7 +335,6 @@ async def hand(context: Any, notice: Notice) -> str:
     corrects it by the guest's answer (`_keeping`, `taken`)."""
     extra: dict[str, Any] = {}  # `still` only for `IDLE_ONLY`: the other kinds' hand-over is as before
     carried: list[bool] = []
-    sent: list[bool] = []
     if notice.kind in IDLE_ONLY:
         if notice.turn is None:
             return HELD
@@ -359,13 +359,14 @@ async def hand(context: Any, notice: Notice) -> str:
     elif notice.kind in TURN_BOUND and not await rests(context, notice.session_id):
         return HELD
     elif notice.kind in COVERS_KEPT:
-        extra.update(_keeping(notice, sent))
+        extra.update(_keeping(context, notice))
     line = speaker.check(speaker.PLATFORM + notice.line)
-    handed = await drivers.deliver(
-        context, notice.session_id, notice.prompt_id, notice.text, line=line, cause=CAUSES[notice.kind], **extra
-    )
-    if sent:
-        memory(context).waits.pop(notice.prompt_id, None)  # the guest got it anew: so does a wait for it
+    try:
+        handed = await drivers.deliver(
+            context, notice.session_id, notice.prompt_id, notice.text, line=line, cause=CAUSES[notice.kind], **extra
+        )
+    finally:
+        RETRIES.pop(notice.prompt_id, None)  # the registration is over, with or without an answer (`_keeping`)
     if not handed:
         if carried:
             await unbind(context, notice)
@@ -373,7 +374,7 @@ async def hand(context: Any, notice: Notice) -> str:
     return REGISTERED if carried else DELIVERED
 
 
-def _keeping(notice: Notice, sent: list[bool]) -> dict[str, Any]:
+def _keeping(context: Any, notice: Notice) -> dict[str, Any]:
     """What `drivers.deliver` calls so the runner keeps which jobs the prompt at the guest holds (`COVERS_KEPT`). The
     guest never replaces the text of a prompt ID (`agent_guest.prompts.PromptRegistry.register`), so its answer tells
     which text it holds:
@@ -399,40 +400,49 @@ def _keeping(notice: Notice, sent: list[bool]) -> dict[str, Any]:
     (`credentials.acting.prompt_refused`, #4786). An older guest names none: the first registration, also the first
     after a refusal that was read, binds none, so its refusal counts, and a later one binds one that no refusal names,
     so its jobs wait for the acceptance or for `PENDING_S` of rest. A registration the guest refused itself leaves the
-    identity bound before it: the guest took nothing of it. `sent` gets an entry once the registration goes out."""
+    identity bound before it: the guest took nothing of it. The refusal of that earlier one may arrive while the guest
+    answers this registration, when another identity is bound: it is kept until then (`credentials.acting.RETRIES`) and
+    bound again with it, so its jobs are handed at once (#5236).
+
+    Once the registration is about to go, a wait for the prompt starts anew (`Memory.waits`), whatever becomes of the
+    answer: the guest may have got the prompt again just now, and the end of the old wait would hand its jobs twice."""
     covers = list(notice.covers)
-    # the jobs kept before, those kept until the answer, and the attempt bound before
-    earlier: list[tuple[list[str], list[str], str | None]] = []
+    # the jobs kept before, those kept until the answer, the attempt bound before, and whether the guest refused it
+    earlier: list[tuple[list[str], list[str], str | None, bool]] = []
 
     async def sending(conn: Any, vm_id: str) -> str | None:
-        sent.append(True)
         row = await (await conn.execute(_KEPT, (notice.prompt_id, notice.session_id))).fetchone()
         if row is None:
             return None  # accepted already: what it holds is known
         listed, bound, refused = row
         before = [notice.id] if listed is None else list(listed)
-        if listed is not None and refused:
-            before = []  # the guest holds nothing of a list whose refusal was read
-        both = [item for item in before if item in covers] if before else covers
-        earlier.append((before, both, bound))
+        both = [item for item in before if item in covers] if before and not refused else covers
+        earlier.append((before, both, bound, refused))
+        RETRIES[notice.prompt_id] = Retry(bound)  # before the commit: a refusal read from now on waits for this row
         attempt = _attempt(bound)
         named = await current_guest(conn, vm_id, JOBS_ATTEMPT)
-        first = not before and bound is None
+        # the guest holds nothing of the prompt: nothing was sent, or it refused the list the runner knows
+        first = bound is None and (not before or (listed is not None and refused))
         values = (both, None if first and not named else attempt, notice.prompt_id, notice.session_id)
         await conn.execute(_SEND, values)
         return attempt if named else None
 
+    def sent() -> None:
+        memory(context).waits.pop(notice.prompt_id, None)
+
     async def answered(conn: Any, refusal: str | None) -> None:
         if not earlier:
             return
-        before, both, bound = earlier[0]
+        before, both, bound, refused = earlier[0]
         if refusal is None:
             await conn.execute(_KEEP, (covers, notice.prompt_id, notice.session_id))
         else:
             held = both if before and refusal == "state_conflict" else before
-            await conn.execute(_BACK, (held, bound, notice.prompt_id, notice.session_id))
+            await conn.execute(_LOCK, (notice.prompt_id, notice.session_id))  # a refusal being stored comes first
+            refused = refused or RETRIES[notice.prompt_id].refused
+            await conn.execute(_BACK, (held, bound, refused, notice.prompt_id, notice.session_id))
 
-    return {"sending": sending, "answered": answered}
+    return {"sending": sending, "sent": sent, "answered": answered}
 
 
 _last_attempt_ms: list[int] = [0]
@@ -588,19 +598,24 @@ _KEPT = (
     "SELECT notice_covers::text[], notice_attempt::text, refused_at IS NOT NULL FROM runner.platform_prompt"
     " WHERE prompt_id = %s AND session_id = %s AND accepted_at IS NULL FOR UPDATE"
 )
-"""The jobs kept with the prompt about to be registered, the attempt bound with it, and whether its refusal was read,
-while the guest has not accepted it (`_keeping`; the primary key)."""
+"""The jobs kept with the prompt about to be registered, the attempt bound with it and whether the guest refused that
+one, while the guest has not accepted the prompt (`_keeping`; the primary key)."""
 _SEND = (
     "UPDATE runner.platform_prompt SET notice_covers = %s::uuid[], notice_attempt = %s::uuid, refused_at = NULL"
     " WHERE prompt_id = %s AND session_id = %s"
 )
 """The registration about to be sent (`_keeping`; the primary key). The refusal of an earlier one, which `_KEPT` read,
 goes with the attempt it named."""
+_LOCK = "SELECT 1 FROM runner.platform_prompt WHERE prompt_id = %s AND session_id = %s FOR UPDATE"
+"""Waits for a refusal the journal is storing (`acting.prompt_refused`), before it is read (`_keeping`; the primary
+key)."""
 _BACK = (
-    "UPDATE runner.platform_prompt SET notice_covers = %s::uuid[], notice_attempt = %s::uuid"
+    "UPDATE runner.platform_prompt SET notice_covers = %s::uuid[], notice_attempt = %s::uuid,"
+    " refused_at = CASE WHEN %s AND accepted_at IS NULL THEN COALESCE(refused_at, now()) ELSE refused_at END"
     " WHERE prompt_id = %s AND session_id = %s"
 )
-"""The guest refused the registration (`_keeping`; the primary key)."""
+"""The guest refused the registration: the attempt before it is bound again, with its refusal (`_keeping`; the primary
+key)."""
 _KEEP = "UPDATE runner.platform_prompt SET notice_covers = %s::uuid[] WHERE prompt_id = %s AND session_id = %s"
 """The jobs the prompt holds (`_keeping`; the primary key), also when its acceptance was stored before the guest's
 answer to the registration."""

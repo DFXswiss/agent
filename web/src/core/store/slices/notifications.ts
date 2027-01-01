@@ -63,8 +63,10 @@ export const NOTIFICATION_KINDS = [
   'automation.notice',
   // an open deploy request waits for the person's approval (ADR-849 section 7), once per request and person
   'deploy.attention',
-  // a measuring run of the organization stands still, to the person of its task (ADR-2852), once per standstill
+  // a measuring run of the organization stands still, to the person of its task (ADR-2852), and that is over, to whoever
+  // was told, each once per standstill
   'measuring.standstill',
+  'measuring.standstill_over',
   // the hub cannot merge for a workgroup without the merge rules of its newest settings (ADR-1316 D-7), to the admins
   'workgroup.merge_constraints',
   // a listed branch of a core repository turned red, and it is green again (ADR-4979), each once per red phase
