@@ -489,8 +489,15 @@ def _ends(ops: Ops) -> list[tuple[str, dict[str, Any]]]:
 
 
 def _figures(ops: Ops, task: str, hours: int) -> dict[str, Any]:
-    """The figures of the task from yesterday until `hours` from now."""
+    """The figures of the task from yesterday until `hours` from now, its pull requests opened at the hub's time: the
+    scene writes them with the time of the database, which is later than the whole period."""
     now = _now(ops)
+    ops.desk.execute(
+        "UPDATE hub.core_pull p SET created_at = %s FROM hub.core_pull_task ct"
+        " WHERE ct.repo_id = p.repo_id AND ct.number = p.number AND ct.task_id = %s",
+        now,
+        task,
+    )
     period = figurestore.Period(UUID(ops.desk.wg), now - timedelta(days=1), now + timedelta(hours=hours))
     found: dict[str, Any] = figurestore.compute(ops.hub.pool, period, [UUID(task)])["all"]["figures"]
     return found
@@ -526,6 +533,7 @@ def test_a_state_that_cannot_be_read_stops_no_end(ops: Ops) -> None:
 def test_a_withdrawn_job_is_not_lost_and_a_standstill_after_the_end_counts(ops: Ops) -> None:
     """Red on the old state: the job counted as lost, and its row named the standstill, so no wait was counted."""
     task, _session_id, _repo, _at = _driven(ops)
+    ops.hub.clock.advance(1)  # the end follows the job, never in the same instant
     _leave(ops, task, "setting")
     found = _figures(ops, task, 3)
     assert _counts(found, "lost", "doubled", "repeated", "waits") == (0, 0, 0, 1)
@@ -551,6 +559,7 @@ def test_a_reason_that_still_stands_is_named_again_after_off_and_on(ops: Ops) ->
     assert _post(ops, job["id"], session).status_code == 200
     reason = Jsonb({"wait_reason": machine.REVIEW_RUNNING})
     ops.desk.execute("UPDATE hub.task_mode SET driver_state = driver_state || %s WHERE task_id = %s", reason, task)
+    ops.hub.clock.advance(1)  # the end follows the job, never in the same instant
     _leave(ops, task, "setting")
     lead(ops.desk)
     assert _enrol(ops) == 1
@@ -694,6 +703,7 @@ def test_an_ended_session_of_a_left_pull_request_is_replaced_without_the_hour(op
     _sweep(ops, now)
     assert _modes(ops, task) == [("coordinator", "on", "hub")]
     _ended(ops, started, "stopped", _now(ops))
+    ops.hub.clock.advance(1)  # the mode ends after the start the guard ordered, never in the same instant
     _leave(ops, task, "setting")
     at = _now(ops) + LATER
     assert _guard(ops, at) == {"gave_up": 1}
@@ -1128,7 +1138,7 @@ def test_a_state_that_cannot_be_read_stops_no_mode() -> None:
 
 def test_the_newest_state_of_a_pull_request_counts() -> None:
     """`store._of_other` and `store._kept_as`, for a pull request beside the task's newest."""
-    early, late, now = (datetime.fromisoformat(f"2026-12-31T0{hour}:00:00+00:00") for hour in (8, 9, 10))
+    early, late, now = (datetime.fromisoformat(f"2026-12-31T{hour:02d}:00:00+00:00") for hour in (8, 9, 10))
     key, head = store.key_of(REPO, NUMBER), SimpleNamespace(repo=REPO, number=NUMBER, head=HEAD)
     first, second = _held(machine.REVIEW_1, delivered=True), _held(machine.REVIEW_2, delivered=True)
     found: Any = head
