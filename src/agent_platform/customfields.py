@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from agent_platform import refusals
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -811,7 +812,8 @@ def topic_scan(account: Account, org: str, topic: str) -> tuple[list[tuple[str, 
     for wg in _readable(account, org):
         try:
             found += _topic_wg(account, org, wg, topic)
-        except PlatformError:
+        except PlatformError as error:
+            refusals.not_read("topic_tasks", error, wg_id=wg)
             complete = False
     return found, complete
 

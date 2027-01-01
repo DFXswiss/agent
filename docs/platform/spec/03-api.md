@@ -386,14 +386,15 @@ The hub is operated as exactly one process
   - Right: as for the read
   - Request → Response: `{q, sort?, before?, limit?}` → one page of the read without `total`: the confirmations whose method, route or target holds `q` (§1, contracts/changes/LISTS-VIEWS.md)
 - Endpoint: `POST /v1/me/step-confirmations/{confirmation_id}/confirm`
-  - Right: user, a browser session only (an entry of `agents.scope.EXCEPTIONS`)
+  - Right: user, a browser session only (an entry of `agents.scope.EXCEPTIONS`; for an agent with full access a defect to be opened, ADR-4749 section 4, A10)
   - Request → Response: `{assertion}` (a fresh assertion over the challenge of `POST /v1/me/recovery/begin`, checked as for `register/begin {add:true}`) → the confirmation with `outcome` `confirmed`; another user's or an unknown one `404 not_found`, a decided or expired one `409 conflict`;
     for a confirmation with an `act` also `request`, the device request `github.person_act` (§4.10) the person sealed for exactly that act (`400 request_invalid` without it, and with it for another step)
 - Endpoint: `POST /v1/me/step-confirmations/{confirmation_id}/decline`
   - Right: user
   - Request → Response: `{}` → the confirmation with `outcome` `declined`; the gate refuses its request `403 forbidden` (`confirmation_declined`) until it expires
   - Notes: while the feature is on, an active agent of an account with a passkey gets `403 confirmation_required` `{confirmation_id, expires_at}` on a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` and on a trust entry of `POST /v1/orgs/{org}/log` until the person confirmed exactly that request (method, path with query, SHA-256 of the body), which then passes once within five minutes;
-    the hosted orchestrator also on an entry that makes an admin of an organization (ADR-1528 section 3), whose `fields` then name `makes_admin` and, except for an invitation, the `account`
+    the hosted orchestrator also on an entry that makes an admin of an organization (ADR-1528 section 3), whose `fields` then name `makes_admin` and, except for an invitation, the `account`.
+    That is the built state and for an agent with full access a defect to be opened: its own signature takes the place of the person's confirmation (ADR-4749 section 4, groups A to C)
 - Endpoint: `PUT /v1/me/bundles/{slot}`
   - Right: user
   - Request → Response: `{bundle_ct}` → `{}`; slot must be `passkey:<own credential>` or `recovery` (recovery replace requires `{new_recovery_id}` and either `assertion{ceremony_id,credential_id,authenticator_data,client_data_json,signature}` – an active own passkey over a `recovery_rotate` challenge, checked like a login, counter included – or, without it,
@@ -598,6 +599,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: org:admin
   - Request → Response: `{entry` (log `invite` entry)`,package_ct}` → `{invite_id,seq}` (atomic with the log append);
     an admin's invitation (`role` `admin`) from an agent paired to a platform session needs the person's step confirmation (§4.1, ADR-1528 section 3): `403 confirmation_required`, and `403 forbidden` with `detail.reason` `human_only` where none is possible
+    (for the hosted orchestrator a defect to be opened, ADR-4749 section 4, A8)
 - Endpoint: `GET /v1/orgs/{org}/invites`
   - Right: org:admin
   - Request → Response: `?before=&limit=&kind=&state=` (each optional, §1 Pagination; `kind` `user|device`, `state` `open`: neither used nor revoked nor expired, `current`: also the used ones until their expiry; both filter rows and `total` alike)
@@ -678,7 +680,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     a batch with a `wg_create` names `session_vm_cpus`, the size of the session VM of every workgroup it creates (`13-work-vm.md` §2; missing, outside 1 to 12 or a size name `400 vm_size_invalid`), a batch without one names none (`400 request_invalid`);
     hub runs L1–L8, W3, E1–E9, the rotation obligation (`rotation_required` if the batch does not contain exactly the rotate set R of `04-crypto.md` §4.7) and, for `device_assign`/`device_assign_org` with `platform_seq`, the platform-access rule (`platform_access_denied` unless `org.platform_access`);
     an added `device_assign_org` (or an added device in an org that uses one) only when every active device member of the org announced `log.org_assign` (`409 peer_outdated`, ADR-075 §5); every entry is the caller's: an own-identity agent's entries are `by` the agent (or its user's `accept` carrying it as the `agent` member), anything else `403 forbidden` (ADR-082);
-    an entry of an agent paired to a platform session that makes an admin (`admit` or `role` with `admin`) needs the person's step confirmation as at `POST /v1/orgs/{org}/invites`, one such entry per batch and none beside a `trust` entry (`400 request_invalid`)
+    an entry of an agent paired to a platform session that makes an admin (`admit` or `role` with `admin`) needs the person's step confirmation as at `POST /v1/orgs/{org}/invites` (for the hosted orchestrator a defect to be opened, ADR-4749 section 4, A8), one such entry per batch and none beside a `trust` entry (`400 request_invalid`)
 - Endpoint: `GET /v1/wraps`
   - Right: user
   - Request → Response: `?scope=&scope_id=&epoch=` → wraps where recipient = me (an own-identity agent: recipient = the agent, ADR-082)
@@ -952,7 +954,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     Its `run` is always null, because nothing the hub keeps says which attempt is its own; the list shows the run at its newest attempt.
     `404 not_found` for a request or a repository the organization does not hold; read audit `read.org.workflow_run_request` / `read.org.workflow_runs`
 - Endpoint: `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` / `POST …/release-approvals` **(ADR-1821, only while the switch `merge_requests` is on)**
-  - Right: wg:read / wg:write, a person in the browser only (no agent, `agents.scope.EXCEPTIONS`; a session `403 mode_needs_instruction`)
+  - Right: wg:read / wg:write, a person in the browser only (no agent yet, `agents.scope.EXCEPTIONS`; for one with full access a defect to be opened, ADR-4749 section 4, B1; a session `403 mode_needs_instruction`)
   - Request → Response: → `{requests:[release_approval_request], target}` / `{target, seq, text, proposal_sig, credential_id, signature, exception?, review?, act?}` → `release_approval_request`: one approval of the release text `dfx-agent-release-v1` the device of deploy target `target` proposed as mailbox entry `seq` (`hub.release_request`, `hub.release_approval`).
     `target` of the first answer is the production target an operator bound when it is live in this workgroup with its configured device key, else null.
     The caller holds a live release grant of `dfxswiss/agent` into `main` (`403 forbidden` reason `no_grant`); the text parses strictly (`400 request_invalid` at `/text`); the proposal entry exists in the workgroup (`409 conflict` reason `proposal_unknown`), names the text's SHA-256 and `not_after`, and `proposal_sig` is the device's SSHSIG over it (`proposal_mismatch`).
@@ -1023,7 +1025,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `checks` and its `total` are never null: `[]` and `0` for a head without checks and for a release pull request that is not open.
     Every page of `checks` also carries `checks_state`, `open`, `exception`, `lock` and `own`, whole whatever `limit` says: the approval and its exception are confirmed there.
 - Endpoint: `GET /v1/orgs/{org}/person-acts?repo=&number=&conditions=` / `POST /v1/orgs/{org}/person-acts` **(new, ADR-3726, contracts/changes/ADR-3726.md; ADR-3819, contracts/changes/ADR-3726-ANY-REPOSITORY.md)**
-  - Right: org:member / org:member; an agent of the person only with the person's step confirmation (`agents.scope.ORCHESTRATOR_EXCEPTIONS`), without one `403 forbidden` reason `human_only`; a session `403 mode_needs_instruction`
+  - Right: org:member / org:member; an agent of the person only with the person's step confirmation (`agents.scope.ORCHESTRATOR_EXCEPTIONS`), without one `403 forbidden` reason `human_only` (a defect to be opened, ADR-4749 section 4, C1); a session `403 mode_needs_instruction`
   - Request → Response: → `{repo, number, state, draft, base, head, head_sha, node_id, right, acts, release_wg, newest, outside}` / `{act, repo, number, base, head_sha, node_id, method, run_id, workflow, branch, failed_only, passed_over, request, account_id}` → `{act}`: what a person may do on GitHub through their own account, also past the platform's conditions (`agent_hub.personacts.store`).
     The hub reads its own tables only; `404 not_found` for a pull request the organization does not hold and the caller did not name; read audit `read.org.person_acts`.
     `outside` is null for a pull request the hub keeps.
@@ -1341,11 +1343,11 @@ The platform never writes an allowed-signers list: the line of a retired approva
     A list out of form is `400 request_invalid` with its pointer, a to-do ID that exists already `409 conflict` (`todo_exists`) with nothing written, and a repetition names the same list (`409 id_conflict`).
     While the feature is off the field is refused like every unknown field (`400 request_invalid` at the body), as before.
     `release_request?` (ADR-1821 section 13): the ID of a release request of the workgroup (64 lower-case hex) whose canary the task is.
-    Only a person whose stored approval of that request counts now (`403 forbidden` reason `release_approval_required`; a session `403 mode_needs_instruction`); `404 not_found` for an unknown request, `409 conflict` reason `request_void` or `exists` (one canary per request).
+    Only a person whose stored approval of that request counts now, or their agent with full access (`403 forbidden` reason `release_approval_required`; a session `403 mode_needs_instruction`); `404 not_found` for an unknown request, `409 conflict` reason `request_void` or `exists` (one canary per request).
     Never with a captured task, `start`, `analysis` or `orchestrator` (`400 request_invalid` at `/release_request`), a device in `placement` (`/placement`) or the handling `orchestrator` (`/handling`); a repetition names the same (`409 id_conflict`).
     The task waits `scheduling` with `device_offline` until the operator command `agent-hub release canary` names its device, and runs only there; a canary that cannot run any more is closed by the hub; audit `pr.release_approval` with the events `canary_created`, `canary_bound`, `canary_passed`, `canary_failed`, `canary_ended`.
     `release_review?` (pull-request-records.md "How a release is recorded"): `{repo, number, type, head_sha, base_sha, from_sha, builds_on}` as `GET /v1/orgs/{org}/release-reviews` answers it now; the task is this review of the release pull request.
-    Only a person: every agent is `403 mode_needs_instruction`; without a live grant to merge the repository into `main` in the workgroup `403 forbidden` reason `no_grant`.
+    A person or their agent with full access (connected by the person or the hosted orchestrator, ADR-4749): the agent of a session is `403 mode_needs_instruction`; without a live grant of the person to merge the repository into `main` in the workgroup `403 forbidden` reason `no_grant`.
     `409 conflict` reason `not_open` (no open release pull request `staging` -> `main` the hub keeps, a fork's, or one whose head the hub does not know to be the repository's own), `stale_head` (the head moved),
     `stale_base` (the head is the present one, but `base_sha`, `from_sha` or `builds_on` is not what the read answers now), `exists` (the read answers `running` or `passed` for the type) or `records_off` (the hub takes no release records).
     An unfinished review of the type at the head is ended in the same transaction, and a job of the hub closes its task within half a minute, or about 35 s right after a start of the hub (ADR-1191); a failed one stays and the review started after it counts.
@@ -1436,7 +1438,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: task:write
   - Request → Response: `{action:"interrupt"|"stop"}` → `{}`; the hint `session.control` may be lost, so neither action depends on it (CONTROL-DELIVERY): `stop` moves a session with a device to `stopping` at once (every reconcile of the device stops it), an `interrupt` of a `working` session stays in the device state (`interrupt_at`) while the turn it was sent to lasts
 - Endpoint: `POST /v1/sessions/{session}/orchestrator`, `GET` the same
-  - Right: owner (browser session of the task owner only)
+  - Right: owner (the request: browser session of the task owner only; the `GET` also the owner's agent with full access, never the agent of a session)
   - Request → Response: the session as the user's main orchestrator on DFX hardware (KOR-57, ADR-082 §6): request → `{session_id,device_id,available,reason,requested_at,pairing}`, `409 orchestrator_unavailable`; `11-agent-access.md` §4 and §11
 - Endpoint: `GET /v1/sessions/{session}`
   - Right: task:read
@@ -1618,7 +1620,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Request → Response: `{todo_id}` → `{todo,open_todos}`: a person's to-do (origin `person`) at the end of the list; `todo_id` is the `ref` of its sealed `task.todo` the client stores; an existing ID `409 conflict` `todo_exists`, the 201st open to-do `413 quota_exceeded` `open_todos_limit`; audit `task.todo_add`
 - Endpoint: `POST /v1/tasks/{task}/todos/{todo}/done` / `POST /v1/tasks/{task}/todos/{todo}/drop` **(new, pull-request-records.md; feature `task_todos`)**
   - Right: task:write
-  - Request → Response: `{repo,number,head_sha}` / `{}` → `{todo,open_todos}`: an open to-do done by a pull request at its head, or dropped naming the caller (only a person drops a to-do);
+  - Request → Response: `{repo,number,head_sha}` / `{}` → `{todo,open_todos}`: an open to-do done by a pull request at its head, or dropped naming the caller (a person or their agent with full access drops a to-do, a session never);
     the pull request is one of a listed and coordinated core repository of the organization (another repository `404 not_found`, also one the hub reads only for the overview, ADR-1516 section 2);
     a to-do that is not open `409 conflict` `todo_state`, one of another task `404`; the row stays; audit `task.todo_done` / `task.todo_drop`;
     done only by a pull request of the task (its `hub.core_pull` row names the task as responsible) or by a merged one of another task in the repository of the to-do's pull request of origin (any such repository for a to-do without one), otherwise `404 not_found` `pull`;
@@ -2790,6 +2792,7 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   **A late report ends no start (2026-12-30):** the watchdog counts these times from two more facts than the hub's clock.
   An operation the session requested since its state began proves that the start or the resume has ended, so the time counts from the newest such operation (`watchdog.worked_since`; not for `stopping`).
   The time in `requested` and `vm_ready`, and of a state such an operation moved, counts later by what the reports of the session's device run behind: the hub's time less the device's time of the newest transition the device reported for one of its open sessions (`watchdog.report_lag`), none up to 10 s, 30 min at most, and only from a report received within the last 20 min.
+  A step of a start that came ahead of the outbox (§6.1, `session_transition.ahead`) says nothing of that delay and is left out.
   So a start that really hangs on a device whose reports are late is placed again or ended at most 30 min later than its maximum, and a device that reports nothing is judged by the hub's clock alone.
   The same delay moves the 5 min a prompt may wait undelivered for an `idle` or `suspended` main session (`watchdog.lost_prompt`), because the report of `working` that shows the delivery is a transition of the device as well.
   **The heartbeat counts before late reports (2026-12-31):** the state the device's last heartbeat frame that named the session gave (`device_presence.reported_states`, `watchdog.judged`) does not pass the device's outbox.
@@ -4281,13 +4284,14 @@ The first part of a new rotation removes the person's former upload, whether the
 An upload that is not exactly the organization's records with their next versions, by the same person and signed with the caller's present signing key, is `409 version_conflict` and changes nothing; `human_only` as above; audit `credential.rotate` with `owner_kind` `org` |
 | `GET /v1/orgs/{org}/kas` **(ADR-418 as amended on 2026-12-23, switches `org_kas` and `org_subscriptions`)** | org:admin | → `{record,updated_at}`: the organization's one `kas` record sealed under its credential key, for every active admin; its client opens it.
 No record, anybody who is no active admin of the organization (a member, a former admin, an admin of another organization), an unknown or malformed organization, and the switch `org_subscriptions` off: `404 not_found`; read log `read.org.kas`.
-Then, on this and every route of `/v1/orgs/{org}/kas`, an active admin's agent paired to a platform session (the hosted orchestrator's or a session's agent) `403 forbidden` with `detail.reason` `human_only`: the KAS login never reaches a session, and the hub's routes enforce it, since an admin's agent reads the organization's key (ADR-418 as amended, "Never to a session") |
+Then, on this and every route of `/v1/orgs/{org}/kas`, an active admin's agent paired to a platform session (the hosted orchestrator's or a session's agent) `403 forbidden` with `detail.reason` `human_only`: the KAS login never reaches a session, and the hub's routes enforce it, since an admin's agent reads the organization's key (ADR-418 as amended, "Never to a session").
+For the hosted orchestrator this refusal, and the same one at the rotation above, is a defect to be opened (ADR-4749 section 4, D6) |
 | `PUT /v1/orgs/{org}/kas` **(ADR-418 as amended)** | org:admin | `{record,expected_version}` (0 = create) → `{version}`: the `kas` record with the organization as owner, author the caller or its own-identity agent, under the current epoch of the organization's key (`epoch_stale` without one: an admin's rotation with no record creates the first); `409 version_conflict` with `detail.expected`;
 a second record ID `400 request_invalid` at `/record/header/id`; a repeat of the stored bytes answers the stored version; no device is noticed; audit `credential.put` with `owner_kind` `org`.
 This route, `DELETE` and `move` read the admin right again under the organization's lock: a demotion that committed while the request waited answers `404 not_found` and nothing changes |
 | `DELETE /v1/orgs/{org}/kas?record_id=…&version=…` **(ADR-418 as amended)** | org:admin | the record the client showed, both query parameters required (`400 request_invalid` otherwise) → `{}`; another stored record or version `409 version_conflict` with `detail.expected`, nothing deleted or audited; `404 not_found` without a record; audit `credential.delete` with `owner_kind` `org` |
 | `POST /v1/orgs/{org}/kas/reveal` **(ADR-418 as amended)** | org:admin, the person's own identity | `{record_id,version}` → `{}`: the client is about to show the person the password of the record and version it opened; the hub writes the audit `credential.reveal` `{kind,version,owner_kind}` (its target the record ID) without the value, and the client shows it only after this answered.
-The `404` rule comes first (also for an agent of a person who is no active admin, and for an unknown or malformed organization); then an active admin's agent with its own identity or one paired to a session `403 forbidden` with `detail.reason` `human_only`;
+The `404` rule comes first (also for an agent of a person who is no active admin, and for an unknown or malformed organization); then an active admin's agent with its own identity or one paired to a session `403 forbidden` with `detail.reason` `human_only` (with full access a defect to be opened, ADR-4749 section 4, D5);
 then the admin right again under the organization's lock (a demotion that committed meanwhile: `404`); another record or version than the stored one (the login was replaced, or deleted and stored anew) `409 version_conflict` with `detail.expected`, nothing audited |
 | `POST /v1/orgs/{org}/kas/move` **(ADR-418 as amended)** | org:admin | `{record,expected_version}` → `{version}`: the caller's own `kas` record becomes the organization's in one statement - `record` is its body sealed again under the organization's current epoch with its ID and its version + 1, `expected_version` its stored version (`409 version_conflict` with `detail.expected` otherwise).
 No own record `404 not_found`; the organization holds one already `409 conflict` with `detail.reason` `exists` (nothing changes); a repeat of a finished move answers the stored version; the devices of the caller's `CK` are noticed; audit `credential.delete` (`owner_kind` `user`) and `credential.put` (`owner_kind` `org`) |
@@ -4575,11 +4579,11 @@ and status only and not retried; the notification stays in the app.
 - Endpoint: `GET /v1/vnc/{request}` (WebSocket)
   - Right: user (owner) of an active `vnc.open` root, connecting with a key that acts as the one who signed that root: the user, or the user's agent for a root it sent itself (ADR-106 §3b).
     Every other key of the user needs the person's pass below, and an agent paired to a platform session is refused.
-    That agent's `POST /v1/device-requests` of the kind `vnc.open` is `403 forbidden` with `detail.reason` `human_only`
+    That agent's `POST /v1/device-requests` of the kind `vnc.open` is `403 forbidden` with `detail.reason` `human_only`, for the hosted orchestrator a defect to be opened like the join above (ADR-4749 section 4, D2 and D3)
   - Request → Response: the client's end of a VNC tunnel (ADR-106 §3): `{"type":"paired"}` once the device joined, then binary records relayed unchanged (end to end encrypted, at most 16 400 bytes each); refused before anything is relayed otherwise.
     The hub closes it with 1008 once the connecting key is revoked or its session ended (audit reason `key_ended`)
 - Endpoint: `POST /v1/vnc/{request}/passes`
-  - Right: user (owner) of an active `vnc.open` root the user signed, and never an agent, local or hosted (`403 forbidden` at the gate, `agent_hub.agents.scope.EXCEPTIONS`)
+  - Right: user (owner) of an active `vnc.open` root the user signed, and no agent yet, local or hosted (`403 forbidden` at the gate, `agent_hub.agents.scope.EXCEPTIONS`; a defect to be opened, ADR-4749 section 4, D1)
   - Request → Response: `{}` → `{pass,expires_in}`: a pass to this one screen for the helper on the person's computer (ADR-106 §3a), 32 random bytes, valid for 60 seconds and one use; a new one replaces the one before; the hub keeps only its SHA-256, in memory
   - The helper opens `GET /v1/vnc/{request}` with it: a key of the same user, also an agent's with its own identity, that presents the unused pass in the header `Agent-Screen-Pass` holds the client's end; the pass is used up, and a wrong one is refused before anything is relayed
 - Endpoint: `GET /v1/sessions/{session}/terminal/{request}` (WebSocket)
@@ -6570,6 +6574,7 @@ The end of a standstill does not wait for that job: the hub judges it on its not
     `reason` is `no_task`, `run_under_way`, `not_read`, `lists_not_read`, `lists_moved`, `start_failed` or `no_pass` (ADR-2852 point 2)
     `given_up:{total, rows:[{repo, alias, list, entry, due_at, tries, reason, number}]}` are the rows of develop within the lead time, or too old already, that need a person, as the hub stored them: how many, and ten per page, the first that is too old first; `due_at` is when the row is too old;
     `reason` `to_merge` with `tries` 0: the new result waits in the open pull request `number`, to be merged by `due_at`; `lists_refused` and `lists_not_read`: no run can start, because the hub refused a list of develop or has not read them for 15 minutes since the row was due, `number` null;
+    `not_placed`: the run of the row is under way, but no device took its VM for an hour; the hub goes on trying, `tries` counts this run, `number` null;
     for every other row the hub starts no further run, and `number` is null unless the pull request with its last result is still open;
     `given_from` is the `next_given_from` of the page before, a place in the stored rows (1 to 999999, any other value `400 request_invalid`); `next_given_from` is null on the last page;
     `reason` is else why the last run did not renew it: `no_room`, `too_late`, `not_finished`, `not_entered`, `not_merged`, `pull_closed`, `not_taken`, `stopped`, or the reason of the run or of its VM (ADR-2852, "The renewal between the nights")
@@ -6739,6 +6744,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     `overflowed_sessions` (ADR-064 §1a, main sessions only, whatever is offered or refused): the task's sessions that failed `context_overflow`, none of whose checkpoints the runner restores, cached ones included;
     `context.family` (ADR-791): the provider family of the checkpoint's conversation, so the runner starts a new conversation (`model_family_changed`) when the restoring session is bound to the other family; `restore_reports: true`: this hub reads `restored_object` of a failed `session_transition` (outbox object below), and a runner sends that field only to a hub that sends this one;
     `transition_resets: true`: this hub takes null for `agent_version` and `model_id` of a `session_transition`, and a runner sends null only to a hub that sends this one;
+    `starts_ahead: true`: this hub takes the steps of a start before the older items of the device's outbox (`ahead` of `POST /v1/device/outbox`, ADR-048), and a runner sends them ahead only to a hub that sends this one;
     `prompt_queue` (KOR-46, §4.6.4): pending prompts of this device's sessions received from the author's agent and those whose withdrawal is requested - its presence tells the runner that the hub takes `triggered_by` and `session.prompt_withdrawn`;
     ADR-081 (KOR-50): `sessions[]` also carry `fallback:{own_to_dfx,operator_to_platform}` (the owner's settings) and `model_consent` (the task's consent); `dfx_keys` only for the elected issuer, `dfx_key_held` only for an org device (one per organization it serves);
     a runner sends the items and fields of ADR-081 only to a hub whose state carries `model_fallback.api >= 1` and the cause `renewed` of `session.model_switched` (HOT-26) only with `model_fallback.api >= 2` and the cause `github_quota` of `session_wait` (HOT-52) only with `model_fallback.api >= 3` and its cause `model_retry` (FIX-02 amendment 2026-12-11) only with `model_fallback.api >= 4`;
@@ -6867,7 +6873,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     `GET /v1/device/state` carries `platform_join?:[{org_id,platform_seq,log_head}]` (up to 50 organizations with platform access in which the device was never a principal, or that it joined by itself and is no longer assigned to, and whose active devices announced `log.platform_join` and `log.org_assign`; only for a platform device that announced `log.platform_join`, left out while empty)
 - Endpoint: `POST /v1/device/outbox`
   - Right: device (+ item rights)
-  - Request → Response: `{items:[{origin_seq,item_kind,body}],needs?}` (≤ 500 items, ≤ 4 MiB; pushes paced per device by a token bucket of one push per 100 ms with a reserve of 10 pushes, beyond it `429 rate_limited` with `Retry-After: 1`, ADR-048) → `{acked_through,results:[{origin_seq,status:"ok"|"replayed"|"rejected"|"reseal",error?,state?}]}` (`state`:
+  - Request → Response: `{items:[{origin_seq,item_kind,body}],needs?,ahead?}` (`ahead`: the steps of one start before the older items, below;
+    ≤ 500 items, ≤ 4 MiB; pushes paced per device by a token bucket of one push per 100 ms with a reserve of 10 pushes, beyond it `429 rate_limited` with `Retry-After: 1`, ADR-048) → `{acked_through,results:[{origin_seq,status:"ok"|"replayed"|"rejected"|"reseal",error?,state?}]}` (`state`:
     the hub's session state of a refused `session_transition`, HOT-44)
   - `needs` (`["ticks"]`, optional): what the hub must take to read the items (contracts/changes/ADR-062-needs-of-a-push.md).
     A hub that does not know the field or a name in it refuses the push with `400 request_invalid` and stores nothing.
@@ -8298,6 +8305,11 @@ except that an item never stored before may be resent with new bytes after `rese
 An `event` item whose only
 failure is E6 (`epoch_stale`) gets `status:"reseal"`; processing of the batch stops there (`acked_through` =
 previous item) and the runner re-seals it with the current epoch.
+One push stands beside that order (`ahead: true`, `agent_hub.outbox.ahead`, [ADR-048](../adr/048-outbox-push-pacing-start-to-start.md)): the steps `vm_assigning` and `vm_ready` of one session's start, each at most once, ascending and without `resync` (else `400 request_invalid`), sent before older items of the device, in whose outbox they stay as well.
+The hub takes them in one transaction by the rules of `session_transition`, moves no stream position, writes no receipt and asks for no missing item; `acked_through` is the position as it stands.
+A step the hub has already - the same session, state, device time and device - changes nothing: once the session has gone on it is `replayed`, whether it comes with the outbox or ahead again; while the session still stands in that state it is `ok`.
+`replayed` says nothing of the session's present state, which the runner reads from `GET /v1/device/state`.
+A step the state machine refuses names the hub's state as in the outbox; its audit row comes with the item of the outbox.
 An `event` item of kind `workvm.run` or `workvm.state` from an older runner is acknowledged (`ok`) and gets its receipt, but the hub stores no event and writes no audit row for it (rule 3a of `agent_hub.outbox.process`, [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
 The hub stores a batch in consecutive parts, in request order, each complete in one transaction: its events, its other items, their receipts and the stream position (`agent_hub.outbox.process`, rule 2, ADR-1191).
 Events share a part with `operation_transition`, `session_transition`, `child_prompt` and `audit` items (at most 16 of these together), `metrics`, `job_memory`, `runtime` items except those of a dedicated Mac, and `usage` items that book neither a charge nor a cost of a device's key.
@@ -9916,7 +9928,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     the repository is a listed and coordinated core repository of the organization, or, while `pull_records_all_repositories` is on, one it does not list at all (another repository, also one the hub reads only for the overview ⇒ `not_found` reason `repo`);
     the pull request is the task's own (its `hub.core_pull` row names the task as responsible, outside the core repositories its `hub.pull_record_pull` row names the task) or a merged one of another task in the repository of the to-do's pull request of origin (any such repository for a to-do without one), otherwise ⇒ `not_found` reason `pull`;
     the head is the one that row keeps (otherwise ⇒ `params_invalid` reason `head`); a to-do of another task or none ⇒ `not_found`;
-    `task.todo_drop` is always `denied` `rights_denied`: only a person drops a to-do (`POST /v1/tasks/{task}/todos/{todo}/drop`, `agent-platform todo drop`)
+    `task.todo_drop` is always `denied` `rights_denied`: only a person or their agent with full access drops a to-do (`POST /v1/tasks/{task}/todos/{todo}/drop`, `agent-platform todo drop`)
 - `task.complete` towards a hub of `limits.api` 10 carries `task_todo {}`; while the feature `task_todos` is on and the task has an open to-do the hub answers `todo {error: params_invalid, reason: open_todos, open_todos}` and the operation fails naming their count (the second condition of a finished task)
 - Type: `mac.request` / `mac.release` (ADR-325)
   - Params: `{purpose, duration_minutes?, scope?}` / `{scope?}`

@@ -109,6 +109,12 @@ released (`runner.sync scope_released`); when the walk over the batch meets an e
 the later items of its scope move into the scope's queue (`runner.sync scope_held`) and the walk starts again, so the
 items of other scopes go out at once. Queues of scopes the device may read no more are discarded by the reconcile
 step of this area (`sync.reconcile`).
+
+Starts ahead (ADR-048, amendment of 2027-01-01): a start waits until the hub took its `vm_ready` (`sync.confirm`), which
+stood behind every older item. While the newest device state names `starts_ahead`, `start_ahead` sends the steps of such
+a start, `vm_assigning` and `vm_ready`, at once in a request of their own with `ahead`. They stay in the outbox with
+their numbers, go with it as well and are answered `replayed` then: the order of the outbox, the acknowledged position
+and every other item are untouched, and a request whose answer is lost costs nothing.
 """
 
 from __future__ import annotations
@@ -249,8 +255,10 @@ class Pusher:
         self.rejected = 0
         # whether the hub takes a null model and version of a session transition (`SyncRuntime.take`)
         self.transition_resets = False
+        # whether the hub takes the steps of a start ahead of the outbox (`SyncRuntime.take`)
+        self.starts_ahead = False
         # the starts that wait until the hub took their `vm_ready` (ADR-2928)
-        self.confirmations = Confirmations(lambda: client.request("GET", STATE_TARGET))
+        self.confirmations = Confirmations(lambda: client.request("GET", STATE_TARGET), ahead=self.start_ahead)
         self._answer_times: deque[float] = deque(maxlen=HEDGE_WINDOW)
         self._last_hedge: float | None = None
         # origin_seq -> refused epoch of items the hub answered with `reseal` (lost on restart: the hub asks again).
@@ -788,6 +796,43 @@ class Pusher:
         body = entry["body"]
         if entry["item_kind"] == resync.SESSION_TRANSITION and body.get("state") == CONFIRMED_BY:
             self.confirmations.answered(str(body.get("session_id")), str(result["status"]), result.get("state"))
+
+    async def start_ahead(self, session_id: str) -> None:
+        """Send the steps of a start that waits for the hub before the items in front of them (module docstring), on a
+        request of its own beside the push that is on the way. The outbox stays as it is and nothing is stored here:
+        without a usable answer the start waits for the outbox, or for the next call."""
+        if not self.starts_ahead or self.fatal is not None:
+            return
+        try:
+            async with self.pool.connection() as conn:
+                pushed = await outbox.pushed_origin_seq(conn)
+                if pushed is None:
+                    return
+                after = max(pushed, self._acked or 0)
+                items = await outbox.starting(conn, self.storage_key, after, session_id)
+            if not items:
+                return
+            wire: list[dict[str, Any]] = [
+                {"origin_seq": item.origin_seq, "item_kind": item.item_kind, "body": item.body} for item in items
+            ]
+            answer = await self.client.request("POST", OUTBOX_TARGET, {"items": wire, "ahead": True})
+            results = answer.get("results")
+            if not isinstance(results, list) or len(results) != len(wire):
+                raise HubTransportError("response_invalid")
+            for entry, result in zip(wire, results, strict=True):
+                if (
+                    not isinstance(result, dict)
+                    or result.get("origin_seq") != entry["origin_seq"]
+                    or result.get("status") not in STATUSES - {"reseal"}
+                ):
+                    raise HubTransportError("response_invalid")
+        except (HubRefusal, HubTransportError, psycopg.Error, CryptoError) as error:
+            code = error.code if isinstance(error, HubRefusal) else type(error).__name__
+            self.line(f"start_ahead_failed session_id={session_id} error={code}")
+            return
+        self.line(f"start_ahead session_id={session_id} items={len(wire)} status={results[-1]['status']}")
+        for entry, result in zip(wire, results, strict=True):
+            self._confirm(entry, result)
 
     @staticmethod
     def _keep(
