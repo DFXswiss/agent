@@ -195,6 +195,7 @@ These raise with what was already done: `credkey.py:595`, `vault.py:514`, `ident
 - U2, `agent-parity.md:1264`, `:1508`, `:1512`, `:1520`, `:1524`, `:1528`, `:1582`: the only command is the raw signed call.
   11-agent-access.md section 8.4 and lines 7 and 8 of the matrix demand an own command for every action.
   Repair: one read command per row and a checked command for saving the pull overview; the test refuses a `done` row that names only `api`.
+  Repaired: `orchestrator show`, `task sessions`, `task ci-runs`, `pulls …`, `pulls overview show|set`, `github owner show|entries`, `pr records` and `pr findings` (`src/agent_platform/pageviews.py`).
 - U3, `agent-parity.md:1276`: approving, closing, reopening and starting a workflow as the person have no command.
   Repair: commands with `--own-account` that call `personacts.give` with that act; the confirmation they share opens with D10 (group C).
 - U9, `relay.py:77`, `:90`, `:114`: the hosted orchestrator is refused `recovery new`, `vnc`, `--vnc`, `--click` and `--from-kas`.

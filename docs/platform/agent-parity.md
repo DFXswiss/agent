@@ -1286,7 +1286,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: hosted-orchestrator-open
   - Screen: screens/orchestrator (the menu entry "Orchestrator": the user's one hosted orchestrator with its task, session, agent and its `status` computed by the hub - phase, step, since, reason, until, resumable (ADR-320 §1a); closing it is task-close of its task; ADR-320, ADR-763)
-  - Command: `api GET /v1/me/orchestrator` (the same `status`)
+  - Command: `orchestrator show` (the same `status`)
   - State: done
 - Action: hosted-orchestrator-start
   - Screen: screens/orchestrator (opening it finds the user's one hosted orchestrator or creates its task in the private organization on first use - the hub refuses a second one - and approves its session in the background with the unlocked identity of the browser; ADR-320 §2, ADR-763)
@@ -1534,11 +1534,11 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: task-sessions-all
   - Screen: screens/task (the tab "Sessions" with the ten newest and its list page), screens/session (the number in the card "Sessions", the tab "Children" with those one session started): every session of a task page by page, newest first, with the total of the list (#2892)
-  - Command: `api GET /v1/tasks/{task}/sessions`
+  - Command: `task sessions --task --parent --before --page-size --all`
   - State: done
 - Action: task-ci-runs
   - Screen: screens/task (the tab "CI" with the ten newest runs of the platform's own checks and its list page, page by page, newest first, with the total of the list)
-  - Command: `api GET /v1/tasks/{task}/ci-runs`
+  - Command: `task ci-runs --task --before --page-size --events --sort --waiting-run --waiting-before --all`
   - State: done
 - Action: repo-overview
   - Screen: screens/repos (the central repository overview: per core repository open pull requests, drafts, conflicts, red CI, ready to merge, open issues, CI of develop / staging / main, the reader's state, the total row; one repository's pull requests with filters and pages; live; ADR-1035 section 7, ADR-1137 sections 7 and 9; `repo watch`, retired there, has no screen)
@@ -1546,15 +1546,15 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: open-pulls
   - Screen: screens/open-pulls (the landing page of the one entry "Pull Requests" and one repository's open pull requests; a calm page: the chart of the open pull requests over time, the hub's total and the repositories without a count, the first ten repositories of the setting and every one on its sub-page, a dash without a count; live; ADR-1516 sections 4, 5 and 8)
-  - Command: `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-list`, `api GET /v1/orgs/{org}/pulls/open-history`, `api GET /v1/orgs/{org}/pulls/open-all`, `api GET /v1/orgs/{org}/pulls/states`
+  - Command: `pulls counts --org --wg --person --age --page-size --uncounted`, `pulls list --org --repo --after --wg --person --age --all`, `pulls history --org --days --wg --person --age`, `pulls all --org --kind --repo --state --next --wg --person --age --sort --after --page-size --all`, `pulls states --org --after --all`
   - State: done
 - Action: github-owner
   - Screen: screens/github-owner (the overview page of a GitHub owner at `/github/:owner` and its full lists `/tests`, `/endpoints` and `/ignored`: the maintained repositories with their pull requests by state, the CI of their branches, what holds a release, the test runs and endpoints that are red, due, ignored or over their maximum, and what each repository ignores; live; ADR-2895, ADR-3234)
-  - Command: `api GET /v1/orgs/{org}/github/{owner}`, `api GET /v1/orgs/{org}/github/{owner}/entries`
+  - Command: `github owner show --org --owner --page-size`, `github owner entries --org --owner --list --repo --branch --state --after --all`
   - State: done
 - Action: pull-overview-setting
   - Screen: screens/pull-overview (the organization's list of the repositories of that overview, one `owner/name` per line; an admin saves it, a member reads it; ADR-1516 section 1)
-  - Command: `api GET /v1/orgs/{org}/pull-overview`, `api PUT /v1/orgs/{org}/pull-overview --body -`
+  - Command: `pulls overview show --org`, `pulls overview set --org --clear`
   - State: done
 - Action: merge-rules
   - Screen: screens/merge-rules (when the hub merges, per repository and target branch: the first stored rules and their full list; an admin sets one, a member reads them; ADR-1153, amendment of 2026-12-26)
@@ -1608,7 +1608,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: pr-records
   - Screen: screens/github-pull (the records of the platform of one pull request below its links: the stored decision with its blockers, the reviews of the head with their findings on request, the other records of the head and the earlier heads folded; behind the switch `pull_records`; docs/platform/pull-request-records.md)
-  - Command: `api GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`, `api GET /v1/orgs/{org}/records/{record}/findings`
+  - Command: `pr records --org --blockers`, `pr findings --org --record --after --page-size --order --all`
   - State: done
 - Action: task-dates
   - Screen: screens/task, screens/tasks, screens/timeline (the section "Dates" of the task page's detail column and the dates of "Create", WM-22: the start and the due date in words and the hub's overdue state for the reader's day (`GET /v1/tasks/{task}` with `tz`),

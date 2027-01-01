@@ -1532,6 +1532,12 @@ While the hub says on, every answer means what it says: a `404 not_found` is an 
 that does not exist or that the user cannot read.
 The tool holds no switch of its own.
 
+The pages that had only the generic signed call (ADR-4749 section 4, `agent_platform.pageviews`): `orchestrator show`, `task sessions --task [--parent] [--before] [--page-size] [--all]`, `task ci-runs --task [--before] [--page-size] [--events] [--sort newest|oldest] [--waiting-run --waiting-before] [--all]`, `pulls counts|list|history|all|states --org` with the filters of the page (`--wg`, `--person <user_id>|none|hidden`, `--age`), `pulls overview show --org`, `pulls overview set --org <owner/name>...|--clear`, `github owner show --org --owner`, `github owner entries --org --owner [--list] [--repo] [--branch] [--state] [--after] [--all]`, `pr records <owner>/<name>#<n> --org [--blockers]` and `pr findings --org --record [--after] [--page-size] [--order] [--all]`.
+Each asks the route of its row of the [parity matrix](../agent-parity.md) and gives the hub's answer unchanged.
+An option outside the hub's contract is `invalid_argument` before anything is sent, and an answer without its list is `hub_refused` `response_invalid`, never an empty list.
+`--all` follows the hub's cursor for at most 50 pages: the rows of every page in one list, the other fields of the first page, the cursor of the last one and `pages`.
+No command gives an agent a right: the hub judges each request by the key that signed it, so an agent with full access reads what its person reads, and a session, another person's agent and a revoked agent get the hub's refusal as for the generic call.
+
 Milestones (ADR-1049 §11, `agent_platform.milestones`, the twin of the web pages `/o/:org/milestones…`):
 `milestone create --org|--wg --title --goal --target <YYYY-MM-DD> [--time <HH:MM>] [--tz <zone>] --responsible
 <user_id>|me`, `milestone list [--org] [--wg] [--state open|ended] [--task]`, `milestone show --milestone`, `milestone

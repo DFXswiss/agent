@@ -1629,6 +1629,27 @@ agent-platform repo ignore remove --org <org_id> <owner/name>#<n>... # show them
 agent-platform repo ignore list --org <org_id>                       # your ignored pull requests with number and title
 ```
 
+The pages that show lists of the hub each have a command of their own (ADR-4749), so none of them needs the raw call.
+Each checks its options before anything is sent, and `--all` follows the hub's cursor for you: at most 50 pages, `pages` says how many were read, and a cursor that is left is still in the answer.
+An answer without its list is a failure, never an empty list, and a refusal of the hub is the failure of the command.
+
+```sh
+agent-platform orchestrator show                                     # your hosted orchestrator with the status the hub computes
+agent-platform task sessions --task <task_id> [--parent <session_id>] [--all]   # every session of a task, newest first, with the total
+agent-platform task ci-runs --task <task_id> [--sort oldest] [--all] # the runs of the platform's own checks and the checks that wait
+agent-platform pulls counts --org <org_id> [--person <user_id>] [--age 3d]      # open pull requests per repository of the overview
+agent-platform pulls list --org <org_id> --repo <owner/name> [--all] # the open pull requests of one repository of the overview
+agent-platform pulls history --org <org_id> [--days 7]               # the points of the chart of the open pull requests over time
+agent-platform pulls all --org <org_id> [--kind feature] [--state red] [--sort oldest] [--all]   # every open pull request in one list
+agent-platform pulls states --org <org_id> [--all]                   # the stored states outside the core repositories
+agent-platform pulls overview show --org <org_id>                    # the repositories of the overview and when the list was set
+agent-platform pulls overview set --org <org_id> <owner/name>...     # org admins: the whole list at once; --clear stores the empty one
+agent-platform github owner show --org <org_id> --owner <owner>      # the overview page of a GitHub owner
+agent-platform github owner entries --org <org_id> --owner <owner> [--list test-results] [--state red] [--all]   # its lists of test runs and response times
+agent-platform pr records <owner>/<name>#<n> --org <org_id>          # the platform's records of one pull request: decision, blockers, reviews
+agent-platform pr findings --org <org_id> --record <record_id> [--order class] [--all]   # one record with its findings
+```
+
 **When the hub merges** (ADR-1153, amendment of 2026-12-26) is a setting of the organization per repository and target branch, never a constant of the code.
 What `review1`, `both`, no rule and `--pulls` mean for the reviews of a pull request is in `docs/a38.md` of DFXswiss/agent, "Which reviews Ready and a merge need", alone.
 A change counts with the hub's next decision; a merge blocker recorded at the head, conflicts, checks, protected paths, `staging` and `main` keep their conditions.

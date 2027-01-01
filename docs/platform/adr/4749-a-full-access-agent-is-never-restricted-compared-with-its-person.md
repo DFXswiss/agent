@@ -291,10 +291,6 @@ The working rules on who merges into `main` without an order stay as they are (s
   A click an agent sends with `subscriptions check --click` is refused by the tool, or dropped by the device with only a line in its log (`src/agent_runner/login/requests.py:372`).
   The silence is the platform's own defect; that the provider asks for a human is section 6.
   Set by: [E-39](../KONZEPT.md#e-39), ADR-100 section 4 and ADR-1528 section 3; for GitHub and Telegram no decision names the agent.
-- **Without a number, actions the tool reaches only with the raw signed call.**
-  Place: the rows `hosted-orchestrator-open`, `task-sessions-all`, `task-ci-runs`, `open-pulls`, `github-owner`, `pull-overview-setting` and `pr-records` of the parity matrix.
-  Blocks: nothing at the hub; the agent gets none of the checks, names and paging the person's page has.
-  Set by: no decision; group D gives each a command of its own.
 
 ### 5. Superseded decisions
 

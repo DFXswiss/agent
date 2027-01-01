@@ -1704,7 +1704,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     # only from the person's browser (ADR-082 §6.4, ADR-706 §10)
     ("no_device", "no_orchestrator"): (
         "Linking a Telegram account needs the hosted orchestrator, running, connecting or paused, on an execution "
-        "device: start it on the page Orchestrator (`agent-platform api GET /v1/me/orchestrator` shows its status), "
+        "device: start it on the page Orchestrator (`agent-platform orchestrator show` shows its status), "
         "then link again."
     ),
     ("invalid_argument", "invalid_token"): (

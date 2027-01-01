@@ -382,6 +382,19 @@ READS: dict[str, Case] = {
     "telegram ask": "--question 'Which database?' --option PostgreSQL --option SQLite",
     "repo overview": "--org {org} --summary --repo octo-org/demo --since 2026-12-01T00:00:00.000Z",
     "repo watch list": "--org {org}",
+    "orchestrator show": "",
+    "task sessions": "--task {task} --all",
+    "task ci-runs": "--task {task} --sort oldest",
+    "pulls counts": "--org {org} --age 3d",
+    "pulls list": "--org {org} --repo octo-org/Carol",
+    "pulls history": "--org {org} --days 7",
+    "pulls all": "--org {org} --kind feature --sort oldest",
+    "pulls states": "--org {org} --all",
+    "pulls overview show": "--org {org}",
+    "github owner show": "--org {org} --owner octo-org",
+    "github owner entries": "--org {org} --owner octo-org --list test-results",
+    "pr records": "octo-org/Carol#7 --org {org}",
+    "pr findings": "--org {org} --record {unknown}",
     "repo ignore list": "--org {org}",
     "repo merge-rule list": "--org {org}",
     "repo release-branches show": "--org {org}",
@@ -476,6 +489,8 @@ READS: dict[str, Case] = {
 }
 
 ELSEWHERE: dict[str, str] = {
+    "pulls overview set": "one write of a setting the hub fake does not keep; its refusal is the command's failure "
+    "(test_pageviews, test_pageviews_realhub)",
     "pair": "opens the browser of this computer for a passkey (test_pairing, test_register, test_security)",
     "register": "opens the browser of this computer for a passkey (test_pairing, test_register, test_security)",
     "passkey add": "opens the browser of this computer for a passkey (test_pairing, test_register, test_security)",
