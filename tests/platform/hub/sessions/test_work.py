@@ -380,6 +380,15 @@ def test_the_index_of_the_unsettled_sessions_names_what_the_parts_are_read_by() 
     assert f"ON hub.session (task_id)\n  WHERE {work.UNSETTLED_SQL};" in path.read_text(encoding="utf-8")
 
 
+def test_the_index_of_the_resting_sessions_names_what_the_retired_devices_are_read_by() -> None:
+    """As above, for the resting sessions of a retired device whose end is not stored."""
+    read = work.RESTING_UNENDED_SQL.replace("state", "s.state").replace("meaning", "s.meaning")
+    assert read in work.retired_resting_sql() and read in work.retired_resting_sql("%(device)s")
+    (path,) = (Path(migrate.__file__).parent / "migrations").glob("*_session_device_resting.sql")
+    built = f"ON hub.session (device_id, task_id)\n  WHERE {work.RESTING_UNENDED_SQL};"
+    assert built in path.read_text(encoding="utf-8")
+
+
 def test_the_machine_types_are_read_as_work_by_the_statement_of_the_record() -> None:
     sql = work.machine_runs_sql("o")
     assert {name for name in OPERATION_TYPES if f"'{name}'" in sql} == set(work.MACHINE_TYPES)

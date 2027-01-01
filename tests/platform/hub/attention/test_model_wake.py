@@ -184,6 +184,27 @@ def test_at_the_bound_the_stop_is_named_for_a_person(situation: Situation, reaso
     assert _notices(situation) == []
 
 
+def test_a_task_whose_pull_requests_moved_is_settled_at_its_time_as_well(
+    situation: Situation, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5284: the pass that finds the passed time of a continuation also finds that the pull requests of
+    the task moved. The task is settled in that pass like every other, never left `pending` for the comparison."""
+    task, session = _refused(situation, RATE)
+    situation.hub.clock.advance(model_wake.BOUNDS[RATE].total_seconds())
+    situation.step(session, "working", "platform_prompt")
+    situation.step(session, "idle", RATE)
+    situation.hub.clock.advance(30)
+    assert _run(situation) == {"exhausted": 1}
+    situation.hub.clock.advance(60)
+    moved = {UUID(task): attention_jobs.IDLE}
+    monkeypatch.setattr(attention_jobs, "_moved", lambda _connection, _now: moved)
+    attention_jobs.recheck(situation.hub.app.state.hub)
+    found = situation.desk.rows("SELECT state, state_reason, waits FROM hub.task WHERE id = %s", task)
+    assert found == [("idle", RATE, [])]
+    assert situation.kind(task) == ("needs_decision", "model_refused")
+    assert operation_jobs.settle_lagging(situation.hub.app.state.hub) == 0
+
+
 def test_each_class_ends_at_its_own_bound(situation: Situation) -> None:
     """An overload after days of a rate limit is the first of its class; only a day of overloads ends it."""
     _task, session = _refused(situation)

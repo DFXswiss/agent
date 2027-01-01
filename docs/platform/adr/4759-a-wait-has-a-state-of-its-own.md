@@ -210,6 +210,11 @@ An attempt whose lease ends before its start sends no signal either; the compari
 The job that cancels the attempts after a switch-off of the placement of test runs sends `run.placement` for each of their tasks after its commit.
 The comparison also finds a resting task by its sessions (the partial index `session_unsettled`): one whose session waits although no hub derived it yet, and one of which a meaning could not be written because another transaction held the session.
 In both cases the row of the session itself keeps the task in the comparison until the derivation is stored.
+A reader that counts the sessions that work asks the session's own columns beside the stored meaning: a session whose device failed, whose model requests are held or for which no access exists does not work, also while the meaning `work` a writer could not replace still stands on its row.
+So a skipped write never shows work where nobody works, for no time at all.
+A resting session on a retired device has ended for the hub, and the retirement writes the row of the device alone.
+The subscriber of `device.retired` therefore derives the tasks of such sessions too, and the comparison finds them by the partial index `session_device_resting` until the meaning `end` is stored.
+A task whose time of a continuation passed is settled in the pass that finds it, also when its pull requests moved in the same pass: its record then follows its state with what that pass knows of them.
 The first passes after the release bring the stored tasks to the new states, and `attention.recheck` derives every record again whose category and reason only an earlier hub stored.
 
 ### 7. Compatibility
@@ -238,6 +243,7 @@ The first passes after the release bring the stored tasks to the new states, and
 - The migration `20261231131318_task_waits` only widens checks and adds a column with a default, so the previous hub version runs on the new schema.
 - The migrations `20261231161500_session_meaning` and `20261231180000_operation_test_vm` each add a column without a value, so the previous hub version runs on them too.
 - The migration `20270101161500_session_unsettled` adds the partial index of the live sessions that may be more than at rest; it changes no row.
+- The migration `20270101194500_session_device_resting` adds the partial index of the resting sessions whose end is not stored, by device; it changes no row, and the previous hub version runs on it.
 - The migration `20261231131418_task_active` replaces the partial index `task_working` by `task_active`, which holds every task that works, waits or is unknown.
 
 ## Consumers

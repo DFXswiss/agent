@@ -91,7 +91,7 @@ from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.sessions.derive import ACTIVE_TASK_SQL, CONTINUED_TASK_SQL, moded_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, outdated, settle_all
-from agent_hub.sessions.work import UNSETTLED_SQL
+from agent_hub.sessions.work import UNSETTLED_SQL, retired_resting_sql
 
 LOG = logging.getLogger("agent_hub.operations")
 METRIC = "agent_operations_expire_held_total"
@@ -255,15 +255,18 @@ ACTIVE_SQL = (
     f"SELECT x.id FROM (SELECT t.id FROM hub.task t WHERE t.state IN {ACTIVE_TASK_SQL}"
     " UNION SELECT o.task_id FROM hub.operation o WHERE o.state IN ('accepted', 'executing')"
     f" UNION SELECT id FROM hub.task WHERE {CONTINUED_TASK_SQL}"
-    f" UNION SELECT task_id FROM hub.session WHERE {UNSETTLED_SQL}) x"
+    f" UNION SELECT task_id FROM hub.session WHERE {UNSETTLED_SQL}"
+    f" UNION {retired_resting_sql()}) x"
     " WHERE %(after)s::uuid IS NULL OR x.id > %(after)s ORDER BY x.id LIMIT %(page)s"
 )
 """One page of the tasks whose state can go out of date without a write of theirs (`settle_lagging`): those that work,
 wait or are unknown (`task_active`), those with a running operation (`operation_task_running`), those that rest after a
 refusal the platform continues after (`task_model_stopped`, ADR-4686) and those with a live session that may be more
 than at rest or is stored as more (`session_unsettled`): the wait of a resting task no hub derived yet, and a meaning a
-writer skipped because another transaction held the session (`agent_hub.sessions.taskstate`). The literal states are
-those of the partial indexes."""
+writer skipped because another transaction held the session (`agent_hub.sessions.taskstate`). Last those with a resting
+session on a retired device whose meaning `end` is not stored yet (`session_device_resting`,
+`agent_hub.sessions.work.retired_resting_sql`): the retirement writes the row of the device alone, so neither index
+above holds such a session. The literal states are those of the partial indexes."""
 PAGE = 100
 """The tasks one read of the comparison derives."""
 

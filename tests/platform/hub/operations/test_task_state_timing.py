@@ -284,6 +284,8 @@ def test_the_statements_that_follow_a_device_and_a_batch_under_the_audit_lock_at
             assert name == "ACTIVE_SQL" or "session_ping_due" in plan, plan
             # the waits and the skipped meanings of resting tasks by their own index, never from every live session
             assert name != "ACTIVE_SQL" or "session_unsettled" in plan, plan
+            # and the resting sessions of the retired devices by theirs (the hub has no retired device here)
+            assert name != "ACTIVE_SQL" or "session_device_resting" in plan, plan
             # never from the sessions the device ever had; a device without a session has none to walk, and there the
             # planner may read the empty range of `session_device` first
             assert name.endswith("(no session)") or "session_device " not in plan, plan

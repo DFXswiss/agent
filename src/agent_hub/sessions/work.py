@@ -388,6 +388,28 @@ writer derived yet, and of a meaning that could not be written while another tra
 (`agent_hub.sessions.taskstate`, `_KEEP_ALL`): the outdated meaning itself keeps the task found until it is written."""
 
 
+RESTING_UNENDED_SQL = "state IN ('idle', 'suspended') AND meaning ->> 'kind' IS DISTINCT FROM 'end'"
+"""SQL over a `hub.session` row: it rests and its stored meaning does not say that it ended - the predicate of the
+partial index `session_device_resting` (`device_id`, `task_id`). On a retired device such a session has ended for the
+hub (`changed_meanings`), and neither its own columns nor its meaning put it into `session_unsettled`: the retirement
+is written to the row of the device alone. By this index the subscriber of the retirement and the comparison of the
+operations' job find its task until the meaning `end` is written (`retired_resting_sql`)."""
+
+
+def retired_resting_sql(device: str | None = None) -> str:
+    """SQL, the tasks with a resting session whose meaning `end` is due because its device was retired
+    (`RESTING_UNENDED_SQL`): of the device whose ID is the SQL expression `device`, else of every retired device. A
+    closed task is none of them, since nobody derives it. The rows of `hub.device` are few, and each retired device
+    costs one probe of `session_device_resting`, which is empty for it once its sessions are settled."""
+    resting = re.sub(r"\b(state|meaning)\b", r"s.\1", RESTING_UNENDED_SQL)
+    of_device = "" if device is None else f" AND d.id = {device}"
+    return (
+        "SELECT s.task_id FROM hub.device d JOIN hub.session s ON s.device_id = d.id"
+        f" AND {resting} JOIN hub.task t ON t.id = s.task_id AND t.state <> 'closed'"
+        f" WHERE d.retired_at IS NOT NULL{of_device}"
+    )
+
+
 def parts_sql(task: str) -> str:
     """SQL, two columns of JSON arrays (NULL for none) of the task whose ID is the SQL expression `task`: its live
     sessions that are more than at rest, and every operation of it that has not ended, however many wait beside it: one

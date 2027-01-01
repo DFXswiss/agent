@@ -45,6 +45,7 @@ from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.notifications import signals as worker
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, settle_all
+from agent_hub.sessions.work import retired_resting_sql
 
 LOG = logging.getLogger("agent_hub.sessions")
 BATCH = 10
@@ -69,6 +70,10 @@ primary key: the materialized part keeps the planner from starting at every sess
 (`session_device`), which grows with the device's history, and the lookup of its own for each (`OFFSET 0`) keeps it from
 joining them with a scan of every session of the hub, which it took for a few hundred of them
 (`tests/platform/hub/operations/test_task_state_timing.py` holds the plan and measures it)."""
+RETIRED_RESTING = f"{retired_resting_sql('%(device)s')} ORDER BY 1"
+"""The tasks with a resting session on the device once it is retired (`agent_hub.sessions.work.retired_resting_sql`,
+the partial index `session_device_resting`): such a session has ended for the hub, and no part of its task says so.
+Nothing is read for a device that is not retired, so its presence costs a lookup of its own row."""
 _lock = threading.Lock()
 _pending: set[UUID] = set()
 """The devices and tasks whose states a queued piece of work has yet to read (module docstring)."""
@@ -91,9 +96,12 @@ def follow_tasks(context: Any, tasks: Sequence[UUID], failed: str) -> None:
 
 
 def follow_device(context: Any, device_id: UUID) -> int:
-    """Derive again the tasks with a part on the device; how many tasks it looked at."""
+    """Derive again the tasks with a part on the device, and those with a resting session on it once it is retired
+    (`RETIRED_RESTING`); how many tasks it looked at."""
     with context.pool.connection() as connection:
-        tasks = [row[0] for row in connection.execute(DEVICE_TASKS, {"device": device_id}).fetchall()]
+        found = {row[0] for row in connection.execute(DEVICE_TASKS, {"device": device_id}).fetchall()}
+        found.update(row[0] for row in connection.execute(RETIRED_RESTING, {"device": device_id}).fetchall())
+    tasks = sorted(found)
     follow_tasks(context, tasks, f"follow_device_failed device={device_id}")
     return len(tasks)
 
