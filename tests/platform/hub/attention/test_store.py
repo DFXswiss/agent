@@ -588,9 +588,9 @@ def test_every_reader_of_the_inputs_has_a_transaction_without_compilation(
 ) -> None:
     """`pulls.NO_JIT` holds for the transaction alone: in autocommit it ends before the statement it is for. The writers
     of a task, each job that reads the inputs and the supervision, run as the hub runs them, have both the transaction
-    and the setting when the statement is sent. `test_inputs_timing.py` measures the reads that way. A job that looks for
-    its tasks itself gets one right before it runs: the scheduler's pass after a new task derives the record of every
-    waiting one, so a task inserted earlier may have nothing left to read."""
+    and the setting when the statement is sent. `test_inputs_timing.py` measures the reads that way. A job that looks
+    for its tasks itself gets one right before it runs: the scheduler's pass after a new task derives the record of
+    every waiting one, so a task inserted earlier may have nothing left to read."""
     context = situation.hub.app.state.hub
     wg, owner = situation.desk.wg, situation.scene.writer.id
     task, session = situation.working()
