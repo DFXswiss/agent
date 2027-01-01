@@ -2,10 +2,10 @@
 
 The job runs each step in a short transaction of its own (`agent_hub.requests.jobs`), so it never holds a lock while it
 waits for another one: a credential write of an organization (`PUT /v1/device/credentials/{org}/{kind}`) holds the
-organization's row `FOR UPDATE` before it appends its audit row, as does an append of the platform log
-(`agent_hub.platform.log.append`); the job's eligibility decision reads that row `FOR SHARE` for a request about the
-organization's subscription. Neither these nor a transaction that takes the two locks the other way round deadlocks
-with the job, and a decided request that expires meanwhile keeps its state `expired`.
+organization's row `FOR NO KEY UPDATE` before it appends its audit row, and an append of the platform log holds it
+`FOR UPDATE` before its own (`agent_hub.platform.log.append`); the job's eligibility decision reads that row `FOR SHARE`
+for a request about the organization's subscription. Neither these nor a transaction that takes the two locks the other
+way round deadlocks with the job, and a decided request that expires meanwhile keeps its state `expired`.
 """
 
 from __future__ import annotations
