@@ -129,7 +129,7 @@ def test_the_default_never_fails_a_creation_of_an_agent_that_acts_as_a_session(
     on.override("r_task_create", as_session)
     seen = len(on.requests)
     code, created = tool.run("task", "create", "--wg", wg, "--text", "Build it")
-    assert code == 0, created
+    assert (code, [item["step"] for item in created["refused"]]) == (1, ["mode"]), created  # the mode it left out
     assert _created_modes(on) is None
     assert _posts(on, seen) == 2  # the refused one created nothing, the second one the task
     seen = len(on.requests)
@@ -170,7 +170,7 @@ def test_the_default_s_second_request_uploads_no_file_twice(
 
     on.override("r_task_create", as_session)
     code, created = tool.run("task", "create", "--wg", wg, "--text", "Look", "--attach", "ref")
-    assert code == 0, created
+    assert (code, [item["step"] for item in created["refused"]]) == (1, ["mode"]), created
     assert len(store.commits) == 2  # each file once
     assert len(store.chunks) == 2
     first, second = [json.loads(r.raw) for r in on.requests if (r.method, r.path) == ("POST", "/v1/tasks")]
@@ -207,7 +207,8 @@ def test_a_setting_that_cannot_be_read_creates_the_task_without_the_default_and_
     capsys.readouterr()
     seen = len(on.requests)
     code, created = tool.run("task", "create", "--wg", wg, "--text", "x", "--mode", "test")
-    assert code == 0, created
+    assert (code, created["error"]) == (1, "partly_refused"), created
+    assert [item["step"] for item in created["refused"]] == ["default_modes"]
     assert _created_modes(on) == ["test"]
     assert _posts(on, seen) == 1
     assert created["warning"] == {"code": "default_modes_unread", "read_error": code_named}

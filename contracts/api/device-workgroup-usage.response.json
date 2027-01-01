@@ -149,6 +149,9 @@
           "state": {
             "$ref": "../common.json#/$defs/session_state"
           },
+          "meaning": {
+            "$ref": "../common.json#/$defs/session_meaning"
+          },
           "model_id": {
             "anyOf": [
               {

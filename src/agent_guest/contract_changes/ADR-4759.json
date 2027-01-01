@@ -1,0 +1,9 @@
+{
+  "summary": "The reads of tasks may name the task states pending and unknown, and a session in get_context, get_task and get_usage what it does in meaning (ADR-4759).",
+  "parts": [
+    "contracts/common.json#/$defs/session_meaning",
+    "contracts/common.json#/$defs/task_state",
+    "contracts/common.json#/$defs/wait_cause",
+    "contracts/mcp/objects.json"
+  ]
+}
