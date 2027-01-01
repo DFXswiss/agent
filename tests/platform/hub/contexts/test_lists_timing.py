@@ -212,7 +212,8 @@ def test_every_page_of_the_ci_runs_of_a_task_stays_below_the_maximum(
     assert waiting_read(owner, waits._FIRST, task=source, wg=wg) == size + 1
     assert waiting_read(owner, waits._NEXT, task=source, wg=wg, before=deep) == size
     of_run = explained(owner, waits._RUN_FIRST, task=source, wg=wg, run=run)
-    assert "ci_placement_check" in of_run and "Seq Scan on ci_" not in of_run, of_run
+    assert "ci_placement_check" in of_run, of_run
+    assert "Seq Scan on ci_" not in of_run, of_run
     # one task bears the whole queue: the most checks a page can be picked from
     with migrated_db.admin() as admin, admin.transaction():
         volume.ci_waits_of_one(admin, source)
@@ -252,5 +253,6 @@ def waiting_read(owner: psycopg.Connection[Any], statement: str, **given: Any) -
     plan = explained(owner, statement, **given)
     read = re.search(r"ci_placement_waiting on ci_placement p .*actual .*rows=(\d+)", plan)
     assert read is not None, plan
-    assert "Rows Removed by Filter" not in plan and "Seq Scan on ci_" not in plan, plan
+    assert "Rows Removed by Filter" not in plan, plan
+    assert "Seq Scan on ci_" not in plan, plan
     return int(read[1])
