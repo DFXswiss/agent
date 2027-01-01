@@ -350,8 +350,9 @@ Notes:
    While the guard is slow (below `SLOW_BELOW`), one build reads at a time and only changes are built.
    The builds read in the lane `read` of the hub's meter, REST (resource `core`) except the merge settings of H-115 (resource `graphql`), and the floors of the executors' lanes do not hold them; only the guard's `PAUSE_BELOW` and GitHub's rate limits do.
    Amended on 2026-12-24 (follow-up of #2576): with the client of the one App of DFX Agent, whose requests are synchronous, one build reads at a time (`hubfacts.at_once`), and each call of `build_due` starts new builds for at most `PASS_S` 30 s.
-   The code-bearing answers fixed by their own SHAs - the commits and comparisons of two SHAs (H-35, H-37, H-38, H-41, H-48, H-51, H-54) - are kept across passes without any patch (`hubfacts.SETTLED`).
+   The code-bearing answers fixed by their own SHAs - the commits and comparisons of two SHAs (H-35, H-37, H-38, H-41, H-48, H-51) - are kept across passes without any patch (`hubfacts.SETTLED`).
    They are counted reads without an ETag; a rebuild of a head that did not move now sends none of them.
+   The two comparisons of H-54 name the base branch, not a SHA, so no answer of them is kept and every build of a conflicting coordinator pull sends both.
    Amended on 2026-12-26 (#3054): the files of a pull (H-16, H-33, H-46) come from the comparison of its base's and its head's SHA, read once per pair and then kept as paths, states, SHAs and counts, without any code (`hubfacts.AppRead._pull_files`).
    GitHub's own list is read as before, one counted read per page of 100 entries and rebuild (three for 300 entries).
    It is read for a fork and for `COMPARE_FILES` 300 counted files or more, where no comparison is asked for the files (since #4289 exactly 300 as well).

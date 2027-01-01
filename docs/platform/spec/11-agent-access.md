@@ -1223,6 +1223,8 @@ commands and options as `agent-platform <group> --help` lists them):
     a task that works or waits is `task_needs_person` as well while its record asks a person, and `task_unknown` while the device its wait depends on is silent;
     the reason `model_quota_exhausted` alone holds nothing: it stays on a `suspended` session after the hub lifted its wait (2026-12-19);
     a task that neither failed nor is closed nor names the reason it waits for is `session_start_undecided`, before any other finding of it, while one of its sessions has been `requested` for more than 30 seconds although an online device has it, or while its main session has no device and names no reason;
+    an automatic attempt (the task's reason `recovering`) counts likewise from its time on (`recovery_not_before`);
+    `starts_unmeasured` (check `platform`, also without `--task`) for a platform admin while the alert rule `agent-hub-start-unmeasured` fires: the hub no longer looks for such starts (08-monitoring.md section 4);
     `access_decisions_late` (check `access`, also without `--task`) while `access_decisions` of `GET /v1/me` names a decision open for more than 60 seconds that has not failed: the platform is late with the live sessions' subscriptions, no start waits for it (ADR-818 section 6)
 - Command: `models [--org]`, `task model --task --model <model_id|default>`, `task create|start --model`, `window new --model` (ADR-641)
   - Effect: the task's model: `models` prints the hub's one list (`GET /v1/orgs/{org}/models`; without `--org` the only organization, else `org_ambiguous`): the default of the settings, every model of the list with label, `model_id`, its `provider_family` as the hub names it (null when the hub names none or a malformed one;

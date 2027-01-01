@@ -2389,10 +2389,13 @@ def test_a_late_pull_request_nothing_explains_is_judged_beside_those_something_d
     ]
 
     def look(late: list[Any]) -> str:
-        """What the hub logs when `late` wait, the longest first."""
+        """What the hub logs when `late` wait, the longest first. As in the reader, which measures again and again, a
+        measurement before the changes found none of them: a wait counts from there on at the earliest."""
         hubfacts.reset()
-        answer = SimpleNamespace(fetchall=lambda: late)
-        hubfacts.look(cast(Any, SimpleNamespace(execute=lambda *_asked: answer)), now, [ident])
+        answers = iter([SimpleNamespace(fetchall=list), SimpleNamespace(fetchall=lambda: late)])
+        connection = cast(Any, SimpleNamespace(execute=lambda *_asked: next(answers)))
+        hubfacts.look(connection, now - timedelta(seconds=1000), [ident])
+        hubfacts.look(connection, now, [ident])
         return process.notes.errors[-1][1]
 
     logger = logging.getLogger("agent_hub")
@@ -2845,7 +2848,7 @@ def _cursor(kind: type[Any] = timing.TimedCursor, *, autocommit: bool = True, bl
     """A cursor without a server: of a connection in autocommit, inside a transaction block with `block`."""
     status = pq.TransactionStatus.INTRANS if block else pq.TransactionStatus.IDLE
     pgconn = SimpleNamespace(pipeline_status=0, backend_pid=7, transaction_status=status)
-    found = kind.__new__(kind)
+    found = cast(Any, kind).__new__(kind)
     found._conn = SimpleNamespace(pgconn=pgconn, autocommit=autocommit, prepare_threshold=said.get("threshold", 5))
     found.format = said.get("format", pq.Format.TEXT)
     return found
