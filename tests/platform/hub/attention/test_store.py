@@ -543,6 +543,9 @@ def test_the_inputs_of_a_task_are_read_beside_many_rows_of_another_one(
             for index in ("pr_link_task_open", "pr_link_task_kept", "operation_task_running"):
                 # an index named without this condition would be walked over the rows of every task
                 keys = {key.strip() for scan, key in pairwise(plan.splitlines()) if index in scan}
+                if index == "operation_task_running":
+                    # an instruction to a subagent of the task is found through that subagent (ADR-4686)
+                    keys.discard("Index Cond: (task_id = c.task_id)")
                 assert keys == {"Index Cond: (task_id = t.id)"}, (mode, index, plan)
         reads = store.read_inputs_all(admin, [task, other], now)
     # no link of the other task is named, so nothing is known of its pull requests

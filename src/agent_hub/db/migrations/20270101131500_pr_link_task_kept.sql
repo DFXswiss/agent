@@ -1,5 +1,6 @@
 -- 20270101131500_pr_link_task_kept: Partial index that keeps the question for a task's link that is not closed off the scan of hub.pr_link (ADR-1191)
 -- transaction: none
+-- requires: 20261222232441_attention_inputs_open
 --
 -- The attention inputs ask what a close of an idle task may lose (`agent_hub.tasks.pending.unsaved_sql`, ADR-4681): for
 -- a task whose device reported a missing draft, whether it has a link that is not closed, one row in the order of its
