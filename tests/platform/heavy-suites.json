@@ -2873,6 +2873,7 @@
     "src/agent_hub/ghmirror/cireports.py": [
       "tests/platform/hub/cicontrol/test_checkruns.py",
       "tests/platform/hub/contexts/test_mirror_ci_reports.py",
+      "tests/platform/hub/monitoring/test_delivery_reserve.py",
       "tests/platform/runner/ci/test_check_run_life.py"
     ],
     "src/agent_hub/github_calls.py": [

@@ -20,7 +20,7 @@ from tests.platform.hub.pulls.routes.test_pulls_read import _count
 
 Json = dict[str, Any]
 HOUR, DAY = timedelta(hours=1), timedelta(days=1)
-REFUSED = lists.refusal(lists.TESTS, SHA_B)
+REFUSED = lists.mark(SHA_B)
 SCRIPTS = Path(__file__).resolve().parents[5] / "scripts"
 
 
@@ -65,7 +65,7 @@ def held(seed: Seed, repo_id: str, name: str = lists.TESTS, branch: str = "devel
         "path": f"docs/{name}.csv",
         "seen_sha": SHA_A,
         "seen_at": seed.now,
-        "blob_sha": SHA_A,
+        "blob_sha": lists.mark(SHA_A),
         "written_at": seed.now,
         **values,
     }
@@ -77,9 +77,17 @@ def entry(seed: Seed, repo_id: str, name: str, kind: str = lists.TESTS, branch: 
     one."""
     seed.run(
         "INSERT INTO hub.core_list (repo_id, org_id, branch, list, path, seen_sha, seen_at, blob_sha, written_at)"
-        " VALUES (%(repo)s, %(org)s, %(branch)s, %(list)s, 'docs/list.csv', %(sha)s, %(now)s, %(sha)s, %(now)s)"
+        " VALUES (%(repo)s, %(org)s, %(branch)s, %(list)s, 'docs/list.csv', %(sha)s, %(now)s, %(mark)s, %(now)s)"
         " ON CONFLICT DO NOTHING",
-        {"repo": repo_id, "org": seed.org, "branch": branch, "list": kind, "sha": SHA_A, "now": seed.now},
+        {
+            "repo": repo_id,
+            "org": seed.org,
+            "branch": branch,
+            "list": kind,
+            "sha": SHA_A,
+            "mark": lists.mark(SHA_A),
+            "now": seed.now,
+        },
     )
     row = {
         "repo_id": repo_id,
@@ -359,8 +367,9 @@ def test_a_row_is_slow_over_the_maximum_it_names_and_one_that_names_none_over_th
         ({"seen_sha": SHA_B}, "waiting", True),
         ({"blob_sha": None, "written_at": None}, "waiting", False),
         ({"seen_sha": SHA_B, "refused_sha": REFUSED, "refused": "unreadable"}, "refused", True),
-        # refused by a hub that knew other columns: this one reads it once more
+        # refused, or taken over, by a hub of other rules: this one reads it once more
         ({"seen_sha": SHA_B, "refused_sha": SHA_B, "refused": "unreadable"}, "waiting", True),
+        ({"blob_sha": SHA_A}, "waiting", True),
         ({"seen_sha": None}, "gone", True),
         ({"failed_at": 0}, "failed", True),
         (
@@ -369,7 +378,19 @@ def test_a_row_is_slow_over_the_maximum_it_names_and_one_that_names_none_over_th
             False,
         ),
     ],
-    ids=["unread", "none", "current", "waiting", "first", "refused", "other hub", "gone", "failed", "never answered"],
+    ids=[
+        "unread",
+        "none",
+        "current",
+        "waiting",
+        "first",
+        "refused",
+        "refused by another hub",
+        "read by another hub",
+        "gone",
+        "failed",
+        "never answered",
+    ],
 )
 def test_a_list_says_what_the_hub_holds_of_it(
     desk: Desk, seed: Seed, file: dict[str, Any] | None, state: str, counted: bool
@@ -517,7 +538,7 @@ def test_the_lists_on_staging_hold_a_release_into_main(desk: Desk, seed: Seed) -
         {"kind": "entries", "list": lists.TESTS, "red": 1, "due": 2, "never": 1, "invalid": 0},
         {"kind": "list", "list": lists.TIMES, "state": "waiting"},
     ]
-    seed.run("UPDATE hub.core_list SET seen_sha = blob_sha", {})
+    seed.run("UPDATE hub.core_list SET seen_sha = %(sha)s", {"sha": SHA_A})
     assert holds(desk)[1:] == [{"kind": "entries", "list": lists.TIMES, "red": 0, "due": 0, "never": 0, "invalid": 1}]
 
 
@@ -748,7 +769,7 @@ def test_the_table_says_how_the_read_of_the_markers_stands(
         ({}, {"read_failure": "forbidden", "read_failure_at": 0}, ("failed", 0)),
         ({"seen_sha": SHA_B}, {}, ("waiting", 0)),
         (
-            {"seen_sha": SHA_B, "refused_sha": lists.refusal(lists.TIMES, SHA_B), "refused": "unreadable"},
+            {"seen_sha": SHA_B, "refused_sha": REFUSED, "refused": "unreadable"},
             {},
             ("failed", 0),
         ),

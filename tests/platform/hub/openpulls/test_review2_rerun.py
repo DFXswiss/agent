@@ -219,12 +219,14 @@ def test_an_idle_task_told_before_is_told_at_once_of_the_new_review2(ops: Ops) -
 
 
 def _own_with_another_model(ops: Ops) -> Scene:
-    """An idle task with an own pull request whose Review 2 names another model than the decided one."""
+    """An idle task with an own pull request whose Review 2 names another model than the decided one. It is a review
+    record, and the guard runs with the test hub's own switches (`_sweep_with`): the list of the notices judges an own
+    order again with them, so both must count the same Review 2."""
     now = _now(ops)
     task, session = ops.session()
     repo = _opened_by(ops, _pull(ops, task, role=None, name=SERVED), APP)
     _session(ops, session, "idle", now)
-    _review2(ops, repo, now, model=OTHER, author=APP)
+    _review2(ops, repo, now, model=OTHER, author=APP, record=True)
     return Scene(task, session, repo, now)
 
 
@@ -236,10 +238,10 @@ def test_the_first_order_of_a_new_review2_counts_as_a_wake(ops: Ops) -> None:
     _shown(ops, scene, "draft")
     at = scene.ended + LATER
     for _ in range(wakes.MAX_WAKES):
-        assert _sweep(ops, at) == {"notice": 1}
+        assert _sweep_with(ops, at) == {"notice": 1}
         _delivered(ops, session, at)
         at += AGAIN
-    assert _sweep(ops, at) == {"limit": 1}
+    assert _sweep_with(ops, at) == {"limit": 1}
     assert _kinds(ops, scene) == [("notice", "review2_missing")] * wakes.MAX_WAKES + [("limit", "review2_missing")]
     assert [row[3] for row in _orders(ops, repo)] == [PREFERRED] * wakes.MAX_WAKES + [None]
 
@@ -248,7 +250,7 @@ def test_what_comes_before_the_new_review2_is_named_first(ops: Ops) -> None:
     """Red before: the notice left the open step out and ordered Review 2 for a head with a red check."""
     scene = _own_with_another_model(ops)
     _shown(ops, scene, "draft", "checks_red")
-    assert _sweep(ops, scene.ended + LATER) == {"notice": 1}
+    assert _sweep_with(ops, scene.ended + LATER) == {"notice": 1}
     [notice] = _notices(ops)
     assert notice["text"] == pull.text(
         "notice", SERVED, NUMBER, HEAD, PREFERRED, records=True, recorded=True, next_step="checks_red"
@@ -261,9 +263,21 @@ def test_a_check_that_runs_holds_the_order_of_the_new_review2(ops: Ops) -> None:
     """Red before: the session was sent to Review 2 while the light checks of the head ran."""
     scene = _own_with_another_model(ops)
     _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
-    assert _sweep(ops, scene.ended + LATER) == {"left": 1}
+    assert _sweep_with(ops, scene.ended + LATER) == {"left": 1}
     _shown(ops, scene, "draft")  # they passed
-    assert _sweep(ops, scene.ended + LATER) == {"notice": 1}
+    assert _sweep_with(ops, scene.ended + LATER) == {"notice": 1}
+    assert _kinds(ops, scene) == [("notice", "review2_missing")]
+
+
+def test_a_queued_merge_holds_the_first_order_of_the_new_review2(ops: Ops) -> None:
+    """Red before: this order asked only for a step that runs before Review 2, so it woke the session while the merge
+    waited in the queue, which refuses the head and then leaves the step to the session."""
+    scene = _own_with_another_model(ops)
+    _shown(ops, scene, actor="merge", kind="waiting")
+    assert _sweep_with(ops, scene.ended + LATER) == {"left": 1}
+    assert _kinds(ops, scene) == []
+    _shown(ops, scene)  # the queue let it go
+    assert _sweep_with(ops, scene.ended + LATER) == {"notice": 1}
     assert _kinds(ops, scene) == [("notice", "review2_missing")]
 
 

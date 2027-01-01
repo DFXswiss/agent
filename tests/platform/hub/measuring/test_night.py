@@ -11,6 +11,7 @@ import pytest
 
 from agent_hub.features import environment_of
 from agent_hub.measuring import jobs, night, plan, repositories
+from agent_hub.pulls.lists import mark
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.measuring.test_routes import CORE, LISTS, REFUSED, ended, listed, lists, seed, start, stop
 from tests.platform.hub.pulls.routes.support import SHA_B, Seed
@@ -77,7 +78,8 @@ def test_lists_the_hub_does_not_hold_cost_no_night(desk: Desk, seed: Seed) -> No
     seed.run("UPDATE hub.core_list SET seen_sha = repeat('f', 40) WHERE list = 'test-results'", {})
     assert begun(desk) == 0
     assert listed(desk)["runs"] == []
-    seed.run("UPDATE hub.core_list SET blob_sha = seen_sha", {})
+    read = "UPDATE hub.core_list SET blob_sha = %(mark)s WHERE list = 'test-results'"
+    seed.run(read, {"mark": mark("f" * 40)})
     assert begun(desk) == 1
     assert ended(desk) == ("measuring", None)
 
