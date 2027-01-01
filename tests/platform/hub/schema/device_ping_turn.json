@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["round_at", "timestamp with time zone"],
+    ["turn_ends_at", "timestamp with time zone"],
+    ["from_ping", "uuid"],
+    ["to_ping", "uuid"]
+  ],
+  "primary_key": ["device_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "which pings left out of a device's full page its last part shows now, one row per device",
+      "(ADR-4685 section 4, migration 20270101180000_device_ping_turn)"
+    ]
+  }
+}

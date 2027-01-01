@@ -26,7 +26,8 @@ it settles each organization (`settle`) under the same lock. The reads of `agent
   shown as a count of the rest, and a row the hub cannot work out again is kept, with its last facts, only that long:
   then its repository is one of `uncounted` until a pass works out all of it. Meanwhile a new pull request without its
   first row, or a reopened one not worked out since, is in no list and in no figure. `counted_at` is when a pass last
-  worked out every open pull request of the repositories with a current read and checked the figures against the rows.
+  worked out every open pull request of the repositories with a current read and checked the figures against the rows;
+  `settled_at` of each entry is when a pass last checked the figures, also while a repository is behind (`SETTLED`).
   The first save of a setting writes the row (`first`), so a request never works one out.
 - `hub.core_pull_figure`: how many counted rows a scope, an age and a kind hold, in all and per state, next actor,
   repository and without a responsible task (`figures`). The figures of an organization are written in the transaction
@@ -759,6 +760,13 @@ current count either and is none of them. An entry a hub from before stored has 
 next pass of `coordinator.next_steps` stores it."""
 
 
+SETTLED = "settled_at"
+"""The key of each entry of `hub.core_pull_counted.repos` that says when `settle` last checked the totals the page shows
+against the rows. Unlike `counted_at` it moves also while a repository is behind: the totals follow the other ones then,
+and the course over time ends at them (`agent_hub.pulls.course`). An entry a hub from before stored has none, and
+`counted_at` is the time then (`Counted.settled_at`)."""
+
+
 def _uncounted(name: str) -> dict[str, Any]:
     """The entry of a repository of a setting no pass has settled yet: not counted, and one of `uncounted`."""
     return {"name": name, "id": None, "current": False, "worked_at": None, UNCOUNTED: True}
@@ -972,6 +980,8 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
     present = _with_created(present, own)
     before = connection.execute("SELECT repos FROM hub.core_pull_counted WHERE org_id = %s", (org_id,)).fetchone()
     kept = {repo["id"]: repo for repo in before[0] if repo["id"] is not None} if before is not None else {}
+    # never back: a save settles by the time of the last pass (`after_save`), and another pass may have ended since
+    settled = max([now, *(datetime.fromisoformat(repo[SETTLED]) for repo in kept.values() if SETTLED in repo)])
     read = [(one.repo, one.source) for one in present if one.repo is not None and one.current and not one.only_created]
     done = frozenset(worked)
     behind = {repo for repo, source in read if source is CORE and not _whole(connection, repo, done)}
@@ -1002,7 +1012,8 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
         one = {"name": name, "id": _text(repo), "current": current, "worked_at": last}
         more = {"covered": True, **({"only_created": True} if only else {})} if source is COVERED else {}
         # one of the setting without a current count: exactly the entries `uncounted` below counts (`UNCOUNTED`)
-        repos.append({**one, **more, UNCOUNTED: place < asked_for and not current})
+        said = {UNCOUNTED: place < asked_for and not current, SETTLED: settled.isoformat()}
+        repos.append({**one, **more, **said})
     counted_now = [repo["id"] for repo in repos if repo["current"] and "only_created" not in repo]
     mine = [repo for _name, repo, _only in own]
     moved = [
@@ -1024,8 +1035,9 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
 
 
 def _said(repos: Iterable[Mapping[str, Any]]) -> list[tuple[Any, ...]]:
-    """What the reads answer of the entries: `worked_at` moves with every pass and is no news for a page. An entry a
-    hub from before `UNCOUNTED` stored names none, so the first pass after it is news and the pages read again."""
+    """What the reads answer of the entries: `worked_at` and `SETTLED` move with every pass and are no news for a page.
+    An entry a hub from before `UNCOUNTED` stored names none, so the first pass after it is news and the pages read
+    again."""
     return [(repo["name"], repo["id"], repo["current"], repo.get(UNCOUNTED)) for repo in repos]
 
 
@@ -1076,6 +1088,12 @@ class Counted:
     known: bool
     """The hub counts at least one repository, so a figure without a row is a real 0."""
     counted_at: datetime | None
+
+    @property
+    def settled_at(self) -> datetime | None:
+        """When the totals the page shows were last checked against the rows (`SETTLED`)."""
+        times = [datetime.fromisoformat(repo[SETTLED]) for repo in self.repos if SETTLED in repo]
+        return max(times, default=self.counted_at)
 
     def named(self, name: str) -> Mapping[str, Any] | None:
         """The repository `name` (`owner/name` in lower case), None when the setting does not name it."""

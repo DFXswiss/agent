@@ -1267,8 +1267,8 @@ def test_a_kept_end_is_given_up_without_an_attempt_when_the_device_stays_away(op
     ops.desk.offline(ops.device)
     later(ops, steps.OFFLINE_LIMIT.total_seconds() + 1, online=False)
     assert steps.wake_due(context(ops)) == 0
-    assert pings(ops, session) == [("operation.finished", operation, 0, False, "device_offline")]
-    [gave_up] = audit_rows(ops.desk, "session.wake_undelivered")
+    assert pings(ops, session) == [("operation.finished", operation, None, False, "device_offline")]
+    [gave_up]= audit_rows(ops.desk, "session.wake_undelivered")
     assert gave_up[3] == {"step": "operation", "step_id": operation, "reason": "device_offline", "attempts": 0}
     assert record(ops, task) == ("blocked", "wake_undelivered")
     later(ops, 60)
@@ -1689,6 +1689,7 @@ def test_an_end_near_the_edge_of_the_first_pass_falls_out_of_no_later_one(
 # --- the wakes an earlier hub dropped (migration 20270101164500_step_wake_asleep) ---
 
 ASLEEP = Path(migrate.__file__).with_name("migrations") / "20270101164500_step_wake_asleep.sql"
+GIVEN_UP = ASLEEP.with_name("20270101202500_step_wake_given_up_listed.sql")
 
 
 def migrated(ops: Ops) -> None:
@@ -1735,15 +1736,19 @@ def test_a_task_an_earlier_hub_left_asleep_is_woken(ops: Ops) -> None:
     assert steps.wake_due(context(ops)) == 0
 
 
-def test_a_dropped_wake_reaches_its_session_when_the_device_comes_back(ops: Ops) -> None:
+@pytest.mark.parametrize("gave_up", ["this hub", "an earlier hub"])
+def test_a_dropped_wake_reaches_its_session_when_the_device_comes_back(ops: Ops, gave_up: str) -> None:
     """The migration made the wake due without an attempt, and its device is away at that time. Ping and rest are older
-    than an hour, so the hub gives it up at once: the ping is listed all the same, as every row another hub gave up so,
-    and the session gets it once when its device is back."""
+    than an hour, so the hub gives it up at once: the ping is listed all the same, and the session gets it once when its
+    device is back. An earlier hub stored 0 attempts then, which no device is sent: `GIVEN_UP` lists such a row too."""
     task, session, operation = asleep(ops)
     ops.desk.offline(ops.device)
     migrated(ops)
     assert steps.wake_due(context(ops)) == 0
-    assert pings(ops, session) == [("operation.finished", operation, 0, False, "device_offline")]
+    if gave_up == "an earlier hub":
+        ops.desk.execute("UPDATE hub.session_ping SET attempts = 0 WHERE session_id = %s", session)
+        ops.desk.execute(GIVEN_UP.read_text(encoding="utf-8"))
+    assert pings(ops, session) == [("operation.finished", operation, None, False, "device_offline")]
     assert record(ops, task) == ("blocked", "wake_undelivered")
     later(ops, 3600)
     assert steps.wake_due(context(ops)) == 0

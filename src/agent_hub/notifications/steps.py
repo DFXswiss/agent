@@ -48,7 +48,7 @@ purpose (credit, budget, model quota, `watchdog.HOLDS_SQL`; a continuation of a 
 ADR-4686), or its device is offline - after `OFFLINE_LIMIT` the hub gives up with `device_offline`. That holds for the
 first attempt too: a ping written then has none yet (NULL, `_write`), is listed to the device all the same, and the job
 asks for the first time once the session can be woken. A ping the hub gave up stays in the desired state, also one it
-never asked for (attempt 0, `pings.undelivered_read`), so a device that comes back still delivers it, and the next main
+never asked for (NULL again, `_stop_asking`), so a device that comes back still delivers it, and the next main
 session of the task takes it over like that of a session that ended. Everything is stored, so a restart of the hub
 changes nothing.
 
@@ -197,7 +197,8 @@ READ_OPEN_SQL = (
     " AND w.received_at > p.created_at AND (w.at >= p.created_at OR w.received_at - w.at <= %(late)s)"
 )
 """The undelivered pings of a step a read of it proves as told (`session_ping_ref_undelivered`, and for a ping it
-finds the newest turn of its session): those written before the turn the read belongs to, judged like the turn of `_TURN_SQL`."""
+finds the newest turn of its session): those written before the turn the read belongs to, judged like the turn of
+`_TURN_SQL`."""
 TOLD_SQL = (
     "UPDATE hub.session_ping SET delivered_at = %s, next_at = NULL WHERE id = ANY(%s::uuid[]) AND delivered_at IS NULL"
 )
@@ -667,9 +668,11 @@ def _look_again(connection: Connection, ping: UUID, at: datetime | None) -> None
 
 
 def _stop_asking(connection: Connection, ping: UUID, reason: str, now: datetime) -> None:
-    """Never due again here; the task's next main session takes the ping over (`carry`)."""
+    """Never due again here; the task's next main session takes the ping over (`carry`). One without an attempt is no
+    longer only kept (0) but could not be asked for (NULL): no device may have it, so it is listed from now on."""
     connection.execute(
-        "UPDATE hub.session_ping SET next_at = 'infinity', gave_up_at = %s, gave_up_reason = %s WHERE id = %s",
+        "UPDATE hub.session_ping SET next_at = 'infinity', gave_up_at = %s, gave_up_reason = %s,"
+        " attempts = NULLIF(attempts, 0) WHERE id = %s",
         (now, reason, ping),
     )
 
