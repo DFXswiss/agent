@@ -261,26 +261,28 @@ _NOT_ASKED = (
 from being replaced (`vm_retire.pending`)."""
 
 
-async def ask_again(conn: AsyncConnection[Any], session_ids: list[str], *, at: datetime) -> None:
+async def ask_again(conn: AsyncConnection[Any], session_ids: list[str], *, at: datetime) -> int:
     """A commit of these sessions was pushed (`gittree.record_push_of_task`). Of those at rest become due again the ones
     whose workspace held something unsaved - the answer stays until the new one - and the ones whose request is open:
     an export under way may have read the commits before the push, so its request gets the next number and its answer
     counts no more (`_ANSWER`). An ended one whose VM does not run is not asked now (`_NOT_ASKED`): its answer is
-    unknown until the VM runs (`mark_unanswered`) or is deleted."""
+    unknown until the VM runs (`mark_unanswered`) or is deleted. Returns how many sessions have something to do for the
+    export loop, which the caller wakes after its commit (`gittree.saved`)."""
     if not session_ids:
-        return
+        return 0
     resting = f"c.session_id = ANY(%s::uuid[]) AND c.turn_ended AND {_NOT_ORCHESTRATOR.format(column='c.session_id')}"
-    await conn.execute(
+    unasked = await conn.execute(
         "UPDATE runner.context_session c SET workspace_state = NULL, checkpoint_state = 'dropped', last_at = %s"
         f" WHERE {resting} AND c.due_at IS NULL AND c.workspace_state = '{UNSAVED}' AND {_NOT_ASKED}",
         (at, session_ids),
     )
-    await conn.execute(
+    asked = await conn.execute(
         f"UPDATE runner.context_session c SET due_at = LEAST(c.due_at, %s), {_NEXT_REQUEST.format(row='c')},"
         f" attempts = 0, next_at = NULL WHERE {resting}"
         f" AND (c.workspace_state = '{UNSAVED}' OR c.due_at IS NOT NULL)",
         (at, session_ids),
     )
+    return unasked.rowcount + asked.rowcount
 
 
 async def mark_unanswered(conn: AsyncConnection[Any], *, at: datetime, after: timedelta) -> int:

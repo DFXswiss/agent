@@ -7,7 +7,7 @@ refused and audited like every failed inbound check (`runner.inbound_rejected`, 
 the event as received with the author's signing key from the verified log at `lh`. A duplicate that waits for its
 original finds a stored result at its next poll. The result of a `github.push` also saves the commits it names for the
 sessions of its task on this device (`contexts.gittree.record_push_of_task`): the task may have moved to another device
-before it pushed what it made here.
+before it pushed what it made here. Once that is committed the export loop asks those sessions again (`result_kept`).
 """
 
 from __future__ import annotations
@@ -86,7 +86,14 @@ async def keep_result(context: Any, conn: AsyncConnection[Any], event: VerifiedE
         )
 
 
+def result_kept(context: Any, event: VerifiedEvent) -> None:
+    """The result of a push is kept: the sessions here whose commits it saved are asked now (`gittree.saved`). A push of
+    a task without a session here costs one round that finds nothing."""
+    if results.valid(event.header, event.body) and results.pushed(event.header, event.body) is not None:
+        gittree.saved(context)
+
+
 CONSUMERS = [
     Consumer("operations.settings", frozenset({"settings.workgroup"}), keep_settings),
-    Consumer("operations.results", frozenset({"operation.result"}), keep_result),
+    Consumer("operations.results", frozenset({"operation.result"}), keep_result, committed=result_kept),
 ]

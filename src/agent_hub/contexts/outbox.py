@@ -51,6 +51,9 @@ covers, and a greater one (`terminal_attaches`, `agent_hub.terminal.routes`) kee
 proves neither: it is of an older runner, and its task is not closed on it. A subagent's session is refused. The rules
 that close a task read it (`agent_hub.tasks.pending.unsaved_sql`), and a close that waited for the report is looked at
 right after the commit (`_WAITED`, `completion.report_holds`).
+
+After the base handler of `vm_state` it tells the deletion of a VM (`vm.deleted`, after the commit): the files of the
+main sessions on it are gone, so an earlier one holds its task no more (`agent_hub.tasks.signals`).
 """
 
 from __future__ import annotations
@@ -63,11 +66,12 @@ from functools import partial
 from typing import cast
 from uuid import UUID
 
+from agent_hub import signals
 from agent_hub.attention import store as attention
 from agent_hub.errors import HubError
 from agent_hub.jobs import wake
 from agent_hub.outbox.base import Handler, ItemContext, moment
-from agent_hub.outbox.bodies import AuditBody
+from agent_hub.outbox.bodies import AuditBody, VmStateBody
 from agent_hub.sessions import rows
 from agent_hub.tasks import completion, looks
 from agent_hub.tasks.pending import REST
@@ -216,4 +220,10 @@ def audit(item: ItemContext, body: AuditBody) -> None:
     session_rest(item, body)
 
 
-HANDLERS: Mapping[str, Handler] = {"audit": audit}
+def vm_state(item: ItemContext, body: VmStateBody) -> None:
+    """Tell the deletion of a VM after the commit (module docstring)."""
+    if body.state == "deleted":
+        item.after.append(partial(signals.emit, "vm.deleted", vm_id=body.vm_id))
+
+
+HANDLERS: Mapping[str, Handler] = {"audit": audit, "vm_state": vm_state}

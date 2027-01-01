@@ -411,8 +411,10 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         await gittree.record_push(conn, ctx.session.id, branch, sha)  # a base for checkpoints now (HOT-37)
         # an earlier session that made the commit rests: its answer is asked again (ADR-4681 section 8), and so is that
         # of this one, whose turn may have ended before the push did
-        await _save(ctx, conn, branch, {sha})
-        await context_store.ask_again(conn, [ctx.session.id], at=datetime.now(UTC))
+        made = await _save(ctx, conn, branch, {sha})
+        asked = await context_store.ask_again(conn, [ctx.session.id], at=datetime.now(UTC))
+    if made or asked:
+        gittree.saved(ctx.context)
     commits: list[dict[str, Any]] = []
     # every commit of the task, also those made on another device before the session moved
     operation = ctx.operation
@@ -449,13 +451,16 @@ async def _save_under(
     branch does not (`_ahead`; also after a repeated attempt, which finds the branch moved and brings none)."""
     under = {str(item["sha"]) for item in commits} | set(ahead or ())
     async with store_session(ctx.context.pool) as conn:
-        await _save(ctx, conn, branch, under)
+        made = await _save(ctx, conn, branch, under)
+    if made:
+        gittree.saved(ctx.context)
 
 
-async def _save(ctx: OperationContext, conn: AsyncConnection[Any], branch: str, commits: set[str]) -> None:
-    """The commits are saved for every session of the task here (`gittree.record_push_of_task`)."""
+async def _save(ctx: OperationContext, conn: AsyncConnection[Any], branch: str, commits: set[str]) -> list[str]:
+    """The commits are saved for every session of the task here (`gittree.record_push_of_task`); the sessions that made
+    one of them."""
     session, now = ctx.session, datetime.now(UTC)
-    await gittree.record_push_of_task(conn, session.task_id, branch, commits, wg_id=session.wg_id, at=now)
+    return await gittree.record_push_of_task(conn, session.task_id, branch, commits, wg_id=session.wg_id, at=now)
 
 
 BOUNDARIES_MAX = 4

@@ -7,14 +7,19 @@ looks`) and nobody waits for its hourly look.
   whose work or name is in it (`hub.core_pull_task`);
 - `pr_link.ended` (`wg_id`, `epoch`, `tag`): the end of a pull request of any repository was stored with its link; the
   tasks that took part in it (`hub.pr_involvement`);
-- `task.mode` (`task_id`): a working mode of the task changed.
+- `task.mode` (`task_id`): a working mode of the task changed;
+- `vm.deleted` (`vm_id`; `agent_hub.contexts.outbox`, after the report of the device) and `device.retired`
+  (`device_id`): the VMs are gone with every file on them, so an earlier main session there holds its task no more
+  (`agent_hub.tasks.pending`, ADR-4681 section 8). The attention record of each idle task that had a main session on
+  them is derived again at once, and a report of its agent that waited for this is booked (`Deletions`).
 
 One statement per event kind reads the tasks by an index of the event's own key, on the notification worker
 (`agent_hub.notifications.signals`), so no request waits for it. Only a key that is not pending queues a piece of work,
 so a pull request or a device that changes often costs one read, not one per signal. A task without an open to-do that
 rested for less than `REST` is left out: the pass that closes it looks at it by itself when that time ends. One with an
 open to-do is named however short it rested: the pass that wakes it (`agent_hub.supervision.todos`) looks at it by
-itself only until `delivered.RECENT` after `rules.GRACE`, long before `REST`.
+itself only until `delivered.RECENT` after `rules.GRACE`, long before `REST`. The deletion of a VM names every idle task:
+a booked report and the rule of the ended pull requests wait for no such time.
 """
 
 from __future__ import annotations
@@ -25,9 +30,11 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub import signals
+from agent_hub.attention import signals as records
 from agent_hub.db.pool import transaction
+from agent_hub.jobs import wake
 from agent_hub.notifications import signals as worker
-from agent_hub.tasks import looks
+from agent_hub.tasks import completion, looks
 from agent_hub.tasks.pending import REST
 
 _RESTING = "t.state = 'idle' AND (t.open_todos > 0 OR t.state_at <= %(rested)s)"
@@ -50,6 +57,21 @@ LINK_TASKS = (
     f" JOIN hub.task t ON t.id = i.task_id AND {_RESTING}"
 )
 """By the index `pr_involvement_pull`."""
+_ON_VM = (
+    " JOIN hub.session s ON s.vm_id = {vm} AND s.vm_id IS NOT NULL AND s.depth = 0"
+    " JOIN hub.task t ON t.id = s.task_id AND t.state = 'idle'"
+)
+"""The idle tasks of the main sessions on the VM `{vm}`, by the partial index `session_main_vm`."""
+VM_TASKS = (
+    "SELECT DISTINCT t.id, t.open_todos > 0 FROM unnest(%(key0)s::text[]) AS k(vm_id)" + _ON_VM.format(vm="k.vm_id")
+)
+RETIRED_TASKS = (
+    "SELECT DISTINCT t.id, t.open_todos > 0 FROM unnest(%(key0)s::uuid[]) AS k(device_id)"
+    " JOIN hub.device d ON d.id = k.device_id"
+    " JOIN hub.vm v ON v.device_id = d.id AND v.state = 'deleted' AND v.state_at >= d.retired_at"
+    + _ON_VM.format(vm="v.id")
+)
+"""Of the VMs the retirement itself recorded as deleted (`agent_hub.platform.retire`), not of every one before."""
 
 
 class Events[K: tuple[Hashable, ...]]:
@@ -78,13 +100,30 @@ class Events[K: tuple[Hashable, ...]]:
         columns = {f"key{index}": [key[index] for key in keys] for index in range(len(keys[0]))}
         with transaction(context.pool) as connection:
             found = connection.execute(self.statement, {**columns, "rested": context.clock() - REST}).fetchall()
+        self.changed(context, [task for task, _todos in found])
         looks.CLOSES.add(task for task, todos in found if not todos)
         looks.TODOS.add(task for task, todos in found if todos)
+
+    def changed(self, context: Any, tasks: Sequence[UUID]) -> None:
+        """What the event changes of `tasks` before their jobs look at them."""
+
+
+class Deletions[K: tuple[Hashable, ...]](Events[K]):
+    """The end of VMs (module docstring)."""
+
+    def changed(self, context: Any, tasks: Sequence[UUID]) -> None:
+        records.follow(context, tasks)
+        with transaction(context.pool) as connection:
+            booked = any(completion.report_holds(connection, task) for task in tasks)
+        if booked:
+            wake(records.RECHECK)  # the job that books the agents' own reports
 
 
 DEVICES: Events[tuple[UUID]] = Events(DEVICE_TASKS)
 PULLS: Events[tuple[UUID, int]] = Events(PULL_TASKS)
 LINKS: Events[tuple[UUID, int, str]] = Events(LINK_TASKS)
+VMS: Events[tuple[str]] = Deletions(VM_TASKS)
+RETIRED: Events[tuple[UUID]] = Deletions(RETIRED_TASKS)
 
 
 def on_presence(_name: str, ids: Mapping[str, Any]) -> None:
@@ -106,8 +145,18 @@ def on_mode(_name: str, ids: Mapping[str, Any]) -> None:
     looks.TODOS.add([task])
 
 
+def on_deleted(_name: str, ids: Mapping[str, Any]) -> None:
+    VMS.tell((str(ids["vm_id"]),))
+
+
+def on_retired(_name: str, ids: Mapping[str, Any]) -> None:
+    RETIRED.tell((UUID(str(ids["device_id"])),))
+
+
 SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {
     "device.presence": [on_presence],
+    "device.retired": [on_retired],
+    "vm.deleted": [on_deleted],
     "pulls.changed": [on_pull],
     "pr_link.ended": [on_link],
     "task.mode": [on_mode],
