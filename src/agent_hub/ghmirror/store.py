@@ -391,7 +391,8 @@ def note_reason(
 @dataclass
 class Applied:
     """What `apply` did: the tables in which it opened a tie's reason (counted `tie` by table), and the pull requests it
-    wrote a first row of (GitHub's ID of the repository and the number), whose author the hub knows from now on."""
+    wrote a first row of or a merge with its commit (GitHub's ID of the repository and the number): the hub knows the
+    author from now on, or the commit a merge request may wait for."""
 
     ties: list[str] = field(default_factory=list)
     pulls: list[tuple[int, int]] = field(default_factory=list)
@@ -619,7 +620,7 @@ def _pull(step: _Step, pull: PullFact) -> None:
                 step.delivery.received_at,
             ),
         )
-    if decision == INSERT:
+    if decision == INSERT or (decision in WRITES and pull.merged and pull.merge_sha is not None):
         step.applied.pulls.append((pull.repository_id, pull.number))
     step.settle(subject, decision)
 
