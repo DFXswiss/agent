@@ -4,8 +4,11 @@ itself: the slowest of each shape stays within the default maximum (`Statements`
 request in transactions of its own, so each of them is timed as well, and the pure computing once; the route shows the
 stored answer in every one of `ASKS` requests below the default maximum of an endpoint.
 
-Every merged head was checked again after its merge and has a second attempt of its light run, and the setting of the
-repository was saved often since, so each merge is judged by the mirror of GitHub and the history of the setting."""
+Every merged head was checked again after its merge, which the mirror of GitHub holds beside the runs before it, and has
+a second attempt of its light run before the merge and a third one after it; the setting of the repository was saved
+often since. So each merge is judged by the mirror and the history of the setting. Every second check run names no
+workflow, so the mirror is asked for it. One task has an older pull request with the number of one in the period, whose
+heads are as many as one statement reads."""
 
 from __future__ import annotations
 
@@ -37,6 +40,8 @@ PULLS = 3
 HEADS = 4
 CHECKS = 40
 """Check runs of each head."""
+OLDER_HEADS = figurestore.ROWS
+"""Changes of the head of the older pull request (`_seed_older`)."""
 OTHERS = 200_000
 """Check runs of other heads of the repository, as many rows of the mirror's check runs and workflow runs, and as many
 rows of the history of other tables."""
@@ -58,7 +63,7 @@ COMPUTE_S = 5.0
 """The pure computing of the whole question, in the job alone."""
 LATEST = (
     *(figurestore._LATER, figurestore._LIGHT, figurestore._EARLIER_RUNS, figurestore._EARLIER_STATUSES),
-    *(figurestore._HUB, figurestore._FIRST_HOUR, figurestore._ADMIT),
+    *(figurestore._HUB, figurestore._FIRST_HOUR, figurestore._ADMIT, figurestore._CHECKS, figurestore._HEADS_OF),
 )
 """The statements added last: the test is worth nothing for one of them it does not run."""
 
@@ -162,14 +167,44 @@ def _seed(ops: Ops, owner: psycopg.Connection[Any], since: datetime) -> list[str
         for pull in range(PULLS):
             created = since + timedelta(days=20 * pull, hours=place)
             _seed_pull(ops, owner, repo, task, (1 + place * PULLS + pull, created))
+    _seed_older(ops, owner, tasks[0], since - timedelta(days=1))
     return tasks
+
+
+def _seed_older(ops: Ops, owner: psycopg.Connection[Any], task: str, created: datetime) -> None:
+    """A pull request of the task in another repository from before the period with the number of its first one there,
+    and `OLDER_HEADS` changes of its head."""
+    repo, head = str(uuid7()), "md5('older' || {}) || 'ffffffff'"
+    owner.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%s, %s, 'invented-org/invented-other', now(), 'ok', 60, false)",
+        (repo, ops.desk.org),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
+        " VALUES (gen_random_uuid(), %s, %s, 1, 'Older change', 'dev-one', true, 'open', 'develop', 'older',"
+        f" {head.format('%s::integer')}, %s, %s, 'draft', true, false, false, now(), 'reconcile')",
+        (ops.desk.org, repo, OLDER_HEADS, created, created),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " VALUES (gen_random_uuid(), %s, %s, 1, %s, 'title', %s)",
+        (ops.desk.org, repo, task, created),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+        " SELECT gen_random_uuid(), %s, %s, 1, %s::timestamptz + n * interval '1 second', 'head',"
+        f" {head.format('n - 1')}, {head.format('n')}, 'reconcile' FROM generate_series(1, %s) n",
+        (ops.desk.org, repo, created, OLDER_HEADS),
+    )
 
 
 def _seed_pull(ops: Ops, owner: psycopg.Connection[Any], repo: str, task: str, known: tuple[int, datetime]) -> None:
     """A merged pull request with `HEADS` heads an hour apart; each has `CHECKS` checks, a light run of two attempts, a
-    Review 1, and a job that was delivered and ordered again at once. The checks of the merged head ran again after the
-    merge: `hub.core_check` keeps only those, the mirror the ones before. It has no Review 2, which the setting of its
-    repository permitted then."""
+    Review 1, and a job that was delivered and ordered again at once. The checks and the light run of the merged head
+    ran again after the merge: of the checks `hub.core_check` keeps only those runs, the mirror the ones before too. It
+    has no Review 2, which the setting of its repository permitted then."""
     number, created = known
     merged = created + timedelta(hours=HEADS + 1)
     owner.execute(
@@ -191,28 +226,36 @@ def _seed_pull(ops: Ops, owner: psycopg.Connection[Any], repo: str, task: str, k
             " VALUES (gen_random_uuid(), %s, %s, %s, %s, 'head', %s, %s, 'reconcile')",
             (ops.desk.org, repo, number, arrived, _sha(number, head - 1), sha),
         )
-        began = merged + timedelta(minutes=10) if head == HEADS else arrived
+        run, seen = number * 100 + head, arrived + timedelta(minutes=5)
+        # the attempts of the light run and the check runs, each with when they were last seen: the newest of each last
+        attempts, runs = [(1, seen), (2, seen)], [(run + 100_000, seen)]
+        if head == HEADS:
+            attempts.append((3, merged + timedelta(minutes=15)))
+            runs.append((run + 1_000_000, merged + timedelta(minutes=15)))
+        first_id, ended = runs[-1]
         owner.execute(
             "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-            " github_id, started_at, completed_at, read_at) SELECT gen_random_uuid(), %s, %s, %s, 'check_run', 'ci',"
-            " 'check ' || n, 'completed', 'success', 100000000 + n, %s, %s, now() FROM generate_series(1, %s) n",
-            (ops.desk.org, repo, sha, began, began + timedelta(minutes=5), CHECKS),
+            " github_id, started_at, completed_at, read_at) SELECT gen_random_uuid(), %s, %s, %s, 'check_run',"
+            " CASE WHEN mod(n, 2) = 0 THEN '' ELSE 'ci' END, 'check ' || n, 'completed', 'success',"
+            " %s::bigint * 100 + n, %s, %s, now() FROM generate_series(1, %s) n",
+            (ops.desk.org, repo, sha, first_id, ended - timedelta(minutes=5), ended, CHECKS),
         )
-        run, seen = number * 100 + head, arrived + timedelta(minutes=5)
-        owner.execute(
-            "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, workflow_name,"
-            " check_suite_id, status, conclusion, linked_numbers, created_at, fact_digest, seq, as_of, written_at,"
-            " source, owner, event) SELECT %s, %s, %s, n, '.github/workflows/ci.yml', 'ci', %s, 'completed',"
-            " 'success', '{}', %s, sha256('x'), 1, %s, %s, 'delivery', %s, 'workflow_dispatch'"
-            " FROM generate_series(1, 2) n",
-            (run, GITHUB, sha, run, arrived, seen, seen, OWNER),
-        )
-        owner.execute(
-            "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, status, conclusion,"
-            " fact_digest, seq, as_of, written_at, source, owner) SELECT %s::bigint * 100 + n, %s, %s, 'check ' || n,"
-            " %s, 'completed', 'success', sha256('x'), 1, %s, %s, 'delivery', %s FROM generate_series(1, %s) n",
-            (run + 100_000, GITHUB, sha, run, seen, seen, OWNER, CHECKS),
-        )
+        for attempt, at in attempts:
+            owner.execute(
+                "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, workflow_name,"
+                " check_suite_id, status, conclusion, linked_numbers, created_at, fact_digest, seq, as_of, written_at,"
+                " source, owner, event) VALUES (%s, %s, %s, %s, '.github/workflows/ci.yml', 'ci', %s, 'completed',"
+                " 'success', '{}', %s, sha256('x'), 1, %s, %s, 'delivery', %s, 'workflow_dispatch')",
+                (run, GITHUB, sha, attempt, run, arrived, at, at, OWNER),
+            )
+        for base, at in runs:
+            owner.execute(
+                "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, status, conclusion,"
+                " fact_digest, seq, as_of, written_at, source, owner) SELECT %s::bigint * 100 + n, %s, %s,"
+                " 'check ' || n, %s, 'completed', 'success', sha256('x'), 1, %s, %s, 'delivery', %s"
+                " FROM generate_series(1, %s) n",
+                (base, GITHUB, sha, run, at, at, OWNER, CHECKS),
+            )
         owner.execute(
             "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects,"
             " author, at, read_at) VALUES (gen_random_uuid(), %s, %s, %s, %s, 1, %s, %s, %s, 'dev-two', %s, %s)",
@@ -260,6 +303,7 @@ def test_the_largest_question_stays_within_its_bounds(
     found = [figurestore.read_task(ops.hub.pool, period, UUID(task)) for task in tasks]
     monkeypatch.setattr(figurestore, "transaction", transaction)
     assert len(reads) == TASKS * (1 + PULLS)
+    assert [len(older.heads) for task in found for older in task.outside] == [OLDER_HEADS + 1]  # every one was read
     begun = time.perf_counter()
     shown = figures.compute(found, until, {})
     computed = time.perf_counter() - begun
