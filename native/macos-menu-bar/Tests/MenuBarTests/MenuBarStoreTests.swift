@@ -86,7 +86,11 @@ private actor Pairing: AgentReading {
         self.answer = answer
     }
 
-    func pairAnew() { agent = "second" }
+    /// A read of the former pairing that is still on its way finds it ended, the new one has not ended.
+    func pairAnew() {
+        agent = "second"
+        ended = nil
+    }
     func fail(_ failing: Bool) { unreachable = failing }
     func hold(_ pairing: Gate) { held = pairing }
 
@@ -99,10 +103,12 @@ private actor Pairing: AgentReading {
 
     /// A read that is held answers late, whatever became of its task.
     private func check(_ read: Read) async throws {
+        let asker = agent
         if ended == read, let answer {
             asked = true
             await answer.wait()
         }
+        if asker != agent { throw ReadError.unpaired }
         if ended == read { over = gate == nil }
         if ended == read || over { throw ReadError.unpaired }
     }
@@ -123,7 +129,13 @@ private actor Pairing: AgentReading {
     }
     func fetchTasks(_ query: TaskQuery, limit: Int) async throws -> [TaskSection] {
         try await check(.tasks)
-        return [TaskSection(organization: "a", rows: [TaskRow(taskId: agent, orgId: nil)], total: 900)]
+        return [TaskSection(organization: "a", rows: [TaskRow(taskId: agent, orgId: nil)], total: 900, next: "more")]
+    }
+    func fetchMore(_ query: TaskQuery, of section: TaskSection) async throws -> TaskSection {
+        try await check(.tasks)
+        var section = section
+        section.rows.append(TaskRow(taskId: agent, orgId: nil))
+        return section
     }
     func fetchTokenUse(_ days: Overview.Tokens) async throws -> TokenUse {
         try await check(.tokens)
@@ -131,7 +143,7 @@ private actor Pairing: AgentReading {
     }
     func fetchPeople(_ period: UsagePeriod) async throws -> People {
         try await check(.people)
-        return People(usage: PeopleUsage(people: [], total: 0), names: PeopleNames(members: ["a": "Person A"]))
+        return People(usage: PeopleUsage(people: [], total: 0), names: PeopleNames(members: ["a": agent]))
     }
 }
 
@@ -698,6 +710,52 @@ final class MenuBarStoreTests: XCTestCase {
             XCTAssertEqual(store.summary.value?.free, 40, "\(read)")
             XCTAssertEqual(store.questions.value?.rows.first?.taskId, "second", "\(read)")
             XCTAssertNotNil(defaults.data(forKey: Notifier.stateKey), "\(read)")
+        }
+    }
+
+    /// The first check fails and the open page is read with "Reload" all the same. Then the app is paired anew and the
+    /// next check names its first agent, while the page rests, while it is read on, or after it was asked to read on.
+    func testTheFirstAgentDropsWhatAnOpenPageReadBeforeIt() async throws {
+        enum Moment: CaseIterable { case resting, reading, waiting }
+        for page in [Pairing.Read.tasks, .people] {
+            for moment in Moment.allCases {
+                let name = "\(page), \(moment)"
+                let client = Pairing()
+                let store = store(client)
+                defer { store.stop() }
+                func shown() -> [String?] {
+                    page == .tasks ? store.tasks.value?.flatMap { $0.rows.map(\.taskId) } ?? []
+                                   : store.people.value.map { [$0.names.members["a"]] } ?? []
+                }
+                func readOn() { if page == .tasks { store.moreTasks("a") } else { store.showPeople(.week) } }
+                await client.fail(true)
+                await store.refreshAll()
+                XCTAssertTrue(store.offline, name)
+                if page == .tasks { store.showTasks(TaskQuery()) } else { store.showPeople(.week) }
+                for _ in 0..<400 where shown().isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+                XCTAssertEqual(shown(), ["first"], name)
+
+                let answer = Gate(), check = Gate()
+                if moment == .reading {
+                    await client.end(page, answering: answer)
+                    readOn()
+                    for _ in 0..<400 where await !client.asked { try await Task.sleep(for: .milliseconds(5)) }
+                }
+                await client.fail(false)
+                await client.pairAnew()
+                await client.hold(check)
+                store.opened()
+                if moment == .waiting { readOn() }
+                await check.release()
+                for _ in 0..<400 where shown() != ["second"] { try await Task.sleep(for: .milliseconds(5)) }
+                await answer.release()
+                try await Task.sleep(for: .milliseconds(50))
+                XCTAssertEqual(shown(), ["second"], name)
+                XCTAssertFalse(store.tasks.failed, name)
+                XCTAssertNil(store.people.error, name)
+                XCTAssertFalse(store.unpaired, name)
+                XCTAssertEqual(store.summary.value?.free, 40, name)
+            }
         }
     }
 

@@ -69,7 +69,7 @@ final class MenuBarStore: ObservableObject {
     private var timer: Timer?
     private var visiblePeople: UsagePeriod?
     private var visibleTasks: TaskQuery?
-    /// Counts the pairings that ended, so an answer to an earlier one is known as such.
+    /// Counts how often everything read was dropped, so an answer to a read from before is known as such.
     private var pairing = 0
     /// The agent everything here was read with.
     private var agent: String?
@@ -270,9 +270,8 @@ final class MenuBarStore: ObservableObject {
         defer { check = nil }
         switch await result(client.fetchPairing) {
         case .success(let agent):
-            // What was read while no agent was known may have asked for another one.
-            if known == nil { pairing += 1 }
-            if let known, known != agent { forgetPairing() }
+            // Also when none was known: what was read until now may belong to another one.
+            if known != agent { forgetPairing() }
             self.agent = agent
             return .success(Checked(agent: agent, pairing: pairing))
         case .failure(let error):
@@ -438,14 +437,12 @@ final class MenuBarStore: ObservableObject {
         cancel(&peopleJob)
         people.error = nil
         peopleJob = Task { [weak self, client, check, pairing] in
-            var asked = pairing
             let result: Result<People, Error>
             do {
                 try await Self.wait(for: check)
-                asked = self?.pairing ?? asked
                 result = .success(try await client.fetchPeople(period))
             } catch { result = .failure(error) }
-            guard let self, self.hear(result, of: asked) else { return }
+            guard let self, self.hear(result, of: pairing) else { return }
             self.peopleJob = nil
             switch result {
             case .success(let value):
@@ -507,14 +504,12 @@ final class MenuBarStore: ObservableObject {
     private func readTasks(_ read: @escaping @Sendable (any AgentReading) async throws -> [TaskSection]) {
         cancel(&tasksJob)
         tasksJob = Task { [weak self, client, check, pairing] in
-            var asked = pairing
             let result: Result<[TaskSection], Error>
             do {
                 try await Self.wait(for: check)
-                asked = self?.pairing ?? asked
                 result = .success(try await read(client))
             } catch { result = .failure(error) }
-            guard let self, self.hear(result, of: asked) else { return }
+            guard let self, self.hear(result, of: pairing) else { return }
             self.tasksJob = nil
             self.tasks.update(result, now: self.now())
         }

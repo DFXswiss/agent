@@ -46,6 +46,7 @@ Three things already stand between the platform and a person's computer:
    The summary and the counts are read beside it, so nobody waits for one command after the other; they count only when the ID is the one of the last read, which the app also remembers over a restart.
    At another ID, or without a remembered one, they are read after it, because an answer from before could belong to the former pairing.
    When the ID is another one, or a read says that the pairing ended, the app drops all of them and what the last notification was about, because the next pairing may belong to another person.
+   The first ID after none was known counts as another one: what a page read until then is dropped as well, and an open page is read again.
    Nothing of a former pairing stays and nothing starts after a stop: both hold also when a refresh is stopped before, during or after the question for the ID, and also for a pairing the app only remembers from before a restart.
    A read that was stopped, or whose page was left, still counts for one thing: that the pairing it began with ended.
    A page that opens while the ID is asked for waits for the answer; without one it is not read, says that it could not be loaded, and "Reload" reads it.
