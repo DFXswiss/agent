@@ -561,8 +561,8 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   *Amended 2027-01-01 by #5193: this holds for a subagent as well, whose waiting order names no access and is stored as not applied.*
   *Such an order provisions nothing: it begins no grace, and a session that then moves to another subscription has the grace of the order that names it.*
   *Amended 2027-01-01 by #5388: the hub reads the earlier orders backwards and stops at the first that settles the grace.*
-  *That is an order on another access or one not carried out, or one on the same subscription 240 s before the refused order (`limits.LOOK_BACK`), after which the grace is over in any case.*
-  *A refusal that its device dates more than 180 s before the order it names may therefore still fall within the grace, and then it marks nothing.*
+  *That is an order on another access or one not carried out, or one on the same subscription at least 240 s before the refused order (`limits.LOOK_BACK`), after which the grace is over in any case.*
+  *A refusal that its device dates more than 180 s before the order it names may therefore still fall within the grace: a `429` then marks nothing, and a `401` or `403` does not block at once.*
   Within the grace a `429` marks nothing for anybody, also on a first placement: the time of an observation is the device's word, so a session could date its first refusal where it costs it no act and mark a second subscription with its next one.
   A used-up subscription that no reading shows yet therefore refuses each new start once, and each of them leaves it at once; counting a first placement's `429` on the time the hub received it is left to a later change.
   A `429` of a subscription that is marked used up already writes none and is no act of its session: in a wave each session stays able to mark the next subscription it is refused on.

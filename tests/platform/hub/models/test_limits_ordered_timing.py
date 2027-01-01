@@ -29,12 +29,13 @@ from agent_hub.models import limits
 from agent_hub.notifications import signals
 from agent_hub.scheduler import settings
 from tests.platform.hub import statement_budget
-from tests.platform.hub.conftest import real_decisions
+from tests.platform.hub.conftest import HubDatabase, real_decisions
 from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _further
 from tests.platform.hub.models.test_deferral import _placed
 from tests.platform.hub.models.test_limits import _effects, _now
+from tests.platform.hub.quiet import quiet
 from tests.platform.kind_cases import each_kind
 
 BOUND = maximum.DEFAULT_SECONDS
@@ -138,9 +139,10 @@ def test_the_read_ends_at_the_first_order_that_settles_the_grace(
 @pytest.mark.timeout(1200)
 @pytest.mark.parametrize("shape", list(SHAPES))
 def test_a_refusal_of_a_session_with_thousands_of_orders_answers_within_the_maximum(
-    keys: Keys, owner: psycopg.Connection[Any], shape: str
+    keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase, shape: str
 ) -> None:
     session, key = _history(keys, owner, shape, ORDERS, OTHERS)
+    quiet(migrated_db, "hub.access_decision")
     reads: list[float] = []
     for _ in range(TRIES):
         with keys.hub.pool.connection() as connection:

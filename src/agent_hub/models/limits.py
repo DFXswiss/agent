@@ -291,7 +291,8 @@ is not blocked by its refusals for up to this long."""
 LOOK_BACK = GRACE + REACH
 """How far before an order its session's earlier orders are read (`_ORDERED`): a session that was on the access this
 long before the order is past `GRACE` there, also for an observation the device dates up to `REACH` before the order
-(its clock may run behind the hub's). One dated earlier still may be graced: it then marks nothing."""
+(its clock may run behind the hub's). One dated earlier still may be graced: a `429` then
+marks nothing, and a `401` or `403` does not block at once."""
 ONE_ACT = timedelta(seconds=600)
 DFX_KEY_TIME = timedelta(seconds=120)
 REFUSED_MODEL_TIME = timedelta(hours=6)
