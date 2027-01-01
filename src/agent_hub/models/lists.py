@@ -55,7 +55,6 @@ from agent_hub.jobs import wake
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import choice
 from agent_hub.orgs.logs import platform_state
-from agent_hub.scheduler import settings as bound
 from agent_hub.subscriptions.usagedays import NO_DISK_WAIT
 
 Connection = psycopg.Connection[Any]
@@ -210,9 +209,8 @@ def write(context: Any, org: UUID, user: UUID, shared: Shared) -> None:
 
 
 def shared_at(context: Any, now: datetime) -> Shared:
-    """What the pairs computed at `now` share, read once; the computation reads the hub configuration it is bound to
-    (`agent_hub.scheduler.settings`)."""
-    bound.bind(context.config)
+    """What the pairs computed at `now` share, read once. The computation is given the configuration as the request
+    was before: it reads nothing the decision's settings are bound to (`agent_hub.scheduler.settings`)."""
     with context.pool.connection() as connection, connection.transaction():
         return Shared(now, platform_state(connection, context.config.platform_root_key), context.config)
 
