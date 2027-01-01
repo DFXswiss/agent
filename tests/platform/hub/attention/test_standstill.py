@@ -838,6 +838,22 @@ def test_a_record_of_an_older_release_says_unknown_until_the_job_derives_it(
     assert attention_frames(published) == []
 
 
+def test_the_time_a_task_was_closed_by_an_older_hub_is_no_standstill(situation: Situation) -> None:
+    """A hub of the release before closes a task and leaves the beginnings on its record (rolling start): a task opened
+    again after that stands still since it was opened, not since before the close."""
+    task = _resting(situation, todo=True)
+    began = _stands(situation, task)
+    assert began is not None
+    situation.desk.execute("UPDATE hub.task_attention SET reason = 'closed' WHERE task_id = %s", task)
+    situation.hub.clock.advance(3600)
+    situation.refresh(task)
+    assert (situation.kind(task), _stands(situation, task)) == (("done", "idle"), began + timedelta(seconds=3600))
+    assert _run(situation) == 0
+    situation.hub.clock.advance(601)
+    assert _run(situation) == 1
+    assert [row["stood_s"] for row in _details(situation)] == [601]
+
+
 def test_a_busy_audit_lock_ends_the_pass_and_the_next_one_counts(situation: Situation) -> None:
     _resting(situation, todo=True)
     situation.hub.clock.advance(601)

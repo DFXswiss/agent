@@ -898,7 +898,7 @@ WORKS = "The session works."
 PENDING = "Nothing of the task works now: it waits ({reason}) since {since} and goes on by itself."
 PENDING_UNKNOWN = (
     "Nothing of the task works now: it waits ({reason}) since {since}. Whether it goes on is unknown: the computer it"
-    " depends on does not answer."
+    " depends on does not answer, or the hub has not derived the next step yet."
 )
 WAITS = "The session waits for an answer of a person (in its window, the browser or `agent-platform task answer`)."
 PULL_LACKS = {

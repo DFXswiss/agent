@@ -775,8 +775,9 @@ def _stands(
     """`stands_since` and `cause_since` of the record to store (module docstring, step 3)."""
     if read.inputs.works or read.inputs.untold or (derived.category, derived.reason) == (DONE, CLOSED):
         return None, None
-    if current.stands_since is None:
-        was_closed = (current.category, current.reason) == (DONE, CLOSED)
+    was_closed = (current.category, current.reason) == (DONE, CLOSED)
+    # a hub of the release before closes a task and leaves the beginning on its record: the closed time is no standstill
+    if current.stands_since is None or was_closed:
         if new or (current.hub_next is None and not was_closed):
             began = since  # nothing tells what worked before: the record's own beginning is the best known
         else:
