@@ -626,6 +626,7 @@ def test_only_an_older_slow_value_in_a_row_nobody_measured_is_one_of_production(
     ],
 )
 def test_a_sound_line_enters_while_its_row_says_the_same_below_the_maximum_of_develop(
+    *,
     was: tuple[str, str],
     becomes: tuple[str, str],
     verdict: str,

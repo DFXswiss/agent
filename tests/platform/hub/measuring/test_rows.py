@@ -374,7 +374,7 @@ def test_the_maximum_develop_has_now_decides_whether_the_ignore_ends(
     ],
 )
 def test_below_another_maximum_only_a_reported_duration_changes_what_its_row_says(
-    end: str, entries: bool, own: str, held: str, milliseconds: str, same: bool
+    *, end: str, entries: bool, own: str, held: str, milliseconds: str, same: bool
 ) -> None:
     """`own` is the maximum of the VM's line and `held` that of develop's."""
     old, new = f"GET /a,10.0,{OLD},", f"GET /a,{milliseconds},{AT},"

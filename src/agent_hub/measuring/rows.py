@@ -5,7 +5,7 @@ list it changed, as it was and as it is. A row whose columns of the run (`_run`)
 renewed there and keeps its line, so the commit never takes back a result of develop and never has a conflict in a list.
 A line that differs in anything else, as after new columns of the list, gets the new values of the run alone (`_onto`).
 Its maximum may then be another one than the values were judged by. A duration the VM reported is judged by it anew. Any
-other value enters only while the row still holds a good result, or still holds none, as the VM's own line did (`_line`).
+other value enters only while the row is still good, or still not good, as the VM's own line was (`_line`).
 The header is no row: no change replaces it, also not one of a row named like its first column.
 In a list with entries beside it (ADR-3245) the file may have no line for a row because only an entry names it. Such a
 row comes with one that never ran as it was, and gets its line at its place. If develop removed the row meanwhile, an
