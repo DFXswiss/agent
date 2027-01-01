@@ -46,9 +46,9 @@ SUBSCRIPTION_USED_UP = ("subscription", "quota_used_up")
 @pytest.fixture(autouse=True)
 def nothing_asked() -> Iterator[None]:
     """What the signals named lives in the process: no test leaves it to the next one."""
-    lists.ASKED.take(), lists.ASKED.take_everyone()
+    listnames.ASKED.take(), listnames.ASKED.take_everyone()
     yield
-    lists.ASKED.take(), lists.ASKED.take_everyone()
+    listnames.ASKED.take(), listnames.ASKED.take_everyone()
 
 
 @pytest.fixture(autouse=True)
@@ -546,20 +546,20 @@ def test_the_signals_of_the_models_area_and_of_a_device_wake_the_jobs(monkeypatc
     from agent_hub.stream import presence  # noqa: PLC0415 - the name of its signal
 
     woken: list[str] = []
-    monkeypatch.setattr(listnames, "wake", lambda name: woken.append(name) or True)
+    monkeypatch.setattr(listnames, "wake", lambda name: (woken.append(name), True)[1])
     assert lists.on_personal in signals.SUBSCRIBERS[pending.SIGNAL]
     assert lists.on_moved in signals.SUBSCRIBERS[candidate_rows.SIGNAL]
     org, owner, device = UUID(new_id()), UUID(new_id()), UUID(new_id())
     lists.on_personal(pending.SIGNAL, {})
     assert woken == [lists.NAMED_NAME]
-    assert (lists.ASKED.take(), lists.ASKED.take_everyone()) == (Names(), False)
+    assert (listnames.ASKED.take(), listnames.ASKED.take_everyone()) == (Names(), False)
     lists.on_moved(candidate_rows.SIGNAL, {"org": str(org)})
     lists.on_moved(candidate_rows.SIGNAL, {"owner": str(owner)})
     assert woken == [lists.NAMED_NAME] * 3
-    assert (lists.ASKED.take(), lists.ASKED.take_everyone()) == (Names(orgs={org, owner}, users={owner}), False)
+    assert (listnames.ASKED.take(), listnames.ASKED.take_everyone()) == (Names(orgs={org, owner}, users={owner}), False)
     lists.on_moved(candidate_rows.SIGNAL, {"record": new_id()})
     assert woken == [*[lists.NAMED_NAME] * 3, lists.NAME]
-    assert (lists.ASKED.take(), lists.ASKED.take_everyone()) == (Names(), True)
+    assert (listnames.ASKED.take(), listnames.ASKED.take_everyone()) == (Names(), True)
     # a device that goes online or offline, and every change of its state
     assert signals.DEVICE_SIGNALS == DEVICE_SIGNALS
     assert presence.PRESENCE_SIGNAL in DEVICE_SIGNALS
@@ -567,9 +567,9 @@ def test_the_signals_of_the_models_area_and_of_a_device_wake_the_jobs(monkeypatc
     for name in DEVICE_SIGNALS:
         assert signals.SUBSCRIBERS[name] == [lists.on_device]
     lists.on_device("device.presence", {"device_id": device, "online": 0})
-    assert lists.ASKED.take() == Names(devices={device})
+    assert listnames.ASKED.take() == Names(devices={device})
     lists.on_device("device.certified", {"device": str(device)})
-    assert lists.ASKED.take() == Names(devices={device})
+    assert listnames.ASKED.take() == Names(devices={device})
     assert woken == [lists.NAMED_NAME] * 2
 
 
@@ -602,15 +602,15 @@ def test_a_process_without_the_jobs_names_the_rows_to_the_other_processes(
     listnames.named(orgs=many)
     assert [len(item.data["orgs"]) for item in published.items()] == [listnames.MOST, 1]
     # the receiving process: the live service hands the data to `received`, which wakes the jobs there
-    lists.ASKED.take(), lists.ASKED.take_everyone()
+    listnames.ASKED.take(), listnames.ASKED.take_everyone()
     woken: list[str] = []
-    monkeypatch.setattr(listnames, "wake", lambda name: woken.append(name) or True)
+    monkeypatch.setattr(listnames, "wake", lambda name: (woken.append(name), True)[1])
     published.clear()
     assert TAKERS[LISTS_NAMED] is listnames.received
     for item in sent:
         TAKERS[LISTS_NAMED](item.data)
-    assert lists.ASKED.take() == Names({org}, {user}, {"own:" + str(user)}, {device})
-    assert lists.ASKED.take_everyone() is True
+    assert listnames.ASKED.take() == Names({org}, {user}, {"own:" + str(user)}, {device})
+    assert listnames.ASKED.take_everyone() is True
     assert sorted(woken) == sorted([lists.NAME, *[lists.NAMED_NAME] * 5])
     assert published.items() == []  # never handed on
 
@@ -678,10 +678,10 @@ def test_the_outbox_handlers_name_the_access_key_after_the_commit() -> None:
     assert item.after == []
     own = "own:" + new_id()
     outbox._listed(item, [own])  # type: ignore[arg-type]
-    assert lists.ASKED.take() == Names()  # nothing before the commit
+    assert listnames.ASKED.take() == Names()  # nothing before the commit
     [call] = item.after
     call()
-    assert lists.ASKED.take() == Names(keys={own})
+    assert listnames.ASKED.take() == Names(keys={own})
 
 
 def test_a_change_of_the_own_settings_reaches_the_stored_row_and_the_frame_within_a_second(
