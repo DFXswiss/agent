@@ -133,9 +133,9 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "mac_bookings": [],  # ADR-1106: the switch `mac_booking` (`src/agent_hub/features.json`)
     # ADR-111 addendum "a refused checkpoint stores nothing": the object limits; `size` of a chunk is accepted
     # ADR-072 addendum 2026-12-12: api 2, the restore outcome from git; what a checkpoint leaves out (no pictures)
-    # ADR-4681 section 8: api 3, the report of a session at rest
+    # ADR-4681 section 8: api 3, the report of a session at rest; api 4, the terminals it covers
     "contexts": {
-        "api": 3,
+        "api": 4,
         "max_object_bytes": 32 * 1024 * 1024,
         "log_max_object_bytes": 8 * 1024**3,
         "exclude": dict(contexts_state.EXCLUDE),
@@ -416,7 +416,7 @@ def test_the_contexts_section_carries_the_object_limits(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["contexts"] == {
-        "api": 3,
+        "api": 4,
         "max_object_bytes": 1000,
         "log_max_object_bytes": 2000,
         "exclude": {

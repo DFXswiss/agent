@@ -54,8 +54,11 @@ main sessions never worked:
 - `pull_missing`: a session changed a repository without a pull request (`hub.session.draft_missing_since`), and no pull
   request of the task is open or merged;
 - `files_unknown`: the device has not reported this rest of the newest main session that worked, or could not say
-  whether git holds its files;
-- `terminal_open`: a person's terminal is attached to it, maybe with a text not sent yet;
+  whether git holds its files, or its runner does not count the terminals (`rest_attaches` NULL: nothing binds such a
+  report to this rest);
+- `terminal_open`: a person's terminal is attached to it, maybe with a text not sent yet, or its device joined the
+  tunnel of one (`terminal_attaches`) that no report of a rest covers yet (`rest_attaches`), so a report that was on
+  its way when the terminal came closes nothing. Such a session counts also when it never worked;
 - `files_unsaved`: it holds files or commits git does not hold;
 - `files_unknown` again for a task with a live subagent: it has files of its own, and no device counts them.
 
@@ -284,13 +287,15 @@ def unsaved_sql(task: str) -> str:
         f" WHERE pk.task_id = {task} AND pk.outcome IS DISTINCT FROM 'closed' ORDER BY pk.created_at LIMIT 1) IS NULL"
         f" THEN '{PULL_MISSING}'"
         f" WHEN pu.rest_seq IS NULL OR pu.rest_seq < pu.worked THEN '{FILES_UNKNOWN}'"
-        f" WHEN pu.rest_terminal THEN '{TERMINAL_OPEN}'"
+        f" WHEN pu.rest_terminal OR pu.terminal_attaches > COALESCE(pu.rest_attaches, 0) THEN '{TERMINAL_OPEN}'"
         f" WHEN pu.rest_workspace = 'git_unsaved' THEN '{FILES_UNSAVED}'"
-        f" WHEN pu.rest_workspace IS DISTINCT FROM 'git' THEN '{FILES_UNKNOWN}'"
+        f" WHEN pu.rest_workspace IS DISTINCT FROM 'git' OR pu.rest_attaches IS NULL THEN '{FILES_UNKNOWN}'"
         f" WHEN (SELECT true FROM hub.session pb WHERE pb.task_id = {task} AND pb.depth > 0"
         f" AND pb.state NOT IN ({_ENDED}) LIMIT 1) IS NOT NULL THEN '{FILES_UNKNOWN}' END"
         " FROM (SELECT ps.id, ps.created_at, ps.rest_seq, ps.rest_workspace, ps.rest_terminal,"
+        " ps.rest_attaches, ps.terminal_attaches,"
         " (SELECT pw.seq FROM hub.session_transition pw WHERE pw.session_id = ps.id AND pw.state = 'working'"
         f" ORDER BY pw.seq DESC LIMIT 1) AS worked FROM hub.session ps WHERE ps.task_id = {task} AND ps.depth = 0) pu"
-        " WHERE pu.worked IS NOT NULL ORDER BY pu.created_at DESC, pu.id DESC LIMIT 1)"
+        " WHERE pu.worked IS NOT NULL OR pu.terminal_attaches > COALESCE(pu.rest_attaches, 0)"
+        " ORDER BY pu.created_at DESC, pu.id DESC LIMIT 1)"
     )

@@ -179,13 +179,31 @@ async def turn_ended(conn: AsyncConnection[Any], session_id: str, *, rests: bool
 
 
 async def forget_rest(conn: AsyncConnection[Any], session_id: str) -> None:
-    """A person's terminal was attached to the resting session: nothing known of its workspace holds any more, and a
-    session that could never be checkpointed is asked again as well (`_SETTLED`)."""
+    """A person's terminal was attached to the resting session and is gone (`terminal_open` ends): nothing known of its
+    workspace holds any more, and a session that could never be checkpointed is asked again as well (`_SETTLED`)."""
     await conn.execute(
-        "UPDATE runner.context_session SET rest_reported = NULL, workspace_state = NULL, impossible_turns = NULL"
-        " WHERE session_id = %s",
+        "UPDATE runner.context_session SET rest_reported = NULL, workspace_state = NULL, impossible_turns = NULL,"
+        " terminal_open = false WHERE session_id = %s",
         (session_id,),
     )
+
+
+async def terminal_attached(conn: AsyncConnection[Any], session_id: str) -> int | None:
+    """A person's terminal is about to be granted on the session: counts it (`terminal_attaches`) and keeps that one is
+    open (`terminal_open`) until `contexts.rest` saw that it is gone. In the store and not in memory, so neither a
+    restart of the daemon nor a full round forgets it. Returns its number, which the hub holds the session's task open
+    for until a report names it (ADR-4681 section 8); None for a session that is never reported: a subagent's, or the
+    orchestrator's."""
+    cur = await conn.execute(
+        "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, terminal_attaches, terminal_open)"
+        " SELECT s.id, s.task_id, s.org_id, s.wg_id, 1, true FROM runner.session s"
+        f" WHERE s.id = %s AND s.depth = 0 AND {_NOT_ORCHESTRATOR.format(column='s.id')}"
+        " ON CONFLICT (session_id) DO UPDATE SET terminal_open = true,"
+        " terminal_attaches = runner.context_session.terminal_attaches + 1 RETURNING terminal_attaches",
+        (session_id,),
+    )
+    row = await cur.fetchone()
+    return None if row is None else int(row[0])
 
 
 async def mark_unanswered(conn: AsyncConnection[Any], *, at: datetime, after: timedelta) -> int:
