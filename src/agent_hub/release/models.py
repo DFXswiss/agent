@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from agent_hub.auth.fields import Uuid7
+from agent_hub.auth.fields import B64u64, Uuid7
 from agent_hub.personacts.models import ACCOUNT_MAX, PassedOver
 
 Credential = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,1400}$")]
@@ -39,16 +39,28 @@ class ActBody(BaseModel):
     account_id: int | None = Field(default=None, ge=1, le=ACCOUNT_MAX)
 
 
+class AgentProof(BaseModel):
+    """The proof of an agent with full access for its approval (`agents.proof`, ADR-5312): the challenge the hub
+    issued for exactly this release text, and the signature of the agent's own key over its statement."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    proof_id: Uuid7
+    signature: B64u64
+
+
 class ApprovalBody(BaseModel):
-    """Body of `POST /v1/workgroups/{wg}/release-approvals`."""
+    """Body of `POST /v1/workgroups/{wg}/release-approvals`. A person sends `credential_id` and `signature`. Their agent
+    with full access sends neither to get the challenge of its proof, and then `signature` - the SSHSIG of its own key
+    over the text - with `agent_proof`; it names no credential, since its approval key is its own key."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     target: Uuid7
     seq: int = Field(ge=1, le=9_223_372_036_854_775_807)
     text: Text
     proposal_sig: Armored
-    credential_id: Credential
-    signature: Armored
+    credential_id: Credential | None = None
+    signature: Armored | None = None
+    agent_proof: AgentProof | None = None
     exception: list[ExceptedCheck] | None = Field(default=None, min_length=1, max_length=50)
     """The checks of the head that did not pass and that the person excepts, as the overview names them (ADR-1821
     section 12)."""
@@ -60,6 +72,10 @@ class ApprovalBody(BaseModel):
     def _one_way(self) -> ApprovalBody:
         if self.act is not None and (self.exception is not None or self.review is not None):
             raise ValueError("act")
+        if self.credential_id is not None and (self.signature is None or self.agent_proof is not None):
+            raise ValueError("credential_id")
+        if self.agent_proof is not None and self.signature is None:
+            raise ValueError("agent_proof")
         return self
 
 

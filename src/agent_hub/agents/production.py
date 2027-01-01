@@ -149,6 +149,13 @@ def own_key(connection: Connection, agent_id: UUID, person: UUID) -> bytes | Non
     return None if row is None else bytes(row[0])
 
 
+def own_bound(connection: Connection, agent_id: UUID, person: UUID) -> Bound | None:
+    """The active agent `agent_id` of `person` with its active approval key, as a row of it is bound; None without
+    one. A plain read: the step that stores a row of it asks again once it holds the agent's row."""
+    row = connection.execute(_OWN_KEY, (agent_id, person)).fetchone()
+    return None if row is None else Bound(agent_id=agent_id, gen=row[1], user_id=person, sig_pub=bytes(row[0]))
+
+
 def require_own(connection: Connection, bound: Bound, named: object) -> None:
     """The fingerprint `named` is the one of the agent's own active approval key, else `403 forbidden` with
     `key_not_own`: an agent stores no signature entry in the name of another key."""

@@ -58,6 +58,7 @@ import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, append_audits
 from agent_hub.crypto.encoding import format_time
+from agent_hub.deploy import targets as deploy_targets
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.merging import grants
@@ -137,8 +138,8 @@ _START_IN = (
     " AND EXISTS (SELECT 1 FROM hub.merge_grant g WHERE g.wg_id = w.id AND g.person_id = %(person)s"
     " AND g.repo = %(repo)s AND g.base = 'main' AND g.revoked_at IS NULL AND (g.until IS NULL OR g.until > %(now)s))"
     " ORDER BY EXISTS (SELECT 1 FROM hub.deploy_target b WHERE b.id = %(bound)s AND b.wg_id = w.id"
-    " AND b.retired_at IS NULL) DESC,"
-    " EXISTS (SELECT 1 FROM hub.deploy_target d WHERE d.wg_id = w.id AND d.retired_at IS NULL) DESC, w.id"
+    f" AND {deploy_targets.live('b')}) DESC,"
+    f" EXISTS (SELECT 1 FROM hub.deploy_target d WHERE d.wg_id = w.id AND {deploy_targets.live('d')}) DESC, w.id"
     " LIMIT %(limit)s"
 )
 """The first workgroups the person may write and has a live grant in (`wg_access_user`, `merge_grant_open`): the write

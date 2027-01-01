@@ -1,6 +1,7 @@
 -- 20270101195500_agent_production_acts: what an agent with full access registers or approves for production names it
 -- requires: 20261219165955_deploy_mailbox
 -- requires: 20261219170459_release_approvals
+-- requires: 20261224102037_release_review
 -- requires: 20261230080000_release_gesture
 -- requires: 20261231210000_agent_proof
 --

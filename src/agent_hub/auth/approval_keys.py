@@ -10,6 +10,9 @@ A person approves with the passkey they sign in with. An active approval key of 
 A credential is never in both tables (`auth.register`, `auth.approval_passkeys.finish`), so a credential ID names at
 most one key. Being active is not enough: a key counts only once the receiving device allowlists it (`release.gate`).
 
+The person's agent with full access approves with its own signing key (`auth.approval_agent`, ADR-5312). That key is
+no key of the person and stands in neither table: an approval it gave names the agent (`OF_AGENT`, `COUNTS`).
+
 Every reader takes the key with `active_key`: two probes of the tables' primary keys. It stands in a correlated
 subquery (`EXISTS`, `LATERAL`) or alone, never in a join of its own: PostgreSQL gives the condition of a join to no
 branch of a `UNION ALL` with conditions and would read both tables in full.
@@ -37,6 +40,19 @@ def active_key(credential: str, person: str) -> str:
 
 OF_APPROVAL = active_key("a.credential_id", "a.person_id")
 """The key of a stored approval `a` (`hub.release_approval`) while it is an active approval key of its person."""
+
+OF_AGENT = (
+    "SELECT g.sig_pub FROM hub.agent g WHERE g.id = a.agent_id AND g.user_id = a.person_id AND g.state = 'active'"
+    " AND g.gen IS NOT DISTINCT FROM a.agent_gen AND g.approval_key_at IS NOT NULL"
+    " AND g.approval_key_retired_at IS NULL"
+)
+"""The key of a stored approval `a` that an agent with full access gave on its own proof (`a.agent_id`, ADR-5312),
+while that agent is active with the generation the approval names and its key is still its approval key: one probe of
+the primary key of `hub.agent`. The revocation of the agent ends the approval by this condition."""
+
+COUNTS = f"CASE WHEN a.agent_id IS NULL THEN EXISTS ({OF_APPROVAL}) ELSE EXISTS ({OF_AGENT}) END"
+"""Whether the key of a stored approval `a` is still active: the person's passkey, or the key of the agent that gave
+it. An approval of an agent is told by its `agent_id`, never by a look at the tables of passkeys."""
 
 
 def usable(point: bytes) -> bool:
