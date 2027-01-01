@@ -72,6 +72,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
+from agent_platform import refusals
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -386,6 +387,7 @@ def _seal_put(
         stored = account.call("PUT", f"/v1/vault/items/{segment(item_id)}", put)
     except PlatformError as error:
         if error.fields.get("hub_error") in CONCURRENT:
+            refusals.settled(error)  # the caller reads again or fails; a reseal finds the item stored anew meanwhile
             return None
         raise
     return {"item_id": item_id, "version": stored.get("version")}

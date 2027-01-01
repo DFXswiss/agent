@@ -18,6 +18,8 @@ Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28, [amendment](#amendment-of-2026-12-28-adr-3765)): a merge grant names person, repository and base without the workgroup, and the merge constraints are rules of the repository instead of a published copy per workgroup.
 The executor also checks that the session's workgroup or the asking person may write to the repository.
 Amended on 2026-12-29 by the owner's decision that every admin has the same means: an admin manages merges by the role and needs no merge grant for a base that is no release branch ([amendment](#amendment-of-2026-12-29-every-admin-has-the-same-means)).
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): where only the author of a settings event sets the copy of the merge constraints, an event the author's own agent with full access wrote counts as the author's.
+Pull request #4743 built it.
 Amended on 2026-12-31 (#4680, section 4, "The base is taken in"): beside the merge the executor sends one more write, GitHub's merge of the base into the head of a finished pull request that is only behind.
 Amended by [ADR-4767](4767-rules-documents-change-alone-and-with-an-admins-release.md) (2026-12-31): no grant covers a change of rules documents, and the executor asks for the two conditions on them by itself before every write.
 
