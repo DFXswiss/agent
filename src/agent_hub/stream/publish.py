@@ -22,7 +22,7 @@ process reads the frame from the database and sends it as `browser_live`. Tests 
 from __future__ import annotations
 
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 from uuid import UUID
@@ -72,7 +72,15 @@ CLOSE_KEYS_BATCH = 100
 # An internal frame that is never sent to a browser: `{session_id, seq}` names the new latest live frame of a session's
 # platform browser (`hub.browser_live`, KOR-44); every hub process reads it and sends `browser_live` to its streams.
 BROWSER_LIVE_REF = "browser_live_ref"
-PUBLISHED_FRAMES = (BROWSER_FRAMES - {"hello", "resync", "browser_live"}) | {CLOSE_KEYS, BROWSER_LIVE_REF}
+# An internal frame that is never sent to a browser: a hub process that runs no job of the stored model lists names the
+# rows a committed write concerns to the processes that do (`agent_hub.models.listnames`, ADR-5092). Its audience is
+# `all`; its data holds IDs and access keys only.
+LISTS_NAMED = "org_models_named"
+TAKERS: dict[str, Callable[[Mapping[str, Any]], object]] = {}
+"""Who takes the data of a frame one hub process sends to the other processes themselves (`LISTS_NAMED`), by frame:
+the area that sends it enters itself when it is loaded. The live service calls it on the bus's listener thread for a
+message of another process and never delivers such a frame to a stream (`agent_hub.stream.service`)."""
+PUBLISHED_FRAMES = (BROWSER_FRAMES - {"hello", "resync", "browser_live"}) | {CLOSE_KEYS, BROWSER_LIVE_REF, LISTS_NAMED}
 # 03-api.md section 6.2: every hint of GET /v1/device/ws; `hello` is sent by the socket itself.
 DEVICE_HINTS = frozenset(
     {

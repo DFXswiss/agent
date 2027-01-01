@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest';
 import { SUBSCRIPTIONS } from '../../src/core/subscriptions/kinds';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { createI18n } from '../../src/core/i18n';
+import { applyFrame } from '../../src/core/net/frames';
 import { errorOf, HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { putSession, putTasks, type SessionRow, type TaskRow } from '../../src/core/store/slices/tasks';
@@ -270,6 +271,26 @@ describe('the field "Agent" of a new task', () => {
     fireEvent.change(again, { target: { value: '' } });
     expect(again).toHaveValue('');
     expect(await send(plain.t)).not.toHaveProperty('model_id');
+  });
+
+  it('keeps a model the person picked when the shown list turns to none stored, and calls it not lost', async () => {
+    const shown: { models?: unknown } = {};
+    const { t } = await composer(shown);
+    await screen.findByTestId('composer.agent');
+    const model = await screen.findByTestId('composer.model');
+    await waitFor(() => expect(model).toHaveValue('claude-fable-5-2'));
+    const other = options(model).filter((item) => item.value !== '' && item.value !== 'claude-fable-5-2');
+    const picked = (other.find((item) => !item.disabled) ?? other[0]!).value;
+    fireEvent.change(model, { target: { value: picked } });
+    expect(model).toHaveValue(picked);
+    // the row of the person became too old to be answered: the hub names no model and no time (ADR-5092)
+    shown.models = { default: MODELS.default, models: [], withheld: [], computed_at: null };
+    act(() => void applyFrame(t.store, 'org_models', { org_id: t.org, computed_at: '2027-01-01T12:00:00.000Z' }, 0));
+    await screen.findByTestId('composer.model.preparing');
+    // the picked model stays the value, and the form says that the list is being prepared, not that the model is lost
+    expect(screen.getByTestId('composer.model')).toHaveValue(picked);
+    expect(screen.queryByTestId('composer.model.lost')).toBeNull();
+    expect(await send(t)).toMatchObject({ ...CLAUDE, model_id: picked });
   });
 
   it('sends another combination with a model of its family only, and opens its terminal tab', async () => {

@@ -11,6 +11,11 @@
 -- deferral), null when it names none: the job computes the row again once it has passed, so a state does not stay
 -- beyond its time.
 --
+-- `access_keys` is the JSON array of the access keys whose readings and limits the computation of the row read
+-- (`agent_hub.models.limits.ACCESS_KEY`: `own:<owner>`, the ID of a subscription record): a write that stores a
+-- reading or makes or ends a limit names its key, and the job computes the rows that hold it again at once (KONZEPT
+-- E-105), instead of every row or none. Identifiers only.
+--
 -- The hub does not delete (E-66): the writer inserts a row and overwrites it with a newer computation; the row of a
 -- person who left stays and is read by nobody, because the request checks the membership first. Organizations and
 -- people are plain IDs without a foreign key. The table is derived, so no export carries it and the job's first passes
@@ -28,6 +33,7 @@ CREATE TABLE hub.org_model_list (
   listed      jsonb       NOT NULL CHECK (jsonb_typeof(listed) = 'object'),
   due_at      timestamptz NULL,
   computed_at timestamptz NOT NULL,
+  access_keys jsonb       NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(access_keys) = 'array'),
   PRIMARY KEY (org_id, user_id)
 );
 

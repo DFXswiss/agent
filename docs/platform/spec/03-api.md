@@ -725,9 +725,12 @@ The platform never writes an allowed-signers list: the line of a retired approva
     For the owner of an admin's private organization, while the switch `admin_private_accesses` is on, the organization's pool also holds the subscriptions and the operator's pool of the organizations its owner is an active admin of that a device of the private organization can serve, as the decision places its sessions (ADR-1907).
     The pool counts only subscriptions the hub's verdict verifies, for both agent programs (ADR-641 §4).
     Built from the catalog and the readings of `GET /v1/orgs/{org}/quotas`; read log `read.org.models`.
-    The request computes none of it (KONZEPT E-101, ADR-5092): the job `models.lists` computes the list of every organization for each of its active human members and stores it in `hub.org_model_list`, and the request reads that row after the check of the right.
+    The request computes none of it (KONZEPT E-101, ADR-5092): the jobs `models.lists_named` and `models.lists` compute the list of every organization for each of its active human members and store it in `hub.org_model_list`, and the request reads that row after the check of the right.
     `computed_at` is the time of that computation.
-    The job computes a row again every 60 s, within seconds after a change of the caller's settings or records of model access, of a record or its use, of an organization's log or of the platform log, and in its first pass after the earliest `until` the row names has passed.
+    A row is computed again when a write that changes it is committed (KONZEPT E-105): a change of the caller's settings or records of model access, an entry of the organization's log, a reading or a limit of an access the row read, a device of the organization that goes online or offline or changes its state, a DFX key issued or revoked.
+    A record or its use and an entry of the platform log compute every row.
+    It is computed again at the earliest `until` it names, for which the job's loop waits.
+    Every 60 s the rows older than that are computed as a safety net, which logs a change no event named.
     A row older than five minutes is not answered: the answer then holds the caller's stored `default`, no model, no withheld model and `computed_at` null, as for a caller the job has not computed yet.
     A row that is the caller's first, says something else than the one before or follows one too old to be answered goes out as the frame `org_models` to the caller's open pages (§5, [KONZEPT E-105](../KONZEPT.md#e-105)), which read the list again.
     `PUT /v1/tasks/{task}/model` and `POST /v1/tasks` decide from the data itself, never from the stored list.
@@ -6738,7 +6741,7 @@ A refused client waits the
   - Data: `{device_id, operations_waiting}`: the operations of the device that wait for their start changed (§4.5), to the browsers of each organization that lists the device and to the user channel of each person who reads the platform overview.
     Of this value and that of a list the newer `at` counts; after a reconnect the client reads its list again
 - Frame: `org_models`
-  - Data: `{org_id, computed_at}`: the hub stored the model list of the organization anew for the person (`GET /v1/orgs/{org}/models`, ADR-5092), to the user channel of that person alone, after the commit of the job `models.lists`.
+  - Data: `{org_id, computed_at}`: the hub stored the model list of the organization anew for the person (`GET /v1/orgs/{org}/models`, ADR-5092), to the user channel of that person alone, after the commit of the job that stored it (`models.lists_named`, `models.lists`).
     Sent for the person's first list of the organization, for one that says something else than the one before and for one that takes the place of a list too old to be answered; a list computed again with the same content sends none.
     Content-free: the client reads the list again, and after a reconnect it reads it again as well
 - Frame: `resync`

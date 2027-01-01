@@ -1,14 +1,18 @@
 """U-HUB-models (KONZEPT E-101, ADR-5092): the model list of an organization for each of its members is kept in
-`hub.org_model_list` by the job `models.lists` before anybody asks, and `GET /v1/orgs/{org}/models` answers the stored
-row as it is. What the list says is the subject of `test_choice.py`; here the job, the reasons a row is computed again
-and the request that computes nothing, with a real PostgreSQL; every answer of the route is checked against its
-contract by the test client."""
+`hub.org_model_list` by the jobs `models.lists` and `models.lists_named` before anybody asks, and `GET
+/v1/orgs/{org}/models` answers the stored row as it is. What the list says is the subject of `test_choice.py`; here the
+jobs, the events after which a row is computed again at once (KONZEPT E-105), the safety net beside them and the
+request that computes nothing, with a real PostgreSQL; every answer of the route is checked against its contract by the
+test client."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 from collections.abc import Iterator
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -16,8 +20,12 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time, parse_time
-from agent_hub.models import choice, jobs, lists
-from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.jobs import Job, JobRunner
+from agent_hub.jobs.runner import no_offsets
+from agent_hub.models import choice, jobs, limits, listnames, lists, outbox
+from agent_hub.models.listnames import Names
+from agent_hub.stream import bus
+from agent_hub.stream.publish import ALL, LISTS_NAMED, TAKERS, Audience, MemoryPublisher, Published
 from agent_hub.subscriptions import overview
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_choice import _quota, _record
@@ -38,9 +46,9 @@ SUBSCRIPTION_USED_UP = ("subscription", "quota_used_up")
 @pytest.fixture(autouse=True)
 def nothing_asked() -> Iterator[None]:
     """What the signals named lives in the process: no test leaves it to the next one."""
-    lists.ASKED.take()
+    lists.ASKED.take(), lists.ASKED.take_everyone()
     yield
-    lists.ASKED.take()
+    lists.ASKED.take(), lists.ASKED.take_everyone()
 
 
 @pytest.fixture(autouse=True)
@@ -51,7 +59,8 @@ def no_kept_change(request: pytest.FixtureRequest) -> None:
         found.execute("UPDATE hub.access_pending SET requested_at = requested_at - interval '1 hour'")
 
 
-def _pass(keys: Keys, job: lists.Pass | None = None) -> int:
+def _pass(keys: Keys, job: lists.Pass | lists.Named | None = None) -> int:
+    """One pass of the sweep `models.lists`, or of the job given (`lists.Named`: `models.lists_named`)."""
     return (job or lists.Pass())(keys.hub, sleep=lambda _seconds: None)
 
 
@@ -80,13 +89,19 @@ def _settled(keys: Keys) -> lists.Pass:
     return job
 
 
-def test_the_job_is_registered() -> None:
+def test_the_jobs_are_registered() -> None:
     [job] = [job for job in jobs.JOBS if job.name == "models.lists"]
     assert isinstance(job.run, lists.Pass)
     assert (job.wakeable, job.spacing_seconds) == (True, 2.0)
-    assert (job.interval_seconds, lists.EVERY, lists.STALE) == (10.0, timedelta(seconds=60), timedelta(minutes=5))
+    # the sweep has one clock, the 60 s after which a row is old: its timed pass is the safety net of the events
+    assert (job.interval_seconds, lists.EVERY, lists.STALE) == (60.0, timedelta(seconds=60), timedelta(minutes=5))
     # the clock of the figures a small view shows, named in one place
     assert (lists.EVERY, lists.STALE, lists.PAUSE_SECONDS) == (overview.EVERY, overview.STALE, overview.PAUSE_SECONDS)
+    # what a write named is computed at once: a burst of wakes is one pass every 0.2 s
+    [named] = [job for job in jobs.JOBS if job.name == "models.lists_named"]
+    assert isinstance(named.run, lists.Named)
+    assert (named.wakeable, named.spacing_seconds, named.interval_seconds) == (True, 0.2, 60.0)
+    assert (lists.NAME, lists.NAMED_NAME) == (listnames.SWEEP, listnames.NAMED) == (job.name, named.name)
 
 
 def test_before_the_first_pass_the_answer_holds_the_stored_default_and_no_model(
@@ -179,10 +194,11 @@ def test_a_row_older_than_five_minutes_is_not_answered(keys: Keys) -> None:
 
 
 def test_changed_settings_of_a_person_make_the_persons_rows_due(keys: Keys) -> None:
-    """`PUT /v1/me/settings` keeps its change in `hub.access_pending`; the next pass finds it there and computes the
-    rows of that person alone, and the answer shows the new default only then."""
+    """`PUT /v1/me/settings` keeps its change in `hub.access_pending`; the pass of the named job finds it there and
+    computes the rows of that person alone, and the answer shows the new default only then."""
     writer = keys.bill.scene.writer
-    job = _settled(keys)
+    _settled(keys)
+    job = lists.Named()
     assert _pass(keys, job) == 0
     body = {"model_access": "api_key", "model_id": None, "locale": "en"}
     assert writer.browser.put("/v1/me/settings", json=body).status_code == 200
@@ -200,11 +216,12 @@ def test_changed_settings_of_a_person_make_the_persons_rows_due(keys: Keys) -> N
 
 
 def test_the_signal_of_a_committed_write_makes_the_rows_it_concerns_due(keys: Keys) -> None:
-    """`access.candidate_rows`: an organization's rows for an entry of its log, a person's for a new epoch of the
-    person, every row for a record, its use or the platform log."""
+    """`access.candidate_rows`: an organization's rows for an entry of its log and a person's for a new epoch of the
+    person, by the named job; every row for a record, its use or the platform log, by the sweep."""
     writer = UUID(keys.bill.scene.writer.id)
     pairs = _pairs(keys)
-    job = _settled(keys)
+    sweep = _settled(keys)
+    job = lists.Named()
     lists.on_moved(SIGNAL, {"org": new_id()})
     assert _pass(keys, job) == 0
     keys.hub.clock.advance(1)
@@ -219,8 +236,9 @@ def test_the_signal_of_a_committed_write_makes_the_rows_it_concerns_due(keys: Ke
     for ids in ({"record": new_id()}, {"platform": 7}):
         keys.hub.clock.advance(1)
         lists.on_moved(SIGNAL, ids)
-        assert _pass(keys, job) == len(pairs)
-        assert _pass(keys, job) == 0
+        assert _pass(keys, job) == 0  # nothing is named: every row is the sweep's
+        assert _pass(keys, sweep) == len(pairs)
+        assert _pass(keys, sweep) == 0
 
 
 def test_the_first_passes_after_a_start_compute_every_row_again(keys: Keys) -> None:
@@ -251,11 +269,17 @@ def test_the_earliest_time_a_list_names() -> None:
     assert lists.due_at({"models": [model(at(0), at(-5)), model(at(50))]}, now) == now + timedelta(minutes=50)
 
 
-def test_a_row_is_computed_again_when_a_time_it_names_has_passed(keys: Keys) -> None:
+def test_a_row_is_computed_again_when_a_time_it_names_has_passed(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     """A used-up quota that is released in 30 seconds: the row names that time, is not due before it and is computed
-    again by the first pass after it, long before it is a minute old."""
+    again by the pass at that time, long before it is a minute old. The job asks its loop for that pass: a wait until
+    the earliest time a stored row names, never a poll (KONZEPT E-105)."""
+    asked: list[tuple[str, float]] = []
+    monkeypatch.setattr(lists, "next_pass", lambda name, seconds: asked.append((name, seconds)))
     writer = keys.bill.scene.writer
-    job = _settled(keys)
+    _settled(keys)
+    job = lists.Named()
+    assert _pass(keys, job) == 0
+    asked.clear()
     soon = keys.hub.clock() + timedelta(seconds=30)
     _record(keys, writer.id, "claude_subscription")
     _quota(keys, writer.id, "five_hour", 100, soon)
@@ -272,9 +296,13 @@ def test_a_row_is_computed_again_when_a_time_it_names_has_passed(keys: Keys) -> 
     assert used_up() == {format_time(soon)}
     due = "SELECT DISTINCT due_at FROM hub.org_model_list WHERE user_id = %s"
     assert keys.rows(due, writer.id) == [(soon,)]
+    # the pass computed rows, so one pass follows after the margin of a change committed meanwhile, before that time
+    assert asked == [(lists.NAMED_NAME, lists.FOLLOW_SECONDS)]
     keys.hub.clock.advance(28)
     assert _pass(keys, job) == 0
     assert used_up() == {format_time(soon)}
+    # a pass that found nothing asks for the next one at the time the row names: one second from now
+    assert asked[-1] == (lists.NAMED_NAME, 1.0)
     keys.hub.clock.advance(1)
     assert _pass(keys, job) == len(mine)
     assert _computed_now(keys) == mine
@@ -432,13 +460,14 @@ def test_a_removed_member_and_a_device_have_no_row(keys: Keys) -> None:
     # a signal that names the organization computes no row for either of them
     keys.hub.clock.advance(1)
     lists.on_moved(SIGNAL, {"org": keys.org})
-    assert _pass(keys, job) == len([pair for pair in left if pair[0] == UUID(keys.org)])
+    assert _pass(keys, lists.Named()) == len([pair for pair in left if pair[0] == UUID(keys.org)])
     assert gone not in _computed_now(keys)
 
 
-def test_one_full_pass_takes_a_changed_row_before_a_missing_one_and_that_before_an_old_one(
+def test_one_full_pass_takes_a_missing_row_first_also_while_every_row_is_asked_for_and_then_the_oldest(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A new member never waits with an empty picker behind the rows a start of the hub computes again."""
     # a person who is no member while the job stores its first rows, and a member again afterwards: no row yet
     missing = (UUID(keys.org), UUID(keys.bill.scene.reader.id))
     member = "UPDATE hub.org_member SET removed_seq = %s WHERE org_id = %s AND principal_id = %s"
@@ -451,18 +480,26 @@ def test_one_full_pass_takes_a_changed_row_before_a_missing_one_and_that_before_
     assert missing not in [(org, user) for org, user in keys.rows(STORED)]
     keys.hub.clock.advance(lists.EVERY.total_seconds())  # every row is old
     now = keys.hub.clock()
-    changed = [pair for pair in pairs if pair != missing][-1]
-    # a time the row names has passed: what it shows changed
-    passed = "UPDATE hub.org_model_list SET due_at = %s WHERE org_id = %s AND user_id = %s"
-    keys.execute(passed, now - timedelta(seconds=1), *changed)
-    old = [pair for pair in pairs if pair not in (missing, changed)]
-    assert [(org, user) for org, user, _computed in job._due(keys.hub, now)] == [changed, missing, *old]
-    # a pass that takes two pairs takes these two, and the passes after it the old rows in their order
+    oldest = [pair for pair in pairs if pair != missing][-1]
+    older = "UPDATE hub.org_model_list SET computed_at = computed_at - interval '10 seconds'"
+    keys.execute(older + " WHERE org_id = %s AND user_id = %s", *oldest)
+    old = [pair for pair in pairs if pair not in (missing, oldest)]
+    # the safety net alone: the missing row (reason 0), then the old ones (reason 2), the oldest first
+    found = job._due(keys.hub, now)
+    assert [(org, user) for org, user, _computed, _reason in found] == [missing, oldest, *old]
+    assert [reason for _org, _user, _computed, reason in found] == [0] + [lists.OLD] * (len(pairs) - 1)
+    # every row is asked for (reason 1), as after a start of the hub: the missing row still comes first
+    lists.on_moved(SIGNAL, {"platform": 7})
+    keys.hub.clock.advance(1)
+    found = job._due(keys.hub, keys.hub.clock())
+    assert [(org, user) for org, user, _computed, _reason in found] == [missing, oldest, *old]
+    assert [reason for _org, _user, _computed, reason in found] == [0] + [1] * (len(pairs) - 1)
+    # a pass that takes two pairs takes these two, and the passes after it the other rows in their order
     monkeypatch.setattr(lists, "PAIRS", 2)
     assert _pass(keys, job) == 2
-    assert _computed_now(keys) == sorted([missing, changed])
+    assert _computed_now(keys) == sorted([missing, oldest])
     assert _pass(keys, job) == min(2, len(old))
-    assert _computed_now(keys) == sorted([missing, changed, *old[:2]])
+    assert _computed_now(keys) == sorted([missing, oldest, *old[:2]])
     while _pass(keys, job):
         pass
     assert _computed_now(keys) == pairs
@@ -473,44 +510,244 @@ def test_what_a_signal_named_is_kept_while_a_pass_is_full(keys: Keys, monkeypatc
     and the pass that finds nothing more forgets it."""
     mine = [pair for pair in _pairs(keys) if pair[0] == UUID(keys.org)]
     assert len(mine) > 1
-    job = _settled(keys)
+    sweep = _settled(keys)
+    job = lists.Named()
+    asked: list[tuple[str, float]] = []
+    monkeypatch.setattr(lists, "next_pass", lambda name, seconds: asked.append((name, seconds)))
     monkeypatch.setattr(lists, "PAIRS", 1)
     lists.on_moved(SIGNAL, {"org": keys.org})
     assert [_pass(keys, job) for _pair in mine] == [1] * len(mine)
     assert _computed_now(keys) == mine
-    assert (job.orgs, job.users, job.everyone) == ({UUID(keys.org)}, set(), False)
+    assert job.names == Names(orgs={UUID(keys.org)})
+    # a full pass is followed by the next one at once, not after the period of the job
+    assert asked == [(lists.NAMED_NAME, 0.0)] * len(mine)
     assert _pass(keys, job) == 0
-    assert (job.orgs, job.users, job.everyone) == (set(), set(), False)
-    # and a signal for every row likewise
+    assert job.names == Names()
+    # and a write that concerns every row likewise, in the sweep
     keys.hub.clock.advance(1)
+    asked.clear()
     lists.on_moved(SIGNAL, {"platform": 7})
     pairs = _pairs(keys)
-    assert [_pass(keys, job) for _pair in pairs] == [1] * len(pairs)
+    assert [_pass(keys, sweep) for _pair in pairs] == [1] * len(pairs)
     assert _computed_now(keys) == pairs
-    assert job.everyone is True
-    assert _pass(keys, job) == 0
-    assert job.everyone is False
+    assert sweep.everyone is True
+    assert asked == [(lists.NAME, 0.0)] * len(pairs)
+    assert _pass(keys, sweep) == 0
+    assert sweep.everyone is False
 
 
-def test_the_signals_of_the_models_area_wake_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Both signals begin the next pass at once; `access.candidate_rows` also names what the pass computes again."""
+DEVICE_SIGNALS = ("device.presence", "device.certified", "device.decertified", "device.pause", "device.retired")
+
+
+def test_the_signals_of_the_models_area_and_of_a_device_wake_the_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each signal begins a pass at once and names what the pass computes again: the named job for an organization, a
+    person, a device and the kept rows of a person, the sweep for every row."""
     from agent_hub.models import candidate_rows, pending, signals  # noqa: PLC0415 - the subscribers of the area
+    from agent_hub.stream import presence  # noqa: PLC0415 - the name of its signal
 
     woken: list[str] = []
-    monkeypatch.setattr(lists, "wake", woken.append)
+    monkeypatch.setattr(listnames, "wake", lambda name: woken.append(name) or True)
     assert lists.on_personal in signals.SUBSCRIBERS[pending.SIGNAL]
     assert lists.on_moved in signals.SUBSCRIBERS[candidate_rows.SIGNAL]
-    org, owner = UUID(new_id()), UUID(new_id())
+    org, owner, device = UUID(new_id()), UUID(new_id()), UUID(new_id())
     lists.on_personal(pending.SIGNAL, {})
-    assert woken == [lists.NAME]
-    assert lists.ASKED.take() == (set(), set(), False)
+    assert woken == [lists.NAMED_NAME]
+    assert (lists.ASKED.take(), lists.ASKED.take_everyone()) == (Names(), False)
     lists.on_moved(candidate_rows.SIGNAL, {"org": str(org)})
     lists.on_moved(candidate_rows.SIGNAL, {"owner": str(owner)})
-    assert woken == [lists.NAME] * 3
-    assert lists.ASKED.take() == ({org, owner}, {owner}, False)
+    assert woken == [lists.NAMED_NAME] * 3
+    assert (lists.ASKED.take(), lists.ASKED.take_everyone()) == (Names(orgs={org, owner}, users={owner}), False)
     lists.on_moved(candidate_rows.SIGNAL, {"record": new_id()})
-    assert woken == [lists.NAME] * 4
-    assert lists.ASKED.take() == (set(), set(), True)
+    assert woken == [*[lists.NAMED_NAME] * 3, lists.NAME]
+    assert (lists.ASKED.take(), lists.ASKED.take_everyone()) == (Names(), True)
+    # a device that goes online or offline, and every change of its state
+    assert signals.DEVICE_SIGNALS == DEVICE_SIGNALS
+    assert presence.PRESENCE_SIGNAL in DEVICE_SIGNALS
+    woken.clear()
+    for name in DEVICE_SIGNALS:
+        assert signals.SUBSCRIBERS[name] == [lists.on_device]
+    lists.on_device("device.presence", {"device_id": device, "online": 0})
+    assert lists.ASKED.take() == Names(devices={device})
+    lists.on_device("device.certified", {"device": str(device)})
+    assert lists.ASKED.take() == Names(devices={device})
+    assert woken == [lists.NAMED_NAME] * 2
+
+
+def test_a_process_without_the_jobs_names_the_rows_to_the_other_processes(
+    monkeypatch: pytest.MonkeyPatch, published: MemoryPublisher
+) -> None:
+    """No job of the lists runs here (`wake` finds no loop): what a write names goes over the bus as the internal
+    frame `org_models_named`, and the process that receives it keeps the names and wakes its own jobs."""
+    org, user, device = UUID(new_id()), UUID(new_id()), UUID(new_id())
+    monkeypatch.setattr(listnames, "wake", lambda _name: False)
+    published.clear()
+    listnames.named(orgs=[org], users=[user], keys=["own:" + str(user)], devices=[device], everyone=True)
+    listnames.personal()
+    sent = [item for item in published.items() if item.frame == LISTS_NAMED]
+    assert [item.audience for item in sent] == [Audience("all", ALL)] * 6
+    assert [dict(item.data) for item in sent] == [
+        {"everyone": True},
+        {"orgs": [str(org)]},
+        {"users": [str(user)]},
+        {"keys": ["own:" + str(user)]},
+        {"devices": [str(device)]},
+        {"personal": True},
+    ]
+    # each one travels as a bus message of its own, far below the limit of a notification
+    for item in sent:
+        message = bus.decode(bus.encode("another-process", item))
+        assert (message.oversized, message.item) == (False, item)
+    many = [UUID(new_id()) for _number in range(listnames.MOST + 1)]
+    published.clear()
+    listnames.named(orgs=many)
+    assert [len(item.data["orgs"]) for item in published.items()] == [listnames.MOST, 1]
+    # the receiving process: the live service hands the data to `received`, which wakes the jobs there
+    lists.ASKED.take(), lists.ASKED.take_everyone()
+    woken: list[str] = []
+    monkeypatch.setattr(listnames, "wake", lambda name: woken.append(name) or True)
+    published.clear()
+    assert TAKERS[LISTS_NAMED] is listnames.received
+    for item in sent:
+        TAKERS[LISTS_NAMED](item.data)
+    assert lists.ASKED.take() == Names({org}, {user}, {"own:" + str(user)}, {device})
+    assert lists.ASKED.take_everyone() is True
+    assert sorted(woken) == sorted([lists.NAME, *[lists.NAMED_NAME] * 5])
+    assert published.items() == []  # never handed on
+
+
+def test_the_live_service_hands_a_named_message_to_the_jobs_and_to_no_stream(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent_hub.stream.service import StreamService  # noqa: PLC0415 - only this test needs the service
+
+    taken: list[Any] = []
+    delivered: list[Any] = []
+    monkeypatch.setitem(TAKERS, LISTS_NAMED, taken.append)
+    item = Published(Audience("all", ALL), LISTS_NAMED, {"personal": True})
+    sent: list[str] = []
+    service = SimpleNamespace(
+        instance="here", bus=SimpleNamespace(send=sent.append), _call=lambda *call: delivered.append(call)
+    )
+    # from another process: taken by the area, delivered to no stream
+    StreamService._on_message(service, bus.BusMessage("there", item))  # type: ignore[arg-type]
+    assert (taken, delivered) == ([{"personal": True}], [])
+    # published here: sent to the other processes, delivered to no stream of this one
+    StreamService.publish(service, item)  # type: ignore[arg-type]
+    assert (len(sent), delivered, len(taken)) == (1, [], 1)
+    assert bus.decode(sent[0]).item == item
+
+
+def test_a_row_keeps_the_access_keys_it_read_and_a_write_that_names_one_computes_it(keys: Keys) -> None:
+    """A reading or a limit names the access key it is kept under; the rows whose computation read that key are
+    computed again, and no other row."""
+    writer = keys.bill.scene.writer
+    _record(keys, writer.id, "claude_subscription")
+    _settled(keys)
+    own = limits.own_key(writer.id)
+    kept = "SELECT org_id, user_id FROM hub.org_model_list WHERE access_keys ? %s ORDER BY org_id, user_id"
+    mine = [pair for pair in _pairs(keys) if pair[1] == UUID(writer.id)]
+    assert [(org, user) for org, user in keys.rows(kept, own)] == mine
+    job = lists.Named()
+    listnames.named(keys=["own:" + new_id()])
+    assert _pass(keys, job) == 0
+    keys.hub.clock.advance(1)
+    listnames.named(keys=[own])
+    assert _pass(keys, job) == len(mine) > 0
+    assert _computed_now(keys) == mine
+    assert _pass(keys, job) == 0
+
+
+def test_a_named_device_stands_for_the_organizations_it_is_or_was_a_member_of(keys: Keys) -> None:
+    _settled(keys)
+    job = lists.Named()
+    member = "SELECT org_id FROM hub.org_member WHERE principal_id = %s"
+    orgs = {org for (org,) in keys.rows(member, keys.device.id)}
+    assert orgs
+    theirs = [pair for pair in _pairs(keys) if pair[0] in orgs]
+    lists.on_device("device.presence", {"device_id": new_id(), "online": 1})
+    assert _pass(keys, job) == 0
+    keys.hub.clock.advance(1)
+    lists.on_device("device.presence", {"device_id": keys.device.id, "online": 0})
+    assert _pass(keys, job) == len(theirs) > 0
+    assert _computed_now(keys) == theirs
+
+
+def test_the_outbox_handlers_name_the_access_key_after_the_commit() -> None:
+    """A reading, a limit and an ended block leave one call for after the commit of the push (`_listed`): it names the
+    key in memory and wakes the job, and runs no statement."""
+    item = SimpleNamespace(after=[])
+    outbox._listed(item, [])  # type: ignore[arg-type]
+    assert item.after == []
+    own = "own:" + new_id()
+    outbox._listed(item, [own])  # type: ignore[arg-type]
+    assert lists.ASKED.take() == Names()  # nothing before the commit
+    [call] = item.after
+    call()
+    assert lists.ASKED.take() == Names(keys={own})
+
+
+def test_a_change_of_the_own_settings_reaches_the_stored_row_and_the_frame_within_a_second(
+    keys: Keys, published: MemoryPublisher
+) -> None:
+    """KONZEPT E-105, with the job's own loop: from the answer of `PUT /v1/me/settings`, whose signal woke the job
+    after its commit, to the stored row and the frame `org_models` of the person. Nothing is advanced and no pass is
+    called by the test: the wake alone begins it, outside the period and the spacing of any other pass."""
+    writer = keys.bill.scene.writer
+    _settled(keys)
+    mine = [pair for pair in _pairs(keys) if pair[1] == UUID(writer.id)]
+    body = {"model_access": "api_key", "model_id": None, "locale": "en"}
+    job = Job(lists.NAMED_NAME, lists.INTERVAL_SECONDS, lists.Named(), wakeable=True, spacing_seconds=0.2)
+
+    async def scene() -> float:
+        runner = JobRunner([job], keys.hub, start_offsets=no_offsets)
+        runner.start()
+        try:
+            await asyncio.sleep(0.5)  # its first pass, which finds nothing, is over
+            published.clear()
+            response = await asyncio.to_thread(writer.browser.put, "/v1/me/settings", json=body)
+            assert response.status_code == 200
+            answered = time.monotonic()
+            while len(_frames(published)) < len(mine):
+                assert time.monotonic() - answered < 5, "no frame followed the change"
+                await asyncio.sleep(0.005)
+            return time.monotonic() - answered
+        finally:
+            await runner.stop()
+
+    took = asyncio.run(scene())
+    assert took < 1.0, took
+    assert sorted(_frames(published), key=str) == sorted(
+        [("user", user, {"org_id": str(org), "computed_at": format_time(keys.hub.clock())}) for org, user in mine],
+        key=str,
+    )
+    assert _computed_now(keys) == mine
+    assert _answer(keys)["default"]["model_access"] == "api_key"
+
+
+def test_the_safety_net_logs_a_change_no_event_named(keys: Keys, caplog: pytest.LogCaptureFixture) -> None:
+    """KONZEPT E-105 point 6: what the sweep finds changed in a row that is only old reached it by no event, which is
+    a defect of the event path and is logged as one; a row that says the same is not."""
+    writer = keys.bill.scene.writer
+    job = _settled(keys)
+    caplog.set_level(logging.INFO, logger="agent_hub")
+
+    def missed() -> list[str]:
+        found = [record.getMessage() for record in caplog.records]
+        return [text for text in found if text.startswith("models.lists_event_missed ")]
+
+    keys.hub.clock.advance(lists.EVERY.total_seconds())
+    assert _pass(keys, job) == len(_pairs(keys))
+    assert missed() == []
+    # a change written past every signal
+    keys.execute(
+        "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at)"
+        " VALUES (%s, 'api_key', NULL, 'en', now()) ON CONFLICT (user_id) DO UPDATE SET model_access = 'api_key'",
+        writer.id,
+    )
+    keys.hub.clock.advance(lists.EVERY.total_seconds())
+    mine = [pair for pair in _pairs(keys) if pair[1] == UUID(writer.id)]
+    assert _pass(keys, job) == len(_pairs(keys))
+    assert sorted(missed()) == sorted(
+        f"models.lists_event_missed org={org} user={user} age_seconds=60" for org, user in mine
+    )
 
 
 def _behind(caplog: pytest.LogCaptureFixture) -> list[tuple[int, str]]:

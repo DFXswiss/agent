@@ -4,7 +4,8 @@
     ["user_id", "uuid"],
     ["listed", "jsonb"],
     ["due_at", "timestamp with time zone"],
-    ["computed_at", "timestamp with time zone"]
+    ["computed_at", "timestamp with time zone"],
+    ["access_keys", "jsonb"]
   ],
   "primary_key": ["org_id", "user_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],

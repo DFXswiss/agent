@@ -476,9 +476,13 @@ Size limits from `04-crypto.md` E8.
   - Writer gets `SELECT`, `INSERT` and `UPDATE`; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`): a restored hub fills it at its start.
   - Notes: every answer with `model_label` reads the name in the statement that reads the model.
 - Table: `org_model_list` (KONZEPT E-101, ADR-5092, hub migration `20270101113202_org_model_list`)
-  - Columns: (`org_id`, `user_id`) PK, `listed` jsonb object, `due_at` null, `computed_at`.
+  - Columns: (`org_id`, `user_id`) PK, `listed` jsonb object, `due_at` null, `computed_at`, `access_keys` jsonb array (default `[]`).
   - Notes: the model list of an organization for one of its members as `GET /v1/orgs/{org}/models` shows it, one row per organization and active human member.
-    The job `models.lists` alone writes it (`agent_hub.models.lists`): every 60 s per row, right after a change of the person's settings or records of model access, of a record or its use, of an organization's log or of the platform log, and after the time `due_at`, the earliest `until` the answer names.
+    The jobs `models.lists_named` and `models.lists` alone write it (`agent_hub.models.lists`).
+    The first computes a row when a write that changes it is committed (KONZEPT E-105): a change of the person's settings or records of model access, an entry of an organization's log, a reading or a limit of an access the row read, a device of the organization that goes online or offline or changes its state, a DFX key issued or revoked.
+    It also computes a row at the time `due_at`, the earliest `until` the answer names, for which its loop waits.
+    The second computes every row after the start of the hub and after a write of a record, its use or the platform log, and every 60 s the rows older than that: the safety net, which logs a change no event named (`models.lists_event_missed`).
+    `access_keys` holds the access keys whose readings and limits the computation read (`own:<owner>`, the ID of a subscription record): a write that names one of them names the rows that depend on it.
     The request shows the row as it is while it is younger than five minutes.
     After the commit of a row that is new, says something else than the one before or follows one too old to be answered, the job sends the frame `org_models` to the person (03-api.md §5), so an open page reads the list again; the statement that stores the row compares it with the one before.
     The same migration adds the index `access_pending_personal` on `access_pending` (`user_id`, `requested_at`) for the occasions `owner` and `credential`, by which the job finds a person's kept changes.

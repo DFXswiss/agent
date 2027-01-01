@@ -11,8 +11,11 @@
 - `access.candidate_rows` (`org`, `owner` or `platform`): a committed write moved prepared candidate lists; the
   notification worker builds them right after the answer (`agent_hub.models.candidate_rows.after_answer`, ADR-1963).
 
-Both `access.pending` and `access.candidate_rows` also begin the next pass of the job `models.lists`, which computes the
-stored model lists the change concerns again (`agent_hub.models.lists.on_personal`, `on_moved`, ADR-5092).
+Both `access.pending` and `access.candidate_rows` also begin a pass of the jobs of the stored model lists, which
+compute the lists the change concerns again at once (`agent_hub.models.lists.on_personal`, `on_moved`, ADR-5092). So
+do the signals of a device, whose presence and state decide whether DFX access is there for its organizations and which
+subscriptions they open (`DEVICE_SIGNALS`, `lists.on_device`): `device.presence`, `device.certified`,
+`device.decertified`, `device.pause` and `device.retired`.
 """
 
 from __future__ import annotations
@@ -24,8 +27,12 @@ from agent_hub.models import candidate_rows, lists, pending
 from agent_hub.sessions import model_wake
 from agent_hub.sessions.transitions import LOGIN_REFUSED_SIGNAL
 
+DEVICE_SIGNALS = ("device.presence", "device.certified", "device.decertified", "device.pause", "device.retired")
+"""The signals of a device after which the stored model lists of its organizations are computed again."""
+
 SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {
     pending.SIGNAL: [pending.on_pending, model_wake.on_access, lists.on_personal],
     LOGIN_REFUSED_SIGNAL: [model_wake.on_refused],
     candidate_rows.SIGNAL: [candidate_rows.on_moved, lists.on_moved],
+    **{name: [lists.on_device] for name in DEVICE_SIGNALS},
 }

@@ -34,9 +34,13 @@ the pass (`rebuild`); only a pass that cannot read which lists exist stops the s
 `models.names` runs at start and every hour: the names of the model catalog are kept in `hub.model_name`, from which
 every answer that names a model reads them (`agent_hub.models.names`).
 
-`models.lists` runs every 10 s and when a change it shows is committed (wakeable, at least 2 s after its last pass): the
-model list of each organization for each of its members is kept in `hub.org_model_list`, which `GET
-/v1/orgs/{org}/models` answers as it is (`agent_hub.models.lists`, KONZEPT E-101, ADR-5092).
+`models.lists_named` and `models.lists` keep the model list of each organization for each of its members in
+`hub.org_model_list`, which `GET /v1/orgs/{org}/models` answers as it is (`agent_hub.models.lists`, KONZEPT E-101 and
+E-105, ADR-5092). `models.lists_named` is woken by every committed write that changes what a list shows, with the rows
+it concerns, and computes them at once (a burst of wakes is one pass every 0.2 s); it wakes itself at the earliest time
+a stored row names. `models.lists` computes every row after the start of the hub and after a write that may concern
+every row (wakeable, at least 2 s after its last pass), and every 60 s the rows older than that: the safety net of the
+events, which logs what it finds changed. A DFX key that `models.dfx_keys` revokes names its device to the first one.
 """
 
 from __future__ import annotations
@@ -47,7 +51,7 @@ from uuid import UUID
 from agent_hub.billing import binding
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
-from agent_hub.models import candidate_rows, dfx, lists, names, occasions, pending, verdict_key
+from agent_hub.models import candidate_rows, dfx, listnames, lists, names, occasions, pending, verdict_key
 from agent_hub.sessions import model_wake
 from agent_hub.stream.publish import hint
 
@@ -66,6 +70,8 @@ def keys_pass(context: Any) -> list[UUID]:
         hinted.append(elected)
     for device in hinted:
         hint(device, "reconcile")
+    # a revoked key may end the DFX access of its organization: the stored model lists follow now (ADR-5092)
+    listnames.named(devices=done.revoked)
     return hinted
 
 
@@ -98,6 +104,13 @@ JOBS = (
         lists.Pass(),
         wakeable=True,
         spacing_seconds=lists.SPACING_SECONDS,
+    ),
+    Job(
+        lists.NAMED_NAME,
+        lists.INTERVAL_SECONDS,
+        lists.Named(),
+        wakeable=True,
+        spacing_seconds=lists.NAMED_SPACING_SECONDS,
     ),
     Job("models.dfx_keys", INTERVAL_SECONDS, keys_pass, initial_delay_seconds=5.0),
     Job("models.access_review", occasions.REVIEW_SECONDS, occasions.review, initial_delay_seconds=20.0, wakeable=True),
