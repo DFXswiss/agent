@@ -550,8 +550,15 @@ def _ends(ops: Ops) -> list[tuple[str, dict[str, Any]]]:
 
 
 def _figures(ops: Ops, task: str, hours: int) -> dict[str, Any]:
-    """The figures of the task from yesterday until `hours` from now."""
+    """The figures of the task from yesterday until `hours` from now, its pull requests opened at the hub's time: the
+    scene writes them with the time of the database, which is later than the whole period."""
     now = _now(ops)
+    ops.desk.execute(
+        "UPDATE hub.core_pull p SET created_at = %s FROM hub.core_pull_task ct"
+        " WHERE ct.repo_id = p.repo_id AND ct.number = p.number AND ct.task_id = %s",
+        now,
+        task,
+    )
     period = figurestore.Period(UUID(ops.desk.wg), now - timedelta(days=1), now + timedelta(hours=hours))
     found: dict[str, Any] = figurestore.compute(ops.hub.pool, period, [UUID(task)])["all"]["figures"]
     return found
@@ -783,6 +790,7 @@ def test_an_ended_session_of_a_left_pull_request_is_replaced_without_the_hour(op
     _sweep(ops, now)
     assert _modes(ops, task) == [("coordinator", "on", "hub")]
     _ended(ops, started, "stopped", _now(ops))
+    ops.hub.clock.advance(1)  # the mode ends after the start the guard ordered, never in the same instant
     _leave(ops, task, "setting")
     at = _now(ops) + LATER
     assert _guard(ops, at) == {"gave_up": 1}
@@ -910,6 +918,36 @@ def test_a_state_to_take_over_that_cannot_be_read_stops_no_other_pull_request(
     assert (taken.step, taken.order, taken.head, taken.tries) == ("review_1", None, HEAD, 1)
     _sweep(ops, given_up + SECOND)
     assert _driver(ops, older).get(store.OTHERS) is None  # dropped once the new task holds it
+
+
+def test_a_state_to_take_over_that_was_given_up_stays_given_up(
+    ops: Ops, shared: tuple[str, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its wait is over, and the pass that would go on without it fails in another way. Red on the old state: that
+    failure dropped since when the state cannot be read, so the new task waited the whole time once more."""
+    older, newer, repo = shared
+    now, _job = _first_review(ops, older, repo)
+    broken = {name: value for name, value in _driver(ops, older).items() if name != "since"}
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(broken), older)
+    _set(ops, repo, responsible_task=newer)
+    failed, key, real = now + timedelta(minutes=1), store.key_of(REPO, NUMBER), store._facts_of
+    _sweep(ops, failed)
+    since = _driver(ops, newer)[failing.FAILED][key][failing.UNREAD_SINCE]
+
+    def fails(connection: Any, task_id: Any, *args: Any, **values: Any) -> Any:
+        if str(task_id) == newer:
+            raise RuntimeError("an invented failure")
+        return real(connection, task_id, *args, **values)
+
+    given_up = failed + failing.UNREAD_WAIT + SECOND
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "_facts_of", fails)
+        _sweep(ops, given_up)
+    entry = _driver(ops, newer)[failing.FAILED][key]
+    assert (entry["error"], entry.get(failing.UNREAD_SINCE)) == ("RuntimeError", since)
+    _sweep(ops, given_up + SECOND)
+    taken = _state(ops, newer)
+    assert (taken.step, taken.order, taken.head) == ("review_1", None, HEAD)
 
 
 def test_a_parked_state_nobody_took_over_is_gone_on_from(
@@ -1217,7 +1255,7 @@ def test_a_state_that_cannot_be_read_stops_no_mode() -> None:
 
 def test_the_newest_state_of_a_pull_request_counts() -> None:
     """`store._of_other` and `store._kept_as`, for a pull request beside the task's newest."""
-    early, late, now = (datetime.fromisoformat(f"2026-12-31T0{hour}:00:00+00:00") for hour in (8, 9, 10))
+    early, late, now = (datetime.fromisoformat(f"2026-12-31T{hour:02d}:00:00+00:00") for hour in (8, 9, 10))
     key, head = store.key_of(REPO, NUMBER), SimpleNamespace(repo=REPO, number=NUMBER, head=HEAD)
     first, second = _held(machine.REVIEW_1, delivered=True), _held(machine.REVIEW_2, delivered=True)
     found: Any = head

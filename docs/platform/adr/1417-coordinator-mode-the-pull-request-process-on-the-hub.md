@@ -671,7 +671,8 @@ At 20:24:19 seventeen pull requests stood at `merge_unknown` and five at `change
   Since 2026-12-31 the alert rule `agent-hub-coordinator-standstill` fires once the count of the late starts, or of the waits with the reason `silent`, stays above 0 for 5 minutes.
   It reads the count of each cause and no single pull request, so one that ends while another begins keeps it above 0.
   The hub counts both from its kept states (`agent_hub.coordinator.standstill`) for its textfile, so a restart forgets none.
-  A kept state counts only while the hub leads the workgroup of its task (`hubleads.on`), so switching the leading off ends the count at once, although the mode of the task stays on.
+  A kept state counts only while the hub leads the workgroup of its task (`hubleads.on`), so switching the leading off ends the count at once.
+  The mode of the task ends later: one the hub switched on with `coordinator.withdraw`, one a person chose only when it is switched off.
   One is enough, because the hub counted 15 or 2 minutes before it names either; the 5 minutes leave out what its next passes still repair.
   Whether the light checks of a head started is decided from the check runs and statuses GitHub delivers to the hub (`hub.core_check`, and `hub.gh_workflow_run` for the file of a run), so a throttled reader or another status on the head does not hide that they are missing.
   The workflow of a delivered run without a name is the one of its check suite in the mirror (`hub.gh_check_run`); until that is known the run claims nothing, so checks that run are not called late (`store.Delivered`).
@@ -953,8 +954,6 @@ Every task the hub had enrolled stayed in the mode, where the machine repeated n
   Failures of another kind before that pass, for example statements that ran into their time limit, use up nothing of this wait.
   Then an open pull request goes on without it (`machine.rebuilt`) as if the job of the next missing review had just been delivered, because that review may be running.
   A result the hub holds moves it on at once, and a review is started again only once the run has ended or its longest wait passed, so no review is ordered twice.
-  A state parked for another task that drives the pull request now is not bound to the 15 minutes: it stays until that task has taken it over or nobody awaits it any more (`store._awaited`), and when it cannot be read, that task takes it over through `machine.rebuilt`.
-  When the other task leaves without it, the task that parked it goes on from it.
   After a clean Review 1 that review is Review 2, also while a light check runs again, when the unreadable state names a Review 2 of the head or a review of the pull request runs that started after the result of Review 1.
   Without either sign Review 2 waits for the light checks as always.
   A head without a change is observed again (`observe`) and gets no review.
@@ -969,6 +968,9 @@ Every task the hub had enrolled stayed in the mode, where the machine repeated n
   A head it calls closed then still gets no second closing job, unless the hub's closing record alone counts, which no comment can repeat.
   A pull request that was closed meanwhile becomes `closed`, and one the task no longer has is dropped.
   A hand-back is given once more, because nothing else continues that pull request; while it waits for another job it stays given up and its failures stay counted.
+  A state parked for another task that drives the pull request now is not bound to the 15 minutes: it stays until that task has taken it over or nobody awaits it any more (`store._awaited`), and when it cannot be read, that task takes it over through `machine.rebuilt`.
+  Once given up there it stays given up, also when the pass that would take it over fails in another way.
+  When the other task leaves without it, the task that parked it goes on from it.
   Known limit: a session may get a job to fix the head or its conflict a second time.
 - **A malformed key.**
   A state kept in `others` under a key that names no pull request (`store.pull_of`) costs that entry alone.

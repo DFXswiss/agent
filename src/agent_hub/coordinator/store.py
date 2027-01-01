@@ -2877,6 +2877,8 @@ def step(
     others_after = _others_after(decisions + ended + held, stored_others, raw, now, failures=failures)
     own = next((item for item in decisions if item.key is None), None)
     _still_unread(failures, others_after if own is not None else {**others_after, name: base})
+    # and one to take over, which another task keeps, when this pass failed for its pull request in another way
+    _still_unread(failures, {key: value for key, value in elsewhere.items() if key in failures.found})
     moved = swapped or (own is not None and (own.anew or own.taken or own.after != own.before))
     if not moved and others_after == stored_others and failures.found == failures.kept:
         return None

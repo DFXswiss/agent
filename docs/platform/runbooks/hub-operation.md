@@ -698,6 +698,7 @@ The attention list of the task shows only the late starts, so read the hub's log
 - `silent`: `coordinator task=… pull=… step=… waits without a reason`.
 - `review_late` and `light_late`: `coordinator task=… pull=…` with that word.
 - `step_failed`: `coordinator task=… pull=… failed` with the error; a failure of the whole task reads `coordinator.sweep task=… failed` or `coordinator.step task=… failed`.
+  This cause counts every task in the mode `coordinator`, also where the hub does not lead the workgroup.
 
 ## 7. Durations of requests and statements (the 100 ms rule)
 
