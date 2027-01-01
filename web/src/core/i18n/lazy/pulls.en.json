@@ -562,7 +562,7 @@
   "every.work.step.session_asked": "The session looks for another way out",
   "every.work.step.review_waits_device": "The review waits for a free device",
   "every.work.step.parked": "The job waits until the session ends its turn",
-  "every.work.step.session_busy": "The session does not take the job: one of its operations still runs",
+  "every.work.step.session_busy": "The session does not take the job: its turn or one of its operations still runs",
   "every.work.step.session_paused": "The session does not take the job: its quota, credit or budget is used up",
   "every.work.step.session_updating": "The session does not take the job: its device is being updated",
   "every.work.step.session_offline": "The session does not take the job: its device is not connected",

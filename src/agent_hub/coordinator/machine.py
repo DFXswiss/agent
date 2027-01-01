@@ -435,9 +435,9 @@ PARKED, TURN_HUNG = "parked", "turn_hung"
 SESSION_BUSY, SESSION_PAUSED, SESSION_UPDATING = "session_busy", "session_paused", "session_updating"
 SESSION_OFFLINE, NO_DEVICE = "session_offline", "no_device"
 TAKE_HOLDS = (SESSION_BUSY, SESSION_PAUSED, SESSION_UPDATING, SESSION_OFFLINE, NO_DEVICE)
-"""What keeps a session that does not take its job from being replaced (`Order.held`, `untaken`): an operation of its
-own runs, it is paused (a model quota, the credit or the budget), its device gets a new runner, its device is offline or
-came back just now, no device can take the next session."""
+"""What keeps a session that does not take its job from being replaced (`Order.held`, `untaken`): its turn or an
+operation of its own runs, it is paused (a model quota, the credit or the budget), its device gets a new runner, its
+device is offline or came back just now, no device can take the next session."""
 JOB_REASONS = (PARKED, TURN_HUNG, *TAKE_HOLDS)
 """The reasons of a job no session got yet that only a hub that leads or `untaken` names, each in an audit row with the
 job (`store._rows`): `parked` - it waits for the end of the session's turn (`Order.parked`); `turn_hung` - the hub
@@ -2464,7 +2464,9 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
     """An interrupted job (module docstring): the step's own job was delivered, the session it went to is gone
     (`Facts.gone`), or another one took its place without the job (`Facts.lost`), and the head carries no result of it,
     so the same job - kind, run and facts - is offered again as a new, undelivered job of the step, at most `REOFFERS`
-    times; `store.wake` starts a main session for it at once where none runs. A conflict that is over needs none. Its
+    times; `store.wake` starts a main session for it at once where none runs. A conflict that is over needs none. One
+    lost to the session of today waits for a check run of the head that goes on (`Facts.checking`), at the latest
+    `CHECKS_WAIT` after its delivery; a review needs no check, and where no session is left nobody else reads one. Its
     step's wait counts from its new delivery. The light checks a first `review_1` job named are not named again: they
     were dispatched on this head already (ADR-1478, `State.lit`). Test (c) of 2026-12-23: the recovery took 41 minutes
     and the next session got `fix_checks` instead of the interrupted job."""
@@ -2477,6 +2479,9 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
         return state
     if facts.lost and order.kind == CONFLICT and facts.mergeable == CLEAN:
         return state
+    writes = order.kind not in (REVIEW_1, REVIEW_2)
+    if facts.checking and not facts.gone and writes and now - _began(state) <= CHECKS_WAIT:
+        return state  # its result may be on its way, as in `_idle`
     if facts.records and outdated(order):
         return _anew(state, now)
     return _offered(facts, state, replace(order, reoffered=order.reoffered + 1), now, make_id)

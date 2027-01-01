@@ -604,9 +604,10 @@ def _finished(kept: Kept, reason: str | None, around: Around) -> Next:
 def _resting(kept: Kept, around: Around) -> Next:
     """The delivered fix, conflict or ask job of the step while no work is tied to the pull request: it waits for work
     that may be for it or for a check run, at the latest until the machine orders it again whatever still counts, else
-    nothing works on it until then (`machine._rested`). One lost with its session waits for neither."""
+    nothing works on it until then (`machine._rested`). One lost with its session waits for a check run alone
+    (`machine._interrupted`)."""
     began = kept.began
-    if around.lost is not None and kept.offered_again:
+    if around.lost is not None and kept.offered_again and not around.checking:
         return Next(IDLE, kept.job, since=began, until=around.lost)
     latest = _after(began, machine.CHECKS_WAIT)
     if around.live is not None:
