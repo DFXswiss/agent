@@ -61,7 +61,8 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    and before a rejection such a part takes the lock without waiting (`behind_shared_row`), which also succeeds when an
    earlier item took it; so it does before it books a rejection that stood before the item with the limit. While
    another transaction holds the lock, the part is rolled back and runs again with it before its first item
-   (`AuditFirst`, `audited`), unless another push stored its items meanwhile and only events are left (rule 2b). It happens only when a limit was written, so a part of measurements alone takes no lock of the hub.
+   (`AuditFirst`, `audited`), unless another push stored its items meanwhile and only events are left (rule 2b). It
+   happens only when a limit was written, so a part of measurements alone takes no lock of the hub.
 2d. **No wait for the audit lock without a turn.** A push whose items may append an audit row (`audits`) waits for its
    turn before it takes a thread and a connection (`agent_hub.audit.turns`). That an item of any other push is refused
    shows only while it runs: such a push takes the lock for the row `outbox.rejected` without waiting. While another
