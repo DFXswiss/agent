@@ -1100,7 +1100,8 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Such a task is the row's, the one of a named link, one in a working role under a named link (created, adopted, pushed, rebased, resolved its conflicts, or asked by a person, `requests.OWNING_ROLES`), or one that gave a record of it.
   Once the organization lists the repository, only the named links of the old row count beside the core pull request's own.
   Once nothing else is open the row is held `held:opt_out` and a person can still merge it.
-  That hold ends with the last such `off`: in the transaction of the setting that takes it back (`requests.RELEASE_LINK`), else at the start of the next pass of `records.outside_merge` (`requests.RELEASE_DUE`), never with a build of the hour's budget.
+  That hold ends with the last such `off`: in the transaction of the setting that takes it back, else at the start of the next pass of `records.outside_merge`, also while the pull request is not ready for its merge (`requests.RELEASE`, at most 100 pull requests at once).
+  The open page hears of it at once, and no build of the hour's budget is needed.
   A person's `on` or `inherit` of a link takes back the `off` of the other links named as the same pull request or marked same in the workgroup, also when the link itself has no name.
   Where the names of links marked same contradict each other, or the hub's own records tie one of them to another pull request, a link without a name is no pull request for certain, so its setting reaches no other link (`requests.LINK_PULL`).
   Every link of the pull request shows an `off` that holds through names or marks as its own setting.

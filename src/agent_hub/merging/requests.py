@@ -1035,44 +1035,27 @@ _AMONG = _outside_off(
 links of a task are not walked again for each row."""
 
 
-def _release(rows: str) -> str:
-    """The statement that ends the hold `held:opt_out` of the `rows` `p` that no `off` holds any more."""
-    return (
-        "WITH offs(wg_id, root_epoch, root_tag, task_id) AS MATERIALIZED"
-        f" (SELECT fl.wg_id, {_ROOT.format(a='fl')}, fl.task_id FROM hub.pr_link_auto_merge fs"
-        " JOIN hub.pr_link fl ON fl.wg_id = fs.wg_id AND fl.epoch = fs.epoch AND fl.tag = fs.tag"
-        " WHERE fs.setting = 'off' AND fs.repo_id IS NULL AND fl.outcome IS DISTINCT FROM 'merged'"
-        " AND NOT EXISTS (SELECT 1 FROM hub.pr_link_pull fx"
-        " WHERE fx.wg_id = fl.wg_id AND fx.epoch = fl.epoch AND fx.tag = fl.tag)),"
-        " free AS MATERIALIZED (SELECT p.id FROM hub.pull_record_pull p WHERE p.state = 'open'"
-        f" AND p.merge_failure = 'held:opt_out' AND {rows} AND NOT {_AMONG}"
-        " FOR NO KEY UPDATE OF p SKIP LOCKED)"
-        " UPDATE hub.pull_record_pull u SET merge_failure = NULL FROM free WHERE u.id = free.id RETURNING u.id"
-    )
-
-
-RELEASE_DUE = _release(
-    "p.org_id = %(org)s AND (p.facts ->> 'draft') = 'false' AND (p.facts ->> 'checks') = 'success'"
-    " AND (p.facts ->> 'mergeable') = 'clean'"
+RELEASE_ROWS = 100
+"""The most holds one `RELEASE` ends: it runs in a person's request under the global audit lock as well."""
+RELEASE = (
+    "WITH offs(wg_id, root_epoch, root_tag, task_id) AS MATERIALIZED"
+    f" (SELECT fl.wg_id, {_ROOT.format(a='fl')}, fl.task_id FROM hub.pr_link_auto_merge fs"
+    " JOIN hub.pr_link fl ON fl.wg_id = fs.wg_id AND fl.epoch = fs.epoch AND fl.tag = fs.tag"
+    " WHERE fs.setting = 'off' AND fs.repo_id IS NULL AND fl.outcome IS DISTINCT FROM 'merged'"
+    " AND NOT EXISTS (SELECT 1 FROM hub.pr_link_pull fx"
+    " WHERE fx.wg_id = fl.wg_id AND fx.epoch = fl.epoch AND fx.tag = fl.tag)),"
+    " free AS MATERIALIZED (SELECT p.id FROM hub.pull_record_pull p WHERE p.org_id = %(org)s AND p.state = 'open'"
+    f" AND p.merge_failure = 'held:opt_out' AND NOT {_AMONG}"
+    f" ORDER BY p.id LIMIT {RELEASE_ROWS} FOR NO KEY UPDATE OF p SKIP LOCKED)"
+    " UPDATE hub.pull_record_pull u SET merge_failure = NULL FROM free WHERE u.id = free.id RETURNING u.id"
 )
-"""End the hold `held:opt_out` of every row ready for the merge that no `off` holds any more, whatever ended it - a
-setting, a name, a mark, a merged link -, without a build and without a read of GitHub: one range of
-`pull_record_pull_merge_due`, the unnamed links set `off` read once (`pr_link_auto_merge_off`). A row another
-transaction holds is left to the next pass."""
-RELEASE_LINK = _release(
-    "p.id IN (SELECT r.id FROM hub.pr_link rl CROSS JOIN LATERAL "
-    + LINK_PULL.format(link="rl")
-    + " x JOIN hub.pull_record_pull r ON r.org_id = x.org_id AND r.repo = x.repo AND r.number = x.number"
-    " WHERE rl.wg_id = %(wg)s AND rl.epoch = %(epoch)s AND rl.tag = %(tag)s"
-    " UNION ALL SELECT r.id FROM hub.pr_link rl JOIN hub.pull_record_pull r ON r.task_id = rl.task_id"
-    " AND r.state = 'open' AND r.merge_failure = 'held:opt_out'"
-    " WHERE rl.wg_id = %(wg)s AND rl.epoch = %(epoch)s AND rl.tag = %(tag)s AND NOT EXISTS (SELECT 1"
-    " FROM hub.pr_link_pull rn WHERE rn.wg_id = rl.wg_id AND rn.epoch = rl.epoch AND rn.tag = rl.tag))"
-)
-"""`RELEASE_DUE` for the pull requests of one link, in the transaction of the setting that ends their last `off`: the
-one it says it is (`LINK_PULL`, by `pull_record_pull_key`), and for a link without a name the held ones of its task (one
-range of `pull_record_pull_opt_out`, which holds the rows held for an `off` alone). What it cannot tell or another
-transaction holds, `RELEASE_DUE` ends within a pass of `records.outside_merge`."""
+"""End the hold `held:opt_out` of the organization's rows that no `off` holds any more, whatever ended it - a setting, a
+name, a mark, a merged link - and whether or not the pull request is ready for its merge now, without a build and
+without a read of GitHub. It runs in the transaction of a person's setting (`agent_hub.automerge.store.set_link`), so
+nobody has to tell there which pull requests the link held - by its name, a mark, its task, a role or a record -, and at
+the start of each pass of `records.outside_merge`. One range of `pull_record_pull_opt_out`, which holds the rows held
+for an `off` alone, and the unnamed links set `off` read once (`pr_link_auto_merge_off`). What is beyond `RELEASE_ROWS`
+or held by another transaction ends with the next pass."""
 PULL_OFF = (
     "(EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND "
     + off_at("p", "r.id", "%(number)s")

@@ -34,7 +34,7 @@ import time
 from collections.abc import Callable, Iterator
 from datetime import timedelta
 from functools import partial
-from typing import Any
+from typing import Any, cast
 
 import psycopg
 import pytest
@@ -529,7 +529,7 @@ def test_the_opt_out_of_any_link_outside_the_core_repositories_stays_below_100_m
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The statements that look for an `off` of any link: `outside_merge.ROW`, the merge executor's
-    `requests.PULL_OFF`, `outside_merge.BUILD_DUE` and `requests.RELEASE_DUE` over every row held for an `off` (Review 1
+    `requests.PULL_OFF`, `outside_merge.BUILD_DUE` and `requests.RELEASE` over every row held for an `off` (Review 1
     of #4723), the settings of
     50 links as a report reads them (`store.links`) and a person's take-back (`store._TAKE_BACK_NAMED`), each on another
     pull request per round."""
@@ -563,9 +563,10 @@ def test_the_opt_out_of_any_link_outside_the_core_repositories_stays_below_100_m
             found, ms = _timed(partial(connection.execute, outside_merge.BUILD_DUE, due))
             assert found.fetchall() == []
             took.setdefault("build due, all held", []).append(ms)
-            found, ms = _timed(partial(connection.execute, requests.RELEASE_DUE, {"org": ops.desk.org}))
-            assert round_ > 0 or found.fetchall() == []  # the first round before any take-back: every `off` stands
-            took.setdefault("release due, all held", []).append(ms)
+            found, ms = _timed(partial(connection.execute, requests.RELEASE, {"org": ops.desk.org}))
+            # the first round before any take-back: every `off` stands; each later one ends what the last took back
+            assert round_ > 0 or found.fetchall() == []
+            took.setdefault("release, all held", []).append(ms)
             keys = [(key[0], key[1], key[2]) for key in links[round_ * 50 : round_ * 50 + 50]]
             shown, ms = _timed(partial(store.links, connection, keys))
             assert len(shown) == 50
@@ -574,8 +575,6 @@ def test_the_opt_out_of_any_link_outside_the_core_repositories_stays_below_100_m
             setting = {"setting": "inherit", "user": ops.scene.writer.id, "now": now}
             _cursor, ms = _timed(partial(connection.execute, store._TAKE_BACK_NAMED, {**setting, **key}))
             took.setdefault("take back", []).append(ms)
-            _cursor, ms = _timed(partial(connection.execute, requests.RELEASE_LINK, key))
-            took.setdefault("release link", []).append(ms)
     _within(took)
 
 
@@ -597,11 +596,11 @@ ONE_UNNAMED = (
 
 @pytest.mark.timing
 def test_holds_of_one_unnamed_link_among_many_stay_below_100_ms(
-    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #4723: every pull request held for an `off` rests on one of the `UNNAMED` unnamed links of the task
     they share, the case in which each row's own search walks all of them; measured are the statements that ask it of
-    one row and those that ask it of all of them (`requests.RELEASE_DUE`, `RELEASE_LINK` of the link itself)."""
+    one row and the one that asks it of all of them (`requests.RELEASE`), which ends none or as many as it may."""
     task, _session = ops.session()
     tasks = [ops.session()[0] for _ in range(LINK_TASKS)]
     now = ops.hub.clock()
@@ -621,12 +620,12 @@ def test_holds_of_one_unnamed_link_among_many_stay_below_100_ms(
     assert len(held) > 1000
     unnamed = owner.execute("SELECT wg_id, epoch, tag FROM hub.pr_link_auto_merge WHERE setting = 'off'").fetchall()
     assert len(unnamed) == 1
-    key = dict(zip(("wg", "epoch", "tag"), unnamed[0], strict=True))
     due = {
         "org": ops.desk.org,
         "stale": now - timedelta(seconds=hubfacts.MAX_AGE_S),
         "limit": outside_merge.PER_PASS,
     }
+    release = {"org": ops.desk.org}
     took: dict[str, list[float]] = {}
     with ops.hub.pool.connection() as connection:
         for repo, number in held[:ROUNDS]:
@@ -637,36 +636,56 @@ def test_holds_of_one_unnamed_link_among_many_stay_below_100_ms(
             took.setdefault("one unnamed: row", []).append(ms)
             for case, statement, values in (
                 ("build due", outside_merge.BUILD_DUE, due),
-                ("release due", requests.RELEASE_DUE, {"org": ops.desk.org}),
-                ("release link", requests.RELEASE_LINK, key),
+                ("release, none ends", requests.RELEASE, release),
             ):
                 found, ms = _timed(partial(connection.execute, statement, values))
                 assert found.fetchall() == []  # the one `off` holds them all
                 took.setdefault(f"one unnamed: {case}", []).append(ms)
-    _within(took)
-    # Review 2 of #4791: the held rows of the link's task by their index, never by a walk of the table or of the whole
-    # index; for that the held rows belong to many tasks, as in the running hub, not all to the one of the case above
-    owner.execute(
-        "UPDATE hub.pull_record_pull SET task_id = (%(tasks)s::uuid[])[1 + number / 10 %% %(count)s]"
-        " WHERE merge_failure = 'held:opt_out' AND number %% 200 <> 0",
-        {"tasks": tasks, "count": LINK_TASKS},
-    )
-    owner.execute("ANALYZE hub.pull_record_pull")
-    with ops.hub.pool.connection() as connection:
-        plan = _keyed_plan(connection, requests.RELEASE_LINK, key)
+        # Review 2 of #4791: the held rows by their index, never by a walk of the table
+        plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + requests.RELEASE, release).fetchall())
     assert "Seq Scan on pull_record_pull" not in plan, plan
-    lines = plan.splitlines()
-    entered = [lines[at + 1].strip() for at, line in enumerate(lines[:-1]) if "pull_record_pull_opt_out" in line]
-    assert any(line.startswith("Index Cond: ") and "task_id" in line for line in entered), plan
+    assert "using pull_record_pull_opt_out" in plan, plan
+    _ended_at_once(ops, owner, monkeypatch, unnamed[0], took)
+    _within(took)
 
 
-def _keyed_plan(connection: psycopg.Connection[Any], statement: str, params: dict[str, Any]) -> str:
-    """The plan of `statement` where rows are found one by one: a scan that needs no index would show as one."""
-    with connection.transaction():
-        for kind in ("seqscan", "hashjoin", "mergejoin"):
-            connection.execute(f"SET LOCAL enable_{kind} = off")
-        found = connection.execute("EXPLAIN " + statement, params).fetchall()
-    return "\n".join(str(row[0]) for row in found)
+def _ended_at_once(
+    ops: Ops,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    key: tuple[Any, ...],
+    took: dict[str, list[float]],
+) -> None:
+    """Review 2 of #4791: the one `off` `key` that holds them all ends, and as many holds as one statement ends go with
+    it, each through the triggers of the row; the statement alone and the whole request of the person's setting."""
+    still = "SELECT count(*) FROM hub.pull_record_pull WHERE merge_failure = 'held:opt_out'"
+    off = "UPDATE hub.pr_link_auto_merge SET setting = %s WHERE (wg_id, epoch, tag) = (%s, %s, %s)"
+    hold = (
+        "UPDATE hub.pull_record_pull SET merge_failure = 'held:opt_out'"
+        " WHERE state = 'open' AND merge_failure IS NULL AND number %% 10 = 0 AND org_id = %s"
+    )
+    held = cast(tuple[int], owner.execute(still).fetchone())[0]
+    put = partial(
+        ops.scene.writer.browser.put,
+        f"/v1/workgroups/{key[0]}/pr-links/{key[1]}/{key[2]}/auto-merge",
+        json={"setting": "inherit"},
+    )
+    for _round in range(ROUNDS):
+        owner.execute(off, ("inherit", *key))
+        with ops.hub.pool.connection() as connection:
+            found, ms = _timed(partial(connection.execute, requests.RELEASE, {"org": ops.desk.org}))
+            assert len(found.fetchall()) == requests.RELEASE_ROWS
+        took.setdefault(f"{requests.RELEASE_ROWS} holds end", []).append(ms)
+        owner.execute(hold, (ops.desk.org,))
+        owner.execute(off, ("off", *key))
+        assert owner.execute(still).fetchone() == (held,)
+        figures = timing.Timings()
+        monkeypatch.setattr(timing, "TIMINGS", figures)
+        assert put().status_code == 200
+        [route] = [found for found in figures.snapshot().routes if found.route.endswith("/auto-merge")]
+        took.setdefault(f"{requests.RELEASE_ROWS} holds end, the whole request", []).append(route.largest * 1000)
+        assert owner.execute(still).fetchone() == (held - requests.RELEASE_ROWS,)
+        owner.execute(hold, (ops.desk.org,))
 
 
 FAN = 200

@@ -63,7 +63,7 @@
     "(org_id, head_at)",
     "(org_id, GREATEST(head_at, head_moved_at))",
     "(hold_moved_at) WHERE (hold_moved_at IS NOT NULL)",
-    "(task_id, id) WHERE ((state = 'open'::text) AND (merge_failure = 'held:opt_out'::text))"
+    "(org_id, id) WHERE ((state = 'open'::text) AND (merge_failure = 'held:opt_out'::text))"
   ],
   "defaults": [
     ["open_blockers", "0"],
@@ -117,7 +117,7 @@
       "(pull_record_pull_ready_claimed, pull_record_pull_light_claimed, 20261224133446_pull_record_pull_recheck);",
       "the rows a transaction gave another hold, which its writer announces (pull_record_pull_hold_moved,",
       "20261231183000_pull_record_pull_hold);",
-      "the open rows held for a link set off, by their task, whose hold a person's setting ends",
+      "the open rows held for a link set off, whose holds a person's setting and the job end",
       "(pull_record_pull_opt_out, 20270101005000_pull_record_pull_opt_out)"
     ],
     "plaintext_allowed": [

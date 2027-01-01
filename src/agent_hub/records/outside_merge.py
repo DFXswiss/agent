@@ -48,8 +48,8 @@ the one merge executor carries it out.
    hub's newest read names the build's base (`base_refusal`: a pull request retargeted after its build, also to a
    release base, is held `base_moved` or `release_base`), the assessment passes and no link of the pull request is set
    `off` (`requests.OUTSIDE_OFF`; else `opt_out`, `OPT_OUT`, a hold that ends with the last such `off`: in the
-   transaction of the setting that takes it back, `requests.RELEASE_LINK`, else at the start of the next pass,
-   `requests.RELEASE_DUE`, never with a build of the hour's budget), the merge executor is asked once per
+   transaction of the setting that takes it back, else at the start of the next pass, both with `requests.RELEASE`
+   and announced to the open page, never with a build of the hour's budget), the merge executor is asked once per
    head (`requests.enqueue_automatic`, origin `requests.OUTSIDE`, `ASKED`); else the row keeps why (`HOLD`,
    `held:<reason>`, `named`) until its next build. The first page of the pull request's records shows that hold and who
    can merge it (`merger`: the first open condition does not say that, so the base, an earlier ask and every condition
@@ -77,9 +77,8 @@ Until #2550 is on the base branch, `conditions()` finds neither `agent_hub.autom
 direct call once #2550 is merged.
 
 Statements (none while GitHub is called; ADR-1191): `BUILD_DUE` per pass of the reader, `PREVIOUS` and `KEEP` per row
-and, for a build, `HELD`, `REQUESTED` of an asked head, `outside.LISTED`, `ROW` and `HOLD`; `requests.RELEASE_DUE`,
-`CANDIDATES`,
-`HELD`, `outside.LISTED`, `ROW`, the statements of `requests.enqueue_automatic`, and `ASKED` or `HOLD` per pass of the
+and, for a build, `HELD`, `REQUESTED` of an asked head, `outside.LISTED`, `ROW` and `HOLD`; `requests.RELEASE`,
+`CANDIDATES`, `HELD`, `outside.LISTED`, `ROW`, the statements of `requests.enqueue_automatic`, and `ASKED` or `HOLD` per pass of the
 job, and `ROW` with the workgroup's criteria per assessment of the executor.
 """
 
@@ -205,7 +204,7 @@ lives (`LIVE`), is not rebuilt for its age, only once the row changed (the revie
 One held for an earlier pull request (`held:earlier_open`) is rebuilt for its age once that one is no longer open
 (`holds.OUTSIDE`), one held for a person (`held:waits_for`) once a person ended the wait (`agent_hub.personwaits`), one
 held for a link set `off` (`held:opt_out`) never while that hold stands - its end is no build's work
-(`requests.RELEASE_LINK`, `requests.RELEASE_DUE`) -, one held for a head without a change (`held:no_change_yet`) once
+(`requests.RELEASE`) -, one held for a head without a change (`held:no_change_yet`) once
 the hub's read counts one, and one of no admin
 (`held:not_admin`) once its person is an admin (`admins.OUTSIDE`), so a long wait spends none of the hour's
 builds. A build held for a person (`held:person`) is rebuilt for its age once, when its pull request comes from a person
@@ -725,11 +724,11 @@ def _one(pool: Any, pending: Any, now: datetime, scope: Any) -> str:
 
 def run_pass(pool: Any, now: datetime, scope: Any) -> dict[str, int]:
     """One pass of the job (module docstring, step 3); the count of each outcome. First the holds no `off` holds any
-    more end (`requests.RELEASE_DUE`), so their rows are asked again on a build that is still fresh in this pass."""
+    more end (`requests.RELEASE`), so their rows are asked again on a build that is still fresh in this pass."""
     fresh = now - timedelta(seconds=hubfacts.MAX_AGE_S)
     if scope is not None:
-        with transaction(pool) as connection:
-            released = connection.execute(requests.RELEASE_DUE, {"org": UUID(str(scope.org_id))}).rowcount
+        with outside_hold.announced(pool) as connection:
+            released = connection.execute(requests.RELEASE, {"org": UUID(str(scope.org_id))}).rowcount
         if released:
             LOG.info("records.outside_merge ended %s holds of a link set off", released)
     with transaction(pool) as connection:
