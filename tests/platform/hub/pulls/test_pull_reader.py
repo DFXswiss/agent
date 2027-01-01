@@ -1864,7 +1864,7 @@ def test_a_listed_branch_brings_the_replacement_of_a_failed_run_whatever_its_tim
 
 def no_read_but_after_a_restart(scene: Scene) -> None:
     """The last answer listed every run and gave the red CI, so no reconciliation reads pull request 11; without the
-    memory of it one does, the first that finds the row the listing of the branch wrote."""
+    memory of it one does."""
     count = len(scene.github.queries)
     for reads in (0, 1):
         for _ in range(8):
@@ -1875,22 +1875,21 @@ def no_read_but_after_a_restart(scene: Scene) -> None:
 
 
 def test_a_failed_run_listed_beside_a_new_one_orders_no_read(scene: Scene) -> None:
-    """Review 2 of #4709: the listing writes the passed run 23 over the failed run 22 beyond it, and 23 supersedes the
-    failed run 21 listed beside it; a read writes 22 again."""
+    """Review 2 of #4709: the passed run 23 has the row it shares with the failed run 22 beyond the listing, and 23
+    supersedes the failed run 21 listed beside it."""
     first_checks_alone(scene, ran(23, "SUCCESS", None), FAIL_21, LEFT, ran(22, "FAILURE", None))
-    assert row_of_test(scene, "") == (22, "failure")
+    assert row_of_test(scene, "") == (23, "success")
     no_read_but_after_a_restart(scene)
 
 
 @pytest.mark.parametrize("beside", [False, True], ids=["alone", "beside_another_failed_run"])
 def test_a_failed_run_beyond_the_listing_that_shares_a_row(scene: Scene, beside: bool) -> None:
     """Review 2 of #4709: two Apps' runs of one name share a row, the failed, lower one beyond the listing of the
-    branch: the full read stores the failed one, the listing the passed one. Alone, the listing leaves no row that gives
-    the red CI (`Stored.miscounted`), which ordered every second reconciliation to read. The CI stays red, as at
-    GitHub."""
+    branch: the newest, passed one has the row. Alone, no row gives the red CI (`Stored.miscounted`), which ordered
+    reconciliations to read for good. The CI stays red, as at GitHub."""
     later = [ran(22, "FAILURE", None), *([FAIL_21] if beside else [])]
     first_checks_alone(scene, ran(23, "SUCCESS", None), LEFT, *later, beyond=len(later))
-    assert row_of_test(scene, "") == (22, "failure")
+    assert row_of_test(scene, "") == (23, "success")
     no_read_but_after_a_restart(scene)
 
 

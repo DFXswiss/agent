@@ -439,17 +439,19 @@ class Model:
         self.listed, self.beyond = pages
 
     def write(self, checks: Sequence[Check]) -> None:
-        """The rows of an answer, as `store._write_checks` leaves them: a run stands in one row, the one it names."""
+        """The rows of an answer, as `store._write_checks` leaves them: a run stands in one row, the one it names, and of
+        two runs of the answer that share a row the newest has it."""
         named = {check.github_id: check.workflow for check in checks}
         kept = {key: run for key, run in self.rows.items() if named.get(run.github_id, run.workflow) == run.workflow}
-        self.rows = kept | {(check.kind, check.workflow, check.name): check for check in checks}
+        newest = sorted(checks, key=lambda check: check.github_id)
+        self.rows = kept | {(check.kind, check.workflow, check.name): check for check in newest}
 
     def given(self) -> str:
         """The CI a full read stores of GitHub's answer."""
         return store._ci([*self.listed, *self.beyond])[0]
 
     def read(self) -> None:
-        """A full read of the pull request: of two runs that share a row the last one listed stays in it."""
+        """A full read of the pull request; every run of the answer counts in the CI, also one without a row."""
         self.answered = [*self.listed, *self.beyond]
         self.write(self.answered)
         self.ci = self.given()

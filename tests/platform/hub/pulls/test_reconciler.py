@@ -350,7 +350,7 @@ def test_the_job_reads_a_red_ci_that_rests_on_a_superseded_run(two: Two, stale: 
         scene.clock.advance(60)
         reconciler.reconcile(scene.context)
         assert scene.one(reader.DISOWN, *name) == (True,)
-        scene.queue.enqueue(Key.pull(repo.id, 11), "check_run")
+        scene.queue.enqueue(Key.pull(repo.id, 11), "check")
         scene.run(1)
         scene.clock.advance(1)
         reconciler.reconcile(scene.context)
