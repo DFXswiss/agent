@@ -375,6 +375,14 @@ def hold(connection: psycopg.Connection[Any], row: AuditRow) -> None:
     found[1].append(_prepared(row))
 
 
+def append_held(connection: psycopg.Connection[Any]) -> None:
+    """Append the rows `hold` kept for `connection` now, before work that reads the chain: a kept row is in no
+    statement's sight until it is appended. Without a kept row it runs no statement."""
+    found = _HELD.get()
+    if found is not None and found[0] is connection and found[1]:
+        append_audits(connection, [])
+
+
 def _take_held(connection: psycopg.Connection[Any]) -> list[AuditRow]:
     """The rows `hold` kept for `connection` (already prepared), taken out of the block's keeping."""
     found = _HELD.get()
