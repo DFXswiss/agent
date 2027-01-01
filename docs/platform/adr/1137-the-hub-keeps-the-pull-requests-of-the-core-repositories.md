@@ -307,6 +307,7 @@ Amended 2026-12-22 by decision D-2 of ADR-1316: for a named link of another repo
 - `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`: one pull request with its checks and review comments.
 - `GET /v1/orgs/{org}/pulls/changes?since=&after=`: the change feed of `hub.core_pull_change`, 1000 per page.
 - Right: member of the organization; the counts and lists are computed by the hub from columns written at write time (class, `counted`, `merge_ready`, `ci`, `mergeable`), so a read is one statement over at most a few thousand rows.
+  Since 2027-01-01 the counts are stored before the request (`hub.core_pull_count`, job `pulls.counts`, KONZEPT E-101): a read takes one row per repository and one for the totals.
 - Indexes: `core_pull (repo_id, number)` unique; partial `core_pull (repo_id, class) WHERE state = 'open'`; `core_pull (head_sha)`; `core_pull_task (repo_id, number, at DESC)`; `core_pull_change (at, id)`.
 - A test seeds 50 repositories with 1,000 open pull requests and checks the p95 of 200 calls of each route below 100 ms in the hub's process; in production each route's duration is written to the histogram `agent_hub_pulls_read_seconds` (textfile of the hub's metrics) and alerted at p95 above 100 ms.
   These bounds at the 95th percentile are open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).

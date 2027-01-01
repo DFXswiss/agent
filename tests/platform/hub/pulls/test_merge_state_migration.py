@@ -1,5 +1,5 @@
-"""MIG-01 for the stored merge state (20261231145500_core_pull_merge_state) and the migrations after it on a filled table
-of pull requests: what the rows that were there keep, what a restore keeps, that the counts of
+"""MIG-01 for the stored merge state (20261231145500_core_pull_merge_state) and the migrations after it on a filled
+table of pull requests: what the rows that were there keep, what a restore keeps, that the counts of
 20270101183200_core_pull_count are the ones the job counts, and that the files of 2027 wait for no request."""
 
 from __future__ import annotations
@@ -124,7 +124,9 @@ def test_a_restore_keeps_what_held_the_merge(hub_db: HubDatabase) -> None:
     org = uuid7()
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         repo = _fill(writer, org, 2)
-        row = "SELECT decision_hold, shown_merge_ready, shown_class FROM hub.core_pull WHERE repo_id = %s AND number = %s"
+        row = (
+            "SELECT decision_hold, shown_merge_ready, shown_class FROM hub.core_pull WHERE repo_id = %s AND number = %s"
+        )
         written = writer.execute(row, (repo, 2)).fetchone()
         assert written is not None
         assert written[0]["found"]["code"] == "new_commit"

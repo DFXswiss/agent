@@ -7,7 +7,7 @@ Red on the old state: neither the job nor the table existed; every request count
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -64,10 +64,10 @@ def woken(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
 
 
 @pytest.fixture
-def framed(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+def framed(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     found: list[str] = []
     monkeypatch.setattr(frames, "send", lambda orgs: found.extend(str(org) for org in orgs))
-    yield found
+    return found
 
 
 def context(pool: Any, clock: Any, *on: str) -> Any:

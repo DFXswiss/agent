@@ -1659,7 +1659,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
     the figures of all of them (`totals`, `null` without data, never `0`), how many have no current data (`missing`), the ignored entries that expire first (at most 10, with `target` as in the result of `task.capture`, §9);
     per repository how many measurements and tests are ignored, each with its state and the time it was read, the most first and with the query `limit` (1 to 50) only the first ones (`ignored_by_repo`, `totals.repos` counts them all, [ADR-3234](../adr/3234-ignored-measurements-and-tests-per-repository.md));
     per repository its open pull requests by state, the CI of its branches, its open release pull requests with what holds them (`holds`) and the counts of its two lists on `develop` and `staging`;
-    everything is read from the hub's tables and judged at the time of the read; read log `read.org.github`;
+    the counts of the open pull requests by state are stored before the request by the job `pulls.counts` (`hub.core_pull_count`), `null` until it counted them;
+    everything is read from the hub's tables, and all but those counts judged at the time of the read; read log `read.org.github`;
     an owner without such a repository `404 not_found`, the same answer as for a caller who is no member
 - Endpoint: `GET /v1/orgs/{org}/github/{owner}/entries?list&repo&branch&state&after` **(new, [ADR-2895](../adr/2895-the-overview-page-of-a-github-owner.md))**
   - Right: org:member

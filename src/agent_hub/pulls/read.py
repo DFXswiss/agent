@@ -187,8 +187,11 @@ TOTALS: LiteralString = (
 )
 """The counts over every listed repository, stored as they are answered."""
 TOTAL: LiteralString = (
-    "SELECT {count} FROM hub.core_pull_count n WHERE n.org_id = %(org)s AND n.repo_id = (SELECT r.id FROM hub.core_repo r"
-    " WHERE " + counts.LISTED + " AND (r.full_name = %(repo)s OR r.alias = %(repo)s) LIMIT 1)" + counts.CHOSEN
+    "SELECT {count} FROM hub.core_pull_count n WHERE n.org_id = %(org)s AND n.repo_id = (SELECT r.id"
+    " FROM hub.core_repo r WHERE "
+    + counts.LISTED
+    + " AND (r.full_name = %(repo)s OR r.alias = %(repo)s) LIMIT 1)"
+    + counts.CHOSEN
 )
 """One stored count (`_stored`) of a repository."""
 ALL: LiteralString = (

@@ -29,8 +29,10 @@
   ],
   "primary_key": ["id"],
   "indexes": ["(org_id, repo_id, user_id) NULLS NOT DISTINCT"],
+  "plaintext_allowed": ["repo_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
+    "plaintext_allowed": ["the repository's row ID, as every core table names it (ADR-1137), no text"],
     "columns": [
       "how many open pull requests each core repository has, counted before a page asks (KONZEPT E-101, migration",
       "20270101183200_core_pull_count)"

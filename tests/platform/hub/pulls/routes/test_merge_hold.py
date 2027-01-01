@@ -220,7 +220,7 @@ def test_a_check_of_githubs_merge_commit_newer_than_the_facts_ends_the_decision(
     ids=["left_over", "check_run_of_the_name", "another_status", "no_names", "no_list"],
 )
 def test_a_status_an_earlier_controller_left_of_a_heavy_check_holds_nothing(
-    desk: Desk, seed: Seed, kind: str, name: str, facts: Json, hold: Json | None
+    desk: Desk, seed: Seed, *, kind: str, name: str, facts: Json, hold: Json | None
 ) -> None:
     """As `agent_hub.merging.conditions` reads the checks of the merge commit (ADR-4552). Red before: a left-over
     status held the merge, since no heavy check runs in the CI and ends it."""
@@ -326,6 +326,7 @@ def test_an_ignored_one_that_is_held_changes_no_count(desk: Desk, seed: Seed) ->
     seed.judge(repo, 2, verdict="wait", blockers=["checks"], hold=EARLIER)
     ignore = {"repo": "invented/one", "number": 2}
     assert desk.scene.reader.browser.post(f"/v1/orgs/{desk.scene.org}/pulls/ignores", json=ignore).status_code == 200
+    seed.count()  # the job the route woke
     counts = get(desk, "/pulls/summary")["repos"][0]["counts"]
     assert (counts["open"], counts["merge_ready"]) == (2, 1)
     [held] = get(desk, "/pulls", ignored="1")["pulls"]

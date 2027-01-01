@@ -2,15 +2,15 @@
 `pulls.counts` and the table `hub.core_pull_count` (migration `20270101183200_core_pull_count`).
 
 One row per listed core repository and one per organization over all of them (`repo_id` null), each for everybody
-(`user_id` null) and for a person who ignores a pull request there (`agent_hub.pulls.ignores`), without the ignored ones.
-A read takes the person's row, else the one of everybody (`CHOSEN`), by the unique key. Its columns:
+(`user_id` null) and for a person who ignores a pull request there (`agent_hub.pulls.ignores`), without the ignored
+ones. A read takes the person's row, else the one of everybody (`CHOSEN`), by the unique key. Its columns:
 
 - `SUMMARY`: the counts of `GET /v1/orgs/{org}/pulls/summary` over the pull requests that count (`counted`) by class,
   the open release pull requests and how many open ones were left out for the person (`ignored`);
 - `LISTS`: the rows of `GET /v1/orgs/{org}/pulls` without a release pull request, in all and by the class a row answers,
   for its `total`;
-- `STATES`: the counts of the page of a GitHub owner (`agent_hub.pulls.owner.PULL_STATE`), for every member alike, so the
-  row of a person holds them as the one of everybody does.
+- `STATES`: the counts of the page of a GitHub owner (`agent_hub.pulls.owner.PULL_STATE`), for every member alike, so
+  the row of a person holds them as the one of everybody does.
 
 A pass counts each organization in one transaction of `REPEATABLE READ`, one repository per statement, and writes only
 the rows that changed; then the browsers of the organization read again (the frame `pulls`). Where another hub stored
@@ -152,8 +152,7 @@ OF_PERSONS: LiteralString = (
     + ", %(now)s::timestamptz FROM w JOIN hub.core_repo r ON r.id = w.repo_id AND "
     + LISTED
     + " JOIN hub.core_pull_count e ON e.org_id = %(org)s AND e.repo_id = w.repo_id AND e.user_id IS NULL"
-    " LEFT JOIN x ON x.repo_id = w.repo_id AND x.user_id = w.user_id"
-    + _SET
+    " LEFT JOIN x ON x.repo_id = w.repo_id AND x.user_id = w.user_id" + _SET
 )
 """The rows of the persons who ignore something in a repository, or did, by the ones of everybody of the same
 transaction; the quota of a person bounds what it reads (`agent_hub.pulls.ignores.IGNORE_MAX`)."""

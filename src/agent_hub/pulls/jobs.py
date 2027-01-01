@@ -37,7 +37,8 @@ event, and look every five seconds as the safety net whether there is something 
 `agent_hub.pulls.lives`, `agent_hub.pulls.course`).
 
 `pulls.counts` counts the open pull requests of each core repository for the summary, the page of a GitHub owner and the
-totals of the list, at once after an event, every five seconds as the safety net (KONZEPT E-101, `agent_hub.pulls.counts`).
+totals of the list, at once after an event, every five seconds as the safety net (KONZEPT E-101,
+`agent_hub.pulls.counts`).
 
 `pulls.red_branches` judges the listed branches from the stored checks and lists, at once after an event, with a
 sweep every minute behind it: which one is red, since when and why (ADR-4679, `agent_hub.pulls.redbranch`).

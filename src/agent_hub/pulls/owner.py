@@ -11,11 +11,12 @@ everyone else, and for an owner without a listed and coordinated repository of t
   state `skipped` answers every ignored test: the ignored test runs of `develop` and the tests the code skips by a
   marker (`agent_hub.pulls.skips`), each with its file, line and kind (`marker`).
 
-**The open pull requests** are counted once each, before a page asks (`agent_hub.pulls.counts`), by the first of `PULL_STATES` that holds: `conflict`, `red` (the CI of
-the head failed), `ready` (the stored `merge_ready` as `review_source.SHOWN` answers it, so never one the hub's merge
-decision holds), `review` (no draft, or a draft whose head has a Review 1; one the hub holds counts here) and
-`progress`. A draft comes last on purpose: a conflict or a red check of a draft counts as one. A release pull request
-(`hub.core_pull.release`) is none of them, it stands in `releases`.
+**The open pull requests** are counted once each, before a page asks (`agent_hub.pulls.counts`), by the first of
+`PULL_STATES` that holds: `conflict`, `red` (the CI of the head failed), `ready` (the stored `merge_ready` as
+`review_source.SHOWN` answers it, so never one the hub's merge decision holds), `review` (no draft, or a draft whose
+head has a Review 1; one the hub holds counts here) and `progress`. A draft comes last on purpose: a conflict
+or a red check of a draft counts as one. A release pull request (`hub.core_pull.release`) is none of them, it stands in
+`releases`.
 
 **A row of a list** (`JUDGED`) is judged at the time of the request, by the rules of the checks of the lists
 (`scripts/heavy_results_check.py`, `scripts/response_times_check.py`): `reason` says why it does not pass, `failed`

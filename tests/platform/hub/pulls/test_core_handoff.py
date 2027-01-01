@@ -474,8 +474,8 @@ def test_a_check_of_githubs_merge_commit_names_the_pull_requests_whose_facts_res
     for number in (12, 13, 14):
         opened(writer, number, seq=number)
         writer.execute(
-            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
-            " source_read_at, merge_sha) VALUES (%s, %s, %s, %s, 'develop', '{}', true, %s, %s, %s)",
+            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+            " built_at, source_read_at, merge_sha) VALUES (%s, %s, %s, %s, 'develop', '{}', true, %s, %s, %s)",
             (repo, number, ORG, HEAD if number != 13 else NEW_HEAD, FIXED_NOW, FIXED_NOW, FAR),
         )
     writer.execute("UPDATE hub.core_pull SET state = 'closed', closed_at = %s WHERE number = 14", (FIXED_NOW,))

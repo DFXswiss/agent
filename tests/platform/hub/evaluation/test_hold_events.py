@@ -1,6 +1,6 @@
-"""U-HUB-evaluation, KONZEPT E-105: the whole way from an event to the page for what holds the merges, on PostgreSQL with
-the running loops of the jobs `evaluation.hold` and `coordinator.changed_pulls`. Each event happens as in the hub - a
-delivery handed over, the list of the repositories written, the App verified or refused - and nothing forces the
+"""U-HUB-evaluation, KONZEPT E-105: the whole way from an event to the page for what holds the merges, on PostgreSQL
+with the running loops of the jobs `evaluation.hold` and `coordinator.changed_pulls`. Each event happens as in the hub -
+a delivery handed over, the list of the repositories written, the App verified or refused - and nothing forces the
 settlement: no test calls a pass or wakes a job. It is measured with `time.perf_counter` from before the event's
 commit to the first frame `pulls` at which the stored rows already say it, and no interval helps, since both jobs are
 due once an hour here.
@@ -182,9 +182,7 @@ def test_an_event_of_every_pull_request_reaches_the_page_within_a_second(
     def steps() -> None:
         assert every(hub_pool, NOTHING_HOLDS)
         took["refused"] = page.seconds(refused, lambda: every(hub_pool, held(NO_EXECUTOR)))
-        took["not coordinated"] = page.seconds(
-            lambda: listed(names=(NAME,)), lambda: every(hub_pool, NOTHING_HOLDS)
-        )
+        took["not coordinated"] = page.seconds(lambda: listed(names=(NAME,)), lambda: every(hub_pool, NOTHING_HOLDS))
         took["coordinated"] = page.seconds(
             lambda: listed(CoreRepo(NAME, None, ())), lambda: every(hub_pool, held(NO_EXECUTOR))
         )

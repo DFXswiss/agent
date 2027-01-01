@@ -24,8 +24,9 @@ export const GLANCE_REFRESH_MS = 60_000;
 /** Frames that come together (a turn ends: task, session and attention) cause one read. */
 export const GLANCE_SETTLE_MS = 250;
 /** The time from the first frame `pulls` of the organization to the read, which covers every one that comes in it: an
- *  organization whose pull requests change all the time costs an open page two reads a second and never delays one. */
-export const GLANCE_PULLS_MS = 500;
+ *  organization whose pull requests change all the time costs an open page at most four reads a second and never delays
+ *  one. Short, since the job that stores what holds a merge spends its part of the second before (KONZEPT E-105). */
+export const GLANCE_PULLS_MS = 250;
 
 export type GlanceRead =
   | { readonly status: 'loading' }

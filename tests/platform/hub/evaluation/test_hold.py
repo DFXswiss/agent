@@ -27,7 +27,7 @@ from agent_hub.openpulls import noted
 from agent_hub.pulls import frames, review_source, told
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubDatabase
 from tests.platform.hub.pulls.decisions import EARLIER, JUDGE, NO_EXECUTOR, UNJUDGED, UNREAD, judge
-from tests.platform.hub.pulls.routes.support import SHA_B, Seed
+from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
 from tests.platform.hub.quiet import quiet
 
 Connection = psycopg.Connection[Any]
@@ -237,7 +237,7 @@ def test_a_changed_row_ends_the_hold_in_its_own_statement_and_moves_no_time(seed
 
 def test_nothing_holds_a_pull_request_that_is_not_open(seed: Seed) -> None:
     """02-data-model.md: `decision_hold` is what holds an open one. Red before: a read that stored it closed or merged
-    the first time wrote `new_commit`, its end wrote `facts_waiting`, and the job, which reads the open ones, left it."""
+    the first time wrote `new_commit`, its end wrote `facts_waiting`, and the job, which reads open ones, left it."""
     repo = seed.repo("invented/ended")
     closed = {"state": "closed", "closed_at": seed.now}
     for number, values in enumerate(({**closed, "state": "merged", "merged_at": seed.now}, closed, {}), 1):
@@ -276,6 +276,7 @@ def test_a_row_that_changed_since_is_not_written(seed: Seed, clock: FixedClock) 
 def test_a_row_another_writer_holds_is_stored_right_after_it(
     seed: Seed,
     clock: FixedClock,
+    *,
     writer: Connection,
     woken: list[tuple[str, float]],
     framed: list[str],
@@ -327,12 +328,12 @@ def test_what_the_timer_alone_found_is_logged_as_a_lost_event(
         policy_moved("mp-earlier")
         woken.append((hold.JOB, 0.0))
         assert hold.run_job(hub) == 0  # the same hold: both are of another policy
-        seed.run("UPDATE hub.core_pull_decision SET head_sha = %(sha)s", {"sha": SHA_B})
+        seed.run("UPDATE hub.core_pull_decision SET head_sha = %(sha)s, assessed_sha = %(sha)s", {"sha": SHA_B})
         woken.append((hold.JOB, 0.0))
         assert hold.run_job(hub) == 2
         assert hold.run_job(hub) == 0
         assert lost() == []  # an event began it
-        seed.run("UPDATE hub.core_pull_decision SET head_sha = assessed_sha", {})
+        seed.run("UPDATE hub.core_pull_decision SET head_sha = %(sha)s, assessed_sha = %(sha)s", {"sha": SHA_A})
         assert hold.run_job(hub) == 2
         woken.append((hold.JOB, 0.0))  # the event came while the timed pass read
         assert hold.run_job(hub) == 0
@@ -445,7 +446,7 @@ def volume(owner: Connection, repo: str, now: datetime, many: int) -> None:
     owner.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
         " source_read_at, merge_sha) SELECT %s, n, %s, lpad(to_hex(n), 40, '0'), 'develop',"
-        ' \'{"heavy_checks": ["agent/heavy"]}\', true, %s, %s, md5(n::text) || repeat(\'1\', 8)'
+        " '{\"heavy_checks\": [\"agent/heavy\"]}', true, %s, %s, md5(n::text) || repeat('1', 8)"
         " FROM generate_series(1, %s::integer) n",
         (repo, ORG, now, now, many),
     )

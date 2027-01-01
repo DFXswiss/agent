@@ -1563,8 +1563,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_pull_count": (
             "3c",
             "how many open pull requests each core repository has, replaced when the job pulls.counts counts another"
-            " number (20270101183200_core_pull_count); derived from core_pull and core_pull_ignore, which keep their own"
-            " history",
+            " number (20270101183200_core_pull_count); derived from core_pull and core_pull_ignore, which keep their"
+            " own history",
         ),
         "core_pull_figure": (
             "3c",

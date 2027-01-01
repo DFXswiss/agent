@@ -16,8 +16,8 @@ and that a changed row is read again, in the statement that writes the row, and 
    of the row or of another merge policy, its facts are older than `review_source.FACTS_MAX_AGE_S`, a check of GitHub's
    merge commit that did not pass is newer than they are, or it names a freeze or a gate that is over. That holds for
    every verdict, so an old decision names no blocker of before;
-6. a decision that lets the pull request merge rests on facts that can no longer decide, since their last build failed or
-   the hub cannot read the repository (`REBUILT`, as `agent_hub.evaluation.decide` marks its view then);
+6. a decision that lets the pull request merge rests on facts that can no longer decide, since their last build failed
+   or the hub cannot read the repository (`REBUILT`, as `agent_hub.evaluation.decide` marks its view then);
 7. the decision's own condition (`tree.HOLD`), also where its assessment failed;
 8. the hub's merge executor cannot merge for the organization (`agent_hub.merging.policy`): last, so a condition of the
    pull request itself is named before it.
@@ -274,8 +274,8 @@ class _Watch:
 
 WATCH = _Watch()
 LOST = (
-    "evaluation.hold repo=%s number=%d and %d more changed by the timed pass: no event that changed what holds the merge"
-    " woke the job (a defect of the event path)"
+    "evaluation.hold repo=%s number=%d and %d more changed by the timed pass: no event that changed what holds the"
+    " merge woke the job (a defect of the event path)"
 )
 """The log line of what only the timed pass found (`_timed`)."""
 

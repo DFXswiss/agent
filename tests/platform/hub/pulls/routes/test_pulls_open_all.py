@@ -221,9 +221,14 @@ def test_a_pull_request_the_hub_holds_is_waiting_and_names_its_condition(
 
 @pytest.fixture
 def named(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
-    """The wakes of `nextstore` (no job loop runs in a test), with no pull request named before the test."""
+    """The wakes of the job of the named pull requests (no job loop runs in a test), with none named before the test."""
     woken: list[tuple[str, float]] = []
-    monkeypatch.setattr(nextstore, "wake", lambda name, after=0.0: woken.append((name, after)))
+
+    def wake(name: str, after: float = 0.0) -> None:
+        if name == nextstore.CHANGED_JOB:  # the saved setting of `put` wakes its own job
+            woken.append((name, after))
+
+    monkeypatch.setattr(nextstore, "wake", wake)
     monkeypatch.setattr(nextstore, "CHANGED", nextstore.Changed())
     return woken
 

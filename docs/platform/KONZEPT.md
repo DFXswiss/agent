@@ -5593,6 +5593,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Schließt: Die Pull Requests je Bereich in frontend-logic-inventory.md
 - Regel / Stelle: [E-101](#e-101) Computing and fetching when a page asks
   - Gebauter Stand heute: The hub still computes shown values while it answers a request, for example the figures of the AI value overview ([ADR-1164](adr/1164-ai-value-overview.md)) and of the cost monitoring ([ADR-1010](adr/1010-cost-monitoring.md)), which their records describe as computed or summed in SQL from one snapshot of the request.
+    The page of the core repositories still adds up the open issues and the blocked repositories, and the page of a GitHub owner the sums of its stored counts and the counts of its lists ([ADR-1035](adr/1035-central-repository-overview.md), [ADR-2895](adr/2895-the-overview-page-of-a-github-owner.md)).
     The hub computes the estimate of the public price calculator from the visitor's input while it answers ([E-84](#e-84) point 8, `GET /v1/public/vm-offers` in [03-api.md](spec/03-api.md)).
     The live picture of the platform browser ([13-work-vm.md](spec/13-work-vm.md) section 13.6, [Idee 28](#k-idee-28)) reaches the hub only while a page watches it; the relay table `hub.browser_live` holds only the newest frame.
     The picture of a check for humans in a subscription login ([E-39](#e-39), [ADR-100](adr/100-parallel-subscription-logins.md)) reaches the hub only while its login request is active; the relay table `hub.request_picture` holds only the newest one.

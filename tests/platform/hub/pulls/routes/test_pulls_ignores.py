@@ -239,9 +239,7 @@ def test_a_stranger_ignores_nothing(desk: Desk, seed: Seed) -> None:
     unignore(desk, row["id"], status=403, actor=stranger)
 
 
-def test_the_reads_leave_out_what_the_caller_ignores(
-    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_reads_leave_out_what_the_caller_ignores(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
     """Each change wakes the job that counts for the person (`agent_hub.pulls.counts`, KONZEPT E-105)."""
     woken: list[str] = []
     monkeypatch.setattr(routes, "wake", woken.append)
