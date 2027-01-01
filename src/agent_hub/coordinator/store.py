@@ -2651,7 +2651,13 @@ def _holding(
 
 
 def _turn_taken(
-    failures: failing.Failures, base: dict[str, Any], name: str, raw: Kept, ended: Collection[Decision], now: datetime
+    failures: failing.Failures,
+    base: dict[str, Any],
+    name: str,
+    raw: Kept,
+    *,
+    ended: Collection[Decision],
+    now: datetime,
 ) -> bool:
     """A pull request whose decision does not reach the queue may have the turn for the heavy runs of the task, so its
     kept state is asked (`heavyqueue.keeps`): one that failed in this pass (`base`, `name` and `raw` as for `_holding`),
@@ -2836,7 +2842,7 @@ def step(
     holds = busy | {item.key for item in held} | _holding(failures, base, name, raw, running)
     # the keys the pass keeps after the swap (`_swapped` puts the pull request before into `kept`): a decision of one of
     # them whose new job must wait keeps its state, it is never dropped
-    turn = _HeavyTurn(now, _turn_taken(failures, base, name, raw, ended, now)) if leads else None
+    turn = _HeavyTurn(now, _turn_taken(failures, base, name, raw, ended=ended, now=now)) if leads else None
     decisions = _followed(
         _one_job(decisions + backs, set(raw), running, holds, name=name, failures=failures, turn=turn)
     )
