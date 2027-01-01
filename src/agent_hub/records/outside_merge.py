@@ -47,14 +47,19 @@ the one merge executor carries it out.
    `open_to_a_person`), the
    hub's newest read names the build's base (`base_refusal`: a pull request retargeted after its build, also to a
    release base, is held `base_moved` or `release_base`), the assessment passes and no link of the pull request is set
-   `off` (`requests.OUTSIDE_OFF`; else `opt_out`, `OPT_OUT`), the merge executor is asked once per
+   `off` (`requests.OUTSIDE_OFF`; else `opt_out`, `OPT_OUT`, a hold that ends with the last such `off`: in the
+   transaction of the setting that takes it back, else right after the change by the job `records.outside_follow`,
+   both with `requests.RELEASE` and announced to the open page, never with a build of the hour's budget; that of a
+   head asked before turns into `held:asked`), the merge executor is asked once per
    head (`requests.enqueue_automatic`, origin `requests.OUTSIDE`, `ASKED`); else the row keeps why (`HOLD`,
    `held:<reason>`, `named`) until its next build. The first page of the pull request's records shows that hold and who
    can merge it (`merger`: the first open condition does not say that, so the base, an earlier ask and every condition
    of the build do), and it is audited `pr.merge_held` with the same: once while a rebuild finds the same hold of the
    head again (`_judge`, against the hold the row has when the build is kept, `PREVIOUS`), and at most once per build
-   for one the job itself meets (`_ask`). While a build of its head waits without a hold, the read counts the row busy
-   (`outside_read._BUSY`), so a retarget is read within a minute.
+   for one the job itself meets (`_ask`). A pull request whose queue another work holds (the executor, a person's
+   cancel) is asked again by the next pass (`BUSY`): the ask waits 20 ms at most and keeps nothing. While a build of its
+   head waits without a hold, the read counts the row busy (`outside_read._BUSY`), so a retarget is read within a
+   minute.
 4. **The executor** claims, revalidates and writes the request as any other: its pull request's facts are the row
    (`requests.OUTSIDE_PULL`, whose base is the build's only while the hub's newest read names the same base, so a
    retarget after the request is refused `base_mismatch` on revalidation), its assessment is `assessed` (the executor's
@@ -75,9 +80,9 @@ Until #2550 is on the base branch, `conditions()` finds neither `agent_hub.autom
 direct call once #2550 is merged.
 
 Statements (none while GitHub is called; ADR-1191): `BUILD_DUE` per pass of the reader, `PREVIOUS` and `KEEP` per row
-and, for a build, `HELD`, `REQUESTED` of an asked head, `outside.LISTED`, `ROW` and `HOLD`; `CANDIDATES`,
-`HELD`, `outside.LISTED`, `ROW`, the statements of `requests.enqueue_automatic`, and `ASKED` or `HOLD` per pass of the
-job, and `ROW` with the workgroup's criteria per assessment of the executor.
+and, for a build, `HELD`, `REQUESTED` of an asked head, `outside.LISTED`, `ROW` and `HOLD`; `requests.RELEASE`,
+`outside_follow.FOLLOW`, `CANDIDATES`, `HELD`, `outside.LISTED`, `ROW`, the statements of `requests.enqueue_automatic`,
+and `ASKED` or `HOLD` per pass of the job, and `ROW` with the workgroup's criteria per assessment of the executor.
 """
 
 from __future__ import annotations
@@ -90,12 +95,14 @@ from datetime import datetime, timedelta
 from typing import Any, LiteralString
 from uuid import UUID
 
+import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub import github_access, personwaits
 from agent_hub.attention.pulls import only_a_person
 from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.automerge import admins, holds, hubfacts, owners
+from agent_hub.automerge import store as automerge
 from agent_hub.automerge.conditions import CHECKS, Conditions, Facts
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.db.pool import transaction
@@ -110,7 +117,7 @@ from agent_hub.mergepolicy.profile import Profile
 from agent_hub.merging import is_release, requests
 from agent_hub.merging.policy import FACTS_PENDING, Assessment, Pinned
 from agent_hub.pulls.github_app import GitHubAppError
-from agent_hub.records import outside, outside_hold, outside_read, outside_ready
+from agent_hub.records import outside, outside_follow, outside_hold, outside_read, outside_ready
 
 LOG = logging.getLogger("agent_hub.records")
 PER_PASS = 1
@@ -118,6 +125,9 @@ PER_PASS = 1
 HOUR_MAX = 30
 """The most builds in any hour of this process (`BUILDS`): each reads GitHub as a build of a core pull request does."""
 INTERVAL_SECONDS = 10.0
+FOLLOW_SECONDS = 60.0
+"""The interval of the job `records.outside_follow`, which its wakes begin (`follow`); every pass of
+`records.outside_merge` does its work too."""
 LIMIT = 20
 """The most rows with a build one pass of the job reads (`CANDIDATES`)."""
 NO_CHECKS = outside_ready.NO_CHECKS
@@ -125,6 +135,8 @@ NO_CHECKS = outside_ready.NO_CHECKS
 SELF_MERGE = "agent_hub.automerge.selfmerge"
 """The module of #2550 that keeps the switch `hub_self_merge` (`conditions`)."""
 HELD_PREFIX = "held:"
+BUSY = "busy"
+"""The outcome of an ask that met another work on the pull request's queue (`_enqueued`); never kept as a hold."""
 AUDIT = "pr.merge_held"
 LEFT_TO_A_PERSON = ("fork", "base_not_allowed", "protected_path", "rules_release")
 """The failing rules that keep the hub from merging the head, and no person (`named`); the hub knows nobody's right in
@@ -177,7 +189,6 @@ BUILD_DUE: LiteralString = (
     " AND (p.facts ->> 'checks') = 'success' AND (p.facts ->> 'mergeable') = 'clean'"
     " AND (p.facts ->> 'head_sha') = p.head_sha AND p.open_blockers = 0"
     " AND (p.merge_built_at IS NULL OR p.merge_built_at < p.updated_at"
-    " OR (COALESCE(p.merge_failure, '') = 'held:opt_out' AND NOT " + requests.OUTSIDE_OFF + ")"
     " OR (p.merge_built_at < %(stale)s AND COALESCE(p.merge_failure, '') <> 'held:opt_out'"
     " AND NOT (p.merge_head IS NOT DISTINCT FROM p.head_sha AND ((p.merge_failure IS NULL"
     " AND p.merge_asked IS NOT DISTINCT FROM p.head_sha AND " + LIVE + ")"
@@ -202,9 +213,9 @@ the profile's path, a head asked before or rules documents alone), or whose head
 lives (`LIVE`), is not rebuilt for its age, only once the row changed (the review findings of #2558 and #2665).
 One held for an earlier pull request (`held:earlier_open`) is rebuilt for its age once that one is no longer open
 (`holds.OUTSIDE`), one held for a person (`held:waits_for`) once a person ended the wait (`agent_hub.personwaits`), one
-held for a link set `off` (`held:opt_out`) at once when no link is any more, whatever its age (`requests.OUTSIDE_OFF`),
-so a take-back waits for no timer, one held for a head without a change (`held:no_change_yet`) once the hub's read
-counts one, and one of no admin
+held for a link set `off` (`held:opt_out`) never while that hold stands - its end is no build's work
+(`requests.RELEASE`) -, one held for a head without a change (`held:no_change_yet`) once
+the hub's read counts one, and one of no admin
 (`held:not_admin`) once its person is an admin (`admins.OUTSIDE`), so a long wait spends none of the hour's
 builds. A build held for a person (`held:person`) is rebuilt for its age once, when its pull request comes from a person
 whose pull requests the hub merges at once (`owners.OUTSIDE`) and that person was named after the build
@@ -252,6 +263,8 @@ whether an earlier pull request its text names is open (`holds.OUTSIDE`), whethe
 (`admins.OUTSIDE`), whether it waits for a person (`personwaits.WAITS`), the head the merge
 executor was asked for, whether it comes from a person whose pull requests the hub merges at once
 (`owners.OUTSIDE`, `OWNED`) and whether a link of it is set `off` (`requests.OUTSIDE_OFF`, `OFF`)."""
+ADMIN = 14
+"""The index of `admins.OUTSIDE` in a row of `ROW`."""
 OWNED = 17
 """The index of `owners.OUTSIDE` in a row of `ROW`."""
 OFF = 18
@@ -292,10 +305,11 @@ ASKED: LiteralString = (
 )
 """The head the merge executor was asked for, on the row by its primary key."""
 HOLD: LiteralString = (
-    "UPDATE hub.pull_record_pull SET merge_failure = %(failure)s, merge_by = %(who)s"
+    "UPDATE hub.pull_record_pull SET merge_failure = %(failure)s, merge_by = %(who)s, by_person = %(person)s"
     " WHERE id = %(id)s AND merge_head = %(head)s"
 )
-"""Why the hub asks nothing for the build of the row's head, until its next build (`KEEP`), and who can merge it."""
+"""Why the hub asks nothing for the build of the row's head, until its next build (`KEEP`), and the two parts of who can
+merge it (`merger`)."""
 
 
 def _code(text: object) -> str:
@@ -416,41 +430,55 @@ def named(codes: tuple[str, ...]) -> str:
 
 
 def _left_to_a_person(row: Any, repo: str) -> bool:
-    """Whether the hub never merges the head of the `ROW` row by itself, whatever else is open: a release base of the
-    build or of the newest read, a head the hub asked for before, one with a link set `off` until a person takes that
-    back, a pull request the assessment never lets the hub merge unattended (no admin's or owner's, in no class, a pair
-    of branches off the profile's path) and one of `BY_A_PERSON`. The build is judged as of its own time, so its age
-    says nothing; without its facts only the first three and the admin or owner count. A file of the profile that did
-    not read decides no pair of branches and no allowed base yet, but a head of a fork, and a protected path of a pull
-    request of no owner (`owners`), stay with a person whatever it says."""
+    """Whether the hub never merges the head of the `ROW` row by itself, whatever else is open and whatever its links
+    and persons say (`by_person`): a release base of the build or of the newest read, a head the hub asked for before, a
+    pull request the assessment never lets the hub merge unattended (in no class, a pair of branches off the profile's
+    path) and one of `BY_A_PERSON`. The build is judged as of its own time, so its age says nothing; without its facts
+    only the first two count. A file of the profile that did not read decides no pair of branches and no allowed base
+    yet, but a head of a fork, and a protected path of a pull request of no owner (`owners`), stay with a person
+    whatever it says."""
     read = row[10] if isinstance(row[10], Mapping) else {}
-    if row[16] == row[1] or released(str(row[3] or "")) or released(str(read.get("base_ref") or "")) or _off(row):
+    if row[16] == row[1] or released(str(row[3] or "")) or released(str(read.get("base_ref") or "")):
         return True
-    fresh = (*row[:5], None, row[6], row[6], *row[8:])
-    owned = _owned(row)
+    # judged as an admin's pull request without an `off`: the two change without a build (`by_person`)
+    fresh = (*row[:5], None, row[6], row[6], *row[8:ADMIN], True, *row[ADMIN + 1 : OFF], False)
     try:
         facts = None if row[6] is None else facts_of(fresh, row[6], repo)
         if facts is None:
-            return row[14] is not True and not owned
+            return False
         found, codes = judged(fresh, repo, row[6])
     except (
         Exception
     ):  # the build of another version of the hub may fail in any way to read here: the page still answers
         LOG.warning("records.outside_merge facts of row=%s do not read", row[8], exc_info=True)
-        return row[14] is not True and not owned
+        return False
     if any(rule.code == "stage" and rule.outcome == "unknown" for rule in found.rules):
         # a fork stays with a person for everybody, a protected path only for a pull request of no owner
-        return (row[14] is not True and not owned) or facts.fork or (facts.protected and not owned)
+        return facts.fork or (facts.protected and not _owned(row))
     return found.authorization != "unattended" or not merge_contract.BY_A_PERSON.isdisjoint(codes)
 
 
-def merger(row: Any, repo: str, hold: str) -> str:
-    """Who can merge the head of the `ROW` row of `repo` the hub holds with `hold` (`held:<reason>`): `person`, or `hub`
-    once nothing is open any more."""
+def by_person(row: Any) -> bool:
+    """Whether the links and the persons of the `ROW` row leave its merge to a person now: a link set `off`, until a
+    person takes that back, or no admin's and no owner's pull request. `outside_follow.FOLLOW` writes the same again
+    whenever one of them changes."""
+    return _off(row) or (row[ADMIN] is not True and not _owned(row))
+
+
+def kept_merger(row: Any, repo: str, hold: str) -> str:
+    """Who can merge the head of the `ROW` row of `repo` the hub holds with `hold` (`held:<reason>`) as far as its links
+    and persons do not decide (`by_person`): `person`, or `hub` once nothing is open any more."""
     return "person" if only_a_person(hold) or _left_to_a_person(row, repo) else "hub"
 
 
-def merger_at(connection: Any, org: UUID, repo: str, number: int, hold: str) -> str | None:
+def merger(row: Any, repo: str, hold: str) -> tuple[str, str, bool]:
+    """Who can merge the head of the `ROW` row of `repo` the hub holds with `hold`, `person` or `hub`, and the two parts
+    the row keeps of it: `kept_merger` and `by_person`."""
+    kept, person = kept_merger(row, repo, hold), by_person(row)
+    return ("person" if person else kept), kept, person
+
+
+def merger_at(connection: Any, org: UUID, repo: str, number: int, hold: str) -> tuple[str, str, bool] | None:
     """`merger` of `hold` for the pull request `number` of `repo` (`ROW` by its key), None without its row. After a
     write GitHub or the hub's writer refused (`held:ready_refused`, `held:light_refused`) a person does that one step,
     and the hub merges like any other head it may merge."""
@@ -611,8 +639,8 @@ def _hold(connection: Any, row: Any, reason: str, now: datetime, before: str | N
     """Keep on the held `row` why the hub asks nothing for its build and who can merge it (`HOLD`; `merger`, from the
     row by key), audited `pr.merge_held` with the same unless the hold is the one `before` the build."""
     held = _code(HELD_PREFIX + reason)
-    who = merger(connection.execute(ROW, (row[1], row[3], row[4])).fetchone(), str(row[3]), held)
-    connection.execute(HOLD, {"id": row[0], "head": str(row[5]), "failure": held, "who": who})
+    who, kept, person = merger(connection.execute(ROW, (row[1], row[3], row[4])).fetchone(), str(row[3]), held)
+    connection.execute(HOLD, {"id": row[0], "head": str(row[5]), "failure": held, "who": kept, "person": person})
     if held == before:
         return
     append_audit(
@@ -678,33 +706,47 @@ def _refusal(connection: Any, row: Any, now: datetime, scope: Any) -> str | None
 
 def _enqueued(connection: Any, row: Any, now: datetime) -> str | None:
     """Ask the merge executor for the held `row`'s head once (`requests.enqueue_automatic`); its refusal's reason, None
-    when it was asked."""
+    when it was asked.
+
+    The caller holds the audit lock (`_one`). Others take it last: a request holds the lock of the pull request
+    (`requests.lock_pull`), and the executor and a person's cancel hold the row of the live request, which the insert
+    of the ask waits for (the unique key `merge_request_live`). So the ask waits for no lock longer than
+    `automerge.HAND_OVER_LOCK_TIMEOUT`, as the hand-over of auto-merge: a pull request another one works on is `BUSY`,
+    and its savepoint leaves nothing behind."""
     head = str(row[5])
     key = f"o{UUID(str(row[0])).hex}{head[:20]}"
+    previous = connection.execute("SELECT current_setting('lock_timeout')").fetchone()[0]
     try:
-        requests.enqueue_automatic(
-            connection,
-            UUID(str(row[2])),
-            origin=requests.OUTSIDE,
-            repo=str(row[3]),
-            number=int(row[4]),
-            base=str(row[6]),
-            head_sha=head,
-            key=key,
-            now=now,
-        )
+        with connection.transaction():
+            connection.execute("SELECT set_config('lock_timeout', %s, true)", (automerge.HAND_OVER_LOCK_TIMEOUT,))
+            requests.enqueue_automatic(
+                connection,
+                UUID(str(row[2])),
+                origin=requests.OUTSIDE,
+                repo=str(row[3]),
+                number=int(row[4]),
+                base=str(row[6]),
+                head_sha=head,
+                key=key,
+                now=now,
+            )
+            connection.execute("SELECT set_config('lock_timeout', %s, true)", (previous,))
+    except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected):
+        return BUSY
     except HubError as error:
         return _code((error.detail or {}).get("reason") or error.code)
     return None
 
 
 def _ask(connection: Any, row: Any, now: datetime, scope: Any) -> str:
-    """Step 3 of the module docstring for a held row: `asked`, the reason it keeps, or `gone` when the build or the ask
-    changed since the pass read it."""
+    """Step 3 of the module docstring for a held row: `asked`, the reason it keeps, `gone` when the build or the ask
+    changed since the pass read it, or `BUSY`, which keeps nothing: the next pass asks again."""
     head = str(row[5])
     if row[7] != head or row[8] == head or row[9] is not None:
         return "gone"
     reason = _refusal(connection, row, now, scope) or _enqueued(connection, row, now)
+    if reason == BUSY:
+        return BUSY
     if reason is not None:
         _hold(connection, row, reason, now)
         return reason
@@ -727,8 +769,12 @@ def _one(pool: Any, pending: Any, now: datetime, scope: Any) -> str:
 
 
 def run_pass(pool: Any, now: datetime, scope: Any) -> dict[str, int]:
-    """One pass of the job (module docstring, step 3); the count of each outcome."""
+    """One pass of the job (module docstring, step 3); the count of each outcome. First the holds no `off` holds any
+    more end, so their rows are asked again on a build that is still fresh in this pass, and who can merge the others
+    follows (`outside_follow.settle`): mostly nothing is left, since the job `records.outside_follow` did it already."""
     fresh = now - timedelta(seconds=hubfacts.MAX_AGE_S)
+    if scope is not None:
+        _follow(pool, scope, "records.outside_merge")
     with transaction(pool) as connection:
         rows = connection.execute(CANDIDATES, {"fresh": fresh, "limit": LIMIT}).fetchall()
     counted: dict[str, int] = {}
@@ -748,4 +794,25 @@ def sweep(context: Any) -> dict[str, int]:
     return run_pass(context.pool, context.clock(), github_access.scope_for(context.config))
 
 
-JOBS = (Job("records.outside_merge", INTERVAL_SECONDS, sweep, initial_delay_seconds=INTERVAL_SECONDS),)
+def _follow(pool: Any, scope: Any, job: str) -> int:
+    """`outside_follow.settle` for the organization of the installation's `scope`, logged for `job`."""
+    ended = outside_follow.settle(pool, UUID(str(scope.org_id)))
+    if ended:
+        LOG.info("%s ended %s holds of a link set off", job, ended)
+    return ended
+
+
+def follow(context: Any) -> int:
+    """The job `records.outside_follow`, woken by whoever changed a link (`outside_hold.wake`): the holds follow the
+    links now (`outside_follow.settle`), under the switches of `sweep`; the number of holds ended. A job of its own,
+    since a pass of `records.outside_merge` may judge many rows before it looks again."""
+    if not outside_read.acting_in(context) or not merge_inputs.enabled(context.config.features):
+        return 0
+    scope = github_access.scope_for(context.config)
+    return 0 if scope is None else _follow(context.pool, scope, outside_hold.FOLLOW_JOB)
+
+
+JOBS = (
+    Job("records.outside_merge", INTERVAL_SECONDS, sweep, initial_delay_seconds=INTERVAL_SECONDS),
+    Job(outside_hold.FOLLOW_JOB, FOLLOW_SECONDS, follow, initial_delay_seconds=INTERVAL_SECONDS, wakeable=True),
+)

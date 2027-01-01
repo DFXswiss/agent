@@ -26,6 +26,9 @@ READER = {
     "pulls/held.py": "the one rule of which named pull request the reader holds current (ADR-1316 D-2), shared by"
     " `pulls/linked.py`, which leaves those to the reader, and the open list of `contexts/watch.py`: every listed"
     " repository, also an overview-only one, as `pulls/linked.py` takes it",
+    "pulls/redbranch/told.py": "the repositories whose branches the job `pulls.red_branches` judges anew (ADR-4679): it"
+    " names every listed one with the commit, also an overview-only one, and the job asks by itself which are in effect"
+    " (`pulls/redbranch/store.py`, `FOLLOWED`). It decides no coordination",
     "pulls/covered/repos.py": "the covered repositories of the page (ADR-4518): one is covered only while no listed row"
     " names it, also no overview-only one, whose pull requests the page counts by its core rows; reading `coordinated`"
     " here would count that one twice. It decides no coordination",
@@ -52,6 +55,9 @@ READER = {
     "automerge/heads.py": "the heads the platform's writes published (ADR-695, addendum of 2026-12-29): kept for every"
     " listed repository, also an overview-only one, so one that is coordinated later still knows who wrote its"
     " branches; the merge owner's exemption that reads them asks `coordinated` itself (`owners.holds`)",
+    "pulls/device_writer.py": "the company account that writes a repository for a device (HOT-33 points 11 to 16): the"
+    " same in every repository, and what the reader keeps of every listed one, also an overview-only one, says where a"
+    " branch is. It decides no coordination",
 }
 """The modules that take every listed repository on purpose, with their reason."""
 

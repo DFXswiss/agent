@@ -446,6 +446,10 @@
       "group": "read"
     },
     {
+      "action": "branch.red",
+      "group": "pr"
+    },
+    {
       "action": "github.quota_wait",
       "group": "platform"
     },
@@ -535,6 +539,14 @@
     },
     {
       "action": "session.stopped_early",
+      "group": "runner"
+    },
+    {
+      "action": "session.turn_checked",
+      "group": "runner"
+    },
+    {
+      "action": "session.rest",
       "group": "runner"
     },
     {
@@ -1283,6 +1295,10 @@
     },
     {
       "action": "read.device.core_local_ci",
+      "group": "read"
+    },
+    {
+      "action": "read.device.core_writer",
       "group": "read"
     },
     {

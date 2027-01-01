@@ -58,7 +58,10 @@ The follow-up of #4837 added three tests, each red on develop: a cancel after th
 send the check right before it stops, and one after the look ends a request the merge queue gave back, instead of
 putting it back with its mark for ever (point 1); and an offer kept as `facts_missing` turns once the mirror names the
 merge, also after the job's two days (point 7). Review 1 of #4907 added one, red at ed2f0f92: a merge the facts prove
-before a cancel stops a retry ends it `merged`."""
+before a cancel stops a retry ends it `merged`.
+
+The follow-up of #4790 added the ends that wake the coordinator's step after their commit (ADR-3487 point 5): each end
+of the settlement and of a request that gives way to an approval, and none of a transaction that is rolled back."""
 
 from __future__ import annotations
 
@@ -71,13 +74,14 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
 
 from agent_hub.audit import chain
 from agent_hub.automerge import rulesrelease
+from agent_hub.coordinator import noted
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import P256_ORDER
@@ -90,7 +94,7 @@ from agent_hub.personacts import offers, settle
 from agent_hub.release import approvals, gate
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints, error
-from tests.platform.hub.merging.support import Engine, merged_in_facts, requests_path
+from tests.platform.hub.merging.support import Engine, merged_in_facts, repo_id, requests_path
 from tests.platform.hub.merging.test_executor_workflows import DUE_AGAIN, Counted, crashed, later, queued, run, state
 from tests.platform.hub.merging.test_uncertain_table import (
     CONFIRM_SECONDS,
@@ -1264,6 +1268,46 @@ def test_a_cancel_during_a_retry_whose_scope_is_unknown_ends_by_proof_or_deadlin
     assert (len(first.calls), reading.calls, off.reads, off.calls) == (1, [], [], [])
 
 
+@pytest.mark.parametrize("ending", ["proof", "window"])
+def test_a_cancel_during_the_last_answered_read_ends_by_proof_or_deadline(
+    checkpoints: Checkpoints, ending: str
+) -> None:
+    """Review 2 of #4825: at its third attempt the claim's read of GitHub finds no merge, and the cancel comes while
+    that read runs. The request waits for the hub's facts from then like `S`: `merged` with the proof, `cancelled` after
+    the wait without it. Red before: `_exhausted` judged the claim's row from before the cancel, and it ended `failed`
+    at once."""
+    engine, desk = Engine(), checkpoints.outbox.desk
+    number = 3114 if ending == "proof" else 3116
+    ident = queued(checkpoints, number, engine)
+    desk.execute(
+        "UPDATE hub.merge_request SET attempts = %s, reason = 'lease_expired' WHERE id = %s",
+        executor.MAX_ATTEMPTS,
+        ident,
+    )
+
+    @dataclass
+    class CancelledWhileAnswered(Counted):
+        """A read of GitHub that finds no merge, during which the person cancels the request."""
+
+        def merged_at(self, request: Pinned) -> str | None:
+            desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", ident)
+            return super().merged_at(request)
+
+    reading = CancelledWhileAnswered()
+    run(checkpoints, engine, reading)
+    assert state(checkpoints, ident) == ("queued", UNCONFIRMED, executor.MAX_ATTEMPTS)
+    if ending == "proof":
+        merged_in_facts(checkpoints, number, commit="e" * 40)
+        later(checkpoints, DUE_AGAIN)
+    else:
+        later(checkpoints, CONFIRM_SECONDS + 1)
+    off = Counted(on=False)
+    run(checkpoints, engine, off)
+    wanted = ("merged", None) if ending == "proof" else ("cancelled", "cancelled")
+    assert state(checkpoints, ident)[:2] == wanted
+    assert (len(reading.reads), reading.calls, off.reads, off.calls) == (1, [], [], [])
+
+
 @dataclass
 class CancelledAtTheSend(Counted):
     """A writer during whose preparation of the send the person cancels the request, and whose check right before the
@@ -1384,6 +1428,119 @@ def test_a_cancel_after_the_look_ends_a_request_the_merge_queue_gave_back(checkp
     assert leaving.dequeued == [ident]
     assert state(checkpoints, ident) == ("cancelled", "cancelled", 0)
     assert leaving.calls == []
+
+
+Wakes = list[tuple[str, dict[str, str]]]
+"""Per wake of a job by a note: its name, and the state of every ended request another connection reads then."""
+
+
+def _woken(release: Release, monkeypatch: pytest.MonkeyPatch) -> Wakes:
+    """From now on every wake of the coordinator's step (`noted.wake`), with no note left of what came before."""
+    found: Wakes = []
+
+    def wake(name: str, after: float = 0.0) -> None:
+        ended = release.desk.rows("SELECT id::text, state FROM hub.merge_request WHERE ended_at IS NOT NULL")
+        found.append((name, {str(ident): str(state) for ident, state in ended}))
+
+    monkeypatch.setattr(noted, "NOTED", noted.Noted())
+    monkeypatch.setattr(noted, "wake", wake)
+    return found
+
+
+def _noted_once(release: Release, woken: Wakes, ident: str, state: str) -> None:
+    """The end of the request woke the step once, after its commit, for exactly its pull request."""
+    assert [(name, ended.get(ident)) for name, ended in woken] == [(noted.JOB, state)]
+    assert noted.NOTED.take() == ([(UUID(repo_id(release.checkpoints, name=AGENT)), NUMBER)], [])
+
+
+@pytest.mark.parametrize("ending", ["merged", "refused", "cancelled"])
+def test_a_settled_request_wakes_the_step_after_its_commit(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    """ADR-3487 point 5, every end of the job `personacts.settle`. Red before: nothing was noted, so the step waited for
+    the sweep."""
+    release = Release(checkpoints)
+    if ending == "cancelled":
+        mine, _device, _over = _cancelled_before_its_write(release)
+    else:
+        mine, _device = _refused_order(release, release.key.approve(release.text))
+    if ending == "merged":
+        release.merged_on_github()
+    woken = _woken(release, monkeypatch)
+    release.settle(settle.UNCLEAR if ending == "cancelled" else timedelta())
+    assert _rows(release)[mine][0] == ending
+    _noted_once(release, woken, mine, ending)
+
+
+@pytest.mark.parametrize("way", ["stopped", "refused", "superseded", "proven"])
+def test_a_request_an_approval_ends_wakes_the_step_after_its_commit(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, way: str
+) -> None:
+    """ADR-3487 point 5, every end before the person's own act: `requests._end_stopped`, both ends of
+    `requests._end_refused`, and `requests._end_proven`. Red before: nothing was noted."""
+    release = Release(checkpoints)
+    if way == "superseded":
+        ident, _device, _over = _cancelled_before_its_write(release)
+    else:
+        ident = _stopped(release)
+        if way != "stopped":
+            ident, _device = _refused_order(release, release.key.approve(release.text))
+    envelope: Any = None
+    if way == "proven":
+        release.merged_on_github()
+        over = ["merged_on_github"]
+    else:
+        over = list(release.own()["conditions"])
+        envelope = release.sealed()
+    signature = release.key.approve(release.text)
+    woken = _woken(release, monkeypatch)
+    status, body = release.approve(*over, rollout=way == "proven", sealed=envelope, signature=signature)
+    assert (status, body["state"]) == (200, "ordered"), body
+    state = {"stopped": "cancelled", "refused": "refused", "superseded": "cancelled", "proven": "merged"}[way]
+    _noted_once(release, woken, ident, state)
+
+
+def test_a_rolled_back_approval_wakes_no_step(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rollout of a second text ends the first text's waiting request `merged` (`requests._end_proven`) and is then
+    refused `request_ordered`: the request is live again, so nothing is noted."""
+    release = Release(checkpoints)
+    _stopped(release)
+    mine, _device = _refused_order(release, release.key.approve(release.text))
+    release.merged_on_github()
+    _proposed(release)
+    ends: list[Any] = []
+    original = requests._end_proven
+
+    def end_proven(connection: Connection, *args: Any, **named: Any) -> tuple[Any, ...] | None:
+        row = original(connection, *args, **named)
+        ends.append(row)
+        return row
+
+    monkeypatch.setattr(requests, "_end_proven", end_proven)
+    woken = _woken(release, monkeypatch)
+    answer = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert reason(answer) == (409, "conflict", "request_ordered")
+    assert [str(row[0]) for row in ends] == [mine]  # it ended inside the transaction that was rolled back
+    assert _rows(release)[mine][0] == "queued"
+    assert (woken, noted.NOTED.take()) == ([], ([], []))
+
+
+def test_a_rolled_back_settlement_wakes_no_step(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The settlement fails after it ended the request: the end is rolled back and nothing is noted."""
+    release = Release(checkpoints)
+    mine, _device = _refused_order(release, release.key.approve(release.text))
+    original = settle.settle
+
+    def fails(connection: Connection, *args: Any) -> int:
+        assert original(connection, *args) == 1
+        raise RuntimeError("after the end")
+
+    monkeypatch.setattr(settle, "settle", fails)
+    woken = _woken(release, monkeypatch)
+    with pytest.raises(RuntimeError, match="after the end"):
+        release.settle()
+    assert _rows(release)[mine][0] == "queued"
+    assert (woken, noted.NOTED.take()) == ([], ([], []))
 
 
 def test_the_model_of_the_table_takes_nothing_from_the_code() -> None:

@@ -20,7 +20,7 @@ import {
   WORK_REPEATS,
   WORK_STEPS,
 } from '../../src/core/repos/openAll';
-import { FORM } from '../../src/core/repos/openCounts';
+import { FORM, FORM_WG } from '../../src/core/repos/openCounts';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 
@@ -87,7 +87,7 @@ function serve(t: TaskWorld, pulls: readonly unknown[]): URLSearchParams[] {
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, (_body: unknown, target: string) => {
     const query = new URL(target, 'https://hub.example').searchParams;
     // every read asks for the present form of the answer; the tests name the rest of the query
-    expect(query.get('form')).toBe(FORM);
+    expect(query.get('form')).toBe(query.has('person') ? FORM : FORM_WG);
     query.delete('form');
     asked.push(query);
     return { total: pulls.length, uncounted: 0, pulls, more: false, next: null };
@@ -427,7 +427,6 @@ describe('the parts of the list', () => {
   it('builds the hub query from the address and gives every state a tone', () => {
     expect(queryOf({}, 'newest', null, 'feature')).toEqual({
       kind: 'feature',
-      wg: null,
       repo: '',
       state: '',
       next: '',
@@ -435,12 +434,7 @@ describe('the parts of the list', () => {
       sort: 'newest',
       person: null,
     });
-    // the workgroup of the address goes along; `openAllQuery` names it only with a person
-    expect(queryOf({ onext: 'hub' }, 'newest', OTHER, 'all', undefined, 'a-wg')).toMatchObject({
-      next: 'hub',
-      wg: 'a-wg',
-      person: OTHER,
-    });
+    expect(queryOf({ onext: 'hub' }, 'newest', OTHER, 'all')).toMatchObject({ next: 'hub', person: OTHER });
     // a value of an older link the hub knows no more is never asked for: the hub refuses it
     expect(queryOf({ ostate: 'merged', onext: 'nobody' }, 'newest', null, 'all')).toMatchObject({
       state: '',

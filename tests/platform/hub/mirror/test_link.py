@@ -22,18 +22,21 @@ from agent_hub.automerge import heads, hubdecide
 from agent_hub.config import HubConfig
 from agent_hub.dfx_app import shared
 from agent_hub.jobs import Job, JobRunner
-from agent_hub.mirror import duty, quota
+from agent_hub.mirror import LANE_JOBS, duty, link, quota
 from agent_hub.mirror.duty import HUB, MIRROR, Duty
+from agent_hub.mirror.lane import Lane
 from agent_hub.mirror.link import KEYS_PER_MESSAGE, Link
-from agent_hub.pulls import reconciler, told
+from agent_hub.pulls import queue, reconciler, told
 from agent_hub.pulls.github_app import PAUSE_BELOW, RateGuard
+from agent_hub.pulls.queue import DirtyQueue, Key
+from agent_hub.pulls.underway import UnderWay
 from agent_hub.stream import bus
 from agent_hub.stream.publish import Audience, Published, publish
 from agent_hub.stream.service import EVENT_FRAMES
 from tests.platform.hub import installation
 from tests.platform.hub.conftest import FixedClock
 from tests.platform.hub.dfx_app import support as dfx_app
-from tests.platform.hub.mirror.support import until
+from tests.platform.hub.mirror.support import started, until
 
 REPO = UUID("01a2a000-0000-7000-8000-0000000000c1")
 ORG = UUID("01a2a000-0000-7000-8000-0000000000c2")
@@ -47,9 +50,16 @@ def clean() -> Iterator[None]:
     yield
     told.relay(None)
     heads.relay(None)
+    queue.relay(None)
     told.TOLD.clear()
+    shared.before_use(None)
     shared.configure(None)
     reconciler.reset()
+
+
+def reading_under(guard: RateGuard) -> SimpleNamespace:
+    """A reconciler with a client under `guard`, as far as the quota and the end of a test look at it."""
+    return SimpleNamespace(app=SimpleNamespace(guard=guard), under_way=UnderWay())
 
 
 @pytest.fixture
@@ -118,6 +128,25 @@ def test_the_hub_decides_again_what_the_mirror_process_found_changed(
     assert asked == [{"repo": REPO}, {"repo": ORG}]
 
 
+def test_the_hub_reads_a_repository_the_mirror_process_asks_for(
+    context: SimpleNamespace, writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nobody takes from the queue of the mirror process, so nothing is put there; the hub queues the read, once."""
+    kept = DirtyQueue()
+    monkeypatch.setattr(queue, "QUEUE", kept)
+    writer.execute(f"LISTEN {duty.CHANNEL}")
+    mirror, hub = Link(context, MIRROR), Link(context, HUB)
+    mirror.attach()
+    assert queue.read_repository(REPO)
+    mirror.detach()
+    [text] = heard(writer, 1)
+    for process in (mirror, Link(context, MIRROR)):
+        process.take(text)
+    assert kept.stats()["waiting"] == 0
+    hub.take(text)
+    assert [(item.key, item.reasons) for item in kept.take()] == [(Key.repo(REPO), frozenset({"reconcile"}))]
+
+
 def test_a_change_the_mirror_process_found_starts_the_build_in_the_hub_at_once(
     hub_config: HubConfig, context: SimpleNamespace
 ) -> None:
@@ -126,7 +155,13 @@ def test_a_change_the_mirror_process_found_starts_the_build_in_the_hub_at_once(
     ready = Job(told.JOB, 3600, lambda _context: passes.append(time.monotonic()), 3600, wakeable=True)
     hub = Link(context, HUB)
     listening = threading.Event()
-    listener = Duty(HUB, [], hub_config.database.connect_kwargs(), on_message=hub.take, on_connected=listening.set)
+    listener = Duty(
+        HUB,
+        [],
+        hub_config.database.connect_kwargs(),
+        on_message=hub.take,
+        on_connected=lambda _own: listening.set(),
+    )
     sent: list[float] = []
 
     async def scene() -> None:
@@ -166,20 +201,27 @@ def test_a_frame_of_the_mirror_process_reaches_the_hubs_streams_and_an_event_goe
 
 
 def test_a_process_that_connects_asks_for_the_quota_and_the_hub_looks_at_everything(
-    context: SimpleNamespace, writer: psycopg.Connection[Any], woken: list[str]
+    hub_config: HubConfig, clock: FixedClock, writer: psycopg.Connection[Any], woken: list[str]
 ) -> None:
+    """All of it over the duty's own connection: the lanes' pool has none to give here."""
+
+    def none_left() -> Any:
+        raise AssertionError("the duty waits for a connection of the lanes")
+
+    context = SimpleNamespace(pool=SimpleNamespace(connection=none_left), clock=clock, config=installation.config())
     writer.execute(f"LISTEN {duty.CHANNEL}")
     mirror, hub = Link(context, MIRROR), Link(context, HUB)
-    mirror.connected()
-    assert woken == []
-    hub.connected()
-    assert set(woken) >= {told.JOB, hubdecide.JOB}
-    texts = heard(writer, 2)
-    assert [json.loads(text)["k"] for text in texts] == ["hello", "hello"]
-    hub.tick()
-    hub.tick()  # nothing changed: nothing is said
-    hub.take(texts[0])
-    hub.tick()  # a process connected: said again
+    with psycopg.connect(**hub_config.database.connect_kwargs(), autocommit=True) as own:
+        mirror.connected(own)
+        assert woken == []
+        hub.connected(own)
+        assert set(woken) >= {told.JOB, hubdecide.JOB}
+        texts = heard(writer, 2)
+        assert [json.loads(text)["k"] for text in texts] == ["hello", "hello"]
+        hub.tick(own)
+        hub.tick(own)  # nothing changed: nothing is said
+        hub.take(texts[0])
+        hub.tick(own)  # a process connected: said again
     assert [json.loads(text)["k"] for text in heard(writer, 2)] == ["guard", "guard"]
     hub.take(json.dumps({"i": "another", "k": "of a later release"}))  # an unknown kind changes nothing
 
@@ -193,6 +235,174 @@ def test_a_message_that_cannot_be_sent_is_logged_and_fails_no_pass(
     broken = SimpleNamespace(pool=SimpleNamespace(connection=gone), clock=clock, config=installation.config())
     Link(broken, MIRROR).announce([(REPO, 1)])
     assert "1 message(s) could not be sent" in caplog.text
+    assert Link(broken, MIRROR).read(REPO) is False  # so its caller asks again
+
+
+class Failing:
+    """The duty's connection, on which the next `failures` messages fail."""
+
+    def __init__(self, own: psycopg.Connection[Any]) -> None:
+        self.own = own
+        self.failures = 0
+
+    def execute(self, statement: str, params: Any = ()) -> Any:
+        if statement == bus.NOTIFY_ALL and self.failures:
+            self.failures -= 1
+            raise psycopg.OperationalError("not sent")
+        return self.own.execute(statement, params)
+
+
+def test_a_word_that_could_not_be_sent_is_sent_at_the_next_look(
+    hub_config: HubConfig, context: SimpleNamespace, clock: FixedClock, writer: psycopg.Connection[Any]
+) -> None:
+    """The question after a connect as well as a hold that does not change any more."""
+    provider = dfx_app.provider(dfx_app.GitHub(), installation.key())
+    shared.configure(provider)
+    writer.execute(f"LISTEN {duty.CHANNEL}")
+    mirror = Link(context, MIRROR)
+    with psycopg.connect(**hub_config.database.connect_kwargs(), autocommit=True) as real:
+        own = Failing(real)
+        own.failures = 1
+        mirror.connected(own)
+        mirror.tick(own)
+        assert [json.loads(text)["k"] for text in heard(writer, 2)] == ["hello", "guard"]
+        until_when = clock().timestamp() + 60
+        provider.guard.hold(until_when)
+        own.failures = 1
+        mirror.tick(own)
+        mirror.tick(own)
+        mirror.tick(own)  # said now: not again
+        mirror.send("hello", over=real)
+    texts = [json.loads(text) for text in heard(writer, 2)]
+    assert [text["k"] for text in texts] == ["guard", "hello"]
+    assert [row[1] for row in texts[0]["w"]["g"]] == [until_when]
+
+
+def test_a_word_longer_than_a_notification_goes_in_parts_that_say_the_same(
+    hub_config: HubConfig, context: SimpleNamespace, clock: FixedClock, writer: psycopg.Connection[Any]
+) -> None:
+    """120 installations, each with two windows and a hold: more than PostgreSQL takes in one notification."""
+    now = clock().timestamp()
+    here, there = (dfx_app.provider(dfx_app.GitHub(), installation.key()) for _ in range(2))
+    for number in range(120):
+        guard = here.guard_of(900_000_000 + number)
+        guard.hold(now + 60 + number)
+        for resource in ("core", "graphql"):
+            guard.observe(1000 + number, now + 1800, resource, now=now, limit=12_500)
+    here.guard_of(900_000_500).hold(now + 30)  # a hold alone
+    here.hold_ledger(now + 90)
+    shared.configure(here)
+    word = quota.word(context.config)
+    assert quota.size(word) > 8000
+    writer.execute(f"LISTEN {duty.CHANNEL}")
+    with psycopg.connect(**hub_config.database.connect_kwargs(), autocommit=True) as own:
+        Link(context, HUB).tick(own)
+    texts = heard(writer, len(quota.parts(word, link.WORD_BYTES)))
+    assert len(texts) > 1
+    assert max(len(text) for text in texts) <= bus.NOTIFY_LIMIT
+    bodies = [json.loads(text) for text in texts]
+    assert [(body["n"], body["more"]) for body in bodies] == [(n, n + 1 < len(texts)) for n in range(len(texts))]
+    shared.configure(there)
+    mirror = Link(context, MIRROR)
+    for text in texts:
+        assert mirror._answered == set()  # only the last part ends the word
+        mirror.take(text)
+    assert len(mirror._answered) == 1
+    assert json.loads(json.dumps(quota.word(context.config))) == json.loads(json.dumps(word))
+
+
+def test_a_new_provider_knows_what_the_others_said_before_it_is_used(
+    context: SimpleNamespace, clock: FixedClock, writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A process learns the others' quota at its connect and builds its client later. The one App's provider has the
+    words before anybody can send with it; the reader App's client gets them at the next look."""
+    now = clock().timestamp()
+    mirror = Link(context, MIRROR)
+    installed = installation.config().github_app.installation_id
+    rows = [[dfx_app.INSTALLATION, now + 60, {}], [installed, now + 60, {}]]
+    mirror.take(json.dumps({"i": "hub", "k": "guard", "w": {"g": rows, "l": now + 90}}))
+    guard = RateGuard()
+    monkeypatch.setitem(reconciler._STATE, "reconciler", reading_under(guard))
+    assert guard.admits(now)
+    mirror.tick(writer)
+    assert not guard.admits(now)
+    mirror.listen()
+    provider = dfx_app.provider(dfx_app.GitHub(), installation.key())
+    shared.configure(provider)
+    assert not provider.guard.admits(now)
+    assert provider.ledger_hold == now + 90
+    for number in range(link.HEARD_MAX + 3):  # the words of processes that are gone do not add up
+        mirror.take(json.dumps({"i": f"release-{number}", "k": "guard", "w": {"g": [], "l": 0.0}}))
+    assert list(mirror._heard)[-1] == f"release-{link.HEARD_MAX + 2}"
+    assert len(mirror._heard) == link.HEARD_MAX
+
+
+@pytest.fixture
+def apart(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[quota.Word]]:
+    """Two processes in this one: each says a word of its own, named by its configuration, and what it took is kept."""
+    taken: dict[str, list[quota.Word]] = {HUB: [], MIRROR: []}
+    monkeypatch.setattr(quota, "word", lambda config: {"g": [], "l": 1.0 if config == HUB else 2.0})
+    monkeypatch.setattr(quota, "holder", lambda _config: None)
+    monkeypatch.setattr(quota, "take", lambda config, said, _now: taken[config].append(said))
+    return taken
+
+
+def linked(hub_config: HubConfig, clock: FixedClock, role: str, lanes: list[Lane] | None = None) -> tuple[Link, Duty]:
+    own = Link(SimpleNamespace(pool=None, clock=clock, config=role), role)
+    kwargs = hub_config.database.connect_kwargs()
+    return own, Duty(role, lanes or [], kwargs, on_message=own.take, on_connected=own.connected, on_tick=own.tick)
+
+
+def test_no_lane_begins_before_the_other_process_named_its_quota(
+    hub_config: HubConfig, clock: FixedClock, woken: list[str], apart: dict[str, list[quota.Word]]
+) -> None:
+    """The hub holds no duty here, so the mirror process may take each at its first look: its first pass knows the
+    hub's word already."""
+    known: list[int] = []
+    lanes = [Lane(Job(LANE_JOBS[0], 0.02, lambda _context: known.append(len(apart[MIRROR]))), None)]
+    hub, hubs = linked(hub_config, clock, HUB)
+    _mirror, mirrors = linked(hub_config, clock, MIRROR, lanes)
+    with started(hubs):
+        assert hub.learned.wait(30)
+        assert told.JOB in woken
+        with started(mirrors):
+            until(lambda: known)
+    assert known[0] >= 1
+    assert apart[MIRROR][0] == {"g": [], "l": 1.0}
+
+
+def test_two_processes_that_connect_at_once_answer_each_other(
+    hub_config: HubConfig, clock: FixedClock, woken: list[str], apart: dict[str, list[quota.Word]]
+) -> None:
+    """Neither has looked at its duties yet, and none waits for the other's look until the time is over."""
+    (hub, hubs), (mirror, mirrors) = (linked(hub_config, clock, role) for role in (HUB, MIRROR))
+    began = time.monotonic()
+    with started(hubs, mirrors):
+        until(lambda: hub.learned.is_set() and mirror.learned.is_set())
+        assert time.monotonic() - began < link.ANSWER_SECONDS
+        until(lambda: apart[HUB] and apart[MIRROR])
+
+
+@pytest.mark.usefixtures("apart")
+def test_a_process_that_hangs_holds_up_no_other_for_long(
+    hub_config: HubConfig,
+    clock: FixedClock,
+    writer: psycopg.Connection[Any],
+    woken: list[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    writer.execute(duty.TRY_SHARED, (duty.LOCK_CLASS, link.LISTENS))  # connected, and never answers
+    try:
+        hub, _hubs = linked(hub_config, clock, HUB)
+        with psycopg.connect(**hub_config.database.connect_kwargs(), autocommit=True) as own:
+            began = time.monotonic()
+            hub.connected(own)
+            assert link.ANSWER_SECONDS <= time.monotonic() - began < link.ANSWER_SECONDS + 2
+    finally:
+        writer.execute(duty.UNLOCK_SHARED, (duty.LOCK_CLASS, link.LISTENS))
+    assert "1 of 1 processes named no quota" in caplog.text
+    assert hub.learned.is_set()
+    assert told.JOB in woken  # the hub looks at everything all the same
 
 
 def reading(guard: RateGuard, remaining: int, now: float) -> None:
@@ -241,11 +451,11 @@ def test_the_guard_of_the_reader_app_is_told_as_well(monkeypatch: pytest.MonkeyP
     reading(theirs, 10, NOW)
     theirs.hold(NOW + 30)
     with monkeypatch.context() as patched:
-        patched.setitem(reconciler._STATE, "reconciler", SimpleNamespace(app=SimpleNamespace(guard=theirs)))
+        patched.setitem(reconciler._STATE, "reconciler", reading_under(theirs))
         said = quota.word(config)
     assert [row[0] for row in said["g"]] == [installed]
     quota.take(config, said, NOW)  # no client yet
-    monkeypatch.setitem(reconciler._STATE, "reconciler", SimpleNamespace(app=SimpleNamespace(guard=ours)))
+    monkeypatch.setitem(reconciler._STATE, "reconciler", reading_under(ours))
     quota.take(config, {"g": [[installed + 1, NOW + 500, {}]], "l": 0.0}, NOW)
     assert ours.admits(NOW)
     quota.take(config, said, NOW)
@@ -261,7 +471,13 @@ def test_the_quota_travels_over_the_channel_within_a_look_of_the_duty(
     shared.configure(provider)
     hub = Link(context, HUB)
     listening = threading.Event()
-    listener = Duty(HUB, [], hub_config.database.connect_kwargs(), on_message=hub.take, on_connected=listening.set)
+    listener = Duty(
+        HUB,
+        [],
+        hub_config.database.connect_kwargs(),
+        on_message=hub.take,
+        on_connected=lambda _own: listening.set(),
+    )
     listener.start()
     try:
         assert listening.wait(30)
