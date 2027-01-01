@@ -93,12 +93,13 @@ What the three tasks show:
   What no session takes now gets only the room that is left: the wakes the hub gave up, and the pings of a session that holds its prompts on purpose, whose wakes stay open without an attempt and without an end.
   When the hold ends, the job asks for the wake, and its ping is among the first again.
 - This order fills three quarters of a full page; alone it would list the same page for ever while no session on it acknowledges anything.
-  The last quarter goes through all the pings the order leaves out, the oldest first and whatever their kind: every 30 seconds the next 250, and after the last of them the first again.
+  The last quarter goes through all the pings the order leaves out, the oldest first and whatever their kind: every 90 seconds the next 250, until the round has shown each of them and the next one begins.
   One listing is enough, because the device stores a ping it was sent.
 - Which pings that quarter shows follows from the clock of the hub alone.
   So the read writes nothing, and a restart, another hub process or another device changes nothing in it.
-  A round has a prime number of turns (`pings.ROUNDS`), at least 11, so a device that reads only every second or third turn still comes past each of them.
-  Only reads at exactly a multiple of a whole round, at least 330 seconds apart, would always meet the same turn; a runner reads 30 seconds after its last run.
+  A runner reads 30 seconds after the end of its last run, so with runs of up to a minute it reads in every turn of 90 seconds, whatever the rhythm of its reads is.
+  A device that reads less often misses turns, and a fixed order could make it miss the same ones in every round.
+  So each round starts at another place, taken from the hash of its number: such a device comes past every turn with time, but without a fixed bound.
 - Each attempt writes the audit row `session.wake` with its cause (`ended`, `carried`, `missed`, `again`), and giving up writes `session.wake_undelivered` with the reason.
   Its `attempts` is 0 when the device went away before the hub asked it once.
 - The job handles every ping in a savepoint of its own, so a fault of one, such as a refused audit row, is undone and logged alone and stops no other.
@@ -169,7 +170,8 @@ What the three tasks show:
   Only a real result after the hub's expiry can cost a second one.
 - The device state reads the undelivered pings of the device's sessions in one statement, by `session_ping_undelivered`, and sends at most 1,000.
   It is measured with a full page of every kind and with successors after `runner_not_updated` (`tests/platform/hub/sessions/test_device_state_timing.py`).
-  While a device reads every 30 seconds, a ping behind a full page is listed after at most 11 reads with up to 2,750 pings left out, and after at most 23 with up to 5,750.
+  While a device reads at least every 90 seconds and the pings left out stay the same, each of them is listed within two rounds.
+  A round takes 90 seconds for every 250 of them, so the bound is 6 minutes with up to 500 pings left out, 33 minutes with 2,750 and 69 minutes with 5,750; up to 250 are on every page.
 - The record reads two more lookups per refresh, by `session_ping_undelivered` and by the primary key of the device.
 - An offline or returning device adds the tasks with an open wake on it to those whose record follows, read by `session_ping_due`.
 - The search for lost operations reads the partial index `operation_executing`.

@@ -35,7 +35,7 @@ open wakes, closes of an open step, wakes of sessions that hold their prompts, w
 beside `PINGS_TOLD` delivered ones, and every seventh of them continues a session ended `runner_not_updated`. The test
 asserts that the answer holds a full page shared by both kinds and exactly the successors that repeat an instruction.
 Nobody acknowledges a ping, so the page is stalled, and an older close of a step waits behind it (`_BEHIND`): after the
-measured requests the test reads the page at every turn of one round and asserts that the close is listed.
+measured requests the test reads the page at every turn of two rounds and asserts that the close is listed.
 
 A third scene, `restarts` (V1, the cold first request after #2162): `original` with tasks that were started again
 and again. The other sessions of each listed task started three hours before the listed main session (`_EARLIER`),
@@ -410,11 +410,10 @@ def _mixed_page(owner: psycopg.Connection[Any], desk: Desk) -> tuple[int, str]:
 
 
 def _turns(desk: Desk, behind: str) -> list[int]:
-    """At which turns of one round through the pings a stalled page leaves out it lists the ping `behind`; the round is
-    the smallest with room for them (`pings.ROUNDS`)."""
+    """At which turns of two rounds through the pings a stalled page leaves out it lists the ping `behind`."""
     turning = PAGE // pings.TURNING_SHARE
     left_out = PAGES * PAGE + 1 - (PAGE - turning)
-    turns = min(turns for turns in pings.ROUNDS if turns * turning >= left_out)
+    turns = 2 * -(-left_out // turning)
     found = []
     with desk.hub.pool.connection() as connection:
         for turn in range(turns):
@@ -424,6 +423,17 @@ def _turns(desk: Desk, behind: str) -> list[int]:
             if any(item["ping_id"] == behind for item in page):
                 found.append(turn)
     return found
+
+
+def _assert_pings(desk: Desk, answer: dict[str, Any], repeated: int, behind: str, figures: str) -> None:
+    """The answer holds a full page of pings, both kinds at its front, and the successors that repeat an instruction;
+    the ping `behind` the stalled page has its turn."""
+    kinds = [item["kind"] for item in answer["pings"]]
+    front = PAGE - PAGE // pings.TURNING_SHARE
+    assert len(kinds) == PAGE, figures
+    assert kinds.count("whiteboard.entry") >= front // 2, figures
+    assert _turns(desk, behind), "the ping behind a stalled page is never listed"
+    assert len(answer["failovers"]) == repeated, figures
 
 
 def _offers(sessions: list[dict[str, Any]]) -> dict[str, int]:
@@ -470,6 +480,20 @@ def _route_statements() -> dict[str, tuple[int, int, float]]:
     return found
 
 
+def _seed(owner: psycopg.Connection[Any], desk: Desk, scene: str) -> tuple[int, int, int, str]:
+    """The whole scene of the module docstring: how many ended main sessions `_restarts` added, how many pull requests
+    `_pulls`, and the two values of `_mixed_page`."""
+    _estate(desk, owner)
+    _vms(owner, desk, elsewhere=scene == "device_600")
+    restarts = _restarts(owner, desk) if scene == "restarts" else 0
+    _checkpoints(owner, desk)
+    pulls = _pulls(owner, desk)
+    repeated, behind = _mixed_page(owner, desk)
+    owner.execute(_CREDENTIALS, {"count": CREDENTIALS})
+    owner.execute("ANALYZE hub.credential")
+    return restarts, pulls, repeated, behind
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
 @pytest.mark.parametrize("scene", ["original", "device_600", "restarts"])
@@ -483,14 +507,7 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_t
     scene: str,
 ) -> None:
     desk = Desk(org_device_scene(world))
-    _estate(desk, owner)
-    _vms(owner, desk, elsewhere=scene == "device_600")
-    restarts = _restarts(owner, desk) if scene == "restarts" else 0
-    _checkpoints(owner, desk)
-    pulls = _pulls(owner, desk)
-    repeated, behind = _mixed_page(owner, desk)
-    owner.execute(_CREDENTIALS, {"count": CREDENTIALS})
-    owner.execute("ANALYZE hub.credential")
+    restarts, pulls, repeated, behind = _seed(owner, desk, scene)
     seeded = (*SEEDED, *TABLES, *CHECKPOINT_TABLES, *PULL_TABLES, *PING_TABLES, "hub.credential")
     quiet(migrated_db, *dict.fromkeys(seeded))
     # ADR-1882 second amendment of 2026-12-23: the preferred Review 2 model is in effect, and no task of the estate
@@ -558,13 +575,7 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_t
     assert len(named) == sum(item["depth"] == 0 for item in sessions), "\n".join(lines)
     assert all(len(item["pull_repos"]) == PULLS_PER_TASK and item["depth"] == 0 for item in named), named[:3]
     assert any(count and PULL_READ in shape for shape, (count, _, _) in statements.items()), "\n".join(lines)
-    # a full page of pings, both kinds at its front, and the successors that repeat an instruction
-    kinds = [item["kind"] for item in response.json()["pings"]]
-    front = PAGE - PAGE // pings.TURNING_SHARE
-    assert len(kinds) == PAGE, "\n".join(lines)
-    assert kinds.count("whiteboard.entry") >= front // 2, "\n".join(lines)
-    assert _turns(desk, behind), "the ping behind a stalled page is never listed"
-    assert len(response.json()["failovers"]) == repeated, "\n".join(lines)
+    _assert_pings(desk, response.json(), repeated, behind, "\n".join(lines))
     for read in (PINGS_READ, FAILOVERS_READ):
         assert any(count and read in shape for shape, (count, _, _) in statements.items()), "\n".join(lines)
     assert (restarts > 0) == (scene == "restarts"), restarts

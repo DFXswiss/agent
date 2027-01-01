@@ -35,13 +35,10 @@ STATE_LIMIT = 1000
 """At most this many undelivered pings in one device state (chosen by `undelivered_read`)."""
 TURNING_SHARE = 4
 """One part in this many of a full page goes through the pings the rest of the page leaves out (`undelivered_read`)."""
-TURN_SECONDS = 30
-"""How long that part shows the same pings: the time between two reads of a device (`agent_runner.reconcile.engine`, a
-test compares them)."""
-ROUNDS = (11, 23, 53, 97, 193, 389, 769, 1543, 3079, 6151, 12289)
-"""How many turns a round through the pings left out may have: the smallest one that has room for all of them. Each is a
-prime number, so a device that reads only every second or third turn, or at any other regular distance that is no
-multiple of a whole round, still comes past every turn of the round."""
+TURN_SECONDS = 90
+"""How long that part shows the same pings. A runner reads 30 seconds after the end of its last run
+(`agent_runner.reconcile.engine.PERIOD_S`, a test compares them), so with runs of up to a minute it reads in every turn,
+whatever the distance between its reads is."""
 
 
 def _scope_clause(level: str) -> str:
@@ -128,10 +125,12 @@ def undelivered_read(device_id: UUID, now: datetime) -> Read:
 
     That order alone would list the same page for ever while nobody acknowledges it: the sessions may rest or find no
     room. So it fills only the front of a full page, and the last part (`TURNING_SHARE`) goes through all the pings the
-    front leaves out, whatever their kind, the oldest first: every `TURN_SECONDS` the next ones, and after the last of
-    them the first again (`ROUNDS`). One listing is enough, since the device keeps what it was sent. Which ones it shows
-    follows from the time alone: nothing is written for it, and every hub process, also after a restart, goes on with
-    the same round. New pings join at its end.
+    front leaves out, whatever their kind, the oldest first: every `TURN_SECONDS` the next ones. A round has as many
+    turns as they need and shows each of them, so a device that reads at least once per turn gets each within two rounds
+    while the pings left out stay the same. Each round starts at another place, taken from the hash of its number: a
+    device that reads less often, even once per round, does not meet the same turn for ever, but has no such bound. One
+    listing is enough, since the device keeps what it was sent. Which ones it shows follows from the time alone: nothing
+    is written for it, and every hub process, also after a restart, goes on with the same round.
 
     The page itself is sorted as before: the wakes the hub still tries, the whiteboard pings, the wakes it gave up, each
     oldest first."""
@@ -155,11 +154,12 @@ def undelivered_read(device_id: UUID, now: datetime) -> Read:
         " CASE WHEN p.kind = %(entry)s AND p.level = 'task' THEN p.ref::uuid END) AS entry OFFSET 0) e"
         " WHERE s.device_id = %(device)s"
         " AND p.delivered_at IS NULL AND p.attempts IS DISTINCT FROM 0 AND s.state <> ALL(%(final)s)) t) o) r) f"
-        # the round: the smallest of `rounds` with room for all that wait, `turning` of them at each turn
-        " CROSS JOIN LATERAL (SELECT (%(rounds)s::bigint[])[LEAST(cardinality(%(rounds)s::bigint[]), 1 + width_bucket("
-        "(f.waiting - 1) / GREATEST(%(turning)s, 1), %(rounds)s::bigint[]))] AS turns) n"
-        " WHERE f.nth <= %(front)s OR mod(f.waits + f.waiting"
-        " - mod(%(turning)s * mod(%(now_turn)s::bigint, n.turns), f.waiting), f.waiting) < %(turning)s"
+        # a round has the turns that all that wait need, `turning` of them at each, and starts at a hashed place
+        " CROSS JOIN LATERAL (SELECT (f.waiting - 1) / GREATEST(%(turning)s, 1) + 1 AS turns) n"
+        " CROSS JOIN LATERAL (SELECT mod(%(now_turn)s::bigint"
+        " + (hashint8(%(now_turn)s::bigint / n.turns)::bigint & 2147483647), n.turns) AS place) w"
+        " WHERE f.nth <= %(front)s"
+        " OR mod(f.waits + f.waiting - %(turning)s * w.place, f.waiting) < %(turning)s"
         " ORDER BY f.gave_up, f.entry, f.created_at, f.id",
         {
             "device": device_id,
@@ -170,7 +170,6 @@ def undelivered_read(device_id: UUID, now: datetime) -> Read:
             "entry": ENTRY,
             "front": STATE_LIMIT - turning,
             "turning": turning,
-            "rounds": list(ROUNDS),
             "now_turn": int(now.timestamp()) // TURN_SECONDS,
         },
     )
