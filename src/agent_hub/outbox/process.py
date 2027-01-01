@@ -1071,14 +1071,14 @@ def _measure_first(
         kind, seq = entry.item.item_kind, entry.origin_seq
         if entry.resend or seq in phase.rejected:
             continue
+        session = str(entry.item.body.get("session_id")).lower()
         if kind == "session_transition":
-            changed.add(str(entry.item.body.get("session_id")).lower())
-        elif kind in MEASURED and not isinstance(parsed[seq], Unparsed):
-            if str(entry.item.body.get("session_id")).lower() not in changed:
-                item = ItemContext(push=push, origin_seq=seq, item_kind=kind, stored=None)
-                refusal = run_item(item, entry.item, parsed[seq])
-                assert refusal is None  # a refusal of an item that runs statements is `SavepointsFirst` here
-                found[seq] = item
+            changed.add(session)
+        elif kind in MEASURED and session not in changed and not isinstance(parsed[seq], Unparsed):
+            item = ItemContext(push=push, origin_seq=seq, item_kind=kind, stored=None)
+            refusal = run_item(item, entry.item, parsed[seq])
+            assert refusal is None  # a refusal of an item that runs statements is `SavepointsFirst` here
+            found[seq] = item
     return found
 
 
