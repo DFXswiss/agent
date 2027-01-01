@@ -248,13 +248,14 @@ def write_repo(
     the reader read the guard file this time, its `one_review_authors` (an empty list for a missing file or key).
     Without `default_read` (GitHub failed on the default branch, `graphql.Page.default_read` false) a `default_branch`
     of None keeps the branch the row has under its lock, never one the caller read before: a reader that stored another
-    branch meanwhile keeps it (Review 1 of #4589, follow-up). Whether an answered value changed, and the default branch
-    the row has now, which the caller counts with (`derive.counting_base`). `now` is when the read began; the caller
-    asks `superseded` first."""
-    before = connection.execute(
-        "SELECT github_id, private, default_branch, open_issues, read_error, one_review_authors FROM hub.core_repo"
+    branch meanwhile keeps it (Review 1 of #4589, follow-up). Whether an answered value changed or the row had a failed
+    read, which a successful read clears unless it failed after this one began and which makes kept facts decide again,
+    and the default branch the row has now, which the caller counts with (`derive.counting_base`). `now` is when the
+    read began; the caller asks `superseded` first."""
+    *before, failed = connection.execute(
+        "SELECT github_id, private, default_branch, open_issues, read_error, one_review_authors, read_failure"
         # the mode of the update below: a foreign key to the repository passes, so no writer of a row of it waits here
-        " WHERE id = %s FOR NO KEY UPDATE",
+        " FROM hub.core_repo WHERE id = %s FOR NO KEY UPDATE",
         (repo.id,),
     ).fetchone()
     if not default_read and default_branch is None:
@@ -275,7 +276,8 @@ def write_repo(
             "repo": repo.id,
         },
     )
-    return tuple(before) != (github_id, private, default_branch, open_issues, None, authors), default_branch
+    answered = (github_id, private, default_branch, open_issues, None, authors)
+    return failed is not None or tuple(before) != answered, default_branch
 
 
 WRITE_CHECKS = (
@@ -873,12 +875,14 @@ def runs(
 @dataclass(frozen=True)
 class Written:
     """What `write_pull` did: whether a value of the row changed, whether the merge state waits for GitHub, which still
-    computes it, whether the base of the open pull request moved while GitHub was asked, so that the answer has to
-    be asked again, at once and whatever it said, and the CI it stored (None when it wrote nothing)."""
+    computes it, whether the base of the open pull request moved while GitHub was asked, so that the answer has to be
+    asked again, at once and whatever it said (`overtaken`), whether the pull request is new, ended or open again
+    (`moved`), and the CI it stored (None when it wrote nothing)."""
 
     changed: bool
     pending: bool
     overtaken: bool = False
+    moved: bool = False
     ci: str | None = None
 
 
@@ -1264,7 +1268,11 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         contained.queue_repo(connection, repo.id, now)  # last: after the pull request's row and its links
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
     return Written(
-        answered or checks or reviews, mergeable_unanswered(pull), overtaken=moved and pull.state == "open", ci=ci
+        answered or checks or reviews,
+        mergeable_unanswered(pull),
+        overtaken=moved and pull.state == "open",
+        moved=before is None or before["state"] != pull.state,
+        ci=ci,
     )
 
 

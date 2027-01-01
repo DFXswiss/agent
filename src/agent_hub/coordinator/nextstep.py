@@ -965,10 +965,11 @@ class Task:
 
     def failure(self, key: str, state: Json | None) -> failing.Shown | None:
         """Why the machine's decision of the pull request `key` with the kept `state` fails: its own failure, that of
-        its hand-back, or that of the whole decision of the task (`failing`, `store.failed`)."""
-        own = [name for name, value in self.others.items() if value is state and name.startswith(store.HANDED)]
-        backs = (*own, store.HANDED) if own else ()
-        return failing.shown(self.state.get(failing.FAILED), (key, *backs, failing.SHARED))
+        its hand-back, or that of the whole decision of the task (`failing`, `store.failed`). A `state` kept under a
+        malformed key (`store.pull_of`) fails under that key."""
+        own = [name for name, value in self.others.items() if value is state]
+        backs = (store.HANDED,) if any(name.startswith(store.HANDED) for name in own) else ()
+        return failing.shown(self.state.get(failing.FAILED), (key, *own, *backs, failing.SHARED))
 
     def main(self) -> Session | None:
         """The task's main session while it runs."""

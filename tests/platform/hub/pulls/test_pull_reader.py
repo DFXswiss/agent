@@ -26,6 +26,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub import features
+from agent_hub.contexts import linkstates
 from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
 from agent_hub.merging import executor
@@ -784,9 +785,11 @@ def test_a_base_that_moves_under_every_answer_goes_back_into_the_queue_without_a
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The read asks at most `reader.OVERTAKEN_READS` times, so a base that never rests keeps no other read waiting;
-    then the pull request is due again at once, and the first answer no push overtakes is current."""
+    then the pull request is due again at once, and the first answer no push overtakes is current. Only that one counts
+    as an answer for the tries of a missing check run (`Reader._answer`)."""
     pull = scene.github.repos[NAME].pulls[11]
     scene.run()
+    kept = {known.number: answer for known, answer in scene.reader.answers.items()}[11]
     pull.mergeable = "CONFLICTING"
     queued: list[tuple[str, float]] = []
     enqueue = scene.reader.queue.enqueue
@@ -805,8 +808,10 @@ def test_a_base_that_moves_under_every_answer_goes_back_into_the_queue_without_a
     assert asked == [NOT_CURRENT] * (reader.OVERTAKEN_READS - 1)
     assert scene.pull(11, STATE) == ("clean", False, True)
     assert queued == [("pull_request", 0.0), ("base_moved", 0.0)]
+    assert kept in scene.reader.answers.values()
     scene.run(3)
     assert scene.pull(11, STATE) == ("conflict", True, False)
+    assert kept not in scene.reader.answers.values()
 
 
 # --- the lock order of the writers of a repository's heads (`agent_hub.pulls.locks`) --------------------------------
@@ -1210,6 +1215,30 @@ def test_an_ended_pull_request_is_read_and_stored_merged(scene: Scene) -> None:
     pull.state, pull.closed_at = "OPEN", None
     scene.run(60)
     assert ("reopened", "closed", "open", "reconcile") in scene.changes(11)
+
+
+def test_a_read_that_finds_an_opening_or_an_end_begins_the_pass_of_the_links_states(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """contracts/changes/PULLS-LINKS-FRAME.md: a pull request new to the hub, ended or open again; another changed
+    column does not."""
+    woken: list[str] = []
+    monkeypatch.setattr(linkstates, "wake_job", woken.append)
+    scene.run()
+    assert set(woken) == {linkstates.JOB}
+    pull = scene.github.repos[NAME].pulls[12]
+    for minute, state, draft, begun in (
+        (1, "OPEN", False, False),
+        (2, "CLOSED", False, True),
+        (3, "OPEN", False, True),
+        (4, "OPEN", True, False),
+    ):
+        woken.clear()
+        pull.state, pull.draft, pull.updated = state, draft, f"2026-11-21T12:0{minute}:00Z"
+        pull.closed_at = pull.updated if state == "CLOSED" else None
+        scene.run(60)
+        assert scene.pull(12, "state, draft") == (state.lower(), draft)
+        assert woken == ([linkstates.JOB] if begun else []), (state, draft)
 
 
 def test_a_pull_request_first_seen_ended_is_stored_with_its_state(scene: Scene) -> None:

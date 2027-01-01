@@ -340,6 +340,8 @@ class Reader:
             repos = store.listed(connection)
             ordered = sorted(repos, key=lambda repo: repo.id)
             changed = {repo.org_id for repo in ordered if self._set_state(connection, repo, now)}
+        if changed:  # a throttled reader makes the kept facts of its repositories undecidable
+            told.outdated()
         from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
 
         if self.app is None or self.app.guard.paused_until(now.timestamp()) is not None:
@@ -465,6 +467,7 @@ class Reader:
         try:
             if await work(began):
                 changed.add(repo.org_id)
+                told.outdated()  # also a read error, which no pull request's own announcement names
             return True
         except GitHubAppError as error:
             self.reconciling.pop(repo.id, None)
@@ -511,6 +514,7 @@ class Reader:
         )
         with transaction(context.pool) as connection:
             store.set_read_failure(connection, repo, failure, now, began=began)
+        told.outdated()
         metrics.READ_FAILURES.count(error.code)  # after the record, which is the durable one
 
     def _stored(
@@ -1207,15 +1211,21 @@ class Reader:
             written = store.write_pull(
                 connection, repo, whole, context_of, cause="reconcile" if by_reconcile else "read", now=now
             )
-        self._answer(key, whole, written.ci, now)
         if written.changed:  # what the read found and no delivery said, such as GitHub's late answer on a conflict
             told.announce([(repo.id, number)])
             found = self.found.get(key)
             if found is not None and found.unsaid:
                 self._recovered(repo, whole, now)
                 self.found[key] = replace(found, unsaid=False)  # told once, also when GitHub is asked again
-        if written.overtaken:  # asked again at once, so no later try is needed, whatever GitHub said of the merge state
+        if written.moved:  # an opening or an end no delivery said: the stored states of its links follow at once
+            from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the pulls area
+
+            linkstates.wake()
+        if written.overtaken:
+            # asked again at once: no later try is needed, whatever GitHub said of the merge state, and the answer is
+            # none of the `TRIES`, which its repeats within moments would use up
             return written.changed, True
+        self._answer(key, whole, written.ci, now)
         self._retry_mergeable(key, written.pending)
         if self.beside and written.pending:
             self.asked[key] = now
