@@ -7,8 +7,8 @@ cannot read give no order until the next build.
 
 A real PostgreSQL. GitHub is left out where its own tests cover it: the reader's reads of the pull requests
 (`tests/platform/hub/pulls/test_pull_reader.py`) and the build's reads (`test_hubfacts_build.py`,
-`test_hubfacts_device_parity.py`) are stand-ins here, so the pass runs exactly the build loop, the keeping and the
-decision."""
+`test_hubfacts_device_parity.py`) and the read of what the base changed (`test_basestate.py`) are stand-ins here, so
+the pass runs exactly the build loop, the keeping and the decision."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub import features
-from agent_hub.automerge import hubfacts, review_columns, visual_carry
+from agent_hub.automerge import basestate, hubfacts, review_columns, visual_carry
 from agent_hub.automerge import store as automerge_store
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import checks
@@ -99,7 +99,12 @@ class Scene:
 
         monkeypatch.setattr(pull_reader.Reader, "_reconcile_due", nothing)
         monkeypatch.setattr(pull_reader.Reader, "_read_queue", nothing)
+        # what the base changed, which a build reads while the merge executor is on: the head contains its base
+        async def state(*_args: Any) -> dict[str, Any]:
+            return dict(support.UNMOVED)
+
         monkeypatch.setattr(hubfacts, "build", build)
+        monkeypatch.setattr(basestate, "state", state)
 
     def run(self, *builds: Any) -> None:
         """One pass of the reader with these builds."""
