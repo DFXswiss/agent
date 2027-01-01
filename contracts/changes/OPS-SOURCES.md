@@ -35,4 +35,4 @@ A report without `tests` stays valid, so the hub may be released before its repo
 A hub from before the addition refuses a report with `tests` as `400 request_invalid`, or as `413 size_exceeded` above 2 KiB.
 A reporter may be released before the hub only if it sends the report again without `tests` after either answer.
 Such a hub also refuses `log_store` and `interval_seconds` as `400 request_invalid`, so a source that needs one is registered after the release of the hub.
-A reporter that names single tests replaces U+0080 to U+009F before the hub that refuses them is released; otherwise a report with such a name is refused, and one sent again without `tests` loses all its single tests.
+A reporter that names single tests replaces U+0080 to U+009F before it gets a token; otherwise a report with such a name is refused, and one sent again without `tests` loses all its single tests.
