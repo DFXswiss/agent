@@ -690,6 +690,7 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 | `503` with retry under load | audit-lock deadlock, retried once (decisions HUB-06/HUB-10/HUB-12) | transient; repeated: check database load |
 | reminders or monitoring values appear twice | more than one hub process | stop the extra process (§1) |
 | a route or statement over 100 ms | slow statement, lock wait, a held request | §7 |
+| alert `agent-hub-coordinator-standstill` | a led pull request stands still by a hub defect (08-monitoring.md); the attention list shows only late starts | read the hub's log line `coordinator task=… pull=…` with `waits without a reason`, `review_late` or `light_late` |
 
 ## 7. Durations of requests and statements (the 100 ms rule)
 

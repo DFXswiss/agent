@@ -1245,6 +1245,18 @@ class Estate:
                 (new_id(), org, wg, "a" * 40, writer.id, new_id(), "c" * 40, now, now, now, new_id()),
             ),
             (
+                # a merge of the base into that pull request GitHub refused, every column filled (ADR-1660 section 4,
+                # migration 20261231040500_base_take)
+                "INSERT INTO hub.base_take (id, org_id, pull_id, request_id, repo, number, base, head_sha, base_tip,"
+                " merge_base, common, own, round, state, reason, taken_at, held_until, sent_at) VALUES (%s, %s, %s, %s,"
+                " 'dfxswiss/agent', 7, 'develop', %s, %s, %s, '{README.md}', '{README.md}', 1, 'refused',"
+                " 'base_refused', %s, %s, %s)",
+                (
+                    *(new_id(), org, core_pull, new_id(), "b" * 40, "c" * 40, "d" * 40),
+                    *(now, now + timedelta(minutes=30), now),
+                ),
+            ),
+            (
                 # a refused start of checks, every column filled (migrations 20261223180000_ci_start and
                 # 20261228231658_ci_start_rerun)
                 "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, reason,"

@@ -663,6 +663,10 @@ At 20:24:19 seventeen pull requests stood at `merge_unknown` and five at `change
   The hub starts no light checks for the head of a fork or for a draft a person holds until a newer Review 1 of the head ends the hold, so none is late there (`store.light_absent`).
   `LATE_AFTER` is the delivery bound of 15 minutes (`DELIVERY_BOUND`): every wait the machine takes on purpose before a start (`MERGE_WAIT`, `LIGHT_WAIT`, `CARRY_WAIT`) ends by then, so a longer one is a defect and never a plan.
   The hub logs it as an error, writes one audit row `task.mode_driver` with the reason `review_late` or `light_late`, names the cause in the merge conditions of the pull request (`driver_late_<cause>`) and lists the pull request on the task's attention with the same cause (`pull_late_<cause>`).
+  Since 2026-12-31 the alert rule `agent-hub-coordinator-standstill` fires once the count of the late starts, or of the waits with the reason `silent`, stays above 0 for 5 minutes.
+  It reads the count of each cause and no single pull request, so one that ends while another begins keeps it above 0.
+  The hub counts both from its kept states (`agent_hub.coordinator.standstill`) for its textfile, so a restart forgets none.
+  One is enough, because the hub counted 15 or 2 minutes before it names either; the 5 minutes leave out what its next passes still repair.
   Whether the light checks of a head started is decided from the check runs and statuses GitHub delivers to the hub (`hub.core_check`, and `hub.gh_workflow_run` for the file of a run), so a throttled reader or another status on the head does not hide that they are missing.
   The workflow of a delivered run without a name is the one of its check suite in the mirror (`hub.gh_check_run`); until that is known the run claims nothing, so checks that run are not called late (`store.Delivered`).
 - **Review 2 and the light checks.**
@@ -859,7 +863,9 @@ This amends the addendum "The hub leads every pull request": what it says for th
   Such a state does not recover by itself, so it stays as it is stored only for 15 minutes after its first failure (`failing.UNREAD_WAIT`), in which a repaired hub finds it whole.
   Then an open pull request goes on without it (`machine.rebuilt`) as if the job of the next missing review had just been delivered, because that review may be running.
   A result the hub holds moves it on at once, and a review is started again only once the run has ended or its longest wait passed, so no review is ordered twice.
-  What reads by itself stays: the rounds, and for the same head its carried reviews, its scope and its closing step.
+  What reads by itself stays: the rounds, and for the same head its carried reviews, its scope, the hub's own writes and its closing step.
+  A job `closing` no session got is lost with the state, so the head does not count as closed and the job comes again.
+  Where the hub posts the closing comment itself and that write does not read, the job stays lost, because a second comment could follow.
   A pull request that was closed meanwhile becomes `closed`, and one the task no longer has is dropped.
   A hand-back is given once more, because nothing else continues that pull request.
   Known limit: a session may get a job to fix the head or its conflict a second time.

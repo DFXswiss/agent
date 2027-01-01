@@ -331,6 +331,13 @@
       ]
     },
     {
+      "name": "hub/alerts",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/alerts/"
+      ]
+    },
+    {
       "name": "hub/analysis and attachments",
       "kind": "platform",
       "paths": [
@@ -3033,6 +3040,9 @@
       "web/tests/core/personacts/acts.test.ts",
       "web/tests/ui/person-acts.test.tsx",
       "web/tests/ui/release-approval.test.tsx"
+    ],
+    "web/src/core/platform/alerts.ts": [
+      "web/tests/core/platform/alerts.test.ts"
     ],
     "web/src/core/platform/fleet-series.ts": [
       "web/tests/core/platform/fleet-series.test.ts"

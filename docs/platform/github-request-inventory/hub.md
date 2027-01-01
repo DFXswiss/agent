@@ -4,7 +4,7 @@ This document is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-githu
 It was read from the code at commit `a3896471`.
 
 It lists every request that `src/agent_hub`, `src/agent_platform` and `src/agent_core` send to GitHub, without tests and without `src/agent_doubles`.
-The IDs H-01 to H-126 are stable; H-67 to H-70 are not used.
+The IDs H-01 to H-128 are stable; H-67 to H-70 are not used.
 
 Three findings shape the plan:
 
@@ -158,6 +158,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
 - Amended on 2026-12-31 (#4715): the same job reads the content of a delivery whose five redeliveries did not bring it, `GET /app/hook/deliveries/{id}`, with no new exit.
   E2 sends it with `DfxAppProvider.hook_content` and E3 with `AppHookDeliveries.content`, within the bounds of the redeliveries.
 - **E4:** job `merging.execute` → `executor.run_pass` → `_run` → `_look`, `_retried`, `_record`, `_out_of_queue` → `merged_at`, `queued`, `dequeue`, `merge`.
+  Amended on 2026-12-31 (#4680): the same job → `_run` → `_based` → `_take_base` sends H-128 over E2 (role `coordinator`, operation `pull.base`); the reads H-127 it decides on are the facts build's.
 - **E5:** job `release.facts` → `collect` → `read_facts` → `read_one`, and → `canary.read_heads` → `read_head`.
   `read_head` is one GraphQL read of `ref(refs/heads/release-canary){oid signature parents}` per organization with a waiting canary task and pass of 30 s, at most 20 per pass (ADR-1821 section 13); while no canary waits it reads nothing.
 - **E6:** job `prflow.live` → `sweep` → `run_pass` → `_carried_out` → `OrgWriters.write`.
@@ -317,6 +318,8 @@ One row per distinct call site: one endpoint in one function.
 | H-124 | src/agent_hub/automerge/hubfacts.py | `_tip` | REST | `GET …/git/ref/heads/{base}` | Facts build of a repository of `light.PLATFORM` (#4579) | Twice per build, at first and at its last read | Reader, core bucket, 304 free (note 1) | The commit at which the definition of the checks is read | Now: a push may change the definition |
 | H-125 | src/agent_hub/cicontrol/statuses.py | `ReportWriter.send` | REST | `POST …/check-runs`, `PATCH …/check-runs/{id}` | `cicontrol.statuses`, by event or 5 s: a changed check or head, a run a device left (ADR-4550) | Four per name and head, one per change of words; budget of note 11 | WRITE; DFX Agent App `ci.checks` | The check runs `agent/<check>` and `agent/ci` | Not replaceable |
 | H-126 | src/agent_hub/automerge/hubfacts.py | `_left_out`, `_tip`, `_jobs_of` | REST | `GET …/contents/{path}?ref={sha}`, `GET …/compare/{sha}...{head}`, `GET …/git/ref/heads/{branch}`, a run's jobs | Facts build of a skipped run (note 27) | Once per commit or run, ref ≤ 4 per build | Reader, core bucket; ref 304 free (note 1) | Whether the base deleted the workflow | Now: a push may change it |
+| H-127 | src/agent_hub/automerge/basestate.py | `state` | REST, GraphQL | H-124; two `GET …/compare/{a}...{b}`, `GET …/git/commits/{head}`; for 300 files the directories | Facts build of a pull of the hub's own accounts (#4680) | Per build: ≤ 3, 1 more per 20 directories | Reader, core and graphql bucket (note 1) | What the base changed (`base_state`) | Until the next merge |
+| H-128 | src/agent_hub/merging/base_writer.py | `sender` | REST | `PUT …/pulls/{n}/update-branch` with `expected_head_sha` | `merging.execute` 10 s, a finished pull that is behind in a file of its own (#4680) | Once per head and base tip, ≤ 3 in a row until a push | WRITE; DFX Agent App `pull.base` | The base merge; its new head comes by the delivery | Not replaceable |
 
 Notes:
 
@@ -468,6 +471,7 @@ Notes:
     Amended on 2026-12-27: #3205 adds the operation `measuring.source` of the role `reader` with its one caller, the job `measuring.source` (section 1, callers of E2).
     Amended on 2026-12-30: #4534 adds the operation `pull.release` of the role `coordinator` (metadata and contents read, pull requests write) with its one caller, the job `cicontrol.releases`; it takes only the two release pairs with their fixed title (`dfx_app.release_pull`).
     Amended on 2026-12-30: ADR-4550 adds the operation `ci.checks` of the role `coordinator` (metadata read, checks write) with its one caller, the job `cicontrol.statuses`; it takes only the names the CI controller reports (`dfx_app.ci_checks`).
+    Amended on 2026-12-31: #4680 adds the operation `pull.base` of the role `coordinator` (metadata read; contents, pull requests and workflows write) with its one caller, the job `merging.execute`; it sends only H-128 (`dfx_app.base_take`).
 15. The read budget of H-97 (#2549): the pass of 1 s takes at most `PER_PASS` 5 rows, so without a further bound it could send 18,000 reads an hour.
     `HOUR_MAX` bounds H-97 to 360 requests in any hour of the hub process, whatever the number of rows; a row that does not fit waits for the next room, the oldest read first.
     The budget is kept in the memory of each process (`Budget`): it bounds the one reader of one hub process and starts empty after a restart, so two hub processes reading with the same installation would each have their own 360.
@@ -669,6 +673,8 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-124 | 2 × builds of B of `light.PLATFORM`; one counted per base move and client, else `304` |
 | H-125 | 4 × (checks + 1) per head, one per further change of words, within the 380 per hour of the shared budget (note 11) |
 | H-126 | 2 per commit of a base, 1 per such head and commit, 1 per run left out, ≤ 4 ref reads per build (note 27) |
+| H-127 | ≤ 3 × the builds of B of pulls of the hub's own accounts, 1 more per 20 directories only from 300 files on |
+| H-128 | One per base merge, each with one exchange of H-07 (`workflows` is never kept); for a merge owner H-105 to H-108 too |
 
 Notes to the formulas:
 
@@ -752,6 +758,7 @@ All writes are rows of the inventory table; none can be replaced by a delivery.
   - H-64: `PUT …/pulls/{n}/merge`.
   - H-65: `enqueuePullRequest`.
   - H-66: `dequeuePullRequest`.
+  - H-128: `PUT …/pulls/{n}/update-branch`, the base merge of a finished pull that is only behind (#4680).
 - **Live writes of the pull request orchestration** (live while the switch `hub_pr_live` of `src/agent_hub/features.json` is on, `prflow.full_writer`, #2801):
   - H-71: the commit status `agent/hub`.
   - H-73: the mutation to ready or to draft; since #2531 sent behind the switch `pull_records_outside_hub` (`prflow.ready`, `records.outside_write`).
@@ -912,6 +919,8 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-124 | `b` | `push` (the ref and `after`) | At the last read of a build, since a lost delivery would leave an old definition | S8 |
 | H-125 | `write` | Its own `check_run` delivery confirms it, and names the check run of a creation without an answer | The write | - |
 | H-126 | `c-key` | No delivery carries a listing, a comparison or a file, and the mirror keeps no address of a check run | Once per commit, the comparison also per head, the jobs per run, kept; the tips again at the end of such a build | S6 |
+| H-127 | `b` | `push` names the files of a commit; no delivery names a merge base or a signature of a base merge | At a build of the facts, never at the merge | S8 |
+| H-128 | `write` | Its own `pull_request` delivery (`synchronize`) confirms it | The write | - |
 
 Notes to the verdicts:
 

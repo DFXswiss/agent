@@ -135,7 +135,7 @@ A comment whose outcome is unclear is never given back, since it may be on GitHu
 | `person_wait`, `person_merge`, `earlier_open` | none, by design | nothing |
 | `fork_head` | 15 min | `person_merge`, without a job |
 | `no_change_yet`, `other_job` | none | nothing |
-| `silent` | none, an error in the log after 2 min | nothing |
+| `silent` | none, an error in the log after 2 min | an alert once the count stays above 0 for 5 min |
 
 ## How long it takes
 
@@ -323,6 +323,7 @@ The other sections describe the state at the commit named at the top unless a se
   - Closed on 2026-12-31: after 15 minutes it names the person who has to go on ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "A branch in a fork gets no light checks from the hub").
 - **G26**: A change of the responsible task starts the state of a pull request anew.
 - **G27**: No alert was found that uses the late and silent steps.
+  - Closed on 2026-12-31: the alert rule `agent-hub-coordinator-standstill` fires once the count of a cause stays above 0 for 5 minutes (`agent_hub.coordinator.standstill`).
 - **G28**: One webhook delivery that always fails would hold every later one; no such delivery was found.
 
 ## What no test could show here
