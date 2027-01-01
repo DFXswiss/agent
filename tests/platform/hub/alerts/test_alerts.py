@@ -489,8 +489,11 @@ def test_the_whole_pass_logs_a_connection_change_no_event_told(
     assert watch.desk.rows("SELECT 1 FROM hub.device_presence WHERE device_id = %s", never.id) == []
     [line] = missed(settles)
     assert never.id in line
-    gone = "UPDATE hub.device SET state = 'removed', retired_at = %s WHERE id = %s"
-    watch.desk.execute(gone, watch.now(), never.id)
+    gone = (
+        "UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = 'broken'"
+        " WHERE id = %s"
+    )
+    watch.desk.execute(gone, watch.now(), watch.admin.id, never.id)
     [line] = missed(settles)
     assert never.id in line
     assert missed(settles) == []

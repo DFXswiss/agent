@@ -169,9 +169,9 @@ def evaluate(
             found.no_data(rule, missing.reason)
         else:
             found.measured(rule, _named(series))
-    times = {"evaluated_at": now, "stale_at": now + timedelta(seconds=STALE_SECONDS)}
-    gone = [replace(row, listed=False, **times) for row in before.values() if row.listed and row.rule not in known]
-    return [*found.rows, *gone]
+    end = now + timedelta(seconds=STALE_SECONDS)
+    gone = [row for row in before.values() if row.listed and row.rule not in known]
+    return [*found.rows, *(replace(row, listed=False, evaluated_at=now, stale_at=end) for row in gone)]
 
 
 def over(row: Row, now: datetime) -> Row:
