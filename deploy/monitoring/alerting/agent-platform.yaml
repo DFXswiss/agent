@@ -3364,7 +3364,7 @@ groups:
                   query: { params: [C] }
 
       - uid: agent-hub-start-unmeasured
-        title: The hub no longer measures the starts without a decision
+        title: The hub no longer measures late starts of sessions
         condition: C
         execErrState: OK
         noDataState: OK

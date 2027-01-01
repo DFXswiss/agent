@@ -742,7 +742,7 @@ RULES = (
     ),
     _hub(
         "start-unmeasured",
-        "The hub no longer measures the starts without a decision",
+        "The hub no longer measures late starts of sessions",
         "warning",
         "gt",
         120,
