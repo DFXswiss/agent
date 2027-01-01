@@ -237,6 +237,25 @@ def test_its_red_light_checks_are_re_run_without_a_review(
     assert _kinds(owner, scene) == {"ci_rerun", "status"}
 
 
+def test_a_failure_of_an_older_head_is_not_re_run_beside_a_plain_one(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The triage names the plain run 1 and leaves out the stale run 2 of the same light workflow. Red before: the
+    write took every red first attempt the mirror holds, so both went out (ADR-1467 section 2)."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, APP)
+    lead(owner, scene)
+    _red_facts(owner, scene)
+    _run(owner, scene)
+    plain, stale = (writes._run(ident, "completed", "failure", workflow_file=LIGHT[0]) for ident in (1, 2))
+    writes._kept(monkeypatch, plain, stale)
+    writes._intent(owner, scene.repo, "ci_rerun", now, org=scene.org)
+    recording = writes.Recording()
+    writers = live.OrgWriters({scene.org: recording})
+    assert live.run_pass(hub_pool, now, writers, FactsAssessor(records=True)) == {"done": 1}
+    assert [(write.kind, write.runs) for write in recording.writes] == [("ci_rerun", (1,))]
+
+
 @pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover", "ci_rerun"])
 @pytest.mark.parametrize(
     ("whose", "outcome"), [("own", "done"), ("head", "stale"), ("number", "stale"), ("none", "stale")]

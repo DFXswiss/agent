@@ -1639,6 +1639,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per check run the hub's CI controller created on such a head (ADR-4550, 20261230184500_hub_ci_report):"
             " a few for each check; ended, never deleted (KONZEPT E-66)",
         ),
+        "ci_creation": (
+            "record",
+            "one per check run creation of a device's CI controller whose answer never came (ADR-4550,"
+            " 20261231083000_ci_creation), never deleted (E-66): grows with GitHub's failures alone, by one per name of"
+            " a head until the hub settled it; a question names at most CREATIONS_MAX (50) and reads each by its key",
+        ),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),
         "market_price": ("record", "the market prices of the USD equivalent (append-only, ADR-477 section 7)"),
