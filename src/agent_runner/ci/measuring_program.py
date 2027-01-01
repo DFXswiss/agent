@@ -8,9 +8,9 @@ its root:
 
 - `setup`: prepares the VM once, before anything else. When it fails, nothing was measured and the VM counts as lost.
   `$KIND` names the work, here and in every other command: `test`, `time` or `enter`, and `$HEAD` the measured commit.
-- `ready`, which a repository may leave out: says whether the VM itself still works. It runs once after a test run with a
-  bad result, for at most `READY_LIMIT_S`. When it fails, the machine was at fault: the row has no result and the VM
-  counts as lost, as after a failed `setup`. Otherwise the bad result stands.
+- `ready`, which a repository may leave out: says whether the VM itself still works. It runs once after a red test run,
+  for at most `READY_LIMIT_S`. When it fails, the machine was at fault: the row has no result and the VM counts as
+  lost, as after a failed `setup`. Otherwise the red result stands.
 - `lists`: for `test-results` and `response-times` the command `run`, which renews the one row named by `$ENTRY`; the
   pattern a line of its output starts with when it carries the result, `line`; and how that line says that the result is
   bad: `fail`, a pattern, or `milliseconds`, a pattern whose group is a duration, when that is above `over`.
