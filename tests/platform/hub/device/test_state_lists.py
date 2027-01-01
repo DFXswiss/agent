@@ -218,7 +218,7 @@ def test_a_device_with_work_waits_for_the_database_a_few_times(
             found = answer(connection, hub, varied.runner.id, "platform", hub.clock())
         assert found["sessions"]
         waits = len(alone) + len(pipelines)
-        assert waits <= MOST_WAITS, (waits, len(pipelines), [text[:90] for text in alone])
+        assert waits <= MOST_WAITS, "\n".join([f"{waits}, {len(pipelines)} in pipelines", *(t[:90] for t in alone)])
 
 
 def test_the_state_is_the_one_every_read_would_give(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

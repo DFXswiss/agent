@@ -128,10 +128,7 @@ def of(connection: Connection, children: list[str], routed: Mapping[str, prompts
     ancestors only when there are any."""
     if not children:
         return set()
-    found = {
-        str(child): list(mains or [])
-        for child, mains in kept.rows(connection, resting_read(children))
-    }
+    found = {str(child): list(mains or []) for child, mains in kept.rows(connection, resting_read(children))}
     unread = sorted({main for mains in found.values() for main in mains} - set(routed))
     known = {**routed, **(prompts.routing_of(connection, unread) if unread else {})}
     return {child for child, mains in found.items() if not any(known[main].pending for main in mains)}
