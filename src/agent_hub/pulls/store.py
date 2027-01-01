@@ -429,7 +429,7 @@ def _write_checks(
     changed = changed or any(
         stored.get((check.kind, check.workflow, check.name)) != (check.status, check.conclusion) for check in written
     )
-    _put_in(connection, repo, head_sha, written, times, now)
+    _put_in(connection, repo, head_sha, written, times=times, now=now)
     heavy = _heavy(connection, repo, head_sha, number, [(check.kind, check.name) for check in checks])
     beside, left = (apart | later) - keys.keys(), displaced - later
     if not beside and not left:
@@ -446,6 +446,7 @@ def _put_in(
     repo: Repo,
     head_sha: str,
     checks: Sequence[Check],
+    *,
     times: Mapping[int, tuple[datetime | None, datetime]],
     now: datetime,
 ) -> None:

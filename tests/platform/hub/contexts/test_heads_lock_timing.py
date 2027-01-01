@@ -20,7 +20,8 @@ waits for the heads. The four of the Agent API wait for the holder and one after
 
 Each time counts from before the holder's locking statement: a request that reached the first row the moment it was
 locked waits for that statement too. So a figure is the longest a request can wait for this hold, not the time of the
-request that was sent.
+request that was sent. It ends with the answer: the scheduler's worker places the session of a created or reopened task
+after it, as in production beside the other requests, and the client does not wait for it (`scheduler_hold.unwaited`).
 
 The figures measured on 2027-01-01 in a test VM of 2 cores, before and after the holds were shortened: see ADR-3826,
 fourth amendment, point 5.
@@ -66,6 +67,7 @@ from tests.platform.hub.measured import measured
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.pulls.routes.support import Seed
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler_hold import unwaited
 
 BOUND_MS = 500.0
 """The maximum of an endpoint without a written higher one, and of every statement under it."""
@@ -349,10 +351,11 @@ class Bench:
         assert self.locked.wait(30), "the holder never locked the rows"
         locked = time.perf_counter()
         threads = [threading.Thread(target=run, args=item) for item in waiting.items()]
-        for thread in threads:
-            thread.start()
-        for thread in [*threads, self.holding]:
-            thread.join(60)
+        with unwaited():
+            for thread in threads:
+                thread.start()
+            for thread in [*threads, self.holding]:
+                thread.join(60)
         assert failures == []
         assert (self.claimed(closing), self.claimed(opening), self.responsible(new)) == (0, LINKS, LINKS)
         self.owner.execute(CLOSED_AGAIN, (opening,))
