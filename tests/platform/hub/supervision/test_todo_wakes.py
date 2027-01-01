@@ -28,9 +28,17 @@ from agent_hub.tasks import delivered, looks
 from tests.platform.hub import statement_budget
 from tests.platform.hub.attention.test_volume import V7
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.test_pr_links import OTHER
 from tests.platform.hub.measuring.support import prompted
 from tests.platform.hub.operations.support import Ops
-from tests.platform.hub.operations.test_task_delivered import _child, _mode, ends
+from tests.platform.hub.operations.test_task_delivered import (
+    _child,
+    _device_back,
+    _link_ended,
+    _mode,
+    _pull_ended,
+    ends,
+)
 from tests.platform.hub.operations.test_task_todos import NUMBER, _added, _done, _ours, _repo
 from tests.platform.hub.supervision.test_supervision import _notices, _post, _prompt, _record, _rows
 from tests.platform.hub.supervision.test_supervision import _sweep as _pull_sweep
@@ -526,6 +534,30 @@ def test_a_task_an_event_names_is_woken_in_the_next_pass_also_when_another_trans
     assert _sweep(ops) == 1
     assert looks.TODOS._tasks == set()
     assert _events(ops, task) == [("woken", None)]
+
+
+@pytest.mark.parametrize("event", [_device_back, _link_ended, _pull_ended])
+def test_an_event_names_a_task_with_open_todos_before_a_close_would_be_due(
+    ops: Ops, event: Callable[[Ops, str, str], None]
+) -> None:
+    """The pass looks at a task by itself until seven minutes after its turn end, a close is due after 15. Red before:
+    an event in between named no task, so only the hourly look woke the one with open to-dos. The one without waits for
+    its close, which looks at it by itself."""
+    repo = _repo(ops)
+    settled = [_settled(ops, count, repo=repo)[:2] for count in (0, 1)]
+    now = ops.hub.clock()
+    for task, session in settled:
+        ops.desk.execute(
+            "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+            " VALUES (%s, %s, 1, %s, %s, %s, 'pushed', %s, %s, %s)",
+            *(str(uuid7()), ops.desk.wg, OTHER, task, session, "A" * 379, now, now),
+        )
+    _wait(ops, GRACE + delivered.RECENT.total_seconds() + 60)
+    _restart()
+    with prompted(ops.hub.app.state.hub):
+        event(ops, *settled[1])
+    assert looks.TODOS._tasks == {UUID(settled[1][0])}
+    assert looks.CLOSES._tasks == set()
 
 
 def test_a_failing_task_does_not_stop_the_pass(
