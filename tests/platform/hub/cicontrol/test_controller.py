@@ -1313,6 +1313,70 @@ def test_a_rerun_reads_the_merge_base_of_the_head_again(scene: Scene) -> None:
     assert scene.github.compared == [f"develop...{HEAD}"] * 2
 
 
+def test_an_order_read_before_the_merge_base_is_renewed_is_not_claimed_after_it(scene: Scene) -> None:
+    """A device holds the order of a check that waits while a start of another one gives the merge base up: its claim is
+    refused, and the check runs under a new order beside the later merge base."""
+    scene.review()
+    scene.turn()
+    scene.carry()
+    scene.turn()
+    scene.start("checks", "format", rerun=True)
+    scene.turn()
+    held = {order["check"]["name"]: order for order in scene.orders()}
+    assert {order["base"]["sha"] for order in held.values()} == {MERGE_BASE}
+    assert scene.report(held["checks"], "running")["claimed"] is True
+    scene.report(held["checks"], "ended")
+    jobs.plan(scene.context)
+    scene.start("checks", rerun=True)
+    jobs.plan(scene.context)
+    client = scene.checkpoints.client()
+    claim = {"id": held["format"]["id"], "state": "running"}
+    assert client.post("/v1/device/ci-placements/report", json=claim).json()["claimed"] is False
+    scene.github.merge_base = "c" * 40
+    scene.turn()
+    fresh = {order["check"]["name"]: order for order in scene.orders()}
+    assert {name: order["base"]["sha"] for name, order in fresh.items()} == {"checks": "c" * 40, "format": "c" * 40}
+    assert fresh["format"]["id"] != held["format"]["id"]
+    runs = scene.desk.rows("SELECT n, attempt, state, reason FROM hub.ci_check WHERE name = 'format' ORDER BY n")
+    assert [tuple(row) for row in runs[1:]] == [(2, 1, "cancelled", "superseded"), (3, 1, "queued", None)]
+    assert scene.carry() == ["checks", "format"]
+    scene.turn()
+    assert scene.github.last() == ("success", "2 of 2 passed")
+
+
+def test_a_check_claimed_before_the_merge_base_is_renewed_goes_on(scene: Scene) -> None:
+    """Its claim is at the hub, and no pass took it into the check yet."""
+    scene.review()
+    scene.turn()
+    orders = {order["check"]["name"]: order for order in scene.orders()}
+    scene.report(orders["format"], "running")
+    [(head,)] = scene.desk.rows("SELECT id FROM hub.ci_head")
+    with scene.hub.pool.connection() as start:
+        told = store._renew_base(start, head, scene.hub.clock())
+    assert told == [str(scene.checkpoints.outbox.device.id)]  # of the other check
+    jobs.plan(scene.context)
+    assert scene.checks() == {"checks": ("queued", None, 2), "format": ("running", None, 1)}
+    assert scene.report(orders["format"], "ended")["state"] == "ended"
+
+
+def test_a_check_with_the_link_of_its_head_alone_waits_for_both(scene: Scene) -> None:
+    """A hub from before the merge base kept a fresh link of the head; its successor takes the placed check over."""
+    scene.review()
+    scene.turn()
+    scene.desk.execute("UPDATE hub.ci_check SET base_url = NULL")
+    assert [(order["url"], order["base"]) for order in scene.orders()] == [(None, None)] * 2
+    assert jobs.links(scene.context) == 2  # at once, not when the kept link is old
+    assert [order["base"] for order in scene.orders()] == [{"sha": MERGE_BASE, "url": BASE_LINK}] * 2
+    scene.desk.execute("UPDATE hub.ci_check SET base_url = NULL")
+    scene.github.linked = False
+    scene.hub.clock.advance(int(sources.GIVE_UP.total_seconds()))
+    scene.desk.online(scene.checkpoints.outbox.device)
+    jobs.links(scene.context)
+    assert scene.orders() == []
+    jobs.plan(scene.context)
+    assert scene.checks()["checks"] == ("queued", "transfer_failed", 2)
+
+
 def test_links_fetched_for_a_former_merge_base_are_not_kept(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     """A new start gives the merge base up while GitHub answers: the checks wait for the links of the next one."""
     fetched = jobs.Fetched.links
@@ -1345,7 +1409,7 @@ def test_links_are_not_kept_beside_a_start_that_gives_up_the_merge_base(scene: S
     assert scene.bases() == 1
     [(head,)] = scene.desk.rows("SELECT id FROM hub.ci_head")
     with scene.hub.pool.connection() as start:
-        store._renew_base(start, head)
+        store._renew_base(start, head, scene.hub.clock())
         assert jobs.links(scene.context) == 0
     assert [(order["url"], order["base"]) for order in scene.orders()] == [(None, None)] * 2
     scene.github.merge_base = "c" * 40

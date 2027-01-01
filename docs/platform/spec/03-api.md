@@ -1588,7 +1588,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `total` is the hub's count of the whole list, the same on every page, counted up to 10001, which means that many or more; read log `read.task.sessions`; `404 not_found` for a task the caller cannot read
 - Endpoint: `PUT /v1/tasks/{task}/watch` / `DELETE /v1/tasks/{task}/watch` **(new, ADR-906 §9, WM-16a; feature `work_management`)**
   - Right: task:read
-  - Request → Response: `{}` / – → `{task_id,watching}`: the caller watches a task it reads, or stops (`404 not_found` for a task the caller cannot read, as for an unknown one); stored on the hub (`hub.task_watcher`); a repetition changes nothing; stopping ends the watch (`ended_at`, `ended_by`, the row stays, E-66), watching again adds a row.
+  - Request → Response: `{}` / – → `{task_id,watching}`: the caller watches a task it reads, or stops (`404 not_found` for a task the caller cannot read, as for an unknown one); stored on the hub (`hub.task_watcher`); a repetition changes nothing; stopping ends the watch (`ended_at`, `ended_by`, the row stays, a choice of this design), watching again adds a row.
     Watching is for the members of the workgroup: a caller who reads the task without being an active member with access to its workgroup (a support person, ADR-096) is `403 forbidden`.
     A task has at most 200 open watches: one more is `413 quota_exceeded` with `detail.quota {scope: task, limit, used}`.
     Audit `task.watch {user_id, source: manual}` / `task.unwatch {user_id}` on the task.
@@ -1628,7 +1628,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     Audit `task.worklog`; the task's frame is sent, its last activity stays
 - Endpoint: `POST /v1/tasks/{task}/worklogs/{worklog}/void` **(new, ADR-906 §9, WM-16b; feature `work_management`)**
   - Right: task:write
-  - Request → Response: `{remaining_seconds?}` → `{worklog,time}`: the live log is voided (`voided_at`, `voided_by`; the row stays, E-66); the remaining estimate stays unless `remaining_seconds` names it; another person's log needs an admin of the organization (`403 forbidden`); a log of another task or none is `404 not_found`, a voided one `409 conflict` `voided`.
+  - Request → Response: `{remaining_seconds?}` → `{worklog,time}`: the live log is voided (`voided_at`, `voided_by`; the row stays, a choice of this design); the remaining estimate stays unless `remaining_seconds` names it; another person's log needs an admin of the organization (`403 forbidden`); a log of another task or none is `404 not_found`, a voided one `409 conflict` `voided`.
     Audit `task.worklog_void`
 - Endpoint: `GET /v1/tasks/{task}/todos?after&limit` **(new, pull-request-records.md "The to-do list of a task"; feature `task_todos`)**
   - Right: task:read, and a member of the task's organization (support under a workgroup release gets `404 not_found`)
@@ -1692,7 +1692,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `404 not_found` for a repository that is no listed and coordinated core repository of the organization and for any other pull request, also one the kept facts call a fork's
 - Endpoint: `PUT /v1/tasks/{task}/pin` / `DELETE /v1/tasks/{task}/pin` **(new, ADR-715)**
   - Right: task:read
-  - Request → Response: `{}` / – → `{task_id,pinned_at}`: the caller's pin of a task it reads (`404 not_found` otherwise), stored on the hub (`hub.task_pin`, rule E-50); a repeated pin keeps its time; removing a pin ends it (`unpinned_at`, the row stays, E-66) and removing a missing one changes nothing; audit `task.pin` / `task.unpin` on the task
+  - Request → Response: `{}` / – → `{task_id,pinned_at}`: the caller's pin of a task it reads (`404 not_found` otherwise), stored on the hub (`hub.task_pin`, rule E-50); a repeated pin keeps its time; removing a pin ends it (`unpinned_at`, the row stays, a choice of this design) and removing a missing one changes nothing; audit `task.pin` / `task.unpin` on the task
 
 Task rows carry `analysis` (`{scope,since,until}` of an analysis task, null otherwise; ADR-097 §1).
 
@@ -3935,7 +3935,7 @@ with transitions and the IDs of the `operation.params` / `operation.result` even
     It is the bot's numeric ID in plaintext, kept in `hub.telegram_bot_use`;
     a `bot_id` another user's claim holds (the claim of a bot the serving device confirmed, `PUT /v1/device/telegram/{owner}`) is `409 id_conflict` with `detail.reason` `bot_in_use` (a reason, not an error code of its own) and nothing is stored; a write with another `bot_id`, or a removed record's ID written again, marks the old row `removed_at` (when one is not removed yet) and inserts a new one;
     a new version with the same `bot_id` (a new token of that bot, or a device's link) sets the row's state back to `unchecked` with `state_at` and audits it as `telegram.status` (the claim stays; the serving device checks the version with `getMe` again), while a `CK` rotation (`records.rotate`) keeps the token and the state;
-    deleting the record sets `removed_at` and clears `claimed` of the row - the hub never deletes the row (E-66), the credential row itself goes by the existing delete; `author` = the user or the user's own-identity agent (its key, certificate checked under the user's identity; ADR-082 §9.5);
+    deleting the record sets `removed_at` and clears `claimed` of the row - the hub never deletes the row (a choice of this design), the credential row itself goes by the existing delete; `author` = the user or the user's own-identity agent (its key, certificate checked under the user's identity; ADR-082 §9.5);
     `account_ref` only for `claude_subscription` and `openai_subscription` (else `400 params_invalid`): the account behind the sealed token, `409 subscription_duplicate_account` and nothing stored when it is already a subscription of the same kind of one of the caller's organizations (HOT-39, ADR-081 §8);
     `address` and `addresses` only for the two subscription kinds (ADR-1892 §6e, as for `PUT /v1/subscriptions/{id}`): `address` is required (not with `same_login`), else `400 request_invalid` at `/address` with `detail.reason` `address_required`, and `addresses` for the owning organization of an organization's record;
     `same_login` (PR-3381, only `true`) only for a new version of a `claude_subscription` or `openai_subscription` (else `400 params_invalid`): only the owner's words changed, says the owner's client, so the write ends no used-up mark and no block, keeps the stored addresses, names none itself and decides no access again;
@@ -6235,7 +6235,7 @@ key (`04-crypto.md` §4.11c); the hub counts the clear states.
   - Answer: `{id, wg_id, epoch, sealed}` (the ID made by the client, the name bound to it) → `{id}`; a workgroup of another organization or an epoch the workgroup does not have `400 params_invalid`, beyond 50 active `quota_exceeded`, an ID that exists `409 id_conflict`; audit `repo_watch.add`; live frame `repo_overview`
 - Method and path: `POST /v1/orgs/{org}/repo-watches/{id}/remove`
   - Auth, right: browser, `org:admin`
-  - Answer: `{}` → `{id, removed:true}` (the row and everything read for it stay, E-66); an unknown or ended entry `404 not_found`; audit `repo_watch.remove`
+  - Answer: `{}` → `{id, removed:true}` (the row and everything read for it stay, a choice of this design); an unknown or ended entry `404 not_found`; audit `repo_watch.remove`
 - Method and path: `GET /v1/orgs/{org}/repo-overview?watch&pulls&release&since&after`
   - Auth, right: browser, `org:member`
   - Answer: `{repos:[{…watch, private, branches:{develop, staging, main}, blocked, counts:{open, draft, conflict, red, ready, superseded, open_issues}, pulls?}], totals, blocked}` of the workgroups the caller reads;
@@ -6367,7 +6367,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Answer: `{repo, number}` (`owner/name` in any case, or the alias) → `{id, pull_id, added}`; the same pull request again answers its active row with `added` false; a pull request that is none of a listed core repository of the organization `404 not_found`, beyond 500 active rows (every active row counts, also one of a repository no longer listed) `quota_exceeded`; audit `pull_ignore.add`
 - Method and path: `POST /v1/orgs/{org}/pulls/ignores/{id}/remove` **(ADR-1035 amendment 1)**
   - Auth, right: browser, `org:member`, only the caller's own row
-  - Answer: `{}` → `{id, pull_id, removed:true}` (the row stays, E-66); an unknown, ended or another person's row `404 not_found`; audit `pull_ignore.remove`
+  - Answer: `{}` → `{id, pull_id, removed:true}` (the row stays, a choice of this design); an unknown, ended or another person's row `404 not_found`; audit `pull_ignore.remove`
 - Method and path: `GET /v1/orgs/{org}/pulls/open-counts` **(ADR-1516)**
   - Auth, right: browser, `org:member`
   - Answer: `{repos:[{repo, open}], total, uncounted, people, figures, counted_at}` per repository of the organization's overview setting, in its order, empty without a setting (read resource `org.pull_open_counts`; histogram label `open_counts`)
