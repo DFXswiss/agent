@@ -40,12 +40,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from functools import cache
 from typing import cast
 
 from agent_runner.crypto import agent as agent_format
 from agent_runner.crypto import wrap as wrap_format
-from agent_runner.crypto.encoding import b64u_decode, require_keys
+from agent_runner.crypto.encoding import b64u_decode, parse_time, require_keys
 from agent_runner.crypto.errors import fail
 from agent_runner.crypto.log.state import DEVICE, ORG, USER, WG, OrgState, Principal, Roster
 from agent_runner.crypto.log.verify import VerifiedLog
@@ -88,20 +89,105 @@ def revoked_agents(states: Iterable[OrgState]) -> frozenset[str]:
     )
 
 
-def require_full_agent(state: OrgState, person: str, agent_id: str, others: Iterable[OrgState] = ()) -> Principal:
+def require_full_agent(
+    state: OrgState, org: str, person: str, agent_id: str, others: Iterable[OrgState] = ()
+) -> Principal:
     """The agent `agent_id` of `person`, when a verifier that reads the log itself may take its act as one of an agent
-    with full access (ADR-4880). Every such verifier calls this, whatever the hub says: the verified log `state` names
-    it as an active agent of this active person with the kind of access `full` (a log that proves no kind never
-    passes), and no log of the person, this one or one of `others`, says it is revoked (`revoked_agents`): else
+    with full access (ADR-4880). Every such verifier calls this, whatever the hub says. `org` is the one organization
+    the verifier decides for, from its own configuration: `state` is the verified log of exactly that organization and
+    names the agent as an active agent of this active person with the kind of access `full` (a log that proves no kind
+    never passes), and no log of the person, this one or one of `others`, says it is revoked (`revoked_agents`): else
     `log_rights`.
 
-    A revocation ends it here as soon as the verified log shows it; nothing else ends it, no time and no sign-in of the
-    person. The caller then checks the agent's signature over the act under the key of the answer."""
+    The log of another organization never stands in for `state`; the logs in `others` only ever take an agent away. A
+    revocation ends the agent here as soon as a verified log shows it; nothing else ends it, no time and no sign-in of
+    the person. `require_full_act` then checks the agent's signature over the act."""
     found, user = state.member(agent_id), state.member(person)
+    if state.org != org:
+        fail("log_rights")
     if found is None or user is None or found.parent != person or found.access != agent_format.ACCESS_FULL:
         fail("log_rights")
     if agent_id in revoked_agents([state, *others]):
         fail("log_rights")
+    return found
+
+
+ACT_WINDOW = timedelta(minutes=5)
+"""The longest time before its end at which a verifier takes a signed act, and the most a verifier may choose as its
+own: the time the hub gives a challenge (`agent_hub.agents.proof.TTL`)."""
+
+
+@dataclass(frozen=True)
+class SignedAct:
+    """What an agent hands a verifier for one act: the fields of `agent_hub.crypto.agent.act_text`, with `name` what
+    follows the organization in the target (`act_target`), and the agent's signature."""
+
+    act: str
+    name: str
+    content: bytes
+    person: str
+    agent_id: str
+    challenge: bytes
+    expires: str
+    signature: str
+
+
+class UsedChallenges:
+    """The challenges a verifier has taken, each kept until its statement ends; from then on the time refuses it. They
+    live in memory: a verifier that restarts keeps them elsewhere, or takes no act for `ACT_WINDOW` after its start."""
+
+    def __init__(self) -> None:
+        self._until: dict[bytes, datetime] = {}
+
+    def first_use(self, challenge: bytes, until: datetime) -> bool:
+        """Whether `challenge` is taken for the first time; it is then kept until `until`."""
+        ended = until - ACT_WINDOW  # a statement is taken only within `ACT_WINDOW` of its end, so these are over
+        self._until = {known: end for known, end in self._until.items() if end > ended}
+        if challenge in self._until:
+            return False
+        self._until[challenge] = until
+        return True
+
+
+def require_full_act(
+    state: OrgState,
+    org: str,
+    signed: SignedAct,
+    *,
+    now: datetime,
+    first_use: Callable[[bytes, datetime], bool],
+    window: timedelta = ACT_WINDOW,
+    others: Iterable[OrgState] = (),
+) -> Principal:
+    """The agent whose act `signed` a verifier outside the hub may carry out in the organization `org` (ADR-4880): an
+    agent with full access by `require_full_agent`, and its signature over the statement the verifier builds itself.
+
+    Everything that bounds the signature is the verifier's own:
+
+    - the organization: the target is `act_target(org, signed.name)`, so a signature made for another organization does
+      not verify;
+    - the time: `now` is the verifier's clock and `window` its own maximum, at most `ACT_WINDOW`. The statement counts
+      only while `now < expires <= now + window`, whatever end the signer wrote;
+    - the use: `first_use(challenge, end)` is the verifier's memory, or that of the one who drew the challenge. It
+      answers True once per challenge and keeps it until `end`.
+
+    `log_rights` for the agent or the organization, `signature_invalid` for the signature, the time or a second use."""
+    found = require_full_agent(state, org, signed.person, signed.agent_id, others)
+    end = parse_time(signed.expires)
+    if not timedelta(0) < window <= ACT_WINDOW or not now < end <= now + window:
+        fail("signature_invalid")
+    text = agent_format.act_text(
+        act=signed.act,
+        agent_id=signed.agent_id,
+        challenge=signed.challenge,
+        content=signed.content,
+        expires=signed.expires,
+        person=signed.person,
+        target=agent_format.act_target(org, signed.name),
+    )
+    agent_format.verify_text(b64u_decode(found.sig), signed.signature, text)
+    if not first_use(signed.challenge, end):
+        fail("signature_invalid")
     return found
 
 

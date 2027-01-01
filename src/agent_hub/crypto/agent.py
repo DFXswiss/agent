@@ -74,6 +74,9 @@ An act an agent proves with its own key (ADR-4880):
 - `act_text`: `P || "agent-act\\0" || canonical({"act", "agent", "challenge", "content", "expires", "person", "target",
   "v"})`, signed by an agent with full access where its person makes a gesture. `challenge` is the hub's, for one use;
   `content` is the SHA-256 of what the act does exactly.
+- `act_target`: `<org>/<name>`, the target of an act that belongs to an organization. The statement has no field of
+  its own for the organization: whoever asks for such an act and whoever verifies it builds the target with this, so
+  the signature names the organization and holds in no other one.
 
 The hub uses only `verify_pop`, `verify_text`, `verify_cert`, `claim_hash` and the format checks; sealing and opening
 belong to the browser and the agent tool (this module is the reference for the vectors).
@@ -138,6 +141,8 @@ ACT_VERSION = 1
 CONTENT_BYTES = 32
 _ACT_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _ACT_TARGET = re.compile(r"[!-~]{1,256}")
+_ACT_TARGET_NAME = re.compile(r"[!-~]{1,219}")
+"""What follows the organization in `act_target`: a target without the 36 characters of the ID and the slash."""
 SIGNATURE_BYTES = 64
 _PUB_KEYS = frozenset({"kem", "sig"})
 _USER_KEYS = frozenset({"cert", "kem", "sig"})
@@ -625,3 +630,12 @@ def act_text(
         "v": ACT_VERSION,
     }
     return P + LABEL_AGENT_ACT + canonical(signed)
+
+
+def act_target(org: object, name: object) -> str:
+    """The target `<org>/<name>` of an act that belongs to the organization `org` (`header_invalid` for a malformed
+    part). `act_text` has no field for the organization, so the target carries it: the one who asks for the act and the
+    one who verifies it both build the target here, the verifier from the organization it decides for."""
+    if not isinstance(name, str) or _ACT_TARGET_NAME.fullmatch(name) is None:
+        fail("header_invalid")
+    return f"{fields.uuid(org)}/{name}"

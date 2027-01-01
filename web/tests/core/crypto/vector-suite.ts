@@ -276,6 +276,7 @@ export const OPS: Record<string, (a: Any) => Promise<unknown>> = {
   cert_access: async (a) =>
     agent.certAccess(b(a.signer), a.cert, { agent: a.agent_id, pub: a.pub, user: a.user_id, gen: a.gen }),
   verify_act: async (a) => agent.verifyText(b(a.signer), a.signature, agent.actText(actFields(a))),
+  act_target: async (a) => agent.actTarget(a.org, a.name),
   open_user: async (a) => agent.openUser(await kem(a.agent_kem_sk), b(a.secret), a.agent_id, a.user_id, a.sealed),
   verify_orchestrator_key: async (a) =>
     agent.verifyText(b(a.signer), a.signature, agent.orchestratorKeyText(a.fp, a.pairing_id, a.session_id)),
@@ -570,6 +571,7 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     const actStatement = agent.actText(actFields(actCase));
     same(actStatement, actCase.text, 'act text');
     await agent.verifyText(b(actCase.signer), actCase.signature, actStatement);
+    same(agent.actTarget(actCase.in_org.org, actCase.in_org.name), actCase.in_org.target, 'act target in an org');
     const anchor = { cert: cert.cert, kem: user.kem, sig: user.sig };
     same(agent.userInfo(ag.id, user.id), anchorVector.info, 'user info');
     same(fromUtf8(agent.userPlaintext(anchor)), anchorVector.plaintext, 'user plaintext');

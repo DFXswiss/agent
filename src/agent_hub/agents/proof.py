@@ -8,7 +8,8 @@ agent and the person (`DETAIL`).
 One proof is one row of `hub.agent_proof` and goes this way, each step in the transaction of its caller:
 
 1. `issue`: the agent asks for an act; the hub draws a random challenge (32 bytes, `TTL`) and keeps what it was asked:
-   the act, its target and the SHA-256 of its content. The answer holds every field of the statement.
+   the act, its target and the SHA-256 of its content. The answer holds every field of the statement. The statement
+   has no field for an organization: an act that belongs to one names it in its target (`Ask.in_org`).
 2. `prove`: the agent signs `agent_hub.crypto.agent.act_text` over these fields with its own key. The hub builds the
    statement from its row, never from what the agent sends along, so a changed act, target or content, another agent,
    another person or a later time does not verify. A challenge is used once.
@@ -77,6 +78,18 @@ class Ask:
         if ACT.fullmatch(act) is None or TARGET.fullmatch(target) is None:
             raise HubError("request_invalid")
         return cls(act=act, target=target, content=hashlib.sha256(content).digest())
+
+    @classmethod
+    def in_org(cls, act: str, org: UUID, name: str, content: bytes) -> Ask:
+        """The act `act` on `name` in the organization `org`: its target is `<org>/<name>`
+        (`agent_hub.crypto.agent.act_target`). Every act that belongs to an organization is asked this way, so its
+        proof holds in that organization alone, here and at a receiver outside the hub (`log.wraps.require_full_act`);
+        a name out of form is `400 request_invalid`."""
+        try:
+            target = agent_format.act_target(str(org), name)
+        except CryptoError:
+            raise HubError("request_invalid") from None
+        return cls.of(act, target, content)
 
 
 _INSERT = (

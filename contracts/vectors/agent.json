@@ -6,6 +6,11 @@
     "challenge": "9UAQoqKajumN6vlCUHrwJXfT1dNIla1uV0PM3eKIpCo",
     "content": "73bePKZlegaiwXs6SUNJRLoDLPI9ETa7Sg43CR5093k",
     "expires": "2026-12-31T12:05:00.000Z",
+    "in_org": {
+      "name": "example/target:1",
+      "org": "01a1ee56-5e00-705b-bf5d-dd00dd6262b7",
+      "target": "01a1ee56-5e00-705b-bf5d-dd00dd6262b7/example/target:1"
+    },
     "person": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2",
     "signature": "zCA9WQoMx_NAGjZFGj_uLBgPe4KiVOWdPJIsF_oijM1mjPydBQhnFzZyZ3DJvtp4yW8LlI97ymvlwjcKFwcOCw",
     "signer": "US95_1AMn2HKYFIbXTGwcV408C16txMItrbvvFWnlao",
@@ -1075,6 +1080,33 @@
       "error": "header_invalid",
       "name": "act_end_malformed",
       "op": "verify_act"
+    },
+    {
+      "args": {
+        "name": "example/target:1",
+        "org": "x"
+      },
+      "error": "header_invalid",
+      "name": "org_target_org_malformed",
+      "op": "act_target"
+    },
+    {
+      "args": {
+        "name": "a b",
+        "org": "01a1ee56-5e00-705b-bf5d-dd00dd6262b7"
+      },
+      "error": "header_invalid",
+      "name": "org_target_name_malformed",
+      "op": "act_target"
+    },
+    {
+      "args": {
+        "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "org": "01a1ee56-5e00-705b-bf5d-dd00dd6262b7"
+      },
+      "error": "header_invalid",
+      "name": "org_target_name_long",
+      "op": "act_target"
     }
   ],
   "label": {

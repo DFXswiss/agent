@@ -19,7 +19,9 @@
 // Support (ADR-096): a person of the verifier's support roster is entitled to every epoch `1 <= e <= current` of a
 // workgroup released to support (`OrgState.supportReads`); the wrapper is a holder of that epoch from the org (support
 // persons never wrap). The roster is empty by default, so a verifier without it accepts no support recipient.
-import { b64uDecode } from '../encoding/b64u';
+import { b64uDecode, b64uEncode } from '../encoding/b64u';
+import { parseTime } from '../encoding/time';
+import { actTarget, actText, verifyText } from '../crypto/agent';
 import { fail } from '../crypto/errors';
 import * as F from '../crypto/fields';
 import { verifyWrap } from '../crypto/wrap';
@@ -104,20 +106,107 @@ export function revokedAgents(states: Iterable<OrgState>): Set<string> {
 
 /**
  * The agent `agentId` of `person`, when a verifier that reads the log itself may take its act as one of an agent with
- * full access (ADR-4880): the verified log `state` names it as an active agent of this active person with the kind of
- * access `full`, and no log of the person, this one or one of `others`, says it is revoked (else `log_rights`). A
- * revocation ends it here as soon as the verified log shows it; nothing else ends it, no time and no sign-in of the
- * person.
+ * full access (ADR-4880). `org` is the one organization the verifier decides for, from its own configuration: `state`
+ * is the verified log of exactly that organization and names the agent as an active agent of this active person with
+ * the kind of access `full`, and no log of the person, this one or one of `others`, says it is revoked (else
+ * `log_rights`). The log of another organization never stands in for `state`; the logs in `others` only ever take an
+ * agent away. A revocation ends the agent here as soon as a verified log shows it; nothing else ends it, no time and
+ * no sign-in of the person. `requireFullAct` then checks the agent's signature over the act.
  */
 export function requireFullAgent(
   state: OrgState,
+  org: string,
   person: string,
   agentId: string,
   others: Iterable<OrgState> = [],
 ): Principal {
   const [found, user] = [state.member(agentId), state.member(person)];
+  if (state.org !== org) fail('log_rights');
   if (found === null || user === null || found.parent !== person || found.access !== 'full') fail('log_rights');
   if (revokedAgents([state, ...others]).has(agentId)) fail('log_rights');
+  return found;
+}
+
+/**
+ * The longest time before its end at which a verifier takes a signed act, in milliseconds, and the most a verifier may
+ * choose as its own: the time the hub gives a challenge.
+ */
+export const ACT_WINDOW_MS = 300_000;
+
+/**
+ * What an agent hands a verifier for one act: the fields of `actText`, with `name` what follows the organization in
+ * the target (`actTarget`), and the agent's signature.
+ */
+export interface SignedAct {
+  readonly act: string;
+  readonly name: string;
+  readonly content: Uint8Array;
+  readonly person: string;
+  readonly agentId: string;
+  readonly challenge: Uint8Array;
+  readonly expires: string;
+  readonly signature: string;
+}
+
+/**
+ * The challenges a verifier has taken, each kept until its statement ends; from then on the time refuses it. They live
+ * in memory: a verifier that restarts keeps them elsewhere, or takes no act for `ACT_WINDOW_MS` after its start.
+ */
+export class UsedChallenges {
+  readonly #until = new Map<string, number>();
+
+  /** Whether `challenge` is taken for the first time; it is then kept until `until` (Unix milliseconds). */
+  readonly firstUse = (challenge: Uint8Array, until: number): boolean => {
+    const ended = until - ACT_WINDOW_MS; // a statement is taken only within the window of its end, so these are over
+    for (const [known, end] of [...this.#until]) if (end <= ended) this.#until.delete(known);
+    const key = b64uEncode(challenge);
+    if (this.#until.has(key)) return false;
+    this.#until.set(key, until);
+    return true;
+  };
+}
+
+/** The verifier's own facts for `requireFullAct`: its clock, its memory of challenges and its maximum. */
+export interface ActFacts {
+  /** The verifier's clock, Unix milliseconds. */
+  readonly now: number;
+  /** True once per challenge, which is then kept until `end` (`UsedChallenges.firstUse`). */
+  readonly firstUse: (challenge: Uint8Array, end: number) => boolean;
+  /** The verifier's own maximum in milliseconds, at most `ACT_WINDOW_MS` (the default). */
+  readonly windowMs?: number;
+  readonly others?: Iterable<OrgState>;
+}
+
+/**
+ * The agent whose act `signed` a verifier outside the hub may carry out in the organization `org` (ADR-4880): an agent
+ * with full access by `requireFullAgent`, and its signature over the statement the verifier builds itself. Everything
+ * that bounds the signature is the verifier's own: the organization (the target is `actTarget(org, signed.name)`, so a
+ * signature made for another organization does not verify), the time (the statement counts only while
+ * `now < expires <= now + windowMs`, whatever end the signer wrote) and the use (`firstUse` answers true once per
+ * challenge). `log_rights` for the agent or the organization, `signature_invalid` for the signature, the time or a
+ * second use.
+ */
+export async function requireFullAct(
+  state: OrgState,
+  org: string,
+  signed: SignedAct,
+  facts: ActFacts,
+): Promise<Principal> {
+  const found = requireFullAgent(state, org, signed.person, signed.agentId, facts.others ?? []);
+  const [end, windowMs] = [parseTime(signed.expires), facts.windowMs ?? ACT_WINDOW_MS];
+  if (!(windowMs > 0 && windowMs <= ACT_WINDOW_MS) || !(facts.now < end && end <= facts.now + windowMs))
+    fail('signature_invalid');
+  const text = actText({
+    act: signed.act,
+    agentId: signed.agentId,
+    challenge: signed.challenge,
+    content: signed.content,
+    expires: signed.expires,
+    person: signed.person,
+    target: actTarget(org, signed.name),
+  });
+  await verifyText(b64uDecode(found.sig), signed.signature, text);
+  if (!facts.firstUse(signed.challenge, end)) fail('signature_invalid');
   return found;
 }
 

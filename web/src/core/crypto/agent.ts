@@ -45,6 +45,8 @@
 //   the task owner's identity over the handover sealed to that session (`signText`, ADR-082 §9.8).
 // - `actText`: `P || "agent-act\0" || canonical({"act","agent","challenge","content","expires","person","target",
 //   "v"})`, signed by an agent with full access where its person makes a gesture (ADR-4880).
+// - `actTarget`: `<org>/<name>`, the target of an act that belongs to an organization, so the signature names the
+//   organization and holds in no other one.
 import { b64uDecode, b64uEncode } from '../encoding/b64u';
 import { concat, equalBytes } from '../encoding/bytes';
 import { bodyJson, canonical, parseJson } from '../encoding/json';
@@ -638,6 +640,18 @@ export function actText(f: ActFields): Uint8Array<ArrayBuffer> {
     v: ACT_VERSION,
   };
   return concat(L.label(L.LABEL_AGENT_ACT), canonical(fields));
+}
+
+const ACT_TARGET_NAME = /^[!-~]{1,219}$/;
+
+/**
+ * The target `<org>/<name>` of an act that belongs to the organization `org` (`header_invalid` for a malformed part).
+ * `actText` has no field for the organization, so the target carries it: the one who asks for the act and the one who
+ * verifies it both build the target here, the verifier from the organization it decides for.
+ */
+export function actTarget(org: unknown, name: unknown): string {
+  if (typeof name !== 'string' || !ACT_TARGET_NAME.test(name)) fail('header_invalid');
+  return `${uuid(org)}/${name}`;
 }
 
 /** The b64u Ed25519 signature of `key` over `text`. */

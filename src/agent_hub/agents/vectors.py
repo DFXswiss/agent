@@ -120,6 +120,7 @@ def _act_text(a: Json) -> bytes:
 
 
 OPS["verify_act"] = lambda a: agent.verify_text(_b(a["signer"]), a["signature"], _act_text(a))
+OPS["act_target"] = lambda a: agent.act_target(a["org"], a["name"])
 
 
 def negative(name: str, op: str, args: Json, error: str) -> Json:
@@ -435,7 +436,8 @@ def build_orchestrator(bot: keys.Identity, alice: keys.Identity, sealed: str) ->
 
 def build_act(bot: keys.Identity, alice: keys.Identity, user: str) -> tuple[Json, list[Json]]:
     """The statement an agent with full access signs with its own key for an act (ADR-4880), and its negatives: it
-    holds for exactly one act, target, content, person, agent, challenge and end."""
+    holds for exactly one act, target, content, person, agent, challenge and end. `in_org` is the target of an act that
+    belongs to an organization."""
     act: Json = {
         "act": "example_act",
         "agent_id": AGENT_ID,
@@ -464,7 +466,17 @@ def build_act(bot: keys.Identity, alice: keys.Identity, user: str) -> tuple[Json
         ("end_malformed", {"expires": "2026-12-31T12:05:00Z"}, "header_invalid"),
     ]
     invalid = [negative("act_" + name, "verify_act", {**signed, **change}, error) for name, change, error in changes]
-    return {**signed, "text": b64u_encode(text)}, invalid
+    # the target of an act that belongs to an organization names it
+    placed: Json = {"org": fixed_id("agent-act/org"), "name": "example/target:1"}
+    in_org = {**placed, "target": agent.act_target(placed["org"], placed["name"])}
+    malformed: list[tuple[str, Json]] = [
+        ("org_malformed", {"org": "x"}),
+        ("name_malformed", {"name": "a b"}),
+        ("name_long", {"name": "a" * 220}),
+    ]
+    for name, change in malformed:
+        invalid.append(negative("org_target_" + name, "act_target", {**placed, **change}, "header_invalid"))
+    return {**signed, "text": b64u_encode(text), "in_org": in_org}, invalid
 
 
 def build_agent() -> Json:

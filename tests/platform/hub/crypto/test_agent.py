@@ -474,3 +474,14 @@ def test_the_statement_of_an_act_is_reproduced_with_independent_code() -> None:
     assert b(case["text"]) == text
     Ed25519PublicKey.from_public_bytes(b(bot["sig"])).verify(b(case["signature"]), text)
     assert len([item for item in DATA["invalid"] if item["name"].startswith("act_")]) == 13
+
+
+def test_the_target_of_an_act_in_an_organization_names_it() -> None:
+    """ADR-4880: the statement has no field for the organization, so the target carries it; a statement signed for
+    one organization is another statement than the same act in another one."""
+    placed = DATA["act"]["in_org"]
+    assert placed["target"] == f"{placed['org']}/{placed['name']}"
+    assert agent.act_target(placed["org"], placed["name"]) == placed["target"]
+    assert agent.act_target(DATA["user"]["id"], placed["name"]) != placed["target"]
+    assert len(agent.act_target(placed["org"], "a" * 219)) == 256
+    assert len([item for item in DATA["invalid"] if item["name"].startswith("org_target_")]) == 3
