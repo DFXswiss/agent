@@ -2026,6 +2026,8 @@ passkey, `passkey_added`) → `get()` restricted to the new credential (PRF) →
 A new
 passkey without PRF output is removed again by the previous session
 (`DELETE /v1/passkeys/{id}`, KOR-22).
+An agent with full access adds a passkey of its own instead, without PRF and without a bundle; it signs in that agent and never the user, and ends with it (ADR-5003 section 8).
+A bundle an agent makes for a passkey of the user is staged: at the next sign-in with that passkey the browser opens it with `KEK_i`, compares both public keys with the registered identity, and writes the staged bundle if they are equal, else the one in force again.
 Passkey removal: `DELETE /v1/passkeys/{id}` (not the
 last one).
 With ADR-563 (AUTH-03, AUTH-06): the slot upload carries `method_sig` (§4.18) and the fresh proof of

@@ -6,7 +6,7 @@ Status: Accepted (implements group A of [ADR-4749](4749-a-full-access-agent-is-n
 - Deviates from DESIGN.md: no
 - Summary: A person's own agent with full access takes the steps on the person's agents, sign-in and keys through the same routes, with a proof of its own.
   Nobody else gains anything, and the person is told at once.
-  A few steps stay closed, each because opening it would outlive the revocation of a stolen agent key.
+  Four steps have a form made for the agent, so that nothing a stolen agent key does with them outlives its revocation.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -130,31 +130,64 @@ For the steps opened here this means:
 - **Confirmations of messages, mails and sessions can be switched off or given.**
   The person is told of each.
 
-### 8. What is not opened, and why
+### 8. Four steps with a form of their own
 
-Each of these would let someone act after the person revoked the agent, or has no form an agent could use.
-They stay defects of ADR-4749 section 4.
+Opened exactly as the person takes them, each of these would let a thief of the agent's key do something that stays after the person revoked the agent.
+Each therefore has a form in which the agent reaches what it may reach, and the attack does not.
+In each form the agent's signed request is the proof, the person is told at once, and nobody waits for the person.
 
-- **Adding a passkey (A4).**
-  The hub cannot tell an authenticator in software from one the person holds.
-  The attack: a thief with the agent's key adds a passkey of their own.
+- **Adding a passkey (A4): a passkey of the agent itself.**
+  The attack: a thief with the agent's key adds a passkey of their own as a passkey of the person.
   It signs in as the person, its gestures are recorded as the person's, and it stays when the agent is revoked.
-  The closest way is another agent, whose access ends with the one that confirmed it.
-- **Replacing the key bundle of a passkey (A7).**
-  The key that seals it comes out of the passkey itself, so an agent has nothing valid to send.
-  The attack: a replaced bundle locks the person out at the next sign-in with that passkey.
-- **A new recovery code, for an agent with an identity of its own (A6).**
-  The code opens a copy of the person's identity key, which the agent does not hold and must not get.
-  The attack: a thief with the agent's key stores a bundle that opens to nothing.
-  The person's code is void from then on, and they notice when they need it.
-  `POST /v1/me/recovery/begin` stays closed with it, because it only hands out the challenge for a proof made with that identity key.
-- **The step confirmation (A10).**
-  It is not a step of its own but the key to every step still behind it.
-  The attack: a thief with the agent's key confirms the registration of a deploy target with keys of their own, and then decides what reaches production after the agent is revoked.
-  It goes away once the groups B and C of ADR-4749 opened their steps with proofs of their own.
+  The hub cannot prevent this by looking at the authenticator, because one in software answers like one in a hand.
+  - `register/begin {add: true}` and `register/finish` of an agent store the credential with the agent (`hub.agent_passkey`), and nothing that checks a gesture of the person reads that table.
+  - A sign-in with it opens a browser session of the agent, with the agent's rights, refusals and audit rows.
+  - Every request asks for the agent's row, so the revocation ends the passkey and its sessions at once.
+  - It is never a proof for a step, and the hub reads no presence of a person into it.
+  - The command is `passkey add-own`; the person sees the passkey with the agent and can remove it alone.
+
+- **A new recovery code (A6): the agent orders it, the person's client makes it.**
+  The attack: a thief with the agent's key makes a code and so knows it.
+  A code opens the account for whoever knows it, also after the revocation.
+  One made over nothing valid voids the person's code, and they notice when they need it.
+  - `POST /v1/me/recovery/begin` of an agent tells the person that a new code is asked for, and its ceremony accepts no assertion.
+  - The person's own client draws the code, seals the identity, checks the code the person typed back and writes the slot, as it always does.
+  - The code in force stays valid until then, so doing nothing is the way back.
+  - An agent never stores the code of an account with a passkey (`403 forbidden`, `human_only`).
+    An account without one has no client but its agents, which make the code as before.
+
+- **Replacing the key bundle of a passkey (A7): staged beside the one in force.**
+  The attack: a replaced bundle that does not open locks the person out at the next sign-in with that passkey.
+  The hub sees only a ciphertext and cannot tell.
+  - `PUT /v1/me/bundles/{slot}` of an agent stores the bundle in `hub.bundle_stage`; the one in force stays.
+  - The person's next sign-in with the passkey gets both.
+    Their browser opens the staged one with the passkey, compares the identity in it with the person's, and writes the one that holds.
+  - Writing the one in force again is the way back, and the revocation of the agent ends the staged one.
+
+- **The step confirmation (A10): a proof of the agent for its own request.**
+  The attack: a thief with the agent's key confirms the registration of a deploy target with keys of their own, and decides what reaches production after the agent is revoked.
+  - `POST /v1/agent/step-confirmations/{confirmation_id}/proof` gives a challenge of ADR-4880 over exactly the stored request: its method, address and the hash of its body.
+    The agent signs it, and its signature confirms that request once, within five minutes.
+  - The row names the agent and its proof and never a passkey of the person.
+  - It works for the steps of `agents.scope.AGENT_PROVEN_STEPS` alone, a closed list whose entries each say what is left after a revocation.
+    Today this is the removal of an approval key, which gives no approval and which the person undoes by registering the key again.
+  - Every other step stays behind the person's confirmation until its group (B and C of ADR-4749) gives it a result that ends with the agent.
+
+What the agent does not have with these forms, because it would need the secret of the person's authenticator or of their identity:
+
+- A browser the agent signed in with its own passkey holds the keys of no person, so what is encrypted for the person stays closed there.
+- The key that seals the bundle of a passkey comes out of that passkey.
+  An agent that does not have this key can stage only a bundle the browser refuses, which changes nothing.
+- The new recovery code is shown to the person and not to the agent.
+
+Rejected: marking an agent's passkey in the table of the person's passkeys.
+Each check of a gesture would have to remember the exception, and one that forgets it turns the agent into the person.
+Rejected: an agent's passkey that becomes the person's once they saw the notice, because silence is no approval.
+Rejected: replacing the bundle at once and keeping the old one for a way back, because the person would need the way back at the very moment they cannot sign in.
+Rejected: a proof of the agent for every step that needs the confirmation, for the attack above.
 
 ## Consequences
 
-- `agents.scope.ORCHESTRATOR_EXCEPTIONS`, the list behind the step confirmation, holds only steps of ADR-4749 section 4 that are still kept, and only gets shorter.
+- `agents.scope.ORCHESTRATOR_EXCEPTIONS`, the list behind the step confirmation, holds only steps of the groups B and C of ADR-4749 section 4 and the removal of an approval key, which the agent proves itself, and only gets shorter.
 - The switch `step_confirmation` decides nothing any more for the steps opened here.
 - The web client keeps the words of the opened steps, because stored confirmations still name them.

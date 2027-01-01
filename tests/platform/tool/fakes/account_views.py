@@ -40,7 +40,8 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from agent_core.passkey.errors import PasskeyRefusal
-from agent_core.passkey.webauthn import RelyingParty, verify_registration
+from agent_core.passkey.relying_party import RelyingParty
+from agent_core.passkey.webauthn import verify_registration
 from agent_hub.audit.agents import handles
 from agent_hub.monitoring.read import RANGES, range_window
 from agent_hub.notifications import view
@@ -350,7 +351,12 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             return 400, {"error": "request_invalid"}
         found.ordered += 1
         host = urlsplit(hub.origin).hostname
-        options = {"rpId": host, "allowCredentials": [], "userVerification": "required", "timeout": 300000}
+        options: dict[str, Any] = {
+            "rpId": host,
+            "allowCredentials": [],
+            "userVerification": "required",
+            "timeout": 300000,
+        }
         return 200, {"ceremony_id": uuid7(), "challenge": b64u_encode(CHALLENGE), "options": options}
 
     def own_passkey_begin(request: Request, body: Any) -> tuple[int, Any]:

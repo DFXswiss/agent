@@ -37,6 +37,8 @@ export interface SignIn {
   readonly prf: Secret | null;
   /** The passkey slot of the bundle, null if none was uploaded for this passkey. */
   readonly bundleCt: string | null;
+  /** The bundle the user's agent made for this passkey (ADR-5003), which this client proves before it counts, or null. */
+  readonly stagedCt: string | null;
   /** The hub expects PRF for this passkey (its slot exists). */
   readonly prfExpected: boolean;
 }
@@ -85,6 +87,7 @@ export async function signIn(input: SignInInput): Promise<SignIn> {
   const userId = text(finished.user_id);
   if (!isUuid7(userId) || finished.key_id !== (await sessionKeyId(statement))) fail('header_invalid');
   const bundle = finished.bundle_ct;
+  const staged = finished.staged_ct;
   return {
     userId,
     keyId: finished.key_id,
@@ -94,6 +97,7 @@ export async function signIn(input: SignInInput): Promise<SignIn> {
     credentialId: certificate.credential_id,
     prf,
     bundleCt: typeof bundle === 'string' ? bundle : null,
+    stagedCt: typeof staged === 'string' ? staged : null,
     prfExpected: finished.prf_expected === true,
   };
 }
@@ -119,6 +123,21 @@ export async function unlockWithRecoveryCode(userId: string, codeText: string, b
   const kek = await kekFromRecoveryCode(code);
   code.fill(0);
   return openBundle(kek, userId, RECOVERY_SLOT, bundleCt);
+}
+
+/**
+ * The bundle this client writes to settle the one the user's agent staged for the passkey of this sign-in (ADR-5003):
+ * the staged one when the passkey opens it to `identity`, the user's identity this client already checked against the
+ * registered one; else the one in force, and a fresh one where none is. Null when there is nothing to settle or no PRF
+ * output to prove it with: then the staged bundle stays staged, and the one in force keeps counting.
+ */
+export async function settledBundle(signIn: SignIn, identity: Identity): Promise<string | null> {
+  if (signIn.prf === null || signIn.stagedCt === null) return null;
+  const opened = await unlockWithPrf({ ...signIn, bundleCt: signIn.stagedCt }).catch(() => null);
+  if (opened !== null && sameIdentity(opened, { kem_pub: identity.public().kem, sig_pub: identity.public().sig })) {
+    return signIn.stagedCt;
+  }
+  return signIn.bundleCt ?? (await passkeyBundle(signIn, identity));
 }
 
 /** The passkey slot of `identity` for the PRF output of this sign-in, or null without PRF output. */

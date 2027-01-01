@@ -307,7 +307,11 @@ describe('AgentsSection', () => {
       ...extra,
     });
     agents = [
-      await row(AGENT, { own_identity: true, gen: 2 }),
+      await row(AGENT, {
+        own_identity: true,
+        gen: 2,
+        passkeys: [{ credential_id: 'AAAA', created_at: T, last_used_at: null }],
+      }),
       await row(OTHER, { held_identity: true }),
       await row(THIRD, { own_identity: true, remote: true, gen: 1, state: 'revoked' }),
     ];
@@ -331,6 +335,10 @@ describe('AgentsSection', () => {
       'Runs on its computer with its own key',
     );
     expect(within(items[0]!).queryByTestId('agents.item.held')).toBeNull();
+    expect(within(items[0]!).getByTestId('agents.item.passkeys')).toHaveTextContent(
+      'Passkeys of its own, which end with it: 1',
+    );
+    expect(within(items[1]!).queryByTestId('agents.item.passkeys')).toBeNull();
     expect(within(items[1]!).getByTestId('agents.item.held')).toHaveTextContent('Received a copy of your account key');
     expect(within(items[1]!).queryByTestId('agents.item.runs')).toBeNull();
     expect(within(items[2]!).queryByTestId('agents.item.runs')).toBeNull();

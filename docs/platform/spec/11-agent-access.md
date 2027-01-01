@@ -476,10 +476,7 @@ The agent has exactly its user's rights and never more; a revoked or replaced ag
 Where a step is a WebAuthn gesture, the hub and any device that verifies the approval accept the agent's own signature instead, made with its key under full access; nobody copies a passkey, imitates a gesture or records an agent's act as the user's own gesture.
 **What this specification still keeps for the person describes the built state, not a permission**: here, in the sections 4, 5, 8, 11 and 11a and in every other specification such a step is a defect, listed with the group that opens it in ADR-4749 section 4.
 
-The routes the gate still refuses to every agent (`EXCEPTIONS`, one list; each a defect to be opened, ADR-4749 A4, A6, A10, B1 and D1): `POST /v1/passkeys/register/begin`, `POST /v1/passkeys/register/finish` (creating a
-passkey is a WebAuthn `create()` ceremony; the agent tool opens the settings page in the user's browser instead),
-`POST /v1/me/recovery/begin` (starts a WebAuthn assertion; an agent replaces the recovery code with
-`PUT /v1/me/bundles/recovery` and its signed request as the proof).
+The routes the gate still refuses to every agent (`EXCEPTIONS`, one list; each a defect to be opened, ADR-4749 B1 and D1): `POST /v1/workgroups/{wg}/release-approvals`, and `POST /v1/vnc/{request}/passes` (below).
 The client end of a VNC tunnel
 (`GET /v1/vnc/{request}`) is admitted and decided by its handler: the key that acts as the signer of the request holds it, so an agent with its own identity holds the screens it asked for itself for its user (ADR-106 section 3b).
 Every other key of the user is closed before anything is relayed unless it presents the person's unused one-time pass to that one screen (ADR-106 section 3a), and an agent paired to a platform session, also the hosted orchestrator's, gets none (`human_only`); for the person's own agents, the hosted orchestrator included, both are defects to be opened (ADR-4749 D2 and D3).
@@ -551,10 +548,16 @@ It is superseded by E-107: the groups of ADR-4749 open each of these steps to th
 The agent's signed request is its proof: the signature binds the act, its target and its body, and its nonce is used once.
 The route asks `agents.fullaccess.require_active_full` again in its own transaction with the agent's row locked, so an agent revoked since the request came in takes no step; the audit holds `agent.proof` with `proof: agent_key`, the person and the agent, and the person is told after the commit (`agents.steps.taken`).
 An agent that acts as a session is refused them (`403 forbidden`).
+**Four steps have a form of their own for the agent** (ADR-5003 section 8, each with the attack it closes):
+- adding a passkey (`passkey add-own`): a passkey of the agent itself, which signs in that agent and ends with it (`agents.passkeys`); the person's own passkey is still added in their browser (`passkey add` opens the page);
+- a new recovery code (`recovery new` on an account with a passkey): the agent orders it, and the person's client makes it; the code in force stays valid until then;
+- the key bundle of a passkey: staged beside the one in force, until the person's browser opened and compared it at the next sign-in with that passkey (`me.bundle_stage`);
+- the step confirmation: for a step of `agents.scope.AGENT_PROVEN_STEPS` the agent signs its own single-use proof over exactly its request (`stepconfirm.agent`).
 
 While the switch is on, an active agent of an account with a passkey - a local agent and the hosted orchestrator alike - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` only with the person's single-use confirmation of exactly that request.
-These steps are removing an approval key, a key bundle, and an act of the person on GitHub (ADR-3819).
-The first request is refused `403 confirmation_required` with `{confirmation_id, expires_at}`; the person confirms it in the web client with a fresh passkey assertion (`POST /v1/me/step-confirmations/{confirmation_id}/confirm`, which no agent calls) or declines it; the agent's identical request (method, path with query, SHA-256 of the body) within five minutes is admitted once.
+These steps are an approval key, a deploy target, the approval of a deploy, and an act of the person on GitHub (ADR-3819).
+The removal of an approval key it confirms itself with its own proof (above), and the tool does so within the same command.
+The first request is refused `403 confirmation_required` with `{confirmation_id, expires_at}`; the person confirms it in the web client with a fresh passkey assertion (`POST /v1/me/step-confirmations/{confirmation_id}/confirm`) or declines it; the agent's identical request (method, path with query, SHA-256 of the body) within five minutes is admitted once.
 Before confirming, the person sees the step, its target and the decisive fields of its body (`fields`: the top-level booleans, integers, nulls and UUIDs, for example `allow` or `confirm`, and the defaults the handler fills in for a field the body leaves out), because for several steps the body is the decision itself.
 For an act on GitHub the person sees the act whole (`act`), and the confirmation carries the request their browser signed for it, which only the hub uses.
 A declined request is refused `403 forbidden` (`confirmation_declined`) until it expires; an agent paired to a session that is not the hosted orchestrator keeps the refusal of these steps, and an account without a passkey keeps the behaviour without the switch.
@@ -1634,7 +1637,8 @@ in with another one; `claude service install` syncs once first and installs noth
 - Attacker: Agent (stolen, prompt-injected or careless) pairs an agent of its own
   - Protection, the built state and to be opened (ADR-4749 A1; its section 8 names what the opening has to solve): an agent cannot confirm a pairing **with its agent key**: `POST /v1/me/agents` is not open to agents (§6) and needs the pairing-tagged passkey session.
     Several orchestrators at once are allowed (ADR-432); each needs its own approval, has its own keys and certificate and is listed with kind, place and last use, with "Disconnect" per entry
-  - Residual risk: under equal rights an agent can replace the recovery code (`PUT /v1/me/bundles/recovery`, signed request, no assertion), run the anonymous recovery with a software authenticator to register a passkey of its own, sign in pairing-tagged with it and confirm a pairing – so a stolen agent key can add agents.
+  - Residual risk: on an account without a passkey an agent can replace the recovery code (`PUT /v1/me/bundles/recovery`, signed request, no assertion) and run the anonymous recovery with a software authenticator, which adds a passkey that outlives the agent.
+    On an account with a passkey it makes no code, and every passkey and agent it adds ends with it (ADR-5003 sections 4 and 8).
     Countered only by visibility: notifications `recovery_replaced` and `recovery_finished` (passkey added), the passkey list, the agent list, the account audit, "Disconnect all agents" and `runbooks/agent-account-takeover.md`.
     Since ADR-432 such an agent can no longer *replace* (revoke) the person's other orchestrators by pairing; a user who confirms a foreign pairing adds it next to their own (the warning of §5.1 step 2)
 - Attacker: Replayed confirmation or claim

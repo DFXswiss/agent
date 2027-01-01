@@ -500,6 +500,7 @@ describe('pairingOutcome', () => {
     remote: true,
     ownIdentity: true,
     heldIdentity: false,
+    passkeys: 0,
     gen: 1,
     revokedReason: null,
     sessionId: null,

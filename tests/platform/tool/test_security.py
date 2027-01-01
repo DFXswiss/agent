@@ -8,6 +8,7 @@ import hashlib
 import json
 import stat
 import uuid
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -130,10 +131,8 @@ def test_an_agent_adds_a_passkey_of_its_own(tool: Tool, hub: HubFake, account: U
     # an answer about another user or another site is no registration of this agent
     for odd in ({"user_id": uuid7()}, {"options": {"rp": {"id": "other.test"}}}, {"options": None}):
         base = {"ceremony_id": uuid7(), "user_id": account.id, "options": {"rp": {"id": "127.0.0.1"}, "challenge": "x"}}
-        hub.hooks[("POST", "/v1/passkeys/register/begin")] = lambda body, request, odd=odd, base=base: (
-            200,
-            {**base, **odd},
-        )
+        answer: dict[str, Any] = {**base, **odd}
+        hub.hooks[("POST", "/v1/passkeys/register/begin")] = partial(lambda found, body, request: (200, found), answer)
         assert tool.run("passkey", "add-own")[1]["reason"] == "response_invalid"
     agent = tool.run("agents", "list")[1]["agents"][0]["agent_id"]
     assert tool.run("agents", "revoke", "--id", agent)[0] == 0

@@ -52,10 +52,11 @@ export async function unlockSignIn(app: AppSession, signIn: SignIn): Promise<Ide
 
 /**
  * After an unlock without PRF output (device key, recovery code) of a PRF-capable passkey whose slot is missing: its
- * slot, so the next sign-in needs only the passkey. Best effort – a refusal leaves the unlock as it is.
+ * slot, so the next sign-in needs only the passkey. Best effort – a refusal leaves the unlock as it is. Where the
+ * user's agent staged a bundle for it, the unlock itself settles the slot (`AppSession`, ADR-5003).
  */
 export async function uploadMissingSlot(app: AppSession, signIn: SignIn, identity: Identity): Promise<void> {
-  if (signIn.prf === null || signIn.bundleCt !== null) return;
+  if (signIn.prf === null || signIn.bundleCt !== null || signIn.stagedCt !== null) return;
   await app.uploadPasskeySlot(signIn, identity).catch(() => false);
 }
 
