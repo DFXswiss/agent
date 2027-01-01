@@ -429,14 +429,10 @@ async function readLinks(
   return { items, nextCursor: body.next_cursor as string | null, figures };
 }
 
-/** The reads of the lists of a store: how many began, and the number of the newest one of each list (module comment:
- *  only the newest read writes its list). */
-interface Reads {
-  began: number;
-  readonly newest: Map<string, number>;
-}
-
-const readsOf = new WeakMap<Store, Reads>();
+/** The number of the newest read of each list of a store (module comment: only the newest read writes its list). The
+ *  reads are numbered over all lists of the store in the order they began, so the highest number held is the number of
+ *  the read that began last: it holds numbers only, never an answer of the hub. */
+const newestReads = new WeakMap<Store, Map<string, number>>();
 
 /** A read of a list: its number among all reads of the store's lists, in the order they began (`listPage` leaves a row
  *  that a read with a higher number wrote), and whether it is still the newest read of its own list. */
@@ -447,14 +443,14 @@ interface Reading {
 
 /** Begins a read of the list `key`. */
 function beginRead(store: Store, key: string): Reading {
-  let reads = readsOf.get(store);
+  let reads = newestReads.get(store);
   if (reads === undefined) {
-    reads = { began: 0, newest: new Map() };
-    readsOf.set(store, reads);
+    reads = new Map();
+    newestReads.set(store, reads);
   }
-  reads.began += 1;
-  const number = reads.began;
-  const { newest } = reads;
+  const newest = reads;
+  // every read takes the next number after the one that began last, whichever list that one reads
+  const number = Math.max(0, ...newest.values()) + 1;
   newest.set(key, number);
   return { number, newest: () => newest.get(key) === number };
 }
