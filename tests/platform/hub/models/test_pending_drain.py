@@ -21,9 +21,11 @@ from agent_hub.jobs import turns
 from agent_hub.models import access, limits, pending
 from agent_hub.models.occasions import SUBSCRIPTION
 from agent_hub.models.pending_claim import claimed
+from agent_hub.notifications import signals as worker
 from agent_hub.notifications.signals import DECISIONS
+from agent_hub.sessions import model_wake
 from agent_hub.sessions.effects import Effects
-from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.conftest import HubDatabase, real_decisions
 from tests.platform.hub.models.pending_support import open_count
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _further, _settings
@@ -375,6 +377,37 @@ def test_a_row_of_many_sessions_holds_up_no_other_row_longer_than_a_piece(
     assert looked == [sessions[0], behind, late, *sessions[1:]]
     assert finds == [pending.CREDENTIAL, pending.SESSION, pending.SESSION]
     assert (len(queued), pending._PART) == (SESSIONS - 1, {})
+
+
+def test_the_look_at_renewed_logins_follows_the_rest_of_a_row_the_job_began(
+    keys: Keys, sessions: list[UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job hands the rest of a row to the worker from its own thread. A look that waits there already would read the
+    orders from before the rest, so another one comes after the last piece of the row."""
+    _stored_again(keys, UUID(uuid7()))
+    keys.hub.clock.advance(pending.GRACE_SECONDS)
+    ran: list[Any] = []
+    gate = threading.Event()
+
+    def look(_context: Any) -> tuple[dict[str, int], bool]:
+        ran.append("look")
+        return {}, False
+
+    def hold(_context: Any) -> None:
+        gate.wait(10)
+
+    _looked(monkeypatch, ran.append)
+    monkeypatch.setattr(model_wake, "_look", look)
+    monkeypatch.setattr(pending, "PIECE_SECONDS", 0.0)
+    with real_decisions(keys.hub):
+        worker.queue(hold, DECISIONS)
+        model_wake.on_access(pending.SIGNAL, {})
+        assert pending.left_over(keys.hub) == 1
+        assert ran == sessions[:1]
+        gate.set()
+        worker.wait()
+    assert ran == [sessions[0], "look", *sessions[1:], "look"]
+    assert open_count(keys) == 0
 
 
 def test_what_is_kept_of_a_row_goes_once_the_row_is_closed_by_another_drain(

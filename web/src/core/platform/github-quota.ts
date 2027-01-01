@@ -1,7 +1,7 @@
 // The GitHub quota over time (06-web.md section 4.0; the owner's order of 2026-12-27): `GET /v1/platform/github-quota`
 // and `GET /v1/platform/github-quota/identities`, for platform admins only. Per GitHub identity the platform uses the
 // lowest share of its hourly quota left in each step of the period, its current figure and the requests held back for
-// it; of all identities together the share free now. Every figure and every order is the hub's: the browser puts the
+// it; of all identities the product of their free shares now. Every figure and every order is the hub's: the browser puts the
 // hub's pages one after the other, computes, sorts and compares nothing and asks no other source (E-101).
 import type { ChartData } from '../monitoring/series';
 import { HubError } from '../net/signedFetch';
@@ -41,9 +41,9 @@ export interface QuotaLine extends QuotaIdentity {
   readonly values: readonly (number | null)[];
 }
 
-/** The free share of all identities together now, as the hub keeps it. */
+/** The free share of all identities now, as the hub keeps it. */
 export interface FreeQuota {
-  /** What is left of the hourly requests of every live window together, in percent. */
+  /** The product of the free shares of all identities with a live window, in percent; 0 when one of them is used up. */
   readonly percent: number;
   /** The identities whose requests go out now, of those with a live window. */
   readonly usable: number;

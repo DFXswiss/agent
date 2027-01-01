@@ -756,7 +756,7 @@ def test_a_report_reads_the_executors_requests_once(checkpoints: Checkpoints, mo
     assert decided(checkpoints, merge_item(facts())) == [{"state": "merging", "reason": None, "attempt": None}]
     attempt = attempt_of(checkpoints)
     [prefetched] = seen
-    assert [list(read.values()) for read in prefetched.executed] == [[(UUID(attempt), "queued", None, False)]]
+    assert [list(read.values()) for read in prefetched.executed] == [[(UUID(attempt), "queued", None, False, False)]]
     desk.execute(
         "UPDATE hub.merge_request SET state = 'failed', reason = 'attempts_exhausted', ended_at = now() WHERE id = %s",
         first,

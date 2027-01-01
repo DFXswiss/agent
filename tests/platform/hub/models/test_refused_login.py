@@ -4,9 +4,10 @@ alike. The case of task 01a2c87d (a revoked login of 2026-12-31) is the first te
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -400,6 +401,64 @@ def test_the_look_after_changes_of_accesses_comes_once_and_after_the_last_drain(
         worker.bind(None)
 
 
+def test_a_stream_of_other_decisions_never_puts_the_look_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each drain meets the event of a further unrelated decision, so the lane never empties: the look comes after the
+    drain that waited at the event, and the events behind the later drains get theirs as well."""
+    ran: list[str] = []
+    begin = threading.Event()
+
+    def event() -> None:
+        for subscriber in model_signals.SUBSCRIBERS[pending.SIGNAL]:
+            subscriber(pending.SIGNAL, {})
+
+    def drain(_context: Any) -> None:
+        ran.append("drain")
+        if ran.count("drain") < 20:
+            other = threading.Thread(target=event)
+            other.start()
+            other.join()
+
+    def look(_context: Any) -> tuple[dict[str, int], bool]:
+        ran.append("look")
+        return {}, False
+
+    def hold(_context: Any) -> None:
+        begin.wait(30)
+
+    monkeypatch.setattr(pending, "worker", worker)  # not the one of the test hub, which runs the work at once
+    monkeypatch.setattr(pending, "after_answer", drain)
+    monkeypatch.setattr(model_wake, "_look", look)
+    worker.bind(SimpleNamespace(pool=SimpleNamespace(closed=False)))
+    try:
+        worker.queue(hold, worker.DECISIONS)
+        event()
+        begin.set()
+        worker.wait()
+        assert ran[:2] == ["drain", "look"]
+        assert (ran.count("drain"), ran[-1]) == (20, "look")
+    finally:
+        begin.set()
+        worker.wait()
+        worker.bind(None)
+
+
+def test_a_pass_of_a_circle_that_is_closed_already_does_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The job may have closed the circle while the next pass waited on the worker: it opens no new one."""
+    looked: list[Any] = []
+
+    def look(context: Any) -> tuple[dict[str, int], bool]:
+        looked.append(context)
+        return {}, False
+
+    monkeypatch.setattr(model_wake, "_look", look)
+    monkeypatch.setattr(model_wake._Look, "after", model_wake._FIRST)
+    monkeypatch.setattr(model_wake._Look, "again", False)
+    model_wake.go_on("context")
+    assert looked == []
+    model_wake.after_access("context")
+    assert looked == ["context"]
+
+
 def _two_waiting(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Two tasks that stood still for a login that works again, looked at one per pass."""
     sessions = _on_own(keys, keys.kind)
@@ -453,6 +512,194 @@ def test_a_change_within_an_open_circle_adds_one_more(keys: Keys, monkeypatch: p
     assert (passes, len(starts)) == (3, 2)
     assert (model_wake._Look.after, model_wake._Look.again) == (model_wake._FIRST, False)
     assert _steps(keys) == [(session, "planned") for session in sorted(sessions)]
+
+
+class _Between:
+    """The lock of the circle; `then` runs once, right after it was given back for the first time: what another thread
+    does at exactly that moment."""
+
+    def __init__(self, then: Callable[[], None]) -> None:
+        self._lock = threading.Lock()
+        self._then = [then]
+
+    def __enter__(self) -> None:
+        self._lock.acquire()
+
+    def __exit__(self, *_rest: object) -> None:
+        self._lock.release()
+        if self._then:
+            self._then.pop()()
+
+
+def _woken(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The pauses after which the job is woken from here on, beginning with the first one."""
+    pauses: list[float] = []
+    monkeypatch.setattr(model_wake._Look, "pause", turns.AGAIN_S)
+    monkeypatch.setattr(model_wake, "wake_job", lambda _job, after: pauses.append(after))
+    return pauses
+
+
+def _position() -> tuple[UUID, bool]:
+    return model_wake._Look.after, model_wake._Look.again
+
+
+def _closing(keys: Keys) -> int:
+    """The passes of the job until the circle is closed and every change is settled; they end."""
+    passes = 0
+    while _position() != (model_wake._FIRST, False):
+        _run(keys)
+        passes += 1
+        assert passes < 10
+    return passes
+
+
+@pytest.mark.parametrize("fails", [True, False])
+def test_a_change_makes_its_first_pass_whatever_the_job_does(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, *, fails: bool
+) -> None:
+    """The job begins a circle right after the change was noted, before the worker looks: whether its read fails or it
+    closes the circle, the worker makes the pass of its event, and the renewed login is not left to the interval."""
+    [session] = _on_own(keys, keys.kind, 1)
+    _stopped(keys, session)
+    keys.hub.clock.advance(30)
+    _new_version(keys, keys.bill.scene.writer.id)
+    context = keys.hub.app.state.hub
+    reads: list[bool] = []
+    page = model_wake._page
+
+    def reading(*rest: Any, **options: Any) -> Any:
+        reads.append(True)
+        if fails and len(reads) == 1:
+            raise RuntimeError("planned to fail")
+        return page(*rest, **options)
+
+    def job() -> None:
+        with contextlib.suppress(RuntimeError):
+            model_wake.logins(context)
+
+    monkeypatch.setattr(model_wake, "_page", reading)
+    monkeypatch.setattr(model_wake, "_LOOK_LOCK", _Between(job))
+    model_wake.after_access(context)
+    assert len(reads) == 2
+    assert _steps(keys) == [(session, "planned")]
+    assert _position() == (model_wake._FIRST, False)
+
+
+def test_a_change_waits_for_a_pass_that_succeeds(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The next pass of the worker is queued behind a closed circle while a change waits for another one: a job that
+    begins it and fails takes nothing away, and repeats it after a pause that grows to its interval."""
+    [session] = _on_own(keys, keys.kind, 1)
+    _stopped(keys, session)
+    keys.hub.clock.advance(30)
+    _new_version(keys, keys.bill.scene.writer.id)
+    context = keys.hub.app.state.hub
+    pauses = _woken(monkeypatch)
+
+    def failing(*_rest: Any, **_options: Any) -> None:
+        raise RuntimeError("planned to fail")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(model_wake, "_page", failing)
+        with pytest.raises(RuntimeError, match="planned"):
+            model_wake.logins(context)
+        assert pauses == []  # a look of the safety net alone: nothing waits for it
+        model_wake._Look.again = True
+        for _pass in range(11):
+            with pytest.raises(RuntimeError, match="planned"):
+                model_wake.logins(context)
+    assert pauses == [1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300]
+    assert _position() == (model_wake._FIRST, True)
+    model_wake.go_on(context)
+    assert _steps(keys) == [(session, "planned")]
+    assert _position() == (model_wake._FIRST, False)
+    assert model_wake._Look.pause == turns.AGAIN_S
+
+
+@pytest.mark.parametrize("stop", [RuntimeError, SystemExit])
+def test_a_job_stopped_in_the_middle_of_a_circle_loses_neither_the_page_nor_the_change(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, stop: type[BaseException]
+) -> None:
+    """A change comes while the job reads the second page, then the job stops: the circle goes on behind the page the
+    worker looked at, and one more circle follows for the change."""
+    sessions = _two_waiting(keys, monkeypatch)
+    context = keys.hub.app.state.hub
+    queued: list[Any] = []
+    monkeypatch.setattr(worker, "queue_last", lambda work, _lane: queued.append(work))
+    _run(keys)
+    pauses = _woken(monkeypatch)
+    page, reads = model_wake._page, 0
+
+    def stopping(*rest: Any, **options: Any) -> Any:
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            model_wake.after_access(context)
+            raise stop("planned to stop")
+        return page(*rest, **options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(model_wake, "_page", stopping)
+        with pytest.raises(stop, match="planned"):
+            model_wake.logins(context)
+    assert (queued, pauses) == ([model_wake.go_on], [turns.AGAIN_S])
+    assert (model_wake._Look.after != model_wake._FIRST, model_wake._Look.again) == (True, True)
+    assert _steps(keys) == [(session, "planned") for session in sorted(sessions)]
+    assert _closing(keys) == 4  # the empty last page, and the three passes of one more circle
+
+
+def test_a_late_pass_skips_no_page_of_a_newer_circle(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The job reads the second page and is slow. Meanwhile the worker closes the circle and, after a change, begins
+    the next one up to the same page: what the job read before the change does not move the new circle past it."""
+    _two_waiting(keys, monkeypatch)
+    context = keys.hub.app.state.hub
+    monkeypatch.setattr(worker, "queue_last", lambda _work, _lane: None)
+    _run(keys)
+    begun = _position()
+    page = model_wake._page
+
+    def slow(*rest: Any, **options: Any) -> Any:
+        found = page(*rest, **options)
+        with monkeypatch.context() as patch:
+            patch.setattr(model_wake, "_page", page)
+            model_wake.after_access(context)  # the second page
+            model_wake.go_on(context)  # the empty last one
+            assert _position() == (model_wake._FIRST, True)
+            model_wake.go_on(context)  # the first page of the next circle
+            assert _position() == begun
+        return found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(model_wake, "_page", slow)
+        _run(keys)
+    assert _position() == begun
+    assert _closing(keys) == 2
+
+
+def test_a_change_the_first_page_was_read_before_adds_another_circle(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job read its one page before the change was noted and closes the circle before the worker looks: the change
+    stays noted, and the job goes on with one more circle by itself."""
+    [session] = _on_own(keys, keys.kind, 1)
+    _stopped(keys, session)
+    keys.hub.clock.advance(30)
+    context = keys.hub.app.state.hub
+    pauses = _woken(monkeypatch)
+    page = model_wake._page
+
+    def early(*rest: Any, **options: Any) -> Any:
+        found = page(*rest, **options)
+        model_wake.after_access(context)
+        return found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(model_wake, "_page", early)
+        patch.setattr(model_wake, "_look_on", lambda _context: None)  # the worker has not come to its pass
+        assert _run(keys) == {}
+    assert (_position(), pauses) == ((model_wake._FIRST, True), [turns.AGAIN_S])
+    _new_version(keys, keys.bill.scene.writer.id)
+    assert _run(keys) == {"planned": 1}
+    assert (_position(), pauses) == ((model_wake._FIRST, False), [turns.AGAIN_S])
 
 
 def _kept_version(keys: Keys, record: str) -> None:
