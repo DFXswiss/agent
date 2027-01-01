@@ -1362,14 +1362,16 @@ def test_a_write_of_somebody_else_to_the_branch_costs_no_walk(checkpoints: Check
 CHAIN = f"""
 INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, created, boundaries,
   base_sha, at)
-SELECT {V7}, p.org_id, %(task)s, p.repo_id, p.head,
+SELECT {V7}, w.org_id, w.task_id, w.repo_id, w.branch,
   CASE WHEN a = 1 THEN p.head_sha ELSE md5(p.id::text || '-' || a) || repeat('0', 8) END, false,
   CASE WHEN a < %(heads)s THEN ARRAY[md5(p.id::text || '-' || (a + 1)) || repeat('0', 8)] ELSE '{{}}' END,
-  %(base)s, %(now)s
-FROM hub.core_pull p CROSS JOIN generate_series(1, %(heads)s) a WHERE p.number = %(number)s
+  w.base_sha, w.at + interval '1 second'
+FROM hub.core_pull p JOIN hub.core_head_write w ON w.repo_id = p.repo_id AND w.head_sha = p.head_sha
+CROSS JOIN generate_series(1, %(heads)s) a WHERE p.number = %(number)s AND w.task_id = %(task)s AND w.created
 """
-"""A way back of `heads` pushes of `task` below the present head of the scene's pull request, newer than the proof's
-write, so `hub.core_head_chain` follows it: each head names the next one, the last names none."""
+"""A way back of `heads` pushes of `task` below the present head of the scene's pull request, on the base of the
+proof's write and a second newer, so `hub.core_head_chain` takes it instead of the proof's write and follows it: each
+head names the next one, the last names none."""
 
 
 @pytest.mark.parametrize(("heads", "own"), [(owners.CHAIN_MAX, True), (owners.CHAIN_MAX + 1, False)])
@@ -1383,8 +1385,12 @@ def test_a_way_back_longer_than_its_bound_proves_nothing(
     named(checkpoints, person, proved=False)
     task = proof(checkpoints, person)
     desk = checkpoints.outbox.desk
-    values = {"task": task, "heads": heads, "base": BASE, "now": desk.hub.clock(), "number": NUMBER}
+    values = {"task": task, "heads": heads, "number": NUMBER}
     assert owner_role.execute(CHAIN, values).rowcount == heads
+    walked = (
+        "SELECT hub.core_head_chain(c.repo_id, c.head, c.head_sha) IS NULL FROM hub.core_pull c WHERE c.number = %s"
+    )
+    assert desk.rows(walked, NUMBER) == [(not own,)]  # the walk itself: past its bound it proves nothing
     statement = f"SELECT {owners.HEAD_OWN} FROM hub.core_pull p WHERE p.number = %s"
     assert desk.rows(statement, NUMBER) == [(own,)]
 
