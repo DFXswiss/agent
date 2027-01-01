@@ -2038,9 +2038,9 @@ def test_every_changed_cause_past_the_bound_is_framed(
 def test_the_frames_of_a_changed_cause_follow_the_commit_of_their_repository(
     ops: Ops, core_org: CoreOrg, published: publish.MemoryPublisher
 ) -> None:
-    """Review 1 of #4630: the frames of the causes a pass recorded waited for the read of every repository and were lost
-    when a later read raised. Here the pass reads two repositories: the frames of the first one's links are sent when the
-    read of the second one begins, and that read, which raises, takes none of them along."""
+    """Review 1 of #4630: the frames of the causes a pass recorded waited for the read of every repository and were
+    lost when a later read raised. Here the pass reads two repositories: the frames of the first one's links are sent
+    when the read of the second one begins, and that read, which raises, takes none of them along."""
     task = scene(ops, core_org)
     close(ops, task)
     later = "example-org/z-read-after"  # claimed after the scene's repository, by its name
