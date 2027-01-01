@@ -196,8 +196,8 @@ READ_OPEN_SQL = (
     " WHERE p.ref = %(ref)s AND p.session_id = %(session)s AND p.kind = %(kind)s AND p.delivered_at IS NULL"
     " AND w.received_at > p.created_at AND (w.at >= p.created_at OR w.received_at - w.at <= %(late)s)"
 )
-"""The undelivered pings of a step a read of it proves as told (`session_ping_ref_undelivered`, and the newest turn by
-the primary key): those written before the turn the read belongs to, judged like the turn of `_TURN_SQL`."""
+"""The undelivered pings of a step a read of it proves as told (`session_ping_ref_undelivered`, and for a ping it
+finds the newest turn of its session): those written before the turn the read belongs to, judged like the turn of `_TURN_SQL`."""
 TOLD_SQL = (
     "UPDATE hub.session_ping SET delivered_at = %s, next_at = NULL WHERE id = ANY(%s::uuid[]) AND delivered_at IS NULL"
 )

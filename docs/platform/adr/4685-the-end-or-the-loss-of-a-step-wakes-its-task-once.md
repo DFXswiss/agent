@@ -184,7 +184,7 @@ What the three tasks show:
   The search with a fresh cursor and with one twelve hours old, and the lookups of the record below, are measured at volume (`tests/platform/hub/operations/test_step_wake_search_timing.py`; the works `step_wake.missed` and `step_wake.attention` of the list of the response times).
   Beside them it reads and writes the one row of `step_wake_cursor` by its primary key.
   Before it gives a ping up it reads the turns of that session by `session_transition_working` and at most its 1,000 newest audit rows by `audit_session`, a figure of the work `step_wake.missed` as well.
-- A reported read of the result of an operation or a subagent adds one lookup without a lock, by `session_ping_ref_undelivered` and the newest turn by the primary key, a figure of the same work; only when it finds a ping does the push write it.
+- A reported read of the result of an operation or a subagent adds one lookup without a lock, by `session_ping_ref_undelivered` and, for a ping it finds, the newest turn of its session, a figure of the same work; only when it finds a ping does the push write it.
   An acknowledged wake adds one update by primary keys.
 - A wake that nobody takes ends with its stored reason after 22 minutes on an online device, after an hour on one that is offline, and within 90 minutes on one that comes back in between, each plus one look of at most two minutes and one pass.
   Where a turn of the platform began and no read followed, the second ping takes that time once more.
