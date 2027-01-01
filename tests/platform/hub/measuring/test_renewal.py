@@ -961,21 +961,21 @@ def test_a_row_without_a_result_or_a_red_one_starts_nothing(desk: Desk, seed: Se
 
 
 @pytest.mark.parametrize(
-    ("duration", "limit", "starts"),
+    ("value", "starts"),
     [
-        (maximum.DEFAULT_MS, None, 1),
-        (maximum.DEFAULT_MS + 1, None, 0),
-        (900.0, 1000.0, 1),
-        (1000.1, 1000.0, 0),
-        (90.0, 50.0, 0),
+        ({"duration": maximum.DEFAULT_MS, "maximum": None}, 1),
+        ({"duration": maximum.DEFAULT_MS + 1, "maximum": None}, 0),
+        ({"duration": 900.0, "maximum": 1000.0}, 1),
+        ({"duration": 1000.1, "maximum": 1000.0}, 0),
+        ({"duration": 90.0, "maximum": 50.0}, 0),
     ],
 )
 def test_a_response_time_over_its_maximum_is_not_renewed_for_its_age(
-    desk: Desk, seed: Seed, core: str, duration: float, limit: float | None, starts: int
+    desk: Desk, seed: Seed, core: str, value: dict[str, float | None], starts: int
 ) -> None:
     """It is red for its value, by the maximum its own row names, else by the default; one within it is in order."""
     seed.run("UPDATE hub.core_list_row SET gone_at = %(now)s WHERE entry = %(row)s", {"now": NOON, "row": ROW})
-    row(seed, core, TIMES, "GET /slow", at=RUN, duration=duration, maximum=limit)
+    row(seed, core, TIMES, "GET /slow", at=RUN, **value)
     assert renewed(desk) == starts
     assert rows_of(desk) == ({(TIMES, "GET /slow")} if starts else set())
 
