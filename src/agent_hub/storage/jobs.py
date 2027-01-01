@@ -6,9 +6,11 @@
   (`storage.context_retention objects=… bytes=…`).
 - `storage.context_archive` (every ten minutes): removes the chunks that lie in the archive of removed contexts longer
   than 72 hours (`agent_hub.storage.archive`, ADR-3022).
-- `storage.event_retention` (every minute): removes the events `session.hook` and `platform.read` stored more than 14
-  days ago (`agent_hub.storage.expired`, ADR-3022). Both work in short transactions, a bounded number per pass, and log
-  what they removed.
+- `storage.event_retention` (every minute): removes the events of the kinds `expired.KINDS` and the contents of ended
+  operations stored more than 14 days ago (`agent_hub.storage.expired`, ADR-3022).
+- `storage.audit_wait_retention` (every minute): removes the waiting read rows that have had their place in the audit
+  chain for a day (`agent_hub.storage.auditwait`, ADR-3022). These three work in short transactions, a bounded number
+  per pass, and log what they removed.
 - `storage.textfile` (every minute): writes `agent_hub.prom` with the database size per active task and the data
   volume's size and free bytes for the host's node_exporter (`agent_hub.storage.textfile`), only while
   `AGENT_HUB_TEXTFILE_DIR` is set.
@@ -22,7 +24,7 @@ from datetime import timedelta
 from typing import Any
 
 from agent_hub.jobs import Job
-from agent_hub.storage import archive, contexts, expired, textfile
+from agent_hub.storage import archive, auditwait, contexts, expired, textfile
 from agent_hub.storage.counts import Pruned
 
 LOG = logging.getLogger("agent_hub.storage")
@@ -54,9 +56,19 @@ def context_archive(context: Any) -> Pruned:
 
 def event_retention(context: Any) -> Pruned:
     """One pass of `storage.event_retention` (module docstring)."""
-    total = expired.prune(context.pool, context.clock())
+    now = context.clock()
+    total = expired.prune(context.pool, now)
+    total += expired.prune_operations(context.pool, now)
     if total.events:
         LOG.info("storage.event_retention events=%d bytes=%d", total.events, total.bytes)
+    return total
+
+
+def audit_wait_retention(context: Any) -> int:
+    """One pass of `storage.audit_wait_retention` (module docstring)."""
+    total = auditwait.prune(context.pool)
+    if total:
+        LOG.info("storage.audit_wait_retention rows=%d", total)
     return total
 
 
@@ -79,5 +91,6 @@ JOBS = (
     Job("storage.context_retention", RETENTION_INTERVAL_SECONDS, context_retention, initial_delay_seconds=120.0),
     Job("storage.context_archive", ARCHIVE_INTERVAL_SECONDS, context_archive, initial_delay_seconds=180.0),
     Job("storage.event_retention", EVENT_INTERVAL_SECONDS, event_retention, initial_delay_seconds=90.0),
+    Job("storage.audit_wait_retention", EVENT_INTERVAL_SECONDS, audit_wait_retention, initial_delay_seconds=100.0),
     Job("storage.textfile", TEXTFILE_INTERVAL_SECONDS, write_textfile, initial_delay_seconds=30.0),
 )

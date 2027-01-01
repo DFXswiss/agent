@@ -19,9 +19,9 @@ every other one is removed only by hand with `agent-hub storage-cleanup` (#1127)
 and for the six archives `20261215011719_empty_six_archives` names (not `context_object_removed`,
 `attachment_object_removed`) once by it, so the bounds above are bounds on what the readers load. Decision B
 of 2026-12-14 (`history.NARROWED_BY`): the chunks of a checkpoint a newer complete checkpoint of its session
-supersedes and the samples a rollup took in go without a copy, every other chunk and sample still moves
-(`history.ARCHIVED_WHEN`); receipts and nonces are deleted without a copy (`history.NOT_ARCHIVED`) - for these two
-tables the bound is on what is stored.
+supersedes go without a copy, every other chunk still moves (`history.ARCHIVED_WHEN`); receipts, nonces and, since
+`history.SAMPLES_ENDED_BY`, raw samples are deleted without a copy (`history.NOT_ARCHIVED`) - for these three tables the
+bound is on what is stored.
 
 `tests/platform/hub/storage/test_bounds.py` fails for a table of the migrated schema without an entry (a new table
 needs its rule before it is merged) and for a large table whose kind is not `retention`.
@@ -32,12 +32,16 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
-from agent_hub.storage.history import ARCHIVED, NOT_ARCHIVED
+from agent_hub.storage.history import ARCHIVED, NARROWED_BY, NOT_ARCHIVED, SAMPLES_ENDED_BY
 
 KINDS = ("retention", "latest", "entity", "record")
-_ARCHIVE_CLASS = {"outbox_receipt": "receipt-archive", "request_nonce": "nonce-archive"}
-"""The class of `agent-hub storage-cleanup` that removes the rows of each archive of `NOT_ARCHIVED`."""
 _EMPTIED = "once by 20261215011719_empty_six_archives"
+_ARCHIVE_ENDED = {
+    "outbox_receipt": (NARROWED_BY, f"removed only by hand by the class receipt-archive, and {_EMPTIED}"),
+    "request_nonce": (NARROWED_BY, f"removed only by hand by the class nonce-archive, and {_EMPTIED}"),
+    "metric_sample": (SAMPLES_ENDED_BY, f"removed {_EMPTIED} and once by {SAMPLES_ENDED_BY}"),
+}
+"""For each archive of `NOT_ARCHIVED` the migration since which it gets no row and how its rows go."""
 _ARCHIVE_REMOVAL = {
     "context_object": "never removed",
     "context_chunk": (
@@ -47,9 +51,6 @@ _ARCHIVE_REMOVAL = {
     ),
     "attachment_object": "never removed",
     "attachment_chunk": f"removed only {_EMPTIED}; no class removes them",
-    "metric_sample": (
-        f"removed only by hand by the classes sample-archive and sample-unrolled-expired (#1127), and {_EMPTIED}"
-    ),
     "metric_rollup": f"removed only {_EMPTIED}; no class removes them",
 }
 """How the rows of each archive of `ARCHIVED` go (`agent_hub.storage.classes.CLASSES` and the migration
@@ -82,11 +83,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "session.terminal: refused since rule E-46, the stored ones removed by storage-cleanup --apply"
             " --class terminal (browser.action: text only since 2026-12-12, the older ones with pictures: removed on"
             " production by the former --phase browser on 2026-12-12, now --apply --class browser-pictures);"
-            " session.hook and platform.read: 14 days (storage.event_retention, ADR-3022); workvm.run and workvm.state:"
-            " no new ones (ADR-3022); tool, file and run bodies capped at the source; the rest is the task's"
-            " conversation",
+            " session.hook, platform.read, session.tool and workvm.run: 14 days, the parameters and results of ended"
+            " operations too but for the types hub.operation_event_kept names (storage.event_retention, ADR-3022);"
+            " workvm.state: no new ones (ADR-3022); tool, file and run bodies capped at the source; the rest is the"
+            " task's conversation",
         ),
         "event_pruned": ("latest", "one row per scope: what the cleanup and the retention removed from it"),
+        "event_expiry_cursor": ("latest", "one row: how far the retention of the operations' events looked"),
         "event_removed": (
             "record",
             "one placeholder per event the class event-contents-2026-12 removed (owner's decision of 2026-12-15), only"
@@ -129,8 +132,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "metric_sample": (
             "retention",
-            "raw samples 7 h (monitoring rollup pass); live rows move to metric_sample_removed, since decision B all"
-            " but those the rollup of their bucket took in (history.ARCHIVED_WHEN)",
+            "raw samples 7 h (monitoring rollup pass); deleted without a copy (history.NOT_ARCHIVED, ADR-3022),"
+            " metric_sample_removed holds no row since 20270101210200_metric_sample_archive_ends",
         ),
         "metric_rollup": (
             "retention",
@@ -332,9 +335,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         **{
             f"{table}_removed": (
                 "record",
-                f"E-66: the rows the retention of {table} moved here until 20261214164822_narrow_archives; no new"
-                f" rows; removed only by hand by the class {_ARCHIVE_CLASS[table]}, and {_EMPTIED}; no reader loads"
-                " them",
+                f"E-66: the rows the retention of {table} moved here until {_ARCHIVE_ENDED[table][0]}; no new rows;"
+                f" {_ARCHIVE_ENDED[table][1]}; no reader loads them",
             )
             for table in NOT_ARCHIVED
         },
@@ -1336,10 +1338,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " of the owner's decision of 2026-12-15 behind a signed anchor)",
         ),
         "audit_read_wait": (
-            "record",
+            "retention",
             "one per first read of a read-log key stored while the audit lock was held, and one per audit.repeat row"
-            " of the read log it could not append at once, appended to the chain later; never deleted, chained_seq set"
-            " once (ADR-063 section 3 amendments of 2026-12-18 and 2026-12-19, 20261218173012_audit_read_wait,"
+            " of the read log it could not append at once, appended to the chain later, chained_seq set once; a chained"
+            " row goes a day after its time (storage.audit_wait_retention, ADR-3022), a waiting one never (ADR-063"
+            " section 3 amendments of 2026-12-18 and 2026-12-19, 20261218173012_audit_read_wait,"
             " 20261219160000_audit_read_wait_repeat)",
         ),
         "audit_piece_window": (

@@ -10,6 +10,7 @@ Addendum 2026-12-15 (event contents): the stored event contents of before 2026-1
 hand, each with a placeholder.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the bound of the runner's log (`LOG_MAX_MIB`) is the hub's `log_max_mib` and the checkpoint interval (`CONTEXT_INTERVAL_SECONDS`) the hub's `context.interval_s`, sent in the device state's `decisions`.
 Amended by [ADR-3022](3022-what-the-hub-stops-keeping.md) (2026-12-26): the archive of removed context chunks keeps 72 hours, and `session.hook` and `platform.read` stay 14 days.
+Since its amendment of 2027-01-01 tool records, stored work VM commands and the contents of ended operations stay 14 days too, and the archive of raw samples ends.
 Corrected 2026-12-27 (pull request #3401): the token files of the operator are no subscriptions any more ([ADR-538](538-a-runner-is-only-hardware.md) section 5a), so they add no readings and no samples.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)

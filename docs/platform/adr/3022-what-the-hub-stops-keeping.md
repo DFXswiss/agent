@@ -63,6 +63,26 @@ It also amends [ADR-080](080-test-runs-as-operations.md), [ADR-325](325-dedicate
    `GET /v1/device/pull` leaves every parameter but `task` out of the read key.
    The audit row never named the others, so a device that asked with another `kinds`, `limit`, `ref` or `heads` wrote rows that said the same.
    The first read of a window and the number of its repeats stay recorded.
+7. **The records of finished work stay 14 days** (amendment of 2027-01-01, valid once the owner released its pull request).
+   Migration `20270101210000_event_retention_rules`.
+   - `session.tool` and the stored `workvm.run` follow the rule of point 3.
+     A session older than that shows its conversation and its files, but no longer its tool calls and commands.
+   - `operation.params` and `operation.result` go 14 days after they were stored once their operation ended.
+     The operation itself stays, with its type, state, error code and every step with its time.
+   - Kept with both events are the operations whose text exists only there:
+     `task.todo_add`, `task.todo_done`, `task.todo_drop`, `task.complete`, `task.capture`, `task.mode`, `pull.note`, `milestone.link_pr`, `milestone.link_task`, `review.verdict`, `security.report`, `person.request`, `human.question` and `human.approval`.
+   - Kept with their result are `github.commit`, `github.rebase`, `github.push` and `github.create_pull_request`.
+     A runner reads from these signed results which commits, pushes and pull requests belong to a task, also after the task moved to another device.
+   - The list stands in `hub.operation_event_kept`; a new operation type whose text is read later needs an entry there.
+   - The job `storage.event_retention` removes them like those of point 3.
+     It keeps its place in `hub.event_expiry_cursor`, so it looks at a kept event once; an operation that ends more than 14 days after its start keeps its events.
+8. **A read row leaves the waiting table a day after it has its place in the audit chain** (amendment of 2027-01-01).
+   `hub.audit_read_wait` held a second copy of each such row for ever; `hub.audit` is the record.
+   A row that still waits is never removed (migration `20270101210100_audit_read_wait_retention`, job `storage.audit_wait_retention`).
+9. **A removed raw sample leaves no copy** (amendment of 2027-01-01).
+   `hub.metric_sample_removed` took the samples no rollup had summed up, and only the export of an organization read them.
+   The migration `20270101210200_metric_sample_archive_ends` ends the copies and empties the archive once.
+   The raw samples stay 7 hours, the 5-minute rollups 90 days and the two-hour rollups for ever.
 
 ## Consequences
 
@@ -74,6 +94,8 @@ It also amends [ADR-080](080-test-runs-as-operations.md), [ADR-325](325-dedicate
   The session's tool call (`session.tool`) still names its program, because sessions stay logged.
 - The first pass after the release starts on the backlog: at most 200 chunks per ten minutes and 2,000 events per minute, so both are at their bound after about a day.
   The archive holds 72 hours only while no more than 28,800 chunks a day enter it, the most the job removes; more than that waits longer.
+- Since the amendment of 2027-01-01 the parent of an old subagent no longer shows the purpose and the instructions it gave, and the page of an old operation shows neither parameters nor result.
+- The first passes after that release work on the backlog at the same pace, so they take days; what they remove comes back only from a backup taken before.
 - The files shrink only with `agent-hub storage-reclaim` ([runbook](../runbooks/hub-storage.md) section 4); a dump holds the live rows alone and shrinks at once.
 
 ## Rejected

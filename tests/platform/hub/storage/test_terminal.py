@@ -172,5 +172,6 @@ def test_no_job_keeps_deleting(hub: HubHarness) -> None:
         "storage.context_retention",
         "storage.context_archive",
         "storage.event_retention",
+        "storage.audit_wait_retention",
         "storage.textfile",
     ]

@@ -23,9 +23,10 @@ unusable. The hub reads `hub.row_history` for five things, the first four throug
   decision B of 2026-12-14, KONZEPT E-66 amendment B) the archives of `ARCHIVED_WHEN` receive only the rows named
   there; the others go without a copy.
 - `EXEMPT`: tables the hub deletes or overwrites without a copy, each with its class and the reason. Class
-  `not-archived` holds `NOT_ARCHIVED`, the receipts and nonces whose copy trigger `NARROWED_BY` dropped; their archives
-  and the rows in them stay keep tables. Class `owner-exception` holds a table whose named rows the owner explicitly
-  excepted from E-66 (KONZEPT part D): the executors' GitHub budget reports, deleted by the fold that folded them.
+  `not-archived` holds `NOT_ARCHIVED`, the receipts and nonces whose copy trigger `NARROWED_BY` dropped and the raw
+  samples whose copies ended with `SAMPLES_ENDED_BY`; their archives and the rows in them stay keep tables.
+  Class `owner-exception` holds a table whose named rows the owner explicitly excepted from E-66 (KONZEPT part D): the
+  executors' GitHub budget reports, deleted by the fold that folded them.
 
 Every table of the schema `hub` is in exactly one of these three, or append-only: a table whose `hub.refuse_change()`
 trigger guards its deletes or its truncation. A table whose only such trigger guards its updates is no append-only
@@ -1122,7 +1123,6 @@ ARCHIVED: tuple[str, ...] = (
     "context_chunk",
     "attachment_object",
     "attachment_chunk",
-    "metric_sample",
     "metric_rollup",
 )
 """Pattern A: tables whose deleted rows move to `hub.<table>_removed` (module docstring)."""
@@ -1140,10 +1140,14 @@ of before went once with `20261215011719_empty_six_archives` (#1256, the owner's
 production on 2026-12-15 before this migration), and this migration, applied late after it, keeps the emptied archives
 from refilling at the old rate; the two end in the same state in either order."""
 
-NOT_ARCHIVED: tuple[str, ...] = ("outbox_receipt", "request_nonce")
-"""Tables whose deleted rows no archive receives since `NARROWED_BY` (class `not-archived`); their archives stay as
-tables; rows archived before went with `20261215011719_empty_six_archives` (#1256), those archived after it go with the
-classes `receipt-archive` and `nonce-archive` of `agent-hub storage-cleanup`."""
+SAMPLES_ENDED_BY = "20270101210200_metric_sample_archive_ends"
+"""The migration that ends the copies of the raw samples and empties their archive once (ADR-3022)."""
+
+NOT_ARCHIVED: tuple[str, ...] = ("outbox_receipt", "request_nonce", "metric_sample")
+"""Tables whose deleted rows no archive receives, the first two since `NARROWED_BY`, the samples since
+`SAMPLES_ENDED_BY` (class `not-archived`); their archives stay as tables; rows archived before went with
+`20261215011719_empty_six_archives` (#1256) and `SAMPLES_ENDED_BY`, those archived between go with the classes
+`receipt-archive` and `nonce-archive` of `agent-hub storage-cleanup`."""
 
 ARCHIVED_WHEN: Mapping[str, str] = MappingProxyType(
     {
@@ -1151,13 +1155,6 @@ ARCHIVED_WHEN: Mapping[str, str] = MappingProxyType(
             "the chunk of an object that no newer complete context checkpoint of the same session supersedes (live or"
             " archived): the last checkpoint of each session, logs and uploads; decided at"
             " the commit (deferred constraint trigger), the inverse of the class checkpoint-superseded"
-        ),
-        "metric_sample": (
-            "a sample the rollup of its 5-minute bucket did not take in: a work VM sample that did not run"
-            " (rollup.ran), a sample received after the newest sample its bucket's live rollup took in under the"
-            " pass's late-commit bound (metric_rollup.received_through, at most the pass's start minus"
-            " rollup.LATE_COMMIT_SECONDS; NULL for a rollup written before the column counts as not known),"
-            " a sample of a bucket without a live rollup; kept 90 days (class sample-unrolled-expired)"
         ),
     }
 )
@@ -1183,9 +1180,9 @@ CLASSES = (
 """Why a table needs no copy: `3a` a secret, `3b` a privacy promise, `3c` derived at runtime (the reason says where
 the information is), `E-46` screen content, `projection` rebuilt from an append-only log, `seeded` a migration seeds
 it, `cursor` a position, `additive` an update only adds, `kept` the hub never deletes or overwrites the row,
-`not-archived` the owner's decision B of 2026-12-14 names the rows as no information the hub must keep (KONZEPT E-66
-amendment B), `owner-exception` an explicit exception of the owner to E-66 for exactly the rows its reason names,
-recorded in KONZEPT part D."""
+`not-archived` a decision names the rows as no information the hub must keep (the owner's decision B of 2026-12-14,
+KONZEPT E-66 amendment B; the raw samples: ADR-3022), `owner-exception` an explicit exception of the
+owner to E-66 for exactly the rows its reason names, recorded in KONZEPT part D."""
 
 _DECISION_B = "not archived by the owner's decision B of 2026-12-14 (KONZEPT E-66 amendment B, ADR-111 addendum B)"
 _MIRROR = (
@@ -1217,6 +1214,13 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " keeps the rows archived before (20261215011719_empty_six_archives emptied it on 2026-12-15, #1256)"
             " until the class nonce-archive removes them",
         ),
+        "metric_sample": (
+            "not-archived",
+            "a raw sample older than 7 h: what counts of it is in the rollup of its 5-minute bucket; a sample no"
+            " rollup took in (a work VM that did not run, a sample after its bucket was final) was copied until"
+            f" {SAMPLES_ENDED_BY} (ADR-3022), which dropped the copy trigger and emptied metric_sample_removed;"
+            " only the export read the copies",
+        ),
         "push_key": ("3a", "the hub's private push key (ADR-456)"),
         "community_message": (
             "3b",
@@ -1233,6 +1237,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "E-46",
             "the counts of the removed terminal and browser events and of the stored event contents of before"
             " 2026-12-14 (class event-contents-2026-12, owner's decision of 2026-12-15); only grows",
+        ),
+        "event_expiry_cursor": (
+            "cursor",
+            "one row, how far the retention of the operations' events looked (storage.expired,"
+            " 20270101210000_event_retention_rules), seeded by its migration and moved by its function; not exported,"
+            " so a restored hub looks from the start again",
         ),
         "renewal_claim": (
             "3c",
@@ -1637,7 +1647,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the key, device, session, state and six figures of the newest sample of each entity, replaced only by a"
             " newer sample;"
-            " every sample is in metric_sample and metric_sample_removed (outbox.handlers_metrics.LATEST)",
+            " every sample is in metric_sample for 7 h and in its rollup after that (outbox.handlers_metrics.LATEST)",
         ),
         "metric_rollup_2h": (
             "3c",
@@ -1938,9 +1948,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " written only by the hub of before since 20261230100000_core_default_ancestry)",
         ),
         "audit_read_wait": (
-            "kept",
-            "never deleted (no DELETE grant); chained_seq is set once when the read log's sweeper appends the row to"
-            " the audit chain (ADR-063 section 3 amendment of 2026-12-18, agent_hub.audit.readwait)",
+            "3c",
+            "a waiting row is never deleted; chained_seq is set once when the read log's sweeper appends the row to"
+            " the audit chain (ADR-063 section 3 amendment of 2026-12-18, agent_hub.audit.readwait), and from then on"
+            " hub.audit holds it: the copy goes a day after its time (storage.auditwait, ADR-3022)",
         ),
         "audit_piece_window": (
             "additive",

@@ -21,11 +21,8 @@ received since the cursor (minus `LATE_COMMIT_SECONDS` for transactions that com
 table), moves the cursor to its start - the `statement_timestamp()` of a statement it runs once it holds the lock
 (`STARTED`) - and prunes raw rows older than 7 h (at most `PRUNE_BATCH` per pass, so a backlog goes in
 short steps) and rollups older than 90 days. A pruned rollup moves to `hub.metric_rollup_removed` (rule E-66,
-migration `20261210092541_removed_archives`); of the pruned raw samples only those no rollup took in move to
-`hub.metric_sample_removed` (`RAN` false, or received after the newest sample the rollup of their bucket took in under
-the pass's late-commit bound - `metric_rollup.received_through` (`TAKEN_IN_THROUGH`), NULL for a rollup written before
-that column -, or a bucket without a rollup:
-decision B of 2026-12-14, migration `20261214164822_narrow_archives`); the others are summed up in their rollup. The
+migration `20261210092541_removed_archives`); a pruned raw sample leaves no copy since
+`20270101210200_metric_sample_archive_ends` (ADR-3022): what counts of it is in the rollup of its bucket. The
 retention bounds what the readers of the live tables load. The timelines of jobs (`hub.job_memory`, JOB-TIMELINE) are
 kept as they are: no job prunes them (E-66). Recomputing is idempotent; after an outage the pass
 catches up with everything received meanwhile. A bucket that already has a rollup is only replaced while all its raw
@@ -107,11 +104,10 @@ RAW_RETENTION = timedelta(hours=7)
 """An hour above the longest raw range of the web (6 h, step 60): its window ends up to a step after the browser's
 clock, and the request reaches the hub later - the start must stay within the raw retention by the hub's clock."""
 PRUNE_BATCH = 50_000
-"""Raw rows deleted per pass at most (the job runs every 5 minutes, so a backlog goes in steps); only those no rollup
-took in are copied to the archive (decision B of 2026-12-14, migration `20261214164822_narrow_archives`)."""
+"""Raw rows deleted per pass at most (the job runs every 5 minutes, so a backlog goes in steps)."""
 PRUNE_CHUNK = 2_500
-"""Raw rows one statement deletes (#2752): the trigger looks up the rollup of each, and 50,000 at once took 330-410
-ms."""
+"""Raw rows one statement deletes (#2752): 50,000 at once took 330-410 ms while a trigger still looked up the rollup of
+each."""
 PRUNE_ROLLUPS_CHUNK = 1_000
 """Rollups one statement deletes: the trigger copies each to `hub.metric_rollup_removed`."""
 PRUNE_SAMPLES = (
@@ -331,9 +327,9 @@ def raw_buckets(gauges: tuple[str, ...], where: str) -> str:
 _COLUMNS, _VALUES = _aggregates()
 _UPDATED = ("device_id", "samples", *_COLUMNS, "reachable", "state", "received_through")
 """`received_through` is the newest `received_at` of the raw samples the rollup took in, under the pass's late-commit
-bound (`TAKEN_IN_THROUGH`; migration `20261214164822_narrow_archives`): the archive trigger of `metric_sample` copies a
-deleted sample unless it counts (`RAN`) and was received no later than that - a sample that arrived after its bucket's
-rollup became final reached no rollup and is kept."""
+bound (`TAKEN_IN_THROUGH`; migration `20261214164822_narrow_archives`): a sample that arrived after its bucket's rollup
+became final reached no rollup. The class `sample-archive` of `agent-hub storage-cleanup` tells by it which archived
+samples a rollup took in."""
 LOCK = "SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1 FOR UPDATE"
 """The cursor's lock: one pass at a time across hub processes. It returns the cursor, which `TOUCHED` takes as its
 parameter `since` (the pass moves the cursor only after `ROLLUP`)."""

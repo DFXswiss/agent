@@ -61,6 +61,7 @@
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "archived": true,
+  "not_copied": true,
   "notes": {
     "columns": [
       "2.8",

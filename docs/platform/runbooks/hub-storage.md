@@ -37,14 +37,22 @@ The database therefore grows; section 6 says how to size the disk.
   - Bound of the live table: none (rule E-46): the hub refuses the kind; every stored event goes
   - Where: `storage-cleanup --apply --class terminal` (section 3), `hub.prune_terminal`
   - What is kept: nothing: a recorded exception to E-66 until the owner decides between E-46 and E-66
-- Data: Hook and read records of a session (`session.hook`, `platform.read`)
+- Data: Hook, read and tool records of a session (`session.hook`, `platform.read`, `session.tool`) and the commands of work VMs stored before (`workvm.run`)
   - Bound of the live table: 14 days after the hub stored them ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md))
   - Where: job `storage.event_retention` (every minute, at most 2,000 events a pass, only events the audit job counted), `hub.prune_expired_events`
   - What is kept: the counts in `event_pruned`, and in the audit `hook.denied` (a tool call refused before it ran: tool and rule number, not the reason text) and `read.session.<tool>`
+- Data: Parameters and results of operations (`operation.params`, `operation.result`)
+  - Bound of the live table: 14 days after the hub stored them, once the operation ended ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) point 7)
+  - Where: job `storage.event_retention` (every minute, looks at the next 2,000 events a pass), `hub.prune_expired_operation_events`; its place is `hub.event_expiry_cursor`
+  - What is kept: the operation with its steps and times, the counts in `event_pruned`, and both events of the types `hub.operation_event_kept` names (to-dos, notes, findings, questions, the results that name commits and pull requests)
+- Data: Read rows that waited for the audit chain (`audit_read_wait`)
+  - Bound of the live table: a day after the time of a row that has its place in the chain; a waiting row has no bound
+  - Where: job `storage.audit_wait_retention` (every minute, at most 5,000 rows a pass), `hub.prune_audit_read_wait`
+  - What is kept: the row in `hub.audit`
 - Data: Commands and states of work VMs (`workvm.run`, `workvm.state`)
   - Bound of the live table: no new one is stored ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md))
   - Where: the runner writes none; the hub acknowledges those of an older runner and stores none
-  - What is kept: the events stored before, until it is decided whether they go
+  - What is kept: the `workvm.state` stored before, until it is decided whether they go
 - Data: Tool, file and run events
   - Bound of the live table: `input`, `result_summary` and `input_summary` at most 8192 characters; a `session.file` holds no patch since the owner decision of 2026-12-12 (ADR-025 addendum);
     `workvm.run` and `test.run` no output and only the command's program name (with its size, SHA-256 and line count) since the owner decision of 2026-12-12 (before: the output's head and tail, 8192), the whole output in its log
@@ -64,8 +72,7 @@ The database therefore grows; section 6 says how to size the disk.
 - Data: Raw metric samples
   - Bound of the live table: 7 hours (rollups 90 days)
   - Where: the rollup pass (5 min)
-  - What is kept: `metric_sample_removed`, `metric_rollup_removed`
-    Since decision B `metric_sample_removed` keeps only the samples no rollup took in (a work VM that did not run, a sample received after its rollup's `received_through`, a bucket without a rollup or with one written before that column), for 90 days (class `sample-unrolled-expired`), and `metric_rollup_removed` every rollup.
+  - What is kept: `metric_rollup_removed` every rollup; a raw sample leaves no copy since `20270101210200_metric_sample_archive_ends`, which emptied `metric_sample_removed` once
 - Data: Every other table
   - Bound of the live table: its named bound
   - Where: `agent_hub.storage.bounds`, checked by `test_bounds.py`
