@@ -1149,7 +1149,8 @@ def test_a_late_delivery_of_an_earlier_push_ends_no_waiting_request(checkpoints:
     if cancelled:
         path = f"{requests_path(checkpoints)}/{ident}/cancel"
         assert error(checkpoints.scene.writer.browser.post(path, json={}))[0] == 200
-    [(pushed, pinned)] = desk.rows("SELECT updated_at, head_sha FROM hub.core_pull WHERE number = 100")
+    # both pushes came before the request, which the hub's clock times (the scene's row carries the database's time)
+    [(pushed, pinned)] = desk.rows("SELECT created_at, head_sha FROM hub.merge_request WHERE id = %s", ident)
     set_pull(checkpoints, 100, head_sha="d" * 40, updated_at=pushed)
     clock.advance(executor.RECHECK_SECONDS + 1)
     run(checkpoints, engine, writer)

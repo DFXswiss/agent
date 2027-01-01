@@ -535,7 +535,10 @@ def test_one_pass_ends_every_request_of_a_base_whose_merge_is_known(checkpoints:
     that still wait. That pass ends both and none of the seven. Red before: it looked at the six oldest alone, and a
     pass ended one request of a base."""
     engine = Engine()
-    idents = [waiting(checkpoints, number, engine)[0] for number in range(141, 150)]
+    idents: list[str] = []
+    for number in range(141, 150):
+        idents.append(waiting(checkpoints, number, engine)[0])
+        later(checkpoints, 0.001)  # the order of the requests is the order of their creation
     for number, commit in ((148, "e" * 40), (149, "f" * 40)):
         merged_in_facts(checkpoints, number, commit=commit)
     told.announce(())
