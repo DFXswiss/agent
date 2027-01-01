@@ -305,9 +305,7 @@ def test_the_summary_shows_the_repair_of_each_open_cause_and_who_owns_new_ones(d
     for owner_org, name in ((org, "dfxswiss/agent"), (other, "dfxswiss/elsewhere")):
         repo = seed.repo(name, org=owner_org, reader="ok", reconcile_seconds=60)
         branch, red = seed.id(), seed.id()
-        seed.branch(
-            repo, "develop", id=branch, org_id=owner_org, head_sha=SHA_B, light_state="red", light_since=now
-        )
+        seed.branch(repo, "develop", id=branch, org_id=owner_org, head_sha=SHA_B, light_state="red", light_since=now)
         phase = {"id": red, "org_id": owner_org, "branch_id": branch, "since": now, "head_sha": SHA_B}
         seed.insert("core_branch_red", {**phase, "checks": ["types"]})
         cause = {"org_id": owner_org, "red_id": red, "since": now, "entries": "[]", "entries_total": 0, "unjudged": 0}
@@ -329,9 +327,7 @@ def test_the_summary_shows_the_repair_of_each_open_cause_and_who_owns_new_ones(d
             },
         )
         owner = {"owner_id": desk.scene.admin.id, "set_by": desk.scene.admin.id, "set_at": now}
-        seed.insert(
-            "core_branch_repair_owner", {"repo_id": repo, "org_id": owner_org, "wg_id": desk.scene.wg, **owner}
-        )
+        seed.insert("core_branch_repair_owner", {"repo_id": repo, "org_id": owner_org, "wg_id": desk.scene.wg, **owner})
     (found,) = get(desk, "/summary")["repos"]
     at = "2026-11-21T12:00:00.123Z"
     assert found["repair_owner"] == {"owner_id": str(desk.scene.admin.id), "wg_id": str(desk.scene.wg), "set_at": at}

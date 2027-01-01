@@ -740,6 +740,11 @@ def register(tree: Tree) -> None:
     )
     _register_release_branches(tree, group)
     _register_repair_owner(tree, group)
+    _register_merge_owners(tree, group)
+
+
+def _register_merge_owners(tree: Tree, group: Any) -> None:
+    """`repo merge-owner list|set` (module docstring)."""
     owners = tree.group("merge-owner", "whose finished pull requests the hub merges at once", parent=group)
     sub = tree.command(
         owners,

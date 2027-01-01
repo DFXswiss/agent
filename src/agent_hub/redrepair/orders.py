@@ -10,7 +10,7 @@ nobody.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, LiteralString, cast
 from uuid import UUID
 
@@ -107,9 +107,7 @@ class Placed:
     created: bool = False
 
 
-def place(
-    connection: Connection, case: Case, before: Attempt | None, now: datetime, hub: Hub
-) -> Placed | str | None:
+def place(connection: Connection, case: Case, before: Attempt | None, now: datetime, hub: Hub) -> Placed | str | None:
     """The task of the next attempt after `before`, the reason there is none, or None while another writer holds it."""
     wanted = _culprit(connection, case) if before is None else before.task_id if before.failed in RESTED else None
     if wanted is not None:
@@ -181,14 +179,14 @@ def _new(connection: Connection, case: Case, now: datetime, hub: Hub) -> Placed 
     ):
         return NO_RIGHT
     try:
-        task = _created(connection, case.org_id, owner, wg_id, now, hub)
+        task = _created(connection, case.org_id, owner, wg_id, now=now, hub=hub)
     except HubError:  # the program or model of a new task of this person is not available; nothing was written yet
         return NOT_STARTABLE
     start_main(connection, task, now, hub.online_seconds, hub.effects, reason=REPAIR_REASON)
     return Placed(task, None, created=True)
 
 
-def _created(connection: Connection, org_id: UUID, owner: UUID, wg_id: UUID, now: datetime, hub: Hub) -> TaskRow:
+def _created(connection: Connection, org_id: UUID, owner: UUID, wg_id: UUID, *, now: datetime, hub: Hub) -> TaskRow:
     """The row of a new task as `POST /v1/tasks` stores it for this person, with the program and model the hub chooses
     for them, and without an event."""
     pinned, model = None, None
@@ -216,9 +214,7 @@ def _created(connection: Connection, org_id: UUID, owner: UUID, wg_id: UUID, now
         "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) VALUES (%s, 1, %s, NULL, %s, NULL)",
         (task.id, IDLE, now),
     )
-    audit(
-        connection, HUB, "task.create", task, now, detail={"origin": "hub", **fields.initial(URGENT, None, None)}
-    )
+    audit(connection, HUB, "task.create", task, now, detail={"origin": "hub", **fields.initial(URGENT, None, None)})
     attention.refresh(connection, task.id, now, hub.effects)
     from agent_hub.watchers import changes as watched  # noqa: PLC0415 - the watchers area imports the tasks area
 

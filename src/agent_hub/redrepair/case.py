@@ -110,7 +110,8 @@ def case_of(connection: Connection, cause: UUID) -> Case | None:
     if row is None or row[5] is None:
         return None
     pulls = None if row[10] is None else tuple(row[10])
-    return Case(*row[:5], str(row[5]), *row[6:9], tuple(row[9]), pulls, int(row[11]), tuple(row[12]), *row[13:])
+    values: tuple[Any, ...] = (*row[:9], tuple(row[9]), pulls, row[11], tuple(row[12]), *row[13:])
+    return Case(*values)
 
 
 def repair_of(connection: Connection, cause: UUID) -> Repair | None:

@@ -37,7 +37,9 @@ def owner_of(connection: Connection, repo_id: UUID) -> tuple[UUID, UUID] | None:
     return None if row is None or row[0] is None else cast(tuple[UUID, UUID], row)
 
 
-def put(connection: Connection, org: UUID, user: UUID, repo: str, wg_id: UUID | None, now: datetime) -> dict[str, Any]:
+def put(
+    connection: Connection, org: UUID, user: UUID, repo: str, wg_id: UUID | None, *, now: datetime
+) -> dict[str, Any]:
     """Name `user` with the workgroup `wg_id`, or nobody without one; the caller checked that `user` is an admin of the
     organization. An unchanged setting writes nothing."""
     found = connection.execute(_REPO, (org, repo)).fetchone()

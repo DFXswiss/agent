@@ -337,8 +337,8 @@ def check(
     now: datetime,
 ) -> Target:
     """The target of `action` with `workflow` on `branch` for `user` (module docstring): `Refused` with its reason, or
-    `403 forbidden` with the right that is missing (`org_admin`, `wg_write`). Without a `user` the hub itself asks, for a
-    red branch (`store.request_red`): only the re-run of a light check on a branch without a pull request."""
+    `403 forbidden` with the right that is missing (`org_admin`, `wg_write`). Without a `user` the hub itself asks, for
+    a red branch (`store.request_red`): only the re-run of a light check on a branch without a pull request."""
     place = catalog.place_of(branch)
     if workflow is None or not workflow.allows(action, place):
         raise Refused("not_permitted")

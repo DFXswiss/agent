@@ -89,9 +89,7 @@ def _decide(context: Any, cause: UUID, repo: UUID, now: datetime, wait_ms: int) 
     """The step of one cause in its own transaction, with what goes out after its commit; None for one that failed,
     which is logged and never stops the others. A lock held longer than `wait_ms` is raised (`LEFT`)."""
     config, effects = context.config, Effects()
-    hub = Hub(
-        config.features, config.model_catalog, config.platform_root_key, config.device_online_seconds, effects
-    )
+    hub = Hub(config.features, config.model_catalog, config.platform_root_key, config.device_online_seconds, effects)
     try:
         with transaction(context.pool) as connection:
             bound(connection, wait_ms)

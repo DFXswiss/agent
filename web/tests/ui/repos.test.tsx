@@ -1117,7 +1117,16 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
   it('shows with each cause where its repair stands, who works on it, or why nobody does (ADR-4983)', async () => {
     const t = await taskWorld();
     t.clock.now = Date.parse(AT);
-    const given = { reason: 'x', since: AT, attempt: 0, attempts: 3, task: null, run_id: null, pull: null, shares: null };
+    const given = {
+      reason: 'x',
+      since: AT,
+      attempt: 0,
+      attempts: 3,
+      task: null,
+      run_id: null,
+      pull: null,
+      shares: null,
+    };
     const causes = [
       rows,
       { ...code, repair: { ...given, state: 'ordered', attempt: 2, task: { id: 'task-1', number: 12 }, pull: 9 } },

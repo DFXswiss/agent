@@ -837,6 +837,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the three fixed branches of a repository row (develop, staging, main: BRANCHES, ADR-1035)',
   },
+  'src/ui/screens/repos/repair.tsx': {
+    count: 1,
+    reason:
+      'the repairs of the open causes of one repository, at most one per kind of cause (the closed set CAUSES, four) ' +
+      'and fixed branch (BRANCHES, three), above the full list on the page repos.branches (ADR-4983)',
+  },
 };
 
 /** Every native `<select>` outside `src/ui/lists`: a closed list of at most ten options, those for "all" and "none"

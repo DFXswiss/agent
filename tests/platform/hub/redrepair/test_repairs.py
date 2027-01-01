@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 from datetime import timedelta
+from typing import Any
 from uuid import UUID
 
 import psycopg
@@ -14,9 +15,10 @@ import pytest
 from agent_hub import redrepair
 from agent_hub.crypto.ids import uuid7
 from agent_hub.pulls.redbranch import rules
-from agent_hub.redrepair import jobs, reruns, store
+from agent_hub.redrepair import jobs, store
 from agent_hub.sessions.prompts import REPAIR_REASON
 from agent_hub.workflowruns import jobs as sending
+from agent_hub.workflowruns import store as runs
 from agent_hub.workflowruns.sender import Sender
 from tests.platform.hub.pulls.redbranch.support import MAX_AGE, sha
 from tests.platform.hub.redrepair.support import MINUTE, OVER_HOUR, OVER_PAUSE, OVER_TEN, REPO, RUN, Red
@@ -294,7 +296,7 @@ def _again(red: Red) -> None:
     asked = "SELECT state, action, run_id, failed_only, heavy, actor_id, workflow FROM hub.workflow_run_request"
     assert red.rows(asked) == [("queued", "rerun", RUN, True, False, None, "light.yml")]
     assert red.pass_(5) == {}
-    provider = Provider(201)
+    provider: Any = Provider(201)
     sender = Sender(Coordinating(str(red.org)), lambda: provider)
     assert sending.run_pass(red.ops.hub.pool, red.clock(), ON, sender) == {"sent": 1}
     assert provider.calls == [("POST", f"/repos/{REPO}/actions/runs/{RUN}/rerun-failed-jobs", None)]
@@ -336,7 +338,7 @@ def test_a_run_that_stays_held_waits_once_and_then_names_the_missing_owner(
     red: Red, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The refusal holds the repair back for ten minutes only once, also when nobody owns the task after it."""
-    monkeypatch.setattr(reruns.runs, "request_red", lambda *_args, **_named: "run_active")
+    monkeypatch.setattr(runs, "request_red", lambda *_args, **_named: "run_active")
     red.broken(types="timed_out")
     red.failed_run("b", "types")
     assert red.pass_() == {"waiting": 1}

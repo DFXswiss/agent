@@ -40,7 +40,7 @@ def _put(context: HubContext, principal: Principal, org: UUID, body: RepairOwner
         if session_agent(connection, principal):
             raise HubError("mode_needs_instruction")  # a session never decides on whose accounts work runs
         wg_id = None if body.wg_id is None else UUID(body.wg_id)
-        return settings.put(connection, org, user, body.repo, wg_id, context.clock())
+        return settings.put(connection, org, user, body.repo, wg_id, now=context.clock())
 
 
 @router.put("/v1/orgs/{org}/repair-owner", auth="browser", right="org:admin")

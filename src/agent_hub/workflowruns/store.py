@@ -402,9 +402,7 @@ def request_red(
     stored = connection.execute(INSERT_RED, (*place, run_id, attempt, cause, f"red-run-{run_id}", now)).fetchone()
     if stored is None:
         return "asked_before"
-    audit(
-        connection, org=org, user=None, event="requested", action=catalog.RERUN, reason=None, request=ident, now=now
-    )
+    audit(connection, org=org, user=None, event="requested", action=catalog.RERUN, reason=None, request=ident, now=now)
     return ident
 
 

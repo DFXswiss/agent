@@ -43,8 +43,9 @@ OUTCOMES = ("delivered", "held", "refused")
 
 def _note(connection: Any, device: UUID, key: UUID, outcome: str, **named: Any) -> dict[str, Any]:
     """The outcome of a notice of the kind `note`: an order of the repair of a red branch, or notes of other tasks."""
-    kind = repair if repair.takes(connection, key) else note
-    return kind.outcome(connection, device, key, outcome, **named)
+    if repair.takes(connection, key):
+        return repair.outcome(connection, device, key, outcome, **named)
+    return note.outcome(connection, device, key, outcome, **named)
 
 
 OUTCOMES_OF: dict[str, Callable[..., dict[str, Any]]] = {

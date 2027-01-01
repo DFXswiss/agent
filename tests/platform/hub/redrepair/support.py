@@ -136,7 +136,7 @@ class Red(World):
         """The setting of the repository: `user` (the scene's writer) owns the tasks of its repairs."""
         owner = UUID(str((user or self.ops.scene.writer).id))
         with self.writer.transaction():
-            settings.put(self.writer, self.org, owner, REPO, UUID(str(self.ops.desk.wg)), self.clock())
+            settings.put(self.writer, self.org, owner, REPO, UUID(str(self.ops.desk.wg)), now=self.clock())
 
     # --- the job ---
 

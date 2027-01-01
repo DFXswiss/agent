@@ -10,8 +10,8 @@ apart (`takes`).
   the task once that the cause is over.
 - `outcome`: `delivered` marks the message once with the device and the session, audited `branch.repair`; `held` and
   `refused` change nothing, the message stays listed. A late report of an order whose attempt failed meanwhile changes
-  nothing either: the next attempt has an order of its own. A message of another task or device, or for a session that is no
-  longer its open task's newest main session, is `404 not_found`.
+  nothing either: the next attempt has an order of its own. A message of another task or device, or for a session that
+  is no longer its open task's newest main session, is `404 not_found`.
 
 Names that come from GitHub stand in one JSON block that the text calls data, at most `LIST_MAX` per list and
 `NAME_MAX` characters each, without a character that could close the block.
