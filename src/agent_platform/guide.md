@@ -1260,7 +1260,8 @@ one of them lacks something else, waiting for the `assigned` person, `starting`,
 started; null while the hub has sent no attention record; for `pull` the field `agent_reason` names what is missing for the
 pull request furthest from its merge: `pull_late_` and the cause (the hub did not start its review or light checks in
 time, an error of the hub: `silent`, `change_unread`, `merge_unknown`, `carry_pending`, `light_missing`,
-`review2_unread`), `pull_draft`, `pull_conflict`, `pull_checks_red`, `pull_review_defects`,
+`review2_unread`), `pull_many_rounds` (it does not converge), `pull_job_again` (its job came again and again without a
+result), `pull_draft`, `pull_conflict`, `pull_checks_red`, `pull_review_defects`,
 `pull_review_missing`, `pull_checks_missing`, `pull_checks_running`, `pull_person`, `pull_held`, `pull_undecided`,
 `pull_unread`, or `pull_hub_merge` when the hub merges it by itself) -, the record's next step (`next_action`:
 `answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, `urgency`, or null), the step of a
@@ -1574,7 +1575,8 @@ organization's core repositories - every open pull request of every author, open
 One call answers it within a second; you need no GitHub token and never ask GitHub per repository.
 Open pull requests are those from a feature branch into `develop` (the default branch where
 there is none); release pull requests (head `develop` or `staging`) are not counted and appear only with `--release` or `--class release`.
-A red CI on `develop` or `staging` (`blocked`) blocks every merge there.
+`blocked` names a repository whose `develop` or `staging` is red by the hub's verdict; it holds no merge.
+`light` of a branch says since when it is red and why, with the first red commit, the last good one and the pull requests in question, as far as the hub knows them (ADR-4679).
 Each repository names its newest read and the hub's reader state: `ok`, `throttled` with `reset_at`, or
 `not_configured` (the hub's GitHub App is not set up, so nothing is read).
 `repo overview` reads no switch; only `repo watch`, the watched list of ADR-1035 that ADR-1137 retires, still ends as

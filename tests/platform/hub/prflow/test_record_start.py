@@ -1208,6 +1208,51 @@ def test_a_recovery_sends_nothing_when_its_missing_workflow_appears_while_it_is_
     assert [row[0] for row in ended] == ["stale"]  # the next pass judged it on the new facts
 
 
+def test_a_second_start_sends_nothing_when_another_run_appears_while_it_is_judged(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second start after a time limit is judged on facts whose only red run the limit ended, and a build that found
+    another run is kept before the write is chosen. Red before: the second start compared no builds, so it sent every
+    workflow beside that run."""
+    on = features.Switches("local", frozenset({features.RECORDS_DECIDE, features.HUB_PR_ORCHESTRATION}))
+    monkeypatch.setitem(globals(), "FLOW", on)  # the passes of this module read it
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, AGENT)
+    led(owner, scene)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), on, now=now)
+    dispatcher = Dispatching(listed=LISTED)
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=60)
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " VALUES (%s, %s, %s, %s, 'check_run', 'unit', 'completed', 'cancelled', 41, now())",
+        (uuid7(), scene.org, scene.repo, HEAD),
+    )
+    _facts(owner, scene, checks="failure", red_checks=True, light_missing=False)
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s",
+        (json.dumps({"check_details": {"not_started": [], "helpers": [], "time_limit": [41]}}), scene.repo),
+    )
+    at = now + timedelta(seconds=120)
+    jobs.sweep(SimpleNamespace(pool=hub_pool, clock=lambda: at, config=SimpleNamespace(features=on)))
+    assert _kinds(owner) == {"ci_dispatch": 1, "ci_recover": 1}  # the second start is planned
+
+    def appears() -> None:
+        _facts(owner, scene, checks="pending", light_missing=False)
+
+    change, deciding = [appears], dispatch._deciding
+    monkeypatch.setattr(dispatch, "_deciding", lambda row: Between(deciding(row), change))
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=150, last=270)
+    assert change == []  # the facts changed during the check
+    assert [write.kind for write in dispatcher.writes] == ["ci_dispatch"]
+    ended = owner.execute(
+        "SELECT r.outcome FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run r ON r.key = i.key"
+        " WHERE i.repo_id = %s AND i.kind = 'ci_recover'",
+        (scene.repo,),
+    ).fetchall()
+    assert [row[0] for row in ended] == ["stale"]  # the next pass judged it on the new facts
+
+
 @pytest.mark.parametrize("repo", [AGENT, APP])
 def test_a_refusal_by_the_rate_limit_after_starts_that_expired_is_sent_once_the_quota_is_back(
     writer: psycopg.Connection[Any],
