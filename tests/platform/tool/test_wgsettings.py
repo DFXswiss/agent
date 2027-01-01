@@ -584,6 +584,10 @@ def test_a_refused_publication_fails_every_command_that_saves(
         assert "The person who made the newest save, or their connected agent with full access, runs" in text
         assert "Everybody else with write access to the workgroup" in text
         assert SAVE_AGAIN in text
+    elif reason == "not_settings_author":
+        # the author's publication is refused too for a save that names no constraints: the text names the fresh save
+        assert "unless the hub answers that with `settings_event_unbound`" in text
+        assert "only a fresh save, yours or theirs, publishes any" in text
     elif reason == "constraints_not_of_event":
         # the same command sends the same constraints again, so the text names what changes the answer
         assert "update `agent-platform` first" in text

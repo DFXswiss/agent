@@ -366,8 +366,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "somebody else's. Save the settings again as your own, which makes you the author of a new event and "
         "publishes it: `agent-platform wg settings --wg <wg_id> --pr-draft-default <true|false>` with the present "
         "value changes nothing else. A person with write access to the workgroup and their connected agent with full "
-        "access do this alike, so nobody else is needed; the author of this save, or their agent, may instead run "
-        "`agent-platform wg settings publish --wg <wg_id>`."
+        "access do this alike, so nobody else is needed. The author of this save, or their agent, may instead run "
+        "`agent-platform wg settings publish --wg <wg_id>`, unless the hub answers that with "
+        "`settings_event_unbound`: then the save names no merge constraints, the hub sets none for it from anybody, "
+        "and only a fresh save, yours or theirs, publishes any."
     ),
     ("constraints_unpublished", "constraints_not_of_event"): (
         "The hub sets for a save of the workgroup settings (event `seq`) only the merge constraints that save was "
