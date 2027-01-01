@@ -1419,6 +1419,15 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the figures of a person's subscriptions a small view shows, computed from the subscriptions, their"
             " readings and their use by the job subscriptions.overview (20261230190000_subscription_overview)",
         ),
+        "alert_state": (
+            "3c",
+            "the states of the alert rules, computed by the job alerts.evaluate from the hub's own figures and the"
+            " devices' samples (ADR-4754)",
+        ),
+        "alert_input": (
+            "3c",
+            "measured values the job alerts.evaluate keeps while a window of an alert rule reads them (ADR-4754)",
+        ),
         "list_total": (
             "3c",
             "the totals of the device lists and of a workgroup's outdated VMs, counted from device, org_member,"
