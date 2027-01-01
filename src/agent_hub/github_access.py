@@ -920,7 +920,8 @@ def linked_client_for(config: Any) -> GitHubApp | None:
 def covered_client_for(config: Any) -> GitHubApp | None:
     """The read client of the covered repositories of ADR-4518 (`agent_hub.pulls.covered.reader`): as
     `linked_client_for`, bound to every repository the installation reaches (`Scope.reaches`), with the same token of
-    exactly the reads. Only the job `pulls.covered_read` takes it, for what a list shows; None as `client_for`."""
+    exactly the reads. Only the jobs `pulls.covered_read` and `pulls.lives` take it, for what a list and a chart show;
+    None as `client_for`."""
     _made(config)
     scope = _Process.scope
     return None if scope is None else _client(scope.reaches)

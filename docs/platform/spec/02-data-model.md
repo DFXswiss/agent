@@ -3123,6 +3123,27 @@ The backup exports none of them: a restored hub projects its audit again.
     A figure that fell to nothing and those of a reach no member has any more are removed.
     After a change of access the job `coordinator.readers`, woken by the signal `log.appended`, counts the table at once.
     Derived (§2.10, class `3c`) and in no export: a restored hub counts it again.
+- Table: `pull_life` **(new, ADR-1516 section 17)**
+  - Columns: PK (`repo_id`, `number`), `org_id`, `created_at`, `opened` timestamptz[], `closed` timestamptz[], `ended_at` NULL, `task_id` NULL, `stored_at`; writer grants SELECT, INSERT, UPDATE, DELETE
+  - Keys: index (`repo_id`, `ended_at`) (`pull_life_ended`)
+  - Notes: when a pull request of a counted repository was open (hub migration `20261231104300_pull_course`, as the next three tables): `opened` holds its creation and each reopening, `closed` the end of each of these times, one fewer while it is open.
+    Written by the job `pulls.lives` from GitHub and by the job `pulls.course` from the hub's own rows (`agent_hub.pulls.lives`).
+    `repo_id` is a row of `core_repo` or `covered_repo`; `task_id` counts only where the hub keeps no row of the pull request itself.
+    The four tables are derived (§2.10, class `3c`) and in no export: a restored hub reads and counts them again.
+- Table: `pull_life_repo` **(new, ADR-1516 section 17)**
+  - Columns: `repo_id` PK, `org_id`, `read_at` NULL, `due_at`, `counted_at`, `failure` NULL (a code), `failed_at` NULL (only with `failure`), `github_id` NULL, `held_since` NULL; writer grants SELECT, INSERT, UPDATE
+  - Notes: when GitHub last answered all pull requests of the repository that changed within 31 days (null while its past is not known), when that is read again, and when the repository last counted.
+    `failed_at` is the time of the first read that failed since the last one that did not, and `held_since` the time since which the budget of requests to GitHub holds the read that is due.
+    `github_id` is GitHub's ID of the repository the read answered for: once the row of the repository names another one, its past is not known and the next read deletes the former rows of `pull_life`.
+- Table: `pull_course` **(new, ADR-1516 section 17)**
+  - Columns: `org_id` PK, `repos` uuid, `wgs` uuid[], `reaches` uuid[], `ends_at`, `ready`, `built_at`, `reads` uuid; writer grants SELECT, INSERT, UPDATE
+  - Notes: which repositories the lines count (`repos`, a value made of their IDs), for which reaches, and their newest slot; `ready` is false while the past of a counted repository is not known.
+    `reads` is a value made of the newest read of each repository: a pass that finds another one counts again.
+- Table: `pull_course_line` **(new, ADR-1516 section 17)**
+  - Columns: `id` PK, `org_id`, `reach` uuid, `who`, `age` (`all`, `24h`, `3d`, `7d`), `points` integer[] (1,440), `stored_at`; writer grants SELECT, INSERT, UPDATE, DELETE
+  - Keys: UNIQUE (`org_id`, `reach`, `who`, `age`) (`pull_course_line_once`)
+  - Notes: the open pull requests of one filter at the start of each slot of 30 minutes up to `pull_course.ends_at`, written by the job `pulls.course` (`agent_hub.pulls.course`); `reach` and `who` as in `core_pull_person_figure`.
+    A line that is 0 throughout has no row; one nothing counts for any more is deleted.
 - Table: `core_pull_open_slot` **(new, ADR-1516 section 13)**
   - Columns: PK (`org_id`, `slot`), `state` (`complete`, `partial`, `missing`), `state_aged` (the same for the figures by age, `absent` for a complete slot from before them); writer grants SELECT, INSERT; append-only (`hub.refuse_change()`)
   - Notes: each slot of the chart, settled once by the job `pulls.open_history` from `core_pull_open_snapshot`, also one without a snapshot.
