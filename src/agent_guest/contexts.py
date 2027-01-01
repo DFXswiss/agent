@@ -1016,9 +1016,9 @@ class Unsaved:
     a repository directory whose blob is not the one of its path in the tree, or that git does not track (an untracked
     ``REBUILDABLE`` directory excepted), is ``changed``, and so is one with the same blob whose execute bit differs or
     that is a link by now, where the request names the tree's ``executable`` files (ADR-4681 section 8); a path of the
-    tree the directory no longer has is ``deleted``; a file outside every repository directory is ``outside`` (``bundles/<owner>/<name>/git.bundle`` of
-    ``github.bundle`` and ``REBUILDABLE`` directories excepted); an entry the walk could not read is ``unread`` (a
-    tracked one is never ``deleted``)."""
+    tree the directory no longer has is ``deleted``; a file outside every repository directory is ``outside``
+    (``bundles/<owner>/<name>/git.bundle`` of ``github.bundle`` and ``REBUILDABLE`` directories excepted); an entry the
+    walk could not read is ``unread`` (a tracked one is never ``deleted``)."""
 
     def __init__(self, trees: list[Tree]) -> None:
         self.trees = {tree.dir: tree for tree in trees}
