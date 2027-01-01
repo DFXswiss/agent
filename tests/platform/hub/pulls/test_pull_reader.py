@@ -483,7 +483,7 @@ def test_a_read_that_began_before_a_delivery_wrote_the_pull_request_writes_nothi
     `pull_request` delivery wrote the row (`read_at` the hub's time of the hand-off, `written_by` `delivery`) wrote its
     older answer over it; after a repository was replaced under its name that answer can be the old pull request of
     the number, whose author and creation time then counted for the new one. Reads are ordered by when they began: the
-    older read writes nothing, is no read its reconciliation counts (`Reader.refused`) and is queued again
+    older read writes nothing, is no read its reconciliation counts (`Reader.overtaken`) and is queued again
     (`store.Written.refused`): a reconciliation's read as `reconcile`, a read that is no reconciliation's as
     `pull_request`. Red on develop at 12dfc55b: the row took the older answer's title and author."""
     scene.run()
@@ -499,7 +499,7 @@ def test_a_read_that_began_before_a_delivery_wrote_the_pull_request_writes_nothi
     found = scene.pull(11, "title, author, read_at, written_by")
     assert tuple(found) == ("Replaced", "newcomer", delivered, "delivery"), "the older read wrote over the delivery"
     assert changed is False
-    assert Key.pull(repo.id, 11) in scene.reader.refused, "the refused read would count for its reconciliation"
+    assert Key.pull(repo.id, 11) in scene.reader.overtaken, "the refused read would count for its reconciliation"
     scene.clock.advance(3600)  # past the queue's least interval between two reads of a key
     again = [item for item in scene.reader.queue.take(1000) if item.key == Key.pull(repo.id, 11)]
     assert [(reason in item.reasons) for item in again] == [True], "the refused read was not queued again"

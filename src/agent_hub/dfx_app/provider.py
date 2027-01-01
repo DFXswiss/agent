@@ -156,7 +156,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub import github_calls, github_echo
 from agent_hub.deliveryledger import listing as ledger_listing
-from agent_hub.dfx_app import boundary, ci_checks, display, release_pull, results
+from agent_hub.dfx_app import base_take, boundary, ci_checks, display, release_pull, results
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
 from agent_hub.dfx_app.pending import Pending
@@ -237,11 +237,16 @@ WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     # the release pull request of a repository whose checks the platform runs (ADR-1316 P11a), only in the bodies of
     # `release_pull.allowed`
     "pull.release": release_pull.WRITES,
+    # GitHub's merge of the base into the head of a pull request (#4680), only in the body of `base_take.allowed`
+    "pull.base": base_take.WRITES,
 }
 """The only write paths (below `/repos/<owner>/<name>/`) each operation may send; an operation not named writes
 nothing. `tests/platform/hub/dfx_app/test_identity_file.py` keeps this table and `dfx_app.json` in step."""
 TEXT_ONLY = frozenset({"pull.text"})
 """The operations whose write carries exactly the one field `body` (`ScopedClient._check_write`, `body_refused`)."""
+CHECKED = frozenset({"pull.base"})
+"""The operations whose write is refused `authorization_missing` without a check that runs right before the send
+(`ScopedClient.request`): the hub's order may end while the token is minted (ADR-1660 section 4)."""
 RELEASE_CONTEXTS = frozenset({"release record / release review", "release record / Cloudflare security review"})
 """The commit statuses the release gates of the repositories read as the results of the two reviews of a release: only
 the operation `status.release` writes them, and it writes nothing else."""
@@ -2002,6 +2007,8 @@ class ScopedClient:
             raise DfxAppError("body_refused")
         if name == "pull.release" and not release_pull.allowed(body):
             raise DfxAppError("body_refused")
+        if name == "pull.base" and not base_take.allowed(body):
+            raise DfxAppError("body_refused")
         if name == "measuring.results" and not self._results.allowed(method, rest, body):
             raise DfxAppError("body_refused")
         self._check_named(method, body)
@@ -2030,10 +2037,14 @@ class ScopedClient:
         json: Any = None,
         params: Mapping[str, str | int] | None = None,
         etag: str | None = None,
+        check: Callable[[], None] | None = None,
     ) -> Answer:
         """One REST request below the client's repository (module docstring); `etag` makes a `GET` conditional
-        (`If-None-Match`; GitHub's `304` counts against no budget)."""
+        (`If-None-Match`; GitHub's `304` counts against no budget). `check` runs once the token is there, right before
+        the send: what it raises leaves this request unsent. A write of `CHECKED` is refused without one."""
         method = method.upper()
+        if self.operation.name in CHECKED and method != "GET" and check is None:
+            raise DfxAppError("authorization_missing")
         # any write ends the authorization to finish a refresh, whatever becomes of it (`results.Recovery`)
         recovery = None if method == "GET" else self._results.taken()
         if method not in METHODS:
@@ -2045,7 +2056,7 @@ class ScopedClient:
             self._check_pending(recovery)
         elif method != "GET":
             self._check_write(method, rest, json)
-        answer = self._sent(method, path, json=json, params=params, etag=etag if method == "GET" else None)
+        answer = self._sent(method, path, json=json, params=params, etag=etag if method == "GET" else None, check=check)
         if self.operation.name == "measuring.results":
             self._results.took(method, rest, answer.status, answer.data)
         if recovery is not None:
@@ -2081,17 +2092,21 @@ class ScopedClient:
         json: Any = None,
         params: Mapping[str, str | int] | None = None,
         etag: str | None = None,
+        check: Callable[[], None] | None = None,
     ) -> Answer:
         """One request with the token of the client's key. GitHub carries out nothing of a request it answers with
         `401`: the token is dropped and the same request sent once more with a new one, as the merge writer does
-        (`agent_hub.merging.github_writer`); a second `401` is `unauthorized`."""
+        (`agent_hub.merging.github_writer`); a second `401` is `unauthorized`. A request with a `check` is not sent
+        again here: one check allows one send, so its caller judges and orders it anew."""
         provider = self._provider
-        for last in (False, True):
+        for last in (check is not None, True):
             try:
                 token = provider._token(self._key)
             except DfxAppError as error:  # whatever happened to the mint, nothing of this request was carried out
                 error.unsent = True
                 raise
+            if check is not None:
+                check()
             status, headers, body = provider._send(
                 method,
                 path,

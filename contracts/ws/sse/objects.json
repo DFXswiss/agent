@@ -645,12 +645,56 @@
           "$ref": "#/$defs/frame_direct_message"
         },
         {
+          "$ref": "#/$defs/frame_ci_waits"
+        },
+        {
           "$ref": "#/$defs/frame_org"
+        },
+        {
+          "$ref": "#/$defs/frame_platform_alerts"
         },
         {
           "$ref": "#/$defs/frame_platform_ops_sources"
         }
       ]
+    },
+    "data_platform_alerts": {
+      "type": "object",
+      "description": "the hub evaluated the platform's alert rules (ADR-4754): with `changed` reload GET /v1/platform/alerts, else the listed states hold until `stale_at`",
+      "properties": {
+        "evaluated_at": {
+          "$ref": "../../common.json#/$defs/time"
+        },
+        "stale_at": {
+          "$ref": "../../common.json#/$defs/time"
+        },
+        "changed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "evaluated_at",
+        "stale_at",
+        "changed"
+      ],
+      "additionalProperties": false
+    },
+    "frame_platform_alerts": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "platform_alerts"
+        },
+        "data": {
+          "$ref": "#/$defs/data_platform_alerts"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
     },
     "data_platform_ops_sources": {
       "type": "object",
@@ -812,6 +856,44 @@
         },
         "data": {
           "$ref": "#/$defs/data_repo_overview"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "data_ci_waits": {
+      "type": "object",
+      "description": "the checks of the task that wait for a device changed (CI-WAITS): reload GET /v1/tasks/{task}/ci-runs",
+      "properties": {
+        "org_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "org_id",
+        "wg_id",
+        "task_id"
+      ],
+      "additionalProperties": false
+    },
+    "frame_ci_waits": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "ci_waits"
+        },
+        "data": {
+          "$ref": "#/$defs/data_ci_waits"
         }
       },
       "required": [

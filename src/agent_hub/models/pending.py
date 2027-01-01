@@ -31,7 +31,8 @@ the order they were opened (`pos`), so the facts of one push are decided in thei
 request of its own and shares no push with another row. One earlier row does change what a first decision finds: a
 stored own login ends the blocks of the former one only in its own row (`occasions.credential_sessions`). The child's
 lane ends those blocks itself before it decides the child, also those of a login stored after the child was requested
-(`_stored_logins`); the row stays open for the sessions it names.
+(`_stored_logins`); the row stays open for the sessions it names. When such a login cannot be looked at, the child waits
+for one more try, so a passing failure does not decide it by a block that is over; a lasting one holds it no longer.
 
 **No work twice.** Each lane has one drain at a time in a hub process (`_DRAINS`): the job leaves a lane alone while the
 worker drains it, so no row is decided by both. Every row of one read was committed with its fact before that read, so
@@ -392,15 +393,18 @@ def _stored_logins(
     *,
     seen: occasions.Seen,
     wait_ms: int | None,
-) -> None:
+) -> bool:
     """End the blocks that the logins the owner of `child` stored until now end (module docstring, "Two lanes"), none
     of them at a time before its store. Their rows stay open; the end of a block is written once, whoever comes
-    first."""
+    first. False when one of them could not be looked at (logged)."""
     with connection.transaction():
         found = [Pending(*row) for row in connection.execute(_STORED, (child.user_id,)).fetchall()]
+    done = True
     for stored in found:
         at = max(now, stored.requested_at)
-        _find(context, connection, stored, at, verified, seen=seen, wait_ms=wait_ms)
+        if _find(context, connection, stored, at, verified, seen=seen, wait_ms=wait_ms) is None:
+            done = False
+    return done
 
 
 def _decide_session(
@@ -463,8 +467,14 @@ def decide(
     now = max(row.requested_at, context.clock() - timedelta(seconds=GRACE_SECONDS))
     seen = occasions.Seen() if seen is None else seen
     done: list[UUID] = []
-    if row.trigger == access.CHILD:
-        _stored_logins(context, connection, row, now, verified, seen=seen, wait_ms=wait_ms)
+    if (
+        row.trigger == access.CHILD
+        and not _stored_logins(context, connection, row, now, verified, seen=seen, wait_ms=wait_ms)
+        and row.attempts == 0
+    ):
+        with _transaction(connection, wait_ms):
+            connection.execute(_FAILED, (retry_at(context.clock(), 1), row.pos))
+        return done
     asked_now = _find(context, connection, row, now, verified, seen=seen, wait_ms=wait_ms)
     found, failed = asked_now or [], asked_now is None
     if row.occasion == CREDENTIAL:

@@ -36,8 +36,9 @@ organization that is not private the person who created it, while that person is
   reachable from the head and not in the default branch was made by a task of such a person: the recorded push of the
   head names its boundary commits (`hub.core_head_write`, `agent_hub.automerge.heads`), each of them is itself such a
   proven head (`hub.core_head_chain`), and no task of anybody else wrote to the branch since `RESOLVE_WINDOW` before it
-  was opened. The absence of a record of somebody else proves nothing; a commit of anybody else stops the proof wherever
-  it sits, whatever the branch's heads were in between. The merge is written for exactly the head decided (`sha` of
+  was opened. The hub records its own merge of the base itself, once it proved it (`agent_hub.automerge.takenin`). The
+  absence of a record of somebody else proves nothing; a commit of anybody else stops the proof wherever it sits,
+  whatever the branch's heads were in between. The merge is written for exactly the head decided (`sha` of
   GitHub's merge), so a head that moves meanwhile is never merged under the proof of the one before.
 - **Outside the core repositories** it never holds (`OUTSIDE`): the hub keeps no record of the heads a branch had there,
   so it cannot prove that nobody else committed below the present head.

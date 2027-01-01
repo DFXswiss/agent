@@ -489,6 +489,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per person: the newest figures of the person's subscriptions a small view shows (ADR-4570,"
             " 20261230190000_subscription_overview)",
         ),
+        "alert_state": (
+            "latest",
+            "one row per alert rule and per series of a rule that was ever not in order: its newest state (ADR-4754)",
+        ),
+        "alert_input": (
+            "retention",
+            "the past values the alert rules compare with; the job alerts.evaluate removes those older than the longest"
+            " window of their metric, at most 26 hours (ADR-4754)",
+        ),
         "list_total": (
             "latest",
             "at most two rows per workgroup and one per organization: the newest totals of their device lists"
@@ -824,7 +833,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pull_person_wait": ("entity", "at most one per pull request the hub keeps, an ended one kept (E-66)"),
         "core_merge_rule": ("entity", "at most 100 per org: when the hub merges, one per repository and base"),
         "org_merge_owner": ("entity", "at most 100 per org: whose pull requests the hub merges at once (E-66)"),
-        "core_head_write": ("record", "one per succeeded push or rebase in a core repository: its head (ADR-695)"),
+        "core_head_write": ("record", "one per push, rebase or base merge of the hub in a core repository (ADR-695)"),
         "core_default_head": (
             "record",
             "one per delivered push to a listed core repository's default branch, and one per read that added a head"
@@ -1048,6 +1057,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "merge_request": (
             "entity",
             "one per merge a person or the hub asked for, at most one live per pull request (ADR-1660)",
+        ),
+        "base_take": (
+            "record",
+            "one per head and base tip the hub merged the base into, at most three in a row until somebody pushes to"
+            " the pull request (ADR-1660 section 4)",
         ),
         "ci_start": (
             "entity",
@@ -1539,7 +1553,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " decided otherwise); readers load one ticket's placements, the live and stopped ones of one target or"
             " probe a session's on one device (indexes work_placement_live, work_placement_target,"
             " work_placement_session); a source's list, once a minute per device, reads its running and stopped ones"
-            " and changes at most 100 (workplace.store.held, by work_placement_live or work_placement_target)",
+            " and changes at most 100 (workplace.store.held, by work_placement_live or work_placement_target); the"
+            " start failures read the ones of a target that started and were given up in the last 30 minutes"
+            " (scheduler.health.PLACED_SQL, by work_placement_given_up)",
         ),
         "vm_image_build": (
             "record",
