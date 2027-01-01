@@ -56,9 +56,11 @@ from tests.platform.hub.measured import measured as figure
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.quiet import quiet
 
-SWEEP_WORK = lists.NAME
-NAMED_WORK = lists.NAMED_NAME
-"""The rows `WORK <name>` of the response times (`measured-work.csv`): each takes the slowest of its figures."""
+SWEEP_WORK = "models.lists"
+NAMED_WORK = "models.lists_named"
+"""The rows `WORK <name>` of the response times (`measured-work.csv`): each takes the slowest of its figures. They are
+the names of the two jobs, written out because `tests/platform/test_response_times.py` reads them in this file."""
+assert (SWEEP_WORK, NAMED_WORK) == (lists.NAME, lists.NAMED_NAME)
 TRIES = 20
 ORGS = 20_000
 """Organizations beside the scene's: every second one private with one person, the others with three and a device."""
