@@ -345,7 +345,8 @@ def kept_differs(shown: dict[str, Any], answer: dict[str, Any]) -> bool:
     ):
         return False
     named = {name: kept[name] for name in ("merge_criteria", "separate_duties", "protected_branches") if name in kept}
-    if not isinstance(named.get("merge_criteria", {}), dict) or not isinstance(named.get("protected_branches", []), list):
+    criteria, patterns = named.get("merge_criteria", {}), named.get("protected_branches", [])
+    if not isinstance(criteria, dict) or not isinstance(patterns, list):
         return False
     theirs = constraints_body(named, shown["seq"], shown["event_id"])
     return theirs != constraints_body(shown["settings"], shown["seq"], shown["event_id"])
