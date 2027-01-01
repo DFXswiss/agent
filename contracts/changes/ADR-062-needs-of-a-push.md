@@ -25,8 +25,8 @@ From now on such a hub refuses the whole push, and no receipt of the item exists
 - `agent_runner.sync.push` names `ticks` on a push that holds a combined `runtime` item.
 - After a `400 request_invalid` to such a push it asks for the hub's position (`GET /v1/device/state`).
   - A combined item at or below the position was stored by the hub that took it: it goes again without `needs` and is answered `replayed`.
-  - A combined item above it was never stored: `agent_runner.sync.outbox.divide` replaces it by an item per measurement.
-    The first keeps the number, the others follow behind the last item, so no other item changes its number.
+  - A combined item above it is divided (`agent_runner.sync.outbox.divide`): its first measurement goes under its number, and the others follow as new items once the hub acknowledged the first, so no other item changes its number.
+  - When the hub holds another body under that number (`409 origin_seq_conflict`), a push still under way stored the combined item after all: the item gets its combined body back, is answered `replayed`, and nothing follows.
 
 ## Compatibility
 

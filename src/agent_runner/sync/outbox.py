@@ -53,7 +53,11 @@ last item once the first item can be sealed; `discard` drops a queue whose scope
 caller writes the audit, `sync.reconcile`). Every change of the queues runs under the outbox lock.
 
 An item with a number keeps its body, with one exception: a combined item that a hub gone back to an older version
-cannot read is divided (`divide`), and only one that hub confirmed it does not have.
+cannot read, and says it does not have, is divided (`divide`). Its first part takes the number, and the row keeps the
+combined body in `sealed`, which no other item but an event uses. So the row itself says what the number held before,
+across a restart and a renumbering. Once the hub acknowledged the first part, the others follow (`follow`); when the
+hub holds another body under the number, a push that was under way while the two hubs changed places stored the
+combined item after all, and the row gets it back (`undivide`): none of the other parts was ever written then.
 """
 
 from __future__ import annotations
@@ -97,6 +101,11 @@ class StoredItem:
     item_kind: str
     body: dict[str, Any]
     sealed: dict[str, Any] | None
+
+    @property
+    def divided(self) -> bool:
+        """The item is the first part of a combined one whose other parts are still to follow (`divide`)."""
+        return self.item_kind != EVENT and self.sealed is not None
 
 
 @dataclass(frozen=True)
@@ -651,29 +660,74 @@ async def divide(
     hub_last: int,
     parts_of: Callable[[dict[str, Any]], list[dict[str, Any]]],
 ) -> int:
-    """Replace each item of `item_kind` the hub never stored (above `hub_last` and `pushed_origin_seq`) that `parts_of`
-    divides into several by these parts: the first takes the item's number, the others follow behind the last item, in
-    their order. No number is given to another item, so a position read before (`head`) still covers what it covered.
-    Caller's transaction, under the outbox lock; returns the number of items divided. `CryptoError` for a stored item
-    that does not open."""
+    """Give each item of `item_kind` the hub does not have (above `hub_last` and `pushed_origin_seq`) that `parts_of`
+    divides into several the body of its first part, and keep the combined one beside it (module docstring). No number
+    is given to another item, so a position read before (`head`) still covers what it covered. Caller's transaction,
+    under the outbox lock; returns the number of items divided. `CryptoError` for a stored item that does not open."""
     await _lock(conn)
     floor = max(await pushed_origin_seq(conn) or 0, hub_last)
     cur = await conn.execute(
         "SELECT origin_seq, body_ct FROM runner.outbox WHERE origin_seq > %s AND item_kind = %s ORDER BY origin_seq",
         (floor, item_kind),
     )
-    divided, behind = 0, list[tuple[str, dict[str, Any], bytes]]()
+    divided = 0
     for seq, blob in await cur.fetchall():
-        parts = [check_item(item_kind, part) for part in parts_of(open_item(storage_key, seq, item_kind, bytes(blob)))]
-        if len(parts) < 2:
-            continue
-        first = seal_local(storage_key, "outbox", outbox_context(seq, item_kind), _json(parts[0]))
-        await conn.execute("UPDATE runner.outbox SET body_ct = %s WHERE origin_seq = %s", (first, seq))
-        behind += [(item_kind, part, _json(part)) for part in parts[1:]]
-        divided += 1
-    if behind:
-        await write(conn, storage_key, behind)
+        combined = open_item(storage_key, seq, item_kind, bytes(blob))
+        parts = parts_of(combined)
+        if len(parts) > 1:
+            await _set_body(conn, storage_key, (seq, item_kind), parts[0], combined)
+            divided += 1
     return divided
+
+
+async def _set_body(
+    conn: AsyncConnection[Any],
+    storage_key: bytes,
+    item: tuple[int, str],
+    body: Mapping[str, Any],
+    combined: Mapping[str, Any] | None,
+) -> None:
+    """Give the item `(origin_seq, item_kind)` another body, with the combined one it is the first part of."""
+    blob = seal_local(storage_key, "outbox", outbox_context(*item), _json(body))
+    kept = None if combined is None else Jsonb(dict(combined))
+    await conn.execute("UPDATE runner.outbox SET body_ct = %s, sealed = %s WHERE origin_seq = %s", (blob, kept, item[0]))
+
+
+async def _combined(conn: AsyncConnection[Any], origin_seq: int) -> tuple[str, dict[str, Any]] | None:
+    """The kind and the combined body of a divided item, None when the item is none (any more)."""
+    cur = await conn.execute(
+        "SELECT item_kind, sealed FROM runner.outbox WHERE origin_seq = %s AND item_kind <> %s AND sealed IS NOT NULL",
+        (origin_seq, EVENT),
+    )
+    row = await cur.fetchone()
+    return None if row is None else (str(row[0]), dict(row[1]))
+
+
+async def follow(
+    conn: AsyncConnection[Any],
+    storage_key: bytes,
+    origin_seq: int,
+    parts_of: Callable[[dict[str, Any]], list[dict[str, Any]]],
+) -> int:
+    """Write the other parts of a divided item behind the last item, once: the row forgets the combined body with it.
+    In the transaction that stores the hub's acknowledgement of the first part; returns their number."""
+    await _lock(conn)
+    found = await _combined(conn, origin_seq)
+    if found is None:
+        return 0
+    item_kind, combined = found
+    others = [check_item(item_kind, part) for part in parts_of(combined)[1:]]
+    await write(conn, storage_key, [(item_kind, part, _json(part)) for part in others])
+    await conn.execute("UPDATE runner.outbox SET sealed = NULL WHERE origin_seq = %s", (origin_seq,))
+    return len(others)
+
+
+async def undivide(conn: AsyncConnection[Any], storage_key: bytes, origin_seq: int) -> None:
+    """Give a divided item its combined body back (module docstring). Caller's transaction, under the outbox lock."""
+    await _lock(conn)
+    found = await _combined(conn, origin_seq)
+    if found is not None:
+        await _set_body(conn, storage_key, (origin_seq, found[0]), found[1], None)
 
 
 async def stored(conn: AsyncConnection[Any], origin_seq: int) -> bool:

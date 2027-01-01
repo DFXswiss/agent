@@ -103,8 +103,10 @@ device can therefore neither cause nor avoid a charge.
   A push that holds a combined item therefore names what it needs (`needs`), and an older hub refuses the whole push without a receipt.
   The runner then asks for the hub's position.
   A combined item up to it was charged by the hub that took it, and is not sent in another form.
-  One above it was never stored and is divided: its first tick keeps the number, the others follow behind the last item.
-  Should the hub hold another body under that number after all, the push stops (`origin_seq_conflict`) instead of charging the item twice.
+  One above it is divided: its first tick goes under its number, and the others follow as new items only once the hub acknowledged the first.
+  Both hubs may run for a moment, so a push still under way may store the combined item behind that position.
+  The first tick then meets another body under its number (`origin_seq_conflict`), none of the others was sent, and the item gets its combined body back: `replayed` proves that it was charged.
+  The runner keeps this in the item's row of the outbox, so a restart changes nothing.
   An item is written when it covers 120 s, and at the tick that does not continue it (another person, capacity, booking or number of sharers, a session that let go of the VM, a stopped VM, metering switched off).
   The tick that reaches a full UTC hour is an item of its own, so no combined item spans two hours or two days.
   The first interval of a dedicated Mac is written at once, because it starts a workgroup's booking.

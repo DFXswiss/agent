@@ -73,8 +73,8 @@ intervals of a tick are therefore kept in `runner.billing_item` and combined (`_
 
 The order of the outbox is untouched: an item gets its number when it is written, like every other one, and nothing
 that has a number is moved, combined or passed. The hub may hold an item it has not acknowledged yet, and another body
-under its number is an `origin_seq_conflict`, which ends the push. Only a combined item that an older hub confirmed it
-does not have is divided: its first tick keeps the number, the others follow behind the last item. A `runtime`
+under its number is an `origin_seq_conflict`, which ends the push. Only a combined item that an older hub says it
+does not have is divided: its first tick keeps the number, the others follow once the hub acknowledged it. A `runtime`
 item may arrive after later reports of its session: the hub asks only that the session exists, and takes the time of
 the runtime from the item.
 
