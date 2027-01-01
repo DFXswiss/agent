@@ -349,26 +349,44 @@ def _status(writes: Writes, turn: Turn, entry: Entry, url: str) -> None:
         _keep(connection, turn.head, entry)
 
 
+def _beside(writes: Writes, turn: Turn, entry: Entry, url: str) -> NotShown | None:
+    """The commit status of the entry where one is owed; the refusal of it that holds up no check run."""
+    if not turn.stale(entry):
+        return None
+    try:
+        _status(writes, turn, entry, url)
+    except NotShown as error:
+        if error.code == RATE_LIMITED:
+            raise
+        return error
+    return None
+
+
 def _say(writes: Writes, turn: Turn, target: Target) -> None:
     """Every write the head owes; `Later` or `NotShown` at the first that does not get through. A status GitHub refuses
-    holds up no check run, so it is told last."""
+    holds up no check run, so it is told last. A creation nothing proves anything about (`checkruns.UNPROVEN`) holds up
+    its own name and the aggregate, which comes last and says no more than the checks do; the other checks go on, and
+    so do the ends of the ones the head no longer names."""
     refused: NotShown | None = None
+    held: NotShown | None = None
     for entry in turn.entries:
+        if held is not None and entry.context == texts.AGGREGATE:
+            break
         if turn.ahead(entry) is not None:
-            checkruns.show(writes, target, entry, turn.of(entry.context), create=not turn.late)
-        if turn.stale(entry):
             try:
-                _status(writes, turn, entry, target.url)
+                checkruns.show(writes, target, entry, turn.of(entry.context), create=not turn.late)
             except NotShown as error:
-                if error.code == RATE_LIMITED:
+                if error.code != checkruns.UNPROVEN:
                     raise
-                refused = error
+                held = error
+                continue
+        refused = _beside(writes, turn, entry, target.url) or refused
     named, gone = {entry.context for entry in turn.entries}, turn.gone
-    for run in gone:
-        checkruns.retire(writes, target, run)
-    for run in turn.owed:
-        if run.name not in named and run not in gone:
-            checkruns.end(writes, target, run)
+    held = checkruns.each(gone, lambda run: checkruns.retire(writes, target, run)) or held
+    left = [run for run in turn.owed if run.name not in named and run not in gone]
+    held = checkruns.each(left, lambda run: checkruns.end(writes, target, run)) or held
+    if held is not None:
+        raise held
     if refused is not None:
         raise refused
 
@@ -406,7 +424,8 @@ def write(context: Any, *, led: bool = True) -> int:
     now, records = context.clock(), context.config.features.enabled(RECORDS_DECIDE)
     owing: list[tuple[int, Turn]] = []
     due = _every_due(context, now, records)
-    writes = Writes(context, WRITER[0], live.PACE[0])  # after the read: no start it saw is later than the pass's time
+    # after the read: no start it saw is later than the time of the writes, and none it did not see is before `now`
+    writes = Writes(context, WRITER[0], live.PACE[0], read_at=now)
     for head, turn, rank in due:
         if turn is None:
             _move(context, head, head.post_after, now + AGAIN)

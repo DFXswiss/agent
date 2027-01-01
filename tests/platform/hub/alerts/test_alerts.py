@@ -173,8 +173,8 @@ def test_every_evaluation_reaches_the_admins_and_names_a_change_only_when_there_
     watch.fleet.platform.post({"type": "role_revoke", "subject": former.id, "role": "operator"})
     published.clear()
     for used, changed in ((0.4, True), (0.41, False), (0.95, True), (0.96, False), (0.4, True)):
+        watch.desk.online(watch.shared)  # the platform device reports within `device_online_seconds` of each pass
         figures(watch, f"{USED} {used}")
-        watch.desk.execute("UPDATE hub.device_presence SET last_heartbeat_at = %s", watch.now())  # still connected
         assert evaluate(watch, tmp_path) is changed, used
         sent = frames(published)
         published.clear()
@@ -191,6 +191,12 @@ def test_every_evaluation_reaches_the_admins_and_names_a_change_only_when_there_
                 "changed": changed,
             }
         watch.hub.clock.advance(60)
+    # a minute without a heartbeat of the device: its connection counts as lost, and that is a change of the list
+    figures(watch, f"{USED} 0.4")
+    assert evaluate(watch, tmp_path) is True
+    sent = frames(published)
+    assert sent != []
+    assert all(dict(item.data)["changed"] for item in sent)
 
 
 def test_figures_that_are_too_old_are_no_figures(watch: Watch, tmp_path: Path) -> None:
@@ -296,8 +302,9 @@ def test_the_devices_count_by_their_connection_and_their_fresh_samples(watch: Wa
     assert set(devices().connected) == {shared.id}
 
     watch.sample("device", shared.id, shared)
+    # `hub.vm` has no state `broken`: a VM set aside after a failed restart names it in its sample alone
     broken, running = watch.vm(shared, None), watch.vm(shared, None)
-    watch.sample("vm", broken, shared, state="broken")  # only the runner's samples know this state
+    watch.sample("vm", broken, shared, state="broken")
     watch.sample("vm", running, shared, memory={**MEMORY, "mem_alarms": ["oom"]})
     work = "wvm-0a1b2c3d"
     _, session = watch.session(shared, watch.mine.default_wg)
