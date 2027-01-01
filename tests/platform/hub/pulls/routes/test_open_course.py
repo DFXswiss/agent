@@ -758,7 +758,7 @@ def test_a_changed_count_tells_the_course_whatever_the_frame_answers(
     named: list[UUID | str] = [org, str(org)]
     frames.counted(iter(named))
     assert sent == [named]
-    assert set(frames.take()) == {org}
+    assert set(frames.take()) == {(org, frames.PAGE)}
     frames.counted([])
     assert (woken, frames.take()) == ([frames.COURSE], {})
 

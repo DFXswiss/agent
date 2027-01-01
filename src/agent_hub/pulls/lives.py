@@ -431,12 +431,11 @@ def merged(times: Times | None, kept: Kept, read_at: datetime | None) -> tuple[T
         return Times(kept.created_at, (start,), closed), unknown
     if kept.created_at < times.created_at == times.opened[0]:
         times = Times(kept.created_at, (kept.created_at, *times.opened[1:]), times.closed)
-    if read_at is None:
-        return _alone(times, kept), False
     last = times.ended_at
+    if read_at is None or (last is None and ended is None):
+        return _alone(times, kept), False
     if last is None:
-        if ended is None:
-            return times, False
+        assert ended is not None  # both None returned above
         if times.closed and (ended <= times.closed[-1] or ended < times.opened[-1]):
             return times, ended + SECOND > read_at  # in that second it may have ended once more
         return times._replace(closed=(*times.closed, max(ended, times.opened[-1]))), False
