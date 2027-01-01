@@ -82,7 +82,9 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
    For a noted task that is closed or out of the mode, the job decides the other tasks in the mode that share an open pull request with it, and tells the session of one nobody drives any more ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The way back").
    The flow notes a pull request in the same way once it recorded that the start of its light checks is lost (`ci_lost`, #4824), because no build follows that record.
    So does the end of a merge request, of any origin and also without a link or by a person's cancel (`merging.requests.note_ended`), and a decision that took the outcome of an attempt or stopped a link (`automerge.hubdecide.note_end`).
+   Among those ends are the ones of a person's own release merge (`personacts.settle`) and of the request that gives way to a person's release approval (`release.routes`).
    Each notes the pull request after its commit, so what now holds the merge becomes a job or a wait without a sweep.
+   A transaction that is rolled back ends no request and notes nothing.
    Each pass decides every noted task once, whatever number of its pull requests changed: the first note waits 0.3 seconds for others of the same event.
    A task the job decided less than 0.6 seconds ago waits for the rest of that time, because a push to the base changes the facts of its pull requests one after another.
    A task whose row another transaction holds is tried again after 0.2 seconds, and not before, whatever else wakes the job.

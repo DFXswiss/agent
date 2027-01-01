@@ -13,6 +13,7 @@ import pytest
 
 from agent_hub.alerts import evaluate, inputs, rules
 from agent_hub.alerts.figures import TIMESTAMP, Figures, grouped, increase, labels_of, parse, quantile
+from agent_hub.http import timing
 from agent_hub.mirror import server
 from agent_hub.storage import textfile
 from tests.platform.hub.alerts.support import EPOCH, Hub, cases, expand, replay, rule, tests
@@ -175,7 +176,8 @@ def test_a_counter_without_the_part_of_the_mirror_process_has_no_data(metric: st
 
 def test_the_file_of_the_mirror_process_is_read_by_its_name(tmp_path: Path) -> None:
     assert (server.FILE_NAME, inputs.mirror_text(None), inputs.mirror_text(tmp_path)) == (inputs.MIRROR_FILE, "", "")
-    textfile.write_atomic(tmp_path, server.render(12.5, frozenset({"app"})), name=server.FILE_NAME)
+    body = server.render(12.5, frozenset({"app"}), timing.TIMINGS.snapshot())
+    textfile.write_atomic(tmp_path, body, name=server.FILE_NAME)
     assert "text" not in textfile.LATEST  # the hub's own figures are another text
     found = parse(inputs.mirror_text(tmp_path), rules.SPLIT, inputs.MIRROR_TIMESTAMP)
     assert found is not None
