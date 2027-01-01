@@ -83,12 +83,20 @@ SHOWING = (
 )
 
 
-def _concerned(keys: Keys, *orgs: Any) -> list[Pair]:
+MEMBERS = "SELECT principal_id FROM hub.org_member WHERE kind = 'user' AND org_id = ANY(%s::uuid[])"
+
+
+def _concerned(keys: Keys, *orgs: Any, by_device: bool = False) -> list[Pair]:
     """The pairs a named organization stands for: its own, those of the organizations that show a record of it or of
-    its members, and those the members of all of them have in a private organization."""
-    named = [str(org) for org in orgs]
-    named = sorted({*named, *(str(org) for (org,) in keys.rows(SHOWING, named, named))})
-    return [(org, user) for org, user in keys.rows(CONCERNED, named, named)]
+    its members, and those the members of all of them have in a private organization; unless a device named it
+    (`by_device`), also every pair of its own members, present and former."""
+    direct = [str(org) for org in orgs]
+    named = sorted({*direct, *(str(org) for (org,) in keys.rows(SHOWING, direct, direct))})
+    found = {(org, user) for org, user in keys.rows(CONCERNED, named, named)}
+    if not by_device:
+        members = {user for (user,) in keys.rows(MEMBERS, direct)}
+        found |= {pair for pair in _pairs(keys) if pair[1] in members}
+    return sorted(found)
 
 
 def _computed_now(keys: Keys) -> list[Pair]:
@@ -741,7 +749,7 @@ def test_a_named_device_stands_for_the_organizations_it_is_or_was_a_member_of(ke
     member = "SELECT org_id FROM hub.org_member WHERE principal_id = %s"
     orgs = {org for (org,) in keys.rows(member, keys.device.id)}
     assert orgs
-    theirs = _concerned(keys, *orgs)
+    theirs = _concerned(keys, *orgs, by_device=True)
     assert {pair for pair in _pairs(keys) if pair[0] in orgs} <= set(theirs)
     lists.on_device("device.presence", {"device_id": new_id(), "online": 1})
     assert _pass(keys, job) == 0
@@ -834,11 +842,18 @@ def test_a_named_organization_stands_for_those_that_show_a_record_of_it_or_its_m
         writer.id,
     )
     theirs = (UUID(other), UUID(writer.id))
+    # the organization whose log gets an entry: the writer is no member of it, one other person is
+    source, stranger = new_id(), new_id()
+    keys.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', 'admin', 0)",
+        source,
+        stranger,
+    )
 
     def due() -> set[Pair]:
         """The pairs of a pass of the named job after an entry of the organization's log."""
         job = lists.Named()
-        lists.on_moved(SIGNAL, {"org": keys.org})
+        lists.on_moved(SIGNAL, {"org": source})
         return {(org, user) for org, user, _computed in job._due(keys.hub, keys.hub.clock())}
 
     def shows(owner: str) -> None:
@@ -862,11 +877,73 @@ def test_a_named_organization_stands_for_those_that_show_a_record_of_it_or_its_m
     assert theirs not in due()  # it shows no record of that organization
     shows(new_id())
     assert theirs not in due()  # nor does a record of somebody else change that
-    shows(keys.org)  # a record the named organization owns
+    shows(source)  # a record the named organization owns
     assert theirs in due()
-    shows(writer.id)  # a record of a member of the named organization
+    shows(stranger)  # a record of a member of the named organization
     assert theirs in due()
-    assert {pair for pair in _pairs(keys) if pair[0] == UUID(keys.org)} <= due()
+
+
+def test_an_entry_of_an_organizations_log_names_every_row_of_its_members(keys: Keys) -> None:
+    """The further records a person uses for the own sessions are shown in each of that person's organizations and
+    judged by the logs of all of them (`choice._mine`, `verdict.Writers.readers`): an entry of one organization's log
+    names the rows its members have in every other organization, private or not. A device that names the organization
+    does not: its state is no part of a verdict."""
+    writer = keys.bill.scene.writer
+    _settled(keys)
+    other = new_id()
+    keys.execute(
+        "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+        " VALUES (%s, false, %s, %s, %s, 0, '')",
+        other,
+        new_id(),
+        writer.id,
+        keys.hub.clock(),
+    )
+    keys.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', 'admin', 0)",
+        other,
+        writer.id,
+    )
+    theirs = (UUID(other), UUID(writer.id))
+
+    def due() -> set[Pair]:
+        return {(org, user) for org, user, _computed in lists.Named()._due(keys.hub, keys.hub.clock())}
+
+    lists.on_moved(SIGNAL, {"org": new_id()})  # an organization the person is no member of
+    assert theirs not in due()
+    lists.on_device("device.presence", {"device_id": keys.device.id, "online": 1})
+    assert theirs not in due()
+    lists.on_moved(SIGNAL, {"org": keys.org})
+    found = due()
+    assert theirs in found
+    assert set(_concerned(keys, keys.org)) == found
+    # a former member of the organization is judged by its log as well
+    keys.execute(
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s",
+        keys.org,
+        writer.id,
+    )
+    lists.on_moved(SIGNAL, {"org": keys.org})
+    assert theirs in due()
+
+
+def test_a_named_own_key_stands_for_every_row_of_its_owner(keys: Keys) -> None:
+    """A row whose own login gives way to an organization's subscription of the same account, or whose person holds no
+    own login yet, reads no limit under the own key and keeps none; a measurement that names another account for the
+    login is reported under that key, so the key stands for the owner's rows whatever they keep."""
+    writer = keys.bill.scene.writer
+    _settled(keys)
+    own = limits.own_key(writer.id)
+    kept = "SELECT 1 FROM hub.org_model_list WHERE access_keys ? %s"
+    assert keys.rows(kept, own) == []  # no row read the key
+    mine = [pair for pair in _pairs(keys) if pair[1] == UUID(writer.id)]
+    job = lists.Named()
+    listnames.named(keys=[limits.own_key(new_id()), limits.own_key(new_id(), "openai"), "own:", "dfxkey:" + new_id()])
+    assert _pass(keys, job) == 0
+    keys.hub.clock.advance(1)
+    listnames.named(keys=[own])
+    assert _pass(keys, job) == len(mine) > 0
+    assert _computed_now(keys) == mine
 
 
 def test_a_named_record_stands_for_every_key_of_that_record(keys: Keys) -> None:

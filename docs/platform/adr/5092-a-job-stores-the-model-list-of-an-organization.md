@@ -33,10 +33,12 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
      A write of the own record that keeps nothing there (new words of the same login) and a write of the person's record for the central relay name the person.
    - An entry of an organization's log (a member, a device, a workgroup, a grant): the signal `access.candidate_rows` names the organization.
      A named organization also stands for every organization whose prepared candidate list holds a record it owns or a record of one of its members, because the verdict on a record is judged by the logs of its owner's organizations; the job's own statement finds them.
+     It stands for every row of its own members, present and former, in whatever organization: the further records a person uses for the own sessions are shown in each of that person's organizations and judged by the logs of all of them.
      It stands as well for the rows the members of all of them have in a private organization, whose list reads the organizations an administrator serves.
    - A stored reading of a quota, a limit the hub makes from what a session's gateway observed, and a block an answered request ends: the outbox handler names the access key the fact is kept under.
      Each row keeps the access keys its computation read (`access_keys`, collected where the limits of an access are read), so exactly the rows that depend on the key are computed: the owner's for an own subscription, those of every organization whose pool holds the record for a further one.
      A device reports what a record needs under the record's ID, while the owner's row reads a primary record under the own key: for a named ID the job reads every key of that record by its primary key, so the owner's rows follow a login that ended or is back.
+     A named key of an own subscription stands for every row of its owner, whatever the row keeps: a row whose own login gives way to an organization's subscription of the same account reads nothing under that key, and a measurement that names another account for the login is reported under it.
    - A device that goes online or offline, connects anew while online (its features and its runner version are stored then, signal `device.renewed`), is certified, decertified, paused or retired, and a DFX key that is issued or revoked: the signals of the device and the writers of the key name the device or the organization.
      A device stands for the organizations it is or was a member of, and a platform device for every row.
    - A record or its use, a new epoch of an owner's key, an entry of the platform log and a central certificate may concern every organization: every row is computed again, by the job `models.lists`, woken at once (at least 2 s after its last pass).
@@ -75,7 +77,7 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
 12. **What the person changed is computed outside every other pass.**
     The named job is a job of its own, so its pass waits neither for the 2 s spacing nor for a running pass of the job that computes every row.
     A test runs the job's loop and measures the time from the answer of `PUT /v1/me/settings` to the stored row and the frame: below one second.
-13. **Every input of a stored list has its event; two have none of their own**, stated as E-105 point 7 asks.
+13. **Every input of a stored list has its event; one has none of its own, and an event can be lost with its process**, stated as E-105 point 7 asks.
     The table names everything `choice.org_models` and the functions it calls read, built from the code line by line: the write or moment that changes the input, the event that wakes the job, and the rows the event names.
     "Named after the commit" is a call of `listnames.named` in the request or the handler, which tells the other hub processes over the bus where the process runs no jobs (decision 11).
 
@@ -85,7 +87,9 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
     | Own primary record of the person and the state of its login (`hub.credential`, an open renewal) | `PUT` and `DELETE /v1/me/credentials/{kind}`, the put of a device, the item of a transfer | signal `access.pending`; for new words of the same login the signal `models.lists_changed` | the person's |
     | Further subscriptions and records of an organization with their use (`hub.credential`, `hub.subscription_use`) | `PUT` and `DELETE /v1/subscriptions/{id}`, the put of a device, the item of a transfer, the removal of an unfinished one | signal `access.candidate_rows` (record) or `models.lists_changed` | every row |
     | Epoch of an owner's key and the verdict on the records under it (`hub.scope_epoch`) | the rotation of a person's or an organization's key and its finish | signal `access.candidate_rows` (owner); the finish names after the commit | every row |
-    | Projection of an organization's log: members, workgroups, their devices, grants, epoch | every entry of the log | signal `access.candidate_rows` (organization) | the organization's, those of organizations that show a record of it or its members, and their members' private ones |
+    | Projection of an organization's log: members, workgroups, their devices, grants, epoch | every entry of the log | signal `access.candidate_rows` (organization) | the organization's, every row of its members, those of organizations that show a record of it or of them |
+    | The same, read by an administrator's private organization for the organizations it is served for | every entry of the log | signal `access.candidate_rows` (organization) | the private rows of the members of all organizations the line above names |
+    | Account a subscription record names (`hub.subscription_account`), by which an own login gives way to a duplicate | an upload of the own login; a measurement in the outbox item `quota`; a new version of the record | signal `access.pending`; the handler names the key; the events of the record | the person's; the owner's and those that read a key of the record; every row |
     | Projection of the platform log: devices, certification, operator role, platform fields of an organization | `POST /v1/platform/log` | signals `access.candidate_rows` (platform), `device.certified`, `device.decertified` | every row |
     | Central certificate (`hub.central_certificate`) | `POST /v1/platform/central` | named after the commit | every row |
     | Features and runner version of a device (`hub.device`) | the connection of a device, which alone stores them | signal `device.presence` (first connection) or `device.renewed` (while online) | the device's organizations; every row for a platform device |
@@ -100,11 +104,11 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
     | Configuration, catalog, switches, models of a family, least runner version | a deploy | the start of the hub | every row |
 
     Read by nothing the list computes, and so no input: a refusal of the runner of one device and a refused model (kinds of `hub.access_limit` the list does not read), a failed or unopened reading, the pause of a device (its signal is followed all the same), the records uploaded for a rotation before its finish.
-    The two exceptions, each with its reason and what bounds the delay:
+    The one source without an event of its own and the one way an event is lost, each with its reason and what bounds the delay:
     - The silence of a device: a device that stops sending counts as offline once its last heartbeat is older than the online window; that is the passing of time alone, it names no moment a row could keep, and nothing is written.
       The existing job of the presence ends such a connection within its interval of 5 s and sends `device.presence`, which the lists follow at once; the delay is bounded by those 5 s and one pass.
-    - A process that stops between the commit of a write and the pass of its job loses the names it held in memory, because a name is kept by no statement in the request (E-101).
-      Its next start computes every row, and the pass after 60 s of every other process finds the row and logs it; the delay is bounded by 60 s and one pass.
+    - A lost event, not a source without one: a process that stops between the commit of a write and the pass of its job loses the names it held in memory, because a name is kept by no statement in the request (E-101).
+      The write had its event; the safety net of another process finds the row after its 60 s and logs it as a missed event (`models.lists_event_missed`), and the next start of the stopped process computes every row, so the delay is bounded by 60 s and one pass.
 
 ## Consequences
 

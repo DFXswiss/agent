@@ -43,7 +43,8 @@ and after a write that may concern every row (`everyone`: a record or its use, a
 platform log, a central certificate, a platform device - the catalog of a release, its switches and the least runner
 version are read at the start); and every row older than `EVERY`. The last one is the safety net of the events above
 and no path of its own: a row it finds changed although no event named it is logged as a defect of the event path
-(`models.lists_event_missed`). The two inputs that have no event of their own are named in ADR-5092, decision 13.
+(`models.lists_event_missed`). ADR-5092, decision 13, names
+the one input without an event of its own and the one way an event is lost.
 
 **A stored list reaches the open pages at once** (KONZEPT E-105). After the commit of a row that is new, says something
 else than the row before it, or takes the place of one too old to be answered, the job sends the frame `org_models`
@@ -155,7 +156,9 @@ NAMED = (
     + _PAIRS
     + "(((l.computed_at IS NULL OR l.computed_at < %(asked)s::timestamptz)"
     " AND (m.principal_id = ANY(%(users)s::uuid[]) OR l.access_keys ?| %(keys)s::text[]"
-    " OR m.org_id IN " + _NAMED_ORGS + " OR (m.principal_id IN (SELECT a.principal_id FROM hub.org_member a"
+    " OR m.org_id IN " + _NAMED_ORGS + " OR m.principal_id IN (SELECT a.principal_id FROM hub.org_member a"
+    " WHERE a.kind = 'user' AND a.org_id = ANY(%(orgs)s::uuid[]))"
+    " OR (m.principal_id IN (SELECT a.principal_id FROM hub.org_member a"
     " WHERE a.kind = 'user' AND a.org_id IN " + _NAMED_ORGS + ")"
     " AND EXISTS (SELECT 1 FROM hub.org o WHERE o.id = m.org_id AND o.private))))"
     " OR l.due_at <= %(now)s OR EXISTS (SELECT 1 FROM hub.access_pending p WHERE p.user_id = m.principal_id"
@@ -165,7 +168,10 @@ NAMED = (
 """The pairs a write named, a kept change of the person concerns or whose time has passed (module docstring), with the
 time of the row each has. A named device stands for the organizations it is or was a member of. A named organization
 stands for the organizations that show a record of it or of its members as well (`_NAMED_WITH`): an entry of its log
-may change the verdict on such a record wherever it is released. It
+may change the verdict on such a record wherever it is released. An organization named by itself (`orgs`, not by a
+device, whose state is no part of a verdict) stands for every row of its human members, present and former, in
+whatever organization: the further records a person uses for the own sessions are shown in each of that person's
+organizations (`choice._mine`) and judged by the logs of all of them. Every named organization
 also stands for the rows its human members, present and former, have in a private organization: the private
 organization of an admin is served with the records, the devices and the log of the organizations that person is an
 admin of (`shared.admin_orgs`), so a change there changes that row as well. The kept changes of a person are found by
@@ -375,6 +381,16 @@ def _is_record(key: str) -> bool:
     return True
 
 
+def _own_owner(key: str) -> UUID | None:
+    """The owner of the key of an own subscription (`limits.own_key`), None for any other key."""
+    if not key.startswith(limits.OWN):
+        return None
+    try:
+        return UUID(limits.owned(key)[1])
+    except ValueError:
+        return None
+
+
 def _lasting(failed: Failed, now: datetime) -> Failed:
     return {pair: at for pair, at in failed.items() if at > now - EVERY}
 
@@ -452,9 +468,15 @@ class Named:
         A named key that is the ID of a subscription record stands for every key of that record
         (`agent_hub.subscriptions.store.keys_of`): a device reports what a record needs under its ID, while the row
         of its owner reads a primary record under the own key (`access.OWN_NEEDS_LOGIN`) and keeps only that one.
-        The job reads them by primary keys; the push that named the ID ran no statement for it."""
+        The job reads them by primary keys; the push that named the ID ran no statement for it.
+
+        A named key of an own subscription (`limits.own_key`) stands for every row of its owner as well, without a
+        statement: a row whose own login gives way to an organization's subscription of the same account
+        (`opening.yields_in`, `hub.subscription_account`) reads no limit under the own key and so keeps none, while a
+        measurement that names another account for that login is reported under it."""
         taken = ASKED.take()
         if taken:
+            taken.users |= {owner for owner in map(_own_owner, taken.keys) if owner is not None}
             self.names.add(taken)
             self.asked = now
         records = [UUID(key) for key in taken.keys if _is_record(key)]
@@ -462,7 +484,9 @@ class Named:
             with context.pool.connection() as connection, connection.transaction():
                 devices = list(taken.devices)
                 row = connection.execute(PLATFORM_DEVICE, (devices,)).fetchone() if devices else None
-                self.names.keys |= store.keys_of(connection, records) if records else set()
+                found = store.keys_of(connection, records) if records else set()
+            self.names.keys |= found
+            self.names.users |= {owner for owner in map(_own_owner, found) if owner is not None}
             if row is not None and row[0]:
                 listnames.named(everyone=True)
         named = {

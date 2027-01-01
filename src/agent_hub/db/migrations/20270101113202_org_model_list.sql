@@ -4,12 +4,12 @@
 -- KONZEPT E-101 wants what a page shows kept in the hub's database before a page asks for it (ADR-5092). One row per
 -- organization and person holds, in `listed`, what `GET /v1/orgs/{{org}}/models` shows - the person's default,
 -- every model with its accesses and its result for a picker, the withheld models - and the time of its
--- computation. The job `models.lists` (`agent_hub.models.lists`) alone writes it, for every active human member of an
--- organization; the request reads the row by its key.
+-- computation. The jobs `models.lists_named` and `models.lists` (`agent_hub.models.lists`) alone write it, for every
+-- active human member of an organization; the request reads the row by its key.
 --
 -- `due_at` is the earliest time the answer names as the end of a state (the release of a used-up quota, the end of a
--- deferral), null when it names none: the job computes the row again once it has passed, so a state does not stay
--- beyond its time.
+-- deferral, the day a model is retired), null when it names none: the job computes the row again once it has passed,
+-- so a state does not stay beyond its time.
 --
 -- `access_keys` is the JSON array of the access keys whose readings and limits the computation of the row read
 -- (`agent_hub.models.limits.ACCESS_KEY`: `own:<owner>`, the ID of a subscription record): a write that stores a
