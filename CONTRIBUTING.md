@@ -377,6 +377,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
 - Pytest (or any green local suite) is a **check**, not Ready for review and not completion.
 - **The order of the runs is fixed: Review 1, then the light checks, then the heavy test runs** ([ADR-3478](docs/platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
   Only a Review 1 of the current head without a defect lets its light checks start, and only when every one of them is green may a heavy run start.
+  The light checks of a pull request that gets no review start without one (the exceptions of the CI start rule below, a pull request of result rows alone among them).
   Nobody goes around it by a start by hand; [the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md) is the whole rule, with the heads that keep Review 1.
   Only a person's own start or re-run on the platform passes it over (**A person's own act** below).
   The rows of the heavy runs follow, and the check `heavy test rows`, which is no light check, holds every Ready and merge through the hub until they are there, also while nobody has judged them yet.
@@ -569,7 +570,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   The hub refuses such a merge, and a person who merges by hand reads the checks on the head first.
   On the pull request's page a person sees each open check as a warning and may merge past it (**A person's own act** above).
   GitHub never holds the owner's merge by hand: no ruleset that requires a check without a bypass for the owner is written, proposed or applied, and whether one with such a bypass is wanted is open for the owner.
-  A light check that never started is started by hand only for a head whose Review 1 has no defect, or for a pull request no task leads: `gh workflow run platform-pr-check.yml --ref <branch> -f head=<head sha> -f pr=<number>`, and the same with `platform-static.yml`.
+  A light check that never started is started by hand only for a head whose Review 1 has no defect, for a pull request no task leads, or for a pull request of result rows alone: `gh workflow run platform-pr-check.yml --ref <branch> -f head=<head sha> -f pr=<number>`, and the same with `platform-static.yml`.
   The merge queue of [ADR-1471](docs/platform/adr/1471-a-merge-queue-on-develop.md) is not applied; its section 5 is withdrawn.
   The hub's own merges still require the light checks of **Merge** above.
 - **A merge never waives Review 2 or any fix** ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
@@ -613,6 +614,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   Then a merge needs the reviews of **Merge** above and no open merge blocker of any review at the merged head, which the hub's merge executor and its stored decision refuse with the reason `merge_blockers`; the count of to-dos is no condition, and open to-dos never hold a release.
   A to-do a review finds is fixed in a later pull request of the same task, or in this one.
   A merge outside the platform passes no such check, so the hub records an open obligation for a merged pull request of a task whose reviews at the merged head were not complete and clean, whoever merged it.
+  A merged pull request of result rows alone leaves no such obligation, because no review of it is owed.
   It learns of the merge from the device's report of the task's pull request and, for a core repository, from its own state of the pull requests ([ADR-1137](docs/platform/adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
   The platform then instructs that task: run the missing reviews at the merged head, post them on the merged pull request, and fix every defect in a follow-up pull request of the task into the base branch.
   The obligation is met only when those review comments exist and, after a Review 2 defect, the fix pull request is merged.
@@ -1295,6 +1297,7 @@ Ready for review requires all of:
    Quality/conformance reads this file and `REVIEW.md` first, then the files in `rules/` that apply to the change.
    The session that authored the diff does not sit those reviews.
    Two review runs are required.
+   A pull request of result rows alone needs neither of them (**A merge never waives Review 2 or any fix** above).
    Which of them Ready and a merge wait for, and what `one_review_authors` of the trusted `.github/pr-guard.json` changes for whom, is in [docs/a38.md](docs/a38.md#which-reviews-ready-and-a-merge-need) alone.
 3. Model slot `second` runs only if both dimensions of model slot `first` are approved.
    The provider behind each slot is the `models` value pinned on the task; the device's `ai-accounts.json` supplies the default when the task is created.
@@ -1321,6 +1324,7 @@ Ready for review requires all of:
    The gate's `agent/approval` does not check that the light checks ran (it stays red only while a check the ruleset requires is missing or any check of the head is red), so a person who merges checks it; auto-merge requires `platform-pr-check` and `platform-static` itself (`lifecycle.required_workflows` of `.github/pr-guard.json`, ADR-1921).
    The release pull requests of `auto-release-pr.yaml` take their light checks from the push run of their head's commit ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)), without a label and without Review 1.
    The pull request of a measuring run takes them from the hub's own dispatch, without Review 1 as well ([ADR-2852](docs/platform/adr/2852-the-hub-measures-develop-every-night.md) point 17).
+   So does a pull request of result rows alone, which gets no review.
    The heavy runs happen outside the CI, after the light checks, and are no check of the pull request.
    The release into `main` needs their fresh results in `docs/platform/test-results.csv` and no run on the release head ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
    A verified author A38 report on this head may treat a matching required check that concluded `skipped` or `neutral` as green; `cancelled` and failed still block.
