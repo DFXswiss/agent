@@ -4318,7 +4318,8 @@
    "/oneOf/2/properties/child_refused/properties/models/maxItems": "answer"
   },
   "contracts/api/device-outbox.request.json": {
-   "/properties/items/maxItems": "answer"
+   "/properties/items/maxItems": "answer",
+   "/properties/needs/maxItems": "answer"
   },
   "contracts/api/device-outbox.response.json": {
    "/properties/results/maxItems": "answer"
