@@ -2942,7 +2942,8 @@ agent-platform platform fleet-series --range 24h [--device <id>] # the platform'
 agent-platform platform fleet-series --range 7d --device <id>    # one device's CPU, memory, disk and load per step
 agent-platform platform alerts                                   # every alert rule with its state (platform admins)
 agent-platform platform operations [--order kind]                # the state of every item in operation (platform admins)
-agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example  # register a hub environment; its report token is shown once (operators)
+agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example  # register a hub environment; its report token is shown once (operators); --no-log-store for one without a log store
+agent-platform platform source add --kind live_tests --name live-a --interval-seconds 300  # register live tests with how often they run; a missing run is seen after three intervals (operators)
 agent-platform platform source list                              # every operations source with its newest results, never a token (admins)
 agent-platform platform source retire <source_id>                # end a source at once; its token is refused from then on (operators)
 agent-platform platform list

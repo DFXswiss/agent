@@ -62,6 +62,9 @@ Every change of the online state or of the capacity is announced after the commi
 scheduler (HUB-09) subscribes in `scheduler/signals.py` to re-run placement. A heartbeat whose measurement gives the
 device a fresh load score again (it had none, or one older than `LOAD_FRESH_SECONDS` when the heartbeat is recorded)
 announces `device.capacity` as well, also when the capacity did not change: the device became eligible by it. A
+connection that takes the place of another one while the device is still online changes no online state; it may store
+another runner version, host name or hardware name, so it is announced as `device.renewed` (`device_id`), which the
+operations page follows (ADR-4753). A
 heartbeat that clears an offline time its connect had left (a connect through a hub process of an older release)
 announces `device.presence` as a connect does (`Heartbeat.returned`): for everything that reads the device row the
 device is back by it, and the tasks that depend on the device follow by that event and not by an interval (ADR-4581,
@@ -94,7 +97,8 @@ from agent_hub.sessions.effects import Effects
 Connection = psycopg.Connection[Any]
 PRESENCE_SIGNAL = "device.presence"
 CAPACITY_SIGNAL = "device.capacity"
-SIGNALS = (PRESENCE_SIGNAL, CAPACITY_SIGNAL)
+RENEWED_SIGNAL = "device.renewed"
+SIGNALS = (PRESENCE_SIGNAL, CAPACITY_SIGNAL, RENEWED_SIGNAL)
 CHANNEL_DETAIL = {"channel": "ws"}
 WORKING = "working"
 WORKED_KEPT_SECONDS = 7200
@@ -521,6 +525,11 @@ def is_online(connection: Connection, device_id: UUID | str, now: datetime, wind
 def announce_presence(device_id: UUID, online: bool) -> None:
     """The signal `device.presence` (after the commit)."""
     signals.emit(PRESENCE_SIGNAL, device_id=device_id, online=int(online))
+
+
+def announce_renewed(device_id: UUID) -> None:
+    """The signal `device.renewed` (after the commit)."""
+    signals.emit(RENEWED_SIGNAL, device_id=device_id)
 
 
 def announce_capacity(device_id: UUID) -> None:
