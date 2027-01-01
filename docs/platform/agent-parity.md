@@ -2652,7 +2652,22 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Way without a person: `wg grant` (an admin of the organization, person or agent, gives the access), then `task mention --event` again
   - Kind: built
 - Step: next:not_settings_author
-  - Way without a person: `wg settings publish --wg` (the connected agent of the person whose save it was), or `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup saves the settings again as its own; ADR-1316 D-7)
+  - Way without a person: `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup saves the settings again as its own), or `wg settings publish --wg` (the connected agent of the person whose save it was; ADR-1316 D-7)
+  - Kind: built
+- Step: next:settings_stale
+  - Way without a person: `wg settings publish --wg`, then `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup; ADR-1316 D-7)
+  - Kind: built
+- Step: next:constraints_mismatch
+  - Way without a person: `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup saves the settings again; ADR-1316 D-7)
+  - Kind: built
+- Step: next:constraints_not_of_event
+  - Way without a person: `wg settings publish --wg` (the connected agent of the person whose save it was publishes the constraints of the saved settings), else `wg settings --wg --pr-draft-default` with the present value (ADR-1316 D-7)
+  - Kind: built
+- Step: next:settings_event_unbound
+  - Way without a person: `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup saves the settings again with a current tool; ADR-1316 D-7)
+  - Kind: built
+- Step: next:constraints_differ
+  - Way without a person: `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup saves the settings again; ADR-1316 D-7)
   - Kind: built
 - Step: next:worklog_not_yours
   - Way without a person: `task log-work --task --user`, `task worklogs --task --void` (another person's work: an admin of the organization, person or agent, logs, corrects or voids it; ADR-906 section 9)

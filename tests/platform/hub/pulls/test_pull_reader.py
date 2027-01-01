@@ -1447,6 +1447,14 @@ def test_a_read_that_finds_an_opening_or_an_end_begins_the_pass_of_the_links_sta
         scene.run(60)
         assert scene.pull(12, "state, draft") == (state.lower(), draft)
         assert woken == ([linkstates.JOB] if begun else []), (state, draft)
+    # a new title that names a task ties the pull request to it, one that names none does not (to-do of #5191)
+    for minute, task in ((5, None), (6, UUID(int=1))):
+        woken.clear()
+        monkeypatch.setattr("agent_hub.pulls.tasks.link_title", lambda *_args, task=task, **_named: task)
+        pull.title, pull.updated = f"A title of minute {minute}", f"2026-11-21T12:0{minute}:00Z"
+        scene.run(60)
+        assert scene.pull(12, "title") == (pull.title,)
+        assert woken == ([] if task is None else [linkstates.JOB]), task
 
 
 def test_a_pull_request_first_seen_ended_is_stored_with_its_state(scene: Scene) -> None:
