@@ -8400,10 +8400,14 @@ A part without events that wrote the limit of an access never waits for the audi
 A part ends where an event would share a transaction with any other item, and between other items and an event that is neither one of the kinds without an audit row of their own nor `session.status`, `session.error`, `test.run`, `browser.action`, `browser.state` or `mac.state`.
 Every other batch is one part, unless the database refuses a value of it.
 When the database refuses, as data, a row the items of a part add to common counters, for example one that would overflow, the hub runs the part again with half of its new items until the item at fault is alone and `rejected`; the items behind it follow in the next parts.
-So such a batch runs in several parts and may end after the fourth with items left, also when it holds no event.
+So such a batch runs in several parts and may end at the limit of its parts with items left, also when it holds no event.
 A part acknowledges no item behind it, also when another push of the device moved the stream position further meanwhile.
 The part that takes the item compares its body with the receipt first.
-After 4 parts, or when a part after the first fails, the batch ends there: `acked_through` = the last item of the last stored part and no result for a later item, as after a reseal, and the runner pushes the rest from there.
+A part is quiet when it holds no event and neither took nor waited for the audit lock: only `metrics`, `job_memory`, `usage` and `runtime` items except those of a dedicated Mac, none of them refused.
+A batch runs at most 4 parts that are not quiet and, beside them, at most 4 quiet ones, so at most 8 parts; a quiet part beyond these 4 counts among the others.
+So a `usage` item that books a charge or a cost of a device's key, which stands in a part of its own between the events around it, does not end the batch after the second such item.
+After the 4 parts that are not quiet a part is stored only if it is quiet: one that holds an event, an item that may take the audit lock or a refused item is rolled back, and the batch ends before it.
+At that limit, or when a part after the first fails, the batch ends there: `acked_through` = the last item of the last stored part and no result for a later item, as after a reseal, and the runner pushes the rest from there.
 A failure of the first part is the answer of the batch, and nothing of it is stored.
 Before any other step of a part the hub locks the work VMs of its new `metrics` items that have no newest row within the
 raw retention, without waiting (WORKVM-CAP, `agent_hub.outbox.process.claim_workvms`); the batch ends before the first new item that names a work VM another push

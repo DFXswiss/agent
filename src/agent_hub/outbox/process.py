@@ -29,8 +29,15 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    stream row, claims its work VMs, stores its events, runs its items and
    writes its receipts and the stream position, and commits all of that together. So an event is stored exactly when
    its receipt is (a second push of the device finds both, whatever it carries), and nothing behind the item a push
-   ends at is stored. The route runs at most `PARTS` parts a push, then answers what they stored: `acked_through` =
-   the last stored item, no later result, as after a reseal, and the runner pushes the rest from there. A failure of
+   ends at is stored. The route runs at most `PARTS` parts a push that hold an event or took or waited for the
+   audit lock, and beside them at most `QUIET_PARTS` quiet ones (`Outcome.quiet`: measurements and `usage` items
+   alone, none refused, the audit lock never taken), then answers what they stored: `acked_through` =
+   the last stored item, no later result, as after a reseal, and the runner pushes the rest from there. A quiet
+   part holds nothing the whole hub waits for, so it does not spend the parts that do: a `usage` item that books a
+   charge or a cost of a device's key stands between the events around it in a part of its own, and while it
+   counted like them a push stored two such items and ended, so a busy device fell hours behind. Once the `PARTS`
+   are spent a part is stored only if it is quiet (`spent`, `PartsSpent`); another one is rolled back and ends the
+   push. A failure of
    the first part fails the push; one of a later part ends it at the part before, and the runner's next push
    meets the failure as its first part. A part never acknowledges an item behind it, also when another push of the
    device stored that `origin_seq` meanwhile: only the part that takes the item compares its text with the receipt.
@@ -69,7 +76,7 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    **Such a rerun holds no item that takes the audit lock behind a row of its own** (`own_rows`), as the row of a VM:
    its other writers hold that row when they take the lock. The rerun ends before the first of them, or takes that one
    alone and without the lock ahead, in the order of a first run. So several of them before the item with the limit may
-   cost the push one part each, while the lock is held again at each; it still runs at most `PARTS` parts.
+   cost the push one part each, while the lock is held again at each; it still runs at most `PARTS` such parts.
 2d. **No wait for the audit lock without a turn.** A push whose items may append an audit row (`audits`) waits for its
    turn before it takes a thread and a connection (`agent_hub.audit.turns`). That an item of any other push is refused
    shows only while it runs: such a push takes the lock for the row `outbox.rejected` without waiting. While another
@@ -164,7 +171,7 @@ from agent_hub.events.store import Ready, StoredEvent, append_events, check_alon
 from agent_hub.models import dfx
 from agent_hub.monitoring.rollup import RAW_RETENTION
 from agent_hub.outbox import handlers_event, handlers_session, runtime
-from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, PushContext, SavepointsFirst
+from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, PartsSpent, PushContext, SavepointsFirst
 from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, RuntimeBody, UsageBody, parse
 from agent_hub.outbox.chains import chains
 from agent_hub.sessions.derive import FINAL
@@ -261,6 +268,10 @@ class Outcome:
     answered, an event asks for a reseal or a work VM is held by another push."""
     reads: set[tuple[Any, ...]] = field(default_factory=set)
     """The read keys whose first row the push appended so far (`PushContext.reads`), for its next part."""
+    quiet: bool = False
+    """The part held no event and neither took nor waited for the audit lock (rule 2): none of its new items may
+    take it (`audits`), none was refused and no rule took it ahead or behind a shared row. Such a part spends none
+    of the push's `PARTS` (`QUIET_PARTS`). A part answered from the receipts alone is not counted as one."""
 
     @property
     def stores(self) -> bool:
@@ -580,9 +591,18 @@ def _unlogged(body: object) -> bool:
 
 
 PARTS = 4
-"""The most parts one push runs (rule 2). A part costs about ten statements, so the time of a push that alternates
-between events and items that may wait stays bounded; what is left comes with the runner's next push. Eight parts took
-up to 130.3 ms in an idle test VM, over the 100 ms a request had then."""
+"""The most parts one push runs that hold an event or took or waited for the audit lock (rule 2). A part costs about
+ten statements, so the time of a push that alternates between events and items that may wait stays bounded; what is
+left comes with the runner's next push. Eight parts took up to 130.3 ms in an idle test VM, over the 100 ms a request
+had then."""
+QUIET_PARTS = 4
+"""The most quiet parts one push runs beside its `PARTS` (`Outcome.quiet`, rule 2), so a push runs at most
+`PARTS + QUIET_PARTS` parts. A quiet part holds no scope head and never the audit lock, the one lock every writer
+of the hub waits for, so it is not what `PARTS` bounds; it is bounded all the same, by a number of its own, because
+each part is a transaction of about ten statements and the request has one maximum. Four, because a push that
+alternates between events and `usage` items that book a charge then stores as many of these as it may store parts
+with events: counted among the `PARTS` they ended a push after two of them, and a device with more than two per
+push fell hours behind. A quiet part beyond them counts among the `PARTS`, as every part did before."""
 REPORTS = frozenset({"audit", "child_prompt", "operation_transition", "session_transition"})
 """The items that share a part with events although they take locks (rule 2a): a part with events takes the audit lock
 before its first item when it holds one of them, and the scope heads last. A part without an event takes no lock ahead:
@@ -1125,6 +1145,24 @@ def _taken(planned: Sequence[Planned], limit: int | None, *, audited: bool) -> i
     return _without_own_rows(planned[:size]) if audited else size
 
 
+def loud(item: RawItem) -> bool:
+    """The item keeps its part from being quiet (`Outcome.quiet`), as its unchecked body says: an event the hub keeps,
+    or an item that may take the audit lock (`audits`)."""
+    if item.item_kind == "event":
+        return _kind(item.body.get("event")) not in UNLOGGED_KINDS
+    return audits(item)
+
+
+def _quiet(new: Sequence[Planned], *, spent: bool) -> bool:
+    """Whether none of the part's `new` items keeps it from being quiet (`loud`). A part that is not raises
+    `PartsSpent` when the push has `spent` its `PARTS`, before it takes any lock but the device's stream row and its
+    work VMs, which the rollback gives back."""
+    quiet = not any(loud(entry.item) for entry in new)
+    if spent and not quiet:
+        raise PartsSpent
+    return quiet
+
+
 def _reached(items: Sequence[RawItem]) -> int:
     """The last `origin_seq` of the items a push compared or took so far: the most it may acknowledge (rule 2)."""
     return max(item.origin_seq for item in items)
@@ -1148,6 +1186,7 @@ def process(
     refused: Collection[int] = (),
     before: Outcome | None = None,
     clock: Clock | None = None,
+    spent: bool = False,
 ) -> Outcome:
     """Apply the next part of a push (rule 2) in the caller's transaction (module docstring): the first, or the one
     behind `before`, what the parts so far left; `Outcome.following` says where the next one begins. `online_seconds`
@@ -1161,7 +1200,10 @@ def process(
     without a savepoint each and a refused one raises `SavepointsFirst` (rule 3): the caller rolls the part back and
     runs it again without `bare`. `limit` is the most new items the part takes (a resend does not count), and an item
     of `refused` is rejected without its handlers: the database refused the rows it left when it was the only new item
-    of the part. `clock`: `PushContext.clock`."""
+    of the part. `clock`: `PushContext.clock`. With `spent` the push has run its `PARTS` and the part is stored only
+    if it is quiet (`Outcome.quiet`): `PartsSpent` before its first item when it holds an event or an item that may
+    take the audit lock, and before the audit row of a refused item (`PushContext.spent`); the caller rolls it back
+    and ends the push."""
     begun = 0 if before is None or before.following is None else before.following
     rest = items[begun:]
     found = seen(connection, device, rest)
@@ -1184,6 +1226,7 @@ def process(
         turn=turn,
         reads=set() if before is None else set(before.reads),
         clock=clock,
+        spent=spent,
     )
     mixes = not apart and NO_STATEMENTS.issuperset(chains()["event"])
     size = part_of(
@@ -1210,6 +1253,7 @@ def process(
     fresh = [entry for entry in planned if not entry.resend]
     unlogged = {entry.origin_seq for entry in fresh if _unlogged(parsed[entry.origin_seq])}  # rule 3a
     new = [entry for entry in fresh if entry.origin_seq not in unlogged]
+    quiet = _quiet(new, spent=spent)
     phase = EventPhase(rejected=dict.fromkeys(refused, REFUSED_CODE))  # never an event: an event leaves no rows
     phase, checked = _take_events(push, new, parsed, phase, mixes=mixes)
     # ADR-631 section 1: the rooms of the session transitions, before an item takes the audit lock
@@ -1245,7 +1289,7 @@ def process(
             run_item(item, entry.item, parsed[entry.origin_seq])  # runs no statement (`NO_STATEMENTS`)
         keep(outcome, item)
     outcome.effects.extend(settled)
-    outcome.reads = push.reads
+    outcome.reads, outcome.quiet = push.reads, quiet and not handled.rejected and not push.audited
     if phase.reseal is None and len(planned) == size < len(rest):
         outcome.following = begun + size
     if before is not None or outcome.following is not None:
