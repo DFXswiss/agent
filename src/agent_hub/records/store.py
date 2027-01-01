@@ -558,29 +558,20 @@ READY_REFUSED, LIGHT_REFUSED = "ready_refused", "light_refused"
 """Why the hub cannot finish a pull request outside the core repositories although nothing else is open: GitHub or the
 hub's own writer refused to mark it ready (`agent_hub.records.outside_write`), or to start its light checks
 (`agent_hub.records.outside_light`), for example because the App may not write there. The hub does not try it again at
-that head, so a person does it."""
-WRITE_REFUSED = frozenset({f"held:{READY_REFUSED}", f"held:{LIGHT_REFUSED}"})
-"""The holds `OUTSIDE_PULL` names for a refused write; none is ever kept as `merge_failure`."""
-_READY_REFUSED: LiteralString = (
-    "state = 'open' AND ready_head = head_sha AND starts_with(ready_outcome, 'refused:') AND facts ->> 'draft' = 'true'"
-)
-_LIGHT_REFUSED: LiteralString = (
-    "state = 'open' AND light_head = head_sha AND starts_with(light_outcome, 'refused:')"
-    " AND facts ->> 'checks' IS DISTINCT FROM 'success'"
-)
+that head, so a person does that step; who merges afterwards says `agent_hub.records.outside_merge.merger_at`."""
 OUTSIDE_PULL: LiteralString = (
-    "SELECT id, repo, number, head_sha, task_id, open_blockers, todos_left, created_at, updated_at,"
-    " CASE WHEN " + _READY_REFUSED + " THEN 'held:ready_refused' WHEN " + _LIGHT_REFUSED + " THEN 'held:light_refused'"
-    " WHEN state = 'open' AND merge_head = head_sha AND merge_base = facts ->> 'base_ref'"
-    " AND starts_with(merge_failure, 'held:') THEN merge_failure END,"
-    " CASE WHEN " + _READY_REFUSED + " THEN ready_at WHEN " + _LIGHT_REFUSED + " THEN light_at ELSE merge_built_at END"
-    " FROM hub.pull_record_pull WHERE org_id = %s AND repo = %s AND number = %s"
+    "SELECT id, repo, number, head_sha, task_id, open_blockers, todos_left, created_at, updated_at, hold, hold_at,"
+    " hold_by FROM hub.pull_record_pull WHERE org_id = %s AND repo = %s AND number = %s"
 )
 """The row of a pull request outside the core repositories of the organization by `owner/name` in lower case and number
-(one row by the key `pull_record_pull_key`), with why the hub does not merge it and the time of the build that says so:
-only while it is open, for exactly its head and the base GitHub names now (`agent_hub.records.outside_merge`). A refused
-write of exactly its head comes first (`WRITE_REFUSED`), with the time the hub was asked for it: a refused Ready while
-it is a draft, a refused start of the light checks while its checks are not green."""
+(one row by the key `pull_record_pull_key`), with why the hub does not merge it, since when and who can, exactly as the
+row keeps them (KONZEPT E-101): the trigger of migration `20261231183000_pull_record_pull_hold` derives the three in the
+write that changes them, only while the pull request is open, for exactly its head and the base GitHub names now
+(`agent_hub.records.outside_merge`). A refused write of exactly its head comes first (`held:ready_refused`,
+`held:light_refused`; neither is ever kept as `merge_failure`), with the time the hub was asked for it: a refused Ready
+while it is a draft, but not a refused way back to draft (`refused:revert_<code>`), and a refused start of the light
+checks while its checks are not green. A read of GitHub that failed or named another head changes none of them while
+their cause stands."""
 OUTSIDE_NAMES: LiteralString = "SELECT id, repo FROM hub.pull_record_pull WHERE id = ANY(%s)"
 """`owner/name` of the rows of pull requests outside the core repositories a page of to-dos names (primary key)."""
 REVIEW_RECORDED_OUTSIDE: LiteralString = (
@@ -1855,15 +1846,17 @@ class Outside:
     updated_at: datetime
     hold: str | None = None
     """Why the hub does not merge it (`held:<reason>`), None without a hold."""
-    built_at: datetime | None = None
+    hold_at: datetime | None = None
+    hold_by: str | None = None
+    """Who can merge it, `person` or `hub` (`agent_hub.records.outside_merge.merger`)."""
 
-    def api(self, merged_by: str | None) -> dict[str, Any]:
+    def api(self, *, holds: bool) -> dict[str, Any]:
         """The row in the first page of the records route (docs/platform/pull-request-records.md, "Shapes"), its `hold`
-        with who can merge it (`agent_hub.records.outside_merge.merger_of`); None shows no hold."""
+        as the row keeps it, or none without `holds`: while the hub does not act there."""
         hold = None
-        if merged_by is not None and self.hold is not None and self.built_at is not None:
+        if holds and self.hold is not None and self.hold_at is not None:
             reason = self.hold.partition(":")[2]
-            hold = {"reason": reason, "merged_by": merged_by, "at": format_time(self.built_at)}
+            hold = {"reason": reason, "merged_by": self.hold_by, "at": format_time(self.hold_at)}
         return {
             "hold": hold,
             "repo": self.repo,

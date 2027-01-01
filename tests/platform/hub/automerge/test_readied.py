@@ -522,8 +522,9 @@ def behind(draft: Readied) -> None:
     draft.scene.execute("UPDATE hub.gh_hook_health SET compared_at = NULL")
 
 
-def foreign_gap(draft: Readied) -> None:
-    gap(draft.scene, "issue_comment", repository=checks.REPO_ID + 1)
+def unplaced_gap(draft: Readied) -> None:
+    """An open gap that names no repository holds every one; one of another repository holds this one no more."""
+    gap(draft.scene, "issue_comment", repository=None)
 
 
 def not_reconciled(draft: Readied) -> None:
@@ -539,7 +540,7 @@ def uncertain(draft: Readied) -> None:
 
 UNLOADED: dict[str, Callable[[Readied], object]] = {
     "the ledger is behind": behind,
-    "a comment of another repository is missing": foreign_gap,
+    "a comment of no named repository is missing": unplaced_gap,
     "the reader did not reconcile": not_reconciled,
 }
 """States in which the build gets no mirror, each for a reason that says nothing of the head's checks."""

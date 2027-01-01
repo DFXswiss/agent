@@ -470,8 +470,9 @@ def not_installed(context: Any, missing: app.NotInstalled) -> CheckFailed:
 def _refused(client: GitHubClient | None, ctx: OperationContext, error: GitHubError) -> OperationFailed | None:
     """`repo_not_accessible` with the one next step for a `403` access refusal at execution time (`reach`, KOR-65);
     a permission a company account's App token lacks is `upstream_error` with its own sentence
-    (`reach.permission_refusal`)."""
-    refused = reach.forbidden(client, ctx.params.get("repo"), error)
+    (`reach.permission_refusal`), and a repository GitHub redirects is `repo_not_accessible` with the request to use its
+    current name (`reach.renamed`)."""
+    refused = reach.renamed(error) or reach.forbidden(client, ctx.params.get("repo"), error)
     return None if refused is None else OperationFailed(refused.code, message=refused.message)
 
 

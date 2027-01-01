@@ -37,7 +37,13 @@ Rules 1, 3 and 4 hold for an open and a closed task alike.
    again unless the supervision woke or escalated that one too. The one exception is a refused row the session was not
    told of ("Refused rows"): with its first notice or start the head is the guard's, which leads it from then on
    ("Again"), since the supervision takes no case for a head the guard ordered for. With the switch off the rule reads
-   nothing, whatever rows exist.
+   nothing, whatever rows exist;
+6. the hub itself brings the pull request forward: it takes the base into the head and waits for the light checks of the
+   new one, or its merge request waits for its turn to (`agent_hub.merging.basetake.leads`, ADR-1660 section 4). So a
+   pull request that is only behind costs no turn of a session. The rule ends when the place of the base merge ends, a
+   check of the new head fails or the hub's reason says that it does nothing more. A head with a refused row is told as
+   before ("Refused rows"), since nothing merges it, and so is a resting session whose pull request the hub stopped
+   leading ("Left by the hub"). It is read after rules 1 to 5, before "The next step".
 
 Otherwise the hub orders (`hub.core_pull_order`), per pull request, head and session at most once per `REPEAT_AFTER`
 ("Again" below; `gave_up`, `waits` and `no_task` once per head, the unique index `core_pull_order_once`):
@@ -55,12 +61,12 @@ Otherwise the hub orders (`hub.core_pull_order`), per pull request, head and ses
 **Again** (the owner's order of 2026-12-19: every open pull request has a session that really works on it). The guard
 does not stop after one try: a notice goes to the same session again once its newest notice or start of this head was
 handed and is at least `REPEAT_AFTER` old, and a task whose sessions keep ending gets a new start whenever the newest
-start of this head is at least `REPEAT_AFTER` old. Rules 1 to 5 still hold first, and "The next step" and "The limit".
+start of this head is at least `REPEAT_AFTER` old. Rules 1 to 6 still hold first, and "The next step" and "The limit".
 
 **Own pull requests** (ADR-1517 section 10; `Pull.own`). "Waiting", "Stopped", "The next step", "The limit" and "A
 silent device" hold only for a pull request the platform's App opened (`agent_hub.dfx_app.display.app`), or the
 confirmed own GitHub account of a merge owner of the organization: the audited setting `hub.org_merge_owner` an admin
-changes (`agent_hub.automerge.owners.AUTHOR`), never a list in the code. One of any other author keeps rules 1 to 5 and
+changes (`agent_hub.automerge.owners.AUTHOR`), never a list in the code. One of any other author keeps rules 1 to 6 and
 "Again" alone, and so does one of an account nobody confirmed.
 
 **Waiting** (section 10). The main session ended its turn and goes on by itself at a known time: it waits for model
@@ -171,9 +177,10 @@ mode, of a turn, of the last operation, of another task that drove the pull requ
 for because of it (`owed`, `jobs.owed`), within a second. An order that was no order while the hub drove for another
 task is still undelivered then, so its device is told of it again. For an own pull request the notice to a resting
 session is given like one of a refused row: beyond "The next step" and "The limit", and it counts. It does not wait for
-an outdated stored step either (the switch-off itself changes that step); its notice then names none. A new session
-never believed that the hub leads, so its start is only due without the hour: "The next step", an outdated one too, and
-"The limit" hold for it as for every start. "Waiting" and "Stopped" hold first.
+an outdated stored step either (the switch-off itself changes that step); its notice then names none. Nor does the
+notice to a resting session of any pull request wait for rule 6. A new session never believed that the hub leads, so its
+start is only due without the hour: rule 6, "The next step", an outdated one too, and "The limit" hold for it as for
+every start. "Waiting" and "Stopped" hold first.
 
 **Locks.** The row `hub.core_pull_wait` of an own pull request, which only the guard writes (`wakes.seen`), comes before
 every lock below and is held until the transaction ends. The task's prompt lock is tried first
@@ -208,6 +215,7 @@ from agent_hub.contexts import watch
 from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.ids import uuid7
 from agent_hub.dfx_app import display
+from agent_hub.merging import basetake
 from agent_hub.pulls import review_source, tasks
 from agent_hub.records import hub_records, kinds
 from agent_hub.scheduler import load
@@ -453,7 +461,7 @@ def _notice_record(
 
 @dataclass(frozen=True)
 class Step:
-    """What the rule decided for one pull request: `kind` one of `left` (rules 1 to 4, or nothing to decide),
+    """What the rule decided for one pull request: `kind` one of `left` (rules 1 to 6, or nothing to decide),
     `busy` (another writer holds the task), `told` (ordered before), `notice`, `start`, `gave_up`, `limit` or `unheard`;
     `device` the device to tell of a notice (the hint `notice_now`), `why` the rule that left it alone."""
 
@@ -1122,7 +1130,21 @@ def step(
     # the supervision's wake of the head named no refused row ("Refused rows"), nor that the hub stopped leading
     if guarded is not None and not _owes(connection, pull, task, newest):
         return guarded
-    return _ordered_step(connection, pull, task, newest, now, online_seconds=online_seconds, effects=effects)
+    # rule 6: the hub takes the base in, or waits for its turn to; what a resting session must be told comes first
+    based = not pull.refused and basetake.leads(
+        connection, org=pull.org_id, repo=pull.repo, number=pull.number, pull=pull.pull_id, now=now
+    )
+    return (
+        Step("left", why="base")
+        if based and (_resting(task, newest) is None or not _left_by_hub(connection, pull))
+        else _ordered_step(connection, pull, task, newest, now, online_seconds=online_seconds, effects=effects)
+    )
+
+
+def _resting(task: TaskRow, newest: tuple[Any, ...] | None) -> tuple[Any, ...] | None:
+    """The newest main session of an open task while its turn has ended, which a notice reaches; None where only a new
+    session could go on."""
+    return newest if task.state != CLOSED and newest is not None and newest[1] in TURN_ENDED else None
 
 
 def _ordered_step(
@@ -1142,7 +1164,7 @@ def _ordered_step(
     model while the head stays so."""
     if pull.own and _stopped(connection, task, newest):
         return Step("left", why="stopped")
-    resting = newest if task.state != CLOSED and newest is not None and newest[1] in TURN_ENDED else None
+    resting = _resting(task, newest)
     if _unread(pull, now) and (resting is None or not _left_by_hub(connection, pull)):
         return Step("left", why="outdated")
     model = review2_due(connection, pull)

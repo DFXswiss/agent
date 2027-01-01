@@ -35,6 +35,7 @@ from tests.platform.hub.openpulls.test_openpulls import (
     NEXT_HEAD,
     NUMBER,
     REPO,
+    _asked,
     _delivered,
     _link,
     _main_sessions,
@@ -970,7 +971,7 @@ def _left_by_the_hub(
 
 @pytest.mark.parametrize("held", ["limit", "person", "outdated"])
 def test_a_pull_request_the_hub_left_is_told_whoever_has_its_step(ops: Ops, held: str) -> None:
-    """The session believes that the hub leads (ADR-1517 section 11), so the word comes once, beyond the limit, while a
+    """The session believes that the hub leads (ADR-1517 section 12), so the word comes once, beyond the limit, while a
     person has the next step and while the stored step is outdated, as after every switch-off."""
     scene = _idle(ops)
     at = scene.ended + LATER
@@ -995,7 +996,7 @@ def test_a_pull_request_the_hub_left_is_told_whoever_has_its_step(ops: Ops, held
 @pytest.mark.parametrize("held", ["person", "runs", "outdated", "limit"])
 @pytest.mark.parametrize("closed", [False, True], ids=["an ended session", "a closed task"])
 def test_a_new_session_of_a_left_pull_request_needs_a_step_of_a_session(ops: Ops, held: str, *, closed: bool) -> None:
-    """It never believed that the hub leads (ADR-1517 section 11), so nothing starts for it while a person has the next
+    """It never believed that the hub leads (ADR-1517 section 12), so nothing starts for it while a person has the next
     step, while something runs, while the stored step is outdated or beyond the limit, and a closed task stays closed.
     Once a session has the step, the start does not wait for the hour. Red before: a new session at once."""
     scene = _idle(ops)
@@ -1026,6 +1027,30 @@ def test_a_new_session_of_a_left_pull_request_needs_a_step_of_a_session(ops: Ops
     assert _sweep(ops, at) == {"left": 1}
     assert (_task_state(ops, scene.task), _main_sessions(ops, scene.task)) == before
     _shown(ops, scene, "conflict")
+    assert _sweep(ops, at) == {"start": 1}
+
+
+@pytest.mark.parametrize("reader", ["a resting session", "an ended session", "a closed task"])
+def test_the_word_that_the_hub_left_waits_for_no_base_merge_but_a_new_session_does(ops: Ops, reader: str) -> None:
+    """While the hub takes the base in (ADR-1517 section 11) the session that believes that the hub leads is told all
+    the same, and nothing starts for a task without one (section 12) until the hub does nothing more by itself."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    _asked(ops, "base_taking")
+    if reader != "a resting session":
+        _session(ops, scene.session, "stopped", scene.ended)
+    if reader == "a closed task":
+        ops.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", scene.task)
+    assert _sweep(ops, at) == {"left": 1}
+    _left_by_the_hub(ops, scene, at)
+    at += timedelta(minutes=1)
+    if reader == "a resting session":
+        assert _sweep(ops, at) == {"notice": 1}
+        assert pull.LEFT_BY_HUB in _delivered(ops, scene.session, at)["text"]
+        return
+    assert _sweep(ops, at) == {"left": 1}
+    ops.desk.execute("UPDATE hub.merge_request SET reason = 'base_unconfirmed'")
     assert _sweep(ops, at) == {"start": 1}
 
 
