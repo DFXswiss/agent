@@ -996,8 +996,8 @@ def off_at(alias: str, repo: str, number: str, *, watched: bool = True) -> str:
     if not watched:
         return tied
     return (
-        f"({tied} OR EXISTS (SELECT 1 FROM (SELECT {a}n.org_id, {a}n.full_name AS repo, {number} AS number"
-        f" FROM hub.core_repo {a}n WHERE {a}n.id = {repo}) p WHERE {_NAMED_OFF}))"
+        f"({tied} OR EXISTS (SELECT 1 FROM (SELECT {a}c.org_id, {a}c.full_name AS repo, {number} AS number"
+        f" FROM hub.core_repo {a}c WHERE {a}c.id = {repo}) p WHERE {_NAMED_OFF}))"
     )
 
 
