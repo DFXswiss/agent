@@ -376,6 +376,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("keep_credential_updates",),
             ("keep_in_place",),
             ("keep_row",),
+            # a kept firing period never ends before it begins (ADR-4754, migration 20270101172500_alert_period_end)
+            ("row_history_alert_end",),
             # which stored totals a change moves (KONZEPT E-101, migration 20261229204500_list_totals)
             ("list_total_mark",),
             ("list_total_mark_member",),
@@ -837,6 +839,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "device_presence_kept",
         "keep_row",
         "keep_credential_updates",
+        "row_history_alert_end",  # migration 20270101172500_alert_period_end
         "keep_in_place",
         "nonce_owner",
         "request_nonce_owner",

@@ -5369,7 +5369,8 @@ The hub sends no alert, and the page says so behind its "(i)".
 - The time of the evaluation stands once above the list: that of the oldest row, because one pass evaluates all rules and the rule about the connections is also judged between two of them.
 - From the `stale_at` of its row on a state is shown as not known, in the neutral tone, with the last one it had; the page needs no answer of the hub for that.
   The evaluation as a whole counts as out of date with the oldest row, so the fresh state of a device stays readable beside rules that were not evaluated yet.
-- The frame `platform_alerts` reports every evaluation: the page reads the list again when it names a change, and otherwise only moves the time of the evaluation.
+- The frame `platform_alerts` reports every evaluation of all rules, and one of the rule about the connections alone when it changed the list or renewed a row that had ended; one that did neither stores nothing, so the page shows each state as long as the hub does.
+  The page reads the list again when the frame names a change, and otherwise only moves the time of the evaluation.
   It asks for nothing by an interval ([E-105](../KONZEPT.md#e-105)).
 - When the list cannot be read, the page shows no row and says why.
 - Without the right the page is the neutral "not available" page, asks for nothing and has no entry in the navigation.
