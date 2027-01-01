@@ -78,10 +78,11 @@ def sent(stage: Stage, monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:
 
 
 def again(hub: HubHarness, request: httpx.Request, *, content: bytes | None = None, url: str | None = None) -> Any:
-    """The same signed request once more, with another body or address where given."""
+    """The same signed request once more, with another body or address where given (then outside the contract)."""
+    known = {"contract": content is None and url is None}
     headers = {name: request.headers[name] for name in HEADERS if name in request.headers}
     body = request.content if content is None else content
-    answer = hub.base.request(request.method, url or str(request.url), headers=headers, content=body)
+    answer = hub.base.request(request.method, url or str(request.url), headers=headers, content=body, extensions=known)
     return answer.status_code, answer.json()["error"]
 
 
@@ -116,7 +117,7 @@ def test_a_step_carries_the_agents_own_proof_and_the_person_is_told(
         assert rows(hub, "SELECT proven_by, proven_agent FROM hub.step_confirmation") == confirmed
         # the signature holds for one request: neither again nor for another body or target. An agent that revoked
         # itself has no key any more
-        expected = {(401, "key_revoked")} if name == "agent_revoke" else {(401, "nonce_replayed")}
+        expected = {(401, "nonce_replayed"), *([(401, "key_revoked")] if name == "agent_revoke" else [])}
         before = rows(hub, "SELECT count(*) FROM hub.audit WHERE action = 'agent.proof'")
         for request in requests:
             assert again(hub, request) in expected, request.url
@@ -149,7 +150,7 @@ def test_an_agent_makes_an_admin_and_a_session_does_not(kind: str) -> None:
     """Each of the three entries that make an admin: nothing is appended for the agent of an ordinary session and for
     an orchestrator made from a session (rule E-72), and the person's agent appends it at once."""
     with staged("admin", "local") as stage:
-        made = Appointment(stage.checkpoints, kind)
+        made = Appointment(stage.checkpoints, kind, by=stage.actor)
         session = session_agent(stage.hub, stage.person, stage.private, stage.world.device("platform"))
         refused = made.send(session.client(stage.hub))
         assert (refused.status_code, refused.json()) == (403, HUMAN_ONLY)

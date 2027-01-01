@@ -177,10 +177,15 @@ def test_the_confirmation_of_a_revoked_agent_admits_nothing(checkpoints: Checkpo
     acting = agent.key.principal.attributes["agent_id"]
     bound = rows(hub, "SELECT method, target, request_sha256 FROM hub.step_confirmation WHERE id = %s", UUID(ident))[0]
     request = (hub.clock(), UUID(owner.user_id), acting, *bound, hub.clock())
+    sealed = rows(hub, "SELECT bundle_ct, user_ct FROM hub.agent WHERE id = %s", acting)[0]
     assert owner.browser.delete(f"/v1/me/agents/{acting}").status_code == 200
     assert rows(hub, gate._CONSUME, *request) == []
     with hub.pool.connection() as connection:  # the same request while the agent is active
-        connection.execute("UPDATE hub.agent SET state = 'active', revoked_at = NULL WHERE id = %s", (acting,))
+        connection.execute(
+            "UPDATE hub.agent SET state = 'active', revoked_at = NULL, revoked_reason = NULL, bundle_ct = %s,"
+            " user_ct = %s WHERE id = %s",
+            (*sealed, acting),
+        )
     assert rows(hub, gate._CONSUME, *request) == [(UUID(ident), None, None)]
 
 

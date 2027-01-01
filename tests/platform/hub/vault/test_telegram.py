@@ -13,7 +13,7 @@ import httpx
 from agent_hub.crypto.ids import uuid7
 from agent_hub.vault import telegram
 from tests.platform.hub.credentials.support import Desk
-from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.orgs.support import Actor, OrgDraft
 from tests.platform.hub.vault.test_vault import _Own, _own, _placed, _policy, _record, _refused, _stored
 
 MISSING = (404, {"error": "not_found"})
@@ -30,9 +30,9 @@ class _Scene:
     session: str
 
 
-def _scene(desk: Desk) -> _Scene:
+def _scene(desk: Desk, private: OrgDraft | None = None) -> _Scene:
     writer = desk.scene.writer
-    own = _own(desk)
+    own = _own(desk, private)
     item = _stored(writer, _record(writer, "cred", writer.id, kind="telegram_account"))
     assert _policy(writer, item, [own.wg], tools=["telegram"]).status_code == 200
     task, session = _placed(desk, own.wg, writer, own.device)

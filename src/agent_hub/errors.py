@@ -144,6 +144,7 @@ DETAIL_KEYS = frozenset(
         "last_dump_at",
         "generations_fit",
         "confirmation_id",
+        "agent_proof",
         "expires_at",
         "run_id",
         "request",

@@ -272,8 +272,6 @@ N_A_ALLOWED = frozenset(
         "deviation_granted",
     }
 )
-
-
 def die(msg: str) -> None:
     raise SystemExit(f"agent: {msg}")
 
@@ -332,14 +330,20 @@ def _store_model_configuration(store: Any) -> tuple[ModelSlots, str]:
     return load_model_configuration(_store_home(store))
 
 
-def _require_vendor(vendor: str, agent_home: Path, *, implementer: bool = False) -> DriverSpec:
+def _require_vendor(
+    vendor: str, agent_home: Path, *, implementer: bool = False
+) -> DriverSpec:
     """A ``--vendor`` or a task pin must name a configured driver; returns it.
 
     Lane roles, gates and model slots need a driver with a lane section; an
     implementer may also name a record-only driver.
     """
     config = load_driver_configuration(agent_home)
-    choices = declared_driver_ids(config.drivers) if implementer else lane_driver_ids(config.drivers)
+    choices = (
+        declared_driver_ids(config.drivers)
+        if implementer
+        else lane_driver_ids(config.drivers)
+    )
     refused = driver_refusal(config, vendor, choices)
     if refused is not None:
         die(refused)
@@ -512,14 +516,18 @@ def cmd_init(args: list[str]) -> None:
         except StoreError as exc:
             die(str(exc))
         if recorded is not None and _same_home(recorded, home()):
-            die(f"the device daemon is installed ({unit}) for this AGENT_HOME; run agent daemon --uninstall first")
+            die(
+                f"the device daemon is installed ({unit}) for this AGENT_HOME; "
+                "run agent daemon --uninstall first"
+            )
     external = pg_dsn_from_env()
     override = os.environ.get("AGENT_HOME")
     if override and not _same_home(home(), default_home()):
         if external is None:
             if no_service:
                 warning = (
-                    f"init creates a separate postgres cluster and device identity there; no user service is installed"
+                    f"init creates a separate postgres cluster and device identity there; "
+                    "no user service is installed"
                 )
             else:
                 warning = (
@@ -529,7 +537,9 @@ def cmd_init(args: list[str]) -> None:
                 )
         else:
             service = (
-                "no user service is installed" if no_service else f"the user service {SERVICE_LABEL} is repointed at it"
+                "no user service is installed"
+                if no_service
+                else f"the user service {SERVICE_LABEL} is repointed at it"
             )
             warning = (
                 f"init writes a separate device identity there and {service}; the cluster logic is "
@@ -561,7 +571,10 @@ def cmd_init(args: list[str]) -> None:
 
 def cmd_session(args: list[str]) -> None:
     if not args:
-        die("Usage: agent session register|heartbeat|list|close|start|stop|input|keep-working|skill")
+        die(
+            "Usage: agent session register|heartbeat|list|close|start|stop|"
+            "input|keep-working|skill"
+        )
     store = open_store()
     try:
         sub, rest = args[0], args[1:]
@@ -623,11 +636,18 @@ def cmd_session(args: list[str]) -> None:
             from .error_fix_act import is_retryable_configuration_error
 
             open_tasks = [
-                t for t in store.rows("task") if t.get("session_id") == sid and t.get("state") not in TERMINAL_STATES
+                t
+                for t in store.rows("task")
+                if t.get("session_id") == sid
+                and t.get("state") not in TERMINAL_STATES
             ]
             if open_tasks:
                 die("session has open tasks")
-            open_work = [w for w in store.rows("open_work") if w.get("session_id") == sid and w.get("status") == "open"]
+            open_work = [
+                w
+                for w in store.rows("open_work")
+                if w.get("session_id") == sid and w.get("status") == "open"
+            ]
             if open_work:
                 die("session has open work")
             if pending_assigned(store, sid):
@@ -637,7 +657,10 @@ def cmd_session(args: list[str]) -> None:
                 for a in store.rows("activity")
                 if a.get("session_id") == sid
                 and a.get("type") == "error.fix"
-                and (a.get("execution_status") == "pending" or is_retryable_configuration_error(a))
+                and (
+                    a.get("execution_status") == "pending"
+                    or is_retryable_configuration_error(a)
+                )
             ]
             if pending_fix:
                 die("session has pending error.fix")
@@ -668,7 +691,9 @@ def cmd_session(args: list[str]) -> None:
             interactive_id = ""
             if isinstance(row, dict):
                 meta = row.get("runtime")
-                if isinstance(meta, dict) and isinstance(meta.get(INTERACTIVE_SESSION_KEY), str):
+                if isinstance(meta, dict) and isinstance(
+                    meta.get(INTERACTIVE_SESSION_KEY), str
+                ):
                     interactive_id = meta[INTERACTIVE_SESSION_KEY]
             if interactive_id:
                 print(f"started {sid} tmux={name} interactive={interactive_id}")
@@ -968,13 +993,17 @@ def cmd_task(args: list[str]) -> None:
                 die("cannot attach a pull request to a terminal task")
             payload = row.get("payload")
             if isinstance(payload, dict) and payload.get("error_id"):
-                die("task pr refuses error-fix tasks: their ref is the checkout start point")
+                die(
+                    "task pr refuses error-fix tasks: their ref is the checkout start point"
+                )
             old_repo = str(row.get("repo") or "")
             if old_repo and old_repo != repo:
                 die(f"task repo is {old_repo}; refusing to change it to {repo}")
             old_ref = str(row.get("ref") or "")
             if old_ref and not old_ref.isdigit():
-                die(f"task ref is {old_ref}; it is not a pull request number, refusing to replace it")
+                die(
+                    f"task ref is {old_ref}; it is not a pull request number, refusing to replace it"
+                )
             if old_ref.isdigit() and old_ref != str(pr):
                 die(f"task already has pull request {old_ref}")
             row["repo"] = repo
@@ -992,7 +1021,9 @@ def cmd_task(args: list[str]) -> None:
                 die("slot must be first|second|implementer")
             if not reason:
                 die("--reason must not be empty")
-            _require_vendor(vendor, _store_home(store), implementer=slot == "implementer")
+            _require_vendor(
+                vendor, _store_home(store), implementer=slot == "implementer"
+            )
             row = _need(store, "task", tid)
             _require_owned(store, row, "task")
             _require_skill(_need(store, "session", row["session_id"]), "spine")
@@ -1007,12 +1038,16 @@ def cmd_task(args: list[str]) -> None:
                 die(TASK_MODELS_NOT_CONFIGURED)
             models = models_for_new_record(row)
             if slot == "second" and models.second is None:
-                die("cannot change models.second: the task's second review is external")
+                die(
+                    "cannot change models.second: the task's second review is external"
+                )
             implementer = implementer_for_new_record(row)
             old = implementer if slot == "implementer" else models.for_slot(slot)
             if slot == "first":
                 new_models = ModelSlots(vendor, models.second)
-                new_implementer = vendor if row.get("implementer") is None else implementer
+                new_implementer = (
+                    vendor if row.get("implementer") is None else implementer
+                )
             elif slot == "second":
                 new_models = ModelSlots(models.first, vendor)
                 new_implementer = implementer
@@ -1064,10 +1099,13 @@ def cmd_task(args: list[str]) -> None:
                     repo, number = _task_repo_and_pr(task)
                     state = str(task.get("state") or "")
                     working = any(
-                        agent.get("task_id") == task.get("id") and agent.get("status") == "working"
+                        agent.get("task_id") == task.get("id")
+                        and agent.get("status") == "working"
                         for agent in store.rows("agent")
                     )
-                    if (state not in TERMINAL_STATES and repo and number) or (state in ("done", "merged") and working):
+                    if (state not in TERMINAL_STATES and repo and number) or (
+                        state in ("done", "merged") and working
+                    ):
                         tasks.append(task)
             else:
                 tasks = [_need(store, "task", str(tid))]
@@ -1084,7 +1122,10 @@ def cmd_task(args: list[str]) -> None:
             if failed:
                 raise SystemExit(1)
             return
-        die(f"unknown task command: {sub}\nUsage: agent task create|list|show|state|summary|pr|models|close-from-pr")
+        die(
+            f"unknown task command: {sub}\n"
+            "Usage: agent task create|list|show|state|summary|pr|models|close-from-pr"
+        )
     finally:
         store.close()
 
@@ -1114,7 +1155,11 @@ def cmd_checklist(args: list[str]) -> None:
         die(f"unavailable is not allowed for {key}")
     if requires_evidence(status, key) and not (evidence or "").strip():
         die(f"{status} requires --evidence")
-    if status == "n_a" and key in SECOND_REVIEW_KEYS and not second_review_na(key, evidence):
+    if (
+        status == "n_a"
+        and key in SECOND_REVIEW_KEYS
+        and not second_review_na(key, evidence)
+    ):
         die(f"n_a for {key} requires evidence {SECOND_REVIEW_NOT_POSTED}")
     deviation_declared = _bool_flag(rest, "--deviation-declared")
     deviation_granted = _bool_flag(rest, "--deviation-granted")
@@ -1238,14 +1283,21 @@ def cmd_round(args: list[str]) -> None:
             if agent.get("task_id") == tid and agent.get("status") == "working":
                 die("round still has a working agent")
         if current > 0:
-            open_round = [r for r in store.rows("task_round") if r.get("task_id") == tid and r.get("round") == current]
+            open_round = [
+                r
+                for r in store.rows("task_round")
+                if r.get("task_id") == tid and r.get("round") == current
+            ]
             if (
                 task.get("state") == "reviewing"
                 and len(open_round) == 1
                 and open_round[0].get("implementer_verdict") == "done"
                 and open_round[0].get("reviewer_verdict") is None
             ):
-                die(f"round {current} awaits its reviewer: start the reviewer for round {current} before round start")
+                die(
+                    f"round {current} awaits its reviewer: start the reviewer "
+                    f"for round {current} before round start"
+                )
         n = current + 1
         task["current_round"] = n
         task["state"] = "implementing"
@@ -1284,7 +1336,9 @@ def cmd_agent(args: list[str]) -> None:
             vendor = require_flag(rest, "--vendor")
             if role not in AGENT_ROLES:
                 die(f"role must be {'|'.join(AGENT_ROLES)}")
-            _require_vendor(vendor, _store_home(store), implementer=role == "implementer")
+            _require_vendor(
+                vendor, _store_home(store), implementer=role == "implementer"
+            )
             round_raw = flag(rest, "--round")
             round_num: int | None = None
             supplied_stage = flag(rest, "--stage")
@@ -1299,7 +1353,10 @@ def cmd_agent(args: list[str]) -> None:
                     stage = canonical_stage(supplied_stage)
                     _warn_deprecated_name(supplied_stage, stage)
                     if stage not in STAGE_SLOTS:
-                        die(f"stage must be {STAGE_CHOICES}{unrecorded_name_hint(stage)}")
+                        die(
+                            f"stage must be {STAGE_CHOICES}"
+                            f"{unrecorded_name_hint(stage)}"
+                        )
             # Preserve the historical vendor-precondition order for an unknown
             # task and use a present task pin when it is valid. A legacy task
             # without ``models`` must not turn the display-only mapping into a
@@ -1317,7 +1374,10 @@ def cmd_agent(args: list[str]) -> None:
             if stage is not None and models is not None:
                 expected_vendor = models.for_stage(stage)
                 if vendor != expected_vendor:
-                    die(f"stage {stage} requires --vendor {expected_vendor} (model slot pinned on the task)")
+                    die(
+                        f"stage {stage} requires --vendor {expected_vendor} "
+                        "(model slot pinned on the task)"
+                    )
             implementer: str | None = None
             if task_snapshot is None or models is not None:
                 try:
@@ -1357,7 +1417,9 @@ def cmd_agent(args: list[str]) -> None:
                         die("role already taken for this round")
                 if tr is None:
                     die(f"task_round task={tid} round={round_num} not found")
-                verdict_key = "implementer_verdict" if role == "implementer" else "reviewer_verdict"
+                verdict_key = (
+                    "implementer_verdict" if role == "implementer" else "reviewer_verdict"
+                )
                 if tr.get(verdict_key) is not None:
                     die("role already taken for this round")
             if role == "implementer":
@@ -1387,20 +1449,36 @@ def cmd_agent(args: list[str]) -> None:
             if stage is not None:
                 expected_vendor = models.for_stage(stage)
                 if vendor != expected_vendor:
-                    die(f"stage {stage} requires --vendor {expected_vendor} (model slot pinned on the task)")
+                    die(
+                        f"stage {stage} requires --vendor {expected_vendor} "
+                        "(model slot pinned on the task)"
+                    )
                 if stage == "review-2":
                     latest = _latest_gates(store, tid)
                     review_1_heads: dict[str, str] = {}
                     for dimension in ("quality", "logic"):
                         gate = latest.get(("review-1", dimension))
-                        if gate is None or gate.get("verdict") != "approved" or gate.get("vendor") != models.first:
-                            die(f"review-2 requires approved review-1/{dimension} at the same head")
+                        if (
+                            gate is None
+                            or gate.get("verdict") != "approved"
+                            or gate.get("vendor") != models.first
+                        ):
+                            die(
+                                "review-2 requires approved "
+                                f"review-1/{dimension} at the same head"
+                            )
                         review_1_heads[dimension] = str(gate.get("head_sha") or "")
                     for dimension in ("quality", "logic"):
                         if not review_1_heads[dimension]:
-                            die(f"review-2 requires approved review-1/{dimension} at the same head")
+                            die(
+                                "review-2 requires approved "
+                                f"review-1/{dimension} at the same head"
+                            )
                     if review_1_heads["quality"] != review_1_heads["logic"]:
-                        die("review-2 requires approved review-1/logic at the same head")
+                        die(
+                            "review-2 requires approved "
+                            "review-1/logic at the same head"
+                        )
             aid = str(uuid.uuid4())
             store.write(
                 "agent",
@@ -1499,7 +1577,10 @@ def cmd_agent(args: list[str]) -> None:
 
 def cmd_check(args: list[str]) -> None:
     if not args or args[0] != "record":
-        die("Usage: agent check record --task UUID --name NAME --command CMD --result pass|fail|skip [--output TEXT]")
+        die(
+            "Usage: agent check record --task UUID --name NAME --command CMD "
+            "--result pass|fail|skip [--output TEXT]"
+        )
     rest = args[1:]
     tid = require_flag(rest, "--task")
     name = require_flag(rest, "--name")
@@ -1574,7 +1655,10 @@ def cmd_small_change(args: list[str]) -> None:
             die("small-change is for spine tasks only")
         repo, number = _task_repo_and_pr(task)
         if not repo or not number:
-            die("attach the pull request first: agent task pr --id <task> --repo <owner/name> --pr <number>")
+            die(
+                "attach the pull request first: agent task pr --id <task> "
+                "--repo <owner/name> --pr <number>"
+            )
         from .github_accounts import AccountError
 
         runner = _bound_review_runner(store, task)
@@ -1754,7 +1838,6 @@ def _queue_gate_findings(
             f"gate-findings:{task['id']}:{repo}:{number}:{stage}:{dimension}:{head}:{evidence}",
         )
     )
-
     def _settled() -> bool:
         # An errored row is not settled: the executor gave up on it, so a later
         # `gate record` has to hand it back rather than treat it as delivered.
@@ -1773,7 +1856,10 @@ def _queue_gate_findings(
         "payload": {
             "repo": repo,
             "number": number,
-            "body": (f"**{stage} {dimension} — rejected** at `{head[:7]}`\n\n{evidence}"),
+            "body": (
+                f"**{stage} {dimension} — rejected** at `{head[:7]}`\n\n"
+                f"{evidence}"
+            ),
         },
         "execution_status": "pending",
     }
@@ -1850,7 +1936,10 @@ def cmd_gate(args: list[str]) -> None:
         if models is not None:
             expected_vendor = models.for_stage(stage)
             if vendor != expected_vendor:
-                die(f"stage {stage} requires vendor {expected_vendor} (model slot pinned on the task)")
+                die(
+                    f"stage {stage} requires vendor {expected_vendor} "
+                    "(model slot pinned on the task)"
+                )
         session = _need(store, "session", task["session_id"])
         if session.get("status") != "active":
             die(f"session {task['session_id']} is not active")
@@ -1927,7 +2016,9 @@ def cmd_gate(args: list[str]) -> None:
                 store.write("task", "update", tid, _strip(task))
         queued = None
         if verdict == "rejected":
-            queued = _queue_gate_findings(store, task, stage, dimension, vendor, head, evidence or "")
+            queued = _queue_gate_findings(
+                store, task, stage, dimension, vendor, head, evidence or ""
+            )
         print(f"gate {stage}/{dimension}={verdict}")
         if queued is not None:
             print(f"activity {queued} type=review.post")
@@ -1990,7 +2081,11 @@ def cmd_work(args: list[str]) -> None:
                 die(f"session {session_id} is not active")
             _require_owned(store, session, "session")
             _require_skill(session, "spine")
-            matches = [r for r in store.rows("open_work") if r.get("session_id") == session_id and r.get("key") == key]
+            matches = [
+                r
+                for r in store.rows("open_work")
+                if r.get("session_id") == session_id and r.get("key") == key
+            ]
             if len(matches) != 1:
                 die(f"work {key} for session {session_id} not found")
             row = matches[0]
@@ -2261,9 +2356,7 @@ def cmd_ping(args: list[str]) -> None:
             return
         if sub == "list":
             for row in store.rows("ping"):
-                print(
-                    f"{row['id']}  {row['from_login']} → {row['to_login']}  {row['kind']}  acked={row.get('acked_at')}"
-                )
+                print(f"{row['id']}  {row['from_login']} → {row['to_login']}  {row['kind']}  acked={row.get('acked_at')}")
             return
         if sub == "ack":
             pid = require_flag(rest, "--id")
@@ -2345,7 +2438,9 @@ def _sync_once(store: Store) -> None:
         if not isinstance(events, list):
             die("pull response missing events")
         snapshots = (
-            list(pulled.get("inbox") or []) + list(pulled.get("pings") or []) + list(pulled.get("subscriptions") or [])
+            list(pulled.get("inbox") or [])
+            + list(pulled.get("pings") or [])
+            + list(pulled.get("subscriptions") or [])
         )
         for row in snapshots:
             if not isinstance(row, dict):
@@ -2492,11 +2587,16 @@ def _interactive_preflight(
     existing = current.get(INTERACTIVE_SESSION_KEY)
     existing_s = existing if isinstance(existing, str) and existing else ""
     stored_binding = current.get("ai_binding")
-    comparable_binding = dict(stored_binding) if isinstance(stored_binding, dict) else stored_binding
+    comparable_binding = (
+        dict(stored_binding) if isinstance(stored_binding, dict) else stored_binding
+    )
     if isinstance(comparable_binding, dict):
         comparable_binding.pop("lane_execution", None)
     if _is_interactive_runtime(current) and comparable_binding != binding:
-        die("interactive AI binding changed or is missing; configure a new session instead of resuming")
+        die(
+            "interactive AI binding changed or is missing; "
+            "configure a new session instead of resuming"
+        )
     return selected, binding, existing_s, ai
 
 
@@ -2521,7 +2621,9 @@ def _interactive_runtime_preflight(
             raw = row.get("runtime")
             meta = dict(raw) if isinstance(raw, dict) else {}
     if not _is_interactive_runtime(meta):
-        raw_terminal = isinstance(meta.get("tmux_session"), str) and bool(meta["tmux_session"])
+        raw_terminal = isinstance(meta.get("tmux_session"), str) and bool(
+            meta["tmux_session"]
+        )
         if not interactive or raw_terminal:
             return None
     selected, _binding, _existing, _ai = _interactive_preflight(store, sid, meta=meta)
@@ -2623,16 +2725,13 @@ def _session_start(
         meta["model"] = resolved
         meta["ai_binding"] = binding
         runtime = _preflight_runtime(store, runtime, pending_meta=meta)
-        command_argv = [
-            *selected.env_prefix(ai.drivers),
-            *interactive_command_argv(
-                spec,
-                existing=existing_s,
-                model=resolved,
-                new_id=new_id,
-                scrub=lane_scrub_env(ai.drivers),
-            ),
-        ]
+        command_argv = [*selected.env_prefix(ai.drivers), *interactive_command_argv(
+            spec,
+            existing=existing_s,
+            model=resolved,
+            new_id=new_id,
+            scrub=lane_scrub_env(ai.drivers),
+        )]
         if selected.access == "read-only":
             command_argv.extend(spec.read_only_args)
         command_argv.extend(spec.hardening_args)
@@ -2861,7 +2960,9 @@ def _publish_terminals(
         sid = session["id"]
         try:
             config_dir = _interactive_runtime_preflight(store, sid, meta=meta)
-            text = redact_lane_text(runtime.capture(sid), config_dir=config_dir, limit=None)
+            text = redact_lane_text(
+                runtime.capture(sid), config_dir=config_dir, limit=None
+            )
         except StoreConnectionError:
             raise
         except (SystemExit, StoreError, ValueError) as exc:
@@ -2887,7 +2988,11 @@ def _publish_terminals(
 
 
 def _find_round(store: Store, task_id: str, round_num: object) -> dict:
-    matches = [r for r in store.rows("task_round") if r.get("task_id") == task_id and r.get("round") == round_num]
+    matches = [
+        r
+        for r in store.rows("task_round")
+        if r.get("task_id") == task_id and r.get("round") == round_num
+    ]
     if len(matches) != 1:
         die(f"task_round task={task_id} round={round_num} not found")
     return matches[0]
@@ -2897,7 +3002,9 @@ def _latest_gates(store: Store, task_id: str) -> dict[tuple[str, str], dict]:
     return durable_latest_gates(store, task_id)
 
 
-def _all_gate_pairs_approved_same_head(latest: dict[tuple[str, str], dict], models: ModelSlots) -> bool:
+def _all_gate_pairs_approved_same_head(
+    latest: dict[tuple[str, str], dict], models: ModelSlots
+) -> bool:
     if models.second is None:
         return False
     heads: set[str] = set()
@@ -2930,10 +3037,13 @@ def load_task_dict(store: Store, tid: str) -> dict:
     if task is None:
         die(f"unknown task: {tid}")
     checklist_rows = [r for r in store.rows("checklist_item") if r.get("task_id") == tid]
-    checklist = canonical_checklist({str(r["key"]): str(r["status"]) for r in checklist_rows})
-    checklist_evidence = canonical_checklist(
-        {str(r["key"]): r.get("evidence") if isinstance(r.get("evidence"), str) else "" for r in checklist_rows}
+    checklist = canonical_checklist(
+        {str(r["key"]): str(r["status"]) for r in checklist_rows}
     )
+    checklist_evidence = canonical_checklist({
+        str(r["key"]): r.get("evidence") if isinstance(r.get("evidence"), str) else ""
+        for r in checklist_rows
+    })
     checks = [c for c in store.rows("local_check") if c.get("task_id") == tid]
     ordered_checks = list(reversed(checks))
     ordered_checks.sort(key=lambda c: c.get("ran_at") or "")
@@ -2943,7 +3053,9 @@ def load_task_dict(store: Store, tid: str) -> dict:
         if name is None:
             continue
         latest_by_name[str(name)] = c
-    local_checks = [{"name": name, "result": c.get("result")} for name, c in latest_by_name.items()]
+    local_checks = [
+        {"name": name, "result": c.get("result")} for name, c in latest_by_name.items()
+    ]
     ordered_gates = ordered_snapshot_gates(store, tid)
     gates = [
         {
@@ -2974,7 +3086,11 @@ def load_task_dict(store: Store, tid: str) -> dict:
         # Recorded-state read: task display keeps legacy gate rows readable.
         "models": models_from_snapshot(task).as_dict(),
         "implementer": implementer_from_snapshot(task),
-        "small_change": (task.get("small_change") if isinstance(task.get("small_change"), dict) else None),
+        "small_change": (
+            task.get("small_change")
+            if isinstance(task.get("small_change"), dict)
+            else None
+        ),
     }
 
 
@@ -3048,7 +3164,11 @@ def _assert_ready(store: Store, task: dict) -> None:
         die("unknown workflow")
     tid = str(task["id"])
     items = canonical_checklist(
-        {str(r["key"]): r for r in store.rows("checklist_item") if r.get("task_id") == task["id"]}
+        {
+            str(r["key"]): r
+            for r in store.rows("checklist_item")
+            if r.get("task_id") == task["id"]
+        }
     )
     for key in CHECKLIST[workflow]:
         item = items.get(key)
@@ -3061,7 +3181,10 @@ def _assert_ready(store: Store, task: dict) -> None:
                     die(f"task is not done: checklist {key}=n_a requires evidence")
             elif not second_review_na(key, stored):
                 if key in SECOND_REVIEW_KEYS:
-                    die(f"task is not done: checklist {key}=n_a requires evidence {SECOND_REVIEW_NOT_POSTED}")
+                    die(
+                        "task is not done: checklist "
+                        f"{key}=n_a requires evidence {SECOND_REVIEW_NOT_POSTED}"
+                    )
                 die(f"task is not done: checklist {key}=n_a is not allowed")
         if key == "mergeable" and status == "ja":
             evidence = item.get("evidence") if item else None
@@ -3285,9 +3408,13 @@ def cmd_next(args: list[str]) -> None:
             print(f"next task={tid} (no open spine steps)")
             return
         for s in ready:
-            line = f"next task={tid} {s.key} kind={s.kind} source={required_source(s)}"
+            line = (
+                f"next task={tid} {s.key} kind={s.kind} source={required_source(s)}"
+            )
             if s.role:
-                line += f" role={s.role} vendor={step_vendor_label(s, models, snapshot=snap)}"
+                line += (
+                    f" role={s.role} vendor={step_vendor_label(s, models, snapshot=snap)}"
+                )
             print(line)
         if len(ready) == 1 and ready[0].kind == "agent":
             sys.stdout.write(
@@ -3306,7 +3433,11 @@ def cmd_next(args: list[str]) -> None:
 def cmd_close_step(args: list[str]) -> None:
     tid = flag(args, "--task")
     supplied_key = flag(args, "--key")
-    key = _canonical_input(supplied_key, canonical_key) if supplied_key is not None else None
+    key = (
+        _canonical_input(supplied_key, canonical_key)
+        if supplied_key is not None
+        else None
+    )
     source = flag(args, "--source")
     evidence = flag(args, "--evidence")
     status = flag(args, "--status") or "ja"
@@ -3386,7 +3517,9 @@ def _task_repo_and_pr(task: dict) -> tuple[str, str]:
     return repo, str(number or "")
 
 
-def _attach_live_one_review(store: Store, snap: dict, row: dict | None = None) -> None:
+def _attach_live_one_review(
+    store: Store, snap: dict, row: dict | None = None
+) -> None:
     """Copy the live exception onto one open done snapshot.
 
     ``load_task_dict`` leaves the opener empty and the trusted config unset.
@@ -3439,11 +3572,9 @@ def _bound_review_runner(store: Store, task: dict) -> Any:
     from .github_accounts import AccountError, load_accounts
 
     try:
-        return (
-            load_accounts(store.home)
-            .for_session(str(task.get("session_id") or ""))
-            .runner(_exec_argv, require_git=False)
-        )
+        return load_accounts(store.home).for_session(
+            str(task.get("session_id") or "")
+        ).runner(_exec_argv, require_git=False)
     except AccountError as exc:
         die(str(exc))
 
@@ -3489,7 +3620,9 @@ def _live_merge_base(runner: Any, repo: str, base_sha: str, head_sha: str) -> st
     from .github_accounts import AccountError
 
     try:
-        response = runner(["gh", "api", f"repos/{repo}/compare/{base_sha}...{head_sha}"])
+        response = runner(
+            ["gh", "api", f"repos/{repo}/compare/{base_sha}...{head_sha}"]
+        )
     except AccountError:
         return None
     if response.returncode != 0:
@@ -3589,17 +3722,33 @@ def _close_task_from_pr(store: Store, task: dict) -> None:
             for row in store.rows("checklist_item")
             if row.get("task_id") == tid
         }
-        if any(is_small_change_evidence(evidence.get(key)) for key in ("implementer_done", "reviewer_approved")):
+        if any(
+            is_small_change_evidence(evidence.get(key))
+            for key in ("implementer_done", "reviewer_approved")
+        ):
             small = task.get("small_change")
             if not (
-                isinstance(small, dict) and small.get("verdict") == VERDICT_SMALL and small.get("head") == head_sha
+                isinstance(small, dict)
+                and small.get("verdict") == VERDICT_SMALL
+                and small.get("head") == head_sha
             ):
-                die("small change was not measured at the merged head; run agent small-change at that head")
-            measured_base_ref = small.get("base_ref") if isinstance(small, dict) else None
+                die(
+                    "small change was not measured at the merged head; "
+                    "run agent small-change at that head"
+                )
+            measured_base_ref = (
+                small.get("base_ref") if isinstance(small, dict) else None
+            )
             if not (
-                isinstance(measured_base_ref, str) and measured_base_ref and base_ref and measured_base_ref == base_ref
+                isinstance(measured_base_ref, str)
+                and measured_base_ref
+                and base_ref
+                and measured_base_ref == base_ref
             ):
-                die("small change was measured against another base branch; run agent small-change again")
+                die(
+                    "small change was measured against another base branch; "
+                    "run agent small-change again"
+                )
             # The verdict measured merge_base..head. A rewritten base branch moves the
             # merge base and with it the merged diff; a fast-forward keeps it. After the
             # merge, base.sha may already contain the head, so the base tip is read as
@@ -3607,10 +3756,16 @@ def _close_task_from_pr(store: Store, task: dict) -> None:
             pre_merge_tip = _merge_commit_first_parent(runner, repo, merge_commit_sha)
             measured_merge_base = _full_sha(small.get("merge_base"))
             if pre_merge_tip is None or measured_merge_base is None:
-                die("small change base could not be verified; run agent small-change again")
+                die(
+                    "small change base could not be verified; "
+                    "run agent small-change again"
+                )
             live_merge_base = _live_merge_base(runner, repo, pre_merge_tip, head_sha)
             if live_merge_base != measured_merge_base:
-                die("the merge base changed since the small change was measured; run agent small-change again")
+                die(
+                    "the merge base changed since the small change was measured; "
+                    "run agent small-change again"
+                )
             small_base_verified = True
 
     latest = _latest_gates(store, tid)
@@ -3682,8 +3837,7 @@ def _close_task_from_pr(store: Store, task: dict) -> None:
             if checklist.get(key) == "ja":
                 continue
             evidence = (
-                reviewed_head
-                if key == "pushed"
+                reviewed_head if key == "pushed"
                 else f"gate review-1/{key.removeprefix('review_1_')} approved at {reviewed_head}"
             )
             verdict = close_allowed(
@@ -3754,14 +3908,18 @@ def _close_task_from_pr(store: Store, task: dict) -> None:
         for key, status, evidence in writes:
             item = checklist_items.get(key)
             assert item is not None
-            _update_checklist_item(store, item, status=status, source="script", evidence=evidence, writes=batch)
+            _update_checklist_item(
+                store, item, status=status, source="script", evidence=evidence, writes=batch
+            )
 
         # Decide against the exact checklist and evidence collected for this transaction.
         proposed_snap = load_task_dict(store, tid)
         for key, status, evidence in writes:
             proposed_snap["checklist"][key] = status
             proposed_snap["checklist_evidence"][key] = evidence
-        if both_second_reviews_na(proposed_snap["checklist"], proposed_snap["checklist_evidence"]):
+        if both_second_reviews_na(
+            proposed_snap["checklist"], proposed_snap["checklist_evidence"]
+        ):
             if not isinstance(snap.get("trusted_pr_guard"), dict):
                 _attach_live_one_review(store, proposed_snap, row=current)
             else:
@@ -3777,7 +3935,9 @@ def _close_task_from_pr(store: Store, task: dict) -> None:
             task_id=tid,
             session_tasks=[snap],
         )
-        blocking = [item.removeprefix(f"{tid}:") for item in ready_for_done_blocking(snap)]
+        blocking = [
+            item.removeprefix(f"{tid}:") for item in ready_for_done_blocking(snap)
+        ]
         if result.allowed:
             current["state"] = "done"
         else:
@@ -3908,7 +4068,8 @@ def _agent_handoff_exit(
         )
     )
     print(
-        f"agent: agent step. After the lane: close-step --task {tid} --key {step.key} --source script --evidence …",
+        f"agent: agent step. After the lane: close-step --task {tid} "
+        f"--key {step.key} --source script --evidence …",
         file=sys.stderr,
     )
     raise SystemExit(2)
@@ -3921,7 +4082,10 @@ def cmd_run(args: list[str]) -> None:
     spec_file = flag(args, "--spec-file")
     # v1: always one spine step (--once implied).
     if tid is None or tid == "":
-        die("Usage: agent run --task ID [--dry-run] [--head SHA] [--cwd PATH] [--spec-file PATH] [--no-tmux]")
+        die(
+            "Usage: agent run --task ID [--dry-run] [--head SHA] "
+            "[--cwd PATH] [--spec-file PATH] [--no-tmux]"
+        )
     close_key: str | None = None
     close_evidence: str | None = None
     evidence: str | None = None
@@ -3935,7 +4099,9 @@ def cmd_run(args: list[str]) -> None:
             print(f"run task={tid} idle")
             return
         step = ready[0]
-        print(f"run task={tid} {step.key} kind={step.kind} source={required_source(step)}")
+        print(
+            f"run task={tid} {step.key} kind={step.kind} source={required_source(step)}"
+        )
         if dry:
             if step.kind == "agent":
                 sys.stdout.write(
@@ -3968,7 +4134,9 @@ def cmd_run(args: list[str]) -> None:
                 die(str(exc))
             if head is not None:
                 want = head.lower()
-                if want != sha and not (7 <= len(want) < len(sha) and sha.startswith(want)):
+                if want != sha and not (
+                    7 <= len(want) < len(sha) and sha.startswith(want)
+                ):
                     die(f"--head {head} does not match pushed sha {sha}")
             head = sha
             snap = _chain_snapshot(store, tid, extra_head=head)
@@ -3986,7 +4154,9 @@ def cmd_run(args: list[str]) -> None:
                     pr_repo, pr_number = pull_request
                     evidence = measure_mergeable(
                         cwd=cwd,
-                        runner=account.runner(lambda argv: _exec_argv(argv, cwd=cwd), require_git=False),
+                        runner=account.runner(
+                            lambda argv: _exec_argv(argv, cwd=cwd), require_git=False
+                        ),
                         expected_head=expected,
                         repo=pr_repo,
                         number=pr_number,
@@ -3994,14 +4164,17 @@ def cmd_run(args: list[str]) -> None:
                 else:
                     evidence = measure_mergeable(
                         cwd=cwd,
-                        runner=account.runner(lambda argv: _exec_argv(argv, cwd=cwd), require_git=True),
+                        runner=account.runner(
+                            lambda argv: _exec_argv(argv, cwd=cwd), require_git=True
+                        ),
                         expected_head=expected,
                     )
             except GitActError as exc:
                 die(str(exc))
         if step.key in NO_AUTO_CLOSE:
             print(
-                f"agent: {step.key} is not auto-closable — close-step --source script --evidence …",
+                f"agent: {step.key} is not auto-closable — "
+                "close-step --source script --evidence …",
                 file=sys.stderr,
             )
             raise SystemExit(2)
@@ -4078,14 +4251,20 @@ def cmd_run(args: list[str]) -> None:
                 # that exact binding so audit metadata cannot drift.
                 from .ai_accounts import load_ai_accounts
 
-                ai = load_ai_accounts(store.home, defer_model_configuration=True)
-                selected_lane = ai.for_lane(session_id, role, vendor, require_execution=False)
+                ai = load_ai_accounts(
+                    store.home, defer_model_configuration=True
+                )
+                selected_lane = ai.for_lane(
+                    session_id, role, vendor, require_execution=False
+                )
                 # Only a coordinator lane start chooses a pool account; refuse
                 # before an agent row is written for this lane.
                 selected_lane.require_single_account()
                 ai.require_model_configuration()
                 ai.require_lane_execution()
-                working = _find_working_agent(store, tid, role=role, vendor=vendor, round_num=round_num)
+                working = _find_working_agent(
+                    store, tid, role=role, vendor=vendor, round_num=round_num
+                )
                 if working is None:
                     start_args = [
                         "start",
@@ -4116,7 +4295,9 @@ def cmd_run(args: list[str]) -> None:
                     session_id=session_id,
                     binding=selected_lane,
                 )
-                working = _find_working_agent(store, tid, role=role, vendor=vendor, round_num=round_num)
+                working = _find_working_agent(
+                    store, tid, role=role, vendor=vendor, round_num=round_num
+                )
                 try:
                     record_lane_run(
                         store,
@@ -4139,10 +4320,16 @@ def cmd_run(args: list[str]) -> None:
                 protocol_status = result.status
                 semantic_result = result.protocol_result
                 implementer_verdict: str | None = None
-                if role == "implementer" and protocol_status == "complete" and semantic_result in _IMPLEMENTER_VERDICTS:
+                if (
+                    role == "implementer"
+                    and protocol_status == "complete"
+                    and semantic_result in _IMPLEMENTER_VERDICTS
+                ):
                     implementer_verdict = _IMPLEMENTER_VERDICTS[semantic_result]
                 if implementer_verdict is not None:
-                    working = _find_working_agent(store, tid, role=role, vendor=vendor, round_num=round_num)
+                    working = _find_working_agent(
+                        store, tid, role=role, vendor=vendor, round_num=round_num
+                    )
                     if working is None:
                         die("implementer working agent not found after lane")
                     cmd_agent(
@@ -4167,7 +4354,9 @@ def cmd_run(args: list[str]) -> None:
                             snap,
                         )
                 elif role == "implementer":
-                    working = _find_working_agent(store, tid, role=role, vendor=vendor, round_num=round_num)
+                    working = _find_working_agent(
+                        store, tid, role=role, vendor=vendor, round_num=round_num
+                    )
                     if working is None:
                         die("implementer working agent not found after lane")
                     note = _lane_diagnostic_note(result)
@@ -4189,7 +4378,9 @@ def cmd_run(args: list[str]) -> None:
                         snap,
                     )
                 elif result.status != "complete":
-                    working = _find_working_agent(store, tid, role=role, vendor=vendor, round_num=round_num)
+                    working = _find_working_agent(
+                        store, tid, role=role, vendor=vendor, round_num=round_num
+                    )
                     if working is None:
                         die(f"{role} working agent not found after lane")
                     note = _lane_diagnostic_note(result)
@@ -4277,7 +4468,11 @@ def cmd_run(args: list[str]) -> None:
                     snap,
                 )
         if close_key is None:
-            close_ev = evidence if step.key == "mergeable" else "run auto"
+            close_ev = (
+                evidence
+                if step.key == "mergeable"
+                else "run auto"
+            )
             verdict = close_allowed(
                 wf,
                 step.key,
@@ -4293,7 +4488,11 @@ def cmd_run(args: list[str]) -> None:
                 )
                 raise SystemExit(2)
             close_key = step.key
-            close_evidence = evidence if step.key == "mergeable" else f"run auto:{verdict.reason}"
+            close_evidence = (
+                evidence
+                if step.key == "mergeable"
+                else f"run auto:{verdict.reason}"
+            )
     finally:
         store.close()
     close_args = [
@@ -4400,7 +4599,10 @@ def cmd_assign(args: list[str]) -> None:
     from .hub_assign import AssignmentFailure, create_assignment
 
     if "--no-deviation" not in args:
-        die("assign requires --no-deviation (deviations need an explicit grant on the issue)")
+        die(
+            "assign requires --no-deviation "
+            "(deviations need an explicit grant on the issue)"
+        )
     agent = require_flag(args, "--agent")
     repo = require_flag(args, "--repo")
     title = require_flag(args, "--title")
@@ -4414,7 +4616,9 @@ def cmd_assign(args: list[str]) -> None:
         hub = _hub_from_store(store)
         try:
             try:
-                result = create_assignment(hub, agent=agent, repo=repo, title=title, body=body)
+                result = create_assignment(
+                    hub, agent=agent, repo=repo, title=title, body=body
+                )
             except AssignmentFailure as exc:
                 print(exc.detail, file=sys.stderr)
                 if exc.url:
@@ -4525,10 +4729,16 @@ def _print_lane_result(result: LaneResult, status: str | None = None) -> None:
     # Vendor output can echo a provider credential; every printed diagnostic is
     # bounded and passed through the shared redaction, like the stored notes.
     if result.stdout.strip():
-        print(redact_diagnostic(result.stdout.rstrip(), config_dir=result.config_dir))
+        print(
+            redact_diagnostic(
+                result.stdout.rstrip(), config_dir=result.config_dir
+            )
+        )
     if result.stderr.strip():
         print(
-            redact_diagnostic(result.stderr.rstrip(), config_dir=result.config_dir),
+            redact_diagnostic(
+                result.stderr.rstrip(), config_dir=result.config_dir
+            ),
             file=sys.stderr,
         )
     print(
@@ -4632,7 +4842,9 @@ def cmd_lane(args: list[str]) -> None:
         raise SystemExit(2)
 
 
-def _print_account_usage(scan: Callable[[Store], list[str]], store: Store) -> None:
+def _print_account_usage(
+    scan: Callable[[Store], list[str]], store: Store
+) -> None:
     """Run one ``usage_accounts`` scanner; print new ids and errors."""
     try:
         activity_ids = scan(store)
@@ -4729,7 +4941,9 @@ def cmd_knock(args: list[str]) -> None:
                     last_keepalive = time.monotonic()
                     _token_keepalive_tick(store.home, keepalive_pace)
                 try:
-                    usage_accounts = load_ai_accounts(store.home, defer_model_configuration=True).usage_accounts
+                    usage_accounts = load_ai_accounts(
+                        store.home, defer_model_configuration=True
+                    ).usage_accounts
                 except StoreError as exc:
                     usage_accounts = ()
                     print(f"usage.snapshot error: {exc}", file=sys.stderr)
@@ -4828,9 +5042,7 @@ def cmd_daemon(args: list[str]) -> None:
         unit = service_path(sys.platform, home())
         recorded = service_home(unit, sys.platform)
         if recorded is not None and not _same_home(recorded, home()):
-            die(
-                f"the service unit at {unit} was installed for AGENT_HOME={recorded}; run agent daemon --uninstall with that AGENT_HOME"
-            )
+            die(f"the service unit at {unit} was installed for AGENT_HOME={recorded}; run agent daemon --uninstall with that AGENT_HOME")
         adopt_kept_agent_pg_bin(home())
         uninstall_service(home=home())
         if external is None and _cluster_running(data_dir):
@@ -4876,9 +5088,7 @@ def cmd_pg(args: list[str]) -> None:
     unit = service_path(sys.platform, home())
     recorded = service_home(unit, sys.platform)
     if recorded is not None and _same_home(recorded, home()):
-        die(
-            f"the device daemon is installed ({unit}) and would start the cluster again; run agent daemon --uninstall instead"
-        )
+        die(f"the device daemon is installed ({unit}) and would start the cluster again; run agent daemon --uninstall instead")
     if not _cluster_running(data_dir):
         print(f"not running {data_dir}")
         return
@@ -5085,7 +5295,6 @@ def cmd_supervise(args: list[str]) -> None:
         die("Usage: agent supervise --session ID [--repo OWNER/REPO --number N] [--once|--follow]")
     sid = require_flag(args, "--session")
     from .coordinator_config import load_coordinator_config
-
     if sid in load_coordinator_config(home()):
         die("session belongs to the static issue coordinator")
     if SESSION_RE.match(sid) is None:
@@ -5408,7 +5617,9 @@ def cmd_key(args: list[str]) -> None:
         if sub == "pin-hub":
             _key_args(rest, ("--id", "--public-key"), ("--replace",))
             hub_id = require_flag(rest, "--id")
-            keys.pin_hub_key(home(), hub_id, require_flag(rest, "--public-key"), "--replace" in rest)
+            keys.pin_hub_key(
+                home(), hub_id, require_flag(rest, "--public-key"), "--replace" in rest
+            )
             print(f"pinned hub key {hub_id}")
             return
         if sub in ("whoami", "release"):
@@ -5434,7 +5645,9 @@ def cmd_key(args: list[str]) -> None:
                 if not release:
                     answer = keys.whoami(home(), key_id, pin, hub_url, client, utcnow)
                 else:
-                    answer = keys.release_query(home(), key_id, pin, hub_url, client, utcnow, repository, pull_request)
+                    answer = keys.release_query(
+                        home(), key_id, pin, hub_url, client, utcnow, repository, pull_request
+                    )
             if not release:
                 print(json.dumps(answer, indent=2))
                 return

@@ -560,7 +560,7 @@ def test_a_suspend_keeps_the_hosted_orchestrator_and_its_own_end_parks_it(world:
         uuid.UUID(scene.session), agent.agent_id, "claimed", True, None, world.hub.clock() + timedelta(seconds=5)
     )
     with world.hub.pool.connection() as connection, connection.transaction():
-        assert orchestrator.report_claim(connection, uuid.UUID(scene.device.id), late, world.hub.clock()) is None
+        assert orchestrator.report_claim(connection, uuid.UUID(scene.device.id), late, world.hub.clock()) == []
     row = agent_row(scene.hub, agent.agent_id)
     assert row is not None
     assert (row["state"], row["vm_claim"]) == ("active", "missing")
@@ -603,7 +603,7 @@ def test_the_next_main_session_on_the_same_device_takes_over_the_parked_orchestr
     now = world.hub.clock()
     report = orchestrator.ClaimReport(uuid.UUID(nxt.session), agent.agent_id, "claimed", True, "restored", now)
     with world.hub.pool.connection() as connection, connection.transaction():
-        assert orchestrator.report_claim(connection, uuid.UUID(scene.device.id), report, world.hub.clock()) is None
+        assert orchestrator.report_claim(connection, uuid.UUID(scene.device.id), report, world.hub.clock()) == []
     with world.hub.pool.connection() as connection:
         assert hosted.connected(connection, uuid.UUID(nxt.session), uuid.UUID(scene.user.id)) is True
     assert me(scene.user)["orchestrator"]["status"]["phase"] == "running"

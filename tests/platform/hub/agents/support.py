@@ -138,7 +138,8 @@ def revoke_after_gate(monkeypatch: pytest.MonkeyPatch) -> list[uuid.UUID]:
         revoked.append(agent_id)
         with storing(context.pool) as connection:
             connection.execute(
-                "UPDATE hub.agent SET state = 'revoked', revoked_at = %s, bundle_ct = NULL WHERE id = %s",
+                "UPDATE hub.agent SET state = 'revoked', revoked_at = %s, bundle_ct = NULL,"
+                " user_ct = NULL WHERE id = %s",
                 (context.clock(), agent_id),
             )
 

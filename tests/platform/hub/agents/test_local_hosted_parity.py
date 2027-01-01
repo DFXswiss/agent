@@ -155,9 +155,9 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         " not count: a session rule (E-72), a local agent and the hosted orchestrator are their user alike",
     ),
     "agents/routes.py": (
-        1,
-        "a session rule (E-72): the agent of a session does not read whether a session can be made an orchestrator; the"
-        " hosted orchestrator is its user, like a local agent (ADR-4749)",
+        2,
+        "a session rule (E-72): the agent of a session neither reads whether a session can be made an orchestrator nor"
+        " makes one; the hosted orchestrator is its user, like a local agent (ADR-4749, ADR-5003)",
     ),
     "capacity/marks.py": (1, "a session's capacity mark, no admission of an action of the user"),
     "monitorops/notices.py": (1, "the delivery of a monitor notice to the hosted orchestrator's chat, no admission"),

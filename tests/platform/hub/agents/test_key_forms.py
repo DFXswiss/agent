@@ -185,7 +185,7 @@ def test_it_is_no_gesture_of_the_person(scene: Scene) -> None:
     assert person.get("/v1/me").json()["passkeys"] != []
     # the person's last passkey stays the last one, and no bundle is stored for the agent's
     last = person.delete(f"/v1/passkeys/{b64url_encode(scene.account.credential_id)}")
-    assert error(last) == (409, "last_passkey")
+    assert error(last) == (403, "last_passkey")
     slot = passkey_slot(own.credential_id)
     sealed = seal_bundle(secrets.token_bytes(32), own.user_id, slot, own.identity)
     for client in (person, scene.client):

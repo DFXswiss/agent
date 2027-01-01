@@ -750,12 +750,12 @@ def credentials_rotate(stage: Stage) -> None:
 
 @case("admin", session_refused=True)
 def admin_appoint(stage: Stage) -> None:
-    Appointment(stage.checkpoints, "role").send(stage.actor.browser)
+    Appointment(stage.checkpoints, "role", by=stage.actor).send(stage.actor.browser)
 
 
 @case("admin", session_refused=True)
 def admin_invite(stage: Stage) -> None:
-    Appointment(stage.checkpoints, "invite").send(stage.actor.browser)
+    Appointment(stage.checkpoints, "invite", by=stage.actor).send(stage.actor.browser)
 
 
 @case("admin", session_refused=True)
@@ -771,7 +771,7 @@ def organization_trust(stage: Stage) -> None:
 def message_confirm(stage: Stage) -> None:
     """A message a session of the person holds back until the person allows it."""
     suite, desk = telegram_suite, stage.desk
-    scene = suite._scene(desk)
+    scene = suite._scene(desk, stage.private)
     assert suite._send(stage.person, scene.item, True).status_code == 200
     operation = suite._operation(desk, scene.session)
     held, _again = suite._held(suite._use(desk, scene.own.device, scene.item, scene.session, operation))
@@ -783,7 +783,7 @@ def message_confirm(stage: Stage) -> None:
 def session_confirm(stage: Stage) -> None:
     """A session that wants to use an SSH key of the person."""
     suite = vault_suite
-    scene = suite._ssh(stage.desk)
+    scene = suite._ssh(stage.desk, stage.private)
     released = suite._vm(stage.person, scene.key, scene.task, minutes=60, confirm=True)
     assert released.status_code == 200, released.text
     suite._confirm(stage.actor, scene.key, scene.session)
@@ -792,7 +792,8 @@ def session_confirm(stage: Stage) -> None:
 @case("writer", session_refused=True)
 def confirmation_settings(stage: Stage) -> None:
     """Whether the person is asked: per item in a work VM, per message and per mail."""
-    ssh, telegram = vault_suite._ssh(stage.desk), telegram_suite._scene(stage.desk)
+    desk, private = stage.desk, stage.private
+    ssh, telegram = vault_suite._ssh(desk, private), telegram_suite._scene(desk, private)
     mailbox = mailbox_suite._mailbox(stage.desk, stage.person, [stage.scene.wg])
     vault_suite._vm(stage.actor, ssh.token, ssh.task, minutes=60)
     telegram_suite._send(stage.actor, telegram.item, True)
