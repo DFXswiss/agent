@@ -10,7 +10,8 @@ Additive changes (ADR-027 section 3).
 - While no list of the last five minutes is stored for the caller, `computed_at` is null, `models` and `withheld` are empty and `default` is the caller's stored default.
   That is the answer right after a deploy, after a restore and for a new member, until the job's first pass over that person.
 - Every other field is as before, with `unpinned` and with the switch `multi_agent` on and off.
-- A state the list names may be up to about 70 s old, a few seconds after a change of the caller's own settings or records.
+- A state the list names follows the committed write that changes it within about a second: the write wakes the job, which stores the list anew.
+  Only a change no write announces waits for the pass every 60 s; ADR-5092 names those.
 - `PUT /v1/tasks/{task}/model` and `POST /v1/tasks` are unchanged: they decide from the data itself, never from the stored list.
 - `ws/sse/org_models.json`: the new frame `org_models` of `GET /v1/stream`, `{org_id, computed_at}` ([KONZEPT E-105](../../docs/platform/KONZEPT.md#e-105)).
   The job sends it after the commit of a stored list that is the person's first of the organization, says something else than the one before, or takes the place of one too old to be answered.

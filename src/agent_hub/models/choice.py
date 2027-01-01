@@ -731,7 +731,7 @@ def org_models(
     root_key: bytes = b"",
     admin_on: bool = False,
 ) -> dict[str, Any]:
-    """The list `GET /v1/orgs/{org}/models` answers (module docstring), computed by the job `models.lists` for each
+    """The list `GET /v1/orgs/{org}/models` answers (module docstring), computed by the jobs of the stored lists for each
     member of the organization and stored (`agent_hub.models.lists`, ADR-5092); no request calls it. With `families`
     (the feature `multi_agent` on) every model names its `provider_family` and the relayed families' models follow the
     catalog's (`_family_models`, their records checked under `root_key`). `admin_on`: the switch
