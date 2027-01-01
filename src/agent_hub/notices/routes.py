@@ -105,7 +105,7 @@ def _listed(connection: Any, device: UUID, switches: Switches, now: datetime) ->
         continued=now if switches.enabled(WORK_THROUGH) else None,
         triage=switches.enabled(COORDINATOR_CHECK_TRIAGE),
     )
-    found += pull.listed(connection, device, LIST_MAX - len(found), switches)
+    found += pull.listed(connection, device, LIST_MAX - len(found), switches, now)
     found += supervision.listed(connection, device, LIST_MAX - len(found), now)
     found += moved_target.listed(connection, device, LIST_MAX - len(found), now)
     found += early_stop.listed(connection, device, LIST_MAX - len(found), now, switches)

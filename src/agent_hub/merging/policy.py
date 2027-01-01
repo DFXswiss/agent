@@ -164,7 +164,16 @@ class Writer(Protocol):
 
     def queued(self, request: Pinned) -> bool: ...
 
-    def dequeue(self, request: Pinned) -> bool: ...
+    def dequeue(self, request: Pinned) -> str | None: ...
+
+
+REMOVED = "removed"
+"""`Writer.dequeue`: the pull request is out of the merge queue because the writer took it out, so the queue did not
+merge it."""
+GONE = "gone"
+"""`Writer.dequeue`: the pull request was not in the merge queue any more, or left it although the removal failed. Its
+queue may have merged it, and GitHub's read of the pull request may not show that yet (`executor._out_of_queue`). None
+instead of both: not known to be out."""
 
 
 def writable_orgs(writer: Writer) -> frozenset[str] | None:
@@ -233,8 +242,8 @@ class Unconfigured:
     def queued(self, request: Pinned) -> bool:
         return False
 
-    def dequeue(self, request: Pinned) -> bool:
-        return True
+    def dequeue(self, request: Pinned) -> str | None:
+        return GONE
 
 
 class _InUse:

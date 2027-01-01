@@ -39,6 +39,11 @@ interface MenuProps extends Props {
   readonly setOpen: (open: boolean) => void;
 }
 
+/** From `md` the button is 36 px high and takes a press on 44 px (06-web.md section 12.1): its `after:` lies over it and
+ *  reaches 4 px above and below it, no wider than the button, so it meets no other control of the bar. The insets count
+ *  from inside the button's border of 1 px. */
+const HIT_AREA = 'relative md:after:absolute md:after:inset-x-[-1px] md:after:inset-y-[-5px]';
+
 /** The compact form: the chosen range as a button in the look of the organization switcher, and its menu. The arrow
  *  keys choose, as in the segmented control; Enter, Space or a click on a range and Escape close it with the focus back
  *  on the button. A second click on the button closes it, and so does a press or a focus outside of it (`useLeave`).
@@ -74,7 +79,7 @@ function PeriodMenu({ period, onPeriod, root, open, setOpen }: MenuProps) {
       <button
         ref={button}
         type="button"
-        className="flex h-11 min-w-11 max-w-full items-center justify-center rounded border border-gray-200 bg-theme-ghost-surface px-1 text-sm font-medium text-gray-900 hover:border-gray-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:h-9 [@container_(min-width:6rem)]:px-4"
+        className={`flex h-11 min-w-11 max-w-full items-center justify-center rounded border border-gray-200 bg-theme-ghost-surface px-1 text-sm font-medium text-gray-900 hover:border-gray-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:h-9 [@container_(min-width:6rem)]:px-4 ${HIT_AREA}`}
         aria-label={`${t('monitoring.range.label')}: ${text}`}
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}

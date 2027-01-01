@@ -478,7 +478,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: counter
   - Labels: `outcome` (`sent`, `failed`)
 - Metric: `agent_hub_pull_facts_waiting` (open heads whose facts of auto-merge are older than their newest change, or than 780 s without one, as the pull reader last measured them) / `agent_hub_pull_facts_wait_seconds` (how long the oldest of them waits) /
-  `agent_hub_pull_facts_lag_seconds` (seconds from a change of an open head to the build of its facts) / `agent_hub_pull_facts_late_total` (builds taken more than 120 s after the change); kept in the hub process, hub textfile, `agent_hub.pulls.metrics.Facts`
+  `agent_hub_pull_facts_lag_seconds` (seconds from a change of an open head, or from when it became due, to its kept facts) / `agent_hub_pull_facts_late_total` (facts kept more than 120 s after the change); kept in the hub process, hub textfile, `agent_hub.pulls.metrics.Facts`
   - Type: gauge / gauge / histogram / counter
   - Labels: –
 - Metric: `agent_hub_coordinator_standstill` (open pull requests the hub leads that stand still by a defect of the hub, [ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md): `silent` waits without a named reason for 2 minutes,
@@ -523,10 +523,14 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   with three or more waiting at the newest measurement the scheduler places no new work there while another device can take it (hub textfile, `agent_hub.scheduler.delivery`, `03-api.md` §4.6.2 point 9)
   - Type: gauge / gauge
   - Labels: `device`
-- Metric: `agent_hub_start_undecided_seconds` (the longest time a start of a session was without a decision of the hub, the worst of the last 4 minutes, measured every 5 seconds: `order` for a child on a device without its access order, `placement` for a main session the scheduler's worker has not judged yet;
-  a session that waits for a named reason counts in neither; both lines always, 0 without such a start; hub textfile, `agent_hub.sessions.start_figures`)
+- Metric: `agent_hub_start_undecided_seconds` (the longest time a start of a session was without a decision of the hub, the worst of the last 4 minutes, measured every 5 seconds and once more when the start is decided: `order` for a child on a device without its access order, `placement` for a main session the scheduler has not judged yet, an automatic attempt among them from its time on;
+  a session that waits for a named reason counts in neither;
+  both lines, 0 without such a start, while the newest measurement is at most 4 minutes old, after that only the kinds that were decided late since; hub textfile, `agent_hub.sessions.start_figures`)
   - Type: gauge
   - Labels: `kind`
+- Metric: `agent_hub_start_measured_age_seconds` (the age of the newest of these measurements; no line before the first one; hub textfile, `agent_hub.sessions.start_figures`)
+  - Type: gauge
+  - Labels: –
 - Metric: `agent_hub_access_pending_due` (the rows of `hub.access_pending` a drain would take now) / `agent_hub_access_pending_oldest_seconds` (the time since the newest request of the oldest of them) / `agent_hub_access_pending_still_seconds` (how long rows have been due while the hub process closed none; hub textfile, `agent_hub.models.pending_figures`, ADR-818 section 6)
   - Type: gauge / gauge / gauge
   - Labels: none
@@ -1086,6 +1090,9 @@ The rules:
 - Rule: `agent-hub-start-undecided` (critical, ADR-818 section 6)
   - Expression (sketch): `max by (server, kind) (agent_hub_start_undecided_seconds) > 10` - the start of a session was without a decision of the hub for more than 10 seconds; the log lines `first_start.*` (`kind="order"`) and `reschedule.held` / `reschedule.failed` (`kind="placement"`) name the session and what stopped it
   - For: 0m
+- Rule: `agent-hub-start-unmeasured` (warning, ADR-818 section 6)
+  - Expression (sketch): `max by (server) (agent_hub_start_measured_age_seconds) > 120` - the job `sessions.first_start` measures every 5 seconds and has not for more than 2 minutes; the rule before it then knows of no start that still waits, so its silence says nothing
+  - For: 0m
 - Rule: `agent-hub-access-queue-still` (warning, ADR-818 section 6)
   - Expression (sketch): `max by (server) (agent_hub_access_pending_still_seconds) > 180` - access decisions have been due for more than 3 minutes while none was closed; the log line `access.pending_drained` names the rows, those left behind a held lock and the longest decision of each drain
   - For: 0m
@@ -1561,7 +1568,8 @@ The page `/platform/operations/sources` shows for each registered hub environmen
 - The hub stores state, colour and `stale_at` with each result; the page shows them, turns a result grey at the moment `stale_at` passes and counts ages from the stored times.
 - Every stored result, also an unchanged one, reaches the open pages by the frame `platform_ops_sources`; nothing reads on a period.
 - A source whose read or store fails with an unexpected error is logged by its ID; the other sources and the expiry of old results go on.
-- Probe and host count for 3 minutes, the log access for 15 minutes, the live tests for 26 hours.
+- Probe and host count for 3 minutes, the log access for 15 minutes, the live tests for three of the intervals their source was registered with, at most 26 hours.
+- An environment registered without a log store has no result of the log access at all.
 - The probe sees an environment only through its public address: a dead tunnel and a dead hub are both "not reachable through its public address".
 - The page is down when the hub that serves it is down, so the outside monitor of `GET /v1/health` stays necessary.
 

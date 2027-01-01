@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pulls-open-history.request.json",
   "title": "GET /v1/orgs/{org}/pulls/open-history request",
-  "description": "query parameters of GET /v1/orgs/{org}/pulls/open-history (03-api.md section 4.20, ADR-1516 section 8): days is the window, 1, 7 or 30 days back from the newest slot (default 30); wg (the ID of a workgroup the caller reads, any other is 404 not_found) counts only the pull requests whose responsible task lay in it, person (a user ID, or mine for the caller) only those of that responsible person in that workgroup, without wg in the organization's default workgroup (ADR-1516 section 13), both absent for everyone; age (only while the feature pulls_age_filter is on) counts at each slot only the pull requests that were open and older than 24 hours, 3 days or 7 days at that time (ADR-1516 section 11); form 2 (required with person: without it a client from before contracts/changes/PULLS-OVERVIEW-FIGURES.md, which means the person's pull requests of every workgroup, gets 409 client_outdated)",
+  "description": "query parameters of GET /v1/orgs/{org}/pulls/open-history (03-api.md section 4.20, ADR-1516 sections 8 and 17): days is the window, 1, 7 or 30 days back (default 30); age (only while the feature pulls_age_filter is on) counts at each time only the pull requests that were open and older than 24 hours, 3 days or 7 days at that time (ADR-1516 section 11). form 3 asks for the course of exactly what the page's total counts (contracts/changes/PULLS-COURSE.md): person is a user ID or mine for the caller, over every workgroup the caller reads, none for those without a responsible person or hidden for those whose responsible task the caller does not read, absent for everyone; wg is 400 request_invalid at /wg with it. Form 2, and no form without a person, answer the hub's former snapshots: wg (the ID of a workgroup the caller reads, any other is 404 not_found) counts only the pull requests whose responsible task lay in it, person (a user ID, or mine) only those of that responsible person in that workgroup, without wg in the organization's default workgroup (ADR-1516 section 13). A person without form means a client from before contracts/changes/PULLS-OVERVIEW-FIGURES.md, which gets 409 client_outdated",
   "type": "object",
   "properties": {
     "days": {
@@ -15,11 +15,11 @@
     },
     "wg": { "$ref": "../common.json#/$defs/uuid" },
     "person": {
-      "anyOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "string", "const": "mine" }]
+      "anyOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "string", "enum": ["mine", "none", "hidden"] }]
     },
     "form": {
       "type": "string",
-      "enum": ["2"]
+      "enum": ["2", "3"]
     }
   },
   "required": [],

@@ -38,12 +38,22 @@ export type ResultState = (typeof RESULT_STATES)[number];
 /** The state of a result whose `stale_at` has passed, as the hub stores it too. */
 export const OUTDATED: ResultState = 'outdated';
 
+/** One test of a run of the live tests, as its report named it. */
+export interface SingleTest {
+  readonly name: string;
+  readonly group: string;
+  readonly durationMs: number;
+}
+
 export interface OpsResult {
   readonly kind: ResultKind;
   readonly state: ResultState;
   readonly colour: Colour;
   /** The measured values of the kind, each absent where it was not measured. */
   readonly value: Readonly<Record<string, unknown>>;
+  /** The single tests of a run, both empty where its report named none. */
+  readonly failedTests: readonly SingleTest[];
+  readonly passedTests: readonly SingleTest[];
   /** Unix milliseconds; null for a result that never came. */
   readonly measuredAt: number | null;
   readonly staleAt: number | null;
@@ -72,6 +82,21 @@ function timeOrNull(value: unknown): number | null {
   }
 }
 
+function singleTests(raw: unknown): readonly SingleTest[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) return refuse();
+  return raw.map((test: unknown) => {
+    if (
+      !isRecord(test) ||
+      typeof test.name !== 'string' ||
+      typeof test.group !== 'string' ||
+      typeof test.duration_ms !== 'number'
+    )
+      return refuse();
+    return { name: test.name, group: test.group, durationMs: test.duration_ms };
+  });
+}
+
 function result(raw: unknown): OpsResult {
   if (
     !isRecord(raw) ||
@@ -86,6 +111,8 @@ function result(raw: unknown): OpsResult {
     state: raw.state,
     colour: raw.colour,
     value: raw.value,
+    failedTests: singleTests(raw.value.failed_tests),
+    passedTests: singleTests(raw.value.passed_tests),
     measuredAt: timeOrNull(raw.measured_at),
     staleAt: timeOrNull(raw.stale_at),
   };

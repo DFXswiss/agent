@@ -93,6 +93,24 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
         # the task's reason stands in for a missing main reason; no main session: no ref
         (_inputs("failed", task_reason="unassigned"), Attention("needs_decision", "device_missing", "session", MAIN)),
         (_inputs("failed", main_id=None), Attention("blocked", "session_failed")),
+        # ... beside which the record says that the hub's wakes are used up (ADR-1517 section 10), unless the failure
+        # already waits for a person's decision, the task for an answer or the step for its person
+        (
+            _inputs("failed", main_reason="oom", pulls_unfinished=True),
+            Attention("blocked", "session_failed", "session", MAIN, need="pulls_unfinished"),
+        ),
+        (
+            _inputs("failed", main_reason="budget_exceeded", pulls_unfinished=True),
+            Attention("needs_decision", "credit_empty", "session", MAIN),
+        ),
+        (
+            _inputs("failed", main_reason="oom", pulls_unfinished=True, asked=_op("human.question", "succeeded")),
+            Attention("needs_decision", "question", "operation", OP),
+        ),
+        (
+            _inputs("failed", main_state="failed", pulls_unfinished=True, step_of=PERSON),
+            Attention("needs_decision", "assigned", "user", PERSON),
+        ),
         # 3a. the task's open question or approval
         (
             _inputs("idle", main_state="idle", asked=_op("human.question", "succeeded")),

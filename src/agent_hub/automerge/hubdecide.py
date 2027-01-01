@@ -492,10 +492,16 @@ _UNLINKED_AFTER: dict[str, tuple[UUID, int]] = {}
 window is answered in full, so the cursor moves on past every pull request of it (`_advance`) but never past one that is
 this path's and that the pass did not go through (`unlinked.decide`, its `seen`, at most `unlinked.PER_PASS` per pass):
 that one heads the next window. A window shorter than `UNLINKED_ASKED_LIMIT` ends the round, and the next one begins at
-the start (`_UNLINKED_START`). So within one round, at most the number of finished pull requests divided by the window
-plus one sweeps, every finished pull request is asked whether it is this path's, and every one that is gets a decision;
-a facts build that names one decides it at once (`decide_finished` with `pulls`). Memory only, read and changed under
-`_WAITING_LOCK`; a restart begins at the start."""
+the start (`_UNLINKED_START`). The one that heads a window for that reason is decided first in the next sweep
+(`_UNLINKED_FIRST`), so the cursor passes at least one of this path with every sweep however many newer builds wait
+beside it: a round takes at most one sweep per window, one per pull request of this path and the one a cursor first
+stopped at, unless a lock ends a pass. A facts build that names one decides it at once (`decide_finished` with `pulls`).
+Memory only, read and changed under `_WAITING_LOCK`; a restart begins at the start."""
+_UNLINKED_FIRST: dict[str, tuple[UUID, int]] = {}
+"""The pull request the cursor of each statement stopped before (`_advance`): the next sweep decides it before the newer
+builds (`_unlinked`). Without it a pull request stayed behind as long as `unlinked.PER_PASS` newer builds of its window
+waited with each sweep, and everything after it with it (Review 2 of #5035, to-do 25). Memory and lock as
+`_UNLINKED_AFTER`."""
 _ENDED_ATTEMPT = (
     "(s.state = 'merging' AND s.handed = s.attempt AND EXISTS (SELECT 1 FROM hub.merge_request m"
     " WHERE m.wg_id = s.wg_id AND m.actor_kind = 'hub' AND m.origin IN ('auto_merge', 'merge_order')"
@@ -982,7 +988,8 @@ def _unlinked(
     connection: Connection, now: datetime, pulls: Collection[tuple[UUID, int]] | None
 ) -> tuple[list[tuple[UUID, int]], list[Window]]:
     """The pull requests of `agent_hub.automerge.unlinked` (`_UNLINKED_PULLS`, and while the switch `hub_self_merge` is
-    on `_UNLINKED_DRAFTS` and `_UNLINKED_REVIEWED`), the newest build first, and the windows read (none with `pulls`).
+    on `_UNLINKED_DRAFTS` and `_UNLINKED_REVIEWED`), the newest build first, but in a sweep those the last one stopped
+    before ahead of them (`_UNLINKED_FIRST`, one per statement), and the windows read (none with `pulls`).
     With `pulls` only those, else each statement's window after its cursor (`_UNLINKED_AFTER`), in which those left
     alone on the same build (`unlinked.LEFT`) are none of this path's. In the caller's transaction, without JIT
     compilation and with plans of their own values (`NO_JIT`)."""
@@ -1009,17 +1016,22 @@ def _unlinked(
         if pulls is None:
             windows.append((name, [(repo, int(number)) for repo, number, _built, _whose in rows], ours))
     found.sort(key=lambda row: row[2], reverse=True)
-    return [(repo, number) for repo, number, _built in found], windows
+    newest = [(repo, number) for repo, number, _built in found]
+    with _WAITING_LOCK:
+        first = [_UNLINKED_FIRST[name] for name, _keys, ours in windows if _UNLINKED_FIRST.get(name) in ours]
+    return list(dict.fromkeys([*first, *newest])), windows
 
 
 def _advance(windows: list[Window], seen: Collection[tuple[UUID, int]]) -> None:
     """Move each statement's cursor after a sweep (`_UNLINKED_AFTER`): to the key before the first pull request of this
-    path the pass did not go through (`seen`), else to the end of a full window, else, after a short one, back to the
-    start for the next round."""
+    path the pass did not go through (`seen`), which the next sweep decides first (`_UNLINKED_FIRST`), else to the end
+    of a full window, else, after a short one, back to the start for the next round."""
     with _WAITING_LOCK:
         for name, keys, ours in windows:
+            _UNLINKED_FIRST.pop(name, None)
             waiting = next((index for index, key in enumerate(keys) if key in ours and key not in seen), None)
             if waiting is not None:
+                _UNLINKED_FIRST[name] = keys[waiting]
                 if waiting:
                     _UNLINKED_AFTER[name] = keys[waiting - 1]
             elif len(keys) >= UNLINKED_ASKED_LIMIT:

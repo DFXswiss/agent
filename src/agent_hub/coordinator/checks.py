@@ -25,7 +25,9 @@ the model for a failure that is no failure of the head nor before a red run was 
   `[[run id, attempt], ...]`, only when every red check left is a `plain` check run of the head whose workflow run of
   the head (`GET /repos/{repo}/actions/runs?head_sha=`, by its check suite) has finished below its third attempt (the
   bound of ADR-692: a run at its third attempt is left failed); a red status, a red run of the merge commit, a `gate`
-  or `unread` run, or a run without its workflow run leaves it empty - the model has to look at it anyway.
+  or `unread` run, or a run without its workflow run leaves it empty - the model has to look at it anyway. So does a
+  value out of form (`checks.github_id`): the ID or the check suite of a red check run, the ID or the attempt of its
+  workflow run, or the check suite of any workflow run of the head, which may be a second run of any suite.
 - **Going** (`going`): true when the red runs would be re-run but a workflow run of them is still going - a job failed
   early while other jobs of its workflow run (DFXswiss/app's light workflow has several), or the build came between the
   end of the check run and the end of its workflow run. ADR-692 never re-runs a run still going, so `rerun` stays empty
