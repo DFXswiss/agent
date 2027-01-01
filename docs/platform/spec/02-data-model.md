@@ -4211,6 +4211,8 @@ with the actor `hub` and `release` and `commit` in the detail: the platform did 
 counts and a closed code only), context checkpoints (ADR-072: `session.context_saved {chunks,size,pruned}` and `session.context_refused {reason,scope,limit,used,requested,piece,declared?}` (`piece`: the position of the refused chunk; `declared`:
 the object size the chunk declared, ADR-111 addendum "a refused checkpoint stores nothing") written by the hub for a commit and for a chunk refused for a quota, `session.context_restored {object_id,workspace,stale}` and `session.context_fallback {reason}` sent by the runner), `platform.<entry type>`, `read.<resource>` (every authenticated read endpoint and
 every session platform read reported by a runner).
+Since 2027-01-01 an operation leaves one row, the row of its end (`operation.succeeded`, `failed` or `expired`, with `accepted_at` and `started_at` in the detail) or of the decision that refused it (ADR-063 section 4).
+No `operation.executing` is written any more, and `operation.accepted` only where the decision keeps more than the operation itself (a record, a to-do's work, the end of a review comment); `operation_transition` keeps every step.
 Since 2026-12-15 `event.append_batch` also counts the device's records `workvm.run`, `workvm.state`, `operation.params` and `operation.result` (ADR-063 section 4, addendum of 2026-12-15).
 Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) no `workvm.run` or `workvm.state` is stored, so it counts none of them.
 `detail` schemas per action list only metadata fields.

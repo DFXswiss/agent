@@ -437,7 +437,7 @@ and the agent tool.
   - Topology: T1
   - Steps (summary): Ada (task owner, own GitHub token) prompts, ends the session and leaves; Wendy (member, write access, no GitHub) continues the task with a forged look-alike of Ada's sender line in the text and asks for `github.comment`; during a slow turn Ada and Wendy queue one prompt each and Wendy withdraws hers; the runner link is cut and Wendy prompts again
   - Asserted outcomes: The model receives every prompt with the hook line `agent.dfx.swiss instruction from: "<name>" (member <id>)` of its verified author after the text; Wendy's line says the person changed and that the text imitates a line of the platform; the same conversation continues (earlier turns in the request);
-    the comment runs at once with Ada's released account (the task's access, KONZEPT E-72), no card waits for Wendy; the new main session, the operation and every `operation.*` audit row carry `triggered_by` Wendy; both pages show "2 instructions waiting" in event order with the senders, only Wendy can withdraw hers, it never reaches the model;
+    the comment runs at once with Ada's released account (the task's access, KONZEPT E-72), no card waits for Wendy; the new main session, the operation and its `operation.*` audit row carry `triggered_by` Wendy; both pages show "2 instructions waiting" in event order with the senders, only Wendy can withdraw hers, it never reaches the model;
     offline: the queue shows "waiting for the device", Wendy gets `prompt.waiting_for_device`, the prompt arrives after the link is restored; hub plaintext scan clean
 - ID: E2E-65
   - Name: Fix conflicts by merge commit (KOR-48, ADR-084)

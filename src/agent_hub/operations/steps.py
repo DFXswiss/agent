@@ -7,12 +7,13 @@ An operation leaves one audit row, not one per step (ADR-063 section 4, amendmen
 (`FINISHED_STATES`), which names when it was accepted and started (`end_detail`), or the row of the decision that
 refused it. `operation.executing` is not written any more, and `operation.accepted` only where the registration decided
 something a repetition is answered with again (`carries`). Every step stays in `hub.operation_transition` with its
-time, and `hub.operation` keeps `decided_at`, `started_at` and `finished_at`. Audit details are
-metadata only (`contracts/audit/operation.<state>.json`): type, error code, the original of a duplicate and the
-runner's local check (registration only), the GitHub identity the operation acts with and the human who triggered it
-(ADR-078 section 6; null when the registration named none). The audit `result` follows the decision: `rejected`,
-`denied` and `duplicate` keep their name, `expired` is `failed`, everything else `ok`. A step the device reports is
-the agent's (ADR-095 section 4): the registration and the outbox name the operation's session as actor
+time, and `hub.operation` keeps `decided_at`, `started_at` and `finished_at`.
+
+Audit details are metadata only (`contracts/audit/operation.<state>.json`): type, error code, the original of a
+duplicate and the runner's local check (registration only), the GitHub identity the operation acts with and the human
+who triggered it (ADR-078 section 6; null when the registration named none). The audit `result` follows the decision:
+`rejected`, `denied` and `duplicate` keep their name, `expired` is `failed`, everything else `ok`. A step the device
+reports is the agent's (ADR-095 section 4): the registration and the outbox name the operation's session as actor
 (`main_agent`/`subagent`) and its stored `triggered_by` as `on_behalf_of` while it names an active member of the org
 (`on_behalf_of`, else nobody); the expiry job writes as the hub.
 """

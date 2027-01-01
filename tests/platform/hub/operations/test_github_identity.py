@@ -60,23 +60,22 @@ def test_the_identity_and_the_trigger_are_stored_and_audited(ops: Ops) -> None:
     assert ops.desk.rows(
         "SELECT github_identity::text, triggered_by::text FROM hub.operation WHERE id = %s", operation
     ) == [(own, writer.id)]
-    [(action, _result, _kind, _actor, detail)] = ops.audit(operation)
-    assert (action, detail["github_identity"], detail["triggered_by"]) == ("operation.accepted", own, writer.id)
-    contracts_registry().validate("audit/operation.accepted.json", detail)
+    assert ops.audit(operation) == []  # the one audit row comes with its end (ADR-063 section 4)
     row = writer.browser.get(f"/v1/operations/{operation}").json()["operation"]
     assert (row["github_identity"], row["triggered_by"]) == (own, writer.id)
     ops.finish(operation)
-    details = {item[0]: item[4] for item in ops.audit(operation) if item[0].startswith("operation.")}
-    assert sorted(details) == ["operation.accepted", "operation.executing", "operation.succeeded"]
-    assert {(item["github_identity"], item["triggered_by"]) for item in details.values()} == {(own, writer.id)}
+    [(action, _result, _kind, _actor, detail)] = ops.audit(operation)
+    assert (action, detail["github_identity"], detail["triggered_by"]) == ("operation.succeeded", own, writer.id)
+    contracts_registry().validate("audit/operation.succeeded.json", detail)
     # a turn of the reader in the writer's task: a company record of the task's org and the owner's own record act,
     # and the audit names the reader as the person the agent acted for (ADR-636)
     company = _identity(ops, ops.desk.org, "org")
     assert _register(ops, session, github_identity=company, triggered_by=reader.id)[1] == {"state": "accepted"}
     by_reader, answer = _register(ops, session, github_identity=own, triggered_by=reader.id)
     assert answer == {"state": "accepted"}
+    ops.finish(by_reader)
     [(action, _result, _kind, _actor, detail)] = ops.audit(by_reader)
-    assert (action, detail["triggered_by"]) == ("operation.accepted", reader.id)
+    assert (action, detail["triggered_by"]) == ("operation.succeeded", reader.id)
     assert ops.desk.rows("SELECT on_behalf_of::text FROM hub.audit WHERE target_id = %s", by_reader) == [(reader.id,)]
     # the reader's own record is no record of the task owner: denied, also for the reader's own turn
     denied = _register(ops, session, github_identity=_identity(ops, reader.id), triggered_by=reader.id)[1]
@@ -107,6 +106,7 @@ def test_a_forged_identity_is_denied(ops: Ops) -> None:
     # a person of the turn who is no member of the task's org decides nothing: accepted, the audit names nobody
     operation, answer = _register(ops, session, triggered_by=stranger.id)
     assert answer == {"state": "accepted"}
+    ops.finish(operation)
     assert ops.desk.rows("SELECT on_behalf_of FROM hub.audit WHERE target_id = %s", operation) == [(None,)]
 
 
@@ -121,8 +121,9 @@ def test_a_company_identity_is_denied_in_a_private_organization(ops: Ops) -> Non
     assert answer == {"state": "denied", "error_code": "rights_denied"}
     operation, answer = _register(ops, session, github_identity=own, triggered_by=writer.id)
     assert answer == {"state": "accepted"}
+    ops.finish(operation)
     [(action, _result, _kind, _actor, detail)] = ops.audit(operation)
-    assert (action, detail["github_identity"], detail["triggered_by"]) == ("operation.accepted", own, writer.id)
+    assert (action, detail["github_identity"], detail["triggered_by"]) == ("operation.succeeded", own, writer.id)
 
 
 def test_the_backstop_denies_old_runners_while_a_choice_applies(ops: Ops) -> None:
@@ -197,5 +198,5 @@ def test_the_expiry_job_audits_the_identity(ops: Ops) -> None:
     operation, _answer = _register(ops, session, github_identity=own, triggered_by=writer.id)
     ops.hub.clock.advance(3600)
     assert jobs.expire(ops.hub.app.state.hub) == 1
-    [*_rest, (action, _result, _kind, _actor, detail)] = ops.audit(operation)
+    [(action, _result, _kind, _actor, detail)] = ops.audit(operation)
     assert (action, detail["github_identity"], detail["triggered_by"]) == ("operation.expired", own, writer.id)

@@ -227,7 +227,8 @@ def end_operations(connection: Connection, session_ids: list[UUID], now: datetim
     ids = [str(item) for item in session_ids]
     found = connection.execute(
         "SELECT id, org_id, wg_id, task_id, session_id, device_id, type, github_identity, triggered_by, state,"
-        " decided_at, started_at FROM hub.operation WHERE session_id = ANY(%s::uuid[]) AND state IN ('accepted', 'executing')"
+        " decided_at, started_at FROM hub.operation WHERE session_id = ANY(%s::uuid[])"
+        " AND state IN ('accepted', 'executing')"
         " ORDER BY created_at, id FOR UPDATE SKIP LOCKED",
         (ids,),
     ).fetchall()

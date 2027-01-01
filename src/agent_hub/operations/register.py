@@ -274,7 +274,7 @@ from agent_hub import compat
 from agent_hub.agents import choice, combinations, implementer, pinning, programs, review2_fallback, review_child
 from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
-from agent_hub.audit.recorder import unchanged
+from agent_hub.audit.recorder import deferred, unchanged
 from agent_hub.auth.fields import B64u32, B64u64, ModelId, Strict, Uuid7
 from agent_hub.capacity import marks
 from agent_hub.central import store as central
@@ -331,7 +331,7 @@ from agent_hub.operations import (
     reviews,
 )
 from agent_hub.operations.children import Parent
-from agent_hub.operations.steps import OperationRef, add_transition, audit_step, on_behalf_of
+from agent_hub.operations.steps import OperationRef, add_transition, audit_step, carries, on_behalf_of
 from agent_hub.operations.types import (
     FEATURE_TYPES,
     HUMAN_TYPES,
@@ -368,6 +368,8 @@ PARAMS_KIND = "operation.params"
 GITHUB_PREFIX = "github."
 IDENTITY_FREE = frozenset({"github.request_connection", "github.list_identities", rulesops.TYPE})
 """The `github.*` types that act with no identity (no backstop for them, H2a)."""
+REPLAY_FIELDS = 12
+"""The columns of `REPLAY_AUDIT`."""
 REPLAY_AUDIT = (
     "SELECT detail->>'local_check', detail->>'review_record', detail->>'task_todo', detail->>'task_todo_refused',"
     " detail->>'local_ci_record', detail->>'notice_record', detail->>'release_record', detail->>'review_ended',"
@@ -377,8 +379,6 @@ REPLAY_AUDIT = (
     " AND action NOT IN ('operation.executing', 'operation.succeeded', 'operation.failed', 'operation.expired')"
     " ORDER BY (- seq) DESC LIMIT 1"
 )
-REPLAY_FIELDS = 12
-"""The columns of `REPLAY_AUDIT`."""
 """The audit row of an operation's decision (none for most accepted ones, `_audited`), which keeps the `local_check` of
 its registration, the record it decided under
 the record's field (`review_record`, then from the fifth column on every other field of `review_records.ANSWERS` in its
@@ -2520,7 +2520,8 @@ def _audit_decision(
         task_todo_refused=todo_ops.refused(worked),
         review_ended=review_ended,
     ):
-        return person, worked  # the row of its end names the acceptance (`agent_hub.operations.steps`)
+        deferred()  # its one audit row is the row of its end, which names the acceptance (`operations.steps`)
+        return person, worked
     audit_step(
         connection,
         ref,
