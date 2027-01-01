@@ -603,6 +603,23 @@ def _renew_base(connection: Connection, head: UUID, now: datetime) -> list[str]:
     return [device for _check, device in replaced if device is not None]
 
 
+FORMER = (
+    "SELECT DISTINCT h.id FROM hub.ci_placement p JOIN hub.ci_check c ON c.id = p.check_id AND c.state = 'queued'"
+    " AND c.url IS NOT NULL AND c.base_url IS NULL JOIN hub.ci_head h ON h.id = c.head_id AND h.state = 'open'"
+    " WHERE p.state IN ('placed', 'running') AND p.state = 'placed' ORDER BY h.id LIMIT %s"
+)
+"""The open heads with a placed check that has the link of its head alone: a hub from before the merge base kept it."""
+FORMER_AT_ONCE = 10
+
+
+def replace_former(connection: Connection, now: datetime) -> list[str] | None:
+    """Replace the orders of a hub from before the merge base (`FORMER`). A device may still hold one, without a base and
+    with the ID the check's order has now, so links that came later would let it claim the check and run it without the
+    base. `agent_hub.ciplace.store.report` refuses its claim until then, and `keep_link` leaves such a check alone."""
+    heads = connection.execute(FORMER, (FORMER_AT_ONCE,)).fetchall()
+    return [device for (head,) in heads for device in _renew_base(connection, head, now)] if heads else None
+
+
 def refuse(connection: Connection, start: Start, reason: str, now: datetime) -> list[str] | None:
     return [] if starts.end_by_hub(connection, start.id, reason, now) else None
 
@@ -650,10 +667,11 @@ def without_link(connection: Connection, before: datetime) -> list[Unlinked]:
 def keep_link(connection: Connection, wanted: Unlinked, links: Links, now: datetime) -> bool:
     """Keep the links on the check while its head still has the merge base they were fetched for: a new start may have
     emptied or renewed it meanwhile (`_renew_base`), and the check then gets its links in a later pass. So it does while
-    another transaction changes either row: it may be that start, before its commit."""
+    another transaction changes either row: it may be that start, before its commit. A check with the link of its head
+    alone gets none: its order is replaced (`replace_former`)."""
     done = connection.execute(
         "WITH held AS MATERIALIZED (SELECT c.id FROM hub.ci_check c JOIN hub.ci_head h ON h.id = c.head_id"
-        " WHERE c.id = %s AND c.state = 'queued' AND h.base_sha = %s"
+        " WHERE c.id = %s AND c.state = 'queued' AND h.base_sha = %s AND (c.url IS NULL OR c.base_url IS NOT NULL)"
         " FOR NO KEY UPDATE OF c SKIP LOCKED FOR SHARE OF h SKIP LOCKED)"
         " UPDATE hub.ci_check c SET url = %s, url_at = %s, base_url = %s FROM held WHERE c.id = held.id",
         (wanted.check, wanted.base, links.url, now, links.base_url),

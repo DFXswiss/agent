@@ -50,7 +50,8 @@ state, `device_orders`), `running` (the target claimed it), `ended` (the target 
 **The claim** (Review 1 pass 3, defect 1): the target reports `running` before it obtains the VM, and obtains the VM and
 starts the command only once the hub acknowledged the claim (`report` answers `claimed`: the row is `running` on the
 caller). A claim of a row that is no longer placed on the caller is refused (`claimed` false), and the target starts
-nothing. So a `placed` row never ran anywhere - which is what lets the job place it anew and the source run it itself
+nothing; so is one of a check of the hub's own queue that has the link of its head without that of its merge base, as
+only a hub from before the merge base left it (`cicontrol.store.replace_former`). So a `placed` row never ran anywhere - which is what lets the job place it anew and the source run it itself
 after `lost` - and a `running` row may have run: the job never places it anew or ends it `lost`, only `vm_lost` after
 `RUNNING_LOST`, and a restarted target ends a listed `running` row it does not know without a VM.
 
@@ -825,7 +826,12 @@ def report(db: Connection, target: UUID, body: Mapping[str, Any], now: datetime)
     told: list[str] = []
     if found.target == caller and found.state in OPEN:
         if state == "running" and found.state == "placed":
-            db.execute("UPDATE hub.ci_placement SET state = 'running', started_at = %s WHERE id = %s", (now, ident))
+            # never by an order from before the merge base: its controller replaces it (`cicontrol.store.replace_former`)
+            db.execute(
+                "UPDATE hub.ci_placement p SET state = 'running', started_at = %s WHERE p.id = %s AND NOT EXISTS ("
+                "SELECT 1 FROM hub.ci_check c WHERE c.id = p.check_id AND c.url IS NOT NULL AND c.base_url IS NULL)",
+                (now, ident),
+            )
         elif state == "ended":
             sealed, result = body.get("result_sealed"), body.get("result")
             if (sealed is None) != (found.check is not None):

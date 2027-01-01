@@ -1359,14 +1359,51 @@ def test_a_check_claimed_before_the_merge_base_is_renewed_goes_on(scene: Scene) 
     assert scene.report(orders["format"], "ended")["state"] == "ended"
 
 
-def test_a_check_with_the_link_of_its_head_alone_waits_for_both(scene: Scene) -> None:
-    """A hub from before the merge base kept a fresh link of the head; its successor takes the placed check over."""
+def test_an_order_with_the_link_of_its_head_alone_is_never_claimed_and_is_replaced(scene: Scene) -> None:
+    """A hub from before the merge base gave a device an order without one, and its successor takes the placed check
+    over: the device's claim is refused before and after the links come, and the check runs under a new order."""
     scene.review()
     scene.turn()
+    held = {order["check"]["name"]: order["id"] for order in scene.orders()}
     scene.desk.execute("UPDATE hub.ci_check SET base_url = NULL")
     assert [(order["url"], order["base"]) for order in scene.orders()] == [(None, None)] * 2
-    assert jobs.links(scene.context) == 2  # at once, not when the kept link is old
-    assert [order["base"] for order in scene.orders()] == [{"sha": MERGE_BASE, "url": BASE_LINK}] * 2
+    client = scene.checkpoints.client()
+
+    def refused() -> None:
+        for ident in held.values():
+            answer = client.post("/v1/device/ci-placements/report", json={"id": ident, "state": "running"}).json()
+            assert answer["claimed"] is False
+
+    refused()
+    assert jobs.links(scene.context) == 0  # links would make the order the device holds one that may be claimed
+    refused()
+    scene.turn()
+    fresh = {order["check"]["name"]: order for order in scene.orders()}
+    assert [order["base"] for order in fresh.values()] == [{"sha": MERGE_BASE, "url": BASE_LINK}] * 2
+    assert not {order["id"] for order in fresh.values()} & set(held.values())
+    refused()
+    runs = scene.desk.rows("SELECT n, attempt, state, reason FROM hub.ci_check WHERE name = 'format' ORDER BY n")
+    assert [tuple(row) for row in runs] == [(1, 1, "cancelled", "superseded"), (2, 1, "queued", None)]
+    assert scene.carry() == ["checks", "format"]
+    scene.turn()
+    assert scene.github.last() == ("success", "2 of 2 passed")
+
+
+def test_a_check_claimed_with_the_link_of_its_head_alone_goes_on(scene: Scene) -> None:
+    """Its claim was at the hub before the update, and no pass took it into the check yet."""
+    scene.review()
+    scene.turn()
+    orders = {order["check"]["name"]: order for order in scene.orders()}
+    scene.report(orders["format"], "running")
+    scene.desk.execute("UPDATE hub.ci_check SET base_url = NULL")
+    jobs.plan(scene.context)
+    assert scene.checks() == {"checks": ("queued", None, 2), "format": ("running", None, 1)}
+    assert scene.report(orders["format"], "ended")["state"] == "ended"
+
+
+def test_a_check_with_the_link_of_its_head_alone_leaves_its_device_when_no_link_comes(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
     scene.desk.execute("UPDATE hub.ci_check SET base_url = NULL")
     scene.github.linked = False
     scene.hub.clock.advance(int(sources.GIVE_UP.total_seconds()))
