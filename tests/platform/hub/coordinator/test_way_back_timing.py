@@ -67,16 +67,16 @@ _VOLUME = (
     " FROM generate_series(%(jobs)s / 2 + 1, %(jobs)s / 2 + %(jobs)s) n",
     # the tasks the hub stopped leading, each with its session and the notice that waits for it
     "UPDATE hub.task_mode m SET state = 'off', reason = 'hub_leads_off', driver_state = m.driver_state"
-    " || jsonb_build_object('number', 1000 + n) FROM generate_series(%(first)s, %(last)s) n"
+    " || jsonb_build_object('number', 1000 + n) FROM generate_series(%(first)s::int, %(last)s) n"
     " WHERE m.task_id = md5('led-' || n)::uuid",
-    "INSERT INTO hub.session SELECT r.* FROM hub.session s, generate_series(%(first)s, %(last)s) n,"
+    "INSERT INTO hub.session SELECT r.* FROM hub.session s, generate_series(%(first)s::int, %(last)s) n,"
     " LATERAL jsonb_populate_record(NULL::hub.session, to_jsonb(s) || jsonb_build_object('id',"
     " md5('led-session-' || n)::uuid, 'task_id', md5('led-' || n)::uuid, 'state', 'idle')) r"
     " WHERE s.id = %(session)s",
     "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at)"
     " SELECT gen_random_uuid(), %(org)s, %(repo)s, 1000 + n, lpad(to_hex(1000 + n), 40, '0'), md5('led-' || n)::uuid,"
     " 'notice', md5('led-session-' || n)::uuid, now() - interval '1 hour'"
-    " FROM generate_series(%(first)s, %(last)s) n",
+    " FROM generate_series(%(first)s::int, %(last)s) n",
     # one for the measured pull request, which the hub drives for the others: the listing leaves it out
     "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at)"
     " VALUES (gen_random_uuid(), %(org)s, %(repo)s, %(number)s, %(head)s, md5('led-' || %(first)s)::uuid, 'notice',"
