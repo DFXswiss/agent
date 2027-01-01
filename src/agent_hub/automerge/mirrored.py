@@ -17,7 +17,9 @@ and `Mirrored.answer` answers those reads in GitHub's form, so the rules decide 
   neither its pull request nor its commit, so a missing one holds every pull request of its repository, one that names
   no repository holds all, and one of another repository holds none (since 2026-12-31; before, any open gap held every
   build of the hub). With more than `ledger.MAX_MISSING` open gaps nothing is proven for any repository. A hub that
-  compares no webhook proves nothing here.
+  compares no webhook proves nothing here. A gap closes when its delivery is stored, which is before the projector
+  wrote what it says: until then the build waits as for any stored delivery, also for one stored after the build began
+  (`ARRIVING`).
 - *Two witnesses agree*: the pull reader, which asks GitHub itself, read the repository without an error and began its
   last completed reconciliation at most `RECONCILED_S` ago, and its row and the mirror's name the same state, draft,
   head and base; no delivery of the pull request is older than the reader's newest time of it by more than `SLACK_S`,
@@ -192,6 +194,19 @@ GAPS = (
 by the partial index of each reason: the order and the limit keep each read on it, whatever share of the never deleted
 table the statistics expect to match. The limit is `ledger.MAX_MISSING`, above which `gapless` does not ask, so no gap
 is left out unseen."""
+ARRIVING = (
+    "SELECT CASE WHEN count(*) = %(ahead)s THEN max(n.seq) ELSE max(n.seq) FILTER (WHERE EXISTS (SELECT 1"
+    " FROM unnest(%(hooks)s::text[]) h(hook) JOIN hub.gh_delivery_gap g ON g.hook = h.hook"
+    " AND g.delivery_id = n.delivery_id WHERE g.repository_id IS NULL OR g.repository_id = %(repository)s)) END"
+    " FROM (SELECT w.seq, w.delivery_id FROM hub.github_delivery_raw w CROSS JOIN hub.gh_position p"
+    " WHERE p.name = 'projector' AND w.seq > p.seq ORDER BY w.seq LIMIT %(ahead)s) n"
+)
+"""The newest stored delivery that still waits for the projector and that a gap of the repository, or of no named one,
+was listed for: a lost delivery that arrived after all, by a redelivery or from GitHub's record (`deliveryledger
+.contents`). Its gap closes when it is stored, which is before its content is projected, so until then the mirror lacks
+what it says as it did while the gap was open, whatever number the build waits through (`load`). The stored deliveries
+after the projector's position by the primary key, at most `AHEAD` of them, each with one probe of the gaps' unique
+index per webhook; while `AHEAD` wait, the newest of them counts, as in `SCENE`."""
 _GIVEN_UP = (
     " SELECT 1 FROM hub.gh_delivery_gap g WHERE g.hook = h.hook AND g.closed_by IN ('settled', 'expired', 'import')"
     " AND g.repository_id {repository} AND g.event {event} AND g.delivered_at >= %(since)s"
@@ -252,7 +267,9 @@ without any of them, and whether a rebuild may have cleared them (`doubtful`), b
 run without `created_at` counts with its `as_of`. No index holds that expression, which keeps the read on the commit's
 index: for the bare `min(w.created_at)` the server may walk `gh_workflow_run_newest` through every run of the repository
 until it meets one of the head."""
-STATEMENTS = (SCENE, UNSEEN, DIGESTS, ACTED, DRAFT_EVENTS, THREADS, GAPS, LOST, KNOWN, COMMIT, HEAD_NOW, OLDEST)
+STATEMENTS = (
+    SCENE, UNSEEN, DIGESTS, ACTED, DRAFT_EVENTS, THREADS, GAPS, ARRIVING, LOST, KNOWN, COMMIT, HEAD_NOW, OLDEST,
+)  # fmt: skip
 """The statements of this module beside those of `ghmirror.sessionread` and `ghmirror.ci`, each by a key or an index of
 the pull request (`tests/platform/hub/automerge/test_mirrored_timing.py` times each)."""
 _LAST = 2**62
@@ -663,8 +680,16 @@ def load(
     key = (github_id, number, repo.partition("/")[0])
     repository = Repository(github_id, row[14])
     names = {"repository": key[0], "number": number, "owner": key[2]}
+    listed = gapless(connection, hooks, github_id, now)
+    if listed is not None:
+        # After `gapless`: a gap it saw closed has its delivery stored, so this read sees that delivery waiting or the
+        # projector beyond it. Before every row of the mirror is read: what follows is then read after its projection.
+        waits = {"hooks": sorted(hooks), "repository": github_id, "ahead": AHEAD}
+        arriving = connection.execute(ARRIVING, waits).fetchone()[0]
+        if arriving is not None:
+            proof.nothing(buildhours.PROJECTING)
+            return Projecting(int(arriving))
     held = connection.execute(sessionread.HELD, {**names, "text": False}).fetchone()
-    listed = None if held is None else gapless(connection, hooks, github_id, now)
     if held is None or listed is None:
         proof.nothing(buildhours.NO_ROW if held is None else buildhours.GAP)
         return None
