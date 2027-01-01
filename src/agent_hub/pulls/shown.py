@@ -638,20 +638,21 @@ BEHIND: LiteralString = (
     " WHERE p.repo_id = ANY(%(repos)s) AND p.state = 'open' AND " + _OUTDATED
 )
 """The covered repositories of which not every open pull request is worked out, as `_whole` says it of a core one."""
-UNSTORED: LiteralString = (
-    "SELECT DISTINCT p.repo_id FROM hub.core_pull p LEFT JOIN hub.core_pull_shown s ON s.pull_id = p.id"
-    " WHERE p.repo_id = ANY(%(repos)s) AND p.state = 'open'"
-    " AND (s.pull_id IS NULL OR s.changed_at IS DISTINCT FROM coalesce(p.changed_at, p.read_at))"
-)
-"""The core repositories with an open pull request that has no stored row of its present facts: the test of `settle`
-without a pass (`worked` None), as `BEHIND` is the one of a covered repository. A pass works out every open core pull
-request, so a row of the present facts is at most one pass old."""
 OPENED: LiteralString = (
     "SELECT p.number, p.id FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.state = 'open'"
     " AND p.number > %(after)s ORDER BY p.number LIMIT %(limit)s"
 )
 """One page of the open pull requests of a repository after the number `after`, by the partial index
 `core_pull_open_number`."""
+STORED: LiteralString = (
+    "SELECT p.number, CASE WHEN s.pull_id IS NOT NULL"
+    " AND s.changed_at IS NOT DISTINCT FROM coalesce(p.changed_at, p.read_at) THEN p.id END"
+    " FROM hub.core_pull p LEFT JOIN hub.core_pull_shown s ON s.pull_id = p.id WHERE p.repo_id = %(repo)s"
+    " AND p.state = 'open' AND p.number > %(after)s ORDER BY p.number LIMIT %(limit)s"
+)
+"""`OPENED` with the ID only of a pull request that has a stored row of its present facts, else null: the test of
+`settle` without a pass (`worked` None), as `BEHIND` is the one of a covered repository. A pass works out every open
+core pull request, so such a row is at most one pass old."""
 COUNTED: LiteralString = (
     "INSERT INTO hub.core_pull_counted AS c (org_id, repos, size, uncounted, known, counted_at)"
     " VALUES (%(org)s, %(repos)s, %(size)s, %(uncounted)s, %(known)s, %(at)s)"
@@ -830,14 +831,14 @@ def outside(connection: Connection, org_id: UUID, names: bool) -> dict[str, Any]
     }
 
 
-def _whole(connection: Connection, repo: UUID, worked: Collection[UUID]) -> bool:
+def _whole(connection: Connection, repo: UUID, worked: Collection[UUID] | None) -> bool:
     """Whether every open pull request of the repository is in `worked`, read `WRITE` per statement (`OPENED`). One is
     not when its page failed or was left to another hub, or when it was opened or reopened after the pass had listed the
-    open ones."""
-    after = 0
+    open ones. With `worked` None: whether every one has a stored row of its present facts (`STORED`)."""
+    after, statement = 0, OPENED if worked is not None else STORED
     while True:
-        rows = connection.execute(OPENED, {"repo": repo, "after": after, "limit": WRITE}).fetchall()
-        if any(pull not in worked for _number, pull in rows):
+        rows = connection.execute(statement, {"repo": repo, "after": after, "limit": WRITE}).fetchall()
+        if any(pull is None or (worked is not None and pull not in worked) for _number, pull in rows):
             return False
         if len(rows) < WRITE:
             return True
@@ -859,7 +860,7 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
     """Store which repositories of the setting have a current count, which rows count, and the figures; True when any of
     it changed. `worked` are the pull requests of the core repositories this pass worked out and stored; None when no
     pass worked out any, after a save of the setting (`agent_hub.coordinator.nextstore.settle_saved`): then a core
-    repository is whole when every open pull request of it has a stored row of its present facts (`UNSTORED`).
+    repository is whole when every open pull request of it has a stored row of its present facts (`STORED`).
 
     A repository gets a current count only here, with a current read and every open pull request of it in `worked` - of
     a covered one, which a pass works out only when it is due, with a row of its present facts and none later than
@@ -877,12 +878,8 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
     before = connection.execute("SELECT repos FROM hub.core_pull_counted WHERE org_id = %s", (org_id,)).fetchone()
     kept = {repo["id"]: repo for repo in before[0] if repo["id"] is not None} if before is not None else {}
     read = [(one.repo, one.source) for one in present if one.repo is not None and one.current and not one.only_created]
-    cores = [repo for repo, source in read if source is CORE]
-    if worked is None:
-        behind = {row[0] for row in connection.execute(UNSTORED, {"repos": cores}).fetchall()}
-    else:
-        done = frozenset(worked)
-        behind = {repo for repo in cores if not _whole(connection, repo, done)}
+    done = None if worked is None else frozenset(worked)
+    behind = {repo for repo, source in read if source is CORE and not _whole(connection, repo, done)}
     asked = {
         "repos": [repo for repo, source in read if source is COVERED],
         "old": now - timedelta(seconds=LATE_SECONDS),
@@ -1006,7 +1003,8 @@ def counted(connection: Connection, org_id: UUID) -> Counted:
     lock was brief, or the pass that held it rolled back -, so without this the page would read the empty state after
     the save's frame `pulls` until a later pass settles it (CONTRIBUTING E-105). A row that exists is answered as it
     is, also when it does not hold the newest setting yet (`first`: a row stored before any setting, or one a held pass
-    commits after the save); a later pass settles it. It reads only stored rows and figures and counts nothing
+    commits after the save); the job the save wakes settles it (`agent_hub.coordinator.nextstore.saved`), within a
+    second and with a second frame `pulls`. It reads only stored rows and figures and counts nothing
     (KONZEPT E-101, Review 2 of #4672)."""
     row = connection.execute(COUNTED_OR_SET, (org_id,)).fetchone()
     assert row is not None  # the subquery gives one row

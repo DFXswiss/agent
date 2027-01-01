@@ -14,14 +14,16 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 import agent_hub
 from agent_hub import github_access
+from agent_hub.coordinator import jobs as coordinator_jobs
 from agent_hub.coordinator import nextstore
 from agent_hub.crypto.encoding import format_time
 from agent_hub.glance import read as glance_read
-from agent_hub.pulls import every, overview, sync, tasks
+from agent_hub.pulls import every, overview, shown, sync, tasks
 from agent_hub.stream import publish
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -1056,3 +1058,109 @@ def test_the_list_of_a_repository_filters_by_the_responsible_person(desk: Desk, 
     assert refused.status_code == 400
     assert refused.json()["detail"] == {"pointers": ["/person"]}
     open_list(desk, status=400, repo="example-org/app", person="nobody")
+
+
+@pytest.fixture
+def saved(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[str, float]]]:
+    """The wakes of `coordinator.saved_settings` (no job loop runs in a test), with nothing noted before the test."""
+    woken: list[tuple[str, float]] = []
+    monkeypatch.setattr(nextstore, "wake", lambda name, after=0.0: woken.append((name, after)) or False)
+    nextstore.SAVED.take()
+    yield woken
+    nextstore.SAVED.take()
+
+
+def test_a_save_shows_the_new_setting_with_its_counts_by_its_own_event(
+    desk: Desk, seed: Seed, published: publish.MemoryPublisher, saved: list[tuple[str, float]]
+) -> None:
+    """CONTRIBUTING E-105: the stored row of the figures is read as it is (`shown.counted`), so without the job the save
+    wakes the page read the old setting and its old counts until the next pass of `coordinator.next_steps` (5 s and
+    more). The save wakes `coordinator.saved_settings` after its commit, which settles the organization from the rows
+    the passes stored and sends a second frame `pulls`; a repository with an open pull request whose present facts have
+    no stored row yet keeps the count it had, until a pass worked it out."""
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    docs = seed.repo("example-org/docs", read_at=seed.now, reconciled_at=seed.now)
+    for repo, numbers in ((app, (1, 2)), (docs, (1,))):
+        for number in numbers:
+            seed.pull(repo, number)
+    put(desk, ["example-org/app"])  # the pass follows: every open pull request has its stored row
+    assert saved == [(nextstore.SAVED_JOB, 0.0)]
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 0  # the pass settled it already: nothing moves
+    before = len(frames(published))
+    put(desk, ["example-org/docs", "example-org/app"], counted=False)
+    assert len(frames(published)) == before + 1
+    assert saved[-1] == (nextstore.SAVED_JOB, 0.0)
+    # the save's frame alone: the stored row still holds the old setting
+    assert plain(get(desk, counts_path(desk)))["repos"] == [{"repo": "example-org/app", "open": 2}]
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 1
+    assert len(frames(published)) == before + 2
+    found = get(desk, counts_path(desk))
+    assert plain(found) == {
+        "repos": [{"repo": "example-org/docs", "open": 1}, {"repo": "example-org/app", "open": 2}],
+        "total": 3,
+        "uncounted": 0,
+    }
+    assert found["counted_at"] == format_time(desk.hub.clock())
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 0  # nothing noted any more
+    # a pull request opened since the last pass has no stored row: that repository keeps its count by the save
+    seed.pull(docs, 2)
+    put(desk, ["example-org/app", "example-org/docs"], counted=False)
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 1
+    found = get(desk, counts_path(desk))
+    assert plain(found)["repos"] == [{"repo": "example-org/app", "open": 2}, {"repo": "example-org/docs", "open": 1}]
+    # the pass works it out and counts it
+    count(desk)
+    assert plain(get(desk, counts_path(desk)))["repos"] == [
+        {"repo": "example-org/app", "open": 2},
+        {"repo": "example-org/docs", "open": 2},
+    ]
+
+
+def test_an_unchanged_or_refused_save_wakes_nothing(desk: Desk, saved: list[tuple[str, float]]) -> None:
+    put(desk, ["example-org/app"], counted=False)
+    put(desk, ["example-org/app"], counted=False)
+    put(desk, ["example-org/app"], status=403, actor=desk.scene.writer)
+    put(desk, ["no slash"], status=400)
+    assert saved == [(nextstore.SAVED_JOB, 0.0)]
+    assert nextstore.SAVED.take() == [UUID(str(desk.scene.org))]
+
+
+def test_the_saved_settings_job_notes_again_what_another_hub_holds_and_keeps_all_of_a_lost_connection(
+    desk: Desk, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`nextstore.settle_saved`: an organization another hub holds through every attempt may have been read before the
+    save, so it is noted again and the job woken after `PAUSE_SECONDS`; a lost connection keeps every organization not
+    settled yet and raises; any other failure is logged and left to the next pass of `coordinator.next_steps`."""
+    hub = desk.hub.app.state.hub
+    held, lost, failing, fine = (UUID(int=index) for index in range(1, 5))
+    failures: dict[UUID, Exception] = {
+        held: shown.Contended(),
+        lost: psycopg.OperationalError("the server closed the connection"),
+        failing: ValueError("a defect"),
+    }
+    tried: list[UUID] = []
+
+    def written(context: Any, orgs: Any, work: Any) -> bool:
+        del context, work
+        [org] = orgs
+        tried.append(org)
+        if org in failures:
+            raise failures[org]
+        return False
+
+    monkeypatch.setattr(nextstore, "_written", written)
+    assert [job.name for job in coordinator_jobs.JOBS if job.wakeable and job.run is nextstore.settle_saved] == [
+        nextstore.SAVED_JOB
+    ]
+    nextstore.SAVED.put([held, failing, fine])
+    assert nextstore.settle_saved(hub) == 0
+    assert tried == [held, failing, fine]
+    assert nextstore.SAVED.take() == [held]
+    assert saved == [(nextstore.SAVED_JOB, nextstore.PAUSE_SECONDS)]
+    assert "could not settle the figures of organization" in caplog.text
+    nextstore.saved(held)
+    nextstore.SAVED.put([lost, fine])
+    with pytest.raises(psycopg.OperationalError):
+        nextstore.settle_saved(hub)
+    assert nextstore.SAVED.take() == [held, lost, fine]
+    assert saved[-1] == (nextstore.SAVED_JOB, 0.0)
