@@ -1512,6 +1512,10 @@
   "src/agent_hub/ops/collect.py": {
    "NAME_MAX": "size"
   },
+  "src/agent_hub/ops/routes.py": {
+   "CODES_MAX": "answer",
+   "limit": "page"
+  },
   "src/agent_hub/ops/store.py": {
    "LISTED_MAX": "page"
   },
@@ -1982,6 +1986,10 @@
    "COUNT_MAX": "page",
    "SESSIONS_MAX": "page",
    "TASKS_MAX": "page"
+  },
+  "src/agent_hub/sessions/work.py": {
+   "OPERATIONS_MAX": "page",
+   "WAITS_MAX": "answer"
   },
   "src/agent_hub/sessions/work_cap.py": {
    "WORK_MAX_CPUS": "setting"
@@ -3911,6 +3919,9 @@
   }
  },
  "sql": {
+  "src/agent_hub/attention/jobs.py": {
+   "LIMIT 100": "page"
+  },
   "src/agent_hub/autofix/delivery.py": {
    "LIMIT 100": "page"
   },
@@ -5114,6 +5125,7 @@
    "/$defs/task_row/properties/actions/maxItems": "answer",
    "/$defs/task_row/properties/modes/maxItems": "answer",
    "/$defs/task_row/properties/number/maximum": "integer",
+   "/$defs/task_row/properties/waits/maxItems": "answer",
    "/$defs/task_time/properties/spent/maximum": "integer",
    "/$defs/task_time_sums/properties/original/anyOf/0/maximum": "integer",
    "/$defs/task_time_sums/properties/remaining/anyOf/0/maximum": "integer",
@@ -5819,6 +5831,15 @@
   },
   "contracts/api/platform-log-get.response.json": {
    "/properties/entries/maxItems": "answer"
+  },
+  "contracts/api/platform-operations-search.request.json": {
+   "/properties/kinds/maxItems": "answer",
+   "/properties/limit/maximum": "page",
+   "/properties/rules/maxItems": "answer",
+   "/properties/states/maxItems": "answer"
+  },
+  "contracts/api/platform-operations-search.response.json": {
+   "/properties/items/maxItems": "page"
   },
   "contracts/api/platform-operations.response.json": {
    "/$defs/value_device/properties/reasons/maxItems": "answer",

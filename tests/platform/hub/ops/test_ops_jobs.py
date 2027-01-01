@@ -2,13 +2,15 @@
 wakes the collection, so a change the hub learns of reaches an open page at once (KONZEPT E-105): a device that came
 or went, has another capacity or changed whether it is reachable, an enrolment, an operator's change, a new state of
 the backup or of the waiting subscriptions, whose count is woken itself, and the end of a stored measurement; and the
-items of the registered operations sources and of the firing alerts with what wakes their own jobs. That a release
+items of the registered operations sources and of the firing alerts with what wakes their own jobs. A pass that waited
+and a process with an older figure store nothing old, and a change no event told is logged as a defect. That a release
 closes or opens a device wakes the collection as well is tested with the release
 (`tests/platform/hub/monitoring/test_release_rollout.py`) and the bus."""
 
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -27,11 +29,14 @@ from agent_hub.health import jobs as health_jobs
 from agent_hub.health import signals as health_signals
 from agent_hub.health.backup import BackupState
 from agent_hub.health.subscriptions import SubscriptionState, Waiting
+from agent_hub.jobs import wake
+from agent_hub.jobs import wakes as wakes_of
 from agent_hub.loki import client
 from agent_hub.models import candidate_rows, pending
 from agent_hub.ops import ALERTS_JOB, COLLECT_JOB, SOURCES_JOB, SPACING_SECONDS, collect, jobs, store
 from agent_hub.ops import signals as ops_signals
 from agent_hub.ops.store import GREEN, GREY, RED, YELLOW
+from agent_hub.ops.watch import LOST
 from agent_hub.outbox.handlers_metrics import REACHABLE
 from agent_hub.registry import JOBS, SIGNAL_SUBSCRIBERS, discover
 from agent_hub.storage import textfile
@@ -44,7 +49,7 @@ from tests.platform.hub.loki.support import PASSWORD, URL, USER, LogStore, strea
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_device_pause import close
 from tests.platform.hub.monitoring.test_fleet import admin
-from tests.platform.hub.ops.support import colours, item, person, read, told, write
+from tests.platform.hub.ops.support import colours, item, person, read, told, write, writers_held
 from tests.platform.hub.opssources.test_ops_sources import PATH as SOURCES_PATH
 from tests.platform.hub.opssources.test_ops_sources import Network, add, healthy, host, live, log_access, send
 from tests.platform.hub.opssources.test_ops_sources import job as probe_pass
@@ -85,8 +90,12 @@ def test_the_jobs_and_the_subscriber_are_discovered() -> None:
         assert found[name].spacing_seconds == SPACING_SECONDS
     assert (found["ops.collect"].interval_seconds, found["ops.collect"].wakeable) == (15.0, True)
     assert found["ops.log_access"].interval_seconds == 300.0
-    names = ("device.presence", "device.capacity", REACHABLE)
-    assert dict(discover(SIGNAL_SUBSCRIBERS))["ops"] == {name: [ops_signals.on_device] for name in names}
+    assert dict(discover(SIGNAL_SUBSCRIBERS))["ops"] == {
+        "device.presence": [ops_signals.on_connection],
+        "device.renewed": [ops_signals.on_connection],
+        "device.capacity": [ops_signals.on_device],
+        REACHABLE: [ops_signals.on_device],
+    }
     # many wakes are few passes, and a change that takes the count and the collection still stays under a second
     assert found["ops.collect"].spacing_seconds == SPACING_SECONDS
     assert 2 * SPACING_SECONDS < 1
@@ -180,6 +189,160 @@ def test_the_log_access_is_stored_by_its_own_job(
     changes = zip(states[1:], states[:-1], strict=True)
     assert [row[1:] for row in rows] == [("hub", {"state": new, "from_state": old}) for new, old in changes]
     assert rows[2][0] == failed_at
+
+
+# --- what waited stores nothing old -----------------------------------------------------------------------------------
+
+
+def test_a_pass_that_waited_stores_what_is_true_when_its_turn_comes(watch: Watch) -> None:
+    """The pass begins while the device is online, waits for another writer, and the device goes meanwhile: the page
+    says offline, never green from what the pass would have read before."""
+    context, key = context_of(watch.hub), f"device:{watch.own.id}"
+    jobs.collect_items(context)
+    assert colours(watch.hub)[key] != RED
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        with writers_held(watch.hub) as until:
+            waited = worker.submit(jobs.collect_items, context)
+            until(1)
+            watch.desk.offline(watch.own)
+        waited.result(timeout=20)
+    assert colours(watch.hub)[key] == RED
+
+
+def test_two_delayed_passes_of_the_alerts_bring_no_old_state_back(
+    watch: Watch, published: MemoryPublisher, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Two hub processes begin a pass while an alert fires and wait for another writer; the alert recovers meanwhile and
+    its wake is spent on them. Whichever stores last, the page says that nothing fires, and the second has nothing to
+    store."""
+    context, operator = context_of(watch.hub), UUID(admin(watch).id)
+    judged(watch)
+    state(watch, VOLUME, {}, "firing", 0)
+    jobs.store_alerts(context)
+    assert alerts(watch) == [("alert", VOLUME, "firing", RED)]
+    told(published)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        with writers_held(watch.hub) as until:
+            passes = [workers.submit(jobs.store_alerts, context) for _ in range(2)]
+            until(2)
+            watch.desk.execute(JUDGED_SQL, VOLUME)
+        assert [found.result(timeout=20) for found in passes] == [1, 1]
+    assert alerts(watch) == [("alerts", None, "ok", GREEN)]
+    assert told(published) == [operator]
+
+
+def test_a_process_with_an_old_figure_never_replaces_the_newer_one_of_another(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Each hub process reads the status file of the backup by itself. The one that read it before it failed collects
+    last: the page stays red. Once the newer figure has ended there is only the older one, which ended before it."""
+    context = context_of(hub, backup_status_dir=tmp_path)
+    last = hub.clock() - timedelta(hours=1)
+    older, newer = backup.StateStore(), backup.StateStore()
+    older.put(tmp_path, (hub.clock(), BackupState("ok", (), last, None, None)))
+    newer.put(tmp_path, (hub.clock.advance(5), BackupState("failed", (), last, None, None)))
+
+    def collected(states: backup.StateStore) -> str:
+        monkeypatch.setattr(backup, "STATES", states)
+        jobs.collect_items(context)
+        return colours(hub)["backup"]
+
+    assert [collected(states) for states in (older, newer, older, older)] == [GREEN, RED, RED, RED]
+    hub.clock.advance(backup.CACHE_SECONDS)
+    assert collected(older) == GREY
+
+
+def test_a_slow_query_of_the_log_store_stores_and_audits_nothing_old(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two processes ask the log store; the answer of the one that began first arrives last."""
+    context = context_of(hub, loki=LokiLogin(URL, USER, PASSWORD))
+    began = hub.clock()
+    found = {name: collect.log_access_item(None, began) for name in ("slow", "fast")}
+    for name, state_, colour, at in (("slow", "ok", GREEN, began), ("fast", "failed", RED, hub.clock.advance(5))):
+        end = at + timedelta(seconds=collect.LOG_ACCESS_FRESH_SECONDS)
+        found[name] = replace(found[name], state=state_, colour=colour, measured_at=at, stale_at=end, outside=True)
+    for name, shown in (("fast", "failed"), ("slow", "ok")):
+        monkeypatch.setattr(collect, "log_access_item", lambda *_args, answer=found[name]: answer)
+        assert jobs.check_log_access(context) == shown
+        assert colours(hub) == {"log_access": RED}
+    with hub.pool.connection() as connection:
+        rows = connection.execute("SELECT detail FROM hub.audit WHERE action = 'ops.log_access'").fetchall()
+    assert rows == [({"state": "failed", "from_state": None},)]
+
+
+# --- what only the timed pass found -----------------------------------------------------------------------------------
+
+
+def lost(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The items whose change no event told, as logged since the last call."""
+    found = [str(record.args[1]) for record in caplog.records if record.msg == LOST and isinstance(record.args, tuple)]
+    caplog.clear()
+    return found
+
+
+def test_a_change_no_event_told_is_logged_as_a_defect(watch: Watch, caplog: pytest.LogCaptureFixture) -> None:
+    """The safety net finds it and the page is right, but the lost event does not stay silent; one that came is none."""
+    context, key = context_of(watch.hub), f"device:{watch.own.id}"
+    jobs.collect_items(context)
+    jobs.collect_items(context)
+    jobs.collect_items(context)
+    assert lost(caplog) == []  # nothing changed
+    watch.desk.offline(watch.own)
+    jobs.collect_items(context)
+    assert colours(watch.hub)[key] == RED
+    assert lost(caplog) == []  # its event could still be on the way
+    jobs.collect_items(context)
+    assert lost(caplog) == [key]
+    jobs.collect_items(context)
+    assert lost(caplog) == []  # once
+    watch.desk.execute("UPDATE hub.device SET name_hint = 'device-new' WHERE id = %s", watch.own.id)
+    wake(COLLECT_JOB)
+    jobs.collect_items(context)
+    jobs.collect_items(context)
+    assert lost(caplog) == []
+    watch.desk.execute("UPDATE hub.device SET name_hint = 'device-newer' WHERE id = %s", watch.own.id)
+    jobs.collect_items(context)
+    wake(COLLECT_JOB)  # the event of the change the pass was quicker than
+    jobs.collect_items(context)
+    jobs.collect_items(context)
+    assert lost(caplog) == []
+
+
+def test_time_and_samples_are_no_lost_event(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Renewed measurements, rows that ended and came back, a sampled volume, the end of a result and of an evaluation,
+    and the pass a job asked for itself: none has an event."""
+    used = [100]
+    monkeypatch.setattr(textfile, "volume", lambda directory: textfile.Volume(size=1000, free=1000 - used[0]))
+    context = context_of(watch.hub, data_volume_dir=tmp_path)
+    tests = add(admin(watch), "live-a", "live_tests")
+    assert send(watch, tests["token"], live(watch)).status_code == 200
+    judged(watch)
+    every = (jobs.collect_items, jobs.store_sources, jobs.store_alerts)
+    for seconds, percent in ((0, 100), (0, 100), (15, 950), (90, 950), (15, 400), (30 * 3600, 400), (1, 400), (1, 400)):
+        watch.hub.clock.advance(seconds)
+        watch.desk.execute("UPDATE hub.device_presence SET last_heartbeat_at = %s", watch.now())
+        used[0] = percent
+        for run in every:
+            run(context)
+    assert [line["state"] for line in read(watch.hub)["items"] if line["kind"] in ("live_tests", "alerts")] == [
+        "unknown",
+        "outdated",
+    ]
+    assert lost(caplog) == []
+
+
+def test_every_result_of_a_source_wakes_the_job_also_without_a_reader(
+    watch: Watch, woken: list[tuple[str, float]]
+) -> None:
+    """Without the wake the timed pass would find the new state and call it a lost event."""
+    source = add(admin(watch), "live-a", "live_tests")
+    watch.desk.execute("UPDATE hub.platform_role SET revoked_seq = 99")
+    woken.clear()
+    assert send(watch, source["token"], live(watch)).status_code == 200
+    assert woken == SOURCES
 
 
 # --- the registered operations sources --------------------------------------------------------------------------------
@@ -286,6 +449,9 @@ def test_every_stored_result_and_every_change_of_the_sources_wakes_their_job(
 STATE = (
     "INSERT INTO hub.alert_state (rule, labels, state, rank, listed, since, value, reason, evaluated_at, stale_at)"
     " VALUES (%s, %s::jsonb, %s, %s, %s, %s, 1, %s, %s, %s)"
+    " ON CONFLICT (rule, labels) DO UPDATE SET state = excluded.state, rank = excluded.rank, listed = excluded.listed,"
+    " since = excluded.since, reason = excluded.reason, evaluated_at = excluded.evaluated_at,"
+    " stale_at = excluded.stale_at"
 )
 ALERTS = {"alert", "alerts"}
 
@@ -298,6 +464,14 @@ def state(watch: Watch, rule: str, labels: dict[str, str], word: str, rank: int,
     watch.desk.execute(STATE, *values)
 
 
+def judged(watch: Watch, without: str | None = None) -> None:
+    """The evaluation of now judged every rule the hub measures and found it in order; of the rule `without` it stored
+    nothing."""
+    for name in MEASURED:
+        if name != without:
+            state(watch, name, {}, "ok", 4)
+
+
 def alerts(watch: Watch) -> list[tuple[str, str | None, str, str]]:
     """The kind, rule, state and colour of each line of the alerts, in the order of the page."""
     found = [line for line in read(watch.hub)["items"] if line["kind"] in ALERTS]
@@ -307,8 +481,8 @@ def alerts(watch: Watch) -> list[tuple[str, str | None, str, str]]:
 def test_every_firing_series_is_one_line_for_platform_admins(watch: Watch) -> None:
     context, operator, device = context_of(watch.hub), admin(watch), watch.shared
     watch.desk.execute("UPDATE hub.device SET host_name = 'device-a' WHERE id = %s", device.id)
+    judged(watch)
     state(watch, FAILING, {"device": device.id}, "firing", 1)
-    state(watch, FAILING, {}, "ok", 4)
     state(watch, VOLUME, {"scope": "platform"}, "firing", 0)
     state(watch, "agent-hub-database-growth", {"scope": "platform"}, "pending", 2)
     state(watch, "agent-hub-former", {"scope": "platform"}, "firing", 0)  # no rule of the catalogue any more
@@ -330,6 +504,7 @@ def test_every_firing_series_is_one_line_for_platform_admins(watch: Watch) -> No
 
 
 def test_more_series_than_the_hub_lists_are_a_note_and_no_further_alert(watch: Watch) -> None:
+    judged(watch)
     for route in ("/v1/example/a", "/v1/example/b"):
         state(watch, FAILING, {"route": route}, "firing", 1)
     state(watch, FAILING, {}, "firing", 1, reason=rules.MORE_SERIES)
@@ -346,7 +521,7 @@ def test_that_nothing_fires_is_said_only_while_the_hub_evaluates(
     jobs.store_alerts(context)
     assert alerts(watch) == unknown  # never evaluated
     assert read(watch.hub)["items"][0]["measured_at"] is None
-    state(watch, VOLUME, {}, "ok", 4)
+    judged(watch)
     woken.clear()
     jobs.store_alerts(context)
     assert alerts(watch) == [("alerts", None, "ok", GREEN)]
@@ -384,8 +559,8 @@ def test_a_rule_that_was_not_judged_is_no_all_clear(watch: Watch, reason: str) -
     not_judged = ("alerts", None, "not_judged", GREY)
     elsewhere = ELSEWHERE[0]
     assert {VOLUME, GROWTH} <= set(MEASURED)
+    judged(watch)
     state(watch, VOLUME, {}, "no_data", 3, reason=reason)
-    state(watch, GROWTH, {}, "ok", 4)
     state(watch, "agent-hub-former", {}, "no_data", 3, reason=reason)  # no rule of the catalogue any more
     state(watch, elsewhere.id, {}, "no_data", 3, reason=elsewhere.missing)  # measured elsewhere: it decides nothing
     jobs.store_alerts(context_of(watch.hub))
@@ -405,6 +580,48 @@ def test_a_rule_that_was_not_judged_is_no_all_clear(watch: Watch, reason: str) -
     watch.desk.execute(JUDGED_SQL, VOLUME)
     jobs.store_alerts(context_of(watch.hub))
     assert alerts(watch) == [("alert", FAILING, "firing", YELLOW)]  # every measured rule judged: the alerts speak
+
+
+@pytest.mark.parametrize(
+    ("missing", "shown"),
+    [
+        ("evaluated_at = evaluated_at - interval '1 hour', stale_at = stale_at - interval '1 hour'", "unknown"),
+        ("evaluated_at = evaluated_at + interval '1 hour', stale_at = stale_at + interval '1 hour'", "unknown"),
+        (None, "not_judged"),
+    ],
+    ids=["ended", "of-the-future", "no-row"],
+)
+def test_one_measured_rule_without_a_current_row_is_no_all_clear(watch: Watch, missing: str | None, shown: str) -> None:
+    """Every other rule was just judged and is in order: the one nobody looked at still keeps the line from green, and
+    the line names the last time it was looked at."""
+    judged(watch, without=GROWTH if missing is None else None)
+    if missing is not None:
+        watch.desk.execute(f"UPDATE hub.alert_state SET {missing} WHERE rule = %s", GROWTH)
+    jobs.store_alerts(context_of(watch.hub))
+    assert alerts(watch) == [("alerts", None, shown, GREY)]
+    (line,) = read(watch.hub)["items"]
+    if missing is None:
+        assert line["value"] == {"not_judged": 1, "rules": len(MEASURED), **NOTE}
+    else:
+        [(evaluated,)] = watch.desk.rows("SELECT evaluated_at FROM hub.alert_state WHERE rule = %s", GROWTH)
+        assert line["measured_at"] == format_time(evaluated)
+    judged(watch)
+    jobs.store_alerts(context_of(watch.hub))
+    assert alerts(watch) == [("alerts", None, "ok", GREEN)]
+
+
+def test_an_unlisted_row_of_a_series_says_nothing_about_the_evaluation(watch: Watch) -> None:
+    """A series that is in order again keeps its row (E-66): neither its old time nor a new one counts."""
+    judged(watch)
+    state(watch, FAILING, {"device": watch.shared.id}, "ok", 4)
+    for hours in (-1, 1):
+        watch.desk.execute(
+            "UPDATE hub.alert_state SET listed = false, evaluated_at = %s, stale_at = %s WHERE labels <> '{}'::jsonb",
+            watch.now() + timedelta(hours=hours),
+            watch.now() + timedelta(hours=hours + 1),
+        )
+        jobs.store_alerts(context_of(watch.hub))
+        assert alerts(watch) == [("alerts", None, "ok", GREEN)]
 
 
 @pytest.mark.parametrize("reason", [rules.DEVICE_ONLY, rules.CI_CONTROLLER])
@@ -434,6 +651,7 @@ def test_the_rules_the_hub_does_not_measure_are_a_note_and_no_state(watch: Watch
 
 def test_an_alert_of_an_ended_evaluation_is_only_the_last_known(watch: Watch) -> None:
     context = context_of(watch.hub)
+    judged(watch)
     state(watch, VOLUME, {"scope": "platform"}, "firing", 0)
     jobs.store_alerts(context)
     assert alerts(watch) == [("alert", VOLUME, "firing", RED)]
@@ -484,6 +702,7 @@ def test_a_pass_over_the_connections_wakes_their_job_on_a_change_and_prolongs_no
 
 
 def test_a_label_that_is_no_device_keeps_no_alert_from_the_page(watch: Watch) -> None:
+    judged(watch)
     state(watch, FAILING, {"device": "device-a"}, "firing", 1)
     state(watch, VOLUME, {"scope": "platform"}, "firing", 0)
     assert jobs.store_alerts(context_of(watch.hub)) == 2
@@ -497,11 +716,48 @@ def test_a_label_that_is_no_device_keeps_no_alert_from_the_page(watch: Watch) ->
 def test_a_device_that_came_or_went_or_has_another_capacity_wakes_it(
     hub: HubHarness, woken: list[tuple[str, float]]
 ) -> None:
+    """A connection can bring another name of the device, which the line of an alert shows: both jobs."""
     signals.configure({name: list(found) for name, found in ops_signals.SUBSCRIBERS.items()})
-    signals.emit("device.presence", device_id=UUID(int=1), online=0)
-    signals.emit("device.capacity", device_id=UUID(int=1))
-    signals.emit(REACHABLE, device_id=UUID(int=1))
-    assert woken == NOW + NOW + NOW
+    both = [*NOW, (ALERTS_JOB, 0.0)]
+    for name, ids, wakes in (
+        ("device.presence", {"online": 0}, both),
+        ("device.renewed", {}, both),
+        ("device.capacity", {}, NOW),
+        (REACHABLE, {}, NOW),
+    ):
+        woken.clear()
+        signals.emit(name, device_id=UUID(int=1), **ids)
+        assert woken == wakes, name
+
+
+def test_a_replaced_socket_shows_the_new_name_of_the_device(watch: Watch, published: MemoryPublisher) -> None:
+    """The device never was offline, so nothing but `device.renewed` says that its connection names another host: the
+    woken passes show it and tell the open pages."""
+    operator, context = UUID(admin(watch).id), context_of(watch.hub)
+    watch.desk.execute("UPDATE hub.device SET host_name = 'device-old' WHERE id = %s", watch.shared.id)
+    judged(watch)
+    state(watch, FAILING, {"device": watch.shared.id}, "firing", 1)
+
+    def names() -> set[str]:
+        found = read(watch.hub)["items"]
+        devices = {line["name"] for line in found if line["ref"] == watch.shared.id}
+        return devices | {line["value"]["device_name"] for line in found if line["kind"] == "alert"}
+
+    def passes(*jobs_woken: str) -> None:
+        known = {COLLECT_JOB: jobs.collect_items, ALERTS_JOB: jobs.store_alerts}
+        for name in jobs_woken:
+            known[name](context)
+
+    passes(COLLECT_JOB, ALERTS_JOB)
+    assert names() == {"device-old"}
+    watch.desk.execute("UPDATE hub.device SET host_name = 'device-new' WHERE id = %s", watch.shared.id)
+    told(published)
+    signals.configure({name: list(found) for name, found in ops_signals.SUBSCRIBERS.items()})
+    before = {name: wakes_of(name) for name in (COLLECT_JOB, ALERTS_JOB)}
+    signals.emit("device.renewed", device_id=UUID(watch.shared.id))
+    passes(*(name for name, count in before.items() if wakes_of(name) > count))
+    assert names() == {"device-new"}
+    assert told(published) == [operator, operator]  # one frame of each job
 
 
 def test_what_the_number_of_waiting_subscriptions_depends_on_wakes_its_count(

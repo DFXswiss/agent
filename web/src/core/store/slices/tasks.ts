@@ -102,6 +102,8 @@ export interface SessionRow {
   readonly vm_id?: string | null;
   readonly state: string;
   readonly state_reason: string | null;
+  /** What the session does, stored by the hub (ADR-4759, `sessions/shown.ts`); absent from an older hub. */
+  readonly meaning?: unknown;
   readonly estimate_ms: number | null;
   readonly created_at: string;
   readonly first_working_at: string | null;

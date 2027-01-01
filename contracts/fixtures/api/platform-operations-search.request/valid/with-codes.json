@@ -1,0 +1,14 @@
+{
+  "q": "start",
+  "order": "kind",
+  "limit": 500,
+  "kinds": [
+    "device"
+  ],
+  "states": [
+    "not_judged"
+  ],
+  "rules": [
+    "agent-hub-device-start-failing"
+  ]
+}

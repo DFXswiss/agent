@@ -26,7 +26,7 @@ function MainSession({ row }: { readonly row: TaskRow }) {
   const { t } = useI18n();
   const glance = useGlanceNow();
   const id = row.main_session_id;
-  const state = useStore((store) => (id === null ? null : (store.tasks.sessions[id]?.row.state ?? null)), app.store);
+  const session = useStore((store) => (id === null ? null : (store.tasks.sessions[id]?.row ?? null)), app.store);
   if (id === null) return null;
   return (
     <div className={PART} data-testid="task.details.main-session">
@@ -39,7 +39,7 @@ function MainSession({ row }: { readonly row: TaskRow }) {
           {t('task.sessions.main')}
         </Link>
         <ShortId id={id} testId="task.details.main-session.id" />
-        {state !== null && <SessionState state={state} />}
+        {session !== null && <SessionState row={session} />}
       </div>
       {glance !== null && <GlanceSubagents glance={glance} />}
     </div>

@@ -2235,6 +2235,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: devices-assign, platform-invites, platform-fleet
 - Route: `GET /v1/platform/operations`
   - Actions: platform-operations
+- Route: `POST /v1/platform/operations/search`
+  - Actions: platform-operations
 - Route: `GET /v1/platform/ops-sources`
   - Actions: platform-ops-sources
 - Route: `POST /v1/recovery/begin`
@@ -2696,6 +2698,9 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Kind: built
 - Step: next:confirmation_declined
   - Way without a person: `confirmations list` (the person's decision stands until the confirmation expires; an account of an agent alone is never asked, ADR-1750 gap G1)
+  - Kind: built
+- Step: next:task_confirmation
+  - Way without a person: `vault held` (the sends that wait and until when), `vault decide` (the agent tool of the account that sends, outside a session, decides the held send, as the step next:not_in_session says); without a decision the send is not made after 15 minutes and the task goes on by itself (ADR-4759)
   - Kind: built
 - Step: next:remote.NEXT_WAITING
   - Way without a person: `agents confirm` (an account of an agent alone)

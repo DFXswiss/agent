@@ -124,14 +124,14 @@ def test_the_backup(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, status: str
     """As the health route judges it, with the time of the last good one, measured when its file was read, not when it
     was collected; without a read of the last minute grey."""
     monkeypatch.setattr(backup, "STATES", backup.StateStore())
-    assert collect.backup_item(tmp_path, FIXED_NOW) == Item("backup", "backup", "unknown", GREY)
+    assert collect.backup_item(tmp_path, FIXED_NOW) == Item("backup", "backup", "unknown", GREY, outside=True)
     last = FIXED_NOW - timedelta(hours=7)
     backup.STATES.put(tmp_path, (FIXED_NOW, BackupState(status, (), last, None, None)))
     for seconds in (0, 14):
         found = collect.backup_item(tmp_path, FIXED_NOW + timedelta(seconds=seconds))
         assert (*shown(found), found.value) == (status, colour, {"last_success_at": format_time(last)})
         assert valid(found, backup.CACHE_SECONDS)
-    assert collect.backup_item(tmp_path, MINUTE) == Item("backup", "backup", "unknown", GREY)
+    assert collect.backup_item(tmp_path, MINUTE) == Item("backup", "backup", "unknown", GREY, outside=True)
     assert collect.backup_item(None, FIXED_NOW) == Item("backup", "backup", "not_measured", GREY)
 
 
@@ -139,7 +139,8 @@ def test_the_waiting_subscriptions_are_a_number(monkeypatch: pytest.MonkeyPatch)
     """Counts alone; the item holds as long as the stored count, from the time it was made."""
     monkeypatch.setattr(subscriptions, "STATES", subscriptions.StateStore())
     assert collect.subscriptions_item(None, FIXED_NOW) == Item("subscriptions", "subscriptions", "not_measured", GREY)
-    assert collect.subscriptions_item(ORG, FIXED_NOW) == Item("subscriptions", "subscriptions", "unknown", GREY)
+    unknown = Item("subscriptions", "subscriptions", "unknown", GREY, outside=True)
+    assert collect.subscriptions_item(ORG, FIXED_NOW) == unknown
     made = FIXED_NOW - timedelta(seconds=10)
     waiting = (Waiting("unreadable", "manual", None), Waiting("renewal_failed", "human_check", None))
     for state, colour, given in (("ok", GREEN, ()), ("waiting", YELLOW, waiting)):
