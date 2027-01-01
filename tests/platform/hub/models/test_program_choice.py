@@ -3745,4 +3745,5 @@ def test_a_task_pinned_to_dfx_access_gets_no_reviewer_on_the_bases_model(
     assert (answer["state"], answer["error_code"]) == ("rejected", "params_invalid")
     assert "child_session_id" not in answer
     assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
+    assert _fallbacks(keys, task) == []
     assert _pinned(keys, task) == [(PROGRAM[FIRST], "openrouter", "platform")]

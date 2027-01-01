@@ -556,7 +556,7 @@ Such a task stays there: its sessions and subagents run a model of DFX access, a
 refused with `combination_fixed`, and a subagent that names one is refused by the hub with `params_invalid`; create a
 new task for another model.
 The one exception is the Review 2 reviewer: a subagent with the profile `review` that names the preferred Review 2
-model runs the second agent program on an access of its own, as for every task of the first program (ADR-1882).
+model runs that model on an access of its own, outside DFX access, as for a task on a subscription (ADR-1882).
 Where that model cannot be used, such a task gets no reviewer on the base's model either: the request is refused.
 A task without a combination (`task show`: no `combination`) is not pinned by a later `task model`: it walks its
 owner's settings, so give it such a model only while `models` names the model's `unpinned.selectable` as true.
