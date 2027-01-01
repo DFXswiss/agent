@@ -1578,7 +1578,12 @@ def note_ended(pool: ConnectionPool[Connection], request: UUID) -> None:
     """After the commit of what may have ended the merge request, of any origin, also without a link: the coordinator's
     next step of its pull request is due (`agent_hub.coordinator.noted`), so it does not wait for the sweep. A request
     that did not end, or of no core repository, notes nothing. A failed read is only logged: the caller's own work is
-    committed, and the sweep takes the step then."""
+    committed, and the sweep takes the step then.
+
+    One statement (`_ENDED_PULL`), by the primary key of the request and the unique name of its repository, at most one
+    row. Its worst time is measured by `test_every_statement_of_the_executors_job_stays_below_the_maximum`
+    (`tests/platform/hub/merging/test_merging_timing.py`) on about 103,000 merge requests and 51 repositories with
+    51,000 pull requests, for a request that ended and one that did not."""
     try:
         with pool.connection() as connection:
             found = connection.execute(_ENDED_PULL, (request,)).fetchone()
