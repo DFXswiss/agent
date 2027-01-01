@@ -262,7 +262,8 @@ def _explained(connection: psycopg.Connection[Any], query: str, tasks: list[UUID
 
 
 def _lacks(connection: psycopg.Connection[Any], tasks: list[UUID]) -> dict[UUID, str]:
-    return _alone(connection, lambda: pulls.lacks_sent(connection, tasks, datetime.now(UTC))())
+    with connection.transaction():
+        return pulls.lacks_sent(connection, tasks, datetime.now(UTC))()
 
 
 @pytest.mark.timing
