@@ -792,6 +792,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         'web ("Alle Abos"); `agent-platform subscriptions check --request <request_id> --relay` gives the automation '
         "up."
     ),
+    ("invalid_argument", "vault_personal_only"): (
+        "`vault show` gives out a value of an item of your own personal collection only, as the web view does; this "
+        "item belongs to a workgroup or an organization. Sessions use it through the platform tools once its policy "
+        "allows them (`agent-platform vault policy --id <item_id> ...`)."
+    ),
+    ("invalid_argument", "vault_field"): (
+        "The item has no field of this name; `known` lists the fields it has. Name one of them with `--field`."
+    ),
     ("invalid_argument", "kas_missing"): (
         "No KAS login is stored: store it once with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials "
         "set-kas --login <login>`, then run the command again."
@@ -872,7 +880,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "confirm it with a passkey. The hub gives the organization's KAS login, its password and the rotation of an "
         "organization that holds it to an admin and to the admin's agent with full access (the agent the person "
         "connected, or the person's hosted orchestrator), never to the agent of another session: there an admin reads "
-        "it in the web (`agent-platform credentials show-kas --org <org_id>` names the login). The screen of a "
+        "it in the web (`agent-platform credentials show-kas --org <org_id>` names the login). A value of the "
+        "personal vault (`agent-platform vault show`) is given out to the person and to the person's agent with full "
+        "access alone; a session uses an item through the platform tools without seeing it. The screen of a "
         "sandbox opens only from the agent tool on your user's own computer (`agent-platform vnc`)."
     ),
     ("hub_refused", "kas_takeover_running"): (

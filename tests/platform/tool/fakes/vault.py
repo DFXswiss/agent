@@ -9,6 +9,8 @@
   epoch (`400 epoch_stale`: the user's `CK` epoch, or the scope's epoch in the organization's log), at the stored
   version (`409 version_conflict`); a new item gets the default policy (a workgroup's: its workgroup);
 - `PUT /v1/vault/items/{id}/policy` and `POST /v1/vault/items/{id}/revoke`: stored as sent;
+- `POST /v1/vault/items/{id}/reveal` (ADR-4749 D7): the person's own identity before a value is given out
+  (`reveal_route`);
 - `PUT /v1/vault/items/{id}/vm` (ADR-904 S1c): the release for the task, `until` the fake's now plus the minutes, set by
   the caller, or its end (`task_id` null); every body kept in `vm_puts`; with `confirm` (S1d) and no confirmed
   session;
@@ -49,6 +51,9 @@ class Vault:
     """ADR-904 stage S2b: every body of `PUT /v1/vault/items/{id}/send`."""
     held: list[Json] = field(default_factory=list)
     """ADR-904 stage S2b: the held sends (`vault_confirmation` objects); the list answers the undecided ones."""
+    reveals: list[tuple[str, Json]] = field(default_factory=list)
+    """ADR-4749 D7: the item and the body of every `POST /v1/vault/items/{id}/reveal`."""
+    refuse_reveal: bool = False
 
 
 def state_of(hub: HubFake) -> Vault:
@@ -125,6 +130,25 @@ def release_route(found: Vault) -> Any:
         return 200, {"vm": item["vm"]}
 
     return release
+
+
+def reveal_route(found: Vault) -> Any:
+    """`POST /v1/vault/items/{id}/reveal` for the person's own identity (ADR-4749 D7, `agent_hub.vault.reveal`): an
+    item of the caller's own personal collection in the stored version answers `{}`; `refuse_reveal` answers the
+    agent of an ordinary session. Every body is kept in `reveals`."""
+
+    def reveal(request: Request, body: Json, item_id: str) -> tuple[int, Any]:
+        found.reveals.append((item_id, body))
+        item = found.items.get(item_id)
+        if item is None or (item["scope"], item["scope_id"]) != ("cred", request.user):
+            return 404, {"error": "not_found"}
+        if found.refuse_reveal:
+            return 403, {"error": "forbidden", "detail": {"reason": "human_only"}}
+        if body["version"] != item["version"]:
+            return 409, {"error": "version_conflict", "detail": {"expected": item["version"]}}
+        return 200, {}
+
+    return reveal
 
 
 def confirm_route(found: Vault) -> Any:
@@ -246,3 +270,4 @@ def install(hub: HubFake) -> None:
     hub.add_route("PUT", path, put)
     hub.add_route("PUT", path + "/policy", policy)
     hub.add_route("POST", path + "/revoke", revoke)
+    hub.add_route("POST", path + "/reveal", reveal_route(found))

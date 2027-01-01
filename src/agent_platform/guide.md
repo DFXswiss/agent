@@ -2390,6 +2390,7 @@ agent-platform vault policy --id <item_id> --wg <wg_id> --tool web_request # who
 agent-platform vault vm --id <item_id> --task <task_id> --minutes 120     # into the work and test VMs of one task
 agent-platform vault vm --id <item_id> --off                     # end that release at once
 agent-platform vault revoke --id <item_id>                       # at once: no session or device uses it again
+agent-platform vault show --id <item_id> --field password        # one value of an own personal item; --output FILE
 ```
 
 The vault keeps secrets that sessions use without seeing them: an item is sealed on this computer under the key of
@@ -2397,7 +2398,13 @@ its collection - your personal one (only you read it), a workgroup's (its member
 sees only ciphertext, kind, version, expiry, policy and revocation.
 The fields come as one JSON object on stdin, for
 example `{"key": "...", "url": "https://api.example.com"}` for `api_key` or `{"username": "...", "password": "...",
-"url": "https://app.example.com"}` for `login`; no command prints them.
+"url": "https://app.example.com"}` for `login`; no command prints them but `vault show`.
+`vault show` gives one field of an item of your own personal collection, as the web client shows it to you: in the
+answer, or with `--output FILE` in a file only you read (then the answer names the file and its size, never the
+value).
+Your connected agent with full access proves the act with its own key, the hub records which item, version and field
+it was (never the value) and tells you at once (ADR-5437); an ordinary session or subagent is refused
+(`human_only`), and so is an item of a workgroup or an organization.
 `url` names the origin (scheme, host, port)
 the item may be sent to - a web request goes nowhere else, and an item without `url` is never sent.
 An `api_key` may

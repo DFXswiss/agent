@@ -8941,6 +8941,25 @@
       "owner": "ADR-904"
     },
     {
+      "method": "POST",
+      "path": "/v1/vault/items/{id}/reveal",
+      "name": "vault-item-reveal",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/vault-item-reveal.request.json",
+      "response": "api/vault-item-reveal.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-5437"
+    },
+    {
       "method": "PUT",
       "path": "/v1/vault/items/{id}/vm",
       "name": "vault-item-vm-put",

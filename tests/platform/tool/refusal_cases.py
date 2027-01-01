@@ -503,6 +503,7 @@ ELSEWHERE: dict[str, str] = {
     "mailbox signin": "waits for a sign-in at the mail provider in the browser (test_mailsignin)",
     "vault telegram": "signs in at Telegram with a code sent to a phone (test_vault_telegram)",
     "vault decide": "needs an operation that waits for a decision (test_vault, test_mailbox_writing)",
+    "vault show": "needs an item of the personal collection and the hub's word on who is shown it (test_vault_show)",
     "telegram link": "needs a stored bot and its linked accounts (test_telegram_bot)",
     "telegram unlink": "needs a stored bot and its linked accounts (test_telegram_bot)",
     "telegram-prompt": "the guest's own command in the session of the orchestrator (test_telegram_prompt)",

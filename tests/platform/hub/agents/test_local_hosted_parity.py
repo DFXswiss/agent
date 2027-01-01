@@ -253,11 +253,18 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     ),
     "credentials/orgkas.py": (
         3,
-        "a session rule (ADR-418 as amended on 2026-12-23, narrowed by ADR-4749 D6): the organization's KAS login never "
-        "reaches the agent of an ordinary session (`limited`: every route of `/v1/orgs/{org}/kas`, the `kas` item of "
+        "a session rule (ADR-418 as amended on 2026-12-23, narrowed by ADR-4749 D6): the organization's KAS login "
+        "never reaches the agent of an ordinary session (`limited`: every route of `/v1/orgs/{org}/kas`, the `kas` item of "
         "the list of the organization's subscriptions and the rotation of an organization that holds it, "
         "`human_only`); the hosted orchestrator is its user, like a local agent, and each of its writes asks the one "
         "check of ADR-4880 inside the act (`allow`)",
+    ),
+    "vault/reveal.py": (
+        2,
+        "a session rule (ADR-101 decision 5 as amended by ADR-4749 D7): a value of the person's own vault is given "
+        "out to the person and to the person's agent with full access, never to the agent of an ordinary session "
+        "(`human_only`); the hosted orchestrator is its user, like a local agent, and proves the act with its own key "
+        "like one",
     ),
     "vnc/routes.py": (
         2,

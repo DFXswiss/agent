@@ -255,7 +255,6 @@ ELSEWHERE: Mapping[str, str] = {
     "C4": "an operation a device registers, no writing route of a person; the person's own act is C1 and C2",
     "D2": "a read, no writing route: tests/platform/hub/stream/test_vnc_tunnel.py",
     "D6": "what is left is the tool alone: the option `--from-kas` in a session, whose guest reaches no mail provider",
-    "D7": "the tool alone",
     "D8": "the tool alone",
     "D9": "the reach of a support person's agent, no single writing route",
     "D10": "the runner alone",
@@ -288,6 +287,7 @@ NOT_FOR_SESSIONS = frozenset(
         "POST /v1/passkeys/register/begin",
         "POST /v1/passkeys/register/finish",
         "POST /v1/sessions/{session}/orchestrator",
+        "POST /v1/vault/items/{id}/reveal",
         "POST /v1/vnc/{request}/passes",
         "POST /v1/workgroups/{wg}/deploy-targets",
         "POST /v1/workgroups/{wg}/release-approvals",
@@ -450,6 +450,7 @@ CASES: Mapping[str, tuple[str, ...]] = {
         "POST /v1/device-requests",
     ),
     "vault": ("PUT /v1/vault/items/{id}", "PUT /v1/vault/items/{id}/policy", "POST /v1/vault/items/{id}/revoke"),
+    "vault_value_shown": ("POST /v1/vault/items/{id}/reveal",),
     "model_credential": ("PUT /v1/me/model-credentials/{kind}", "DELETE /v1/me/model-credentials/{kind}"),
     "company_account": ("PUT /v1/github-identities/{id}", "DELETE /v1/github-identities/{id}"),
     "organization_login": (

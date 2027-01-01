@@ -468,6 +468,16 @@ def organization_login_shown(stage: Stage) -> None:
     stage.actor.browser.post(url, json={**body, **own_proof(stage, url, body)})
 
 
+@case("writer", session_refused=True)
+def vault_value_shown(stage: Stage) -> None:
+    """A value of an item of the person's own vault, about to be given out: the person asks with the request alone,
+    the agent proves it with its own key (ADR-4749 D7)."""
+    person = stage.person
+    ident = vault_suite._stored(person, vault_suite._record(person, "cred", person.id))
+    url, body = f"/v1/vault/items/{ident}/reveal", {"version": 1, "field": "password"}
+    stage.actor.browser.post(url, json={**body, **own_proof(stage, url, body)})
+
+
 @case("admin", session_refused=True)
 def organization_key_with_login(stage: Stage) -> None:
     """The organization's key replaced while its provider login is stored."""
