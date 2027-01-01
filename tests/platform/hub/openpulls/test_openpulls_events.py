@@ -23,10 +23,12 @@ from agent_hub.coordinator import noted as coordinator_noted
 from agent_hub.evaluation import decide
 from agent_hub.features import E93_AGENT_DB_AUTHORITY, OPEN_PULL_GUARD
 from agent_hub.jobs.turns import Turns
+from agent_hub.merging import basetake
 from agent_hub.openpulls import jobs, noted, store
 from agent_hub.operations.steps import FINISHED_SIGNAL
 from agent_hub.pulls import told
 from agent_hub.sessions.transitions import RESTED_SIGNAL
+from tests.platform.hub.conftest import uuid7
 from tests.platform.hub.held_lock import held
 from tests.platform.hub.openpulls.test_openpulls import HEAD, LATER, NUMBER, _now, _orders, _session, _sweep
 from tests.platform.hub.openpulls.test_wakes import (
@@ -358,7 +360,7 @@ def test_a_decision_that_fails_stops_no_other(
     assert f"openpulls decision repo={scene.repo} number={NUMBER} failed" in caplog.text
 
 
-@pytest.mark.parametrize("why", ["outdated", "runs", "told", "waiting", "gave_up"])
+@pytest.mark.parametrize("why", ["outdated", "runs", "told", "waiting", "base", "gave_up"])
 def test_every_decision_that_ends_with_the_time_says_when(ops: Ops, why: str) -> None:
     scene = _idle(ops)
     _shown(ops, scene, "draft")
@@ -371,11 +373,27 @@ def test_every_decision_that_ends_with_the_time_says_when(ops: Ops, why: str) ->
         expected, kind = at + store.REPEAT_AFTER, "left"
     elif why == "told":
         assert _sweep(ops, at) == {"notice": 1}
-        expected, kind = at + store.REPEAT_AFTER, "told"
+        expected, kind = at + store.GUARD_AFTER, "told"  # the notice was not handed out yet
         at += MINUTE
     elif why == "waiting":
         expected, kind = at + timedelta(hours=2), "left"
         ops.desk.execute("UPDATE hub.session SET github_wait_until = %s WHERE id = %s", expected, scene.session)
+    elif why == "base":  # the hub took the base in a minute ago, and no new head came yet
+        ops.desk.execute("UPDATE hub.core_pull SET draft = false WHERE repo_id = %s", scene.repo)
+        ops.desk.execute(
+            "INSERT INTO hub.base_take (id, org_id, pull_id, request_id, repo, number, base, head_sha, base_tip,"
+            " merge_base, common, own, round, state, taken_at, held_until) SELECT %s, p.org_id, p.id, %s, 'a/b',"
+            " p.number, p.base, p.head_sha, %s, %s, ARRAY['a.py'], NULL, 1, 'sent', %s, %s FROM hub.core_pull p"
+            " WHERE p.repo_id = %s",
+            uuid7(),
+            uuid7(),
+            "b" * 40,
+            "c" * 40,
+            at - MINUTE,
+            at + 29 * MINUTE,
+            scene.repo,
+        )
+        expected, kind = at - MINUTE + timedelta(seconds=basetake.CONFIRM_SECONDS), "left"
     else:
         _session(ops, scene.session, "stopped", scene.ended)
         assert _sweep(ops, at) == {"start": 1}
