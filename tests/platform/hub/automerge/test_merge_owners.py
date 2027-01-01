@@ -447,10 +447,12 @@ def test_a_change_between_the_hand_over_and_the_write_holds_the_request(checkpoi
 
 
 def mirrored(checkpoints: Checkpoints, *, earlier: timedelta | None) -> None:
-    """The mirror's row of the number under the repository's GitHub ID 9001, authored by `ACCOUNT`: the present pull
-    request, which GitHub created at the reader's time (`hub.core_pull.created_at`), as one read of the repository
-    stores both, or - `earlier` before it - an older pull request of the same number, from before the repository was
-    replaced under the same name, which the mirror keeps under the old GitHub ID until the next read."""
+    """The mirror's row of the number under the repository's GitHub ID 9001, authored by `ACCOUNT` (login `the-owner`):
+    the present pull request, which GitHub created at the reader's time (`hub.core_pull.created_at`), as the projection
+    of its delivery writes it (`agent_hub.ghmirror.projector`; a read of the repository writes no mirror row), or -
+    `earlier` before it - an older pull request of the same number, from before the repository was replaced under the
+    same name, which the mirror keeps under the old GitHub ID until the next successful read of the repository moves
+    `hub.core_repo.github_id`."""
     repo, _number = pull_of(checkpoints)
     checkpoints.outbox.desk.execute(
         "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login,"
@@ -470,14 +472,21 @@ def mirrored(checkpoints: Checkpoints, *, earlier: timedelta | None) -> None:
 
 
 def authored(
-    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], case: str, *, earlier: timedelta | None = None
+    checkpoints: Checkpoints,
+    owner_role: psycopg.Connection[Any],
+    case: str,
+    *,
+    earlier: timedelta | None = None,
+    login: str = "The-Owner",
 ) -> None:
     """The pull request's author on GitHub is the account `ACCOUNT`, which the admin named it confirmed as their own
     (`case`): `confirmed`, `unconfirmed`, `shared` (another person confirmed it too) or `members task` (a member's task
     created the pull request through the owner's account). In every case but `members task` no task created it. With
-    `earlier` the mirror's row is the older pull request of the number (`mirrored`)."""
+    `earlier` the mirror's row is the older pull request of the number (`mirrored`). The reader's row names `login` as
+    the author (`hub.core_pull.author`): the mirror's login in another case, unless a test names another one."""
     desk, admin = checkpoints.outbox.desk, checkpoints.scene.admin.id
-    repo, _number = pull_of(checkpoints)
+    repo, number = pull_of(checkpoints)
+    desk.execute("UPDATE hub.core_pull SET author = %s WHERE repo_id = %s AND number = %s", login, str(repo), number)
     if case == "members task":
         members(checkpoints)
     else:
@@ -527,6 +536,26 @@ def test_the_author_of_an_older_pull_request_of_the_number_counts_for_nobody(
     authored(checkpoints, owner_role, "confirmed", earlier=earlier)
     assert hub_pass(checkpoints) == 0
     assert requests(checkpoints) == 0
+
+
+@pytest.mark.parametrize(
+    ("login", "merged"),
+    [("somebody-else", 0), ("THE-OWNER", 1)],
+    ids=["another-login", "the-same-login-in-another-case"],
+)
+def test_an_older_pull_request_of_the_number_opened_in_the_same_second_counts_only_by_the_same_login(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], login: str, merged: int
+) -> None:
+    """Follow-up of #4777 (to-do 208): the repository was replaced under the same name, and somebody else opened the
+    present pull request of the number in the same second as the old one, which the mirror still holds under the old
+    GitHub ID with the owner's confirmed account as its author. GitHub's creation times have whole seconds, so the old
+    row passes the comparison of the times; the reader's row names the present author (`hub.core_pull.author`), so the
+    old row counts only where it names the same login, compared without case (red on develop at 12dfc55b for another
+    login: the old author made the present pull request the owner's and the hub merged it)."""
+    switched(checkpoints, facts(**PROTECTED), repo=OTHER)
+    authored(checkpoints, owner_role, "confirmed", login=login)
+    assert hub_pass(checkpoints) == merged
+    assert requests(checkpoints) == merged
 
 
 @pytest.mark.parametrize("admin", [False, True], ids=["a member", "another admin"])

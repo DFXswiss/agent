@@ -1114,6 +1114,10 @@ def _outcomes(context: HubContext, device: UUID, items: list[completion.Item]) -
         outside_hold.wake()  # the `off` of a merged link holds nothing any more
     linkstates.store_report(context.pool, reported, now=now, online=context.config.device_online_seconds)
     effects.flush()
+    for wg_id, outcomes in reported.items():
+        for (epoch, tag), ended in outcomes.items():
+            if ended:
+                completion.link_ended(wg_id, epoch, tag)
     return body
 
 

@@ -567,7 +567,8 @@ def test_the_configuration_of_another_default_branch_is_judged_at_that_branch_s_
     read, refs = beside_main(), configured(monkeypatch, app, {TIP: lifecycle(**CONDITIONAL)})
     assert built.build(read).facts["checks"] == "success"
     assert refs == ["main", OTHER]
-    judged = [(tip_at(), None), (listing_at(), {"ref": TIP}), (compare_at(), None), (tip_at("main"), None)]
+    judged = [(tip_at(), None), (listing_at(), {"ref": TIP}), (compare_at(), None)]
+    judged += [(tip_at("main"), None), (listing_at(), {"ref": OTHER})]
     assert read.of_base() == [*judged, (tip_at(), None), (tip_at("main"), None)]
 
 
@@ -584,6 +585,17 @@ def test_a_default_branch_whose_tip_does_not_read_leaves_nothing_out(app: Rules)
     read = beside_main()
     read.tips["main"] = [UNREADABLE]
     assert built.build(read).facts["checks"] == "failure"
+
+
+@pytest.mark.parametrize("listing", [[*NAMES, entry(FILE)], [], UNREADABLE], ids=["has it", "empty", "unread"])
+def test_a_workflow_another_default_branch_still_has_is_not_deleted(app: Rules, listing: Any) -> None:
+    """Red before: only the listing of the base was read, so a workflow of the default branch counted as deleted."""
+    read = beside_main()
+    read.trees[OTHER] = listing
+    assert built.build(read).facts["checks"] == "failure"
+    assert of_jobs(read) == []
+    read.trees[OTHER] = NAMES
+    assert built.build(read).facts["checks"] == "success"
 
 
 @dataclass
@@ -932,11 +944,25 @@ def test_each_attempt_of_a_run_is_asked_once_however_often_the_lists_name_it() -
     assert of_jobs(read) == [(jobs_at(1009), {"per_page": 100}), (jobs_at(2000), {"per_page": 100})]
 
 
+@pytest.mark.parametrize("name", sorted(NO_JOBS.keys() - {"another check run", "no job"}))
+def test_the_jobs_of_one_run_never_hide_the_unproven_list_of_another(name: str) -> None:
+    """Two workflow runs of one suite. Red before: the valid list of the first named every check run, so what the
+    second one's answer did not say was lost."""
+    read, run = head(), workflow(GONE, 9)
+    read.answers[jobs_at(1100)] = NO_JOBS[name]
+    for flows in ((run, {**run, "id": 1100}), ({**run, "id": 1100}, run)):
+        assert left_out(read, *flows) == frozenset()
+    read.answers[jobs_at(1100)] = {"jobs": [job(12, 1100)]}
+    assert left_out(read, run, {**run, "id": 1100}) == frozenset({9})
+
+
 @pytest.mark.parametrize("change", [{"id": 0}, {"id": None}, {"run_attempt": 0}, {"run_attempt": None}])
 def test_a_workflow_run_without_an_id_or_attempt_in_form_proves_no_job(change: dict[str, Any]) -> None:
     read = head()
     assert left_out(read, {**workflow(GONE, 9), **change}) == frozenset()
     assert of_jobs(read) == []
+    # nor does it beside a run of the suite whose jobs read; red before
+    assert left_out(head(), workflow(GONE, 9), {**workflow(GONE, 9), **change}) == frozenset()
 
 
 def test_a_re_run_is_judged_by_the_jobs_of_its_last_attempt() -> None:
@@ -1074,6 +1100,22 @@ def left_out(read: Noted, *flows: dict[str, Any], **change: Any) -> frozenset[in
 def test_a_run_that_names_no_workflow_file_or_suite_counts(run: dict[str, Any]) -> None:
     read = head()
     assert left_out(read, run) == frozenset()
+    assert read.of_base() == []
+
+
+@pytest.mark.parametrize("name", ["heavy cancel.yml", "cancel (old).yaml", "a+b, c.yml"])
+def test_a_deleted_workflow_with_a_space_in_its_name_is_left_out(name: str) -> None:
+    """Red before: its path was no workflow file by the configuration's narrower form, so the head stayed held."""
+    read = head()
+    assert left_out(read, workflow(f"{DIRECTORY}{name}", 9)) == frozenset({9})
+    lists(*NAMES, entry(name))(read)
+    assert left_out(read, workflow(f"{DIRECTORY}{name}", 9)) == frozenset()  # the base still has it
+
+
+@pytest.mark.parametrize("name", ["heavy%20cancel.yml", "l\u00f6schen.yml", "x.yml@main", "x.yml/", "x.md", ".yml"])
+def test_a_path_that_may_be_another_way_to_write_a_listed_one_counts(name: str) -> None:
+    read = head()
+    assert left_out(read, workflow(f"{DIRECTORY}{name}", 9)) == frozenset()
     assert read.of_base() == []
 
 
@@ -1250,14 +1292,15 @@ CLEAN = {
 
 
 def base_has(lane: Lane, tip: str, *names: str) -> None:
-    """The base stands at `tip` with these workflows; the default branch, `main`, keeps its tip and configuration."""
+    """The base stands at `tip` with these workflows; the default branch, `main`, keeps its tip and configuration and
+    has the same workflows, as the answer of the listing is one for every commit."""
     world, root = lane.github.world, f"/repos/{requests.REPO}"
     world.answers[f"{root}/git/ref/heads/develop"] = {"object": {"sha": tip}}
-    world.answers[f"{root}/git/ref/heads/main"] = {"object": {"sha": requests.BASE}}
+    world.answers[f"{root}/git/ref/heads/main"] = {"object": {"sha": OTHER}}
     world.answers[f"{requests.ROOT}/.github/workflows"] = [entry(name) for name in names]
     world.answers[f"{root}/compare/{tip}...{requests.HEAD}"] = world.answers[requests.COMPARE]
     config = guard_config.CONFIG_PATH
-    world.files[(config, requests.BASE)] = world.files[(config, "main")]
+    world.files[(config, OTHER)] = world.files[(config, "main")]
     address = f"https://github.com/{requests.REPO}/actions/runs/930/job/30"
     world.answers[CANCELLED_JOBS] = {"jobs": [job(30, 930, html_url=address)]}
 

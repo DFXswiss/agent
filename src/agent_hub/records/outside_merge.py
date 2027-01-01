@@ -708,9 +708,11 @@ def _enqueued(connection: Any, row: Any, now: datetime) -> str | None:
     """Ask the merge executor for the held `row`'s head once (`requests.enqueue_automatic`); its refusal's reason, None
     when it was asked.
 
-    The caller holds the audit lock (`_one`), and the executor and a person's cancel take the lock of the pull request
-    before it. So the ask waits for no lock longer than `automerge.HAND_OVER_LOCK_TIMEOUT`, as the hand-over of
-    auto-merge: a pull request another one works on is `BUSY`, and its savepoint leaves nothing behind."""
+    The caller holds the audit lock (`_one`). Others take it last: a request holds the lock of the pull request
+    (`requests.lock_pull`), and the executor and a person's cancel hold the row of the live request, which the insert
+    of the ask waits for (the unique key `merge_request_live`). So the ask waits for no lock longer than
+    `automerge.HAND_OVER_LOCK_TIMEOUT`, as the hand-over of auto-merge: a pull request another one works on is `BUSY`,
+    and its savepoint leaves nothing behind."""
     head = str(row[5])
     key = f"o{UUID(str(row[0])).hex}{head[:20]}"
     previous = connection.execute("SELECT current_setting('lock_timeout')").fetchone()[0]

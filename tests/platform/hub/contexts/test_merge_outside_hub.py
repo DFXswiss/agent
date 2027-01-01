@@ -1815,8 +1815,8 @@ def test_a_hold_waits_for_the_audit_lock_before_it_locks_the_row(
 
 
 def test_an_ask_gives_up_while_another_work_holds_the_pull_requests_queue(ops: Ops) -> None:
-    """The job holds the audit lock when it asks; the executor and a person's cancel hold the lock of the pull request
-    and then wait for the audit lock. Without a bound both waited for each other until PostgreSQL ended one of them."""
+    """The job holds the audit lock when it asks; another request of the pull request holds its lock and then waits for
+    the audit lock. Without a bound both waited for each other until PostgreSQL ended one of them."""
     ready(ops)
     results: list[Any] = []
     job = threading.Thread(target=lambda: results.append(merged(ops)), daemon=True)
@@ -1830,6 +1830,31 @@ def test_an_ask_gives_up_while_another_work_holds_the_pull_requests_queue(ops: O
     assert marks(ops) == [(None, None)]
     assert holds_audited(ops) == []
     assert merged(ops) == {"asked": 1}
+
+
+def test_an_ask_gives_up_while_the_live_request_is_being_cancelled(ops: Ops) -> None:
+    """A person's cancel and the executor change the row of the live request and then wait for the audit lock; neither
+    takes the lock of the pull request. The ask's insert waits for that row's end, so it is bound as well."""
+    ready(ops)
+    assert merged(ops) == {"asked": 1}
+    # an older ask holds the pull request, and the row may be asked again
+    ops.desk.execute("UPDATE hub.merge_request SET idempotency_key = 'an-older-ask-of-the-row'")
+    ops.desk.execute("UPDATE hub.pull_record_pull SET merge_asked = NULL")
+    results: list[Any] = []
+    job = threading.Thread(target=lambda: results.append(merged(ops)), daemon=True)
+    with transaction(ops.hub.pool) as cancel:
+        cancel.execute(
+            "UPDATE hub.merge_request SET state = 'cancelled', reason = 'cancelled', ended_at = %s", (ops.hub.clock(),)
+        )
+        job.start()
+        job.join(timeout=5)
+        assert results == [{outside_merge.BUSY: 1}]  # it ended while the cancel is still open
+        wait_audit_lock(cancel)
+    assert [state for *_, state in asked(ops)] == ["cancelled"]
+    assert marks(ops) == [(None, None)]
+    assert holds_audited(ops) == []
+    assert merged(ops) == {"asked": 1}
+    assert sorted(state for *_, state in asked(ops)) == ["cancelled", "queued"]
 
 
 def test_a_judgement_that_fails_keeps_the_build_for_the_job(
