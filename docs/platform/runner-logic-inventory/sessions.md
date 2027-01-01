@@ -1009,6 +1009,19 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - adr538: none
 - risk: low
 
+### SE-66  When the end of a resting child for a move is held back for a job
+- where: `src/agent_runner/subagents/turns.py` `Turns._jobs`, asked in `rests` and `_release`
+- names: agent_runner.subagents.turns:JOBS_S, agent_runner.subagents.turns:Turns._jobs
+- kind: local-state, threshold
+- decides: that a resting child is not ended for the move of its VM while a job runs for it on this device, and that no answer of the work VMs within 5 s, or an unreadable one, counts as a running job.
+- inputs: the jobs of this daemon and the sessions that started them (`WorkVms.job_sessions`), the work VMs the child's end would delete (`WorkVms.ending_with`), their answer to the question for running jobs (`WorkVms.jobs_running`).
+- hub knows today: the jobs the device reports for its sessions; not a job from before a restart of the daemon or one started without waiting, and not which work VMs an end deletes.
+- two devices differ: no outcome differs; a child stays only on the device whose work VM runs the job.
+- verdict: stays
+- why: the fact is the state of the device's own work VMs at the moment directly before the end, which the hub's word is older than; the device only holds back an end that would destroy running work, and the decision to end the child for the move (SE-58) moves.
+- adr538: none
+- risk: low
+
 ## Notes
 
 **Which items belong to the two running tasks**
