@@ -157,7 +157,8 @@ head that adds nothing to its base the wait `no_change_yet`, and the quiet time 
 head's newest check run and merge request; a check run or a merge request that goes on (`Facts.merging`) holds that
 hour, and both together at most `CHECKS_WAIT`; then the session gets the job `ask` with the reason `not_merged`, which
 names the merge request and its reason (`Order.code`). A merge request that starts within those `CHECKS_WAIT` takes back
-the job no session got yet (`_merges_again`), and they go on from where they began. The same holds while the hub cannot
+the job no session got yet (`_merges_again`), also when it ended before the next pass, and they go on from where they
+began. The same holds while the hub cannot
 read what holds it (ADR-3398). A draft whose hold keeps only the hub's own Ready from it (`Facts.session_ready`) gets
 the job `closing` once, whose session requests Ready itself (`_ready_left`, ADR-1905).
 While the facts of the finished head are only stale (`Facts.checks_stale`: a push to the base) it stays `done` with
@@ -1216,9 +1217,18 @@ class Order:
             notice=value.get("notice") is True,  # none in a job written before ADR-3826's amendment of 2026-12-28
             code=value.get("code"),
             merging=value.get("merging") is True,
-            hub_since=None if value.get("hub_since") is None else parse_time(value["hub_since"]),
+            hub_since=_hub_since_of(value),
             **_overlap_of(value),
         )
+
+
+def _hub_since_of(value: Mapping[str, Any]) -> datetime | None:
+    """`Order.hub_since` of a job's JSON. A job `NOT_MERGED` written before it was kept (#4844) counts from `HUB_WAIT`
+    before the job: the hub's hour was over by then, so it began no later. A merge takes such a job back like any other
+    (`_merges_again`), at most `CHECKS_WAIT` less that hour after it was ordered."""
+    if value.get("hub_since") is not None:
+        return parse_time(value["hub_since"])
+    return parse_time(value["at"]) - HUB_WAIT if value["reason"] == NOT_MERGED else None
 
 
 def _records_json(found: tuple[str | None, str | None]) -> dict[str, Any]:
@@ -1941,10 +1951,14 @@ def _undelivered(facts: Facts, state: State, now: datetime) -> State:
 def _merges_again(facts: Facts, order: Order, now: datetime) -> bool:
     """While the hub leads, a merge request goes on again although the undelivered job `order` says that none came, and
     the `CHECKS_WAIT` of the hub's own step is not over (`_finished`): the job is withdrawn, since its session would
-    push a new head under that merge. After that time a request that goes on keeps the job, as it gives one."""
-    if not facts.leads or not facts.merging or order.reason != NOT_MERGED:
+    push a new head under that merge. After that time a request that goes on keeps the job, as it gives one. A request
+    that started and ended between two passes counts the same while the hour from its end is not over. The hour of an
+    end the hub knew when it first ordered the job was over by then (`_finished`), so only a later end is within it."""
+    if not facts.leads or order.reason != NOT_MERGED or order.hub_since is None:
         return False
-    return order.hub_since is not None and now <= order.hub_since + CHECKS_WAIT
+    ended = facts.merge_ended
+    within = facts.merging or (ended is not None and now <= ended + HUB_WAIT)
+    return within and now <= order.hub_since + CHECKS_WAIT
 
 
 def _started(state: State, why: Why) -> State:
