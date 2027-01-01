@@ -18,6 +18,7 @@ import pytest
 
 from agent_hub import features, signals
 from agent_hub.attention import store as attention
+from agent_hub.attention.derive import HUB_NOTHING
 from agent_hub.contexts import jobs as context_jobs
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notices.routes import NOTICE_HINT
@@ -373,9 +374,13 @@ SELECT id, %(org)s, %(wg)s, %(owner)s, state, %(at)s, %(at)s, %(at)s,
 INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)
 SELECT {V7}, id, %(org)s, %(wg)s, %(owner)s, 0, CASE state WHEN 'idle' THEN 'idle' ELSE 'stopped' END, %(at)s FROM seed;
 INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq, subagents_total,
-  subagents_active, updated_at)
-SELECT id, %(org)s, %(wg)s, %(owner)s, 'done', state, %(at)s, 1, 0, 0, %(at)s FROM seed
+  subagents_active, updated_at, hub_next, stands_since, cause_since)
+SELECT id, %(org)s, %(wg)s, %(owner)s, 'done', state, %(at)s, 1, 0, 0, %(at)s,
+  CASE state WHEN 'idle' THEN '{HUB_NOTHING}' END, CASE state WHEN 'idle' THEN %(at)s::timestamptz END,
+  CASE state WHEN 'idle' THEN %(at)s::timestamptz END FROM seed
 """
+"""The records are complete (ADR-4783): one without `hub_next` and `stands_since` is of a hub of before, and the first
+look at its task writes them, so that task would not be unchanged."""
 
 
 @pytest.fixture
