@@ -740,6 +740,49 @@ def test_the_same_job_ordered_by_two_tasks_is_doubled() -> None:
     assert (item["task"], item["what"], item["head"]) == ("task-second", "job_review_1", SECOND)
 
 
+TAKEN = (Step(at(70), "review_1", "review_1", SECOND), Step(at(71), "review_1", delivery=True))
+"""The job of minute 60 nobody had taken, ordered by the task that took the pull request over."""
+
+
+@pytest.mark.parametrize("end", [(), (Step(at(95), machine.CLOSED),)])
+def test_a_hand_over_to_another_task_is_neither_a_doubled_nor_a_lost_step(end: tuple[Step, ...]) -> None:
+    """The first task writes nothing more but the end of the pull request, which each of its tasks may get."""
+    found = _sharing(TAKEN, (*STEPS[:4], *end), **OPEN)
+    counts = {name: _in_every_view(found, name)["count"] for name in ("doubled", "repeated", "lost")}
+    assert counts == {"doubled": 0, "repeated": 1, "lost": 0}
+    assert _in_every_view(found, "jobs_at_once") == _some(4, max=1)
+    [item] = [item for item in found["items"] if item["kind"] == "repeated"]
+    assert (item["task"], item["what"], item["head"]) == ("task-second", "job_review_1", SECOND)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "counts", "task"),
+    [
+        # nothing followed the job of the task that took the pull request over
+        (STEPS[:4], TAKEN[:1], (0, 1, 1), "task-second"),
+        # it took it over only after the two hours of the first task's job
+        (STEPS[:4], (Step(at(181), "checks"),), (0, 0, 1), "task-led"),
+        # it ordered the job twice itself
+        (STEPS[:4], (TAKEN[0], Step(at(70.5), "review_1", "review_1", SECOND), TAKEN[1]), (1, 1, 0), "task-second"),
+        # the review was there and clean since minute 80, so nothing was left to order
+        (
+            STEPS[:4],
+            (Step(at(90), "review_1", "review_1", SECOND), Step(at(91), "review_1", delivery=True)),
+            (1, 0, 0),
+            "task-second",
+        ),
+        # the first task goes on, so both led it: no hand-over
+        ((*STEPS[:4], Step(at(72), "review_1", delivery=True)), TAKEN, (1, 0, 0), "task-second"),
+    ],
+)
+def test_a_real_doubled_or_lost_step_is_found_after_a_hand_over_too(
+    first: tuple[Step, ...], second: tuple[Step, ...], counts: tuple[int, int, int], task: str
+) -> None:
+    found = _sharing(second, first, **OPEN)
+    assert tuple(_in_every_view(found, name)["count"] for name in ("doubled", "repeated", "lost")) == counts
+    assert {item["task"] for item in found["items"] if item["kind"] in {"doubled", "lost"}} == {task}
+
+
 def test_a_row_of_a_second_task_that_may_mean_two_pull_requests_leaves_the_group_not_measured() -> None:
     other = _led_pull(name="invented-org/invented-app#41", head=FIRST, changes=())
     unclear = Task("task-second", mode=True, pulls=(_led_pull(), other), steps=(Step(at(6), "checks", number=41),))

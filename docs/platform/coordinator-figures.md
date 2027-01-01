@@ -32,6 +32,10 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> --task <task
 - In a group a pull request of several tasks counts once.
   When several of the named tasks with the mode share it, its figures come from the rows of the coordinator in all of them, for each of these tasks as in the groups, so a group never looks better than its tasks.
   A job is `lost` or came again on purpose by the rows of its own task alone; the same job for one head from two tasks is `doubled`, and `items` names the task whose job it was.
+  A hand-over is the one exception: the hub leads an open pull request in one task at a time, so a task whose every row about it came after the last one of another task took it over from that one.
+  The same job ordered once more by the new task is then `repeated`, unless the review it asks for was there already, and its first row follows a job the other task left behind.
+  What the new task doubles or loses itself counts as everywhere, and rows of two tasks by turns are no hand-over.
+  Only a question that names both tasks shows a hand-over; without the new task a job left behind stays `lost`.
 - A task has the mode when the mode is on now or the audit holds a row of the coordinator for it in the period.
 - A row of the coordinator that names neither a pull request nor a head means the one with the highest number at that time, as the driver takes it.
 - Two repositories may each have a pull request of the same number in one task: a row of the coordinator then belongs to the one that had the head the row names.
@@ -63,6 +67,7 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
 - `repeated`: the same done again on purpose, which is no error:
   - a job whose delivery was at least 15 minutes ago, or whose session ended so that the hub started another one for it, or that nobody had taken when another step replaced it;
   - a job `hand_back` nobody had taken, given once more after its decision failed (`step_failed`);
+  - a job of a task that took the pull request over from the one that ordered it first;
   - a job `fix_checks` or `write_back` for another cause than the one before;
   - a review of a head whose review of the same run before was not clean or did not count;
   - as many further review sessions of a head as its review jobs came again on purpose;
@@ -90,7 +95,7 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
   A setting for the pull requests of admins alone (`pulls` is `admins`) is judged by today's roles: who became or ceased to be an admin after the merge is judged by the role of now.
 - `lost`: jobs nothing followed within 2 hours while their pull request stayed open at that head: neither a delivery nor another step or job.
   A reason the coordinator names follows a job only after its delivery, so a job nobody took is lost whatever the hub names for it.
-- `jobs_at_once`: `count` is the number of jobs, `max` how many ran at the same time; a job runs until the next step or job of its pull request in the same task.
+- `jobs_at_once`: `count` is the number of jobs, `max` how many ran at the same time; a job runs until the next step or job of its pull request in the same task, or until another task took that over.
 - `jobs_told_again`: jobs that became overdue without a delivery; the audit names each once, so it is the least number.
 - `sessions_replaced`: main sessions created in the period after the first one of their task.
 - `prompts`: `count` is the number of turns the main sessions began, and of jobs handed into a running turn; `median`, `p90` and `max` are per pull request, over the tasks.

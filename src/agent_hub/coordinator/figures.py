@@ -8,7 +8,7 @@ definitions follow docs/pr-process-measurement.md where that document has one.
 - **Pull requests**: those of a task created in the period. One that several tasks share counts once in a group. With
   the mode it has the coordinator's rows and the marks of all of them, for each task as for a group (`_joined`), so a
   group never looks better than its tasks; what is lost or came again on purpose is judged by each task's own rows
-  (`_One.by_task`).
+  (`_One.by_task`), and by those of a task that took the pull request over from it (`_taken_over`).
 - **Published**: the arrival of the head the first Review 1 names. It exists with and without the mode.
 - **A fix**: a head no comparison proved to have the same own change as a reviewed one (`Pull.same`), so a head that
   only takes the base branch in, or changes only lists, is none.
@@ -41,7 +41,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.pulls.derive import APART, FAILURE
 
 from .failing import STEP_FAILED
-from .machine import HAND_BACK, REVIEW_IDLE
+from .machine import CLOSED, HAND_BACK, REVIEW_IDLE
 
 WAIT = timedelta(minutes=10)
 """A longer time between two events of a pull request is a wait (the criterion "No unnamed wait" of the trial)."""
@@ -227,7 +227,7 @@ class _One:
     @cached_property
     def by_task(self) -> list[tuple[Step, ...]]:
         """The rows of each task: the coordinator leads a shared pull request in every one by itself, so a row of one
-        task neither follows nor replaces a job of another."""
+        task neither follows nor replaces a job of another that did not hand it over (`_taken_over`)."""
         found: dict[str, list[Step]] = {}
         for step in self.steps:
             found.setdefault(step.task, []).append(step)
@@ -480,9 +480,29 @@ def _again(steps: Sequence[Step], before: int, place: int) -> bool:
     return job.at - given >= REVIEW_IDLE
 
 
+def _taken_over(one: _One, steps: Sequence[Step]) -> list[Step]:
+    """The rows of the tasks the pull request was handed over to by the task of `steps`: those whose every row came
+    after its last one. The coordinator leads an open pull request in one task at a time (`store.SOLE`), so rows of two
+    tasks by turns are no hand-over but show that both led it. The row of its end (`CLOSED`) tells nothing, because
+    every task with the pull request may get one."""
+    # the task itself is among the others, and never after itself
+    own, *others = ([step for step in rows if step.step != CLOSED] for rows in (steps, *one.by_task))
+    taken = [step for rows in others if own and rows and own[-1].at < rows[0].at for step in rows]
+    return sorted(taken, key=lambda step: step.at)
+
+
+def _reviewed(one: _One, job: str, head: str, at: datetime) -> bool:
+    """The review the job asks for was there, clean, when it was ordered at `at`."""
+    return any(
+        (f"review_{review.run}", review.head, review.result) == (job, head, CLEAN) and review.counts and review.at <= at
+        for review in one.pull.reviews
+    )
+
+
 def _job_marks(one: _One) -> Iterator[Mark]:
-    """The jobs ordered again for a head: within a task on purpose or not (`_again`), by a further task never."""
-    first: dict[tuple[str, str], list[datetime]] = {}
+    """The jobs ordered again for a head: within a task on purpose or not (`_again`); by a further task on purpose only
+    when it took the pull request over from the one that ordered it before (`_taken_over`) and the job was not done."""
+    first: dict[tuple[str, str], list[tuple[Step, Sequence[Step]]]] = {}
     for steps in one.by_task:
         last: dict[tuple[str, str], int] = {}
         for place, step in enumerate(steps):
@@ -490,12 +510,14 @@ def _job_marks(one: _One) -> Iterator[Mark]:
                 continue
             before = last.get((step.job, step.head))
             if before is None:
-                first.setdefault((step.job, step.head), []).append(step.at)
+                first.setdefault((step.job, step.head), []).append((step, steps))
             else:
                 yield f"job_{step.job}", step.head, step.at, _again(steps, before, place)
             last[step.job, step.head] = place
-    for (job, head), times in first.items():
-        yield from ((f"job_{job}", head, at, False) for at in sorted(times)[1:])
+    for (job, head), orders in first.items():
+        for (_, rows), (again, _) in pairwise(sorted(orders, key=lambda order: order[0].at)):
+            handed = again in _taken_over(one, rows) and not _reviewed(one, job, head, again.at)
+            yield f"job_{job}", head, again.at, handed
 
 
 def _review_marks(one: _One) -> Iterator[Mark]:
@@ -653,10 +675,11 @@ def _lost(one: _One) -> list[Step]:
     """The jobs nothing followed (`LOST`): neither a delivery nor another step or job. A row with a reason follows none:
     before the delivery nobody took the job, whatever the hub names, and after it the delivery followed. A job whose
     time is over only with the period is none: what followed at that moment is no part of it. Only a row of the same
-    task follows a job (`_One.by_task`)."""
+    task follows a job (`_One.by_task`), or one of a task that took the pull request over (`_taken_over`), whose own
+    jobs are judged the same way."""
     found = []
     for steps in one.by_task:
-        followers = [step.at for step in steps if step.reason is None]
+        followers = sorted(step.at for step in (*steps, *_taken_over(one, steps)) if step.reason is None)
         for step in (step for step in steps if step.job is not None and step.reason is None):
             late, place = step.at + LOST, bisect_right(followers, step.at)
             followed = place < len(followers) and followers[place] <= late
@@ -667,12 +690,14 @@ def _lost(one: _One) -> list[Step]:
 
 
 def _together(ones: Sequence[_One]) -> int:
-    """The most jobs that ran at the same time: a job runs until the next step or job of its task's pull request."""
+    """The most jobs that ran at the same time: a job runs until the next step or job of its task's pull request, or
+    until another task took that over."""
     moves: list[tuple[datetime, int]] = []
     for one, steps in ((each, steps) for each in ones for steps in each.by_task):
         ordered = [step for step in steps if not step.delivery and step.reason is None]
+        taken = [step.at for step in _taken_over(one, steps)[:1]]
         for step, after in pairwise((*ordered, None)):
-            end = one.end if after is None else after.at
+            end = min(taken if after is None else [after.at, *taken], default=one.end)
             if step is not None and step.job is not None and end > step.at:
                 moves += [(step.at, 1), (end, -1)]
     running = most = 0
