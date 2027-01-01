@@ -448,7 +448,7 @@ def test_a_cause_with_more_rows_than_it_keeps_is_over_once_no_row_of_the_read_li
     other = Entry(ROW.list, "other")
     found = judge(WEB, rule=RULE, held=[held], known=KNOWN, entries=[other])
     assert found is not None
-    assert (found.on, found.causes[1].entries) == ({"rows"}, (other,))
+    assert (found.on, found.causes[1].entries) == (frozenset({"rows"}), (other,))
 
 
 def test_a_late_row_of_a_read_list_begins_its_own_cause_where_every_check_passed() -> None:
