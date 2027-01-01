@@ -3080,6 +3080,10 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   hub (an outage, a missing key, a hub without the route) is retried as long as it fails, like the links, at most every
   hour; the waits and the failed attempts are counted apart, each pacing its own backoff
   (`runner.context_pr_involvement` keeps the state of each operation).
+  A `review.verdict` the hub rejects with `not_reviewer` is answered by that state (`store.unreported`, `operations.pipeline`).
+  While a succeeded operation of the task on this device that names the pull request by its number was not registered when the verdict was asked for, the message says so, and that the same verdict is given again in a few minutes without another read.
+  Without one the message is the one of a task without a link, which reads the pull request once.
+  The read takes the newest 1,000 operations of the task by the index `operation_task`; an operation on another device is not seen.
   Target of
   [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): the links and
   the involvement rows need the workgroup key, which a runner device of the platform no longer holds from P7; who
