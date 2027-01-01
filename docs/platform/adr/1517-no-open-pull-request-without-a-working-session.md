@@ -132,7 +132,7 @@ The amendment of 2026-12-21 of [ADR-1882](1882-review-2-prefers-the-accepted-sec
 - No session starts a wait, since a session waits for no person ([ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md)).
 - The hub refuses every operation of a session whose labels name `waits-for:<login>` with `label_forbidden` (`agent_hub.operations.labels`, check H3a), whether it adds the label or keeps it.
   Its runner names the fact, since the labels are sealed for the hub; the answer tells the session to leave the label out and to do the work.
-  A runner before `limits.api` 19 does not name the fact, so such a label can still appear until its device is updated; it holds nothing.
+  A runner from before #3317 does not name the fact, so the hub refuses its operations that can set labels with `runner_outdated` until its device is updated.
 - The labels that already stand on open pull requests hold nothing any more; an update of the labels that leaves them out removes them.
 
 ### 9. Amendment of 2026-12-28: a refused row is told at once
