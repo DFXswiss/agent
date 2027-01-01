@@ -1424,7 +1424,7 @@ def test_a_cancel_after_the_look_ends_a_request_the_merge_queue_gave_back(checkp
     class CancelledWhileLeaving(Counted):
         """The writer takes the request out of the merge queue while the person cancels it; GitHub did not merge it."""
 
-        def dequeue(self, request: Pinned) -> bool:
+        def dequeue(self, request: Pinned) -> str | None:
             desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", request.id)
             return super().dequeue(request)
 
@@ -1464,7 +1464,7 @@ def test_a_cancel_while_a_release_leaves_the_merge_queue_for_missing_facts_ends_
     class CancelledWhileLeaving(Writer):
         """The writer takes the release out of the merge queue while the person cancels it; GitHub did not merge it."""
 
-        def dequeue(self, request: Pinned) -> bool:
+        def dequeue(self, request: Pinned) -> str | None:
             release.desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", request.id)
             return super().dequeue(request)
 
@@ -1523,7 +1523,7 @@ def test_a_cancel_of_a_retry_in_the_merge_queue_waits_for_the_late_merge(checkpo
     class Leaving(Counted):
         """The writer takes the request out of the merge queue, in the case `dequeue` while the person cancels it."""
 
-        def dequeue(self, request: Pinned) -> bool:
+        def dequeue(self, request: Pinned) -> str | None:
             if seen == "dequeue":
                 cancelled()
             return super().dequeue(request)

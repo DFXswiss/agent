@@ -1210,15 +1210,15 @@ def test_a_pull_request_the_pass_did_not_reach_heads_the_next_window(
     repo, _number = pull_of(checkpoints)
     assert hub_pass(checkpoints) == 0  # the newest build is decided first: it waits
     assert hubdecide._UNLINKED_AFTER == {}  # the scene's one heads the window: nothing passed
-    assert hubdecide._UNLINKED_FIRST == {"pulls": (repo, NUMBER)}
+    assert {"pulls": (repo, NUMBER)} == hubdecide._UNLINKED_FIRST
     owner_role.execute(
         "UPDATE hub.core_pull_facts SET built_at = built_at + interval '1 ms' WHERE repo_id = %s AND number > %s",
         (str(repo), NUMBER),
     )
     assert hub_pass(checkpoints) == 1  # the scene's one
     assert owner_requests(checkpoints) == [("owner", key_of(), "queued")]
-    assert hubdecide._UNLINKED_AFTER == {"pulls": (repo, NUMBER)}  # the cursor passed it
-    assert hubdecide._UNLINKED_FIRST == {"pulls": (repo, NUMBER + 1)}
+    assert {"pulls": (repo, NUMBER)} == hubdecide._UNLINKED_AFTER  # the cursor passed it
+    assert {"pulls": (repo, NUMBER + 1)} == hubdecide._UNLINKED_FIRST
 
 
 def test_why_a_head_without_a_link_waits_is_audited_once(checkpoints: Checkpoints) -> None:
@@ -1306,9 +1306,9 @@ def test_the_memory_of_the_audited_reasons_is_bounded(monkeypatch: pytest.Monkey
     one, two, three = ((OTHER, number, HEAD) for number in (1, 2, 3))
     unlinked._remember([(one, "checks"), (two, "checks")])
     unlinked._remember([(two, "draft")])  # at the bound, but known
-    assert unlinked.TOLD == {one: "checks", two: "draft"}
+    assert {one: "checks", two: "draft"} == unlinked.TOLD
     unlinked._remember([(three, "checks"), (one, "facts")])
-    assert unlinked.TOLD == {three: "checks", one: "facts"}
+    assert {three: "checks", one: "facts"} == unlinked.TOLD
 
 
 def test_a_window_is_bounded_by_its_keys_alone(
@@ -1456,8 +1456,9 @@ def test_the_setting_is_read_by_a_member_and_changed_by_an_admin(checkpoints: Ch
 
 FILLED = """
 INSERT INTO hub.org_merge_owner (org_id, person_id, set_by, set_at)
-SELECT %s, gen_random_uuid(), NULL, %s FROM generate_series(1, %s)
+SELECT %s, overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid, NULL, %s FROM generate_series(1, %s)
 """
+"""Rows of persons, each with an ID of the contracts' form (version 7)."""
 
 
 def test_the_route_orders_counts_and_bounds_the_owners_of_its_organization(
