@@ -14,8 +14,8 @@ The two kinds have turns of their own, so a registration, whose session waits fo
 pushes of all devices: `PUSHES` for the outbox pushes whose items may take the lock (`agent_hub.outbox.process.audits`),
 `REGISTRATIONS` for `POST /v1/device/operations`. Together they hold at most half of the device pool. That an item
 of any other push is refused, which leaves an audit row too, shows only while the push runs: it takes the lock without
-waiting, and while another transaction holds it the push gives its thread and its connection back and goes on in its turn
-(`agent_hub.outbox.copies`). So no push waits for the lock without a turn.
+waiting, and while another transaction holds it the push gives its thread and its connection back and goes on in its
+turn (`agent_hub.outbox.copies`). So no push waits for the lock without a turn.
 
 `kept` holds a call together that a cancelled request must not end half way: the transaction runs on, and what follows
 its commit - frames, signals, notifications - goes out with it.
