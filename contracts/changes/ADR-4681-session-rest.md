@@ -38,7 +38,8 @@ Pull request #4681, [ADR-4681](../../docs/platform/adr/4681-the-hub-closes-deliv
   An older hub ignores the header.
 - The hub's answer to that join carries `Agent-Terminal-Held: <number>` once the number is stored (pull request #5322); it is absent for a join without `Agent-Terminal-Attach`.
   A runner sends the window the step `terminal` only after it, or after a hub without it acknowledged the report of the terminal and still lists the session with an open task.
-  Otherwise it answers `failed` with `upstream_unreachable`, which every window knows. An older runner ignores the header.
+  Otherwise it answers `failed` with `upstream_unreachable`, which every window knows.
+  An older runner ignores the header.
 
 ## An end nobody proved is no result
 
