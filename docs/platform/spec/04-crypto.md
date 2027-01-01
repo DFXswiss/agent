@@ -442,10 +442,10 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
   - Scope: wg
   - Author: user
   - Right required at `lh` and at receipt: wg write
-- Kind: `settings.workgroup` (`ref` = `mc1:` and the SHA-256, in hex, of the canonical JSON of the settings' merge constraints `{merge_criteria, protected_branches, separate_duties}` in the form of their publication, 03-api.md section 9; the hub keeps the constraints of the event only for a publication with that digest, and takes an event an agent signed only with it, `409 client_outdated` otherwise; readers do not check it; ADR-1316 D-7)
+- Kind: `settings.workgroup` (`ref` = `mc1:` and the SHA-256, in hex, of the canonical JSON of the settings' merge constraints `{merge_criteria, protected_branches, separate_duties}` as published, 03-api.md section 9; ADR-1316 D-7)
   - Scope: wg
   - Author: user
-  - Right required at `lh` and at receipt: wg write
+  - Right required at `lh` and at receipt: wg write; at the hub also: the constraints of the event are kept only for a publication with that digest, and an event an agent signed is taken only with it (`409 client_outdated` otherwise); readers do not check it
 - Kind: `settings.skills`
   - Scope: org
   - Author: user
