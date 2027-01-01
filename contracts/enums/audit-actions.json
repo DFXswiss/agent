@@ -590,6 +590,10 @@
       "group": "session"
     },
     {
+      "action": "session.model_wake",
+      "group": "session"
+    },
+    {
       "action": "attachment.stored",
       "group": "attachment"
     },
@@ -2336,6 +2340,22 @@
     {
       "action": "read.org.merge_rules",
       "group": "read"
+    },
+    {
+      "action": "read.org.pull_merge_release",
+      "group": "read"
+    },
+    {
+      "action": "read.task.merge_release",
+      "group": "read"
+    },
+    {
+      "action": "pr.merge_release",
+      "group": "pr"
+    },
+    {
+      "action": "task.merge_release",
+      "group": "task"
     },
     {
       "action": "read.org.merge_owners",

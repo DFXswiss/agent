@@ -74,7 +74,8 @@ QUIET = frozenset(
         ("blocked", "pulls_unfinished"),
         # ADR-4581: a turn the model provider refused and nothing continues; before that reason existed the record
         # was `done/idle` or what a pull request lacks, and the supervision woke the task as it does now
-        ("blocked", "model_refused"),
+        ("needs_decision", "model_refused"),
+        ("blocked", "model_refused"),  # stored before ADR-4686
         # ADR-4681: each of them was `done/idle` before, and a wake is what such a task needs
         *RESTING,
         # ADR-1517 section 10: the device takes no notice of the guard; before that reason existed the record was

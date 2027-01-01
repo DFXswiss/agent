@@ -101,7 +101,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -110,6 +110,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub import github_access
+from agent_hub.automerge import asked
 from agent_hub.db import advisory
 from agent_hub.db.pool import transaction
 from agent_hub.features import FINDING_CLASSES, RECORDS_DECIDE
@@ -191,13 +192,14 @@ class Reconciling:
 @dataclass(frozen=True)
 class Answer:
     """GitHub's last answer on a pull request that this reader wrote: the head, its checks and the CI its check runs
-    give (none and None before the first one). `awaited` is the newest stored run a read was ordered for that no answer
-    listed yet, `missed` the answers since then that settled nothing, `at` when the read of the answer began."""
+    give (none and None before the first one). `awaited` are the stored runs a read was ordered for that no answer
+    listed yet (`_awaiting`), `missed` the answers since the last of them came that left one out or gave another CI than
+    the stored one, `at` when the read of the answer began."""
 
     head: str
     checks: frozenset[derive.CheckState] = frozenset()
     ci: str | None = None
-    awaited: derive.CheckRow | None = None
+    awaited: frozenset[derive.CheckRow] = frozenset()
     missed: int = 0
     at: datetime | None = None
 
@@ -212,6 +214,15 @@ def _settles(check: Check, run: derive.CheckRow) -> bool:
     if (check.kind, check.github_id) == (run.kind, run.github_id):
         return run.conclusion in (None, check.conclusion)
     return (check.kind, check.workflow, check.name) == run[:3] and check.github_id > run.github_id
+
+
+def _awaiting(awaited: frozenset[derive.CheckRow], news: Collection[derive.CheckRow]) -> frozenset[derive.CheckRow]:
+    """The runs to wait for once the stored runs `news` came beside the `awaited` ones: of each workflow and name the
+    newest, because GitHub's answer holds no older one beside it, and a run of both as `news` stores it. The same rows
+    again change nothing."""
+    stored = {row.github_id for row in news}
+    both = [*(row for row in awaited if row.github_id not in stored), *news]
+    return frozenset({row[:3]: row for row in sorted(both, key=lambda row: row.github_id)}.values())
 
 
 @dataclass(frozen=True)
@@ -367,9 +378,10 @@ class Reader:
             if self.scope is not None:
                 self.scope.refresh(connection)
             # before any hold: reads that fail, confirm nothing or do not run hold the proofs after a bounded time
-            heads.expire(connection, now)
+            expired = heads.expire(connection, now)
             repos = store.listed(connection)
             changed = {repo.org_id for repo in repos if self._set_state(connection, repo, now)}
+        asked.repos(expired)  # after the commit: what the pages show of them is stored anew
         if changed:  # a throttled reader makes the kept facts of its repositories undecidable
             told.outdated()
         from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
@@ -731,24 +743,23 @@ class Reader:
     def _judged(self, key: Key, stored: store.Stored | None, now: datetime) -> store.Stored | None:
         """The stored pull request as `_differs` judges it at `now`: `miscounted` says whether a red CI beside the
         status of a heavy check orders a read. Where no row gives the CI (`Stored.miscounted`) it always does: an answer
-        may have named a failed run beside the one that replaced it, and the next one names the newer one alone. For a
-        superseding run (`Stored.superseded_by`) it does until an answer gave this CI and listed that run as stored; the
-        awaited run orders reads also when its row is gone. After `TRIES` answers without it, and after one that settled
-        it, a read is ordered once that answer is `AGAIN_SECONDS` old, so no answer keeps a wrong CI for good."""
+        may have named a failed run beside the one that replaced it, and the next one names the newer one alone. For
+        the superseding runs (`Stored.superseded_by`) it does until an answer gave this CI and answers listed each of
+        them as stored; an awaited run orders reads also when its row is gone. After `TRIES` answers without one, and
+        after the one that settled the last, a read is ordered once the newest answer is `AGAIN_SECONDS` old, so no
+        answer keeps a wrong CI for good."""
         if stored is None or not stored.judged:
             return stored
         last = self._last(key, stored.head_sha)
-        awaited = last.awaited
-        newer = ("check_run", stored.superseded_by)
-        run = frozenset(row for row in stored.judged if (row.kind, row.github_id) == newer)
-        shown = run or (stored.judged if stored.miscounted else run)
-        runs = (row for row in shown if row.kind == "check_run" and _said(row) not in last.checks)
-        newest = max(runs, key=lambda row: row.github_id, default=None)
-        if newest and newest != awaited and (awaited is None or newest.github_id >= awaited.github_id):
-            last = self.answers[key] = replace(last, awaited=newest, missed=0)
-        open_run = last.awaited is not None or (bool(run) and last.ci != stored.ci)
+        rows = [row for row in stored.judged if row.kind == "check_run"]
+        runs = [row for row in rows if row.github_id in stored.superseded_by]
+        shown = runs or (rows if stored.miscounted else [])
+        awaited = _awaiting(last.awaited, [row for row in shown if _said(row) not in last.checks])
+        if awaited != last.awaited:
+            last = self.answers[key] = replace(last, awaited=awaited, missed=0)
+        open_run = bool(awaited) or (bool(runs) and last.ci != stored.ci)
         old = last.at is not None and now - last.at >= timedelta(seconds=AGAIN_SECONDS)
-        ordered = (open_run and last.missed < TRIES) or (old and (open_run or bool(run)))
+        ordered = (open_run and last.missed < TRIES) or (old and (open_run or bool(runs)))
         return replace(stored, miscounted=stored.miscounted or ordered)
 
     def _answer(self, key: Key, pull: Pull, ci: str | None, began: datetime) -> None:
@@ -759,10 +770,8 @@ class Reader:
         elif ci is not None:
             last = self._last(key, pull.head_sha)
             given, _ = derive.rollup(check.conclusion for check in pull.checks if check.kind == "check_run")
-            awaited = last.awaited
-            if awaited and any(_settles(check, awaited) for check in pull.checks):
-                awaited = None
-            missed = last.missed + (awaited is not None or given != ci)
+            awaited = frozenset(run for run in last.awaited if not any(_settles(check, run) for check in pull.checks))
+            missed = last.missed + (bool(awaited) or given != ci)
             checks = frozenset(map(_said, pull.checks))
             self.answers[key] = Answer(pull.head_sha, checks, given, awaited, missed, began)
 
@@ -956,6 +965,7 @@ class Reader:
             )
         if began and decide:
             heads.decide_again(repo.id)
+        asked.repos([repo.id])  # a confirmed chain gives proofs, a broken one takes them
         return began
 
     def _partial(
@@ -1062,6 +1072,8 @@ class Reader:
             self.guard_read[repo.id] = now.timestamp()
         if began:  # GitHub named heads contained in the default branch: proofs measured against them count
             heads.decide_again(repo.id)
+        if changed:  # GitHub's ID of the repository or its default branch, which a proof and the author rest on
+            asked.repos([repo.id])
         for file in files:
             if file not in named:
                 LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
@@ -1286,6 +1298,7 @@ class Reader:
             self.asked[Key.pull(repo.id, number)] = now
         if written.changed:  # what the read found and no delivery said, such as GitHub's late answer on a conflict
             told.announce([(repo.id, number)])
+            asked.pulls([(repo.id, number)])
             found = self.found.get(Key.pull(repo.id, number))
             if found is not None and found.unsaid:
                 self._recovered(repo, whole, now)

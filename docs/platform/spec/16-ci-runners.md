@@ -2290,11 +2290,16 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    One list of the open pull requests without the start's head revokes it, whether or not a poll saw that head before.
    A start older than what this controller itself saw of the head without a break is revoked too (`controller.Controller._stands`).
    Its age is the one the hub says (`age_ms`), counted back by the monotonic clock from the moment the controller asked (`controller._given`); no wall clock of the device counts, and a start without an age is revoked.
+   The hub counts it by a clock nobody sets back, in the process that took the start, as well as by its wall clock and says the larger one, so a wall clock set back alone makes no start younger; a hub that started again since, or whose wall clock is behind the start, says none.
    A start that names its workgroup - a rerun, one past the review rule and every start of a pull request outside the core repositories (list `poll_only`) - waits while no workgroup bears the run yet.
    One of another workgroup is refused `other_workgroup`, and one of a pull request no session created `not_from_session`.
    No start of the lists `past_review` and `poll_only` causes a read of a fact at GitHub ([E-93](../KONZEPT.md#e-93)): its head is not followed for it.
    While the poll does not follow the head by itself the start stays open, and the hub shows `head_not_synced` (`Controller._start_lacks`).
    On a followed head its check causes the fetch of the archive that every queued check causes, and no other (the table of every call is in ADR-4463).
+   A restarted controller follows no draft for the retry decision of a check only such starts ordered: it decides from the ledger, and the check ends with its own error (`Controller._judge_left`).
+   That end reads nothing at GitHub in any setting of `reports`; with `check_runs` it waits in the ledger while the hub's record cannot tell yet what became of a check run asked for (step 6).
+   It is posted on a name only where the ledger proves that no other pull request has anything for that name on the commit (`parties`, `Controller._sole`); elsewhere the decision ends without a report.
+   The decision of an ordinary check keeps its last word whoever else reported there (step 6).
    The ledger keeps for each ordered check the workgroup it was ordered for (`Controller.bearers`), and that check alone waits (`owner`) while the head is attributed to another.
    Such a check looks for no room and asks GitHub for no download link, and one that a release alone lets start gets the link only after the release was spent (`Controller._start`).
    A start of a repository the configuration does not name is reported `repository_not_served` once (`Controller._unserved`) and stays open for another controller.
