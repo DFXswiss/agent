@@ -228,6 +228,8 @@
     "platform-operations.empty": "empty",
     "platform-operations.truncated": "state",
     "platform-operations.truncated.of": "state",
+    "platform-operations.value.more": "state",
+    "platform-operations.value.not_judged": "state",
     "platform-ops-sources.manage": "action",
     "sublimits.empty": "empty",
     "sublimits.end.other_version": "state",
