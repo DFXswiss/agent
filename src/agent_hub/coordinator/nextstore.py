@@ -354,9 +354,9 @@ def settle_saved(context: Any) -> int:
     once, and one whose passes another hub ran settles as well (Review 1 and Review 2 of #4932).
 
     The organizations go in the order of their saves, first each once with a lock it only tries: so none that a writer
-    holds delays one that is free. Then each held one waits in the lock's queue for at most `shown.WAIT_MS`, which a pass
-    of `JOB` on any hub gives it between two of its pages. One still held then is noted again and the job woken after
-    `PAUSE_SECONDS`, since the holder may have read its snapshot before the save; this ends when the holder's
+    holds delays one that is free. Then each held one waits in the lock's queue for at most `shown.WAIT_MS`, which a
+    pass of `JOB` on any hub gives it between two of its pages. One still held then is noted again and the job woken
+    after `PAUSE_SECONDS`, since the holder may have read its snapshot before the save; this ends when the holder's
     transaction does. A lost connection notes every organization not settled yet again for the next pass; any other
     failure is logged and leaves the organization to the next pass of `JOB`. The number of organizations whose figures
     changed."""

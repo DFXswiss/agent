@@ -315,7 +315,8 @@ WAIT_LOCK: LiteralString = (
 _BOUND_WAIT: LiteralString = "SELECT pg_catalog.set_config('lock_timeout', %s, true)"
 WAIT_MS = 50
 """The longest wait of `held` with `wait_ms` for a writer that holds an organization: longer than one page of a pass
-holds it, and half the bound of a statement (ADR-1191), which the waiting statement keeps with its own work."""
+holds it, and a tenth of the maximum of a statement (`agent_hub.http.maximum`, ADR-1191), which the waiting statement
+keeps with its own work."""
 
 
 class Contended(Exception):

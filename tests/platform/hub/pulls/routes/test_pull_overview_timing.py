@@ -28,6 +28,7 @@ from agent_hub.http import limits, maximum, timing
 from agent_hub.pulls import every, handoff, overview, shown, store, sync
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.measured import measured
 from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
@@ -101,6 +102,7 @@ def settled(
     org: UUID,
     now: datetime,
     worked: list[UUID],
+    *,
     whole: list[float] | None = None,
     together: tuple[UUID, ...] = (),
 ) -> float:
@@ -108,7 +110,8 @@ def settled(
     with every figure counted again, of the pass that worked out `worked`; with `whole` the one of the job
     `coordinator.saved_settings` after a save, which works nothing out (`nextstore.settle_saved`), run by that job
     itself, with the organizations `together` saved in the same moment after it. The longest of its statements in
-    seconds, each measured at the hub (`agent_hub.http.timing`); `whole` gets the seconds of the whole run of the job."""
+    seconds, each measured at the hub (`agent_hub.http.timing`); `whole` gets the seconds of the whole run of the
+    job."""
     figures = timing.Timings()
     saving = whole is not None
     end = timing.owned("job", nextstore.SAVED_JOB if saving else nextstore.JOB.name, shown.settle)
@@ -245,7 +248,7 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum(
             settled(pool, ident, now, pulls)  # the pass settled the setting without it
             owner.execute("UPDATE hub.core_pull_overview SET repos = repos || 'example-org/repo-50'::text")
         quiet(migrated_db, *FACTS)
-        took[change] = settled(pool, ident, now, pulls, whole)
+        took[change] = settled(pool, ident, now, pulls, whole=whole)
     others = tuple(UUID(int=index) for index in range(1, SAVED_AT_ONCE))
     for other in others:
         asked = {"org": str(other), "now": now, "repos": SETTING, "by": str(desk.scene.admin.id)}
@@ -259,7 +262,7 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum(
         counted(owner, migrated_db, str(other), now)
     owner.execute("UPDATE hub.core_pull_overview SET repos = repos[2:] || repos[1:1]")  # every organization saves
     quiet(migrated_db, *FACTS)
-    took["after saves of several organizations"] = settled(pool, ident, now, pulls, whole, others)
+    took["after saves of several organizations"] = settled(pool, ident, now, pulls, whole=whole, together=others)
     [(rows,)] = owner.execute("SELECT count(*) FROM hub.core_pull_shown WHERE counted").fetchall()
     assert rows == len(pulls) * SAVED_AT_ONCE
     found = owner.execute("SELECT org_id, uncounted, counted_at, repos->0->>'name' FROM hub.core_pull_counted")
@@ -268,6 +271,8 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum(
     assert sorted(found.fetchall()) == sorted(wanted)
     maxima = {name: round(seconds * 1000, 1) for name, seconds in took.items()}
     print("the longest statement of a settlement in ms:", maxima)
+    saving = max(seconds for name, seconds in took.items() if name.startswith("after"))
+    measured(nextstore.SAVED_JOB, saving, "the longest statement of its runs after saves")
     wholes = [round(seconds * 1000, 1) for seconds in whole]
     print("the whole settlement after a save in ms:", wholes)
     job_summary(f"`routes/test_pull_overview_timing.py` (end of a pass), the longest statement in ms: {maxima}")

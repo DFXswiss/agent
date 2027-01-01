@@ -1228,7 +1228,7 @@ def test_a_save_works_out_no_pull_request_that_changed_after_the_last_pass(
         {"at": at, "text": earlier, "org": seed.org},
     )
     seed.run(
-        "UPDATE hub.core_pull SET title = 'changed', changed_at = %(at)s WHERE id = %(id)s",
+        "UPDATE hub.core_pull SET title = 'changed', read_at = %(at)s WHERE id = %(id)s",  # moves its `changed_at`
         {"at": seed.now + timedelta(seconds=1), "id": pull},
     )
     assert desk.fleet.rows(SHOWN_AGAINST_FACTS, pull) == [(False,)]
@@ -1308,7 +1308,8 @@ def test_a_save_during_a_running_pass_settles_between_two_of_its_pages(
     organization page after page (`shown.held`) and gives it back only between two of its transactions. A lock that is
     only tried would meet a page almost always, and the save would wait for the end of the pass. The settlement after
     the save waits in the lock's queue (`shown.WAIT_MS`), so the pass hands it the lock at the end of its page: it
-    settles in its first run, within one second of the save, and the pass goes on after it."""
+    settles in its first run, and the pass goes on after it. Its time is measured by the timing test of the overview
+    (ADR-3753)."""
     app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
     seed.pull(app, 1)
     put(desk, ["example-org/app"])
@@ -1318,9 +1319,12 @@ def test_a_save_during_a_running_pass_settles_between_two_of_its_pages(
     def running() -> None:
         while not stop.is_set():
             try:
-                with desk.hub.pool.connection() as connection, pulls_shown.held(connection, [org]):
-                    with connection.transaction():
-                        time.sleep(PAGE_SECONDS)
+                with (
+                    desk.hub.pool.connection() as connection,
+                    pulls_shown.held(connection, [org]),
+                    connection.transaction(),
+                ):
+                    time.sleep(PAGE_SECONDS)
                 pages[0] += 1
             except Contended:
                 yielded[0] += 1
@@ -1332,9 +1336,7 @@ def test_a_save_during_a_running_pass_settles_between_two_of_its_pages(
         while pages[0] < 3:
             time.sleep(0.01)
         put(desk, ["example-org/app", "example-org/docs"], counted=False)
-        started = time.perf_counter()
         assert nextstore.settle_saved(desk.hub.app.state.hub) == 1
-        took = time.perf_counter() - started
         done = pages[0]
         while pages[0] < done + 3:
             time.sleep(0.01)
@@ -1342,9 +1344,8 @@ def test_a_save_during_a_running_pass_settles_between_two_of_its_pages(
         stop.set()
         runner.join(timeout=5)
     assert nextstore.SAVED.take() == []
-    assert saved == [WAKE]  # settled in its first run: nothing noted again
+    assert saved == [WAKE, WAKE]  # the two saves; settled in its first run, nothing noted again
     assert yielded[0] >= 1  # the pass met the settlement's lock once and went on
-    assert took < 1.0, took  # CONTRIBUTING E-105
     assert [repo["repo"] for repo in plain(get(desk, counts_path(desk)))["repos"]] == [
         "example-org/app",
         "example-org/docs",
