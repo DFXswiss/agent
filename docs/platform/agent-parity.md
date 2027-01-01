@@ -53,7 +53,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 
 **Deploy approvals ([ADR-849](adr/849-deploy-approval-by-link-confirmed-with-a-passkey.md)).**
 The rows deploy-targets-list, deploy-target-add, deploy-target-ask and deploy-target-retire describe the deploy targets of its section 4, which the web client and the tool both offer.
-Registering an approval key (release-keys-add) and giving an approval (release-approve) have no command yet, a defect to be opened by group B (ADR-4749 section 4, B1 and B2): the agent gets its own signature as the equivalent of the person's gesture.
+Registering an approval key (release-keys-add) and giving an approval (release-approve) have no command yet (ADR-4749 section 4, B1 and B2): the hub takes both from the person's agent with full access, whose own signature stands in the place of the person's gesture (ADR-5312 sections 4 and 7).
 The device's routes `POST /v1/deploy-targets/{id}/proposals` and `PUT /v1/deploy-targets/{id}/status` are the device's alone and no row names them; `GET /v1/deploy-targets/{id}/entries` is read by the device and by a member (release-request-show).
 The rows deploy-request-show and deploy-approve name the approval page of a deploy request (ADR-849 step 6) and the agent tool's `deploy pending` and `deploy sign` (step 7).
 The records of open deploy requests and their notification `deploy.attention` (ADR-849 step 8) are the row deploy-pending with its route `GET /v1/orgs/{org}/deploy-attention`; the tool's `deploy pending` reads that list (`asked`) beside the mailboxes of the targets the person reads (row deploy-request-show).
@@ -528,7 +528,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: release-keys-add
   - Screen: screens/pulls (the card "Production release", ADR-1821 section 2), screens/github-pull (the release section of the release pull request) and screens/deploy (the approval page of a production deploy request, ADR-849 section 7): each offers a dedicated key as a quiet option beside a usable sign-in passkey and asks nobody to create one
-  - Command: (defect to be opened, group B, ADR-4749 B2: the hub registers only a key of an authenticator; the agent's own key takes that place)
+  - Command: (defect to be opened, group B, ADR-4749 B2: the tool has no command of its own yet; the hub registers the own key of an agent with full access as its approval key, `own_key` of `POST /v1/me/approval-passkeys/register/begin` and the signed proof at `.../finish`, ADR-5312 section 4, and refuses the agent of a session)
   - State: n/a
 - Action: release-request-show
   - Screen: screens/github-pull (the card "Production release" of the release pull request `staging` -> `main` of DFXswiss/agent: the newest proposal of the release target checked as the gate checks it and the hub's state of its approvals, ADR-1821)
@@ -544,11 +544,11 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: release-approve
   - Screen: screens/github-pull (the approval with one approval key in the card "Production release": the signature sealed to the device's mailbox, then given to the hub together with the sealed request for the GitHub approval the platform's App gives in the person's name, whose state the card shows, ADR-1821 sections 4 and 7)
-  - Command: (defect to be opened, group B, ADR-4749 B1: the hub takes an approval only from the person's gesture; the agent's own signature over exactly the shown text takes that place)
+  - Command: (defect to be opened, group B, ADR-4749 B1: the tool has no command of its own yet; the hub takes the approval of an agent with full access, its own signature over exactly the release text and its proof at `POST /v1/workgroups/{wg}/release-approvals`, ADR-5312 section 7, and refuses the agent of a session)
   - State: n/a
 - Action: release-canary
   - Screen: screens/github-pull (the canary task of the release in the card "Production release": created right after the person's approval, a warning before it without a model access, a failed creation with its reason and "Try again", ADR-1821 section 13)
-  - Command: (defect to be opened, group B, ADR-4749 B5: it needs an approval the tool cannot give yet; once one exists the hub takes the canary from the person's agent as well)
+  - Command: (defect to be opened, group B, ADR-4749 B5: it follows the approval, for which the tool has no command yet; the hub takes the canary task from the agent with full access that approved, as from its person)
   - State: n/a
 - Action: deploy-request-show
   - Screen: screens/deploy (the approval page `/deploy/:target/:request` of one production deploy request: the proposal opened with the reader key and checked as the gate checks it, the device's status, and the signatures on the platform counted by distinct key, ADR-849 section 7; its sub-page `.../keys` of every approval key with its allowed-signers line)
