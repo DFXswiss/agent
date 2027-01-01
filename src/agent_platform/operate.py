@@ -470,8 +470,7 @@ def shown(session: str, answer: Mapping[str, Any]) -> dict[str, Any]:
     """The device's answer of a step as the tool prints it: the page's address as `page_url` (`url` is a link of the
     platform everywhere else), a check for humans with what to do."""
     found = {name: value for name, value in answer.items() if name not in ("url", "ok", "error")}
-    if "url" in answer:
-        found["page_url"] = answer["url"]
+    found["page_url"] = answer.get("url")
     if answer.get("human_check") is not None:
         found["human_note"] = HUMAN_NOTE.format(session=session)
     return found

@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from agent_platform import devicereq, hubend, operate, tasks, vnc
+from agent_platform import devicereq, hubend, operate, tasks, vault, vnc
 from agent_platform.errors import PlatformError
 from agent_platform.operate import Local, Options, checked_step, origin_of, parse_steps
 from agent_platform.wsclient import HandshakeFailed
@@ -377,6 +377,29 @@ def test_an_item_that_cannot_be_typed_is_refused_before_anything_runs(
     assert act(tool, session, "type", "--target", "e1", "--item", good)[1]["reason"] == "answer_invalid"
 
 
+def test_an_item_the_tool_cannot_prove_is_never_typed(
+    tool: Tool, device: Device, session: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    item = str(
+        tool.run("vault", "add", "--kind", "login", "--name", "x", "--generate", "--url", "https://a.test")[1][
+            "item_id"
+        ]
+    )
+
+    def unproven(_account: Any, _meta: Any) -> Any:
+        raise vault.Unverifiable("signature_invalid")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(vault, "open_item", unproven)
+        found = act(tool, session, "type", "--target", "e1", "--item", item)[1]
+        assert (found["error"], found["reason"]) == ("hub_refused", "signature_invalid")
+    read = vault.fetch
+    monkeypatch.setattr(vault, "fetch", lambda account, name: {**read(account, name), "expires_at": "soon"})
+    found = act(tool, session, "type", "--target", "e1", "--item", item)[1]
+    assert (found["error"], found["reason"]) == ("hub_refused", "response_invalid")
+    assert device.steps == []
+
+
 @pytest.mark.parametrize(
     ("url", "origin"),
     [
@@ -424,6 +447,31 @@ def test_a_conversation_that_breaks_off_names_the_devices_word(tool: Tool, devic
     assert (found["failure"], found["may_have_run"]) == ("unreachable", False)
 
 
+def test_a_hub_that_cannot_be_read_leaves_the_end_without_a_word(
+    tool: Tool, device: Device, session: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unread(_account: Any, _prepared: Any) -> Any:
+        raise PlatformError("hub_unreachable")
+
+    def lost(_step: dict[str, Any]) -> None:
+        monkeypatch.setattr(operate, "read", unread)
+
+    device.answers = [lost]
+    found = act(tool, session, "press", "--key", "Enter")[1]
+    assert (found["reason"], found["failure"]) == ("conversation_ended", "unreachable")
+
+
+def test_a_tunnel_that_is_gone_after_the_last_answer_changes_nothing() -> None:
+    class Gone:
+        async def send(self, _record: Any) -> None:
+            raise SocketClosed
+
+        async def recv(self) -> Any:
+            raise SocketClosed
+
+    asyncio.run(operate._leave(Channel(Gone(), Tunnel(KEY, uuid7(), DEVICE))))
+
+
 def test_a_tunnel_the_hub_refuses_is_tried_again_and_then_named(tool: Tool, device: Device, session: str) -> None:
     device.refusals = [HandshakeFailed(403)]
     assert act(tool, session, "snapshot")[0] == 0
@@ -441,6 +489,10 @@ def test_a_device_that_offers_nothing_names_its_cause(
     monkeypatch.setattr(operate, "OFFER_SECONDS", 0.02)
     relay(hub).script[devicereq.OPERATE_KIND] = []
     assert act(tool, session, "snapshot")[1]["failure"] == "timeout"
+    with monkeypatch.context() as patch:
+        patch.setattr(operate, "device_keys", lambda _account, _device: None)
+        found = act(tool, session, "snapshot")[1]
+        assert (found["error"], found["reason"]) == ("no_device", "device_not_assigned")
     platform = state_of(hub).rows[session]["device_id"]
     relay(hub).features[platform] = ["vnc"]
     found = act(tool, session, "snapshot")[1]
@@ -580,6 +632,23 @@ def test_a_sandbox_without_a_device_names_how_far_it_came(
 
 def _refuses(_account: Any, _task: str) -> None:
     raise PlatformError("hub_unreachable")
+
+
+def test_an_opening_the_user_stops_leaves_no_sandbox(
+    tool: Tool, hub: HubFake, device: Device, sandboxes: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def stopped(*_args: Any) -> Any:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(operate, "_opened", stopped)
+    with contextlib.suppress(KeyboardInterrupt):
+        tool.run("browser", "open")
+    assert hub.tasks[sandboxes[0]["task_id"]]["task"]["state"] == "closed"
+
+
+def test_a_sandbox_needs_a_workgroup(tool: Tool, device: Device, session: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(operate, "home_wg", lambda _account: None)
+    assert tool.run("browser", "open")[1]["error"] == "no_org"
 
 
 def test_the_options_of_open_exclude_each_other(tool: Tool, device: Device, session: str) -> None:
