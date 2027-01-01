@@ -325,8 +325,13 @@ def test_a_hand_back_that_dropped_out_stays_while_its_turn_cannot_be_read(
         "UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now() WHERE tag = %s", TAG
     )
 
-    def broken(connection: Any, *_args: Any, **_values: Any) -> None:
-        connection.execute("SELECT 1 / 0")
+    real = store._running
+
+    def broken(connection: Any, state: machine.State, **values: Any) -> bool:
+        # only the turn of a delivered job is read: a job no session got yet reads nothing, so it cannot fail (`_one_job`)
+        if store._delivered(state):
+            connection.execute("SELECT 1 / 0")
+        return real(connection, state, **values)
 
     with monkeypatch.context() as patched:
         patched.setattr(store, "_running", broken)
