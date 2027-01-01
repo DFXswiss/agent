@@ -324,7 +324,7 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Remedy: none for a list that did not read, the hub reads it again with the next facts of the head; split a pull request of 3,000 files or more
 - Shown: `rules_release`
   - Meaning: the pull request changes rules documents alone, and no admin of the repository on GitHub released exactly this head
-  - Remedy: an admin of the repository has their agent run `agent-platform pr release-rules --repo <owner>/<name> --pr <n>`, or merges it with their own account; every new head needs a new release
+  - Remedy: an admin of the organization the repository belongs to, or an admin of the repository on GitHub, has their agent run `agent-platform pr release-rules --repo <owner>/<name> --pr <n>`, or merges it with their own account; every new head needs a new release
 - Shown: `not_eligible: no_class`
   - Meaning: the head is in no class of ADR-1276 the hub merges: it is not tests only, and its text declares no bug fix and no switched feature
   - Remedy: a bug fix or a switched feature adds its declaration to the text (section ADR-1276 above), or an admin sets a merge order that covers it (section "Merge orders of a person"); otherwise a person merges it
