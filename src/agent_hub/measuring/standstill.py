@@ -152,16 +152,14 @@ def _why(connection: store.Connection, run: Run, setting: settings.Setting | Non
     serving = place.serving(connection, found, (place.FEATURE,))
     if not serving:
         return NO_DEVICE
-    if own:
-        return NOT_STARTED
-    refused = connection.execute(_REFUSED, (run.id, run.moved_at)).fetchone()
-    if refused is not None:
-        return NO_ORDER if refused[0] == NO_ORDER else NOT_STARTED
+    refused = None if own else connection.execute(_REFUSED, (run.id, run.moved_at)).fetchone()
+    if own or refused is not None:
+        return NO_ORDER if refused is not None and refused[0] == NO_ORDER else NOT_STARTED
     # waiting checks alone are never the reason: a device without a measuring VM takes one of the guaranteed share all
     # the same (`measuring.place`), so only VMs that fill that share or are on every device keep the run from its turn
-    if len(placed) >= setting.bounds.guaranteed or serving <= {device for _run, device, _there in placed}:
-        return VM_SILENT if any(there for _run, _device, there in placed) else NOT_STARTED
-    return NOT_PLACED
+    turn = len(placed) < setting.bounds.guaranteed and not serving <= {device for _run, device, _there in placed}
+    others = VM_SILENT if any(there for _run, _device, there in placed) else NOT_STARTED
+    return NOT_PLACED if turn else others
 
 
 def _reason(

@@ -3745,6 +3745,9 @@
   "src/agent_hub/measuring/publish.py": {
    "('github_' + re.sub('[^a-z0-9_]', '_', code.lower()))[:64]": "size"
   },
+  "src/agent_hub/measuring/standstill.py": {
+   "_CAMEL.sub('_', type(error).__name__.strip('_')).lower()[:64]": "size"
+  },
   "src/agent_hub/methods/vectors.py": {
    "SESSION_PUB[:33]": "size",
    "export_key[:32]": "size",
