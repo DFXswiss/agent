@@ -8,7 +8,10 @@ section 4 `<area>/device_state.py:SECTION`).
   and `retry_after` of a `429` in `access_observation`, and `record_version` of a `401`, `403` or `402` in
   `access_observation` (5, the amendment of 2026-12-14 of ADR-818 section 6);
   a runner sends them only when it sees the field and version (the per-session `fallback` and `model_consent` come
-  with `sessions`).
+  with `sessions`). `child_login: {backoff_s}` orders the continuations of a subagent's turn a refused login ended
+  (contracts/changes/CHILD-LOGIN-RETRY.md): the hub decides that schedule and the device carries it out (KONZEPT E-76,
+  ADR-820 section 4). A renewal of a subscription revokes the former access token at once, so such a turn goes on once
+  the new token or another access is there; after the last wait the subagent fails.
 - `dfx_keys` only for the elected issuer (`agent_hub.models.dfx.issuer_state`, headroom capped by
   `AGENT_HUB_DFX_KEY_HEADROOM_USD`).
 - `dfx_key_held` for every org device: the sealed key of each organization it holds one for.
@@ -24,6 +27,13 @@ from agent_hub.device.state import OMIT, Section, StateRequest
 from agent_hub.models import dfx
 
 API = 5
+CHILD_LOGIN_BACKOFF_S = (10, 180, 600)
+"""Seconds before each continuation of a subagent's turn a refused login ended; one continuation per wait."""
+
+
+def fallback() -> dict[str, Any]:
+    """The field `model_fallback`, the same for every device."""
+    return {"api": API, "child_login": {"backoff_s": list(CHILD_LOGIN_BACKOFF_S)}}
 
 
 def _platform(request: StateRequest) -> bool:
@@ -42,7 +52,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     elected = dfx.issuer(connection, now, request.config.device_online_seconds)
     keys = dfx.issuer_state(connection, now, request.config.dfx_key_headroom_usd) if elected == device else OMIT
     held = OMIT if _platform(request) else dfx.held(connection, device)
-    return {"model_fallback": {"api": API}, "dfx_keys": keys, "dfx_key_held": held}
+    return {"model_fallback": fallback(), "dfx_keys": keys, "dfx_key_held": held}
 
 
 def ahead(request: StateRequest) -> tuple[Read, ...]:

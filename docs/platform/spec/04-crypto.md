@@ -2376,6 +2376,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: the overview page of a GitHub owner, what is red, due or ignored
 - Data: What happens next on an open pull request of a core repository (ADR-3368, `hub.core_pull_shown`; `hub.core_pull_next` of the release before): the kind of its state, the step, the ID of the session or operation that has it, the times since when and until when, and the workgroups it names
   - Purpose: the list of every open pull request, which reads the stored answer
+- Data: What the next step of an own open pull request waits for (ADR-1517 section 10, `hub.core_pull_wait`): the head commit, one word for the step or the ID of the session or operation that has it, and since when the hub sees that; never a title or a text
+  - Purpose: the guard of open pull requests, which counts a wait of more than an hour as lost
 - Data: What the page "Pull Requests" shows of the open pull requests (ADR-1516 section 13, `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_pull_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window`):
   state, blockers, the condition word of the merge that holds one with what was found, next actor, age class, the IDs of the responsible task, its workgroup and person, the names of the setting's repositories, and counts per workgroup and person; never a title or a text
   - Purpose: the lists, figures and chart of that page, which reads the stored values
@@ -2387,7 +2389,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   per marker the path of the test file, the line and its kind; never the name of a test or a line of code, which only passes through the hub's memory
   - Purpose: the number of ignored tests per repository on the overview page of a GitHub owner
 - Data: Of a measuring run of a core repository's develop (ADR-2852, `hub.measuring_run`, `hub.measuring_job`, `hub.measuring_row`): the commit, the blob IDs of its two lists, its test runs and endpoints with the lines the repository's own script printed and changed in the lists (the exception to E-67, ADR-2784 point 6);
-  the pull request it opened and, until GitHub took it, the text the hub wrote for it from these rows; never a file or a test's output
+  the pull request it opened and, until GitHub took it, the text the hub wrote for it from these rows; since when it stands still and the reason as a code; never a file or a test's output
   - Purpose: keeping finished results across a restart, entering them in the repository's lists, the page of the runs
 - Data: Of a night of a measured core repository (ADR-2852, `hub.measuring_night`): the repository, the date, the reason code when it passed without a measuring run, and since when the repository was not measured any more when it left before
   - Purpose: naming the nights without a run on the page of the runs and in `measure list`
@@ -2533,6 +2535,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
     acceptance figure of ML-20
 - Data: CI checks the hub had no room for (ADR-2852; `hub.ci_wait`): the controller's device, the workgroup, the cores and the time of the last such answer
   - Purpose: no measuring VM beyond the guaranteed share takes the room such a check waits for
+- Data: Check run creations of a device's CI controller whose answer never came (ADR-4550; `hub.ci_creation`): the organization, the device, the repository, the commit, the name of the check run, the times and the number of the attempts, the state of the check the newest one named, how many the hub authorized, why, and for which states of the check without a proof
+  - Purpose: no check run is created twice on GitHub without the hub's authorization
 - Data: The CI checks of the hub's own queue (ADR-1316 P11; `hub.ci_controller`, `hub.ci_head`, `hub.ci_check`, `hub.ci_report`, and the rows of `hub.ci_placement` with `check_id`): the head of the pull request, who bears it, the checks with their commands as `.agent/ci.json` of the base branch names them,
   their states, times, counts and exit codes, the texts of the check runs and commit statuses with GitHub's IDs of the check runs, and GitHub's short-lived download link of the head until a device claimed the check.
   The code of the head and the output of a check never reach the hub

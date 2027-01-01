@@ -85,11 +85,12 @@ UNREAD = "unread"
 """The step this module gives the time before the first row that was read, where that is not every one (`together`)."""
 LET_GO = frozenset({machine.HANDED_BACK, OFF})
 """Those by which it let go of a pull request that may still be open; the row of the close comes with the end itself."""
-ABOUT_JOB = frozenset({"undelivered", "session_ended"})
+ABOUT_JOB = frozenset({"undelivered", "session_ended", *machine.JOB_REASONS})
 """The reasons that say something of the job that stands (`coordinator.store._rows`)."""
-BESIDE = frozenset({"review_late", "light_late", "step_failed"})
-"""The errors named beside the reason of a wait, which goes on. A decision that fails (`coordinator.failing`) is no
-excuse for an order that did not come: the state before it stands, and the missing order counts."""
+BESIDE = frozenset({"review_late", "light_late", "step_failed", *machine.REPEATS})
+"""The errors and what repeats without an end, named beside the reason of a wait, which goes on. A decision that fails
+(`coordinator.failing`) is no excuse for an order that did not come: the state before it stands, and the missing order
+counts."""
 
 RETRY = "ci_rerun"
 """The re-run of a red light check, which a session gets as the coordinator's job `rerun` where the hub does not send
@@ -137,19 +138,26 @@ FORBIDS: Mapping[str, tuple[Held, Mapping[str, Held]]] = {
     machine.QUICK_RUNNING: (_held("review_1"), {}),  # the job before Review 1 until ADR-3486
     # a review's own job, or the first job of a review while a subagent of the task works: in the step of the one run
     # the reason does not say which of the two it is
-    machine.REVIEW_RUNNING: (
-        _held("review_1", "review_2"),
-        {
-            machine.REVIEW_1: _held("review_1", unsure={"review_2"}),
-            machine.REVIEW_2: _held("review_2", unsure={"review_1"}),
-        },
+    **dict.fromkeys(
+        (machine.REVIEW_RUNNING, machine.REVIEW_WAITS_DEVICE),
+        (
+            _held("review_1", "review_2"),
+            {
+                machine.REVIEW_1: _held("review_1", unsure={"review_2"}),
+                machine.REVIEW_2: _held("review_2", unsure={"review_1"}),
+            },
+        ),
     ),
-    # a question to a person ends by its reason, which no row keeps (`_asked_out`, `_cause_over`); without a Review 1
-    # none of them ends it: the questions of a finished head (`machine.JOB_HOLDS`, `NOT_MERGED`) come after one
-    machine.PERSON_ASKED: (_held("review_1", unsure=ALL - {"review_1"}), {}),
+    # a question ends by its reason, which no row keeps (`_asked_out`, `_cause_over`); without a Review 1 none of them
+    # ends it: the questions of a finished head (`machine.JOB_HOLDS`, `NOT_MERGED`) come after one. Rows of before
+    # ADR-4700 name it `person_asked`
+    **dict.fromkeys(
+        (machine.SESSION_ASKED, machine.PERSON_ASKED), (_held("review_1", unsure=ALL - {"review_1"}), dict[str, Held]())
+    ),
     # before the first job of a review
     machine.MERGE_UNKNOWN: (_held("review_1", "review_2"), {}),
     machine.CARRY_PENDING: (_held("review_1", unsure={"review_2"}), {}),  # of Review 1 or of Review 2
+    machine.ROUNDS_PAUSE: (_held("review_1"), {}),
     machine.REVIEW2_UNREAD: (_held("review_2"), {}),
     # before the first Review 1 somebody works on the head; after a fix the work may be the fix itself (`_unpushed`)
     machine.WORK_RUNNING: (
@@ -182,6 +190,11 @@ FORBIDS: Mapping[str, tuple[Held, Mapping[str, Held]]] = {
     ),
     # this one also names a check run that goes hours after any fix was given (`_unpushed`)
     machine.CHECKS_PENDING: (_held("review_2"), {machine.FIXING: _held("review_2", OWN), machine.CONFLICT: EVERY}),
+    # every red check is red on the base as well (`_on_red_base`): neither the re-run nor the fix comes
+    machine.BASE_RED: (_held("fix_checks", RETRY), {}),
+    # its turn for the rows of its heavy runs (`coordinator.heavyqueue`): the fix of a light check is no such job, and
+    # no row says which of the two an order `fix_checks` is
+    machine.HEAVY_QUEUE: (_held(unsure={"fix_checks"}), {}),
     # a finished head, a wait without a named reason, and what is no wait of a pull request the coordinator drives
     **dict.fromkeys(
         (
@@ -220,7 +233,7 @@ DELIVERED: Mapping[str, str] = {
     machine.FIXING: machine.FIX_RUNNING,
     machine.CONFLICT: machine.FIX_RUNNING,
     machine.RERUN: machine.RERUN_PENDING,
-    machine.ASKED: machine.PERSON_ASKED,
+    machine.ASKED: machine.SESSION_ASKED,
     machine.CLOSING: machine.READY_PENDING,
 }
 """The reason of a step from the delivery of its job on (`machine._BY_STEP`, and the quick checks until
@@ -324,7 +337,8 @@ class Standing(NamedTuple):
     def reviews(self, kind: str, head: str, at: datetime) -> bool:
         """While this stands at `at`, a session has the coordinator's job of the review `kind` for `head`, and no row
         leaves open when it was given or whether it still ran: the hub led, so an ended reason would have a row."""
-        runs = self.job is None and self.reason in (machine.REVIEW_RUNNING, machine.TURN_OPEN)
+        reasons = (machine.REVIEW_RUNNING, machine.REVIEW_WAITS_DEVICE, machine.TURN_OPEN)
+        runs = self.job is None and self.reason in reasons
         mine = (self.step, self.own, self.head) == (kind, kind, head) and self.given is not None
         return runs and mine and any(begin <= at and (end is None or at < end) for begin, end in self.led)
 

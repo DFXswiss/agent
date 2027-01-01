@@ -193,7 +193,7 @@
           },
           "ask_at": {
             "$ref": "../common.json#/$defs/time",
-            "description": "ADR-2032 S1c: when the next redelivery of this gap is due; absent when none will be asked."
+            "description": "ADR-2032 S1c: when the next redelivery of this gap is due, or after its fifth the read of its content at GitHub (#4715); absent when neither is due."
           }
         },
         "required": [

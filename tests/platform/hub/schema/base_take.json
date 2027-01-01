@@ -1,0 +1,49 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["pull_id", "uuid"],
+    ["request_id", "uuid"],
+    ["repo", "text"],
+    ["number", "integer"],
+    ["base", "text"],
+    ["head_sha", "text"],
+    ["base_tip", "text"],
+    ["merge_base", "text"],
+    ["common", "ARRAY"],
+    ["own", "ARRAY"],
+    ["round", "integer"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["taken_at", "timestamp with time zone"],
+    ["held_until", "timestamp with time zone"],
+    ["sent_at", "timestamp with time zone"]
+  ],
+  "unique": [
+    "(pull_id, head_sha, base_tip)"
+  ],
+  "indexes": [
+    "(org_id, repo, base, held_until) WHERE (state = 'sent'::text)"
+  ],
+  "plaintext_allowed": [
+    "repo"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the hub takes the base into a finished pull request (ADR-1660 section 4, migration 20261231040500_base_take)"
+    ],
+    "unique": [
+      "one call per head and base tip, also after a lost answer or a restart"
+    ],
+    "indexes": [
+      "the rows that may hold the place of a base"
+    ],
+    "plaintext_allowed": [
+      "owner/name as hub.merge_request keeps it; `common` and `own` hold paths, never a file's text (E-67)"
+    ],
+    "writer": [
+      "never deleted (E-66)"
+    ]
+  }
+}

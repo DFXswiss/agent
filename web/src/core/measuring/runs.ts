@@ -42,6 +42,14 @@ export interface Measured {
   readonly alias: string | null;
 }
 
+/** A run under way that stands still: since when nothing moved it, when the hub noticed, and why as far as it knew then.
+ *  The hub reads the reason that one time, so it says nothing about a later moment. */
+export interface Standstill {
+  readonly since: string;
+  readonly at: string;
+  readonly reason: string;
+}
+
 export interface Run extends Measured {
   readonly id: string;
   readonly head: string;
@@ -55,6 +63,8 @@ export interface Run extends Measured {
   readonly number: number | null;
   readonly createdAt: string;
   readonly endedAt: string | null;
+  /** Null while it moves, once it ended, and from a hub that names none. */
+  readonly stands: Standstill | null;
   readonly vms: Readonly<Record<'waiting' | 'placed' | 'done' | 'unfinished', number>>;
   readonly rows: Readonly<Record<'total' | 'passed' | 'failed', number>>;
 }
@@ -132,6 +142,11 @@ function measured(found: Json): Measured {
   return named.repo === null && named.alias === null ? invalid() : named;
 }
 
+function standstill(value: unknown): Standstill {
+  const found = record(value);
+  return { since: str(found.since), at: str(found.at), reason: str(found.reason) };
+}
+
 function run(value: unknown): Run {
   const found = record(value);
   const state = RUN_STATES.find((name) => name === found.state);
@@ -147,6 +162,7 @@ function run(value: unknown): Run {
     number: orNull(found.number, count),
     createdAt: str(found.created_at),
     endedAt: orNull(found.ended_at, str),
+    stands: orNull(found.stands ?? null, standstill),
     vms: counts(found.vms, ['waiting', 'placed', 'done', 'unfinished']),
     rows: counts(found.rows, ['total', 'passed', 'failed']),
   };

@@ -1,0 +1,105 @@
+"""Whether the hub may merge a pull request that changes rules documents (ADR-4767).
+
+The rules documents of a repository are the files `agent_hub.automerge.rules.paths.rules_document` names. Two conditions
+follow from the changed files of a head (the kept fact `RULES_FILES`):
+
+- `MIXED` (`rules_mixed`): rules documents change together with other files, or the hub has not read the list of files
+  whole. Nothing lifts it.
+- `RELEASE` (`rules_release`): rules documents change alone and nobody with GitHub's right `admin` in the repository
+  released exactly this pull request at exactly this head. Only a row of `hub.rules_release` lifts it, which
+  `agent_hub.personacts.rules` writes: no grant, order, mode, setting, class or owner.
+
+**What a release lifts** (`LIFTED`, `conditions.released`): besides its own condition `not_admin` and `not_eligible`, as
+a merge order does, for exactly its pull request and head. Whose pull request it is and what class it has say nothing
+once an admin of the repository decided on exactly this change. Every other condition holds as before: both reviews, the
+checks, a protected path, a hold, a workgroup that is switched off. The hub's own selections let such a pull request
+through as one under a merge order (`hubdecide.BY_ADMIN`, `prflow.ready`).
+
+**What a release counts for** (`CORE`): the repository, the number and the head it names, while the account that gave it
+still has the right `admin` there as the hub last read it (`hub.github_right`; a right that became too old is marked
+`expired_at` by the job `personacts.settle` and counts no more). A new head has no release, also one that only takes the
+base in, since a release is a statement about exactly the content that was seen.
+
+**Where it is asked.** Every decision on the kept facts reads `CORE` in its own statement (`holds.FACTS`,
+`agent_hub.automerge.conditions`), and the merge executor asks `held` once more, on its own and last before the write,
+whatever the assessment said (`agent_hub.merging.executor`).
+
+**Not asked**: a release of the release automation, whose head is a release branch of the repository itself
+(`head_release` without `fork`): it carries what was merged into the integration branch before, each change under these
+rules. **Outside the core repositories** the hub reads nobody's right in advance, so no release is possible there: such
+a pull request waits for a person who merges it with their own account (ADR-3726).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, LiteralString
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.automerge.rules.paths import RULES_NONE, RULES_ONLY
+from agent_hub.personacts.rights import MAX_AGE
+
+Connection = psycopg.Connection[Any]
+MIXED, RELEASE = "rules_mixed", "rules_release"
+"""The two conditions and reasons (`agent_hub.automerge.conditions`)."""
+REASONS = (MIXED, RELEASE)
+LIFTED = ("not_admin", "not_eligible")
+"""The other conditions the release of exactly the head lifts (module docstring, `conditions.released`)."""
+RULES_FILES = "rules_files"
+"""The kept fact with what the changed files are of rules documents (`rules.paths.rules_files`)."""
+RELEASED = "rules_released"
+"""The fact that an admin released exactly this head, read by the deciding statement (`CORE`)."""
+
+_OF_HEAD: LiteralString = (
+    "SELECT 1 FROM hub.rules_release rl JOIN hub.github_right rg ON rg.repo_id = rl.repo_id"
+    " AND rg.account_id = rl.account_id WHERE rl.repo_id = p.repo_id AND rl.number = p.number"
+    " AND rl.head_sha = p.head_sha AND rg.role = 'admin' AND rg.expired_at IS NULL"
+)
+CORE: LiteralString = "EXISTS (" + _OF_HEAD + " OFFSET 0)"
+"""`RELEASED` of the core pull request `p` (its row of `hub.core_pull`, or one with its `repo_id`, `number` and
+`head_sha`): the releases of its head by the unique key of `hub.rules_release`, each right by its primary key.
+`OFFSET 0` keeps the planner from one hashed read of every release (`unlinked.head_asked`)."""
+_HELD: LiteralString = (
+    "SELECT f.facts ->> 'rules_files', COALESCE(f.facts ->> 'head_release' = 'true' AND f.facts ->> 'fork' = 'false',"
+    " false), EXISTS (" + _OF_HEAD + " AND rg.read_at >= %(since)s)"
+    " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    " JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha"
+    " AND f.base_ref = p.base WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL"
+    " AND r.coordinated AND p.head_sha = %(head)s AND p.base = %(base)s"
+)
+"""The kept facts of exactly the head and base of a merge, each row by its key."""
+_HELD_OUTSIDE: LiteralString = (
+    "SELECT p.merge_facts ->> 'rules_files', false, false FROM hub.pull_record_pull p WHERE p.org_id = %(org)s"
+    " AND p.repo = %(repo)s AND p.number = %(number)s AND p.merge_head = %(head)s AND p.merge_base = %(base)s"
+    " AND p.merge_facts IS NOT NULL"
+)
+"""The same of a pull request outside the core repositories, by `pull_record_pull_key`."""
+
+
+def held(
+    connection: Connection,
+    *,
+    org: UUID,
+    repo: str,
+    number: int,
+    head: str,
+    base: str,
+    now: datetime,
+    outside: bool = False,
+) -> str | None:
+    """Which of `REASONS` keeps the merge of exactly `head` into `base` from being written now, None when neither does
+    (module docstring): the executor's own check, whose right is judged by its age at `now`, whether the job that marks
+    it runs or not. A build that does not name the fact holds as `MIXED`. Without kept facts of exactly this head and
+    base it says nothing: the executor writes no merge without the build it assessed (`executor._facts_moved`)."""
+    params = {"org": org, "repo": repo, "number": number, "head": head, "base": base, "since": now - MAX_AGE}
+    row = connection.execute(_HELD_OUTSIDE if outside else _HELD, params).fetchone()
+    if row is None:
+        return None
+    files, automation, released = row
+    if automation is True or files == RULES_NONE:
+        return None
+    if files != RULES_ONLY:
+        return MIXED
+    return None if released is True else RELEASE

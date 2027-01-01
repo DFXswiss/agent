@@ -23,6 +23,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `starts` | - | `starts`: the hub's open starts of checks (`ci.starts`; none while its switch is off), `action` |
 | `start_end` | `start_id`, `outcome` (`taken`, `refused`), `reason` | `state`: the hub ended it once; `automatic` |
 | `reports` | `repo`, `sha` | what the hub holds of the controller's own check runs and statuses there (`ci.reports`) |
+| `release` | `owner`, `repo`, `number`, `sha` | nothing: the hub keeps the release pull request it opened (ADR-4675) |
 
 - **cpus** (owner rule of 2026-12-14): the size of a CI VM is its number of CPU cores; the sizes and their RAM come only
   from `agent_runner.vm_size`, which reads the catalogue `contracts/vm/packages.json`: a size of the table of the
@@ -363,6 +364,14 @@ def owner_of(value: object) -> Owner:
     if not all(isinstance(ident, str) and UUID.fullmatch(ident) for ident in ids):
         raise LinkRefused("request_invalid")
     return Owner(*(str(ident) for ident in ids))
+
+
+def _head_of(body: Mapping[str, Any]) -> tuple[int, str]:
+    """The `number` and head `sha` of a pull request a body names; `request_invalid` for anything else."""
+    number, sha = body.get("number"), body.get("sha")
+    if type(number) is not int or not 0 < number <= NUMBER_MAX or type(sha) is not str or SHA.fullmatch(sha) is None:
+        raise LinkRefused("request_invalid")
+    return number, sha
 
 
 def bearer(owner: Owner, at: datetime) -> LocalSession:
@@ -754,6 +763,9 @@ class Area:
     reports: Any = None
     """The hub's record of the controller's own reports (`agent_runner.ci.reports.HubReports`); None while the device is
     not enrolled (`reports` is `unknown_op`)."""
+    releases: Callable[[Owner, tuple[str, int], str], Awaitable[str | None]] | None = None
+    """Registers a release pull request at the hub (`release`), None once done, else why it waits; None while the device
+    is not enrolled."""
     keep: runkeep.Folder | None = None
     """Where the area keeps its checks over a restart of the runner (`ci.keep`, `take_up`); None: a restart ends them
     (the areas of the central builds and the measuring runs)."""
@@ -789,6 +801,7 @@ class Area:
             "starts": self.hub_starts,
             "start_end": self.start_end,
             "reports": self.hub_reports,
+            "release": self.release,
         }
         handler = handlers.get(op)
         if handler is None:
@@ -827,16 +840,40 @@ class Area:
         return {"state": state, "automatic": automatic}
 
     async def hub_reports(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        """What the controller reported on the commit `sha` of `repo`, as the hub holds it (`ci.reports.HubReports`), so
-        the controller never reads GitHub for it (KONZEPT E-93); `unknown_op` while the device is not enrolled,
-        `hub_unavailable` when the hub did not answer, `request_invalid` for another body."""
+        """What the controller reported on the commit `sha` of `repo`, as the hub holds it, and the hub's decisions on
+        its `creations` without an answer and on the report GitHub `refused` as a check run (`ci.reports.HubReports`),
+        so the controller never reads GitHub for it (KONZEPT E-93); `age`: the seconds the controller runs. A
+        controller from before them names none of these and gets the record alone. `unknown_op` while the device is not
+        enrolled, `hub_unavailable` when the hub did not answer, `request_invalid` for another body."""
         if self.reports is None:
             raise LinkRefused("unknown_op")
         repo, sha = repo_name(body.get("repo")), body.get("sha")
         if repo is None or not isinstance(sha, str) or ci_reports.SHA.fullmatch(sha) is None:
             raise LinkRefused("request_invalid")
-        found: Mapping[str, Any] = await self.reports.read(repo.lower(), sha)
+        age, creations, refused = body.get("age", 0), body.get("creations", []), body.get("refused")
+        if type(age) is not int or age < 0 or not isinstance(creations, list):
+            raise LinkRefused("request_invalid")
+        if refused is not None and not isinstance(refused, Mapping):
+            raise LinkRefused("request_invalid")
+        if len(creations) > ci_reports.CREATIONS_MAX:
+            raise LinkRefused("request_invalid")
+        found: Mapping[str, Any] = await self.reports.read(repo.lower(), sha, age, creations, refused)
         return found
+
+    async def release(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Register the release pull request `number` of `repo` at `sha` the controller opened, for the repository's
+        fixed task `owner` (`contexts.involvement.release`, ADR-4675); `unknown_op` while the device is not enrolled,
+        `hub_unavailable` when it has to be asked again, `request_invalid` for another body."""
+        if self.releases is None:
+            raise LinkRefused("unknown_op")
+        owner, repo, number, sha = owner_of(body.get("owner")), repo_name(body.get("repo")), *_head_of(body)
+        if repo is None:
+            raise LinkRefused("request_invalid")
+        why = await self.releases(owner, (repo, number), sha)
+        if why is not None:
+            self.log(f"runner.ci release_waits number={number} {why}")
+            raise LinkRefused("hub_unavailable")
+        return {}
 
     async def github_budgets(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """The controller's GitHub budgets, its App's webhook events and the open pull requests per owner to the hub

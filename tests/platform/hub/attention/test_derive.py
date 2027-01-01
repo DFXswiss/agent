@@ -217,6 +217,21 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
             Attention("needs_decision", "question", "operation", OP),
         ),
         (_inputs("working", main_state="working", pulls_unfinished=True), Attention("working", "working")),
+        # ADR-1517 section 10: a device that takes no notice says nothing about the agent, so it has a record of its
+        # own, after everything the hub knows of the pull requests
+        (
+            _inputs("idle", main_state="idle", pull="pull_review_missing", pulls_unheard=WAIT_UNTIL),
+            Attention("blocked", "pulls_unheard", "session", MAIN),
+        ),
+        (
+            _inputs("idle", main_state="idle", pulls_unfinished=True, pulls_unheard=WAIT_UNTIL),
+            Attention("blocked", "pulls_unfinished", "session", MAIN),
+        ),
+        (
+            _inputs("idle", main_state="idle", conflict_untold=True, pulls_unheard=WAIT_UNTIL),
+            Attention("blocked", "conflict_untold", "session", MAIN),
+        ),
+        (_inputs("working", main_state="working", pulls_unheard=WAIT_UNTIL), Attention("working", "working")),
         # ... and never a closed task
         (
             _inputs("closed", main_state="stopped", asked=_op("human.question", "succeeded")),
