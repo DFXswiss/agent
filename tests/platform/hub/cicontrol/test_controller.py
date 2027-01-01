@@ -775,6 +775,21 @@ def test_the_statements_that_take_a_head_stay_within_100_ms(scene: Scene, migrat
             store._audit(connection, head, now, detail, None)
 
     _each_call("an audit row of a head from before its ground was kept", booked)
+    device = str(scene.checkpoints.outbox.device.id)
+    scene.desk.execute(
+        "INSERT INTO hub.ci_placement (id, check_id, session_id, wg_id, cpus, memory_mib, priority, state, target_id,"
+        " created_at, placed_at) SELECT gen_random_uuid(), c.id, h.session_id, h.wg_id, c.cpus, 2048, 2, 'placed', %s,"
+        " now(), now() FROM hub.ci_check c JOIN hub.ci_head h ON h.id = c.head_id",
+        device,
+    )
+    scene.desk.execute("UPDATE hub.ci_check SET url = %s, base_url = %s, url_at = now()", LINK, BASE_LINK)
+    heads = iter([row[0] for row in scene.desk.rows("SELECT id FROM hub.ci_head")])
+
+    def renewed() -> None:
+        with scene.hub.pool.connection() as connection:
+            assert store._renew_base(connection, next(heads), now) == [device, device]
+
+    _each_call("the merge base of a head whose two checks wait on a device with their links, given up", renewed)
 
 
 def test_a_judgement_stands_for_a_while_when_the_next_round_gets_no_lock(
