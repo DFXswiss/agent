@@ -223,7 +223,8 @@
     "agent_runner.contexts.involvement": {
       "CORE_FRESH_S": "transport",
       "CORE_PAUSE_S": "transport",
-      "CORE_WAIT_S": "transport"
+      "CORE_WAIT_S": "transport",
+      "SOON_S": "transport"
     },
     "agent_runner.crypto.centralsecrets.buildrule": {
       "TIMEOUT_DEFAULT": "format",
@@ -427,6 +428,9 @@
     },
     "agent_runner.notices.tasks": {
       "LISTEN_RETRY_S": "transport"
+    },
+    "agent_runner.operations.creations": {
+      "SENT_SPAN_S": "transport"
     },
     "agent_runner.operations.pipeline": {
       "PERIOD_S": "transport",
