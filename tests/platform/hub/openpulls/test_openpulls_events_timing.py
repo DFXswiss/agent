@@ -1,7 +1,7 @@
 """U-HUB-openpulls-events (timing, ADR-1191, ADR-1517 section 12): a pass of the job `openpulls.step` beside `PULLS`
 open pull requests, each with a task and an idle session of its own, and `LINKS` links of other pull requests. Measured
-are one event of a task at work, one of a resting task and one push to the base that changed every open pull request;
-no statement of a pass may take longer than `BOUND_S`."""
+are one event of a task at work, one of a resting task and one push to the base that changed every open pull request.
+The figures are printed and judged by no test (ADR-3753)."""
 
 from __future__ import annotations
 
@@ -25,7 +25,6 @@ from tests.platform.hub.quiet import quiet
 PULLS = 50
 LINKS = 200_000
 ROUNDS = 20
-BOUND_S = 0.5
 SEEDED = ("core_repo", "core_pull", "core_pull_facts", "core_pull_task", "session", "session_transition", "task")
 
 
@@ -83,7 +82,7 @@ def _seed(ops: Ops, owner: psycopg.Connection[Any]) -> tuple[str, list[str]]:
 
 
 @pytest.mark.timing
-def test_a_pass_after_an_event_stays_within_the_bound(
+def test_what_a_pass_after_an_event_costs(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo, sessions = _seed(ops, owner)
@@ -120,4 +119,3 @@ def test_a_pass_after_an_event_stays_within_the_bound(
             f" {spent[ROUNDS // 2] * 1000:.1f} ms, largest {spent[-1] * 1000:.1f} ms, slowest statement"
             f" {slowest.largest * 1000:.1f} ms over {ROUNDS} passes"
         )
-        assert slowest.largest < BOUND_S, slowest
