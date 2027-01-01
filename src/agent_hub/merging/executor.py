@@ -9,9 +9,10 @@
 - **Leased and fenced**: a claim holds `lease_until` (`LEASE_SECONDS`) and a fresh `claim_id`; every later write of the
   claim matches that `claim_id`, so a worker whose lease ran out and whose request another worker claimed again changes
   nothing and writes nothing. A running request whose lease ran out returns to `queued` with one more attempt.
-- **Revalidated right before the write** (`revalidate`, in this order): a requested cancellation ends it `cancelled`; a
-  freeze puts it back to `queued` without an attempt, also one only the assessment saw (`policy.FROZEN`, `_failed`,
-  ADR-2363); else it ends `refused` with `rights_lost`, `grant_revoked`,
+- **Revalidated right before the write** (`revalidate`, in this order): a requested cancellation ends it `cancelled`,
+  after an attempt only once the hub's facts settled it (`_settle`, `_unsettled_end`: `merged` with their proof, else
+  `cancelled` after `CONFIRM_SECONDS`); a freeze puts it back to `queued` without an attempt, also one only the
+  assessment saw (`policy.FROZEN`, `_failed`, ADR-2363); else it ends `refused` with `rights_lost`, `grant_revoked`,
   `order_ended`, `switch_off`, `opt_out` (a request of auto-merge's paths whose pull request has a link set `off`,
   `requests.PULL_OFF`), `task_closed`, `no_merge_account` or `link_conditions` (only a request the orchestration handed
   over, `requests.coordinator_hold`), `pull_unknown`, `not_open`, `base_mismatch`, `stale_head`,
@@ -695,17 +696,20 @@ def _settle(
     """Settle the claimed request a check stopped with `reason`; what it came to (`_conclude`). The request `row` is
     the one its caller read under the row lock (`_fresh`): a cancel it carries comes first, as in `revalidate`, also
     where the reason was found before the cancel came - by `_look` before `_out_of_queue`, or by the check right before
-    the send (`_proof`, `_proof_lost`). Without an attempt no write of it can have merged - every send of this claim
-    before the stopped one got GitHub's definite refusal -, so it ends `cancelled`, as the check would have ended it.
-    With an attempt (`_hides`) an earlier write may merge, or a person merge by hand, after this claim read GitHub's
-    answer (`_retried`), and that merge may be the very reason the send was stopped: the hub's facts settle it
-    (`_unsettled_end`; Review 1 of #4907) - `merged` with the proof (`PROVEN`, which the caller ends with `_proven`),
-    else it waits for them as every request a cancel stops after an attempt. Where the check itself saw the cancel
-    (`reason` `cancelled`), GitHub's answer of this claim still ends it at once, unless the reader's row shows the
-    merge by now. Before the follow-up of #4837 (point 1), a freeze, an exemption that went or facts that moved put
-    the request back to `queued` with its mark, and without a writer and without proof it never ended."""
+    the send (`_proof`, `_proof_lost`). Without an attempt no write of it can have merged - this claim sent nothing, or
+    only what GitHub definitely refused (a merge call it refused for its merge queue or for the permission `workflows`
+    before the check of the next send stopped it, `github_writer._answered`) -, so it ends `cancelled`, as the check
+    would have ended it. With an attempt (`_hides`) an earlier write may merge, or a person merge by hand, after this
+    claim read GitHub's answer (`_retried`), and that merge may be the very reason the send was stopped: the hub's
+    facts settle it (`_unsettled_end`; Review 1 of #4907) - `merged` with the proof (`PROVEN`, which the caller ends
+    with `_proven`), else it waits for them as every request a cancel stops after an attempt. So does one whose check
+    saw the cancel itself (`reason` `cancelled`): GitHub's answer this claim read says nothing of the earlier write
+    landing after it, and before the hub's reader learns of that merge its row cannot show it (follow-up of #4907,
+    point 1; before, it ended `cancelled` at once for good). Before the follow-up of #4837 (point 1), a freeze, an
+    exemption that went or facts that moved put the request back to `queued` with its mark, and without a writer and
+    without proof it never ended."""
     if row[CANCEL]:
-        if _hides(row) and (reason != "cancelled" or _merge_known(connection, row)[0]):
+        if _hides(row):
             return _unsettled_end(connection, row, now, MERGE_UNCONFIRMED, begins=True)
         reason = "cancelled"
     if reason == REQUEUED:
@@ -1541,22 +1545,31 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
 def _based(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor) -> str | None:
     """What the base holds back (`basetake.judge`), the last check before the write: None when the merge follows, else
     the reason the request ends or waits with. An ordered merge of the base into the head is committed with the request
-    already back in the queue, and only then sent (`_take_base`)."""
+    already back in the queue, and only then sent (`_take_base`). A cancel that came after the second check is read
+    here, under the row lock and before the base is judged, and settled as `_settle` settles it: `cancelled` without
+    an attempt, since nothing was sent, else the wait for the hub's facts (`_unsettled_end`). Before (review of #4997,
+    point 2), `_wait_based` put it back to `queued` with its mark, and without a writer no pass ended it."""
     if not basetake.applies(row):
         return None
+    found: basetake.Found | None = None
     with pool.connection() as connection, connection.transaction():
         fresh = _fresh(connection, row)
         if fresh is None:
             return "lost"
         now = clock()
-        found = basetake.judge(connection, fresh, now)
-        if found is None:
-            return None
-        ended = found.reason
-        if ended in basetake.WAITS or ended == policy.FACTS_PENDING:
-            _wait_based(connection, fresh, now, found)
+        if fresh[CANCEL]:  # the row lock is taken, the audit lock comes last in `_settle` (note 13)
+            ended = _settle(connection, fresh, "cancelled", now)
         else:
-            ended = _conclude(connection, fresh, "refused", ended, now)
+            found = basetake.judge(connection, fresh, now)
+            if found is None:
+                return None
+            ended = found.reason
+            if ended in basetake.WAITS or ended == policy.FACTS_PENDING:
+                _wait_based(connection, fresh, now, found)
+            else:
+                ended = _conclude(connection, fresh, "refused", ended, now)
+    if found is None:
+        return _proven(pool, clock, row, ended)  # `merged` where the hub's facts prove it (`PROVEN`)
     if found.reason in (basetake.BUSY, basetake.PLACE):
         basewait.waits()
     if found.call is not None:
@@ -1676,9 +1689,9 @@ def _write(
     check = _proof(pool, clock, row, assessment)
     try:
         written = writer.merge(replace(scoped(pool, row), check=check), cast(str, assessment.method))
-    except ProofLost as lost:  # nothing was sent: assessed again, or refused for a rules document (`_proof_lost`)
+    except ProofLost as lost:  # that send never went out: settled as `_proof_lost` decides (`_settle`)
         return _proven(pool, clock, row, _proof_lost(pool, clock, row, str(lost)))
-    except WriterError:  # the writer could not begin (its token did not come): nothing was written
+    except WriterError:  # its token did not come: nothing sent, or only what GitHub definitely refused (`_back`)
         written = Written(UNWRITTEN)
     return _record(pool, clock, row, written)
 
@@ -1922,9 +1935,15 @@ def _back(
     point 2) - `PROVEN` where they prove the merge, which the caller ends `merged` (`_proven`). So does a retry a
     cancel marked whose writer could not begin (`UNWRITTEN`, also `SCOPE_UNKNOWN` of its read, `_unwritten`): before, it
     went back without looking at the cancel, and the next claim read GitHub before the cancel again, so a scope that
-    stayed unknown held it open for ever (follow-up of #4452, point 4 of the second analysis)."""
-    if written.outcome == UNWRITTEN and fresh[CANCEL] and int(fresh[ATTEMPTS]) > 0:
-        return _unsettled_end(connection, fresh, now, MERGE_UNCONFIRMED, begins=True)
+    stayed unknown held it open for ever (follow-up of #4452, point 4 of the second analysis). A first write a cancel
+    marked whose writer could not begin ends `cancelled`: no attempt before, and this claim sent nothing, or only what
+    GitHub definitely refused (`_settle`), so no write of it can have merged; before the follow-up of #4907 (point 2) it
+    went back as `writer_unavailable` with its mark, and without a writer it never ended."""
+    if written.outcome == UNWRITTEN and fresh[CANCEL]:
+        if int(fresh[ATTEMPTS]) > 0:
+            return _unsettled_end(connection, fresh, now, MERGE_UNCONFIRMED, begins=True)
+        _end(connection, fresh, "cancelled", "cancelled", now)
+        return "cancelled"
     if written.outcome == ENQUEUED:
         done = _update(
             connection,
