@@ -436,6 +436,51 @@ def test_an_opening_of_the_next_process_counts_before_it_read_what_was_left(worl
     assert len(world.started) == 1
 
 
+def test_a_deletion_before_the_first_read_of_the_store_leaves_nothing(world: World) -> None:
+    """Review 2 of #4909: the deletion forgot the VM, and the first read after it took its failure back."""
+
+    async def body(vms: WorkVms) -> None:
+        vm, _said = await failed_late(world, vms)
+        assert len(await stored(vms)) == 1
+        fresh = await restarted(vms)
+        assert await fresh.delete(vm, reason="released")
+        assert (await stored(fresh), fresh.volumes.unheard) == ([], {})
+
+    world.run(body)
+    assert not any("unheard_store_failed" in line for line in world.logs)
+
+
+@pytest.mark.parametrize("fails", ["once", "whole-call"])
+def test_a_first_read_of_the_store_that_fails_is_tried_again(
+    world: World, monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    """Review 2 of #4909: the call goes on. The next try within it still finds the failure; when none does, the volume
+    opens, and a later read drops the failure from before that."""
+
+    async def body(vms: WorkVms) -> None:
+        _vm, said = await failed_late(world, vms)
+        fresh, kit = await restarted(vms), records.unheard_read
+
+        async def broken(*_args: Any, **_options: Any) -> Any:
+            if fails == "once":
+                monkeypatch.setattr(records, "unheard_read", kit)
+            raise ConnectionError("no store")
+
+        monkeypatch.setattr(records, "unheard_read", broken)
+        if fails == "once":
+            assert await answered(fresh, "workvm_exec", RUN) == said
+        else:
+            await fresh.call(None, session(), "workvm_exec", RUN)
+            assert len(await stored(fresh)) == 1
+            monkeypatch.setattr(records, "unheard_read", kit)
+            await fresh.call(None, session(), "workvm_exec", RUN)
+        assert (await stored(fresh), fresh.volumes.unheard) == ([], {})
+
+    world.run(body)
+    assert len(world.started) == 1
+    assert any("unheard_store_failed error=ConnectionError" in line for line in world.logs)
+
+
 @pytest.mark.parametrize("write", ["in-flight", "slow", "committed-then-lost"])
 def test_a_volume_that_opens_while_its_failure_is_written_leaves_nothing(
     world: World, monkeypatch: pytest.MonkeyPatch, write: str
