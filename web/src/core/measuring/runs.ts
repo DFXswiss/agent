@@ -4,9 +4,11 @@
 //
 // - `rereadRuns`: the pages of `loadRuns` a shown list needs to be current.
 // - `loadRuns`: `GET /v1/orgs/{org}/measuring-runs` - one page of runs, the newest first, the repositories a run can be
-//   started for, the setting, without which no run starts, and the newest nights without a run.
+//   started for, the setting, without which no run starts, the newest nights without a run, and the rows of develop that
+//   are about to be too old and need a person.
 // - `loadNights`: the same read, one page of the nights in which a measured repository got no run, with the reason,
 //   the newest or the oldest first.
+// - `loadGivenUp`: the same read, one page of the rows that need a person, the first too old first.
 // - `startRuns`: `POST /v1/orgs/{org}/measuring-runs` - one repository or every one; a run under way is joined.
 // - `stopRun`: `POST …/measuring-runs/{id}/stop`; `saveSetting`: `PUT /v1/orgs/{org}/measuring-setting`.
 //
@@ -24,14 +26,16 @@ export const UNDER_WAY: ReadonlySet<RunState> = new Set(['listing', 'measuring',
 /** Free memory of every device while nobody chose another share, as in the agent tool. */
 export const FREE_PERCENT = 30;
 export const FREE_PERCENT_MAX = 90;
-/** How many of the runs' VMs run at the same time, and with how many cores: by the hub's name of each bound the value it
- *  begins with, as the hub sets it by itself, and the least and the largest one it takes. A run may need a VM of 16
- *  cores, so fewer in all would leave its rows unmeasured. */
+/** How many of the runs' VMs run at the same time, with how many cores, and how many hours before a row of develop is
+ *  too old the hub renews it: by the hub's name of each number the value it begins with, as the hub sets it by itself,
+ *  and the least and the largest one it takes. A run may need a VM of 16 cores, so fewer in all would leave its rows
+ *  unmeasured. */
 export const BOUNDS = {
   device_vms: { first: 2, min: 1, max: 4 },
   device_cores: { first: 4, min: 1, max: 6 },
   total_vms: { first: 8, min: 1, max: 32 },
   total_cores: { first: 24, min: 16, max: 64 },
+  renew_hours: { first: 24, min: 4, max: 48 },
 } as const;
 export type Bound = keyof typeof BOUNDS;
 export const BOUND_NAMES = Object.keys(BOUNDS) as readonly Bound[];
@@ -42,10 +46,19 @@ export interface Measured {
   readonly alias: string | null;
 }
 
+/** A run under way that stands still: since when nothing moved it, when the hub noticed, and why as far as it knew then.
+ *  The hub reads the reason that one time, so it says nothing about a later moment. */
+export interface Standstill {
+  readonly since: string;
+  readonly at: string;
+  readonly reason: string;
+}
+
 export interface Run extends Measured {
   readonly id: string;
   readonly head: string;
-  /** The night the hub's clock started it for, null for a start by hand. */
+  /** The night the hub's clock started it for, null for a start by hand; null as `startedBy` as well for a run the hub
+   *  started to renew rows before they are too old. */
   readonly night: string | null;
   readonly startedBy: string | null;
   readonly state: RunState;
@@ -55,6 +68,8 @@ export interface Run extends Measured {
   readonly number: number | null;
   readonly createdAt: string;
   readonly endedAt: string | null;
+  /** Null while it moves, once it ended, and from a hub that names none. */
+  readonly stands: Standstill | null;
   readonly vms: Readonly<Record<'waiting' | 'placed' | 'done' | 'unfinished', number>>;
   readonly rows: Readonly<Record<'total' | 'passed' | 'failed', number>>;
 }
@@ -80,6 +95,34 @@ export interface Setting {
   readonly bounds: Readonly<Record<Bound, number>>;
 }
 
+export const LISTS = ['test-results', 'response-times'] as const;
+
+/** The reason of a row whose new result waits in an open pull request for its merge. */
+export const TO_MERGE = 'to_merge';
+
+/** A row of develop that needs a person: when it is too old, and either `TO_MERGE` or how many runs tried to renew it
+ *  and why the last one failed. */
+export interface GivenUpRow extends Measured {
+  readonly list: (typeof LISTS)[number];
+  readonly entry: string;
+  readonly dueAt: string;
+  readonly tries: number;
+  readonly reason: string;
+  /** The open pull request with the new result. */
+  readonly number: number | null;
+}
+
+/** How many such rows there are, and the first ones that are too old. */
+export interface GivenUp {
+  readonly total: number;
+  readonly rows: readonly GivenUpRow[];
+}
+
+/** One page of them; `next` is the place of the page after it. */
+export interface GivenUpPage extends GivenUp {
+  readonly next: string | null;
+}
+
 export interface RunPage {
   readonly runs: readonly Run[];
   readonly next: string | null;
@@ -89,6 +132,7 @@ export interface RunPage {
   readonly nights: readonly Night[];
   /** Whether the hub has more of them. */
   readonly moreNights: boolean;
+  readonly givenUp: GivenUp;
 }
 
 /** What a start gave for one repository: the run that began, the one under way (`joined`), or why there is none. */
@@ -132,6 +176,11 @@ function measured(found: Json): Measured {
   return named.repo === null && named.alias === null ? invalid() : named;
 }
 
+function standstill(value: unknown): Standstill {
+  const found = record(value);
+  return { since: str(found.since), at: str(found.at), reason: str(found.reason) };
+}
+
 function run(value: unknown): Run {
   const found = record(value);
   const state = RUN_STATES.find((name) => name === found.state);
@@ -147,14 +196,34 @@ function run(value: unknown): Run {
     number: orNull(found.number, count),
     createdAt: str(found.created_at),
     endedAt: orNull(found.ended_at, str),
+    stands: orNull(found.stands ?? null, standstill),
     vms: counts(found.vms, ['waiting', 'placed', 'done', 'unfinished']),
     rows: counts(found.rows, ['total', 'passed', 'failed']),
   };
 }
 
+/** A hub from before the renewal names no hours; the ones it will begin with stand for them. */
 function setting(value: unknown): Setting {
-  const found = record(value);
+  const found = { renew_hours: BOUNDS.renew_hours.first, ...record(value) } as Json;
   return { taskId: uuid(found.task_id), freePercent: count(found.free_percent), bounds: counts(found, BOUND_NAMES) };
+}
+
+/** The rows that need a person of an answer; a hub from before the renewal names none. */
+function givenUp(value: unknown): GivenUp {
+  const found = record(value ?? { total: 0, rows: [] });
+  const rows = list(found.rows).map((item): GivenUpRow => {
+    const row = record(item);
+    return {
+      ...measured(row),
+      list: LISTS.find((name) => name === row.list) ?? invalid(),
+      entry: str(row.entry),
+      dueAt: str(row.due_at),
+      tries: count(row.tries),
+      reason: str(row.reason),
+      number: orNull(row.number, count),
+    };
+  });
+  return { total: count(found.total), rows };
 }
 
 /** The name a repository is started by: `owner/name`, else its alias (one of both is there, `measured`). */
@@ -186,6 +255,7 @@ export async function loadRuns(context: TasksContext, org: string, before?: stri
     setting: orNull(body.setting, setting),
     nights,
     moreNights: next !== null,
+    givenUp: givenUp(body.given_up),
   };
 }
 
@@ -204,6 +274,14 @@ export function loadNights(
     }).toString();
     return nightsOf(record(await context.client.request('GET', `${path(org)}${params === '' ? '' : `?${params}`}`)));
   });
+}
+
+/** One page of the rows that need a person; `from` is the `next` of the page before. */
+export async function loadGivenUp(context: TasksContext, org: string, from: string | null): Promise<GivenUpPage> {
+  const query = from === null ? '' : `?${new URLSearchParams({ given_from: from }).toString()}`;
+  const body = record(await context.client.request('GET', `${path(org)}${query}`));
+  const next = orNull(body.next_given_from ?? null, count);
+  return { ...givenUp(body.given_up), next: next === null ? null : String(next) };
 }
 
 /** The newest page read again, with the pages after it as far as a run shown under way (`shown`) stands on one of them:
@@ -254,7 +332,7 @@ export async function stopRun(context: TasksContext, org: string, id: string): P
   await context.client.request('POST', `${path(org)}/${encodeURIComponent(id)}/stop`, { body: {} });
 }
 
-/** The numbers of the setting by the hub's names: the share of each device's VM memory the VMs leave free, their bounds. */
+/** The numbers of the setting by the hub's names: the share of each device's VM memory the VMs leave free, `BOUNDS`. */
 export type Numbers = Readonly<Record<'free_percent' | Bound, number>>;
 
 /** Names the task the runs' VMs belong to and the numbers a person changed: the hub keeps every other one as it is by

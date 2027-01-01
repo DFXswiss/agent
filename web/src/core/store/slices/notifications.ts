@@ -63,6 +63,10 @@ export const NOTIFICATION_KINDS = [
   'automation.notice',
   // an open deploy request waits for the person's approval (ADR-849 section 7), once per request and person
   'deploy.attention',
+  // a measuring run of the organization stands still, to the person of its task (ADR-2852), once per standstill
+  'measuring.standstill',
+  // the hub cannot merge for a workgroup without the merge rules of its newest settings (ADR-1316 D-7), to the admins
+  'workgroup.merge_constraints',
 ] as const;
 
 /** The notification kinds of milestones (ADR-1049 section 4): detail `{milestone, seq}`, target `milestone`. */
@@ -117,6 +121,8 @@ export const TARGET_IDS: Readonly<
   milestone: ['org', 'milestone'],
   // the approval page of an open deploy request (ADR-849 section 7)
   deploy: ['org', 'deploy_target', 'request'],
+  // the page of the measuring runs (ADR-2852)
+  measuring: ['org'],
 };
 
 /** One row (`notification_row` of `contracts/api/objects.json`). */

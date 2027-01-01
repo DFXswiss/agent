@@ -13,6 +13,11 @@
       "number": null,
       "created_at": "2026-12-26T12:00:00.000Z",
       "ended_at": null,
+      "stands": {
+        "since": "2026-12-26T12:40:00.000Z",
+        "at": "2026-12-26T14:55:00.000Z",
+        "reason": "not_placed"
+      },
       "vms": {
         "waiting": 1,
         "placed": 1,
@@ -49,6 +54,33 @@
     "device_vms": 2,
     "device_cores": 4,
     "total_vms": 8,
-    "total_cores": 24
-  }
+    "total_cores": 24,
+    "renew_hours": 24
+  },
+  "given_up": {
+    "total": 2,
+    "rows": [
+      {
+        "repo": "example-org/example-repo",
+        "alias": null,
+        "list": "test-results",
+        "entry": "repository/contracts",
+        "due_at": "2026-12-27T00:20:48.000Z",
+        "tries": 3,
+        "reason": "no_room",
+        "number": null
+      },
+      {
+        "repo": "example-org/example-repo",
+        "alias": null,
+        "list": "response-times",
+        "entry": "GET /v1/examples",
+        "due_at": "2026-12-27T06:10:00.000Z",
+        "tries": 0,
+        "reason": "to_merge",
+        "number": 42
+      }
+    ]
+  },
+  "next_given_from": null
 }

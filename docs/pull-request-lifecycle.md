@@ -365,6 +365,7 @@ Left out are only the runs of the workflows the trusted `.github/pr-guard.json` 
 A run of an ignored workflow is left out also when GitHub links it only to another pull request, such as one stacked on this branch.
 Left out as well is a run GitHub concluded `skipped` of a workflow the base branch no longer has: an older branch still starts it ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-31).
 It stays a check when the pull request changes that file itself, when the trusted file names the workflow as required, conditional or light, when a check run or another workflow run in its check suite is not skipped, when the base's workflows, the changed files or the complete lists of the runs do not read, and when the base has the workflow again before the hub finished its reading.
+It also stays one when GitHub's list of the run's jobs does not prove each check run of the suite to be such a job, since a workflow can write a check run into the suite of another.
 A head with nothing but such runs does not pass (`none`), and workflow runs that do not read keep `failure`.
 The hub merges with the method the base allows (a merge commit, else a squash; DFXswiss/agent: a squash) and tells the task's session when it merged, when its merge executor refused the merge (GitHub's rules, a stale head, the workgroup's criteria or a person's cancel), and why a finished head cannot be merged.
 When a finished head has no run of its light checks, the hub has the CI gate started once for that head and merges once they are green.
@@ -415,6 +416,8 @@ While it is off, the rules above hold as written.
   A rule of `main` can only demand that the release gate passed, and it counts from the next build of the pull request's facts on, within minutes.
   A rule never lets the hub merge by itself what does not come from an admin: such a pull request still waits `not_admin`, except a rules pull request an admin of the repository released.
   No rule releases a pull request that changes a rules document either.
+- **An admin may release one pull request, or one task with every pull request of it, from the wait for Review 2**: what this release does and where it is set is in the same section alone.
+  Like a rule it lets nothing merge that waits `not_admin`, `rules_release` or for another condition of this page.
 - **Where Review 2 follows the merge**, the hub takes the draft out of draft once its checks passed.
   Review 2 stays mandatory for the same head, and what it finds after the merge is repaired in one follow-up pull request.
 - **A person still holds a merge back**, each with a reason the pull request's page shows: the merge freeze of the organization, `off` on the pull request, the workgroup's switch, and the draft hold (a person sets the pull request back to draft).

@@ -1,8 +1,8 @@
 """U-HUB-personacts (timing, ADR-3726, ADR-3819, ADR-1191): every request of a person's acts on GitHub and every
-statement of its jobs stays within 100 ms on every single call, in the hub's process on a real PostgreSQL: the page's
-read, also of a release, the act itself, one act alone, the name of the account and the one GitHub named, the central
-executor's question and its answer, the release page with what the person may do, the release approval that carries the
-act, and the approval that rolls out a release merged on GitHub.
+statement of its jobs stays within the maximum on every single call, in the hub's process on a real PostgreSQL: the
+page's read, also of a release, the act itself, one act alone, the name of the account and the one GitHub named, the
+central executor's question and its answer, the release page with what the person may do, the release approval that
+carries the act, and the approval that rolls out a release merged on GitHub.
 
 Volume: `ROWS` pull requests of the measured repository with their mirrored rows, `ROWS` acts of the organization, a
 tenth of them on the measured pull request, each with its answered device request, `MEMBERS` members of the organization
@@ -169,7 +169,7 @@ def _within(measured: dict[str, list[float]]) -> None:
 
 
 @pytest.mark.timing
-def test_every_request_of_an_act_stays_below_100_ms(
+def test_every_request_of_an_act_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     acts = Acts(checkpoints)
@@ -242,7 +242,7 @@ def test_every_request_of_an_act_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_every_request_of_an_act_outside_the_kept_repositories_stays_below_100_ms(
+def test_every_request_of_an_act_outside_the_kept_repositories_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The ask for a read, the page, the act an agent asks for - its first refusal, the person's confirmation with the
@@ -335,7 +335,53 @@ def test_every_request_of_an_act_outside_the_kept_repositories_stays_below_100_m
 
 
 @pytest.mark.timing
-def test_the_open_confirmations_of_acts_stay_below_100_ms(
+def test_the_release_of_rules_documents_stays_below_the_maximum(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An admin's release (ADR-4767) beside the kept releases of every other pull request and of older heads of the
+    measured one, each time the first of its head, the same one again, and one refused for the missing right."""
+    acts = Acts(checkpoints, role="admin")
+    more = f"""
+INSERT INTO hub.rules_release (id, org_id, repo_id, number, head_sha, person_id, account_id, role_read_at, released_at)
+SELECT {V7}, %(org)s, %(repo)s, CASE WHEN n %% 10 = 0 THEN %(number)s ELSE %(first)s + n END,
+  md5(n::text) || repeat('0', 8), %(user)s, %(account)s, %(now)s, %(now)s FROM generate_series(1, %(rows)s) n
+"""
+    _seed(checkpoints, owner, migrated_db, acts.device, more=FACTS + ";" + more)
+    quiet(migrated_db, "hub.core_pull_facts", "hub.rules_release")
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || jsonb_build_object('rules_files', 'only') WHERE number = %s",
+        (NUMBER,),
+    )
+    timer = _timer(checkpoints, monkeypatch)
+    # written out: `scripts/measure_response_time.py` finds the test by it
+    address = f"/v1/orgs/{acts.org}/pulls/DFXswiss/services/{NUMBER}/rules-release"
+    heads = itertools.count(1)
+    current: dict[str, Any] = {}
+
+    def moved() -> None:
+        current["head"] = f"{next(heads):040x}"
+        for table in ("core_pull", "core_pull_facts"):
+            owner.execute(f"UPDATE hub.{table} SET head_sha = %s WHERE number = %s", (current["head"], NUMBER))
+
+    def given() -> None:
+        sent = acts.writer.browser.post(address, json={"head_sha": current["head"]})
+        assert sent.status_code == 200, sent.text
+
+    def refused() -> None:
+        sent = acts.writer.browser.post(address, json={"head_sha": current["head"]})
+        assert sent.json()["detail"] == {"reason": rights.MISSING}, sent.text
+
+    measured = {
+        "POST rules-release": _measure(timer, given, moved),
+        "POST rules-release (again)": _measure(timer, given),
+    }
+    owner.execute("UPDATE hub.github_right SET role = 'write' WHERE account_id = %s", (ACCOUNT,))
+    measured["POST rules-release (no admin)"] = _measure(timer, refused)
+    _within(measured)
+
+
+@pytest.mark.timing
+def test_the_open_confirmations_of_acts_stay_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The person's list full of acts, each as long as the contract lets it be: as the browser reads it and as one
@@ -388,7 +434,7 @@ def test_the_open_confirmations_of_acts_stay_below_100_ms(
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_jobs_stays_below_100_ms(
+def test_every_statement_of_the_jobs_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     release = Release(checkpoints)
@@ -456,7 +502,7 @@ def test_every_statement_of_the_jobs_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_the_page_of_a_release_stays_below_100_ms(
+def test_the_page_of_a_release_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The person's acts on `staging` -> `main` of DFXswiss/agent, read and asked for: beside the others these answers
@@ -489,7 +535,7 @@ def test_the_page_of_a_release_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_every_request_of_a_release_a_person_gives_stays_below_100_ms(
+def test_every_request_of_a_release_a_person_gives_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     release = Release(checkpoints, confirmed=True)

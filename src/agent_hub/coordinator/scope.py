@@ -11,8 +11,9 @@ pass judges none; what is said of records below is the form such a scope has in 
   with the mode on whose state is at the pull request's current head (not `done` or `closed`), with no scope yet, no
   Review 1 comment of the head, and an earlier head with a clean Review 1 of the pull request's author
   (`carry.candidates`: the last reviewed head). A head whose Review 1 the hub carried over is scoped too: when its light
-  checks do not start, it gets its own Review 1 (`machine.State.own_review1`), and that job names the scope. Each pass
-  goes on after the last task it looked at.
+  checks do not start, it gets its own Review 1 (`machine.State.own_review1`), and that job names the scope. A pass
+  reads the driver states of at most `carry.LOOKED` tasks, also when all of them have their scope already. Each pass
+  goes on after the last task the pass before looked at, so every task is looked at in turn.
 - **Findings** (`findings`): the review comments with defects on other heads of the pull request since that Review 1,
   newest first, at most `FINDINGS_MAX` - a Review 2 that found defects, or a record a person posted; Review 1 posts only
   clean records, so its findings went to the session in the review job and are fixed in the head. Only rows with a
@@ -32,8 +33,9 @@ pass judges none; what is said of records below is the form such a scope has in 
   (`cut`), when more than `FILES_MAX` files are touched (`wide`), or when a read failed (`unread`). A read the budget
   holds ends the pass; a transient failure records nothing, so the next pass reads again.
 - **Kept** (`keep`): in the mode's driver state of the task (`machine.State.scope`), only while the state is still at
-  the judged head and has no scope; the history of `hub.task_mode` keeps every earlier state (E-66). Paths, counts,
-  SHAs and comment IDs only (E-67).
+  the judged head of exactly the judged pull request and has no scope: two pull requests of a task may have the same
+  head, and the findings and the base are those of one of them; the history of `hub.task_mode` keeps every earlier
+  state (E-66). Paths, counts, SHAs and comment IDs only (E-67).
 - **Measured**: the driver state's history holds per later head the scope with `interdiff_lines` and `own_lines`, the
   job names the scope, and the Review 1 comment of a scoped round carries the line of `texts.SCOPE_LINE`; the cost of a
   Review 1 run is the usage of the review session the job starts (ADR-1476, "Measurement").
@@ -59,7 +61,7 @@ from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.sessions.taskstate import TaskRow
 
 from . import carry, store
-from .failing import readable
+from .failing import apart, readable
 from .machine import FULL, SCOPED, Found, Scope
 
 Connection = psycopg.Connection[Any]
@@ -73,8 +75,9 @@ REASONS = (CUT, WIDE, UNREAD)
 _DUE = (
     carry.TASK_PULL + " AND tm.driver_state->>'step' NOT IN ('done', 'closed')"
     " AND coalesce(tm.driver_state->'scope', 'null'::jsonb) = 'null'::jsonb"
-    " ORDER BY tm.task_id LIMIT %s"
+    " AND tm.task_id = ANY(%s) ORDER BY tm.task_id LIMIT %s"
 )
+"""The tasks of `due` among those of the pass (`carry.LOOKED`), in turn by their IDs after the last one looked at."""
 _FINDINGS = (
     "SELECT comment_id FROM hub.core_review WHERE repo_id = %s AND number = %s AND result = 'defects'"
     " AND comment_id IS NOT NULL AND head_sha IS DISTINCT FROM %s AND at >= %s"
@@ -96,6 +99,7 @@ class Due:
 
     task_id: UUID
     repo: str
+    number: int
     base: str
     head: str
     reviewed: carry.Candidate
@@ -125,10 +129,12 @@ def due(
     connection: Connection, limit: int = carry.PER_PASS, after: UUID = store.FIRST, *, records: bool = False
 ) -> tuple[list[Due], UUID]:
     """The due tasks among at most `limit` tasks from the one after `after` on (module docstring, "Due"), and where the
-    next pass goes on: after the last task looked at when `limit` were looked at, else from the first. With `records`
-    (the switch `records_decide`) the reviewed head and the findings come from the review records."""
+    next pass goes on: after the last task looked at when `limit` were looked at, else after the last of the
+    `carry.LOOKED` tasks of the pass, and from the first when no more follow. With `records` (the switch
+    `records_decide`) the reviewed head and the findings come from the review records."""
     found: list[Due] = []
-    rows = connection.execute(_DUE, (store.MODE, after, limit)).fetchall()
+    looked = store.following(connection, carry.LOOKED, after)
+    rows = connection.execute(_DUE, (store.MODE, after, looked, limit)).fetchall() if looked else []
     for row in rows:
         task_id, _state, repo, repo_id, number, head, base, author, org_id = row
         own = {int(run[0]) for run in connection.execute(carry.OWN[records], (repo_id, number, head)).fetchall()}
@@ -138,8 +144,10 @@ def due(
         since = cast(datetime, reviewed.at)
         noted = () if records else findings(connection, repo_id, number, head, since)
         kept = record_findings(connection, repo_id, number, head, since) if records else ()
-        found.append(Due(cast(UUID, task_id), str(repo), str(base), head, reviewed, noted, org_id, kept))
-    return found, cast(UUID, rows[-1][0]) if len(rows) == limit else store.FIRST
+        found.append(Due(cast(UUID, task_id), str(repo), int(number), str(base), head, reviewed, noted, org_id, kept))
+    if len(rows) == limit:
+        return found, cast(UUID, rows[-1][0])
+    return found, looked[-1] if len(looked) == carry.LOOKED else store.FIRST
 
 
 def _scope(item: Due, outcome: str, at: Any, **kept: Any) -> Scope:
@@ -227,14 +235,14 @@ async def judge(app: GitHubApp, item: Due, now: datetime) -> Scope | None:
     return scoped(item, files, (own, reviewed_own), (_merge_base(theirs), _merge_base(mine)), now)
 
 
-def keep(connection: Connection, task_id: UUID, head: str, found: Scope, now: datetime) -> bool:
-    """Keep the scope in the task's driver state while it is at `head` and has none (module docstring, "Kept"); whether
-    it changed. A row another transaction holds is left to the next pass."""
+def keep(connection: Connection, task_id: UUID, at: tuple[str, int, str], found: Scope, now: datetime) -> bool:
+    """Keep the scope in the task's driver state while it is `at` the judged repository, number and head and has none
+    (module docstring, "Kept"); whether it changed. A row another transaction holds is left to the next pass."""
     row = connection.execute(store.ROW, (task_id, store.MODE)).fetchone()
     if row is None:
         return False
     state = readable(row[0])  # None: the coordinator's own pass counts and shows it; the other tasks' scopes go on
-    if state is None or state.head != head or state.scope is not None:
+    if state is None or (state.repo, state.number, state.head) != at or state.scope is not None:
         return False
     after = replace(state, scope=found)
     kept = store.with_others(row[0], after.json(now))  # the other open pull requests' states stay
@@ -249,7 +257,8 @@ _after: list[UUID] = [store.FIRST]
 
 
 async def judge_due(context: Any, app: GitHubApp) -> int:
-    """One pass of scopes in the reader's pass (module docstring, "Due"); the number of tasks it changed."""
+    """One pass of scopes in the reader's pass (module docstring, "Due"); the number of tasks it changed. A task whose
+    scope cannot be kept stops no other one (`failing.apart`); a later pass judges it again."""
     switches = context.config.features
     if not switches.enabled(COORDINATOR_REVIEW1_SCOPE) or switches.enabled(RECORDS_DECIDE):
         return 0  # while the records decide no job carries a scope (ADR-3099)
@@ -268,6 +277,6 @@ async def judge_due(context: Any, app: GitHubApp) -> int:
         scope = await judge(app, item, now)
         if scope is None:
             continue
-        with transaction(context.pool) as connection:
-            kept += keep(connection, item.task_id, item.head, scope, now)
+        with apart("review scope", item.task_id), transaction(context.pool) as connection:
+            kept += keep(connection, item.task_id, (item.repo, item.number, item.head), scope, now)
     return kept

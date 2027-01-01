@@ -89,7 +89,7 @@ def test_the_states_blockers_and_actors_of_a_row_are_those_of_the_contract() -> 
     assert tuple(row["next"]["enum"]) == facts.NEXT
     asked = json.loads(CONTRACT.with_name("pulls-open-all.request.json").read_text())["properties"]
     assert tuple(asked["state"]["enum"]) == every.STATES
-    assert asked["form"]["enum"] == [every.FORM]
+    assert tuple(asked["form"]["enum"]) == every.FORMS
     assert tuple(asked["next"]["enum"]) == facts.NEXT
 
 
@@ -100,6 +100,7 @@ def test_the_states_blockers_and_actors_of_a_row_are_those_of_the_contract() -> 
         (Next("owner", "merge", "owner"), {"ready": True}, "person"),
         (Next("idle", "person_wait"), {"ready": True}, "person"),
         (Next("idle", "person_asked"), {}, "person"),
+        (Next("idle", "session_asked"), {}, "session"),
         (Next("idle", "not_led"), {"ready": True}, "merge"),
         (Next("waiting", "merge_pending", "hub"), {}, "merge"),
         (Next("running", "fix_review", "session", SUB), {}, "session"),
@@ -147,7 +148,7 @@ def test_what_the_hub_reads_by_itself_is_awaited_and_no_rest() -> None:
             assert shown(found) == ("waiting", step, awaits, None, None)
             assert nextstep.actor(found.json(NOW), ready=False, release=False, task=pull.task) == "ci"
             assert derive(pull, kept, None, NOW).kind == "idle"
-    # what is missing stays named: checks nobody started, a job nobody works on, a finished head's wait for a person
+    # what is missing stays named: checks that are held, a job nobody works on, a finished head's wait for a person
     held = state("checks", ago(minutes=5), wait_reason="checks_held")
     assert derive(Pull(HEAD, awaits="checks"), held, None, NOW).step == "checks_held"
     resting = derive(Pull(HEAD, awaits="checks"), job("fix_review", ago(minutes=20)), None, NOW)
@@ -240,7 +241,8 @@ def test_the_state_the_blockers_and_what_a_head_waits_for_agree_for_every_head()
             assert (blockers - {"release"}, head.finished, head.awaits) == (set(), True, None), head
         elif head.state == "waiting":
             assert not head.broken, head
-            assert blockers - {"release"}, head
+            # a release names no missing review, since none is due for it (`shown._due`), so `release` may stand alone
+            assert head.release or blockers, head
         else:
             assert blockers & names[head.state], head
 
@@ -411,11 +413,19 @@ def test_a_decision_that_keeps_failing_is_the_next_step() -> None:
         task = failed(**{name: entry(3)})
         assert task.failure(store.key_of(REPO, 8), task.of(REPO, 8)) is not None
         assert task.failure(key, task.of(REPO, 7)) is None
+    # a state under a malformed key fails under that key: shown at the pull request the state names. Red before: nowhere
+    misnamed = {**state("checks", ago(minutes=5)), "number": 9}
+    lost = Task({**kept, failing.FAILED: {"no number": entry(3, "ValueError")}}, {"no number": misnamed})
+    found = lost.failure(store.key_of(REPO, 9), lost.of(REPO, 9))
+    assert found == failing.Shown("ValueError", format_time(since))
+    assert lost.failure(key, lost.of(REPO, 7)) is None
 
 
 def test_every_word_of_the_machine_and_of_the_reader_is_a_step() -> None:
-    """A word added to one of them fails here until it is in `STEPS`, the contract and the client's texts."""
-    words = {*machine.KINDS, *machine.WAITS, *reads.READ_REASONS}
+    """A word added to one of them fails here until it is in `STEPS`, the contract and the client's texts. `turn_hung`
+    is none: it names why a session was started, in the audit alone (contracts/changes/ADR-4700.md)."""
+    jobs = set(machine.JOB_REASONS) - {machine.TURN_HUNG}
+    words = {*machine.KINDS, *machine.WAITS, *jobs, *reads.READ_REASONS}
     assert sorted(words - set(nextstep.STEPS)) == []
     assert sorted(set(nextstep.STEPS) - words) == sorted(nextstep.OWN)
 
@@ -521,9 +531,35 @@ def test_a_job_that_waits_for_the_end_of_a_turn_says_so() -> None:
     at = ago(hours=1)
     kept = state("conflict", at, order=order("conflict", at, parked=True))
     waits = derive(Pull(HEAD), kept, None, NOW, main=session(state="working"))
-    assert shown(waits) == ("waiting", "other_job", "session", *times(at, None))
+    assert shown(waits) == ("waiting", "parked", "session", *times(at, None))
     for main in (None, session()):
         assert shown(derive(Pull(HEAD), kept, None, NOW, main=main))[:2] == ("idle", "conflict")
+
+
+@pytest.mark.parametrize("held", machine.TAKE_HOLDS)
+def test_a_job_its_session_does_not_take_says_what_keeps_the_hub_from_replacing_it(held: str) -> None:
+    """ADR-4700: also while that session is in a turn, which hangs; other work on the pull request still shows."""
+    at = ago(hours=2)
+    kept = state("review_1", at, order=order("review_1", at, held=held))
+    waits = ("waiting", held, "hub", *times(at, None))
+    assert shown(derive(Pull(HEAD), kept, None, NOW, main=session())) == waits
+    main = session(state="working")
+    hangs = Live("session", main.id, at)
+    assert shown(derive(Pull(HEAD), kept, hangs, NOW, main=main)) == waits
+    assert derive(Pull(HEAD), kept, Live("test_run", OP, at), NOW, main=main).kind == "running"
+
+
+def test_a_review_without_a_device_waits_for_one() -> None:
+    """ADR-4700: it was shown as a review that runs."""
+    at, live = ago(hours=6), Live("review", REVIEW, ago(hours=6))
+    for kept in (
+        state("review_1", at, wait_reason="review_waits_device", held_run=1),
+        job("review_1", at, wait_reason="review_waits_device"),
+    ):
+        assert shown(derive(Pull(HEAD), kept, live, NOW)) == (
+            *("waiting", "review_waits_device", "review"),
+            *times(at, None),
+        )
 
 
 def test_an_order_nobody_took_in_time_is_idle() -> None:
@@ -576,6 +612,20 @@ def test_a_delivered_job_nobody_works_on_is_idle(minutes: int, given: Session | 
             machine.FIX_WAIT,
         ),
         ("done", {"wait_reason": "earlier_open"}, "hub", ago(minutes=5), None),
+        (
+            "checks",
+            {"wait_reason": "heavy_queue", "queued_since": format_time(ago(hours=2))},
+            "hub",
+            ago(hours=2),
+            None,
+        ),
+        (
+            "checks",
+            {"wait_reason": "base_red", "base_since": format_time(ago(hours=2))},
+            "hub",
+            ago(hours=2),
+            machine.CHECKS_WAIT,
+        ),
         ("done", {"wait_reason": "ready_pending"}, "hub", ago(minutes=5), None),
         ("done", {"wait_reason": "merge_pending"}, "hub", ago(minutes=5), None),
         ("done", {"wait_reason": "other_job"}, "hub", ago(minutes=5), None),
@@ -648,6 +698,12 @@ def test_a_session_busy_with_another_pull_request_is_what_it_waits_for() -> None
         (state("review_1", ago(minutes=5), wait_reason="checks_held"), "checks_held", ago(minutes=5), None),
         (state("checks", ago(minutes=5), wait_reason="fork_head"), "fork_head", ago(minutes=5), None),
         (
+            job("ask", ago(minutes=10), wait_reason="session_asked"),
+            "ask",
+            ago(minutes=10),
+            ago(minutes=10) + machine.REVIEW_IDLE,
+        ),
+        (  # a state of before ADR-4700
             job("ask", ago(minutes=10), wait_reason="person_asked"),
             "ask",
             ago(minutes=10),
@@ -891,6 +947,16 @@ def test_a_job_of_a_workgroup_the_hub_does_not_lead_never_comes_again(kind: str,
     assert derive(led, finished, None, NOW).until is None
 
 
+def test_the_place_in_the_queue_is_shown_only_while_the_head_waits_for_its_turn() -> None:
+    since = ago(minutes=5)
+    queued = state("checks", since, wait_reason="heavy_queue", queued_since=format_time(since), queue_place=2)
+    assert derive(Pull(HEAD), queued, None, NOW).json(NOW)["place"] == 2
+    for value in (None, 0, True, "2"):
+        assert "place" not in derive(Pull(HEAD), {**queued, "queue_place": value}, None, NOW).json(NOW)
+    red = {**queued, "wait_reason": "base_red"}
+    assert "place" not in derive(Pull(HEAD), red, None, NOW).json(NOW)
+
+
 UNBOUNDED = {
     # it ends with the work or the pull request it waits for
     "work": "work of the session without a job of the machine",
@@ -899,6 +965,7 @@ UNBOUNDED = {
     "quick_checks": "a job of before ADR-3486, withdrawn at the next pass",
     "other_job": "the running turn of the session, or the job of another pull request",
     "earlier_open": "the merge of an earlier pull request",
+    "heavy_queue": "the job another pull request of the task has",
     # the hub's own next pass or read
     "head_unread": "the next pass of the machine",
     "not_read_yet": "the next read",
@@ -996,19 +1063,25 @@ def test_work_counts_for_the_pull_request_the_machine_ties_it_to() -> None:
 
 
 def test_the_work_around_a_job_is_what_the_machine_counts() -> None:
-    """A fixer tied to another pull request may be for the job (`store._may_work`); a review of another one never is.
-    Once it ended, it holds the job for `DELIVERY_BOUND`, and so does an operation of the pull request."""
+    """A subagent started for the job holds it before its first push (`store._may_work`), and for `DELIVERY_BOUND` once
+    it ended, as an operation of the pull request does. One tied to another pull request holds nothing (ADR-4700), and
+    neither does work tied to none."""
     key, elsewhere = store.key_of(REPO, 7), (SUB, REPO, 9, ago(minutes=50))
     kept = job("fix_review", ago(hours=1))
     main, none = session(moved=ago(minutes=40)), (False, None)
 
     def around(
-        *sessions: Session, operations: Any = (), checks: Any = none, rests: bool = True, reviews: bool = False
+        *sessions: Session,
+        operations: Any = (),
+        checks: Any = none,
+        rests: bool = True,
+        reviews: bool = False,
+        wrote: bool = False,
     ) -> Around:
         task = Task(kept, {}).with_work(
             operations,
             {item.id: item for item in (main, *sessions)},
-            [elsewhere],
+            [elsewhere] if wrote else [],
             [(REVIEW, REPO, 9, ago(minutes=20))],
             NOW,
         )
@@ -1016,6 +1089,9 @@ def test_the_work_around_a_job_is_what_the_machine_counts() -> None:
 
     fixer = session(SUB, "working", main=False, created_at=ago(minutes=55), moved=ago(minutes=30))
     assert around(fixer).live == Live(nextstep.SESSION, SUB, ago(minutes=30))
+    assert around(fixer, wrote=True).live is None
+    push = (MAIN, ago(minutes=2), None, "github.push", OP, ago(minutes=2))  # it may go to any pull request
+    assert around(operations=[push]).live is None
     assert around(fixer, rests=False) == Around()
     assert around(rests=False, checks=(True, NOW)) == Around(None, True, (NOW,))
     ended = around(session(SUB, main=False, created_at=ago(minutes=55), moved=ago(minutes=6)), checks=(True, NOW))
@@ -1026,7 +1102,7 @@ def test_the_work_around_a_job_is_what_the_machine_counts() -> None:
     assert around(review).live is None
     test_run = (MAIN, ago(minutes=20), ago(minutes=3), "test.run", OP, ago(minutes=20))
     assert around(operations=[test_run]).until == ago(minutes=3) + DELIVERY_BOUND
-    # the main session at work on something else ends no turn: the machine orders nothing meanwhile
+    # the turn of the main session on the job's pull request goes on: the machine orders nothing meanwhile
     busy = replace(main, state="working", moved=ago(minutes=20))
     assert around(busy).live == Live(nextstep.SESSION, MAIN, ago(minutes=20))
     # a delivered review job: the machine waits for the running turn too, and counts from the newest end alone
@@ -1329,7 +1405,12 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, date
             at + 10 * minute + machine.FIX_WAIT,
         ),
         "unread review beside another that runs": (
-            replace(unread, ci="success", helpers_read=True, helper_busy_since=at, reviewing_since=at),
+            replace(
+                replace(unread, review1=cases.clean(1, at - minute), ci="success"),
+                helpers_read=True,
+                helper_busy_since=at,
+                reviewing_since=at,  # after the result of Review 1, so it is none of that run
+            ),
             State(),
             0 * minute,
             "review2_unread",

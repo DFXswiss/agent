@@ -67,7 +67,7 @@ Release order of part 1, the hub alone:
    Way back: the previous hub; it never names the three tables, the two indexes serve no statement of it, and its occupancy and disk reservations count no image build.
 2. With the switch on, `agent_hub.scheduler.occupancy.counts` runs one statement more (`IMAGE_BUILDS`); with it off, none.
    All twelve request paths that count the occupancy have their own timing scenes with the switch off and on, listed in `contracts/changes/ML-05.md` and `tests/platform/hub/images/occupancy_switch.py`.
-   The entries V2, V7, V17, V23, V25, V33, V42, V48, M54, M71 and M-PR2142 of `docs/platform/hub-call-inventory` name their scenes; `PUT /v1/tasks/{task}/placement` has no entry, and its scene asserts every call within 100 ms, as the other four new scenes do.
+   The entries V2, V7, V17, V23, V33, M54, M71, M-PR2142 and M-PR4525 of `docs/platform/hub-call-inventory` name their scenes; `PUT /v1/tasks/{task}/placement` has no entry, and its scene measures every call, as the other four new scenes do.
    The scenes run in the heavy test runs of their directories (`tests/platform/heavy-suites.json`); `docs/platform/test-results.csv` holds the last result of each run, and figures of some scenes stand in V23 (switch off and on), V48 and M54 (switch off).
    The jobs that count it are no calls, as ADR-1191 section 3 says.
 3. Switch `central_images` on in one environment (one line of `features.json`).
@@ -178,6 +178,8 @@ start makes its VM.
 Do not move an instance away by
 hand: should it happen anyway, the runner deletes the VM's row at the next failed probe and rebuilds it
 (`vm.instance_missing`, `vm.rebuilt` in the log); the sessions continue from their checkpoints.
+A stopped VM has no probe: the runner notices its missing instance within a minute, in the next pass of task `vm-pool`.
+It believes no listing that names none of its instances (`vm.listing_implausible`): check the Lima home then.
 A lost VM without a waiting session is not rebuilt (`vm.rebuild_unneeded`).
 
 From the request until it is carried out the VM takes no new session, so new placements cannot keep it busy.
@@ -199,6 +201,7 @@ Activating a new golden marks the previous one `retired` at once.
 The daemon removes every retired golden that no VM
 references any more, 10 to 20 minutes after it became unused and never while an image build runs
 (`vm.golden_removed` in the log; `doctor` warns `golden_disk unused` while some wait).
+A golden that only long held stopped VMs keep is counted in the value of `doctor`'s `stopped_vms` (`goldens`, `golden_bytes`).
 `agent-runner image retire
 <version>` deletes one at once (refused while a VM references it, and `golden_current` for the ready one).
 

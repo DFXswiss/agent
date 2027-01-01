@@ -16,10 +16,11 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automerge import hubdecide, hubfacts, mirrored, standing, unchanged
+from agent_hub.automerge import basestate, hubdecide, hubfacts, mirrored, standing, unchanged
 from agent_hub.automerge.rules import gate
 from agent_hub.automerge.store import PROTECTED_PATHS
 from agent_hub.coordinator import light as platform_light
+from agent_hub.mergepolicy import inputs
 from agent_hub.merging import conditions, requests
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.pulls.told import TOLD
@@ -164,6 +165,33 @@ def test_the_facts_keep_how_far_no_run_of_the_head_is_missing(lane: Lane) -> Non
     lane.due()
     assert lane.build() == 0
     assert proven() == lane.scene.clock() - timedelta(seconds=mirrored.PROVEN_S)
+
+
+@pytest.mark.parametrize("lacks", ["created_at", "workflow_file"])
+def test_a_list_of_runs_the_mirror_cannot_give_is_proven_by_the_time_github_was_asked(lane: Lane, lacks: str) -> None:
+    """The ledger proves the workflow runs of the head, but the mirror lacks the time or the file of one, so the build
+    read them at GitHub. Red before: the older time of the ledger stood for GitHub's answer and held the recovery of a
+    lost start back."""
+    lane.due()
+    lane.build()
+    lane.due()
+    lane.build()
+    lane.scene.execute(f"UPDATE hub.gh_workflow_run SET {lacks} = NULL")
+    behind = 600
+    lane.scene.clock.advance(behind + 300)
+    lane.scene.healthy(ahead=-behind)
+    lane.stored.reconciled(lane.scene.clock())
+    lane.changed()
+    held = lane.scene.held()
+    assert held.head is not None
+    assert held.head.flows
+    assert held.answer(f"/repos/{STORED}/actions/runs", (("head_sha", HEAD),)) is None
+    assert held.proven_at < lane.scene.clock() - timedelta(seconds=behind)
+    lane.github.known.clear()  # so an answer as before is counted too
+    lane.github.spent()
+    lane.build()
+    assert f"/repos/{REPO}/actions/runs" in lane.github.spent()
+    assert lane.stored.desk.rows("SELECT proven_at FROM hub.core_pull_facts") == [(lane.scene.clock(),)]
 
 
 def test_the_job_of_the_events_renews_the_same_way(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -424,6 +452,34 @@ def test_a_build_whose_base_moved_on_is_remembered_by_the_definition_at_the_prov
     assert hubfacts._seen(lane.stored.context, read, job, built, (at_tip, at_recorded), **named) is None
 
 
+def test_a_listing_of_the_default_branch_is_remembered_only_beside_the_base_s_own(lane: Lane) -> None:
+    """The base is `develop`, the default branch `main`. Red before for the first: the listing at the tip of `main`
+    stood on nothing."""
+    lane.ready()
+    lane.branch("main", NEXT)
+    held, clock = lane.scene.held(), lane.scene.clock
+    read = hubfacts.AppRead(lane.github, clock, settled=hubfacts.SETTLED)  # type: ignore[arg-type]
+    asyncio.run(read.get(f"/repos/{STORED}/pulls/{NUMBER}"))
+    pull = SimpleNamespace(full_name=STORED, number=NUMBER, coordinated=False, conflicted=False)
+    ruled: dict[str, Any] = {"gated": (), "repairing": (), "noticing": (), "verified_rows": False}
+    tips = {"develop": BASE, "main": NEXT}
+    job: Any = SimpleNamespace(held=held, pull=pull, tips=tips, at=clock(), fell_back=False, visual=(), **ruled)
+    built = hubfacts.Built(HEAD, "develop", {}, hubfacts.Checked(True))
+    used: Any = SimpleNamespace(settled=lambda *_: True, current=lambda _stood: True)
+    path = f"/repos/{held.repo}/contents/.github/workflows"
+    at_base, at_default, at_neither = (hubfacts.Ask("one", path, (("ref", sha),)) for sha in (BASE, NEXT, OWN))
+
+    def seen(*asks: hubfacts.Ask) -> Any:
+        return hubfacts._seen(lane.stored.context, read, job, built, asks, finished=False, used=used)
+
+    both = seen(at_base, at_default)
+    assert both is not None
+    assert both.tips == (("develop", BASE), ("main", NEXT))
+    assert seen(at_base).tips == (("develop", BASE),)
+    assert seen(at_default) is None  # the base was judged at another commit, which is the tip of `main`
+    assert seen(at_base, at_neither) is None
+
+
 def test_the_memory_is_bounded(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
     lane.ready()
     seen = unchanged.UNCHANGED.of((lane.stored.repo, NUMBER))
@@ -456,6 +512,67 @@ def test_a_merge_of_the_hub_builds_again_before_its_push_arrives(lane: Lane) -> 
     lane.branch("develop", NEXT)
     with lane.stored.desk.hub.pool.connection() as connection:
         assert standing.tips(connection, lane.stored.repo, lane.scene.clock())["develop"] == NEXT
+
+
+# ------------------------------------------------------------------------------------------------ what the base changed
+
+
+def covered(stored: Desk, monkeypatch: pytest.MonkeyPatch, **signed: Any) -> Lane:
+    """The builds of a pull request the hub takes the base into, while the merge executor is on: they read the head's
+    commit too, whose signature GitHub calls `signed` (`basestate`)."""
+
+    async def as_built(_read: Any, _repo: str, built: hubfacts.Built, **_named: Any) -> hubfacts.Built:
+        return built
+
+    monkeypatch.setattr(inputs, "enabled", lambda _switches: True)
+    monkeypatch.setattr(inputs, "with_inputs", as_built)
+    author = {**AUTHOR, "login": "dfx-agent[bot]"}
+    state = State(pull={"user": author}, comments=list(STATES["reviewed"].comments))
+    lane = Lane(Scene(stored, monkeypatch, state), monkeypatch)
+    lane.scene.execute("UPDATE hub.core_pull SET author = %s WHERE number = %s", author["login"], NUMBER)
+    lane.scene.execute(
+        "INSERT INTO hub.org_release_branches (org_id, set_at) SELECT org_id, now() FROM hub.core_repo WHERE id = %s"
+        " ON CONFLICT DO NOTHING",
+        str(stored.repo),
+    )
+    compared(lane.github.world, BASE)
+    lane.github.world.answers |= {
+        f"/repos/{REPO}/git/ref/heads/develop": {"object": {"sha": BASE}},
+        f"/repos/{REPO}/git/commits/{HEAD}": {
+            "sha": HEAD,
+            "parents": [{"sha": BASE}],
+            "author": {"email": None},
+            "verification": signed,
+        },
+    }
+    return lane
+
+
+def test_facts_with_the_state_of_the_base_are_renewed_without_a_request(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lane = covered(stored, monkeypatch, verified=True, reason="valid")
+    lane.ready()
+    state = lane.kept()[0][basestate.KEY]
+    assert (state["tip"], state["merge_base"], state["total"]) == (BASE, BASE, 0)
+    assert (state["parents"], state["verified"], state["by_app"]) == ([BASE], True, False)
+    for _ in range(3):
+        lane.due(75)
+        assert lane.build() == 0
+    assert lane.kept()[0][basestate.KEY] == state
+    lane.branch("develop", NEXT)  # the base moved: what it changed is read again
+    lane.due()
+    assert lane.build() > 0
+
+
+def test_a_signature_github_could_not_check_is_read_again(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    lane = covered(stored, monkeypatch, verified=False, reason="gpgverify_unavailable")
+    lane.ready()
+    assert lane.kept()[0][basestate.KEY] == {"unread": True}
+    lane.github.world.answers[f"/repos/{REPO}/git/commits/{HEAD}"]["verification"] = {"verified": True}
+    lane.due()
+    assert lane.build() > 0
+    assert lane.kept()[0][basestate.KEY]["verified"] is True
 
 
 # ------------------------------------------------------------------------------------------------ the requests

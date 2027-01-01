@@ -1,8 +1,8 @@
 """U-HUB-earlystop (timing, ADR-1191 sections 2 and 4; #2194): every parameterised read of the early-stop check stays
-below 100 ms in every execution, also in a generic plan, at the volume of a hub that has run the check for a long time -
-the pattern of `tests/platform/hub/movedtarget/test_movedtarget_plan_timing.py`, whose lessons the check's statements
-follow (the listing starts from the device's live main sessions and reads each one's continuations in a lateral
-subquery kept by `OFFSET 0`; the job's read of undecided cases has its cursor as its only bound).
+below the maximum in every execution, also in a generic plan, at the volume of a hub that has run the check for a long
+time - the pattern of `tests/platform/hub/movedtarget/test_movedtarget_plan_timing.py`, whose lessons the check's
+statements follow (the listing starts from the device's live main sessions and reads each one's continuations in a
+lateral subquery kept by `OFFSET 0`; the job's read of undecided cases has its cursor as its only bound).
 
 The scene (`_seed`): `TASKS` tasks with one main session and one working mode each (the coordinator mode on every
 second one, the mode `monitor` on every tenth) on `DEVICES` other devices, a third of them closed; `CASES` cases of
@@ -15,7 +15,9 @@ sessions continuing the chain (2,000,000, or production's 11.8 million with
 `AGENT_HUB_AUDIT_TIMING_VOLUME=production`), every `CONTROL_EVERY`th a person's `session.control`, and `OWN_ROWS`
 control rows and released holds of each listed session that hold none of them. The listing's custom plan (`CUSTOM`)
 and its generic plan name `audit_session_action` and `urgency_hold_open`, and so do the decision's reads of them
-(`store._SESSION`, `failover.HELD_SQL`).
+(`store._SESSION`, `failover.HELD_SQL`). The read of a handed job runs for two tasks of `OWN_STEPS` audit rows each: one
+of the hub's own steps, and one whose whole window holds nothing but late reports (`_LATE_REPORTS`); its slowest
+execution is the row `WORK earlystop.handed_job` (`measured-work.csv`), printed with the rows of `hub.audit`.
 
 Each statement of `_statements` runs `EXECUTIONS` times on a connection with the hub's defaults and `EXECUTIONS` times
 on a connection with `plan_cache_mode = force_generic_plan` (a setting of that test connection alone); every execution
@@ -51,6 +53,7 @@ from agent_hub.notices import early_stop
 from agent_hub.operations.types import HUMAN_TYPES
 from agent_hub.sessions import failover
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.measured import measured as measured_work
 from tests.platform.hub.merging.test_merge_managers_timing import audit_rows
 from tests.platform.hub.models.test_program_limits_timing import deferred_indexes
 from tests.platform.hub.movedtarget.test_movedtarget_plan_timing import BOUND_MS, EXECUTIONS, _numbered, _plan, _timed
@@ -228,6 +231,21 @@ _OWN_STEPS = (
     " md5('h' || (head.seq + g)) || md5('j' || (head.seq + g))"
     " FROM head, generate_series(1, %(steps)s) g"
 )
+_LATE_REPORTS = (
+    "WITH head AS (SELECT COALESCE(max(seq), 0) AS seq FROM hub.audit)"
+    " INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, target_kind,"
+    " target_id, detail, prev_hash, hash)"
+    " SELECT head.seq + g, date_trunc('milliseconds', %(now)s - interval '1 minute'), %(device)s::uuid, 'device',"
+    " 'task.mode_driver', 'ok', %(org)s::uuid, %(wg)s::uuid, md5('mt1')::uuid, 'task', md5('mt1')::uuid::text,"
+    " jsonb_build_object('mode', 'coordinator', 'step', 'review_1', 'begun', true),"
+    " CASE WHEN head.seq + g > 1 THEN md5('p' || (head.seq + g)) || md5('q' || (head.seq + g)) END,"
+    " md5('h' || (head.seq + g)) || md5('j' || (head.seq + g))"
+    " FROM head, generate_series(1, %(steps)s) g"
+)
+"""The worst case of `store._HANDED_JOB`: as many rows of a second measured task, each a job a device handed since the
+measured turn began, whose own turn the hub knew before the report (`begun`). So the whole window of `JOB_SCAN_LIMIT`
+rows passes every other condition, and none of them answers."""
+LATE_REPORTS = "store._HANDED_JOB, late reports alone"
 
 
 def seed_holds_and_controls(
@@ -314,13 +332,17 @@ def _seed(database: HubDatabase, now: datetime) -> dict[str, Any]:
         [(session, task, case)] = admin.execute(
             "SELECT md5('ms0')::uuid, md5('mt0')::uuid, md5('mc0')::uuid"
         ).fetchall()
-        admin.execute(_OWN_STEPS, {**values, "steps": OWN_STEPS})
+        for statement in (_OWN_STEPS, _LATE_REPORTS):
+            admin.execute(statement, {**values, "steps": OWN_STEPS})
+        # the chain's sequence has no gap here, so its end is the count
+        [(audits,)] = admin.execute("SELECT max(seq) FROM hub.audit").fetchall()
     assert events >= 600_000, events
     assert tasks >= TASKS, tasks
-    print(f"\nseeded {events} early_stop_event rows, {tasks} tasks")
+    assert audits >= audit_rows() + 2 * OWN_STEPS, audits
+    print(f"\nseeded {events} early_stop_event rows, {tasks} tasks, {audits} rows of hub.audit in all")
     quiet(database, *_SEEDED)
     found = {"device": device, "session": session, "task": task, "case": case, "org": org}
-    return {**found, "sessions": measured}
+    return {**found, "sessions": measured, "audits": audits}
 
 
 def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]]:
@@ -362,6 +384,16 @@ def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]
             store._HANDED_JOB,
             (ids["org"], str(task), store.JOB_SCAN_LIMIT, now - timedelta(minutes=10), turns.MODE),
         ),
+        LATE_REPORTS: (
+            store._HANDED_JOB,
+            (
+                ids["org"],
+                str(UUID(hashlib.md5(b"mt1").hexdigest())),
+                store.JOB_SCAN_LIMIT,
+                now - timedelta(minutes=10),
+                turns.MODE,
+            ),
+        ),
         # every main session of the measured device, as the listing of the coordinator's jobs reads them at most
         "store._PENDING": (store._PENDING, (ids["sessions"], now - store.PENDING_MAX)),
     }
@@ -380,6 +412,7 @@ INDEXES = {
     "store._SESSION": ("urgency_hold_open",),
     "failover.HELD_SQL": ("audit_session_action",),
     "store._HANDED_JOB": ("audit_org_target_action_newest",),
+    LATE_REPORTS: ("audit_org_target_action_newest",),
     "store._PENDING": ("early_stop_event_turn", "early_stop_event_decided"),
 }
 """The indexes the generic plan of a statement must name - for the listing also its custom plan (`CUSTOM`): the
@@ -458,6 +491,10 @@ def test_every_read_of_the_check_stays_within_the_bound_in_its_generic_plan(migr
                 assert any(index in plan for index in DEVICE_INDEXES), plan
             if name == "store._PENDING":
                 assert answered == LISTED, answered  # each one's continuation is ordered and its turn has not begun
+            if statement is store._HANDED_JOB:
+                assert answered == 0, name  # the whole window was read, and none of its rows answers
+                what = f"{name}, {ids['audits']} audit rows"
+                measured_work("earlystop.handed_job", max(by_default + by_force) / 1000, what)
             if name == "store._UNDECIDED":
                 assert UNDECIDED_COND in plan, plan
                 assert answered == store.SCAN_PAGE_LIMIT, answered

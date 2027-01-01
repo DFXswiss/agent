@@ -31,7 +31,8 @@
    operation_id, operation_type, repo?, for_user, until}` (`for_user`: the task owner, who is asked to connect;
    device-authored, workgroup scope of the session; only checked
    values: a known type, a repository of valid form, device times). Every scan checks it again, and a stored `github`
-   credential of anyone wakes the pipeline at once (`credentials.cache.subscribe_stored`); when the check no longer
+   credential of anyone wakes the pipeline at once (`credentials.cache.subscribe_stored`), as does a key that opens one
+   (`keys_stored`); when the check no longer
    fails with that code the hold ends and the operation goes on (the session's MCP call answered `pending` after 20 s,
    so the result comes with `operation.finished`). At `until` the hold ends with `github_not_connected` and
    `TIMEOUT_MESSAGES` (registered `rejected` like every local rejection). A held operation whose session ended
@@ -180,6 +181,7 @@ from agent_runner.operations import (
     results,
     review_pull,
     rules,
+    rules_release,
 )
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
@@ -263,6 +265,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept[pull_note.ANSWER] = decision.note  # ADR-2925: the executor returns it, a list with the opened texts
     if decision.ci_start is not None and op.type == ci_rerun.TYPE:
         kept[ci_rerun.ANSWER] = decision.ci_start  # ADR-889: the executor returns it, or fails with its error
+    if decision.rules_release is not None and op.type == rules_release.TYPE:
+        kept[rules_release.ANSWER] = decision.rules_release  # ADR-4767: as the answer of `ci.rerun`
     if decision.merge_request is not None and op.type == merge_release.TYPE:
         kept[merge_release.ANSWER] = decision.merge_request  # ADR-1905: the executor returns it
     if decision.mac_booking is not None and op.type in register.MAC_TYPES:
@@ -1762,6 +1766,14 @@ class Pipeline:
 def existing(context: Any) -> Pipeline | None:
     found = getattr(context, ATTRIBUTE, None)
     return found if isinstance(found, Pipeline) else None
+
+
+def keys_stored(context: Any) -> None:
+    """This device stored a scope key (`reconcile.wraps.sync_wraps`, `platformkey.sync.sync`): the pipeline of this
+    daemon, if it has one, checks what it holds again at once (`credentials.identities.generation`)."""
+    found = existing(context)
+    if found is not None:
+        found.wake()
 
 
 def install(context: Any, pipeline: Pipeline) -> Pipeline:

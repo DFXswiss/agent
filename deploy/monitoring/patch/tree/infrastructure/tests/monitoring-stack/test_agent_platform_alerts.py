@@ -32,6 +32,7 @@ UIDS = [
     "agent-hub-pulls-read-slow",
     "agent-hub-pulls-read-failing",
     "agent-hub-pull-facts-late",
+    "agent-hub-coordinator-standstill",
     "agent-hub-mirror-projector-late",
     "agent-hub-mirror-reconciliation-late",
     "agent-hub-github-reports-unfolded",
@@ -70,6 +71,8 @@ UIDS = [
     "agent-runner-hub-unreachable",
     "agent-hub-device-start-failing",
     "agent-hub-device-prompts-late",
+    "agent-hub-start-undecided",
+    "agent-hub-access-queue-still",
     "agent-hub-device-operations-waiting",
     "agent-hub-restarts-unclean",
     "agent-hub-github-budget-low",
@@ -79,7 +82,6 @@ UIDS = [
     "agent-hub-github-hook-silent",
     "agent-hub-github-handoff-failed",
     "agent-hub-request-over-budget",
-    "agent-hub-open-call-over-budget",
     "agent-hub-statement-over-budget",
 ]
 

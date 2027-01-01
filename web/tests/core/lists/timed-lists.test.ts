@@ -3,6 +3,7 @@
 // older hub refuses it, asks that hub for none again, and asks for nothing new where a part of the list is shown.
 import { describe, expect, it, vi } from 'vitest';
 import billingFixture from '../../../../contracts/fixtures/api/market-prices.response/valid/page.json';
+import ruleRuns from '../../../../contracts/fixtures/api/task-rule-runs.response/valid/oldest.json';
 import { loadBillingPage } from '../../../src/core/billing/billing';
 import { readCiRuns } from '../../../src/core/ci/runs';
 import { loadMarketPrices } from '../../../src/core/consumption/prices';
@@ -17,6 +18,8 @@ import { loadWorkLogs } from '../../../src/core/work/worklogs';
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const REF = { repo: 'example-org/app', number: 7 };
 const CURSOR = 'A'.repeat(60);
+/** A cursor as the hub answers it for the oldest first. */
+const HUB_CURSOR = ruleRuns.next_before;
 const OLDEST: HubView = { sort: 'oldest', text: '', filters: {} };
 
 type Read = (context: never, before: string | null, view?: HubView) => Promise<{ readonly viewed?: boolean }>;
@@ -26,6 +29,8 @@ interface Listed {
   /** The parameters beside the order and the cursor. */
   readonly asked: Readonly<Record<string, string>>;
   readonly cursor?: string;
+  /** The field of the answer that names the place of the next page. */
+  readonly next?: string;
   readonly answer: unknown;
   readonly read: Read;
 }
@@ -58,6 +63,7 @@ const LISTS: Readonly<Record<string, Listed>> = {
   'records of a pull request': {
     path: `${pullPath('org-1', REF)}/records`,
     asked: { limit: '5', heads: 'earlier' },
+    next: 'next',
     answer: { records: [], next: null, total: 0 },
     read: (context, before, view) =>
       readRecords(context, 'org-1', REF, before, { limit: 5, earlier: true, ...(view && { view }) }),
@@ -78,6 +84,7 @@ const LISTS: Readonly<Record<string, Listed>> = {
     path: '/v1/subscriptions/sub-1/limits',
     asked: {},
     cursor: 'cursor',
+    next: 'next_cursor',
     answer: { primary: false, limits: [], next_cursor: null },
     read: (context, before, view) => loadLimits(context, 'sub-1', before, view),
   },
@@ -98,7 +105,9 @@ function hub(answer: unknown, { older = false } = {}) {
   return { context, targets };
 }
 
-describe.each(Object.entries(LISTS))('the %s', (_name, { path, asked, cursor = 'before', answer, read }) => {
+describe.each(Object.entries(LISTS))('the %s', (_name, listed) => {
+  const { path, asked, cursor = 'before', next = 'next_before', answer, read } = listed;
+
   it('come in the order of the view, page after page', async () => {
     const { context, targets } = hub(answer);
     expect((await read(context, null, OLDEST)).viewed).toBe(true);
@@ -106,6 +115,16 @@ describe.each(Object.entries(LISTS))('the %s', (_name, { path, asked, cursor = '
     expect(targets()).toEqual([
       { method: 'GET', path, asked: { ...asked, sort: 'oldest' } },
       { method: 'GET', path, asked: { ...asked, sort: 'oldest', [cursor]: CURSOR } },
+    ]);
+  });
+
+  it('go on with the opaque cursor the hub names behind a page with the oldest first, unchanged', async () => {
+    const { context, targets } = hub({ ...(answer as object), [next]: HUB_CURSOR });
+    await read(context, null, OLDEST);
+    await read(context, HUB_CURSOR, OLDEST);
+    expect(targets().map((target) => target.asked)).toEqual([
+      { ...asked, sort: 'oldest' },
+      { ...asked, sort: 'oldest', [cursor]: HUB_CURSOR },
     ]);
   });
 

@@ -511,7 +511,7 @@ A session of the task reads the same events with its platform tool `get_task` an
 Who may read the task reads its CI.
 
 `task show` carries the task at a glance in `glance` (null from a hub whose feature `task_glance` is off).
-It holds the one state word (`working`, `waiting`, `done`, `failed`) with `state_since`, the `last_step`, what a waiting task waits for (`waiting`), the `model_id` and the `subagents` at work.
+It holds the one state word (`working`, `waiting`, `done`, `failed`, `unknown`) with `state_since`, the `last_step`, what a waiting task waits for (`waiting`), the `model_id` and the `subagents` at work.
 Its `pulls` are the task's pull requests of the core repositories, newest first, with `pulls_total`.
 Each one names `state` (`draft`, `open`, `merged`, `closed`), `review1` and `review2` (`done`: the review names the current head and reports no defect), `ci` and `mergeable` (`clean`, `conflict`, `unknown`).
 A merged one lists its `stages`: each branch of its repository's release flow (for example `develop`, `staging`, `main`) as `reached`, `outstanding` or `unknown` with its `reason`.
@@ -547,6 +547,19 @@ agent-platform models [--org <org_id>]          # every model you can choose: la
 agent-platform task create --wg <wg_id> --text - --model <model_id>  < prompt.txt   # also task start, window new
 agent-platform task model --task <task_id> --model <model_id>   # change it (the task's owner only); default clears it
 ```
+
+A model that only DFX access runs - the DeepSeek models over OpenRouter, for example
+`deepseek/deepseek-v4.1-flash-1214` - pins a new task to DFX access by itself, also when you have an own subscription:
+naming it is your choice of paid DFX access for that task, and the fallback settings do not bar it (ADR-1027,
+amendment of 2026-12-31).
+Such a task stays there: its sessions and subagents run a model of DFX access, a change to a model of another access is
+refused with `combination_fixed`, and a subagent that names one is refused by the hub with `params_invalid`; create a
+new task for another model.
+The one exception is the Review 2 reviewer: a subagent with the profile `review` that names the preferred Review 2
+model runs that model on an access of its own, outside DFX access, as for a task on a subscription (ADR-1882).
+Where that model cannot be used, such a task gets no reviewer on the base's model either: the request is refused.
+A task without a combination (`task show`: no `combination`) is not pinned by a later `task model`: it walks its
+owner's settings, so give it such a model only while `models` names the model's `unpinned.selectable` as true.
 
 The main session and every subagent that names no model of its own run on the task's model - unless the task's owner
 set a model for their subagents (ADR-1032):
@@ -1246,11 +1259,13 @@ session has not ended).
 `task show` names the state of
 the task's agent exactly as the web shows it - the hub derives it (`agent_state`: `working`, `result` ready, a
 `question` for a person, `merge` when all its open pull requests are finished and wait for a person's merge, `pull` when
-one of them lacks something else, waiting for the `assigned` person, `starting`, `failed`, `paused`, `closed`, `none`
+one of them lacks something else, waiting for the `assigned` person, `starting`, `failed`, `paused`,
+`unknown` while the computer of its agent is silent, `closed`, `none`
 started; null while the hub has sent no attention record; for `pull` the field `agent_reason` names what is missing for the
 pull request furthest from its merge: `pull_late_` and the cause (the hub did not start its review or light checks in
 time, an error of the hub: `silent`, `change_unread`, `merge_unknown`, `carry_pending`, `light_missing`,
-`review2_unread`), `pull_draft`, `pull_conflict`, `pull_checks_red`, `pull_review_defects`,
+`review2_unread`), `pull_many_rounds` (it does not converge), `pull_job_again` (its job came again and again without a
+result), `pull_draft`, `pull_conflict`, `pull_checks_red`, `pull_review_defects`,
 `pull_review_missing`, `pull_checks_missing`, `pull_checks_running`, `pull_person`, `pull_held`, `pull_undecided`,
 `pull_unread`, or `pull_hub_merge` when the hub merges it by itself) -, the record's next step (`next_action`:
 `answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, `urgency`, or null), the step of a
@@ -1286,12 +1301,21 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `stop.continues` true with `stop.retry_at` says that the platform continues the turn by itself at that time (`agent_state` `paused`, `agent_reason` `model_retry`).
 - The same holds while another state stands in front of the continuation, such as a wait for quota or an operation that waits for a person: `agent_state` and `agent_reason` then name that state, and `stop.retry_at` still names the time of the continuation.
 - `stop.continues` true without `stop.retry_at` says that the platform itself still waits for GitHub in front of the stop (`agent_reason` `github_wait`) and goes on by itself.
-- `stop.continues` false says that nothing continues it by itself (`agent_state` `failed` with `agent_reason` `model_refused` or `model_access_missing`, or a state that waits for a person or for quota with no continuation due): a new prompt starts the next turn.
-- The platform continues a turn ended by a rate limit, an overload or a server error after 10 seconds, 3 minutes and 10 minutes; after a rate limit it keeps trying for about eight days, after the two others it gives up.
-- It never continues a refused sign-in or a billing refusal by itself, and a session without model access only once its owner stores an access.
+- `stop.continues` false says that nothing continues it at a known time: the task waits for a person (`agent_state` `question` with `agent_reason` `model_refused`, `failed` with `model_access_missing`) or for quota with no continuation due, and a new prompt starts the next turn.
+- `model_access_missing` on an `idle` task says that a subagent of it waits since `since` for a model access that does not exist: it goes on by itself once a login or a key is stored that serves it.
+- A task that waits for its next try after a refusal never counts as working: its attention record is `blocked/model_retry` with `since`, the beginning of the wait.
+- The platform continues a turn ended by a rate limit, an overload or a server error after about 10 seconds, 3 minutes, 10 minutes and then every 15 minutes, each time spread over as long again (the first over a minute), so stopped sessions do not start together.
+- It keeps trying for eight days after a rate limit and for one day after the two others; then the task waits for a person.
+- After a refused sign-in it waits for a person: whoever can renew the sign-in is told once, and the refused sessions, subagents with their waiting instructions included, go on by themselves after it.
+- It never continues a billing refusal by itself, and a session without model access only once its owner stores an access.
 - One more wake exists: while a pull request the task changed lacks a clean review, the hub's supervision wakes a task stopped so after two minutes, at most twice.
+- `agent_state` `unknown` with `agent_reason` `pulls_unheard` says that the computer of the task's agent has not taken the platform's reminder about an open pull request, so nobody knows whether the agent still works; `since` is the beginning of that silence.
+- `agent_state` `failed` with `agent_reason` `pulls_unfinished` says that the platform's wakes for an open pull request changed nothing and that it sends no further one for this state: write to the task what to do next.
+- `diagnose --task` names both under the same words.
 - `task wait` returns only when the task no longer works in this sense: it goes on while a subagent or an operation of the task runs and while a continuation of a refused turn is due (`timed_out` true when the time runs out first), and returns at once for a stop nothing continues.
 - It also goes on while the platform is waking the agent for the end of a step (`wake_pending`, `wake_unknown`).
+- Whether the refused turn was the main session's own, so that no final message of it is waited for, is the hub's answer (`main_stop` of the task), read over the session's whole history; after a refused turn of a subagent alone the final message of the main turn is waited for as usual.
+- Only against a hub before that answer `task wait` reads the main session's row and its newest 100 transitions instead, and may then wait up to 300 seconds for a final message and answer `timed_out` true.
 
 Markdown you write in a repository whose rules ask for it - DFXswiss/agent does (ADR-1040) - has one sentence per line.
 No line is longer than 400 characters, and a table holds short facts only; a table whose cells hold prose is a list with one entry per row.
@@ -1421,7 +1445,7 @@ The hub computes the figures in the background and keeps them for five minutes: 
 
 **Merge requests** (ADR-1660; only while the hub has the switch `merge_requests` on): the hub alone merges.
 While the hub has the switch `hub_self_merge` on, it merges every finished pull request of an admin into `develop` by itself and at once, and takes a finished draft out of draft first, also while a session still works on it: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
-An admin's pull request is one that a task of an admin of the organization created; every other one waits `not_admin`, and a person asks for its merge with the commands below.
+An admin's pull request is one that a task of an admin of the organization created; every other one, except a rules pull request an admin of the repository released (`pr release-rules`), waits `not_admin`, and a person asks for its merge with the commands below.
 A merge owner's pull request (`repo merge-owner`, ADR-695 addendum of 2026-12-28) the hub merges at once also with a protected path and without a class; in a core repository also without a link to a task, which it orders itself with the origin `owner`.
 A push, rebase or conflict fix of a task of anybody else makes it nobody's again; outside the core repositories only a pull request a platform task created counts.
 The commands below then serve what the hub does not merge by itself, and show what it does.
@@ -1438,6 +1462,7 @@ It answers `merged` with the merge commit, or `blocked` with one line per blocke
 It answers `unclear` when the hub did not answer as expected (a request may exist and still merge: check with `merge list` or `merge show --follow` before asking again).
 A request that ended `cancelled` (by its requester or an admin) or `failed` (the hub could not complete the write) is answered with that outcome and the hub's reason; `--all` lists them under `ended`.
 The hub checks every condition at the current head itself - not a draft, the reviews this merge needs without an open merge blocker (`docs/a38.md` of DFXswiss/agent, "Which reviews Ready and a merge need"), the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
+It also merges no rules documents mixed with other files or without their release (`pr release-rules`).
 It never merges into `staging` or `main`: such a pull request is reported `release_pull` and never asked.
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
 An admin of the organization needs neither write rights in the workgroup nor, into a base that is no release branch, a merge grant; anybody else needs write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by an admin or a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
@@ -1454,6 +1479,19 @@ Green light checks alone are not enough: a red `heavy test rows` on the head hol
 Carry a standing order out through the hub only, never with `gh pr merge` or another call to GitHub: GitHub requires none of these checks on `develop`, so such a merge passes over a red one without a word.
 When the hub refuses, the pull request waits; past that refusal it is merged only when your user asks for this one pull request (`--own-account` below).
 No extra step of a person is needed because the one who asks is an agent: the hub's grant, opt-outs and conditions decide.
+
+**Rules documents** (ADR-4767): every file in a repository's top-level directory `rules/` and its root files `CONTRIBUTING.md`, `REVIEW.md` and `AGENTS.md`.
+A pull request changes them alone or not at all: one that mixes them with other files is never merged by the hub (`rules_mixed`); split it.
+One that changes only them waits (`rules_release`) until an admin of that repository on GitHub releases exactly it at exactly its head.
+`pr release-rules` passes that release on for your user, whose right the hub checks itself; run it only when your user explicitly releases this one pull request, never on a standing order, a merge order or a release of another pull request or task.
+Show your user what it changes first, and name the head they saw with `--head`; a later push, also one that only takes the base in, needs a new release.
+For this head it also lifts `not_admin` and `not_eligible`, as a merge order does, and nothing else: the hub merges the pull request once its reviews, checks and every other condition hold.
+The answer is `released`, or `blocked` with the reason (`right_missing`: GitHub does not name your user an admin there; `stale_head`: the head moved).
+An agent acting as a session is refused (`mode_needs_instruction`).
+
+```
+agent-platform pr release-rules --repo <owner>/<name> --pr <n>      # your user's release of exactly this rules pull request; --head <sha>: the head your user saw
+```
 
 **The person's own GitHub account** (ADR-3819): what GitHub lets your user do, they can do here too, also past the hub's conditions and, as an administrator, past GitHub's own rules.
 `pr merge <pull> --own-account` and `pr ready <pull> --own-account` ask your user for that act; a refused answer names it as `own_way` when it would pass over what refused it.
@@ -1545,7 +1583,8 @@ organization's core repositories - every open pull request of every author, open
 One call answers it within a second; you need no GitHub token and never ask GitHub per repository.
 Open pull requests are those from a feature branch into `develop` (the default branch where
 there is none); release pull requests (head `develop` or `staging`) are not counted and appear only with `--release` or `--class release`.
-A red CI on `develop` or `staging` (`blocked`) blocks every merge there.
+`blocked` names a repository whose `develop` or `staging` is red by the hub's verdict; it holds no merge.
+`light` of a branch says since when it is red and why, with the first red commit, the last good one and the pull requests in question, as far as the hub knows them (ADR-4679).
 Each repository names its newest read and the hub's reader state: `ok`, `throttled` with `reset_at`, or
 `not_configured` (the hub's GitHub App is not set up, so nothing is read).
 `repo overview` reads no switch; only `repo watch`, the watched list of ADR-1035 that ADR-1137 retires, still ends as
@@ -1571,6 +1610,17 @@ For `main` a rule only adds one: with `--base main --merge-after release_gate` a
 ```sh
 agent-platform repo merge-rule list --org <org_id>                   # the rules and the repositories a rule may name
 agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins, --repair-ignores on|off, --verified-rows on|off, --database-notice on|off
+```
+
+**Release one pull request or one task to merge after Review 1** (ADR-1153, amendment of 2026-12-30): what `review1` says for a repository, an admin says for one pull request or for every pull request of one task, now and later.
+First the pull request's release counts, then its task's, then the organization's setting; `inherit`, the default, takes a release back.
+Review 2 of the same head still runs and what it finds is repaired in a follow-up pull request; every other condition above stays, and `staging`, `main` and release pull requests take no release.
+Without a value the commands show what holds, on which level, who set it and when; `pr show` names it as `merge_release_line`.
+Release only on your user's order; an agent acting as a session is refused (`mode_needs_instruction`).
+
+```sh
+agent-platform pr merge-after --pr <owner>/<name>#<n> review1        # org admins: release this pull request; inherit takes it back, no value shows it; --org <org_id>
+agent-platform task merge-after --task <task_id> review1             # org admins: release every pull request of this task; inherit takes it back
 ```
 
 **The release branches** (ADR-3800, amendment of 2026-12-29) are a setting of the organization: a session never re-runs a workflow run on one of them, unless the run belongs to a pull request of its own task.
@@ -1603,15 +1653,22 @@ While a check of a pull request or a `test.run` waits for a device, no measuring
 Half of the VMs in all, 4 of 8, are the exception, so that a run goes on whatever waits: they still take a device nothing waits for first.
 A device something waits for gets one of them only while no measuring VM is there and none ended there within the last 60 seconds.
 An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
+Between the nights the hub starts a run by itself for the rows of develop that would be too old within the next hours (`--renew-hours`, 24 at first, 4 to 48), so that no row turns develop red only because time passed; it ends in a pull request like any other run.
+A person merges that pull request: until then `measure list` names each such row in `given_up` with the reason `to_merge`, the pull request (`number`) and the time by which it has to be merged (`due_at`).
+A row gets three such runs at most; then `given_up` names it with the reason of the last one, and no further run starts for it by itself.
+Two more reasons name rows no run can renew because the hub does not hold develop's lists: `lists_refused`, when it refused one, and `lists_not_read`, when it could not read them for 15 minutes.
+One answer holds ten rows of `given_up`; `next_given_from` is the place of the next ones, null after the last.
 First an org admin names the task its VMs belong to and are billed to, and the share of each device they leave free for other work; without it no run starts (`no_task`), at night neither, and `measure list` says so in `note`.
 
 ```sh
 agent-platform measure setting --org <org_id> --task <task_id> [--free 30]   # org admins; the task needs a main session
 agent-platform measure setting --org <org_id> --task <task_id> --device-vms 2 --device-cores 4 --total-vms 8 --total-cores 24   # the bounds; what is not named stays, the free share as well
+agent-platform measure setting --org <org_id> --task <task_id> --renew-hours 12   # how many hours before a row of develop is too old the hub renews it
 agent-platform measure start --org <org_id> [--repo <owner/name>]     # org admins; without --repo every measured repository
-agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, and what can be measured
+agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, `stands` (`since`, `at` when the hub noticed, `reason` as of then) for one that makes no progress, and what can be measured
 agent-platform measure list --org <org_id> --nights-before <night_id> # its `nights`: the nights without a run, each with its `reason`; the next ten
 agent-platform measure list --org <org_id> --nights-sort oldest       # the nights without a run, the oldest first; every further page (`--nights-before`) needs the same `--nights-sort`
+agent-platform measure list --org <org_id> --given-from <place>      # the next ten rows of `given_up`, from the `next_given_from` of the page before
 agent-platform measure stop --org <org_id> <run_id>                   # org admins; the results it has stay; 409 while it writes its pull request
 ```
 
@@ -1629,9 +1686,10 @@ stays off on staging and production -, whatever the pull request's setting or th
 (`task create --auto-merge`) say.
 Since the owner's decision of 2026-12-26 (ADR-695) it merges by itself, and takes out of draft for that, only a pull
 request that a task of an admin of the organization created; every other one waits `not_admin`, also with `on`, and a
-person merges it.
+person merges it, except a rules pull request an admin of the repository released (`pr release-rules`).
 Since the owner's decision of 2026-12-28 a merge owner's pull request (`repo merge-owner`) waits for neither
-`not_admin`, `not_eligible` nor `protected_path`; `off`, the draft hold, the freeze and a fork still hold it.
+`not_admin`, `not_eligible` nor `protected_path`; `off`, the draft hold, the freeze, a fork, `rules_mixed` and
+`rules_release` still hold it.
 A pull request a person's merge order covers (ADR-1433, `wg merge-orders`) needs no admin's task and no class: the hub merges it on the
 same conditions.
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line
@@ -1664,6 +1722,7 @@ It never merges a pull request that
 changes a protected path (every file below `.github/`, the guard and its configuration, the hub's CI configuration
 `.agent/ci.json`, and the code that decides and carries out the merges with its documents and contracts): those stay
 with a person.
+Nor one that mixes rules documents with other files, or changes them without the release of its head (`pr release-rules`).
 `pr show` and `pr list` carry each link's `auto_merge` as the hub decided it (`setting`, `conditions`,
 `effective`, `state`: `waiting`, `merging`, `merged`, `stopped`; `reason`: the first condition missing, such as `guard`,
 `review2`, `checks`, `release_base`, `protected_path`, for a draft what keeps the hub from marking it ready, also
@@ -1718,6 +1777,7 @@ The hub names a covered repository it cannot read, or not yet, to an admin of th
 Everybody gets the numbers: `unreadable_total` counts the repositories the hub cannot read and `pending_total` those it has not read completely yet.
 Every answer says `state_source: hub`, carries the hub's reader as `hub` (`reader` `ok`, `throttled` with `reset_at`, `not_configured`, or `failing` for a covered repository whose newest read failed; the repository's `read_error`) and one `state_line` that names it, for example `state_source: hub, reader: throttled until 2026-12-15T11:00:00.000Z, read at ...`.
 `status_error` names what the hub could not read: `throttled`, `not_configured` or `failing` (the row is shown as the hub last read it), a reason of `unread`, `not_installed`, `forbidden` or `alias_unmapped` (GitHub's error of the repository), `no_row` or `not_kept`.
+For a covered repository `not_configured` means that the organization has an installation of its own that this hub has no reader for.
 `no_row` means that the hub keeps the repository, but no row of that number yet; of a covered repository it shows only the open ones.
 `not_kept` means that the repository is neither a core nor a covered one and holds no open pull request the platform created, so the hub keeps no state row of it.
 No device reads such a repository instead.
@@ -1972,6 +2032,7 @@ agent-platform wg support revoke --wg <wg_id>                   # ends the relea
 agent-platform wg support list [--wg <wg_id>]                   # releases, since when, the support persons by name
 agent-platform wg settings --wg <wg_id> [--protected-branch main] [--pr-draft-default true]
 agent-platform wg settings --wg <wg_id> --merge-verdicts 1 --merge-checks-green true --separate-duties true
+agent-platform wg settings publish --wg <wg_id>                  # the stored settings' merge constraints to the hub again
 agent-platform wg agent-default show --wg <wg_id>                # program, family and access new tasks take (ADR-1027)
 agent-platform wg agent-default set --wg <wg_id> --program claude-code --family claude --access subscription  # admins
 agent-platform profile list --wg <wg_id>                         # roles and own profiles (voluntary restrictions)
@@ -1983,6 +2044,12 @@ agent-platform repos list --wg <wg_id>
 agent-platform repos allow --wg <wg_id> --repo owner/name        # an empty list allows every repository
 agent-platform repos disallow --wg <wg_id> --repo owner/name
 ```
+
+A change of the workgroup settings (`wg settings` with an option, `repos allow`, `repos disallow`) is two steps: the sealed settings are stored, then their merge constraints are published to the hub, which merges nothing for the workgroup until it holds those of the newest settings.
+The command succeeds only when both are done.
+When only the first is, it fails with `constraints_unpublished`: `seq` names the stored settings event, `reason` says why, and `next` names the step, mostly `wg settings publish`, which makes no new settings event.
+`repos allow` and `repos disallow` that change nothing (`changed` false) fail the same way unless the hub confirms the constraints of the stored settings as `current`; the reason `state_unconfirmed` means that the hub did not say (`cause`).
+`wg settings --wg <wg_id>` shows the hub's state in `merge_constraints.state`: `current`, `stale` (those of the newest save are missing), `disputed` (save the settings again) or `unpublished` (nothing was ever saved or published); null when the hub does not say.
 
 **Devices**
 
@@ -2856,6 +2923,8 @@ agent-platform platform settings                                 # switches, org
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
 agent-platform platform fleet-series --range 24h [--device <id>] # the platform's load and work per step (platform admins)
 agent-platform platform fleet-series --range 7d --device <id>    # one device's CPU, memory, disk and load per step
+agent-platform platform alerts                                   # every alert rule with its state (platform admins)
+agent-platform platform operations [--order kind]                # the state of every item in operation (platform admins)
 agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example  # register a hub environment; its report token is shown once (operators)
 agent-platform platform source list                              # every operations source with its newest results, never a token (admins)
 agent-platform platform source retire <source_id>                # end a source at once; its token is refused from then on (operators)
@@ -2921,11 +2990,19 @@ platform counted before the lists are cut.
 Each device's `active` and the summary's `active_sessions` and `active_vms` count only the work its VMs carry now (a fresh sample, an agent VM with an occupying session or a running work VM); pool, stopped, set-aside and stale VMs count in `group_counts` and `vms` only, and `paused` counts the paused devices.
 Each device has one `status` (ADR-3035): its `state` is `offline`, `paused`, `restricted` or `online`, in that precedence, and `reasons` names every reason that applies; `summary.states` counts the devices per state and always adds up to `summary.devices`.
 Each device's `load_use` is its one load figure: `pct` is 100 less the hub's free figure of its newest measurement, with the resource that binds it (`binding`), or null while the device reports no disk figures; `free_pct` beside it is what is free, 100 less `pct`, and `free_shares` the free parts 0 to 1 of its CPU, memory and disk.
+Each device's `storage_notice` is null or names what fills its disk: `held_vms`, the stopped VMs held for longer than `after_seconds` with their bytes and per reason the VMs and the oldest `since`, and `low_disk`, the free and the needed bytes of a disk that takes no further VM (`need` `start`) or not the next image build (`need` `build`).
 `free` is the free capacity of the whole platform now (`pct`, the newest 300-second step of its series; null without a current measurement), and `summary.usable` counts the devices usable by their state alone: online, or restricted by low capacity alone, also one whose starts keep failing.
 `platform fleet-series --range` (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`) gives per step the platform's load weighted by CPU cores and what it leaves free (`load_pct`, `free_pct`), the devices measured and the CPU core-hours of the sessions and work VMs.
 With `--device` it gives one device's CPU, memory and disk use and its load figure, each with its free counterpart (`free_cpu_pct`, `free_memory_pct`, `free_disk_pct`, `free_pct`).
 A step the hub's background pass has not computed, also one before the oldest measurement where its back-fill stops, says `computed: false`.
 It also names the hub time the answer was built for (`built_at`) and whether it is `outdated` (built more than 5 s before the read, as after a pause in reading); while it is outdated, or the hub has not stored an answer yet (`unavailable` with `retry_after`), the command reads again after a second, at most five times, and then prints the last answer with its `outdated` (or the refusal).
+`platform operations` (ADR-4753) gives the state of every item in operation as the hub stored it: per item its `kind`, `name`, `state`, `colour` (`green`, `yellow`, `red`, `grey`), `measured_at` and `stale_at`, the worst first or with `--order kind` by kind, and in `summary` the number of items per colour (null while the hub holds no current count).
+An item whose measurement is missing or too old is `grey`, never `green`; its `state` is then the last known one.
+A registered operations source (`hub_env`, `live_tests`) is one item with the state of its worst result, which `value.result` names; `platform source list` gives every result.
+A firing alert (`alert`) is one item with its rule in `ref` and its beginning in `value.since`; the item `alerts` says that none fires (`ok`), that this is not known (`unknown`) or how many of the rules the hub measures have no data and were not judged (`not_judged`), with the number of rules the hub does not measure itself in `value.elsewhere`, and `platform alerts` gives every rule.
+`platform alerts` gives every alert rule of the platform with the state the hub evaluated last (`firing`, `pending`, `no_data` or `ok`), the most urgent first.
+A rule with `no_data` names its `reason`, and a row with `stale: true` was not evaluated again in time: its state no longer counts, also an `ok`.
+The hub only shows these states and sends no message about them.
 
 Subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
 there and never comes to a computer of your user.
@@ -3644,6 +3721,9 @@ The pause by urgency, `blocked/urgency_hold` below, is the one wait while a subs
 owner's own subscription is used up until `wait_until`; `task model-consent` lets this task continue on DFX access
 (charged) at once, `settings set --fallback on` does so for every task of your user ("always").
 
+`blocked/model_retry` (agent state `paused`): the model provider refused the last request, and the platform continues the turn by itself at `wait_until`; no agent works on it meanwhile.
+`needs_decision/model_refused`: the provider refused it and the platform does not go on, so the task waits for a person, after a refused sign-in for the one who can sign in again.
+
 `blocked/urgency_hold` (agent state `paused`, next action `urgency`) is a task paused by its urgency.
 While the net free figure of the subscriptions its organization's sessions may use is below the threshold of its urgency, the hub holds its main session: `low` below 10 %, `normal` below 6 %, `high` below 3 %, `urgent` never.
 No agent works on it meanwhile, and its prompts wait; it continues by itself once the figure is back at its threshold and the pause lasted at least 15 minutes.
@@ -3733,6 +3813,7 @@ agent-platform diagnose --task <task_id>
 
 `diagnose` answers "why does my task not start?" with a `reason` and a `next` step (for example: no device assigned,
 the login of a subscription expired, the device is offline, every device is full; a task that still waits for a device chosen before the platform stopped binding tasks to devices: choose automatically).
+A task whose turn the model provider refused is `task_continues` while the platform continues it by itself (at `retry_at`), and `task_needs_person` when somebody has to act; `cause` names the refusal.
 
 `agent_revoked`: you were revoked explicitly - your user disconnected you in the settings or with `agents revoke`, or
 your platform session ended.

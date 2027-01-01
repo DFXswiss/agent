@@ -39,7 +39,7 @@ from agent_hub.device.features import (
 )
 from agent_hub.features import OFF
 from agent_hub.models import access as decision
-from agent_hub.models import limits
+from agent_hub.models import assigned, limits
 from agent_hub.models.access import SHARED, facts_of
 from agent_hub.monitorops import orchestrator as notice_placement
 from agent_hub.monitorops import placement as monitor_placement
@@ -73,7 +73,7 @@ from tests.platform.hub.models.test_binding import _dfx
 from tests.platform.hub.models.test_fallback import _transition as _reported
 from tests.platform.hub.models.test_org_program_records import _further as _login
 from tests.platform.hub.models.test_org_program_records import _mark, _needs_login
-from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _order, _put, _record
+from tests.platform.hub.models.test_pinned import CODEX_LOGIN, FLASH_1214, _desk, _order, _pinned, _put, _record
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.models.test_review2_fallback import _fallbacks
 from tests.platform.hub.models.test_review_child import (
@@ -220,7 +220,7 @@ def _lifted(keys: Keys, record: str) -> None:
 def _new(keys: Keys, **request: Any) -> tuple[str, str]:
     """A new task of the writer that names no combination: `(task, main session)`."""
     desk, writer, task = _desk(keys), keys.bill.scene.writer, new_id()
-    keys.hub.clock.advance(1)  # after every reading and placement before it: those count (`access.counted`)
+    keys.hub.clock.advance(1)  # after every reading and placement before it
     body = {"task_id": task, "wg_id": desk.wg, "events": desk.task_events(writer, task), **request}
     response = writer.browser.post("/v1/tasks", json=body)
     assert response.status_code == 200, response.text
@@ -695,27 +695,27 @@ def test_a_used_up_week_of_the_tasks_model_counts_as_in_the_access_decision(keys
 
 
 @both
-def test_the_placements_are_read_before_the_waiting_tasks(
+def test_the_sessions_and_the_waiting_tasks_come_from_one_read(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
-    """A task placed between the two reads is then in neither count, never in both."""
-    _shared(keys, kind, 10)
+    """One statement counts both (`assigned.COUNT`), so a task placed meanwhile is never in both counts or in none."""
+    record = _shared(keys, kind, 10)
     _shared(keys, OTHER[kind], 60)
-    reads: list[str] = []
-    counted, pending = decision.counted, choice._pending
+    _task, placed = _new(keys)
+    assert _order(keys, placed)[2] == record
+    _desk(keys).offline(keys.device)
+    _new(keys)
+    reads: list[dict[str, assigned.Used]] = []
+    sessions = assigned.sessions
 
-    def placed(*args: Any) -> Any:
-        reads.append("placed")
-        return counted(*args)
+    def read(*args: Any) -> dict[str, assigned.Used]:
+        reads.append(sessions(*args))
+        return reads[-1]
 
-    def waiting(*args: Any) -> Any:
-        reads.append("waiting")
-        return pending(*args)
-
-    monkeypatch.setattr(decision, "counted", placed)
-    monkeypatch.setattr(choice, "_pending", waiting)
-    assert _decided(keys) == (PROGRAM[kind], "subscription")
-    assert reads == ["placed", "waiting"]
+    monkeypatch.setattr(assigned, "sessions", read)
+    _decided(keys)
+    [found] = [used for used in reads if record in used]
+    assert (found[record].count, found[record].waiting) == (2, 1)
 
 
 # --- tasks that wait for their first placement ---
@@ -752,9 +752,9 @@ def test_simultaneous_creations_share_equal_accesses(keys: Keys, access: str) ->
 def test_a_waiting_task_is_the_next_try_of_a_subscription_on_probation(keys: Keys, kind: str, unproven: bool) -> None:
     """A subscription a reading just unblocked takes one session until a request on it is answered
     (`limits.PROBATION_SPACING`): the task that waits for it is that one, so the next one takes the other program,
-    although the first subscription is the freer one. A subscription that was never blocked takes both."""
+    although the first subscription is the freer one. A subscription that was never blocked takes all three."""
     record = _shared(keys, kind, 10)
-    _shared(keys, OTHER[kind], 60)
+    _shared(keys, OTHER[kind], 80)
     if unproven:
         _unblocked(keys, record)
     with keys.hub.pool.connection() as connection:
@@ -776,7 +776,7 @@ def test_a_waiting_choice_ends_with_its_placement_or_its_session(keys: Keys, kin
 
     def waiting() -> dict[str, int]:
         with keys.hub.pool.connection() as connection:
-            return choice._pending(connection, [record])
+            return assigned.waiting(connection, [record])
 
     _task, placed = _new(keys)
     assert _order(keys, placed)[2] == record
@@ -3222,7 +3222,7 @@ def test_a_subagent_leaves_a_subscription_that_refuses_the_role_model_of_its_tas
     _task, session = _new(keys)
     _working(keys, session)
     _mark(keys, mine, limits.REFUSED_MODEL, model=MODEL[kind] if refused else "another-model")
-    _shared(keys, OTHER[kind], 50)
+    _shared(keys, OTHER[kind], 60)  # less than half of 90: the parent runs on the first one
     chosen = _runs(keys, _subagent(keys, session)["child_session_id"])[0]
     assert chosen == (PROGRAM[OTHER[kind]] if refused else None)
 
@@ -3237,7 +3237,7 @@ def test_a_subagent_leaves_a_subscription_that_refuses_the_model_it_runs_unnamed
     _task, session = _new(keys)
     _working(keys, session)
     _mark(keys, mine, limits.REFUSED_MODEL, model=default or MODEL[kind])
-    _shared(keys, OTHER[kind], 50)
+    _shared(keys, OTHER[kind], 60)  # less than half of 90: the parent runs on the first one
     chosen = _runs(keys, _subagent(keys, session)["child_session_id"])[0]
     assert chosen == (PROGRAM[OTHER[kind]] if default else None)
 
@@ -3255,7 +3255,7 @@ def test_a_subagent_leaves_a_subscription_whose_week_of_its_parents_model_is_use
     _task, session = _new(keys)
     _working(keys, session)
     _week_used(keys, kind, mine, access)
-    held(keys, OTHER[kind], 50)
+    held(keys, OTHER[kind], 60)  # less than half of 90: the parent runs on the first one
     chosen = _runs(keys, _subagent(keys, session)["child_session_id"])[0]
     assert chosen == (PROGRAM[OTHER[kind]] if kind == FIRST else None)
 
@@ -3685,3 +3685,65 @@ def test_a_reviewer_on_the_bases_model_runs_the_first_program_beside_a_task_of_t
         body = {**ops.request(session, "subagent.request"), "child_model": model, "child_profile": profile}
         answer = ops.register(body).json()
         assert (answer["state"], answer["error_code"]) == ("rejected", "params_invalid")
+
+
+def _on_dfx_by_its_model(keys: Keys) -> tuple[str, str]:
+    """`(task, working main session)` of a task that names nothing but the further model of DFX access, which pins it
+    to `claude-code`/`openrouter`/`platform` (`pinning.of_model`, ADR-1027 amendment of 2026-12-31)."""
+    _dfx(keys)
+    _features(keys, keys.device, *RUNS)
+    task, session = _new(keys, model_id=FLASH_1214)
+    assert _pinned(keys, task) == [(PROGRAM[FIRST], "openrouter", "platform")]
+    _working(keys, session)
+    return task, session
+
+
+def test_only_the_review_2_reviewer_of_a_task_pinned_to_dfx_access_leaves_that_access(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1027 section 6 with ADR-1882: a task its model pinned to DFX access is a task of the first program, so the
+    subagent with the rights profile `review` that names the preferred Review 2 model runs the accepted second program
+    with a combination of its own. Every other subagent keeps the task's pin: one that names no model runs on DFX
+    access, and a model of another family is refused by the hub (`params_invalid`) - the preferred model under another
+    profile, and a Claude model under either profile. The task itself keeps its pin."""
+    _accepted(monkeypatch, accepted=True)
+    _shared(keys, SECOND, 10)
+    task, session = _on_dfx_by_its_model(keys)
+    child = _subagent(keys, session, child_model=ASTRA, child_profile="review")["child_session_id"]
+    assert keys.rows(
+        "SELECT agent_program, provider_family, access_kind, model_id FROM hub.session_combination"
+        " WHERE session_id = %s",
+        child,
+    ) == [(CODEX, "openai", "subscription", ASTRA)]
+    assert _fallbacks(keys, task) == []
+    ops = keys.bill.meter.ops
+    for model, profile in ((ASTRA, "development"), (FABLE, "review"), (MODEL[FIRST], "development")):
+        body = {**ops.request(session, "subagent.request"), "child_model": model, "child_profile": profile}
+        answer = ops.register(body).json()
+        assert (answer["state"], answer["error_code"]) == ("rejected", "params_invalid"), (model, profile)
+    plain = _subagent(keys, session)["child_session_id"]
+    assert _runs(keys, plain)[:2] == (None, None)
+    assert _order(keys, plain)[0] == "platform"
+    named = _subagent(keys, session, child_model=FLASH_1214, child_profile="review")["child_session_id"]
+    assert _runs(keys, named)[:2] == (None, None)
+    assert _pinned(keys, task) == [(PROGRAM[FIRST], "openrouter", "platform")]
+    assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(1,)]
+
+
+def test_a_task_pinned_to_dfx_access_gets_no_reviewer_on_the_bases_model(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where the preferred Review 2 model cannot be used - nobody holds a subscription of its family here - the hub
+    falls back to the base's `review2_model` under the task's own pin (ADR-1882 amendment of 2026-12-23). The pin to DFX
+    access allows no Claude model, so the hub refuses the request and starts no reviewer on another access: such a task
+    never moves to a Claude access."""
+    _accepted(monkeypatch, accepted=True)
+    task, session = _on_dfx_by_its_model(keys)
+    ops = keys.bill.meter.ops
+    body = {**ops.request(session, "subagent.request"), "child_model": ASTRA, "child_profile": "review"}
+    answer = ops.register(body).json()
+    assert (answer["state"], answer["error_code"]) == ("rejected", "params_invalid")
+    assert "child_session_id" not in answer
+    assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
+    assert _fallbacks(keys, task) == []
+    assert _pinned(keys, task) == [(PROGRAM[FIRST], "openrouter", "platform")]

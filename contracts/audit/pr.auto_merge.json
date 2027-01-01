@@ -66,6 +66,8 @@
             "pr_text",
             "merge_criteria",
             "protected_path",
+            "rules_mixed",
+            "rules_release",
             "merge_method",
             "approvals",
             "named_checks",
@@ -105,6 +107,15 @@
             "github_not_connected",
             "upstream_error",
             "timeout"
+          ]
+        },
+        {
+          "description": "ADR-1316 D-7: only with the event waiting and the reason constraints_unjudged - why the hub keeps no current merge constraints of the workgroup; null when its settings leave the merge to a person",
+          "type": "string",
+          "enum": [
+            "stale",
+            "disputed",
+            "unpublished"
           ]
         },
         {

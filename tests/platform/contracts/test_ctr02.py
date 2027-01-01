@@ -250,9 +250,10 @@ JOURNAL_ADDITIONS = {
     # contracts/changes/FIX-02.md (a turn a model error ended), AGENT-END-FACTS.md (how an agent ended);
     # moved_target: contracts/changes/ADR-1316-P9b.md; early_stop: contracts/changes/EARLY-STOP.md;
     # question_rule: contracts/changes/QUESTION-RULE.md (guest change WORK-THROUGH-ACCEPTED, #2310); question_attempt
-    # and attempt: contracts/changes/WORK-THROUGH-HANDOVER.md (guest change WORK-THROUGH-HANDOVER, #2335)
+    # and attempt: contracts/changes/WORK-THROUGH-HANDOVER.md (guest change WORK-THROUGH-HANDOVER, #2335);
+    # early_stop_checked: contracts/changes/ADR-4681-session-rest.md (guest change REST-CHECKED)
     "session.state": "harness_version stop_error details moved_target early_stop question_rule question_attempt"
-    " attempt",
+    " attempt early_stop_checked",
     "session.output": "truncated",
     # contracts/changes/CONTENT-FREE-EVENTS.md (a count instead of the result text, the kernel's refusal as a fact)
     "session.tool": "result_lines refused_by_kernel",
@@ -1089,6 +1090,8 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "pull.note_list": ("repo number before", "head_sha notes next", "", None),
     # ADR-889, addendum of 2026-12-29: ended CI checks of the platform run again on the same head
     "ci.rerun": ("repo number head_sha checks", "id repo number head_sha checks state created_at", "", None),
+    # ADR-4767: the release of a pull request that changes rules documents, at one head
+    "github.release_rules": ("repo number head_sha", "number head_sha released_at", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

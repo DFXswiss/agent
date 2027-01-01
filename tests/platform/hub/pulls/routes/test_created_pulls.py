@@ -60,6 +60,7 @@ def test_a_repository_without_a_webhook_shows_only_what_the_platform_created(des
     ("repo", "step", "reader", "error"),
     [
         ({"state": "not_installed", **UNREAD}, "read_failed", "ok", "not_installed"),
+        ({"state": "not_installed", "read_failure": "not_configured", **UNREAD}, "read_failed", "not_configured", None),
         ({"state": "forbidden", "read_error": "forbidden"}, "read_failed", "ok", "forbidden"),
         ({"state": "archived"}, "read_failed", "failing", None),
         ({"read_failure": "rate_limited", **UNREAD}, "read_throttled", "throttled", None),
@@ -102,7 +103,7 @@ def test_the_page_of_one_person_and_an_age_holds_it(desk: Desk, seed: CoveredSee
     rows, total = every_row(desk, **scope)
     assert (names(rows), rows[0]["task"]["id"], total) == ([(FREE, 1)], task, 1)
     assert ask(desk, "open-counts", writer, form=every.FORM, **scope)["total"] == 1
-    chart = ask(desk, "open-history", writer, days="1", form=every.FORM, **{**scope, "person": "mine"})
+    chart = ask(desk, "open-history", writer, days="1", form=every.FORM_WG, **{**scope, "person": "mine"})
     assert chart["person"] == str(writer.id)
 
 

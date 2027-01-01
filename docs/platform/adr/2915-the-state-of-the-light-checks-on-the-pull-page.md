@@ -31,6 +31,8 @@ Below, `pending` reads `queued` while the checks wait and `in_progress` while th
    - That is 15 minutes after the start, since one recovery follows after 10.
      Amended on 2026-12-31 (#4696): in every repository, also where the retries are a person's, because the recovery of a start that brought no run follows there too ([ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md) section 5).
      Before, the entry ended there at once after a start that surely began no run, and 10 minutes after any other one.
+     Amended on 2026-12-31 (#4863): the exception is DFXswiss/agent while the records do not decide (the switch `records_decide`), since no recovery follows there then and the question `ci_lost` comes 10 minutes after the start (ADR-1661 section 8).
+     The 15 minutes until the entry shows the `error` stay the same there; the job writes entries only while the records decide, so without them an entry keeps its last words.
      The recovery needs fresh facts of the head, so it may come later still and then sets the entry back to `pending`.
      A start refused before any request counts the same, also one the provider lastingly refuses while it makes the client of the start, such as `cross_tenant` or `permission_missing` (`cistatus.NO_CLIENT`, #3643).
    - After a start that is planned again (never sent, or refused by GitHub's rate limit) it is 35 minutes without the next one.

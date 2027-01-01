@@ -213,6 +213,7 @@ from agent_hub.records import (
     lists,
     notes,
     outside,
+    outside_hold,
     outside_light,
     outside_read,
     review,
@@ -1081,13 +1082,16 @@ def record(
     found = stored.record
     if found.outside:
         # outside the core repositories (`pull_records_all_repositories`) the review is stored as a record only: no
-        # decision of the hub (`store.decide_review` coordinates nothing there) and no frame - `pulls` carries the
-        # core pull requests only, and the page of such a pull request reads its records anew. By the owner's decision
+        # decision of the hub (`store.decide_review` coordinates nothing there); the frame `pulls` goes out when the
+        # head it names changed the hold the page shows (`outside_hold`). By the owner's decision
         # the step goes first without the hub's own access to those repositories: a person marks Ready and merges
         # there, and the hub's own way follows later behind a switch of its own. With the switch
         # `pull_records_outside_hub` a clean Review 1 record of the row's head marks the hub's start of its light checks
         # (`outside_light.mark`, one statement by the row's primary key); off it writes nothing
         outside_light.mark(connection, found, switches=switches, now=now)
+        outside_hold.tell(connection, effects)
+        # its task is now one that worked on the pull request, so an `off` of its link may hold it
+        effects.signal(outside_hold.FOLLOW_SIGNAL)
         return
     # the record decides (switch `records_decide`, a listed coordinated repository): the row of `hub.core_review` with
     # the record as its source and the review columns of `hub.core_pull`, in this transaction; off it writes nothing and

@@ -15,6 +15,11 @@ that commit, in the order of arrival, from the relay's position (`hub.github_del
   signs of the default branch's ancestry are kept, as for an event of `deliveries.EVENTS` (`_signs`, `handoff.signs`:
   a `repository` delivery of a repository created again names another GitHub ID), except for an `app` hook while
   `APP_HOOK_HANDOFF` is off (ADR-695 addendum of 2026-12-30, follow-up of #4526, point S3);
+- a `repository` delivery of the actions `archived` and `unarchived` also changes the covered repository at once
+  (`_told`, `agent_hub.pulls.covered.delivery.repository_told`, ADR-4518), under the same condition as the signs: its
+  state, and the stored row of the repositories outside the figures, in the step's transaction; at the end of the
+  pass, after its last delivery is handed on, the figures of each such organization are settled once and its browsers
+  get the frame `pulls` (`_tell`);
 - after the commit the reads the hand-off asked for go into the reader's dirty queue (`handoff.enqueue`), and every
   active platform device gets the content-free hint `github_events` once per `HINT_EVERY` relayed feed rows and at the
   end of a pass;
@@ -43,8 +48,15 @@ never skips a delivery; a failed reader never loses a stored one (ADR-1937 secti
 shows as the job's errors and, for an owner with open pull requests, after 30 minutes as the alert
 `agent-hub-github-hook-silent` (the feed's last delivery of its hook).
 
-A pass relays at most `PASS_LIMIT` deliveries; the job runs every `PASS_SECONDS`. A delivery that is relayed late is
+A pass relays at most `PASS_LIMIT` deliveries. The job begins a pass when a delivery is committed (the store
+transaction's announcement wakes it, `agent_hub.webhooks.jobs`) and, as the safety net for a lost announcement, every
+`PASS_SECONDS`. A full pass begins the next one itself at once (`run_job`), so more stored deliveries than one pass
+relays never wait for the timer. A delivery that is relayed late is
 late for the readers only: the stored row, the answer to GitHub and its 10 seconds do not depend on it.
+
+**A lost announcement is logged** (`run_job`, `WATCH`, CONTRIBUTING.md, the hard rule of events, point 6). A delivery
+that only the timed pass handed on, with no announcement of a committed delivery before it or right behind it, reached
+the readers by the timer: each one is logged as a defect of the event path, by its `seq` (`LOST`).
 """
 
 from __future__ import annotations
@@ -62,9 +74,13 @@ from agent_hub import github_echo
 from agent_hub.automerge import standing
 from agent_hub.db.pool import transaction
 from agent_hub.features import GITHUB_WRITE_ECHO, PULL_PAGE_LINK
-from agent_hub.pulls import handoff, page_link
+from agent_hub.jobs import wake as wake_job
+from agent_hub.jobs import wakes as job_wakes
+from agent_hub.pulls import frames, handoff, page_link
+from agent_hub.pulls.covered import created
 from agent_hub.pulls.covered import delivery as covered
 from agent_hub.records import contained
+from agent_hub.stream.bus import RELAY_JOB
 from agent_hub.stream.publish import hint
 from agent_hub.webhooks import deliveries, store
 
@@ -99,6 +115,9 @@ class Step:
     reads: list[handoff.Read] = field(default_factory=list)
     arrival: github_echo.Arrival | None = None
     received_at: datetime | None = None
+    told: list[UUID] = field(default_factory=list)
+    """The organizations of which a covered repository changed its state with this delivery (`_told`): their browsers
+    are told after the commit (`_tell`)."""
 
 
 def _arrival(stored: store.Stored, payload: dict[str, Any]) -> github_echo.Arrival | None:
@@ -131,16 +150,25 @@ def _payload(body: bytes) -> dict[str, Any] | None:
 
 
 def _hand_on(
-    connection: Any, stored: store.Stored, now: datetime, *, count_contained: bool = False
+    connection: Any,
+    stored: store.Stored,
+    now: datetime,
+    *,
+    count_contained: bool = False,
+    told: list[UUID] | None = None,
 ) -> tuple[bool, list[handoff.Read], github_echo.Arrival | None]:
     """Feed and hand-off of one stored delivery (module docstring), in the caller's savepoint; with the delivery's
     arrival for the echo of the hub's own writes while its switch is on (ADR-2032 S1b), whether it reached the feed or
-    not. `count_contained`: the switch `task_todos` (`handoff.write_pull`)."""
+    not. `count_contained`: the switch `task_todos` (`handoff.write_pull`). `told` takes the organizations of which a
+    covered repository changed its state (`_told`)."""
     standing.said(stored.event, stored.body)  # before the feed's own events, which these are not (ADR-2939)
     if stored.event not in deliveries.EVENTS:
+        doubted: tuple[UUID, ...] = ()
         if stored.kind != store.APP or APP_HOOK_HANDOFF:  # its signs all the same (`_signs`)
-            _signs(connection, stored, now)
-        return False, [], None
+            doubted = _signs(connection, stored, now)
+            if told is not None:
+                told += _told(connection, stored, now)
+        return False, handoff.Reads(doubted=doubted), None
     payload = _payload(stored.body)
     if payload is None:  # the request stored only a JSON object; a row of another writer is handed to nobody
         return False, [], None
@@ -158,18 +186,87 @@ def _hand_on(
     return True, reads, arrival
 
 
-def _signs(connection: Any, stored: store.Stored, now: datetime) -> None:
+def _signs(connection: Any, stored: store.Stored, now: datetime) -> tuple[UUID, ...]:
     """The signs of the default branch's ancestry a delivery of an event outside `deliveries.EVENTS` gives (ADR-695
     addendum of 2026-12-30, `handoff.signs`; follow-up of #4526, point S3): a `repository` delivery, or any other, that
     names a listed core repository with another GitHub ID than the hub keeps suspends the merge owners' proofs there,
     as one of `deliveries.EVENTS` does in its hand-off. In a savepoint of its own; an error of it fails the step, which
     the next pass relays again, so no sign is lost. A delivery of an `app` hook keeps none while `APP_HOOK_HANDOFF` is
-    off, as it is handed to no reader: its installation is bound by an unverified choice (the constant's reason)."""
+    off, as it is handed to no reader: its installation is bound by an unverified choice (the constant's reason). The
+    repositories it is a sign against (`handoff.Reads.doubted`)."""
     payload = _payload(stored.body)
     if payload is None:
-        return
+        return ()
     with connection.transaction():
-        handoff.signs(connection, stored.event, payload, now)
+        return handoff.signs(connection, stored.event, payload, now)
+
+
+def _told(connection: Any, stored: store.Stored, now: datetime) -> list[UUID]:
+    """What a `repository` delivery of an owner webhook says of a covered repository GitHub archived or took out of
+    the archive (`covered.repository_told`, ADR-4518): the repository's state and the stored row of the repositories
+    outside the figures change in this step's transaction, and the organizations of which one changed are answered.
+    Guarded in a savepoint of its own (`repository_told_safely`); any other delivery changes nothing here."""
+    if stored.event != "repository":
+        return []
+    payload = _payload(stored.body)
+    if payload is None:
+        return []
+    return covered.repository_told_safely(connection, stored.event, payload, stored.received_at, now)
+
+
+BEHIND: dict[UUID, bool] = {}
+"""The organizations whose figures a pass could not settle after a `repository` delivery (`nextstore.settle_between`).
+True: another settlement held them through every attempt; the job begins its next pass itself (`run_job`), which
+settles them again and sends their frame (`_tell`). False: the settlement failed; the next pass settles them again,
+and that is the timed one unless a delivery wakes the job, so a failure that stays is tried once a second and never
+in a loop. In the process alone: the job `coordinator.next_steps` settles every organization within its own interval,
+also after a restart."""
+
+
+def _tell(context: Any, orgs: list[UUID]) -> None:
+    """Tell the browsers of `orgs` that a covered repository changed its state, at the end of the pass that relayed the
+    deliveries, so no interval of a job lies between GitHub's delivery and the page: the figures of each organization
+    are settled once (`nextstore.settle_between`), however many deliveries of the pass changed it, then each gets the
+    frame `pulls` of the Agent API's live connection (`agent_hub.pulls.frames`) and reads the repositories and the
+    figures again. It runs after the last delivery of the pass is handed on, outside every step's transaction and
+    lock, so no delivery waits for it; a pass the delivery woke holds as a rule that one delivery (`webhooks.jobs`).
+
+    An organization whose figures another settlement held is not settled: that settlement may be older than the
+    delivery. It stays in `BEHIND`, the next pass settles it again and sends its frame once more, and the job begins
+    that pass itself, so the page never waits for the interval of `coordinator.next_steps` for it. Its frame is sent
+    now all the same: the repository's state and the stored row of the repositories outside the figures changed.
+
+    The job `pulls.covered_created` is woken for the delivery too: where the hub reads a repository no more, the end a
+    device reported of a pull request the platform created counts from now on (`covered.created.ENDED`).
+
+    Guarded: a failure is logged and never reaches the relay, whose steps are committed. An organization whose
+    settlement failed stays in `BEHIND` for the next pass, without a pass begun for it; its frame is sent only in the
+    pass that relayed its delivery, not again for a try that settled nothing."""
+    told = list(orgs)
+    if told:
+        try:
+            created.wake()
+        except Exception as error:
+            LOG.warning("webhooks.relay wake of the created pull requests failed (%s)", type(error).__name__)
+    orgs = list(dict.fromkeys([*BEHIND, *told]))
+    if not orgs:
+        return
+    from agent_hub.coordinator import nextstore  # noqa: PLC0415 - only this rare step needs the coordinator's store
+
+    BEHIND.clear()
+    BEHIND.update(dict.fromkeys(orgs, False))  # until settled: a failure below keeps every one for the next pass
+    failed: list[UUID] = orgs
+    try:
+        held, failed = nextstore.settle_between(context, orgs)
+    except Exception as error:
+        LOG.warning("webhooks.relay figures of a repository delivery failed (%s)", type(error).__name__)
+    else:
+        BEHIND.clear()
+        BEHIND.update({**dict.fromkeys(failed, False), **dict.fromkeys(held, True)})
+    try:
+        frames.send([org for org in orgs if org in told or org not in failed])
+    except Exception as error:
+        LOG.warning("webhooks.relay frame of a repository delivery failed (%s)", type(error).__name__)
 
 
 def _page_switch(context: Any) -> None:
@@ -214,13 +311,14 @@ def relay_one(connection: Any, now: datetime, *, count_contained: bool = False) 
     position, stored = store.next_step(connection)
     if stored is None:
         return Idle(position)
+    told: list[UUID] = []
     try:
-        fed, reads, arrival = _hand_on(connection, stored, now, count_contained=count_contained)
+        fed, reads, arrival = _hand_on(connection, stored, now, count_contained=count_contained, told=told)
         store.advance(connection, stored.seq, now)
     except Exception as exc:  # the step rolls back whole: the position stays, the next pass hands it on again
         LOG.warning("webhooks.relay seq=%d event=%s failed (%s)", stored.seq, stored.event, type(exc).__name__)
         raise
-    return Step(stored.seq, fed, reads, arrival, stored.received_at)
+    return Step(stored.seq, fed, reads, arrival, stored.received_at, told)
 
 
 def _platform_devices(connection: Any) -> list[UUID]:
@@ -235,38 +333,134 @@ def _hint(context: Any) -> None:
         hint(device, HINT)
 
 
-def drain(context: Any, limit: int = PASS_LIMIT, clock: Callable[[], datetime] | None = None) -> int:
+def drain(
+    context: Any,
+    limit: int = PASS_LIMIT,
+    clock: Callable[[], datetime] | None = None,
+    handed: list[int] | None = None,
+) -> int:
     """One pass of the relay (module docstring): the deliveries it handed on. The echo of the hub's own writes takes the
     switch `github_write_echo` at the pass's start, each relayed step after its commit and its reads, and the pass's
-    end, in memory, without a statement and guarded (`_echo`, `agent_hub.github_echo`, ADR-2032 S1b)."""
+    end, in memory, without a statement and guarded (`_echo`, `agent_hub.github_echo`, ADR-2032 S1b). `handed` takes
+    the `seq` of each delivery the pass handed on, also of a pass a later step failed (`run_job`)."""
     now_of = clock or context.clock
     _echo("switch", lambda: github_echo.ECHO.switch(context.config.features.enabled(GITHUB_WRITE_ECHO)))
     _page_switch(context)
     counted = contained.on(getattr(getattr(context, "config", None), "features", None))  # none: off, as `_page_switch`
     relayed = unhinted = 0
     position: int | None = None
-    while relayed < limit:
-        with transaction(context.pool) as connection:
-            step = relay_one(connection, now_of(), count_contained=counted)
-        if isinstance(step, Idle):
-            position = step.position
-            break
-        if step is BUSY:
-            break
-        relayed += 1
-        handoff.enqueue(step.reads)
-        _echo("arrived", functools.partial(github_echo.ECHO.arrived, step.seq, step.received_at, step.arrival))
-        unhinted += step.fed
-        if unhinted >= HINT_EVERY:
+    told: dict[UUID, None] = {}  # the organizations to tell at the pass's end, each once, in the order of arrival
+    try:
+        while relayed < limit:
+            with transaction(context.pool) as connection:
+                step = relay_one(connection, now_of(), count_contained=counted)
+            if isinstance(step, Idle):
+                position = step.position
+                break
+            if step is BUSY:
+                break
+            relayed += 1
+            if handed is not None:
+                handed.append(step.seq)
+            handoff.enqueue(step.reads)
+            told.update(dict.fromkeys(step.told))
+            _echo("arrived", functools.partial(github_echo.ECHO.arrived, step.seq, step.received_at, step.arrival))
+            unhinted += step.fed
+            if unhinted >= HINT_EVERY:
+                _hint(context)
+                unhinted = 0
+        if unhinted:
             _hint(context)
-            unhinted = 0
-    if unhinted:
-        _hint(context)
-    now = now_of()
-    _echo("judge", lambda: github_echo.ECHO.judge(now, position is not None, position))
+        now = now_of()
+        _echo("judge", lambda: github_echo.ECHO.judge(now, position is not None, position))
+    finally:
+        # last, also when a later step failed: no delivery of the pass waits for the figures of another one
+        _tell(context, list(told))
     return relayed
 
 
 def run_job(context: Any) -> None:
-    """The job `webhooks.relay`: one pass."""
-    drain(context)
+    """The job `webhooks.relay`: one pass. A full pass may have left stored deliveries behind, and the announcements of
+    many deliveries are one wake-up, so it begins its next pass itself, at once and without the timer (`wake`: kept
+    while this pass runs), until a pass is not full. Between two passes the runner's slot is free and the passes that
+    wait for one are woken first, so the other jobs run as before. A pass that failed raises here and wakes nothing:
+    its delivery is handed on again by the next announcement or the timed pass, never in a loop without a pause.
+
+    It begins the next pass itself as well while another settlement holds the figures of an organization that are
+    behind a `repository` delivery (`BEHIND`): that pass settles them again. Every such try pauses between its
+    attempts (`nextstore._written`), so this is no loop without a pause either, and it ends with the settlement that
+    held the figures. For a settlement that failed it begins none: the timed pass tries it again.
+
+    The timed pass is the safety net of the announcement, and what it alone hands on is logged (`WATCH`, `_lost`)."""
+    announced = job_wakes(RELAY_JOB) - WATCH.begun
+    told = announced != WATCH.seen  # a committed delivery was announced since the pass before began
+    _lost(told)
+    timed = WATCH.started and not told and not WATCH.own and not WATCH.owed
+    WATCH.seen, WATCH.own, WATCH.started = announced, False, True
+    # a pass that fails leaves its delivery to the next pass: what began this one holds for that one too
+    WATCH.owed = not timed
+    handed: list[int] = []
+    try:
+        full = drain(context, handed=handed) >= PASS_LIMIT
+    finally:  # also of a pass a later step failed: its earlier deliveries are handed on
+        WATCH.late = handed if timed else []
+    WATCH.owed = False
+    if full or any(BEHIND.values()):
+        WATCH.begun += 1
+        WATCH.own = True
+        wake_job(RELAY_JOB)
+
+
+LOST = (
+    "webhooks.relay seq=%d handed on by the timed pass: no announcement of a committed delivery woke the relay"
+    " (a defect of the event path)"
+)
+"""The log line of a delivery only the timed pass handed on (`_lost`)."""
+
+
+@dataclass
+class _Watch:
+    """What the job knows of how its passes began, in the process alone. The runner counts the wakes of the job
+    (`agent_hub.jobs.wakes`): those of an announced delivery (`agent_hub.stream.service`, also after a gap of the
+    channel) and those of the job itself."""
+
+    started: bool = False
+    """Whether a pass of this process ran. Its first pass hands on what was stored while no process listened, which
+    no announcement of this process could have told: a start of the hub, no lost event."""
+    begun: int = 0
+    """The passes the job began itself (`run_job`: after a full pass, or for figures that are behind)."""
+    own: bool = False
+    """Whether the job itself began the pass that comes next."""
+    owed: bool = False
+    """Whether the pass before failed and was no timed one: an announcement, the job itself or the start of the process
+    began it, and the delivery it did not hand on was announced all the same. The pass that hands it on, whenever the
+    timer begins it, is no timed one either; it stays so over every pass that fails again. A timed pass that fails
+    leaves the next one timed."""
+    seen: int = 0
+    """The announcements before the newest pass began: one that came while that pass ran counts for it and for the
+    next one too, since the pass may have read before the delivery was committed."""
+    late: list[int] = field(default_factory=list)
+    """The deliveries (`seq`) the newest pass handed on, when the timer alone began it: no announcement since the pass
+    before, and not begun by the job itself. They are judged when the next pass begins (`_lost`)."""
+
+
+WATCH = _Watch()
+
+
+def _lost(told: bool) -> int:
+    """Log every delivery the timed pass before handed on without an announcement (`WATCH.late`), each as a defect of
+    the event path; how many. `told`: an announcement came since that pass began. Then the delivery arrived within the
+    same instant as its announcement, which was on its way while the timed pass read: no event was lost, and nothing
+    is logged. The announcement names no delivery, so one of a later delivery within that second counts the same; the
+    judgement never names a delivery whose announcement came.
+
+    Nothing is logged of a pass an announcement began, of one the job began itself (the rest of a full pass, figures
+    that are behind), of the first pass of the process and of the pass that follows a failed one of these
+    (`_Watch.owed`). By the delivery's `seq`, never by a repository's
+    name."""
+    late, WATCH.late = WATCH.late, []
+    if told:
+        return 0
+    for seq in late:
+        LOG.warning(LOST, seq)
+    return len(late)

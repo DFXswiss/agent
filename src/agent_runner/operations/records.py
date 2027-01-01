@@ -206,11 +206,12 @@ def references(op_type: str, result: Mapping[str, Any]) -> dict[str, Any]:
     return kept
 
 
-DEVICE_ONLY = ("head_repo_id", "head_repo_id_kept")
+DEVICE_ONLY = ("head_repo_id", "head_repo_id_kept", "undecided_at")
 """The keys of a result only this device's plain `result` column keeps (`contexts.store.pull_of_branch`): GitHub's
-immutable ID of the repository of the head, and whether the response cache gave it (`github.ops.confirmed`). The
-session's answer, the `operation.result` event and the sealed result
-never name them (`stripped`), so no contract, no guest, no hub and no older runner sees a key it does not know. One
+immutable ID of the repository of the head, and whether the response cache gave it (`github.ops.confirmed`); and of a
+pull request found after a lost answer that another session may have opened, its time (`operations.creations`). The
+session's answer, the `operation.result` event and the sealed result never name them (`stripped`), so no contract,
+no guest, no hub and no older runner sees a key it does not know. One
 rule (Review 2 of #4439): nothing leaves the device without `stripped` - a fresh result in `pipeline._finish`, the
 sealed one in `_sealed`, every `Operation` read from the store in `_row` (also a duplicate's original whose sealed
 result does not open, answered from its plain references), and a central executor's result in
@@ -362,7 +363,10 @@ REFERENCES: dict[str, tuple[str, ...]] = {
     ),
     # `contexts.involvement.head_of`, `contexts.store.head_of_branch`; the repository it moved (`involvement.target`)
     "github.push": ("sha", "fork", "head_repo_id", "head_repo_id_kept"),
-    "github.create_pull_request": ("number", "url", "id", "draft", "existing", "fork", "head_repo_id"),
+    "github.create_pull_request": (
+        *("number", "url", "id", "draft", "existing", "fork"),
+        *("head_repo_id", "undecided_at"),  # `operations.creations`: who opened it is undecided
+    ),
     "github.create_branch": ("branch", "sha", "fork"),  # `watch.MOVED`: a fork's pull request moved into the repo
     "github.bundle": ("head_sha",),
     "github.checkout": ("commit_sha", "repo"),
@@ -377,8 +381,8 @@ REFERENCES: dict[str, tuple[str, ...]] = {
 `workvm.full_suite`, `contexts.store`, `github.watch` with `MOVED`, `ci.area`, ...) or read from the
 plain column in Python (`contexts.involvement`, `reviews.store`): numbers, SHAs, branch and repository names, run IDs,
 flags such as `up_to_date`, a pull request's state `open` or `closed` (#2439), the A38 check's `{run, head}` -
-references, never content. Of `head` only `ref` and `sha` (`references`); `head_repo_id` is `DEVICE_ONLY`. Every
-other type keeps `{}`. A key read in SQL that is not listed here fails
+references, never content. Of `head` only `ref` and `sha` (`references`); `head_repo_id` and `undecided_at` are
+`DEVICE_ONLY`. Every other type keeps `{}`. A key read in SQL that is not listed here fails
 `test_every_result_key_the_runner_reads_in_sql_is_kept_in_plaintext`, one `contexts.involvement` reads
 `test_every_result_key_the_involvement_reads_is_kept_in_plaintext`."""
 
@@ -397,17 +401,21 @@ RESULT_KEYS = {
         frozenset({"number", "url", "id", "draft"}),
         frozenset({"existing", "fork", "fork_notice"}),
     ),
+    "github.push": (
+        frozenset({"branch", "sha", "url"}),
+        frozenset({"fork", "commits", "before", "boundaries", "base"}),
+    ),
     "review.verdict": (
         frozenset({"verdict_id", "repo", "number", "head_sha", "outcome", "profile"}),
         frozenset({"review_record"}),
     ),
 }
-"""The required and the further allowed keys of the results of `TASK_COMMIT_TYPES`, of `github.create_pull_request` and
-of `review.verdict` (`contracts/ops/objects.json` `result_github_commit`, `result_github_rebase`,
-`result_github_create_pull_request`, `result_review_verdict`; all `additionalProperties: false`). No other type's result
-has these shapes, so the signed result itself shows its type: a type named for it by someone else (the hub,
-`results.task_commits`, `results.task_pulls`, `results.task_verdicts`) never makes another result - a checkout's
-`commit_sha` - a commit, a pull request or a verdict of the task."""
+"""The required and the further allowed keys of the results of `TASK_COMMIT_TYPES`, of `github.create_pull_request`, of
+`github.push` and of `review.verdict` (`contracts/ops/objects.json` `result_github_commit`, `result_github_rebase`,
+`result_github_create_pull_request`, `result_github_push`, `result_review_verdict`; all `additionalProperties: false`).
+No other type's result has these shapes, so the signed result itself shows its type: a type named for it by someone else
+(the hub, `results.task_commits`, `results.task_pulls`, `results.branch_fork`, `results.task_verdicts`) never makes
+another result - a checkout's `commit_sha` - a commit, a pull request, a push or a verdict of the task."""
 
 
 def shaped(op_type: str, result: Mapping[str, Any]) -> bool:
@@ -465,6 +473,36 @@ async def commit_result(conn: AsyncConnection[Any], task_id: str, sha: str) -> d
     )
     row = await cur.fetchone()
     return None if row is None else dict(row[0])
+
+
+BRANCH_TYPES = ("github.create_branch", "github.commit", "github.push")
+"""The types that write a task's branch where the acting identity may write: the repository or its fork (`fork`)."""
+
+
+async def branch_fork(conn: AsyncConnection[Any], task_id: str, repo: str, branch: str) -> bool | None:
+    """The task's newest succeeded write of the branch **on this device** (`BRANCH_TYPES`) was made in a fork of
+    `repo`; None without one (`results.branch_fork` reads those of another device)."""
+    cur = await conn.execute(
+        "SELECT result->>'fork' IS NOT NULL FROM runner.operation WHERE task_id = %s AND type = ANY(%s)"
+        " AND state = 'succeeded' AND lower(params->>'repo') = lower(%s) AND params->>'branch' = %s"
+        " ORDER BY id DESC LIMIT 1",
+        (task_id, list(BRANCH_TYPES), repo, branch),
+    )
+    row = await cur.fetchone()
+    return None if row is None else bool(row[0])
+
+
+async def pull_opener(conn: AsyncConnection[Any], task_id: str, repo: str, number: int) -> str | None:
+    """The record the task opened the pull request with **on this device** (`github.create_pull_request`, not one it
+    found open), None without such an operation (`github.branch_home.changes_here`)."""
+    cur = await conn.execute(
+        "SELECT checked->'data'->>'github_identity' FROM runner.operation WHERE task_id = %s"
+        " AND type = 'github.create_pull_request' AND state = 'succeeded' AND lower(params->>'repo') = lower(%s)"
+        " AND result->>'number' = %s AND result->'existing' IS NULL ORDER BY id DESC LIMIT 1",
+        (task_id, repo, str(number)),
+    )
+    row = await cur.fetchone()
+    return None if row is None or row[0] is None else str(row[0])
 
 
 async def pull_read(conn: AsyncConnection[Any], task_id: str, repo: str, number: int) -> tuple[str, str] | None:

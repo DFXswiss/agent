@@ -25,7 +25,8 @@ settle_watched`: the task row, then the link, then the audit):
   new time of the same outcome is not (the outcome did not change);
 - the link's booking is kept (`hub.pr_link_outcome_booking`, its history in `hub.row_history`);
 - a merge a device reports waits for that device's review facts, as the watch's merge does (`obligations.observe` with
-  unread facts, ADR-1153): the review facts at the merged head stay the device's until the next slice;
+  unread facts, ADR-1153), unless the hub itself read both reviews of the merged head as clean (ADR-4681); any other
+  review facts at the merged head stay the device's until the next slice;
 - the rule of the task is applied (`completion.complete_if_done`) and its frame marked when it stays open.
 
 **The device's report beside it** (`completion.report`, while the switch is on): a link the hub has booked keeps the

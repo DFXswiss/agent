@@ -8,11 +8,14 @@ only while the hub's stored merge decision holds it with nothing; else it is `wa
 condition (`agent_hub.pulls.review_source.held_by`), in every read, count and filter alike.
 
 - `summary`: per listed repository of the organization its facts, its reader state with its details, its listed
-  branches with their CI, `blocked` (a red `develop` or `staging`, ADR-1035 section 6) and the counts of its open
-  pull requests: `open` (the counted ones), `draft`, `conflict`, `red`, `merge_ready`, `superseded` among the counted
-  ones by class, `release` (the open release pull requests, never counted) and `open_issues`; the totals over the
-  repositories and the number of blocked repositories. With a `Choice` (contracts/changes/LISTS-REPOSITORIES.md) the
-  repositories are filtered, ordered and cut; the totals stay those of every listed repository.
+  branches with their CI, `blocked` (a red `develop` or `staging`, ADR-1035 section 6: by the hub's verdict on the
+  branch, by its CI only while there is none) and the counts of its open pull requests: `open` (the counted ones),
+  `draft`, `conflict`, `red`, `merge_ready`, `superseded` among the counted ones by class, `release` (the open release
+  pull requests, never counted) and `open_issues`; the totals over the repositories and the number of blocked
+  repositories. With a `Choice` (contracts/changes/LISTS-REPOSITORIES.md) the
+  repositories are filtered, ordered and cut; the totals stay those of every listed repository. Each branch has the
+  stored verdict of the hub in `light`: green or red, since when and why (`agent_hub.pulls.redbranch`, ADR-4679), read
+  in a second statement.
 - `pulls`: the pull requests of the listed repositories with every stored field of section 4 and their task, filtered
   (`Filter`), at most `PULLS_MAX` per page, newest repository row and number first; `next` names the last one for the
   next page (`after`); `limit` makes a page shorter, and the first page can count the pull requests of the filter
@@ -56,6 +59,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.pulls import overview, owner, review_source, tasks
 from agent_hub.pulls.ignores import IGNORED, NOT_IGNORED
+from agent_hub.pulls.redbranch.store import Light, lights, shown
 
 PULLS_MAX = 1000
 CHANGES_MAX = 1000
@@ -76,14 +80,15 @@ COUNTS = ("open", "draft", "conflict", "red", "merge_ready", "superseded", "rele
 COUNTED_AS = ("open", *owner.PULL_STATES)
 """The counts of the overview page of a GitHub owner whose pull requests `counted_as` lists."""
 BLOCKING = ("develop", "staging")
-"""A red CI on one of these branches blocks every merge there (ADR-1035 section 6)."""
+"""The branches whose red state makes a repository `blocked` (ADR-1035 section 6): a note for people, no merge waits for
+it."""
 NO_JIT: LiteralString = overview.NO_JIT
 """Run before the statement of `summary` and of `pulls`, in the route's transaction (`agent_hub.pulls.routes._read`,
 `SET LOCAL` ends with it): the planner's estimate of the tests of the review columns (then up to four probes
 of `core_review_number` per pull request, over every open one for the summary's `merge_ready` and over a page of
 `PULLS_MAX` for the list) passes `jit_above_cost`, and compiling took 44 of the list's 61 ms in the database at 50
 repositories of 1,000 open pull requests on one core, which put both reads over 100 ms (ADR-1191; as
-`overview.NO_JIT`, `agent_hub.monitoring.capacity._no_jit` and `agent_hub.models.access.NO_JIT` found for theirs)."""
+`overview.NO_JIT` and `agent_hub.monitoring.capacity._no_jit` found for theirs)."""
 PREPARE = False
 """The statement of `summary` and of `pulls` is never prepared (as `agent_hub.scheduler.reach`): PostgreSQL plans it
 with its parameters each time, in less than 1 ms, and never keeps a generic plan. Prepared, a connection changed to the
@@ -170,7 +175,7 @@ COUNT_COLUMNS: LiteralString = (
 the listed repositories (`c`, each repository by its own range of that index: grouped over all of them at once, the
 planner may sort every open pull request in a file first, 100 ms at 50,000, ADR-1191) and once over those the caller
 ignores (`x`, from the caller's few rows by `core_pull_ignore_user`, each pull request by its key) and answers the
-difference: a probe per pull request would cost the summary its 100 ms (ADR-1137 section 7)."""
+difference: a probe per pull request would cost the summary the 100 ms it had then (ADR-1137 section 7)."""
 READY_CLASSES = ("merge_ready", "superseded")
 """The classes of a counted pull request whose stored `merge_ready` can be true (`agent_hub.pulls.derive.derive` writes
 both together: `superseded` and `release` come before `merge_ready`, every class between them excludes it, and a
@@ -220,18 +225,14 @@ ADR-1516 (`coordinated` false) is no row of it, nor of the list, one pull reques
 `r.coordinated`); only `agent_hub.pulls.overview.counts` counts its pull requests."""
 
 MIGRATIONS: LiteralString = (
-    "(SELECT CASE WHEN f.facts ->> 'migrations' = 'failure' THEN 'failed'"
-    " WHEN f.facts ->> 'migrations' = 'pending' THEN 'pending'"
-    " WHEN f.facts ->> 'migration_files' = 'true' THEN"
-    " CASE f.facts ->> 'migrations' WHEN 'success' THEN 'passed' WHEN 'missing' THEN 'pending' END END"
-    " FROM hub.core_pull_facts f WHERE f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha"
-    " AND NOT f.facts ? 'migrations_unread')"
+    "(SELECT f.facts ->> 'migrations_shown' FROM hub.core_pull_facts f"
+    " WHERE f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha)"
 )
-"""The hub's judgement of the migrations of the head (`agent_hub.automerge.rules.migrations`), from the kept facts by
-their key, as the merge takes it: `failed`, `pending` also while a head with a migration has no judgement, `passed` only
-for a head that changes a migration, else null - no declared series, no migration, or no facts of this head. Anybody who
-may write to the repository can post a check of that name; no client judges whose it is, and no foreign one gives a
-`passed` (ADR-4550)."""
+"""What the build of the facts stored to be shown for the migrations of the head
+(`agent_hub.automerge.hubfacts.MIGRATIONS_SHOWN`), by the key of the facts; nothing is judged here (KONZEPT E-101).
+Null, not judged and never passed: no declared series, no migration, no facts of this head, or facts of a build from
+before that field. Anybody who may write to the repository can post a check of that name; no client judges whose it is,
+and no foreign one gives a `passed` (ADR-4550)."""
 PULL_SELECT: LiteralString = (
     "SELECT "
     + PULL_COLUMNS
@@ -349,6 +350,7 @@ IGNORED_PULL: LiteralString = "(SELECT p.* FROM hub.core_pull p WHERE p.id = ANY
 may read every open pull request instead (ADR-1191)."""
 
 SHOWS = ("blocked", "superseded")
+EVIDENCE = ("all",)
 SORTED = ("open", "merge_ready", "red", "conflict", "draft", "open_issues")
 SORTS = tuple(f"{name}_{way}" for name in ("name", *SORTED) for way in ("asc", "desc"))
 _DIGITS = re.compile(r"([0-9]+)")
@@ -359,12 +361,15 @@ class Choice:
     """The repositories `summary` answers (contracts/changes/LISTS-REPOSITORIES.md), every field optional. `show`:
     only the blocked ones (a red `develop` or `staging`) or only those with superseded pull requests; `repo`: only
     this one (`owner/name` in lower case, or an alias); `sort`: one of `SORTS`, without it the order they were listed
-    in; `limit`: at most so many, with `repos_total`, `reader` and `blocked_repos` in the answer."""
+    in; `limit`: at most so many, with `repos_total`, `reader` and `blocked_repos` in the answer; `evidence`: the
+    verdict on a red branch with every stored check, row and pull request instead of the first ones of each
+    (`redbranch.store.shown`)."""
 
     show: str | None = None
     repo: str | None = None
     sort: str | None = None
     limit: int | None = None
+    evidence: bool = False
 
 
 def _label(repo: Mapping[str, Any]) -> str:
@@ -473,8 +478,16 @@ def _pull(row: Sequence[Any], ci_counts: Any) -> dict[str, Any]:
     }
 
 
-def _branch(item: Mapping[str, Any]) -> dict[str, Any]:
-    return {**item, "read_at": _json_time(item["read_at"])}
+def _branch(item: Mapping[str, Any], light: Light | None, *, evidence: bool = False) -> dict[str, Any]:
+    """A branch of the summary; `light` is the hub's last verdict on it, null until there is one (ADR-4679)."""
+    verdict = None if light is None else shown(light, whole=evidence)
+    return {**item, "read_at": _json_time(item["read_at"]), "light": verdict}
+
+
+def _red(branch: Mapping[str, Any]) -> bool:
+    """Whether a branch of the summary is red: by the hub's verdict, by its CI only while there is none."""
+    light = branch["light"]
+    return bool(branch["ci"] == "failure" if light is None else light["state"] == "red")
 
 
 def summary(
@@ -486,10 +499,12 @@ def summary(
     connection.execute(NO_JIT)
     params = {"org": org, "user": user, **review_source.params(records, now)}
     rows = connection.execute(SUMMARY, params, prepare=PREPARE).fetchall()
+    verdicts = {(light.repo_id, light.branch): light for light in lights(connection, org)}
+    evidence = choice is not None and choice.evidence
     repos: list[dict[str, Any]] = []
     totals = dict.fromkeys((*COUNTS, "open_issues"), 0)
     for row in rows:
-        branches = [_branch(item) for item in row[20]]
+        branches = [_branch(item, verdicts.get((row[0], item["name"])), evidence=evidence) for item in row[20]]
         counts: dict[str, Any] = {name: int(value) for name, value in zip(COUNTS, row[13:20], strict=True)}
         counts["open_issues"] = row[9]
         for name, value in counts.items():
@@ -507,7 +522,7 @@ def summary(
                 "read_error": row[8],
                 "reader": {"state": row[10], "reconcile_seconds": row[11], "reset_at": _time(row[12])},
                 "branches": branches,
-                "blocked": any(item["name"] in BLOCKING and item["ci"] == "failure" for item in branches),
+                "blocked": any(item["name"] in BLOCKING and _red(item) for item in branches),
                 "counts": counts,
                 "ignored": int(row[21]),
             }

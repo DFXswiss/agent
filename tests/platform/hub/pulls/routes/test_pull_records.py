@@ -312,6 +312,13 @@ def test_the_records_come_in_both_orders(desk: Desk, seed: Seed) -> None:
     assert {item["id"] for item in whole[-2:]} == {str(item.id) for item in written[:2]}
     refusal = get(desk, path, status=400, sort="oldest", before=cursor["next"])
     assert refusal == {"error": "request_invalid", "detail": {"pointers": ["/before"]}}
+    # the cursor of the older order names a place alone, so the list of the other heads goes on behind it
+    orders: list[Json] = [{}, {"sort": "newest"}]
+    for order in orders:
+        place = get(desk, path, limit="2", **order)["next"]
+        assert get(desk, path, heads="earlier", before=place, **order)["records"] == whole[2:]
+        place = get(desk, path, heads="earlier", limit="1", **order)["next"]
+        assert get(desk, path, before=place, **order)["records"] == whole[1:]
 
 
 REVIEW_ROW = (

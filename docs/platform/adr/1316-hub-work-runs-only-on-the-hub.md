@@ -18,6 +18,7 @@ The hub tells no session of a migration finding today; the device names it only 
 The notice is dropped until a separate pull request builds it on the hub.
 Sharpened by [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (2026-12-22, rule [E-96](../KONZEPT.md#e-96)): the execution that stays on a runner device runs inside its VMs; on macOS only the launcher of ADR-2020 runs.
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): D-2 - the hub's coordination covers every repository its Apps are installed on, but it acts for a workgroup only in repositories assigned to it; D-7 - the merge criteria, separate duties and protected branches are rules of the repository, which the hub holds itself, so nobody publishes them any more.
+Amended on 2026-12-31 (pull request #4743): D-7 - while a workgroup's constraints are still published, a save by a person's connected agent counts as the person's, and a missing or disputed publication is named, told and repaired (section "Amendment of D-7 (2026-12-31)").
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-62](../KONZEPT.md#e-62), [E-83](../KONZEPT.md#e-83), [E-60](../KONZEPT.md#e-60)
 - Deviates from DESIGN.md: no
@@ -215,7 +216,7 @@ D-1 was left open by that mandate (it touches a secret); the owner decided it on
   Ready comes with the open pull request #1939 (WP-29b); until it is merged, the session asks for Ready as before.
   The review comments, the label `ci` and the closing comment are written by the hub's coordination executor `agent_hub.coordinator.writes`.
   It writes through the shared provider's role `coordinator` and its operation `pull.comment` (pull requests write, metadata read; no contents, so no ref moves).
-  It never writes through the merge executor, which sends only the merge ([E-93](../KONZEPT.md#e-93) point 7).
+  It never writes through the merge executor, which sends only the merge and, before it, the merge of the base into the checked head ([E-93](../KONZEPT.md#e-93) point 7, [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4).
   Merge, ready marking and gate dispatch need a GitHub credential that can write, and so do check runs and commit statuses: the approval gate writes the check run `agent/approval`, and the CI controller writes statuses and check runs and dispatches the gate (`src/agent_runner/ci/github.py` lines 22, 79 and 83).
   P6, P10 and P11a need it; P10 waits for the owner's decision on its permissions, and no code, App or key is built for it until then.
   Decided for P11a and P11b by the owner's order of 2026-12-30 to take the CI roles off the pool device: the hub writes commit statuses and release pull requests and starts workflows with the one App of DFX Agent and the role `coordinator`.
@@ -240,6 +241,8 @@ D-1 was left open by that mandate (it touches a secret); the owner decided it on
 - **D-4 The branch keeper's commits.**
   Decided: the hub only detects and instructs; the session makes every commit itself with its own operations.
   The branch keeper writes no commit.
+  Amended on 2026-12-31 (#4680): one commit on a task's branch is the hub's own, GitHub's merge of the base into a finished pull request that is only behind ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, "The base is taken in").
+  The hub names only the pull request and its head; it writes no content and resolves no conflict, and it waits while a session writes the branch.
 - **D-5 The moved-target check.**
   It reads the text of a session's turn end, which the hub must not read.
   Decided: the guest applies a rule the hub sends for the text check (ADR-820 D-820-5).
@@ -267,6 +270,53 @@ The details are in ADR-1660, amendment of 2026-12-19.
 Status of 2026-12-21 (WP-29a, item RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): the device's way has ended.
 No device merges an auto-merge attempt or checks `criteria` under the merge lock any more; the hub hands every attempt to its merge executor, which applies the kept constraints.
 A workgroup no person published waits `constraints_unjudged` instead of keeping the device's way, and is decided again at its next report.
+
+### Amendment of D-7 (2026-12-31): a connected agent's save counts as its person's, and no save stops the merges silently
+
+A connected agent signs the settings it saves under its own ID, so the settings event names the agent and the publication its person.
+The hub took such a publication for one of a stranger and refused it (`not_settings_author`); the kept constraints stayed old, and every merge of the workgroup waited or was refused without saying why (pull request #4743).
+
+- **Author.**
+  The settings event of a connected agent counts as its person's.
+  The hub reads whose agent it is from its own rows, never from the request: `hub.agent` by the event's `author_id` and the publishing `user_id`, and either no `session_id` (an agent paired from a computer) or a session whose task runs the profile `orchestrator` (the person's hosted orchestrator, ADR-1528).
+  Another person's agent, another person and the agent of any other session set nothing, and a session still publishes nothing.
+  Whether the agent is still connected is not asked: the hub verified the event when it took it, and the person must be able to repair the publication after the agent left.
+- **Repair.**
+  The person or their connected agent publishes the newest event again at any later time, without a new settings event.
+  Disputed constraints stay disputed until the next settings event.
+- **State.**
+  `GET /v1/workgroups/{wg}/merge-constraints` answers `state`: `current`; `stale`, the newest settings event has no published constraints; `disputed`, two publications of that event differ; `unpublished`, there is neither a settings event nor a publication.
+  The state lies stored ([E-101](../KONZEPT.md#e-101)): `hub.wg_merge_constraints_state`, one row per workgroup (hub migration `20261231214800_merge_constraints_state`), `unpublished` being no row.
+  Two triggers of the database write it in the transaction of the change itself, on the insert of a `settings.workgroup` event and on every publication or dispute.
+  A trigger and no code of the routes, because every writer moves it then: both ways the hub takes events, the previous hub code during a deploy, and a restore.
+- **Cause.**
+  Every merge that waits or is refused for it names the cause and the step that repairs it (`agent_hub.mergepolicy.kept`):
+  a waiting link in its `detail` (`code`, `message`) and its audit row (`code`), a pull request without a link in `pr.merge_held` (`cause`), a refused merge request in the code behind `merge_criteria` in its `blockers`, and the tree of the merge conditions in the value `state` of `criteria_kept`.
+  The reasons themselves keep their names.
+- **Alarm.**
+  Every admin of the organization gets the notification `workgroup.merge_constraints`, at most once per workgroup and settings event whatever its causes.
+  A publication refused for its author and a dispute tell them at once.
+  An event whose publication never came is told by the hub's own pass (`hubdecide.sweep`) once the state lasts longer than 60 seconds, whether a merge waits for it or not: every save is `stale` between its event and its publication.
+  The pass asks one statement over the workgroups nobody was told of (partial index `wg_merge_constraints_state_untold`), at most 50 per pass, and queues the telling on the notification worker.
+  The settings event the admins were told of is kept in the row (`told_seq`), written with the notifications under the lock of the row, so neither a second pass nor another process tells it again.
+  A publication that makes the constraints current ends the telling; a notification already written stays, since notifications have no resolved state.
+  After the migration the admins of a workgroup that is stale by then are told once.
+  `unpublished` and a publication for an event that is not the newest (`settings_stale`) alarm nobody.
+- **Live.**
+  A settings event the hub took and a publication that sets or disputes the kept constraints send the readers of the workgroup the content-free frame `merge_constraints` (`org_id`, `wg_id`) on `GET /v1/stream` after their commit, and an open page reads the constraints again.
+  The settings event keeps its own frame `event` beside it.
+- **Resume.**
+  A publication the hub accepts makes the merges that waited for it, or were refused only for it, due at once in the hub's own decision (`agent_hub.automerge.hubdecide.again`), as the workgroup's merge switch does.
+  A merge a person ordered through the API and that was refused only for it is taken up again as well (`agent_hub.merging.resume`, in the same pass, which the publication wakes).
+  - The same request goes back from `refused` to `queued`, audited `requeued`, and its next claim decides everything again: rights, grant, head, base, freeze, policy version and the whole assessment.
+    A new request would need a key of its own, and the client that repeats its order with the first key would find the refusal; so the refusal is final for every other reason and not for this one.
+  - Only a request whose blockers are exactly `merge_criteria` and its cause, refused since the constraints stopped being current (`held_since`), not cancelled, the newest one of its pull request, and the pull request open at the pinned base and head.
+  - At most 50 refusals per workgroup and pass by a partial index (`merge_request_held`); `held_since` moves on behind them, so the rest follows and a restart loses nothing.
+  - Its wait for the hub's facts counts from then on (`merge_request.facts_since`), and a wait for a merge of its base from before the refusal is over.
+  - A refusal and a publication never miss each other: the executor waits for a publication on its way before it refuses for this rule, and a request whose constraints became current during its assessment is assessed again.
+  - The hub's own merges are ordered anew by the decision above, and a release is renewed by its approval (ADR-1821), so neither is taken up here.
+- **Not done.**
+  The settings event and its publication stay two requests: one transaction for both would put the constraints in the clear into the route of sealed events, and the parts above repair and show every lost second request.
 
 ## Consequences
 

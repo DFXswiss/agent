@@ -438,6 +438,22 @@
       "group": "read"
     },
     {
+      "action": "read.platform.alerts",
+      "group": "read"
+    },
+    {
+      "action": "read.platform.operations",
+      "group": "read"
+    },
+    {
+      "action": "ops.log_access",
+      "group": "platform"
+    },
+    {
+      "action": "branch.red",
+      "group": "pr"
+    },
+    {
       "action": "github.quota_wait",
       "group": "platform"
     },
@@ -530,6 +546,14 @@
       "group": "runner"
     },
     {
+      "action": "session.turn_checked",
+      "group": "runner"
+    },
+    {
+      "action": "session.rest",
+      "group": "runner"
+    },
+    {
       "action": "runner.task_wiped",
       "group": "runner"
     },
@@ -571,6 +595,10 @@
     },
     {
       "action": "session.early_stop",
+      "group": "session"
+    },
+    {
+      "action": "session.model_wake",
       "group": "session"
     },
     {
@@ -1278,6 +1306,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.core_writer",
+      "group": "read"
+    },
+    {
       "action": "read.device.core_repos",
       "group": "read"
     },
@@ -1599,6 +1631,10 @@
     },
     {
       "action": "pr.person_act",
+      "group": "pr"
+    },
+    {
+      "action": "pr.rules_release",
       "group": "pr"
     },
     {
@@ -2274,6 +2310,14 @@
       "group": "measuring_run"
     },
     {
+      "action": "measuring_run.standstill",
+      "group": "measuring_run"
+    },
+    {
+      "action": "measuring_run.standstill_over",
+      "group": "measuring_run"
+    },
+    {
       "action": "measuring_setting.set",
       "group": "measuring_setting"
     },
@@ -2304,6 +2348,22 @@
     {
       "action": "read.org.merge_rules",
       "group": "read"
+    },
+    {
+      "action": "read.org.pull_merge_release",
+      "group": "read"
+    },
+    {
+      "action": "read.task.merge_release",
+      "group": "read"
+    },
+    {
+      "action": "pr.merge_release",
+      "group": "pr"
+    },
+    {
+      "action": "task.merge_release",
+      "group": "task"
     },
     {
       "action": "read.org.merge_owners",

@@ -29,6 +29,8 @@ values and split nothing themselves.
 | `message.direct` | `<sender>:<message>` | `{from, message}` (ADR-1050) |
 | `milestone.at_risk`, `milestone.overdue`, `milestone.reached` | `<milestone>:<seq>` | `{milestone, seq}` (ADR-1049) |
 | `deploy.attention` | `deploy:<target>:<request ID>` | `{target, request}` (ADR-849 section 7) |
+| `measuring.standstill` | the measuring run | `{run}` (ADR-2852) |
+| `workgroup.merge_constraints` | `<cause>:<settings event>` | `{cause, scope_seq}` (ADR-1316 D-7) |
 
 The kinds of work management (ADR-906 section 9) are not in this table: each is an entry of the registry
 `agent_hub.notifications.kinds` (`<area>/notification_kinds.py:KINDS`), which names the split of its `ref`; a row of
@@ -40,7 +42,8 @@ other account-level row), `board` (`level`, `org`, `wg`, `task` as the level has
 `members`, `devices`, `workgroups` (`org`), `workgroup_settings` (`org`, `wg`), `messages` (`org`, `with`: the
 conversation with the sender of a direct message, ADR-1050 C5), `milestone` (`org`, `milestone`: its detail page,
 ADR-1049), `deploy` (`org`, `deploy_target`, `request`: the approval page `/deploy/<target>/<request ID>` of a
-`deploy.attention`, ADR-849 section 7) and `org_skills` (`org`: the page
+`deploy.attention`, ADR-849 section 7), `measuring` (`org`: the page of its measuring runs, ADR-2852) and
+`org_skills` (`org`: the page
 "Organization skills" of that organization, whose section shows the active organization, so the client makes `org` the
 active one first, ADR-433 section 6). Only the viewer's own check stays in
 the client: a support person who is no member of the row's organization opens the support area instead (the client
@@ -227,6 +230,15 @@ def _direct(ref: str | None) -> Detail | None:
     return {"from": parts[0], "message": parts[1]}
 
 
+CONSTRAINTS_RE = re.compile(r"(stale|disputed):(0|[1-9][0-9]{0,15})")
+"""The reference of a `workgroup.merge_constraints` (`agent_hub.notifications.constraints.reference`)."""
+
+
+def _constraints(ref: str | None) -> Detail | None:
+    found = CONSTRAINTS_RE.fullmatch(ref or "")
+    return None if found is None else {"cause": found[1], "scope_seq": int(found[2])}
+
+
 MILESTONE_KINDS = frozenset({"milestone.at_risk", "milestone.overdue", "milestone.reached"})
 """The transitions of a milestone that notify its responsible person (ADR-1049 section 4)."""
 SEQ_MAX = 2**31 - 1
@@ -263,6 +275,8 @@ DETAILS: dict[str, Callable[[str | None], Detail | None]] = {
     "model.access_none": _until,
     "message.direct": _direct,
     "deploy.attention": _deploy,
+    "measuring.standstill": _id("run"),
+    "workgroup.merge_constraints": _constraints,
     **dict.fromkeys(sorted(MILESTONE_KINDS), _milestone),
 }
 
@@ -326,12 +340,14 @@ ORG_PAGES = {
     "device.needed": "devices",
     # the source is set on the page "Organization skills" of this organization (ADR-433, ADR-642)
     "skills.failed": "org_skills",
+    "measuring.standstill": "measuring",
 }
 """Kinds that open a page of the organization; every other kind opens the org's home (`org`)."""
 
 
 def _org_target(kind: str, org: str, wg: str | None, task: str | None, ref: str | None) -> Detail:
-    if kind in ("support.release", "support.access"):
+    if kind in ("support.release", "support.access", "workgroup.merge_constraints"):
+        # the last one is repaired on the settings page: publish the constraints or save the settings again
         return (
             {"kind": "workgroups", "org": org} if wg is None else {"kind": "workgroup_settings", "org": org, "wg": wg}
         )

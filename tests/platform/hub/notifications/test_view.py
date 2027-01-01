@@ -107,11 +107,20 @@ V4 = "6f1c1a52-3b5e-4c8f-9a0d-2d6c1e7b9f10"
         ("model.access_none", "2026-12-14T21:40:00.000Z", {"until": "2026-12-14T21:40:00.000Z"}),
         ("model.access_none", "x", None),
         ("model.access_none", None, {"until": None}),
+        # ADR-2852: the measuring run that stands still
+        ("measuring.standstill", ID, {"run": ID}),
+        ("measuring.standstill", "x", None),
         # ADR-1050 C5: the sender person and the message
         ("message.direct", f"{ORG}:{ID}", {"from": ORG, "message": ID}),
         ("message.direct", f"{V4}:{ID}", None),
         ("message.direct", f"{ID}:{V4}", None),
         ("message.direct", ID, None),
+        # ADR-1316 D-7: why the hub cannot merge for the workgroup, and its newest settings event
+        ("workgroup.merge_constraints", "stale:7", {"cause": "stale", "scope_seq": 7}),
+        ("workgroup.merge_constraints", "disputed:0", {"cause": "disputed", "scope_seq": 0}),
+        ("workgroup.merge_constraints", "unpublished:0", None),
+        ("workgroup.merge_constraints", "stale:07", None),
+        ("workgroup.merge_constraints", None, None),
         ("task.done", None, None),
     ],
 )
@@ -141,6 +150,12 @@ ORG_TARGET = {"kind": "org", "org": ORG}
         ("agent.account_change", (None, None, None), "agent_revoked::", {"kind": "settings"}),
         ("operator.request", (None, None, None), f"credit_exhausted:{ORG}", {"kind": "settings"}),
         ("support.release", (ORG, WG, None), "revoke", {"kind": "workgroup_settings", "org": ORG, "wg": WG}),
+        (
+            "workgroup.merge_constraints",
+            (ORG, WG, None),
+            "disputed:7",
+            {"kind": "workgroup_settings", "org": ORG, "wg": WG},
+        ),
         ("support.access", (ORG, None, None), ID, {"kind": "workgroups", "org": ORG}),
         ("support.people", (ORG, None, None), f"joined:{ID}", {"kind": "workgroups", "org": ORG}),
         ("whiteboard.entry", (ORG, WG, TASK), ID, BOARD_TASK),
@@ -164,6 +179,8 @@ ORG_TARGET = {"kind": "org", "org": ORG}
         ("device.needed", (ORG, WG, None), WG, {"kind": "devices", "org": ORG}),
         ("org.admitted", (ORG, None, None), ID, ORG_TARGET),
         ("model.access_none", (ORG, None, None), "2026-12-14T21:40:00.000Z", ORG_TARGET),
+        # the page of the organization's measuring runs, not the task they belong to (ADR-2852)
+        ("measuring.standstill", (ORG, WG, TASK), ID, {"kind": "measuring", "org": ORG}),
         # the settings section of the row's organization, which the client makes active first (ADR-433)
         ("skills.failed", (ORG, WG, TASK), "skills::symlink", {"kind": "org_skills", "org": ORG}),
         # ADR-1050 C5: the conversation with the sender; a reference of another form opens the org's home

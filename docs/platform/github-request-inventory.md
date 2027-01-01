@@ -322,7 +322,7 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
 - Every answer carries `as_of` and, when the fact is not current, its reason; no route reads GitHub inside its request.
 - A wait is a row, not an open request: the session's operation waits on its device as today, and the hub ends it with the content-free notice it sends for every finished operation.
 - A text is served by a route of its own, in pages bounded by bytes, because one stored body can be 1 MiB and must be parsed to take a text out of it.
-  That route is measured at production-like volume before it is used; if it cannot hold 100 ms, texts need the table of open decision O-7, and until then a read that returns texts stays a read at GitHub.
+  That route is measured at production-like volume before it is used; if it cannot hold its maximum, texts need the table of open decision O-7, and until then a read that returns texts stays a read at GitHub.
 
 ### 4.5 Clear and sealed
 
@@ -731,6 +731,8 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   The bound is the most the ledger's own design sends: 120 passes an hour, each with at most 13 pages and 4 redeliveries, which are 1 560 pages and 480 redeliveries.
   Of the 5 000 requests an hour assumed for the App's JWT, it leaves 2 960 to the token mints and the providers' verification; no answer of GitHub confirmed the 5 000 so far.
   At the bound the ledger stops as below the floor (`throttled`, the reason `list_failed`) and goes on as the hour rolls; the count begins anew with the hub process.
+  Amended on 2026-12-31 (ADR-4716): the mirror process and the hub may take the job from each other, each with a count of its own, so the job begins a pass of a hook only 29 seconds after the end of the last one, whichever process ran it (`REST_SECONDS`, read from the hook's row).
+  Any 60 minutes therefore meet at most 125 passes, `HANDED_PER_HOUR` = 2 125 requests, 85 more than the bound of one process and 2 875 below the assumed 5 000, however often the job changes hands.
   With a reading nothing changes, and `budget_unknown` is only recorded on the hook's row: it is no reason of an unhealthy hook.
   A rate limit answer to the ledger's own request holds only the ledger.
 - The import until S3: above 2 000 missing deliveries of one walk (`failed` and `unstored` gaps), above 2 000 open `signature` gaps once a delivery is accepted again, or after three days without a complete walk, the job records the import and closes those gaps `import`.
@@ -798,6 +800,11 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   S1c is built against the double; no run of its tests that need the hub's PostgreSQL is recorded for the final state of this change, and the one earlier run of the timing file on another commit is no evidence for it (`hub-call-inventory/F-PR2187.md`).
   Its tests (`tests/platform/hub/monitoring/test_delivery_redelivery.py`, `test_delivery_ledger_timing.py`) need the hub's PostgreSQL and are heavy test runs of the suite `platform-runner`, which run in no workflow ([ADR-4554](adr/4554-no-workflow-runs-a-heavy-suite.md)); only such a run would show that S1c works against the double.
   On GitHub's real hook it can be seen only after the release: the answer to a redelivery of the App's webhook and `GET /app/hook/config`.
+- Amended on 2026-12-31 (#4715): a gap no longer stays open after its last ask.
+  15 minutes later the job reads the delivery with its content (`GET /app/hook/deliveries/{id}`) and stores it through the route's checks, or closes its gap ([ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md), amendment of that day).
+  The reads count in the same 4 a pass and 240 an hour as the asks, so the ledger's most requests stay the same; normally it is one read per delivery five redeliveries did not bring.
+  A gap also closes `settled` once GitHub lists a later attempt the route refused with `400`, `403` or `413`.
+  Its tests are `tests/platform/hub/monitoring/test_delivery_reserve.py`.
 
 ### S2: hook kinds and every event
 
@@ -1038,7 +1045,7 @@ What the packages add before anything is removed:
 - The projector applies one delivery in one transaction with a fixed, small number of indexed statements per kind of event, which each package states and measures.
 - A `push` is the exception: its commit rows are written 200 per statement for each of the two commit tables, so the largest `push` of 2 048 commits takes 22 such statements beside the fixed ones, each within the bound.
 - At the measured peak of 6 417 deliveries an hour the projector applies 1.8 deliveries a second; the relay already walks the same rows at that pace.
-- Every statement of the projector and of the synchronizer is timed as a job's statement and alarmed above 100 ms (`hub.statement`), and each package shows its timing at production-like volume.
+- Every statement of the projector and of the synchronizer is timed as a job's statement and alarmed above the default maximum (`hub.statement`), and each package shows its timing at production-like volume.
   Amended on 2026-12-22: S1's job closes at most 50 gaps per statement and reads every gap by `hook` through a partial index of the open gaps (the plans asserted).
   At 250 000 open gaps of one hook, 4 000 open `failed` and `unstored` gaps of the same hook, 98 000 of 49 others and 500 000 closed ones, S1a's slowest statement took at most 4.1 ms and its route at most 7.2 ms in three runs on one core, measured on the code of commit 6855157a of #2090 (`hub-call-inventory/M-PR2090.md`).
   Amended on 2026-12-23 (#2187): with S1c's redelivery, its due gaps read through the partial index `gh_delivery_gap_due` and 500 000 recorded redeliveries.
@@ -1053,7 +1060,7 @@ What the packages add before anything is removed:
 - A wait holds no request and no connection: it is a row, and the notice of the finished operation ends it.
 - A replay of the stored deliveries runs into shadow tables, so it never delays the live projection and writes no history of overwritten rows.
   Amended on 2026-12-23 (S3a, #2110), because the code is the fact: the rebuild of S3a replays into the live tables, not into shadow tables (`agent_hub.ghmirror.rebuild`).
-  It empties them in batches and replays every stored delivery up to the position it had, one transaction each within 100 ms; deliveries stored after its start wait for the replay's end - about six minutes at 160 000 stored deliveries - and the comparison pauses until then.
+  It empties them in batches and replays every stored delivery up to the position it had, one transaction each within the default maximum of a statement; deliveries stored after its start wait for the replay's end - about six minutes at 160 000 stored deliveries - and the comparison pauses until then.
   It writes no history of overwritten rows (the tables are of the class `projection`); a replay beside the live tables, for a projector that reads more fields, stays the plan of section 4.1 for a later package.
 - The frontend reads only these routes; no page and no live view calls GitHub.
 - A replay needs the disk of one more copy of the tables it rebuilds; the table it replaces is kept under an archive name and no longer written, because the hub deletes nothing (E-66).
@@ -1108,9 +1115,9 @@ The other decisions stay open and keep their state "until decided".
   The other choice: such a session gets no fact of a repository at all, which stops its work, or the hub checks the account's access with a kept permission read per repository, which is a package of its own.
 - **O-7, a table of texts.**
   Recommended: keep the texts of pull requests, comments, reviews and issues in a table of their own, written at projection and at import, protected like the stored deliveries.
-  Reason: a text from before the hook is in no delivery, and taking a text out of a stored body of up to 1 MiB inside a request cannot be shown to hold 100 ms.
+  Reason: a text from before the hook is in no delivery, and taking a text out of a stored body of up to 1 MiB inside a request could not be shown to hold the bound of 100 ms of that time.
   What it changes: E-67 for these texts, beyond what E-94 changed for the deliveries, and the "not kept" list of ADR-1137 section 4.
-  The other choice: every read that returns a text no delivery holds stays a request to GitHub, and the text route must first prove its 100 ms.
+  The other choice: every read that returns a text no delivery holds stays a request to GitHub, and the text route must first prove that it holds its maximum.
 - **O-8, four reads that stay with their operation.**
   They are the tip of a branch immediately before a forced update of it, a tag for which no delivery is held, a ref of a fork whose owner has no hook, and what a person's token itself may do in a repository (R-008, R-010, R-011).
   Recommended: they stay direct reads of the operation, as named exceptions to E-93 point 3.

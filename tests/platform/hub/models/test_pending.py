@@ -10,34 +10,31 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Iterator
 from datetime import datetime, timedelta
-from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import psycopg
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
+from agent_hub.jobs import turns
 from agent_hub.models import access, jobs, limits, occasions, pending
 from agent_hub.models import signals as model_signals
 from agent_hub.models.access import SHARED
 from agent_hub.notifications import signals as worker
+from agent_hub.sessions import model_wake
 from agent_hub.sessions.effects import Effects
-from agent_hub.stream import publish
 from agent_hub.subscriptions import shared
 from tests.platform.hub.conftest import real_decisions
-from tests.platform.hub.held_lock import brief, held
+from tests.platform.hub.held_lock import brief, held, passes_until, queued
 from tests.platform.hub.models.pending_support import drained, left, open_count
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _current, _decide, _further, _log, _session, _settings
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_occasions import OWN, SUBSCRIPTION, _mark, _placed
-from tests.platform.hub.models.test_review_child import ASTRA, CODEX_RUNTIME, _accepted, _features, _main, _review
-from tests.platform.hub.tasks.support import frames, hints
 
 NO_CHILD = {"pending": 0, "oldest_requested_at": None}
 ME_NONE = {"pending": 0, "oldest_requested_at": None, "failed": 0, "children": NO_CHILD}
@@ -98,232 +95,138 @@ def test_the_worker_decides_after_the_answer_and_me_shows_it_open_until_then(key
     assert _me(keys) == ME_NONE
     assert _current(keys, session)[1:5] == ("subscription", SHARED, pooled, None)
     assert _log(keys, session)[-1][1] == access.SETTING
-    assert model_signals.SUBSCRIBERS[pending.SIGNAL] == [pending.on_pending]
+    assert model_signals.SUBSCRIBERS[pending.SIGNAL] == [pending.on_pending, model_wake.on_access]
 
 
-def _elsewhere(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> tuple[str, dict[str, Any]]:
-    """A review child of the second program, which an older runner of its parent's device does not start (ADR-1882), so
-    it goes to the other one, registered while the worker runs nothing: its start is left open. The child and the
-    registration's answer."""
-    _accepted(monkeypatch, accepted=True)
-    _task, session, ops = _main(keys)
-    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
-    with monkeypatch.context() as patch:
-        patch.setattr(pending, "worker", SimpleNamespace(queue=lambda _work, _lane: None))
-        _operation, answer = _review(ops, session, ASTRA)
-    return str(answer["child_session_id"]), answer
+def _stored_login(keys: Keys) -> tuple[str, str, str]:
+    """A login its owner stored, whose row is due for the job; the key of the row."""
+    writer = UUID(keys.bill.scene.writer.id)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.credential(connection, Effects(), writer, SUBSCRIPTION, _now(keys))
+    keys.hub.clock.advance(pending.GRACE_SECONDS)
+    [(occasion, subject, trigger)] = keys.rows("SELECT occasion, subject, trigger FROM hub.access_pending")
+    return str(occasion), str(subject), str(trigger)
 
 
-def _starts(keys: Keys) -> set[str]:
-    """The sessions the state of the child's device lists."""
-    return {str(item["session_id"]) for item in keys.state(keys.issuer)["sessions"]}
+TRIED = "SELECT attempts, decided_at IS NULL FROM hub.access_pending"
 
 
-def _hinted(keys: Keys, published: publish.MemoryPublisher, child: str) -> int:
-    """How often the child's device got the hint to start it."""
-    return hints(published, keys.issuer, "session.start").count({"type": "session.start", "session_id": child})
-
-
-@pytest.fixture
-def published() -> Iterator[publish.MemoryPublisher]:
-    """A publisher that records every live frame."""
-    recorder = publish.MemoryPublisher()
-    previous = publish.set_publisher(recorder)
-    yield recorder
-    publish.set_publisher(previous)
-
-
-def test_a_child_on_another_device_is_decided_and_announced_after_the_answer(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, published: publish.MemoryPublisher
-) -> None:
-    """ADR-1191 section 4: the registration places the child and answers without its access. Until the hub decided it
-    the state of its device does not list the child - a runner fails a session without an order - and `GET /v1/me`
-    counts the open decision; then the order, the hint `session.start` and the browsers' frame exist and the child is
-    listed."""
-    child, answer = _elsewhere(keys, monkeypatch)
-    assert (answer["child_elsewhere"], answer["child_access"]) == (True, None)
-    assert answer["child_model"] == {"model_id": ASTRA, "required": True}
-    assert keys.rows("SELECT device_id::text, state FROM hub.session WHERE id = %s", child) == [
-        (keys.issuer.id, "requested")
-    ]
-    assert keys.rows("SELECT 1 FROM hub.session_access WHERE session_id = %s", child) == []
-    since = format_time(_now(keys))
-    waiting = {"pending": 1, "oldest_requested_at": since}
-    assert _me(keys) == {**waiting, "failed": 0, "children": waiting}
-    with keys.hub.pool.connection() as connection:  # another person with a platform role sees it as well
-        served = pending.open_count(connection, UUID(keys.bill.scene.admin.id), platform=True)
-    assert (served["children"], served["all_children"]) == (NO_CHILD, waiting)
-    assert child not in _starts(keys)
-    assert _hinted(keys, published, child) == 0
-    # the parent's device names the wait of the child, and reads its state again once it is over
-    _features(keys, keys.device, MODEL_ACCESS_ORDER, CAPACITY_MOVE, CODEX_RUNTIME, SUBAGENT_RETRY)
-    assert [item.get("reason") for item in keys.state(keys.device)["remote_children"]] == [pending.UNDECIDED]
-    published.clear()
-    assert drained(keys) == [child]
-    assert keys.device.id in [str(item.audience.id) for item in published.items() if item.frame == "reconcile"]
-    assert ["reason" in item for item in keys.state(keys.device)["remote_children"]] == [False]
-    assert (_me(keys), open_count(keys)) == (ME_NONE, 0)
-    assert _current(keys, child)[1:3] == ("subscription", "own")
-    assert [row[1] for row in _log(keys, child)] == [access.CHILD]
-    assert _hinted(keys, published, child) == 1
-    assert child in [str(frame["session"]["session_id"]) for frame in frames(published, "session")]
-    assert child in _starts(keys)
-    # a second run of the same work, as after a hub that stopped before it closed the row: the order stays
-    left(
-        keys,
-        lambda connection, effects: pending.sessions(connection, effects, [UUID(child)], access.CHILD, _now(keys)),
-    )
-    assert _current(keys, child)[0] == 1
-
-
-def test_a_repeated_registration_answers_the_order_as_it_stands(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The first answer of a child on another device names no order. A repetition of the registration names none either
-    until the hub decided it, then the order the child's device gets, and it leaves no new decision."""
-    _accepted(monkeypatch, accepted=True)
-    _task, session, ops = _main(keys)
-    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
-    body = {**ops.request(session, "subagent.request"), "child_model": ASTRA, "child_profile": "review"}
-
-    def answered() -> dict[str, Any]:
-        response = ops.register(body)
-        assert response.status_code == 200, response.text
-        return dict(response.json())
-
-    with monkeypatch.context() as patch:
-        patch.setattr(pending, "worker", SimpleNamespace(queue=lambda _work, _lane: None))
-        first = answered()
-        early = answered()
-    assert (first["child_elsewhere"], first["child_access"]) == (True, None)
-    assert early == {**first, "replayed": True}
-    child = str(first["child_session_id"])
-    assert drained(keys) == [child]
-    [listed] = [item for item in keys.state(keys.issuer)["sessions"] if item["session_id"] == child]
-    assert listed["access"] is not None
-    assert answered() == {**early, "child_access": listed["access"]}
-    assert (open_count(keys), _current(keys, child)[0]) == (0, 1)
-
-
-def test_a_child_stopped_before_its_start_gets_no_access(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, published: publish.MemoryPublisher
-) -> None:
-    """A child that ended between the answer and its start is not started: no order, no hint, and its row closes."""
-    child, _answer = _elsewhere(keys, monkeypatch)
-    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", child)
-    drained(keys)
-    assert open_count(keys) == 0
-    assert keys.rows("SELECT 1 FROM hub.session_access WHERE session_id = %s", child) == []
-    assert _hinted(keys, published, child) == 0
-
-
-def test_a_childs_start_that_failed_stays_hidden_and_is_tried_again(
+def test_the_note_of_a_failed_look_does_not_wait_for_the_audit_lock(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A failed decision leaves nothing half done: the child stays out of its device's state until the job's next try
-    decides it."""
-    child, _answer = _elsewhere(keys, monkeypatch)
+    """ADR-4716 section 7: the row of a stored login that was refused several times waits long for the audit lock, and
+    its look then fails. Another writer gets the lock before the failure is noted, which needs none: the attempt
+    counts, and the row does not have to begin again."""
+    row = _stored_login(keys)
+    for _ in range(4):
+        pending.LEFT._refused(row)
+    free = threading.Event()
 
-    def refused(*_args: Any, **_options: Any) -> None:
+    def writes() -> None:
+        with held(keys.hub.pool):
+            free.wait(30)
+
+    other = threading.Thread(target=writes, daemon=True)
+    waiting = "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND classid = 0 AND objid = %s"
+
+    def refused(*_args: Any, **_options: Any) -> list[UUID]:
+        other.start()  # the look holds the lock to its end, and the other writer is next
+        ends = time.monotonic() + 20
+        while not keys.rows(waiting, AUDIT_LOCK):
+            assert time.monotonic() < ends, "the other writer does not queue"
+            time.sleep(0.01)
         raise RuntimeError("the hub's own state")
 
-    with monkeypatch.context() as patch:
-        patch.setattr(access, "decide_placed", refused)
-        assert drained(keys) == []
-    assert _me(keys)["failed"] == 1
-    assert child not in _starts(keys)
-    keys.hub.clock.advance(pending.RETRY_SECONDS)
-    assert pending.left_over(keys.hub) == 0  # the other lane's job leaves it alone
-    assert pending.children_left_over(keys.hub) == 1
-    assert _me(keys) == ME_NONE
-    assert child in _starts(keys)
-    [job] = [found for found in jobs.JOBS if found.name == "models.access_children"]
-    assert (job.interval_seconds, job.run) == (pending.CHILD_JOB_SECONDS, pending.children_left_over)
+    monkeypatch.setattr(occasions, "credential_sessions", refused)
+    try:
+        assert brief(lambda: pending.left_over(keys.hub)) == 1
+        assert other.is_alive()
+        assert keys.rows(TRIED) == [(1, True)]
+        assert (pending.LEFT.left(), pending._PART) == ({}, {})
+    finally:
+        free.set()
+        other.join(20)
 
 
-def test_a_child_waits_for_no_decision_made_again(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Red before: the first decision of a subagent waited behind every row opened before it. Here the queue is full
-    of other rows and the decision of the first one hangs; the child requested after them is decided all the same,
-    through the real worker, while every other row is still open."""
-    _accepted(monkeypatch, accepted=True)
-    _task, session, ops = _main(keys)
-    writer = keys.bill.scene.writer.id
-    _record(keys, writer, "openai_subscription")
-    gate, hangs = threading.Event(), threading.Event()
-    real = access.changes
-
-    def slow(*args: Any, **options: Any) -> Any:
-        hangs.set()
-        gate.wait(60)
-        return real(*args, **options)
-
-    with real_decisions(keys.hub):
-        try:
-            effects = Effects()
-            with keys.hub.pool.connection() as connection, connection.transaction():
-                pending.sessions(connection, effects, [UUID(session)], access.READING, _now(keys))
-                for _ in range(pending.BATCH):
-                    pending.task(connection, effects, UUID(uuid7()), access.MODEL, _now(keys), user=UUID(writer))
-            others = open_count(keys)
-            with monkeypatch.context() as patch:
-                patch.setattr(access, "changes", slow)
-                effects.flush()
-                assert hangs.wait(10)
-                _operation, answer = _review(ops, session, ASTRA)
-                child = str(answer["child_session_id"])
-                assert answer["child_elsewhere"] is True
-                ends = time.monotonic() + 10
-                while not keys.rows("SELECT 1 FROM hub.session_access WHERE session_id = %s", child):
-                    assert time.monotonic() < ends, "the child waits behind the other rows"
-                    time.sleep(0.02)
-                assert open_count(keys) >= others
-                assert not gate.is_set()
-                gate.set()
-                worker.wait()
-        finally:
-            gate.set()
-    assert open_count(keys) == 0
-    assert child in _starts(keys)
-    assert model_signals.SUBSCRIBERS[pending.CHILD_SIGNAL] == [pending.on_pending_child]
-
-
-def test_a_login_stored_before_a_child_counts_for_its_first_decision(
+def test_a_note_of_a_failed_look_that_is_refused_leaves_the_row_as_it_is(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A stored own login ends the blocks of the one before. The child's lane does not wait for that row, so it ends
-    them itself before it decides the child; the row stays open for the live sessions."""
-    child, _answer = _elsewhere(keys, monkeypatch)
-    writer, kind = keys.bill.scene.writer.id, "openai_subscription"
-    key = limits.own_key(writer, "openai")
-    _mark(keys, key, "blocked", child)
-    with keys.hub.pool.connection() as connection, connection.transaction():
-        pending.credential(connection, Effects(), UUID(writer), kind, _now(keys))
-        pending.sessions(connection, Effects(), [UUID(child)], access.CHILD, _now(keys))  # requested after the store
-    pending.children_after_answer(keys.hub)
-    assert keys.rows("SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND ended_at IS NULL", key) == [(0,)]
-    assert _current(keys, child)[1:3] == ("subscription", "own")
-    assert keys.rows("SELECT occasion FROM hub.access_pending WHERE decided_at IS NULL") == [("credential",)]
+    """Another transaction holds the row: no attempt counts, and the row comes first in the next pass, which looks
+    again: what failed before and was not noted does not count against a look that succeeds."""
+    row = _stored_login(keys)
+    real = occasions.credential_sessions
+
+    def refused(*_args: Any, **_options: Any) -> list[UUID]:
+        raise RuntimeError("the hub's own state")
+
+    def holding(expected: dict[tuple[str, str, str], int]) -> None:
+        with keys.hub.pool.connection() as other, other.transaction():
+            other.execute("SELECT 1 FROM hub.access_pending FOR UPDATE")
+            assert brief(lambda: pending.left_over(keys.hub)) == 1
+        assert (keys.rows(TRIED), pending.LEFT.left()) == ([(0, True)], expected)
+
+    monkeypatch.setattr(occasions, "credential_sessions", refused)
+    holding({row: 1})
+    assert pending.left_over(keys.hub) == 1
+    assert (keys.rows(TRIED), pending.LEFT.left()) == ([(1, True)], {})
+    keys.execute("UPDATE hub.access_pending SET attempts = 0, retry_at = NULL")
+    holding({row: 1})
+    monkeypatch.setattr(occasions, "credential_sessions", real)
+    assert pending.left_over(keys.hub) == 1
+    assert (keys.rows(TRIED), pending.LEFT.left(), pending._PART) == ([(0, False)], {}, {})
 
 
-def test_no_row_is_decided_by_two_drains(keys: Keys) -> None:
-    """Red before: the job decided the rows older than the grace once more while the worker was still at them. It
-    leaves a lane alone that is being drained, and still takes the other one."""
+def test_only_a_stored_own_login_waits_long_while_its_sessions_are_found(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-4716 section 7: a wait above `turns.HOLDING_MS` takes the audit lock first, so only a transaction that may
+    write gets one. The sessions of every other row are found without that lock, however often the row was refused."""
     writer = UUID(keys.bill.scene.writer.id)
     with keys.hub.pool.connection() as connection, connection.transaction():
         pending.owner(connection, Effects(), writer, _now(keys))
-    keys.hub.clock.advance(pending.GRACE_SECONDS + 1)
-    found: list[int] = []
+        pending.credential(connection, Effects(), writer, SUBSCRIPTION, _now(keys), record=UUID(uuid7()))
+        pending.credential(connection, Effects(), writer, SUBSCRIPTION, _now(keys), removed=True)
+        pending.credential(connection, Effects(), writer, SUBSCRIPTION, _now(keys))
+    keys.hub.clock.advance(pending.GRACE_SECONDS)
+    rows = keys.rows("SELECT occasion, subject, trigger FROM hub.access_pending ORDER BY pos")
+    for occasion, subject, trigger in rows:
+        for _ in range(4):
+            pending.LEFT._refused((occasion, subject, trigger))
+    found: list[tuple[str, int]] = []
+    real = pending.asked
+    mine = (
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid = pg_backend_pid()"
+        " AND classid = 0 AND objid = %s"
+    )
 
-    def jobs_run() -> None:
-        found.append(pending.left_over(keys.hub))
-        found.append(pending.children_left_over(keys.hub))
+    def asked(connection: Any, row: pending.Pending, *rest: Any) -> list[UUID]:
+        [(locks,)] = connection.execute(mine, (AUDIT_LOCK,)).fetchall()
+        name = f"{row.occasion} {row.subject.rpartition('/')[2]}"
+        found.append((name if row.record_id is None else "record", int(locks)))
+        return real(connection, row, *rest)
 
-    with pending._DRAINS[pending.DECISIONS]:  # the worker drains the lane
-        job = threading.Thread(target=jobs_run)
-        job.start()
-        job.join(30)
-    assert found == [0, 0]
-    assert open_count(keys) == 1
-    assert pending.left_over(keys.hub) == 1
-    assert open_count(keys) == 0
+    monkeypatch.setattr(pending, "asked", asked)
+    assert pending.left_over(keys.hub) == 4
+    assert found == [(f"owner {writer}", 0), ("record", 0), ("credential removed", 0), ("credential stored", 1)]
+    assert (open_count(keys), pending.LEFT.left()) == (0, {})
+
+
+def test_a_stored_login_is_looked_at_for_a_session_seen_before_it(keys: Keys) -> None:
+    """A row of a stored login ends blocks itself, so what the same read of rows saw before it no longer holds: a
+    session looked at for an earlier row, without an access because of the block, is decided for the login."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
+    _settings(keys, "subscription")
+    session = _session(keys)
+    _mark(keys, OWN(writer), "blocked", session)
+    _decide(keys, session, _now(keys), applied=True)
+    assert _current(keys, session)[1] is None
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.sessions(connection, Effects(), [UUID(session)], access.READING, _now(keys))
+        pending.credential(connection, Effects(), UUID(writer), SUBSCRIPTION, _now(keys))
+    assert pending.drain(keys.hub) == 2
+    assert _current(keys, session)[1:3] == ("subscription", "own")
+    assert _log(keys, session)[-1][1] == access.STORED
 
 
 def test_many_readings_look_at_a_waiting_session_once(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -365,22 +268,72 @@ def test_many_readings_look_at_a_waiting_session_once(keys: Keys, monkeypatch: p
 
 
 def test_a_held_audit_lock_neither_holds_the_job_nor_counts_as_a_failure(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, published: publish.MemoryPublisher
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-4716 section 7: the row the lock left over stays open as it is, without a failed attempt, and the next pass
-    decides it once."""
-    child, _answer = _elsewhere(keys, monkeypatch)
-    keys.hub.clock.advance(pending.GRACE_SECONDS)
+    decides it once. It keeps its place in front, with the longer wait, when a device reports on it again."""
+    session = _placed(keys)[0]
+    monkeypatch.setattr(access, "changes", lambda *_args: True)
+    decided: list[str] = []
+    decide_again = access.decide_again
+
+    def counted(connection: Any, sessions: Any, *args: Any, **options: Any) -> Any:
+        found = decide_again(connection, sessions, *args, **options)
+        decided.extend(str(session) for session in sessions)
+        return found
+
+    monkeypatch.setattr(access, "decide_again", counted)
+
+    def reported() -> None:
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            pending.sessions(connection, Effects(), [UUID(session)], access.READING, _now(keys))
+        keys.hub.clock.advance(pending.GRACE_SECONDS)
+
+    row = ("session", session, access.READING)
+    reported()
     with held(keys.hub.pool):
-        assert brief(lambda: pending.children_left_over(keys.hub)) == 1
-    left_rows = pending.LEFT[pending.CHILDREN]
-    assert (_me(keys)["pending"], _me(keys)["failed"], len(left_rows.left())) == (1, 0, 1)
-    assert pending.LEFT[pending.DECISIONS].left() == {}
-    assert child not in _starts(keys)
-    assert pending.children_left_over(keys.hub) == 1
-    assert (_me(keys), left_rows.left(), pending._PART[pending.CHILDREN]) == (ME_NONE, {}, {})
-    assert child in _starts(keys)
-    assert _hinted(keys, published, child) == 1
+        assert brief(lambda: pending.left_over(keys.hub)) == 1
+        assert (_me(keys)["pending"], _me(keys)["failed"], pending.LEFT.left()) == (1, 0, {row: 1})
+        reported()
+        assert brief(lambda: pending.left_over(keys.hub)) == 1
+        assert pending.LEFT.left() == {row: 2}
+    assert decided == []
+    assert pending.left_over(keys.hub) == 1
+    assert (_me(keys), pending.LEFT.left(), pending._PART) == (ME_NONE, {}, {})
+    assert decided == [session]
+
+
+def test_the_job_decides_every_session_of_a_row_while_writers_queue_for_the_audit_lock(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-4716 section 7: the audit lock is never free and several writers wait for it; the job decides its rows all
+    the same, also a stored login's, which locks its tasks before any decision, and no row counts a failed attempt."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
+    sessions = sorted(_placed(keys)[0] for _ in range(2))
+    _mark(keys, OWN(writer), "blocked", sessions[0])
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.credential(connection, Effects(), UUID(writer), SUBSCRIPTION, _now(keys))
+        pending.owner(connection, Effects(), UUID(writer), _now(keys))
+        pending.sessions(connection, Effects(), [UUID(sessions[1])], access.READING, _now(keys))
+    assert open_count(keys) == 3
+    keys.hub.clock.advance(pending.GRACE_SECONDS)
+    decided: set[str] = set()
+    decide_again = access.decide_again
+
+    def counted(connection: Any, asked: Any, *args: Any, **options: Any) -> Any:
+        found = decide_again(connection, asked, *args, **options)
+        decided.update(str(session) for session in asked)
+        return found
+
+    monkeypatch.setattr(access, "changes", lambda *_args: True)  # the look before the lock finds a change in each
+    monkeypatch.setattr(access, "decide_again", counted)
+    with queued(keys.hub.config.database):
+        passes_until(lambda: open_count(keys) == 0, lambda: pending.left_over(keys.hub))
+    assert sorted(decided) == sessions
+    assert (_me(keys), pending.LEFT.left(), pending._PART) == (ME_NONE, {}, {})
+    assert keys.rows("SELECT max(attempts) FROM hub.access_pending") == [(0,)]
+    assert keys.rows("SELECT count(*) FROM hub.access_limit WHERE kind = 'blocked' AND ended_at IS NULL") == [(0,)]
 
 
 def test_a_row_left_over_goes_on_with_the_sessions_it_did_not_decide(
@@ -409,7 +362,81 @@ def test_a_row_left_over_goes_on_with_the_sessions_it_did_not_decide(
     assert _me(keys)["pending"] == 1
     assert pending.left_over(keys.hub) == 1
     assert decided == [first, second, second]
-    assert (_me(keys), pending._PART[pending.DECISIONS]) == (ME_NONE, {})
+    assert (_me(keys), pending._PART) == (ME_NONE, {})
+
+
+def test_a_row_of_many_sessions_stops_between_two_of_them_when_its_pass_is_over(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each session of a row waits for the audit lock by itself, so the pass is over after a second of them and the
+    next one goes on: each session is decided once, and no attempt counts as failed."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
+    first, second = sorted(_placed(keys)[0] for _ in range(2))
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.owner(connection, Effects(), UUID(writer), _now(keys))
+    keys.hub.clock.advance(pending.GRACE_SECONDS)
+    now, refusals, decided = [0.0], [2], list[str]()
+    decide_again = access.decide_again
+
+    def slow(connection: Any, sessions: Any, *args: Any, **options: Any) -> Any:
+        if refusals[0]:  # so its next waits are longer than the first two, and their time counts
+            refusals[0] -= 1
+            raise psycopg.errors.LockNotAvailable
+        decided.extend(str(session) for session in sessions)
+        now[0] += 1.0
+        return decide_again(connection, sessions, *args, **options)
+
+    monkeypatch.setattr(turns, "monotonic", lambda: now[0])
+    monkeypatch.setattr(access, "changes", lambda *_args: True)  # the look before the lock finds a change in each
+    monkeypatch.setattr(access, "decide_again", slow)
+    for _ in range(2):
+        assert pending.left_over(keys.hub) == 1
+    assert (decided, refusals) == ([], [0])
+    assert pending.left_over(keys.hub) == 1
+    assert (decided, _me(keys)["pending"], list(pending.LEFT.left().values())) == ([first], 1, [2])
+    assert pending.left_over(keys.hub) == 1
+    assert decided == [first, second]
+    assert (_me(keys), pending.LEFT.left(), pending._PART) == (ME_NONE, {}, {})
+
+
+def test_a_pass_that_waited_long_for_a_stored_login_goes_on_after_it_in_the_next_one(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stored own login that ends a block locks its tasks before the first session is decided, so its row could wait
+    twice as long as a pass may: the pass ends after the first wait, and the next one does not lock the tasks again."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
+    session, _order = _placed(keys)
+    _mark(keys, OWN(writer), "blocked", session)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.credential(connection, Effects(), UUID(writer), SUBSCRIPTION, _now(keys))
+    keys.hub.clock.advance(pending.GRACE_SECONDS)
+    now, refusals, locked, looked = [0.0], [2], list[int](), list[UUID]()
+    lock_tasks, changes = access.lock_tasks, access.changes
+
+    def slow(*args: Any, **options: Any) -> Any:
+        if refusals[0]:
+            refusals[0] -= 1
+            raise psycopg.errors.LockNotAvailable
+        locked.append(1)
+        now[0] += 1.0
+        return lock_tasks(*args, **options)
+
+    def look(connection: Any, found: UUID, *args: Any, **options: Any) -> Any:
+        looked.append(found)
+        return changes(connection, found, *args, **options)
+
+    monkeypatch.setattr(turns, "monotonic", lambda: now[0])
+    monkeypatch.setattr(access, "lock_tasks", slow)
+    monkeypatch.setattr(access, "changes", look)
+    for _ in range(3):
+        assert pending.left_over(keys.hub) == 1
+    assert (locked, looked, _me(keys)["pending"]) == ([1], [], 1)
+    monkeypatch.setattr(access, "lock_tasks", lock_tasks)
+    assert pending.left_over(keys.hub) == 1
+    assert (locked, looked, _me(keys)) == ([1], [UUID(session)], ME_NONE)
+    assert (pending.LEFT.left(), pending._PART) == ({}, {})
 
 
 def test_a_row_opened_again_while_it_is_decided_stays_open(keys: Keys) -> None:
@@ -427,8 +454,7 @@ def test_a_row_opened_again_while_it_is_decided_stays_open(keys: Keys) -> None:
         keys.hub.clock.advance(1)
         with connection.transaction():
             pending.owner(connection, Effects(), writer, _now(keys))
-        verified = access.platform_once(keys.hub.config.platform_root_key)
-        assert pending.decide(keys.hub, connection, row, verified) == []
+        assert pending.decide(keys.hub, connection, row) == []
     assert open_count(keys) == 1
     assert _me(keys) == {**ME_NONE, "pending": 1, "oldest_requested_at": format_time(_now(keys))}
     assert drained(keys) == []
@@ -463,9 +489,8 @@ def test_a_failure_is_logged_served_and_tried_again(
     # not before its next try, then the same row again: a failing session now, the wait doubles
     assert drained(keys) == []
     keys.hub.clock.advance(pending.RETRY_SECONDS)
-    real = access.changes
 
-    def refused(*_args: Any, **_options: Any) -> bool:
+    def refused(*_args: Any) -> bool:
         raise RuntimeError("the hub's own state")
 
     with monkeypatch.context() as patch:
@@ -474,7 +499,6 @@ def test_a_failure_is_logged_served_and_tried_again(
     [(attempts, retry)] = keys.rows("SELECT attempts, retry_at FROM hub.access_pending WHERE decided_at IS NULL")
     assert (attempts, retry) == (2, _now(keys) + timedelta(seconds=2 * pending.RETRY_SECONDS))
     keys.hub.clock.advance(2 * pending.RETRY_SECONDS)
-    assert access.changes is real
     assert drained(keys) == [session]
     assert _me(keys) == ME_NONE
     assert pending.retry_at(_now(keys), 30) == _now(keys) + timedelta(seconds=pending.RETRY_MAX_SECONDS)
@@ -489,7 +513,7 @@ def test_a_retried_store_keeps_a_block_made_after_it(keys: Keys, monkeypatch: py
     _mark(keys, OWN(writer), "blocked", session)  # before the store: the store ends it
     stored = _now(keys)
 
-    def refused(*_args: Any, **_options: Any) -> bool:
+    def refused(*_args: Any) -> bool:
         raise RuntimeError("the hub's own state")
 
     with monkeypatch.context() as patch:
@@ -555,9 +579,9 @@ def test_the_job_decides_the_rows_left_over_at_a_time_not_long_past(
     asked: list[datetime] = []
     real = access.changes
 
-    def changes(connection: Any, found: UUID, now: datetime, *args: Any) -> Any:
+    def changes(connection: Any, found: UUID, now: datetime, verified: Any) -> bool:
         asked.append(now)
-        return real(connection, found, now, *args)
+        return real(connection, found, now, verified)
 
     monkeypatch.setattr(access, "changes", changes)
     requested = _now(keys)

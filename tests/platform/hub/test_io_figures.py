@@ -282,7 +282,7 @@ def makereport(item: pytest.Item, when: Literal["setup", "call"], *, fails: bool
 
     def run() -> None:
         if fails:
-            raise AssertionError("over 100 ms")
+            raise AssertionError("over the maximum")
 
     call = pytest.CallInfo.from_call(run, when)
     report = pytest.TestReport.from_item_and_call(item, call)

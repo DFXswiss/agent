@@ -27,7 +27,8 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
 5. `signature`: the trailer is signed by the configured hub key (`hub_key_id` equal to `AGENT_HUB_HUB_KEY_ID`);
 6. `not_empty`: every hub table except `schema_version` and the tables a migration seeds (`TableRule.seeded`: the
    rollup cursor, the market prices of ADR-477, the start of the time matching of prompts and steps,
-   `prompt_steps_by_time`, and the platform and kind defaults of the device decisions, `device_decision`, ADR-820; the
+   `prompt_steps_by_time`, the platform and kind defaults of the device decisions, `device_decision`, ADR-820, and
+   what the check names of a repository mean for every org, `core_branch_rule`, ADR-4679; the
    versions of the lists of topic types, `topic_type_list`, which the trigger of `topic_type` seeds while the restore
    inserts the lists; and `tables.EXCLUDED_SEEDED`, seeded tables no export carries: the relay's position of ADR-1937)
    is empty; the seeded rows are replaced by the exported ones, those of `EXCLUDED_SEEDED` stay as seeded;
@@ -1129,9 +1130,16 @@ def sequence_columns(connection: Connection, name: str) -> list[str]:
     return [str(row[0]) for row in rows]
 
 
+TURNS = {"covered_pull": ("generation", "hub.covered_turn")}
+"""The tables with a column that keeps turns of a sequence of its own, which no column owns: the column and the
+sequence. `covered_pull.generation` is compared with a later turn of `hub.covered_turn` (`agent_hub.pulls.covered`,
+ADR-4518 section 5), so a sequence that began at 1 again would give marks and generations below the restored ones."""
+
+
 def insert(connection: Connection, tables: Mapping[str, Table]) -> int:
     """Insert the merged rows in the order of `RULES`, each table in primary-key order, inside the database; the
-    number of rows. A numbered column keeps the exported numbers, and its sequence continues after the highest."""
+    number of rows. A numbered column keeps the exported numbers, and its sequence continues after the highest; so
+    does a sequence of turns a column keeps (`TURNS`)."""
     count = 0
     for rule in RULES:
         table = tables[rule.table]
@@ -1149,6 +1157,13 @@ def insert(connection: Connection, tables: Mapping[str, Table]) -> int:
                 f"SELECT pg_catalog.setval(pg_catalog.pg_get_serial_sequence(%s, %s), m) FROM"
                 f" (SELECT max({_quoted(column)}) AS m FROM hub.{table.name}) AS highest WHERE m IS NOT NULL",
                 (f"hub.{table.name}", column),
+            )
+        if table.name in TURNS:
+            column, sequence = TURNS[table.name]
+            connection.execute(
+                f"SELECT pg_catalog.setval(%s::regclass, m) FROM"
+                f" (SELECT max({_quoted(column)}) AS m FROM hub.{table.name}) AS highest WHERE m > 0",
+                (sequence,),
             )
     return count
 

@@ -15,7 +15,8 @@ from datetime import datetime
 from typing import Any
 
 from agent_hub.coordinator.machine import REVIEW_2
-from tests.platform.trial.actors import Explained, Work
+from agent_hub.http.maximum import DEFAULT_MS
+from tests.platform.trial.actors import Explained, Work, explains
 from tests.platform.trial.clock import START
 from tests.platform.trial.github import ACTIONS, BOT, JOBS, OUTSIDE, Check, Pull, Repo
 
@@ -23,22 +24,27 @@ UNNAMED_MINUTES = 10
 IDLE_MINUTES = 20
 """How long the hub may name work nobody does or a run nobody has open, unless a disturbance explains it (`Crew.idles`):
 it gives such a job again after 15 minutes (`machine.REVIEW_IDLE`, `machine.RERUN_WAIT`), and the job then needs a poll
-of the device and a pass of the hub on each side, at most a minute each, and a sample of a minute sees it. An end of a
-run whose delivery was lost the hub finds sooner, by its own reading."""
+of the device and a pass of the hub on each side, at most a minute each. This wait and the two others are measured from
+their real begin to their real end (`actors.Crew.look`)."""
+MISSED_MINUTES = 10
+"""How long the hub may wait for checks that had ended (`actors.ENDED_CHECKS`): it waits for nothing of its own then,
+and its own reading finds an end whose delivery was lost within five minutes (`actors.READ_AGAIN`)."""
 SAME = 0.001
 """The seconds two times may differ and still be the same moment: one is kept as a date, the other as a number."""
-CALL_MS = 100
-"""The most a call of the hub and a statement behind it may take (`CONTRIBUTING.md`, "Every hub call within 100 ms")."""
+CALL_MS = int(DEFAULT_MS)
+"""The most a call of the hub and a statement behind it may take where its endpoint has no higher maximum: the default
+of the list of the response times (`agent_hub.http.maximum`; `CONTRIBUTING.md`, "Every hub call within its maximum",
+ADR-4525)."""
 EXEMPT: Mapping[str, int] = {}
-"""The routes with another maximum than `CALL_MS`: only the owner exempts a call (ADR-1191 section 5), and none of the
-routes of a trial is exempt."""
+"""The calls and statements with another maximum than `CALL_MS`: a higher one needs its reason in the list (ADR-4525),
+and none of those of a trial has one."""
 TEXTS = (".md", ".csv")
 """The files whose conflict keeps the reviews (`docs/a38.md`, "A head that only takes the base branch in")."""
 
 
-def maximum(route: str) -> int:
-    """The most a call of the route may take, in milliseconds."""
-    return EXEMPT.get(route, CALL_MS)
+def maximum(name: str) -> int:
+    """The most a call of the route `name`, or the statement of that name, may take, in milliseconds."""
+    return EXEMPT.get(name, CALL_MS)
 
 
 # --- merges ---
@@ -173,6 +179,8 @@ def steps(work: Work, repo: Repo) -> list[str]:
         found.append(f"waits without a named reason: {name}: {work.longest_unnamed / 60:.0f} minutes")
     if work.longest_idle > IDLE_MINUTES * 60:
         found.append(f"nobody does the work the hub names: {name}: {work.longest_idle / 60:.0f} minutes")
+    if work.longest_missed > MISSED_MINUTES * 60:
+        found.append(f"waits for ended checks: {name}: {work.longest_missed / 60:.0f} minutes")
     for (run, _head), count in Counter((one[1], one[2]) for one in work.reviewed).items():
         if count > 1:
             found.append(f"doubled step: {name}: Review {run} of one head was recorded {count} times")
@@ -193,17 +201,22 @@ def unproven(expected: Mapping[str, str], effects: Mapping[str, int]) -> list[st
     ]
 
 
+SHOWN = 700
+"""The characters of a refusal or an error a result shows."""
+
+
 def left(said: Iterable[tuple[float, str]], explained: Sequence[Explained]) -> list[tuple[float, str]]:
     """The refusals or errors with their times that no disturbance explains."""
-    return [(at, text) for at, text in said if not any(one.covers(at, text) for one in explained)]
+    return [(at, text) for at, text in said if not explains(explained, at, text)]
 
 
 def unexplained(what: str, said: Iterable[tuple[float, str]], explained: Sequence[Explained]) -> list[str]:
     """The refusals or errors no disturbance that ran then brings with it, each text once with its count and first
-    time."""
+    time. They are judged whole and shown up to `SHOWN` characters."""
     first: dict[str, float] = {}
     counts: Counter[str] = Counter()
-    for at, text in left(said, explained):
+    for at, whole in left(said, explained):
+        text = whole[:SHOWN]
         counts[text] += 1
         first.setdefault(text, at)
     return [f"{what}: {text} ({count} times, first at {first[text] / 60:.0f}m)" for text, count in counts.items()]
@@ -215,8 +228,10 @@ def unexplained(what: str, said: Iterable[tuple[float, str]], explained: Sequenc
 def slow(load: Mapping[str, Any]) -> list[str]:
     """The statements, calls and passes over their maximum, by the times as measured and never by rounded ones."""
     found = []
-    if load["statements_over_100_ms"]:
-        found.append(f"{load['statements_over_100_ms']} statements over {CALL_MS} ms")
+    for name, taken in load["statements_ms"].items():
+        if taken["largest"] > maximum(name):
+            line = f"statement over {maximum(name)} ms: {name}: {taken['largest']:.6g} ms ({taken['over']} times)"
+            found.append(f"{line}: {taken['text']}")
     for route, taken in load["routes_ms"].items():
         if taken["largest"] > maximum(route):
             found.append(f"route over {maximum(route)} ms: {route}: {taken['largest']:.6g} ms ({taken['over']} calls)")
@@ -253,6 +268,7 @@ STEPS = (
     ("Review 2 before green checks", "Review 2 too early: "),
 )
 """The limits of `steps` that are counted, each with the begin of its lines."""
+EMPTY = "never published: the trial has no pull request, so it shows nothing"
 
 
 def _none(name: str, lines: Iterable[str]) -> Criterion:
@@ -262,37 +278,41 @@ def _none(name: str, lines: Iterable[str]) -> Criterion:
 
 
 def _times(load: Mapping[str, Any], *, judged: bool) -> list[Criterion]:
-    """The limits of `slow`: the statements, the slowest call and the longest pass beside its interval."""
+    """The limits of `slow`: the slowest statement, the slowest call and the longest pass beside its interval."""
     lines = slow(load)
-    routes = [line for line in lines if line.startswith("route ")]
-    passes = [line for line in lines if line.startswith("a pass ")]
+    statements = tuple(line for line in lines if line.startswith("statement "))
+    routes = tuple(line for line in lines if line.startswith("route "))
+    passes = tuple(line for line in lines if line.startswith("a pass "))
+    asked = max(((one["largest"], name) for name, one in load["statements_ms"].items()), default=(0, "no statement"))
     slowest = max(((taken["largest"], route) for route, taken in load["routes_ms"].items()), default=(0, "no call"))
     timed = {job: taken for job, taken in load["job_pass_ms"].items() if taken["interval"] > 0}
     longest = max(((taken["largest"] / taken["interval"], job) for job, taken in timed.items()), default=(0, "no pass"))
-    statements = tuple(line for line in lines if line not in routes and line not in passes)
     return [
-        Criterion(f"statements over {CALL_MS} ms", str(load["statements_over_100_ms"]), "0", statements, judged),
-        Criterion("slowest call", f"{slowest[0]:.6g} ms, {slowest[1]}", f"{CALL_MS} ms", tuple(routes), judged),
-        Criterion("longest pass", f"{longest[0]:.0%} of its interval, {longest[1]}", "100%", tuple(passes), judged),
+        Criterion("slowest statement", f"{asked[0]:.6g} ms, {asked[1]}", f"{CALL_MS} ms", statements, judged),
+        Criterion("slowest call", f"{slowest[0]:.6g} ms, {slowest[1]}", f"{CALL_MS} ms", routes, judged),
+        Criterion("longest pass", f"{longest[0]:.0%} of its interval, {longest[1]}", "100%", passes, judged),
     ]
 
 
 def criteria(result: Mapping[str, Any], works: Sequence[Work], repo: Repo, *, beside: bool = False) -> list[Criterion]:
     """Every named limit with its value and its bound. A trial `beside` others waits for their share of the machine, so
     its times are shown and not judged (`slow`)."""
-    own = [line for work in works for line in steps(work, repo)]
+    own = [line for work in works for line in steps(work, repo)] if works else [EMPTY]
     unnamed = max((work.longest_unnamed for work in works), default=0) / 60
     idle = max((work.longest_idle for work in works), default=0) / 60
+    missed = max((work.longest_missed for work in works), default=0) / 60
+    missed_lines = tuple(line for line in own if line.startswith("waits for ended checks"))
     unnamed_lines = tuple(line for line in own if line.startswith("waits without "))
     idle_lines = tuple(line for line in own if line.startswith("nobody does "))
-    unseen = result["unobserved_minutes"]
-    unseen_lines = (f"not observed: {unseen:.1f} minutes after the last pull request ended",) if unseen > 0 else ()
+    unseen = result["unobserved_seconds"]  # as measured: rounded to minutes, two seconds were none
+    unseen_lines = (f"not observed: {unseen:.6g} seconds after the last pull request ended",) if unseen > 0 else ()
     missing = unproven(result["expected"], result["effects"])
     failures = [f"failed: {name} ({count} times)" for name, count in result["failures"].items()]
     return [
         *(_none(name, (line for line in own if line.startswith(begins))) for name, begins in STEPS),
         Criterion("longest unnamed wait", f"{unnamed:.0f} min", f"{UNNAMED_MINUTES} min", unnamed_lines),
         Criterion("longest wait for work nobody does", f"{idle:.0f} min", f"{IDLE_MINUTES} min", idle_lines),
+        Criterion("longest wait for ended checks", f"{missed:.0f} min", f"{MISSED_MINUTES} min", missed_lines),
         _none("failing decisions of the hub", (f"decision fails: {one}" for one in result["step_failed"])),
         _none("doubled writes", (f"doubled write: {line}" for line in result["doubled_writes"])),
         _none("writes outside", (f"write outside the core repositories: {line}" for line in result["writes_outside"])),
@@ -303,7 +323,7 @@ def criteria(result: Mapping[str, Any], works: Sequence[Work], repo: Repo, *, be
         _none("failed jobs and actors", failures),
         Criterion("disturbances without effect", f"{len(missing)} of {len(result['expected'])}", "0", tuple(missing)),
         _none("unexplained errors", result["unexplained"]),
-        Criterion("not observed after the last end", f"{unseen:.1f} min", "0 min", unseen_lines),
+        Criterion("not observed after the last end", f"{unseen:.6g} s", "0 s", unseen_lines),
         *_times(result["load"], judged=not beside),
     ]
 
@@ -324,6 +344,8 @@ def first_cause(result: Mapping[str, Any], works: Sequence[Work], lines: Sequenc
             timed.append((work.began.get("unnamed", 0), f"{name} begins to wait without a named reason"))
         if work.longest_idle > IDLE_MINUTES * 60:
             timed.append((work.began.get("idle", 0), f"{name} begins to wait for named work nobody does"))
+        if work.longest_missed > MISSED_MINUTES * 60:
+            timed.append((work.began.get("missed", 0), f"{name} begins to wait for ended checks"))
         if work.doubled:
             timed.append((work.began.get("doubled", 0), f"{name}: {work.doubled[0]}"))
     if not lines:
