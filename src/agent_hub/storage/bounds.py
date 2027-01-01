@@ -491,7 +491,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "alert_state": (
             "latest",
-            "one row per alert rule and per series of a rule that was ever not in order: its newest state (ADR-4754)",
+            "one row per alert rule and per series of a rule that was ever not in order: its newest state (ADR-4754);"
+            " a period in which it fired is kept in row_history",
         ),
         "alert_input": (
             "retention",

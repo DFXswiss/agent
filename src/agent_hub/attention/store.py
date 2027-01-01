@@ -268,8 +268,8 @@ _INPUTS = (
     # `hub.operation`); one nobody is assigned to any more waits for its owner
     " (SELECT COALESCE(t.assignee_id, t.owner_id) FROM hub.operation r WHERE r.id = t.request_operation_id"
     f" AND r.type = '{PERSON_REQUEST}'), t.created_at,"
-    # rule 6 (ADR-4681 section 7): the last turn stopped early, or nobody knows, because its end was not checked
-    # - at once where the hub decided to continue it no more
+    # rule 6 (ADR-4681 section 7): a turn stopped early and nothing settled that since, or nobody knows, because the end
+    # of the last turn was not checked - at once where the last turn stopped early and the hub continues it no more
     f" CASE WHEN {_RESTED} THEN {ended_early_sql('t.id')} WHEN t.state = 'idle' THEN {broken_off_sql('t.id')}"
     " ELSE false END,"
     f" CASE WHEN {_RESTED} THEN {end_unchecked_sql('t.id')} ELSE false END,"
