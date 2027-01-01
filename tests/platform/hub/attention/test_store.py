@@ -533,7 +533,8 @@ def test_a_refresh_waits_a_few_times_whatever_it_reads(situation: Situation, mon
             watched.clear()
             assert changed == {UUID(task) for task in tasks}
             assert not connection.pgconn.pipeline_status
-        assert len(sent) > REFRESH_WAITS and all(sent), sent
+        assert len(sent) > REFRESH_WAITS, sent
+        assert all(sent), sent
         found.append(len(waits))
     assert 0 < found[0] == found[1] <= REFRESH_WAITS
     with situation.hub.pool.connection() as connection, connection.transaction(), connection.pipeline():
