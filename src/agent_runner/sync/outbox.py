@@ -88,8 +88,8 @@ PUSHED = "pushed_origin_seq"
 WS_LAST_CONNECT = "hub_ws_last_connect"
 FATAL = "sync_fatal"
 ASKED = "outbox_asked"
-"""The `sync_state` key with the combined item the push loop asks the hub for, `<origin_seq>`, with ` suspected` behind it
-while that item met no conflict (`asked`)."""
+"""The `sync_state` key with the combined item the push loop asks the hub for, `<origin_seq>`, with ` suspected` behind
+it while that item met no conflict (`asked`)."""
 SUSPECTED = "suspected"
 NUMBERING = "outbox_numbering"
 """The `sync_state` key counted up by every renumbering that moved stored items (`position`)."""
@@ -458,9 +458,9 @@ async def pushed_origin_seq(conn: AsyncConnection[Any]) -> int | None:
 
 
 async def asked(conn: AsyncConnection[Any], pushed: int) -> tuple[int, bool] | None:
-    """The number of the item an earlier process asked for (`agent_runner.sync.push`) and whether it met a conflict, None
-    when that is settled: it holds only while the item is the first one after `pushed`, which moves past it with every
-    answer that settles it. An earlier state of the program stored the question of a conflict behind the number."""
+    """The number of the item an earlier process asked for (`agent_runner.sync.push`) and whether it met a conflict,
+    None when that is settled: it holds only while the item is the first one after `pushed`, which moves past it with
+    every answer that settles it. An earlier state of the program stored the question of a conflict behind the number."""
     value = await get_state(conn, ASKED)
     if value is None:
         return None

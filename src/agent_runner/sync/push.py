@@ -106,8 +106,8 @@ Answer handling:
   (`replayed_probe`). An older one may have lost its receipt long before and counts as acknowledged, like any other
   item. After an answered push of this process a conflict asks nothing and is fatal: the store lost nothing since then.
 - The number of the item that is asked for is stored (`outbox.ASKED`) with whether it met a conflict, so a later process
-  asks for it as well, from the beginning. It holds while the item is the first one after `pushed_origin_seq`; a restored hub that no longer has the
-  item and a fatal condition end it.
+  asks for it as well, from the beginning. It holds while the item is the first one after `pushed_origin_seq`; a
+  restored hub that no longer has the item and a fatal condition end it.
 - When a power cut takes the commit that wrote the other measurements after some item behind them was pushed, the
   position lies beyond the item as if the hub had the combined one. Which of the others the hub has cannot be proved, so
   nothing follows: those not pushed before stay uncharged, and none is charged twice. The log line
@@ -234,8 +234,8 @@ _ENVELOPE_BYTES = len(encode_body({"items": [], "needs": [resync.NEEDS]}))
 
 
 def awake_or_not() -> float:
-    """Seconds of a clock that goes on while the host sleeps, which `time.monotonic` does not: `CLOCK_BOOTTIME` on Linux,
-    `CLOCK_MONOTONIC` on macOS."""
+    """Seconds of a clock that goes on while the host sleeps, which `time.monotonic` does not: `CLOCK_BOOTTIME` on
+    Linux, `CLOCK_MONOTONIC` on macOS."""
     return time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
 
 
