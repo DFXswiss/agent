@@ -18,6 +18,8 @@ Amended 2026-12-31 by [ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-ta
 Right after it come `blocked/wake_pending` and `blocked/wake_unknown` (ref: the main session, `since`: the end of the step, state word and situation `paused`) while the hub is still waking that agent, the second one while its device is away; neither notifies anybody.
 Changed 2026-12-31 by rule [E-106](../KONZEPT.md#e-106): the category `working` of sections 1 and 2 loses every reason that names a wait, among them `model_retry`, `github_wait`, `starting` and `queued`; [ADR-4759](4759-a-wait-has-a-state-of-its-own.md) builds it with the categories `pending` and `unknown`.
 [ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md) section 4 has done it for `model_retry` (now `blocked`) and moved `model_refused` to `needs_decision`.
+Amended 2026-12-31 by [ADR-4783](4783-a-task-says-why-it-stands-still.md): the record stores what the hub does next and since when nothing of the task has worked.
+`since` begins again when the reason inside `needs_decision` or `blocked` changes, so the lists order such a task by its present reason.
 Amended 2026-12-31 by [ADR-4681](4681-the-hub-closes-delivered-tasks.md) section 7: rule 6 gets the reasons `blocked/ended_early` and `blocked/end_unchecked` (ref: the main session) in place of `done/idle`, for a turn that stopped before its work was finished and for one nobody could check.
 Its sections 2 and 8 add `blocked/result_unread`, `blocked/pull_missing`, `blocked/terminal_open`, `blocked/files_unsaved` and `blocked/files_unknown`, for a task the hub leaves open because a close may lose something.
 These five and `end_unchecked` have the state word `unknown`, count as `stuck` and start no notification.
@@ -50,7 +52,9 @@ These five and `end_unchecked` have the state word `unknown`, count as `stuck` a
 - Table `hub.task_attention` (one row per task, migration `0021_task_attention`): `category`, `reason`, `ref_kind` +
   `ref_id` (the object the next action refers to), `since` (when the task entered this category), `seq` (counts the
   occasions: +1 whenever the category changes, or the reason or ref inside `needs_decision` / `blocked`; a phase change
-  inside `working` changes neither `seq` nor `since`, so the lists do not reshuffle), `subagents_total`,
+  inside `working` changes neither `seq` nor `since`, so the lists do not reshuffle; since
+  [ADR-4783](4783-a-task-says-why-it-stands-still.md) `since` is the beginning of the present reason: another reason
+  inside `needs_decision` / `blocked` begins its own, and so do a wait and the work after it), `subagents_total`,
   `subagents_active` and `updated_at`.
   It is a projection: a pure function `derive` of the metadata in §2 computes
   it, nothing else writes it, and a lost row is rebuilt.

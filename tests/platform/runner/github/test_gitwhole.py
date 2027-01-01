@@ -3,10 +3,12 @@ read object by object under the IDs the contents have."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from concurrent.futures import Future
+import multiprocessing
+import os
+import signal
+import time
+from multiprocessing.context import SpawnProcess
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -111,27 +113,79 @@ def test_a_check_ends_at_its_bounds() -> None:
         gitwhole.check(found, commits, seconds=-1.0)
 
 
-class Inline:
+def inline(path: Path, wants: list[str], _seconds: float) -> None:
     """In place of the process of `check_apart`: the check runs in the calling thread."""
+    gitwhole.check_file(path, wants)
 
-    def __init__(self, **_options: Any) -> None:
-        pass
 
-    def __enter__(self) -> Inline:
-        return self
+def test_a_check_that_hangs_is_ended_at_its_bound_and_frees_its_place(tmp_path: Path) -> None:
+    """Finding 2 of Review 2 of #4717: the process never reaches the first object - it waits for a writer of a named
+    pipe - so it never looks at the time itself. The caller ends it at the bound, collects it and has its place back."""
+    stuck = tmp_path / "pack"
+    os.mkfifo(stuck)
+    for _ in range(gitwhole.CHECKS + 1):  # more often than there are places
+        begun = time.monotonic()
+        with pytest.raises(TimeoutError):
+            gitwhole.check_apart(stuck, ["a" * 40], seconds=1.0)
+        assert 1.0 <= time.monotonic() - begun < 1.0 + 3 * gitwhole.END_SECONDS
+        assert multiprocessing.active_children() == []
 
-    def __exit__(self, *_error: object) -> None:
-        pass
 
-    def submit(self, run: Callable[..., None], *args: Any) -> Future[None]:
-        done: Future[None] = Future()
-        try:
-            run(*args)
-        except Exception as error:
-            done.set_exception(error)
-        else:
-            done.set_result(None)
-        return done
+def test_a_check_whose_process_does_not_end_on_request_is_killed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`SIGTERM` does not end a stopped process: after `END_SECONDS` it is killed and collected."""
+    monkeypatch.setattr(gitwhole, "END_SECONDS", 0.5)
+    worker = multiprocessing.get_context("spawn").Process(target=time.sleep, args=(600,), daemon=True)
+    worker.start()
+    assert worker.pid is not None
+    os.kill(worker.pid, signal.SIGSTOP)
+    begun = time.monotonic()
+    gitwhole._ended(worker, at_once=True)
+    assert 0.5 <= time.monotonic() - begun < 30
+    assert multiprocessing.active_children() == []
+
+
+def test_a_check_whose_process_dies_is_no_verdict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A process that ends without an answer: the pack counts as not checked, at once and not at the bound."""
+    monkeypatch.setattr(gitwhole, "_worked", print)  # it prints its arguments and ends: no verdict is sent
+    begun = time.monotonic()
+    with pytest.raises(gitwhole.CheckDied):
+        gitwhole.check_apart(tmp_path, [])
+    assert time.monotonic() - begun < 60
+
+
+def test_the_bound_of_a_check_counts_the_start_of_its_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5173: the bound runs from the call, so a start that takes 3 s of a bound of 4 s leaves the check
+    1 s, not 4 s more."""
+    stuck = tmp_path / "pack"
+    os.mkfifo(stuck)
+    start = SpawnProcess.start
+
+    def slow(worker: SpawnProcess) -> None:
+        time.sleep(3.0)
+        start(worker)
+
+    monkeypatch.setattr(SpawnProcess, "start", slow)
+    begun = time.monotonic()
+    with pytest.raises(TimeoutError):
+        gitwhole.check_apart(stuck, ["a" * 40], seconds=4.0)
+    assert 4.0 <= time.monotonic() - begun < 6.5
+    assert multiprocessing.active_children() == []
+
+
+def test_a_check_whose_process_cannot_be_started_frees_its_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #5173: the error of the start reaches the caller, no process is left and the place is free again,
+    more often than there are places."""
+
+    def refused(_worker: SpawnProcess) -> None:
+        raise OSError("no process")
+
+    monkeypatch.setattr(SpawnProcess, "start", refused)
+    for _ in range(gitwhole.CHECKS + 1):
+        with pytest.raises(OSError, match="no process"):
+            gitwhole.check_apart(tmp_path, [])
+    assert multiprocessing.active_children() == []
 
 
 def test_no_more_checks_run_at_once_than_the_bound_and_each_end_frees_its_place(
@@ -139,7 +193,7 @@ def test_no_more_checks_run_at_once_than_the_bound_and_each_end_frees_its_place(
 ) -> None:
     """One check starts the next until the bound: one more is refused at once. Then checks that pass, fail or run out of
     time follow each other, more often than there are places."""
-    monkeypatch.setattr(gitwhole, "ProcessPoolExecutor", Inline)
+    monkeypatch.setattr(gitwhole, "_apart", inline)
     running: list[int] = []
     refused: list[int] = []
 

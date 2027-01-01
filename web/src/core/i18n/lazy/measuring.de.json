@@ -67,7 +67,7 @@
   "reason.lists_not_read": "Der Hub konnte die Listen des Repositorys nicht lesen.",
   "reason.lists_moved": "Die Listen auf develop haben sich beim Start geändert. Bitte nochmals starten.",
   "reason.lists_refused": "Der Hub hat eine Liste des Repositorys abgelehnt: Er kennt ihre Form nicht, oder sie ist zu lang.",
-  "reason.nothing_changed": "Es gab nichts einzutragen: Jede Zeile hatte auf develop schon einen neueren Wert oder passte nicht in ihre Liste.",
+  "reason.nothing_changed": "Es gab nichts einzutragen: Jede Zeile hatte auf develop schon einen neueren Wert, steht dort in einer Zeile oder Liste, die unlesbar ist und repariert werden muss, steht dort nicht mehr in der Liste, passte nicht in ihre Liste oder kam ohne einen neuen Eintrag zurück, der sich übernehmen lässt.",
   "reason.night_began": "Der nächtliche Lauf hat übernommen: Er misst auch diese Werte.",
   "reason.other": "Der Lauf endete aus einem Grund, für den diese Seite keinen Satz hat.",
   "nights": "Nächte ohne Lauf",

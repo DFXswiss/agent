@@ -1,0 +1,10 @@
+{
+  "slot_seconds": 1800,
+  "days": 1,
+  "counts": { "wg": null, "person": null, "age": null },
+  "state": "ready",
+  "counted_at": "2026-12-31T10:12:03.456Z",
+  "failed_since": null,
+  "held_since": null,
+  "points": [{ "at": "2026-12-31T10:00:00.000Z", "open": null }]
+}

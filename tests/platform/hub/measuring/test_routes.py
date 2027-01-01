@@ -10,7 +10,7 @@ import pytest
 
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import plan, read, repositories, routes, rules, settings, standstill, store
-from agent_hub.pulls.lists import refusal
+from agent_hub.pulls.lists import mark
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.measuring.support import prompted
@@ -51,7 +51,8 @@ def seed(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> Seed:
 def lists(seed: Seed, repo: str, name: str, branch: str = "develop") -> None:
     """The hub holds the list of the branch's head."""
     kept = {"org_id": seed.org, "repo_id": repo, "branch": branch, "list": name, "path": f"docs/{name}.csv"}
-    seed.insert("core_list", {**kept, "seen_sha": BLOB, "seen_at": seed.now, "blob_sha": BLOB, "written_at": seed.now})
+    read = {"seen_sha": BLOB, "seen_at": seed.now, "blob_sha": mark(BLOB), "written_at": seed.now}
+    seed.insert("core_list", {**kept, **read})
 
 
 def planned(desk: Desk) -> int:
@@ -215,6 +216,7 @@ def test_a_repository_that_left_the_file_fails(desk: Desk, seed: Seed, monkeypat
     "gap",
     [
         "blob_sha = repeat('f', 40)",
+        "blob_sha = seen_sha",  # rows of this very file, read by a hub of other rules
         "blob_sha = NULL, written_at = NULL",
         "failed_at = seen_at",
     ],
@@ -231,7 +233,7 @@ def test_a_run_waits_for_the_rows_of_its_lists_and_gives_up(desk: Desk, seed: Se
 
 
 REFUSED = (
-    f"UPDATE hub.core_list SET seen_sha = repeat('f', 40), refused_sha = '{refusal('response-times', 'f' * 40)}',"
+    f"UPDATE hub.core_list SET seen_sha = repeat('f', 40), refused_sha = '{mark('f' * 40)}',"
     " refused = 'unreadable' WHERE branch = 'develop' AND list = 'response-times'"
 )
 """The hub refused the newest list of response times: it holds the rows of the file before, not those of this one."""
@@ -247,7 +249,7 @@ def test_a_run_with_a_refused_list_fails_at_once(desk: Desk, seed: Seed, code: s
 
 
 def test_a_refusal_that_no_longer_holds_ends_no_run(desk: Desk, seed: Seed) -> None:
-    """While GitHub fails, the hub does not know the newest file; a mark of a hub with other columns is not its own."""
+    """While GitHub fails, the hub does not know the newest file; a mark of a hub with other rules is not its own."""
     seed.run(REFUSED, {})
     start(desk, CORE)
     seed.run("UPDATE hub.core_list SET failed_at = seen_at WHERE refused IS NOT NULL", {})

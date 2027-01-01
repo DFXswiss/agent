@@ -326,7 +326,8 @@ class GuestClient:
         without it refuses the field (`400 request_invalid`). `turn`: the turn the hub's continuation of an early stop
         answers (#2335), only for a guest of `guest_features.CONTINUATION_TURN`. `again`: the registration again of
         that continuation, with `turn`, only for a guest of `guest_features.CONTINUATION_AGAIN`. `attempt`: the
-        identity of this registration of that continuation, with `turn` (Review 2 of #2335 at 25f020d, finding 3)."""
+        identity of this registration, with `turn` (Review 2 of #2335 at 25f020d, finding 3), and without it only for a
+        guest of `guest_features.JOBS_ATTEMPT`."""
         path = f"/v1/sessions/{_segment(session_id, 'prompts')}/prompts"
         body: dict[str, Any] = {"prompt_id": prompt_id, "text": text}
         if speaker is not None:

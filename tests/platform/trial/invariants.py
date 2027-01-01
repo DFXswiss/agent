@@ -226,19 +226,36 @@ def unexplained(what: str, said: Iterable[tuple[float, str]], explained: Sequenc
 # --- times ---
 
 
-def slow(load: Mapping[str, Any]) -> list[str]:
-    """The statements, calls and passes over their maximum, by the times as measured and never by rounded ones."""
+def _slow_statement(name: str, taken: Mapping[str, Any]) -> list[str]:
+    """A statement over its maximum at the server, and one of which only the hub's timer says anything (`where`)."""
+    limit, server, timer = maximum(name), taken["server"], taken["by_timer"]
+    begin = f"statement over {limit} ms: {name}:"
     found = []
-    for name, taken in load["statements_ms"].items():
-        if taken["largest"] > maximum(name):
-            line = f"statement over {maximum(name)} ms: {name}: {taken['largest']:.6g} ms ({taken['over']} times)"
-            found.append(f"{line}: {taken['text']}")
+    if server is not None and server > limit:
+        hub = f"{taken['largest']:.6g} ms by the hub's timer"
+        found.append(f"{begin} {server:.6g} ms at the server ({taken['server_over']} times), {hub}: {taken['text']}")
+    if timer > limit:
+        times = f"{taken['unknown']} times"
+        found.append(f"{begin} {timer:.6g} ms by the hub's timer, unknown at the server ({times}): {taken['text']}")
+    return found
+
+
+def slow(load: Mapping[str, Any]) -> list[str]:
+    """The statements, calls and passes over their maximum, by the times as measured and never by rounded ones. A
+    statement is judged by the server's own time, and by the hub's timer where that is unknown."""
+    found = [line for name, taken in load["statements_ms"].items() for line in _slow_statement(name, taken)]
     for route, taken in load["routes_ms"].items():
         if taken["largest"] > maximum(route):
-            found.append(f"route over {maximum(route)} ms: {route}: {taken['largest']:.6g} ms ({taken['over']} calls)")
+            line = f"route over {maximum(route)} ms: {route}: {taken['largest']:.6g} ms ({taken['over']} calls)"
+            if "db_ms" in taken:
+                line += f", {taken['db_ms']:.1f} ms of the slowest in {taken['statements']} statements"
+            found.append(line)
     for job, taken in load["job_pass_ms"].items():
         if taken["interval"] > 0 and taken["largest"] > taken["interval"]:
-            found.append(f"a pass longer than its interval: {job}: {taken['largest']:.9g} of {taken['interval']} ms")
+            line = f"a pass longer than its interval: {job}: {taken['largest']:.9g} of {taken['interval']} ms"
+            if "longest_pass_builds" in taken:
+                line += f", with {taken['longest_pass_builds']} builds"
+            found.append(line)
     return found
 
 
@@ -284,12 +301,15 @@ def _times(load: Mapping[str, Any], *, judged: bool) -> list[Criterion]:
     statements = tuple(line for line in lines if line.startswith("statement "))
     routes = tuple(line for line in lines if line.startswith("route "))
     passes = tuple(line for line in lines if line.startswith("a pass "))
-    asked = max(((one["largest"], name) for name, one in load["statements_ms"].items()), default=(0, "no statement"))
+    each = load["statements_ms"].items()
+    asked = max(((max(one["server"] or 0, one["by_timer"]), name) for name, one in each), default=(0, "no statement"))
+    timer = max((one["largest"] for _name, one in each), default=0)
+    beside = f"; {timer:.6g} ms by the hub's timer" if timer > max(asked[0], CALL_MS) else ""
     slowest = max(((taken["largest"], route) for route, taken in load["routes_ms"].items()), default=(0, "no call"))
     timed = {job: taken for job, taken in load["job_pass_ms"].items() if taken["interval"] > 0}
     longest = max(((taken["largest"] / taken["interval"], job) for job, taken in timed.items()), default=(0, "no pass"))
     return [
-        Criterion("slowest statement", f"{asked[0]:.6g} ms, {asked[1]}", f"{CALL_MS} ms", statements, judged),
+        Criterion("slowest statement", f"{asked[0]:.6g} ms, {asked[1]}{beside}", f"{CALL_MS} ms", statements, judged),
         Criterion("slowest call", f"{slowest[0]:.6g} ms, {slowest[1]}", f"{CALL_MS} ms", routes, judged),
         Criterion("longest pass", f"{longest[0]:.0%} of its interval, {longest[1]}", "100%", passes, judged),
     ]

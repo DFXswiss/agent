@@ -35,7 +35,7 @@ MAX_TESTS = 100_000
 MAX_LISTED = 200
 """Single tests one report names at most."""
 MAX_DURATION_MS = 86_400_000
-NO_CONTROL = r"^[^\x00-\x1f\x7f]+$"
+NO_CONTROL = r"^[^\x00-\x1f\x7f-\x9f]+$"
 OK, HIGH, FULL, FAILED, PASSED, NOT_CHECKED = "ok", "high", "full", "failed", "passed", "not_checked"
 
 STRICT = ConfigDict(extra="forbid", strict=True, frozen=True)

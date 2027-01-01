@@ -36,6 +36,7 @@ import psycopg
 from psycopg_pool import ConnectionPool
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.mergepolicy import engine
 from agent_hub.sessions import rows
 from agent_hub.stream.publish import Audience, publish
 
@@ -164,14 +165,17 @@ class _Writer:
         return number
 
     def judged(self, number: int) -> None:
-        """The stored decision that lets the pull request merge, as the job `evaluation.decide` leaves it: only with it
-        is one ready to merge (`agent_hub.pulls.review_source.held_by`)."""
+        """The stored decision that lets the pull request merge, as the job `evaluation.decide` leaves it, and that
+        nothing holds the merge, as the job `evaluation.hold` stores it then: only so is one ready to merge."""
+        self.connection.execute(
+            "UPDATE hub.core_pull SET decision_hold = NULL WHERE repo_id = %s AND number = %s", (self.repo, number)
+        )
         self.connection.execute(
             "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict,"
             " rule_version, assessed_at, facts_built_at, source_changed_at) SELECT p.repo_id, p.number, p.org_id,"
-            " p.head_sha, p.head_sha, 'merge', 'test', %s, %s, p.changed_at FROM hub.core_pull p"
+            " p.head_sha, p.head_sha, 'merge', %s, %s, %s, p.changed_at FROM hub.core_pull p"
             " WHERE p.repo_id = %s AND p.number = %s",
-            (self.now, self.now, self.repo, number),
+            (engine.VERSION, self.now, self.now, self.repo, number),
         )
 
     def release(self, base: str, head: str, *, merged_minutes_ago: int | None) -> int:

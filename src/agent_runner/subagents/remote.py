@@ -641,6 +641,24 @@ async def turn_end_of(conn: AsyncConnection[Any], child_id: str, instruction_id:
     return None if row is None else cast(datetime, row[0])
 
 
+_TURN_STORED = (
+    "SELECT 1 FROM runner.ping p JOIN runner.subagent_instruction i ON i.operation_id = %(instruction)s"
+    " AND i.child_session_id = %(child)s AND i.ended_at IS NOT NULL"
+    " WHERE p.id = %(ping)s AND p.session_id = %(parent)s"
+)
+"""The ping of a turn this device closed is kept for the parent, both rows by their primary key."""
+
+
+async def _turn_stored(conn: AsyncConnection[Any], child: RemoteChild, instruction_id: str, turn_ping: str) -> bool:
+    """Whether the ping of the child's turn `instruction_id` is stored for its parent (`runner.ping`, `pings.send`):
+    the parent has it or gets it with the next flush, whatever became of the call that stored it - it may have failed
+    after the store, and a former daemon may have made it. Only a turn this device closed counts (`tick` closes a turn
+    and then pings it): the end of a child whose turn was still open carries that turn's ID itself, so its own stored
+    ping is no ping of the turn."""
+    given = {"instruction": instruction_id, "child": child.session_id, "ping": turn_ping, "parent": child.parent_id}
+    return await (await conn.execute(_TURN_STORED, given)).fetchone() is not None
+
+
 # -- the controller's part --------------------------------------------------------------------------------------------
 
 
@@ -678,9 +696,10 @@ class Remote:
         that the hub's list does not tell apart and the parent does not know of either. Their end is pinged
         with an ID of its own (`turns.released_ping_id`) and wakes nobody, as for a local child. A child whose
         `suspended` state no snapshot of the hub's list showed - `idle`, then `stopping` or `stopped` - is not in this
-        set; its end is told the same way once this daemon pinged its last turn (`_ping`), since the turn's ID,
-        repeated, would be dropped. In memory only: after a restart in between, the end repeats the ID of the last
-        turn's ping, and `view` answers `stopped` all the same."""
+        set; its end is told the same way once the ping of its last turn is stored for the parent or told otherwise
+        (`_ping`, `told`, `_turn_stored`), since the turn's ID, repeated, would be dropped. The set is in memory only:
+        after a restart in between, the end of a child seen `suspended` before it is told by the stored ping of its
+        last turn alone, and `view` answers `stopped` all the same."""
         self.asked: set[str] = set()
         """The children a `subagent.stop` of their parent ends (`stop`)."""
         self.restored = False
@@ -697,6 +716,10 @@ class Remote:
         self.placing: dict[str, asyncio.Task[None]] = {}
         """The starts and hand-overs of children placed here under way, one per child."""
         self.pinged: set[str] = set()
+        self.told: set[str] = set()
+        """The keys of `pinged` whose `notify` returned (`_ping`): the ping is stored, or the hub's own ping told that
+        end (`pings.same_end`). What a failed `notify` or a former daemon stored is read from the store
+        (`_turn_stored`)."""
         self.waiting: dict[str, float] = {}
         """When the clock of a placed child whose request this device could not take yet started (`PARAMS_WAIT_S`)."""
         self.first_pull: dict[str, int] = {}
@@ -944,6 +967,7 @@ class Remote:
                 )
             newest = await instructions.newest_delivered(conn, [child.session_id for child in ended])
         self.pinged = {key for key in self.pinged if key.split(":", 1)[0] in recent}
+        self.told = {key for key in self.told if key.split(":", 1)[0] in recent}
         self.ends = {key: value for key, value in self.ends.items() if key.split(":", 1)[0] in recent}
         self.done &= recent
         self.released &= recent
@@ -1089,16 +1113,21 @@ class Remote:
 
         if self.c.notify is None or key in self.pinged:
             return
+        found = child_ping_id(child.session_id) if instruction_id is None else ping_id(child.session_id, instruction_id)
+        told = False
         async with store_session(self.env.db) as conn:
             parent = await records.get(conn, child.parent_id)
+            # the hub's list is read in snapshots: one may show the child `idle` and the next one `stopped`,
+            # `suspended` never seen. Its last turn's ping was sent then (`told`), so the end with that turn's ID would
+            # be dropped as a repeat and the parent would never learn of the end: it is a release as well. A turn's
+            # ping that failed before it was stored told nothing: the end keeps that turn's ID then and wakes the
+            # parent, as the first ping with it
+            if instruction_id is not None and key == f"{child.session_id}:end":
+                turn = f"{child.session_id}:{instruction_id}"
+                told = turn in self.told or await _turn_stored(conn, child, instruction_id, found)
         if parent is None or parent.state in FINAL:
             return
         self.pinged.add(key)
-        found = child_ping_id(child.session_id) if instruction_id is None else ping_id(child.session_id, instruction_id)
-        # the hub's list is read in snapshots: one may show the child `idle` and the next one `stopped`, `suspended`
-        # never seen. Its last turn's ping was sent then (`told`), so the end with that turn's ID would be dropped as a
-        # repeat and the parent would never learn of the end: it is a release as well
-        told = instruction_id is not None and f"{child.session_id}:{instruction_id}" in self.pinged
         moved = (
             key == f"{child.session_id}:end"
             and child.state == "stopped"
@@ -1110,6 +1139,7 @@ class Remote:
         try:
             ping = FinishedPing(child.parent_id, child.session_id, found, wake=not moved)
             await self.c.notify(self.env.context, ping)
+            self.told.add(key)
         except Exception as exc:
             self.line(f"notify_failed child_session_id={child.session_id} error={type(exc).__name__}")
 

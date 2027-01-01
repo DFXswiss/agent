@@ -1445,6 +1445,9 @@
    "MAX_ANSWERS": "retry",
    "SCAN_PAGE_LIMIT": "page"
   },
+  "src/agent_hub/notices/model_wake.py": {
+   "DUE_PAGE_LIMIT": "page"
+  },
   "src/agent_hub/notices/routes.py": {
    "CODE_MAX": "size"
   },
@@ -1583,6 +1586,9 @@
   },
   "src/agent_hub/outbox/pacing.py": {
    "MAX_DEVICES": "answer"
+  },
+  "src/agent_hub/outbox/routes.py": {
+   "limit": "answer"
   },
   "src/agent_hub/personacts/models.py": {
    "ACCOUNT_MAX": "integer",
@@ -1763,6 +1769,10 @@
    "MAX_FILES": "answer",
    "MAX_ROWS": "answer",
    "maximum": "time"
+  },
+  "src/agent_hub/pulls/lives.py": {
+   "PAGES_MAX": "page",
+   "PASS_LIMIT_SECONDS": "time"
   },
   "src/agent_hub/pulls/overview.py": {
    "MAX_REPOS": "setting",
@@ -1961,7 +1971,8 @@
    "RAISED_MAX": "page"
   },
   "src/agent_hub/sessions/model_wake.py": {
-   "HISTORY_LIMIT": "page",
+   "HISTORY_PAGE_LIMIT": "page",
+   "LOGIN_PAGE_LIMIT": "page",
    "PAGE_LIMIT": "page"
   },
   "src/agent_hub/sessions/of_task.py": {
@@ -3964,6 +3975,9 @@
   "src/agent_hub/pulls/history.py": {
    "LIMIT 3": "page"
   },
+  "src/agent_hub/pulls/lives.py": {
+   "LIMIT 2": "answer"
+  },
   "src/agent_hub/pulls/tasks.py": {
    "LIMIT 2": "integer"
   },
@@ -4157,8 +4171,8 @@
    "/properties/creations/maxItems": "answer"
   },
   "contracts/api/device-github-mirror-ci-reports-post.response.json": {
-   "/properties/creations/items/properties/attempts/maximum": "integer",
-   "/properties/creations/items/properties/run/anyOf/0/maximum": "integer",
+   "/$defs/attempts/maximum": "integer",
+   "/$defs/holds_back/properties/run/anyOf/0/maximum": "integer",
    "/properties/creations/maxItems": "answer"
   },
   "contracts/api/device-github-mirror-ci-reports.response.json": {
@@ -6710,6 +6724,9 @@
   "contracts/audit/session.pr_resealed.json": {
    "/properties/epoch/maximum": "integer"
   },
+  "contracts/audit/session.rest.json": {
+   "/properties/attaches/maximum": "integer"
+  },
   "contracts/audit/session.stopped_early.json": {
    "/properties/rule/maximum": "integer",
    "/properties/turn/maximum": "integer"
@@ -7409,6 +7426,7 @@
    "/$defs/body_audit/oneOf/39/properties/detail/properties/rule/maximum": "integer",
    "/$defs/body_audit/oneOf/39/properties/detail/properties/turn/maximum": "integer",
    "/$defs/body_audit/oneOf/40/properties/detail/properties/rule/maximum": "integer",
+   "/$defs/body_audit/oneOf/41/properties/detail/properties/attaches/maximum": "integer",
    "/$defs/body_audit/oneOf/42/properties/detail/properties/hosts/maximum": "answer",
    "/$defs/body_audit/oneOf/43/properties/detail/properties/count/maximum": "answer",
    "/$defs/body_audit/oneOf/44/properties/detail/properties/recipients/maximum": "answer",

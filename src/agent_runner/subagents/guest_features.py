@@ -928,6 +928,9 @@ CONTINUATION_AGAIN = HANDOVER
 that prompt still holds its turn, so a registration again never brings back a continuation the guest refused, withdrew
 or accepted. A guest without it gets no registration again: its binding is left for the acceptance or a newer turn
 (Review 1 of #2335 at 820195a, finding 3)."""
+JOBS_ATTEMPT = Change("COORDINATOR-ATTEMPT")
+"""The gate of the attempt of a prompt with jobs of the coordinator (`agent_runner.notices.delivery._keeping`, #4786):
+the guest takes `attempt` also without `turn` and names it in its refusal; an older guest refuses the registration."""
 QUESTION_ATTEMPT = HANDOVER
 """The gate of the attempt of a start (`agent_runner.rules.questions`): the start of a main session names the runner's
 attempt (`sessions-create.request.json#/properties/question_attempt`), and the guest's `sandbox_ready` names the

@@ -20,6 +20,7 @@ from agent_hub.coordinator import failing, machine, nextstep, store
 from agent_hub.coordinator.machine import State
 from agent_hub.coordinator.nextstep import Around, Live, Next, Pull, Request, Session, Task, derive
 from agent_hub.crypto.encoding import format_time
+from agent_hub.mergepolicy import tree
 from agent_hub.openpulls import store as openpulls
 from agent_hub.pulls import every
 from agent_hub.pulls import shown as facts
@@ -368,15 +369,25 @@ def test_the_merge_of_a_held_pull_request_is_not_next() -> None:
     decision waits for the merge and where nobody has the step. Whoever has another step keeps it, and so does a merge
     that is queued or runs."""
 
-    def next_of(pull: Pull, kept: dict[str, Any] | None, live: Any = None, *, held: bool = True) -> str:
+    def next_of(
+        pull: Pull, kept: dict[str, Any] | None, live: Any = None, *, held: str | None = "aggregate_earlier"
+    ) -> str:
         work = derive(pull, kept, live, NOW).json(NOW)
-        return nextstep.actor(work, ready=not held, release=False, task=True, held=held)
+        return nextstep.actor(work, ready=held is None, release=False, task=True, held=held)
 
     pending = state("done", ago(minutes=5), wait_reason="merge_pending")
     decided = Pull(HEAD, leads=False, verdict="merge", changed=ago(minutes=5))
-    for pull, kept in ((Pull(HEAD), pending), (decided, None), (Pull(HEAD, leads=False), None)):
+    waiting = ((Pull(HEAD), pending), (decided, None), (Pull(HEAD, leads=False), None))
+    for pull, kept in waiting:
         assert next_of(pull, kept) == "hub"
-        assert next_of(pull, kept, held=False) == "merge"
+        assert next_of(pull, kept, held=None) == "merge"
+    # red on the old state: the hub was named also where it can do nothing until a person did something
+    for code in sorted(nextstep.HELD_BY_PERSON):
+        assert code in tree.FOUND
+        for pull, kept in waiting:
+            assert next_of(pull, kept, held=code) == "person", code
+        assert next_of(Pull(HEAD), None, LIVE, held=code) == "session"
+        assert next_of(Pull(HEAD, request=Request(False, ago(minutes=2), None)), None, held=code) == "merge"
     assert next_of(Pull(HEAD, verdict="person"), None) == "person"
     assert next_of(Pull(HEAD), None, LIVE) == "session"
     assert next_of(Pull(HEAD, request=Request(False, ago(minutes=2), None)), None) == "merge"
@@ -1147,6 +1158,21 @@ def test_the_work_around_a_job_is_what_the_machine_counts() -> None:
     assert around(busy, rests=False, reviews=True).live == Live(nextstep.SESSION, MAIN, ago(minutes=20))
 
 
+def test_a_subagent_that_may_be_for_either_of_two_jobs_is_shown_at_both() -> None:
+    """As the machine counts it (`store.Touches.may_fix`). Red before: nothing seemed to work on either."""
+    fixer = session(SUB, "working", main=False, created_at=ago(minutes=55), moved=ago(minutes=30))
+    main = session(moved=ago(minutes=40))
+    newest, other = job("fix_review", ago(hours=1)), {**job("fix_review", ago(minutes=58)), "number": 8}
+
+    def live(number: int, now: datetime) -> Live | None:
+        task = Task(newest, {store.key_of(REPO, 8): other}).with_work([], {MAIN: main, SUB: fixer}, [], [], now)
+        return task.around(store.key_of(REPO, number), True, task.lives(), (False, None)).live
+
+    for number in (7, 8):
+        assert live(number, NOW) == Live(nextstep.SESSION, SUB, ago(minutes=30))
+        assert live(number, NOW + machine.FIX_WAIT) is None  # the hub orders each again then
+
+
 def elsewhere(given: State, *sessions: Session, operations: Any = ()) -> Around:
     """What counts for pull request 7 in the state `given`, where the hub does not lead, of a task whose subagents and
     main session work on pull request 9."""
@@ -1427,7 +1453,8 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, date
             at + machine.CHECKS_WAIT,
         ),
         "unread review beside its running job": (
-            replace(unread, helpers_read=True, helper_busy_since=at),
+            # after the result of Review 1, so it is none of that run
+            replace(unread, review1=cases.clean(1, at - minute), helpers_read=True, helper_busy_since=at),
             second_review,
             10 * minute,
             "review2_unread",

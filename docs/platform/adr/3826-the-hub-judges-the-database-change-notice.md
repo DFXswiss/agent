@@ -220,6 +220,7 @@ Point 3 of the amendment above is extended, and points 2 to 6 are new; the rest 
    A delivered push now does the same for a base the hub does not list (`agent_hub.pulls.handoff._push`): the merge state and the definition are those of the base's tip, whether the hub lists the branch or not.
 2. **The facts name the tip they were judged at (new).**
    In a repository whose light checks the platform runs, the build keeps the tip it read last as the fact `base_tip` (`hubfacts.BASE_TIP`), null where the definition did not read.
+   In any other repository only a build that left out a skipped run of a deleted workflow keeps it ([ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-31).
    The merge executor writes no merge while that tip differs from the head the hub keeps of the listed base (`hubfacts.at_tip`); such a request waits for the next build, without an attempt.
    The fact is no part of the facts key.
    A base the hub does not list has no kept head, so there the delivered push, a merge of the hub and the age of the facts end them.

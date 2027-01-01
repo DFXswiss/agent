@@ -205,6 +205,8 @@ class Around:
     """Until when work that ended still holds such a job."""
     quiet: datetime | None = None
     """The newest state change of the task's work that counts for the pull request (`store.Work.quiet_since`)."""
+    lost: datetime | None = None
+    """From when the delivered job counts as lost with its session (`store.Work.lost_at`): nothing works on it."""
 
     @property
     def ended(self) -> datetime | None:
@@ -239,7 +241,7 @@ class Session:
     waits: bool = False
     """It waits for a device (`store.Subagent.waits`)."""
     worked: datetime | None = None
-    """When it began to work (`store.Subagent.worked`)."""
+    """When it began to work (`store.Subagent.worked`, `store.first_worked`)."""
     lane: bool = False
     """A review started it (`store.Subagent.lane`)."""
 
@@ -450,6 +452,12 @@ class Kept:
         return found if isinstance(found, int) else 0
 
     @property
+    def offered_again(self) -> bool:
+        """The machine offers the job again at once when it is lost with its session (`machine._interrupted`)."""
+        found = None if self.order is None else self.order.get("reoffered")
+        return self.kind in machine.REOFFER_KINDS and (found if isinstance(found, int) else 0) < machine.REOFFERS
+
+    @property
     def repeats(self) -> tuple[str, int] | None:
         """What the machine says repeats without an end, and how often (`machine.State.repeats`,
         `machine.State.repeated`); None for a word this module does not know."""
@@ -602,8 +610,11 @@ def _finished(kept: Kept, reason: str | None, around: Around) -> Next:
 def _resting(kept: Kept, around: Around) -> Next:
     """The delivered fix, conflict or ask job of the step while no work is tied to the pull request: it waits for work
     that may be for it or for a check run, at the latest until the machine orders it again whatever still counts, else
-    nothing works on it until then (`machine._rested`)."""
+    nothing works on it until then (`machine._rested`). One lost with its session waits for a check run alone
+    (`machine._interrupted`)."""
     began = kept.began
+    if around.lost is not None and kept.offered_again and not around.checking:
+        return Next(IDLE, kept.job, since=began, until=around.lost)
     latest = _after(began, machine.CHECKS_WAIT)
     if around.live is not None:
         return Next(WAITING, machine.WORK_RUNNING, around.live.by, around.live.id, around.live.since, latest)
@@ -621,7 +632,9 @@ def _unworked(kept: Kept, reason: str | None, around: Around) -> Next:
         return Next(WAITING, reason or machine.WORK_RUNNING, live.by, live.id, live.since, _bound(kept))
     if kept.job is not None:
         began, until = kept.began, _bound(kept, worked=False)
-        if kept.until is None and kept.reviews and began is not None:
+        if around.lost is not None and kept.reviews:
+            until = around.lost
+        elif kept.until is None and kept.reviews and began is not None:
             until = machine.review_again_at(began, around.quiet, kept.rested)
         return Next(IDLE, kept.job, since=began, until=until)
     step = reason or (NOT_SEEN if kept.step in machine.STEPS else kept.step)
@@ -788,37 +801,55 @@ BY_PERSON = frozenset({machine.PERSON_WAIT, machine.PERSON_ASKED, machine.PERSON
 """The steps only a person ends; `person_asked` stands in states of before ADR-4700 only (`machine.SESSION_ASKED`)."""
 MERGING = frozenset({MERGE, MERGE_QUEUED, machine.MERGE_PENDING, machine.READY_PENDING})
 """The steps of the merge itself, and the Ready before it."""
+HELD_BY_PERSON = frozenset(
+    {
+        "frozen",
+        "assessor_unavailable",
+        "criteria_missing",
+        "executor_unavailable",
+        "paths_protected",
+        "fork",
+        "base_not_allowed",
+        "rules_not_released",
+        "waits_for_person",
+    }
+)
+"""The conditions of the hub's merge (`agent_hub.mergepolicy.tree.FOUND`) that never end by what the hub does: a member
+ends the freeze, an admin opens the hub's gates and gives its executor back its access, and a head the hub never merges
+by itself is merged or released by a person (`agent_hub.mergepolicy.contract.BY_A_PERSON`) or waits for one."""
 
 
-def actor(work: Json, *, ready: bool, release: bool, task: bool, held: bool = False) -> str:
+def actor(work: Json, *, ready: bool, release: bool, task: bool, held: str | None = None) -> str:
     """Who acts next, one of `agent_hub.pulls.shown.NEXT`: read off the full field `work` of the pull request, so the
-    two never contradict each other. Only where `work` names nobody it takes facts `work` does not say: whether the
-    pull request is `ready`, whether only a condition of the hub's merge holds it (`held`,
-    `agent_hub.pulls.shown.Facts.hold`) and whether a task is responsible. The first that holds:
+    two never contradict each other. Only where `work` names nobody, or only the hub, it takes facts `work` does not
+    say: whether the pull request is `ready`, which condition of the hub's merge alone holds it (`held`, what the hub
+    found, `agent_hub.pulls.shown.Facts.hold`) and whether a task is responsible. The first that holds:
 
     1. `release`: a release pull request, merged by an agent into `staging` and by a person into `main`;
     2. `person`: the owner's merge, or a step only a person ends (`BY_PERSON`);
-    3. `merge`: its merge is queued, runs or is due (`MERGING`); the merge of a held one is not due, the hub has it;
+    3. `merge`: its merge is queued, runs or is due (`MERGING`); the merge of a held one is not due;
     4. `session`: a session, a review, an operation or a test run has the step;
     5. `ci`: its checks or GitHub have it;
-    6. `hub`: the hub has it, for example the auto-fix of a conflict, a job on its way or the read of a new head, or its
+    6. `person`: only a condition holds it that the hub cannot end (`HELD_BY_PERSON`), whatever step the hub has;
+    7. `hub`: the hub has it, for example the auto-fix of a conflict, a job on its way or the read of a new head, or its
        own decision fails (`step_failed`), which it tries again with every pass;
-    7. nobody has it: `merge` of a ready one, `hub` of a held one, `session` where the responsible task has the work,
+    8. nobody has it: `merge` of a ready one, `hub` of a held one, `session` where the responsible task has the work,
        else `author`."""
     step, by = work["step"], None if work["by"] is None else work["by"]["kind"]
     if release:
         return "release"
     if work["kind"] == OWNER or step in BY_PERSON:
         return "person"
-    if step in MERGING and not (held and step == machine.MERGE_PENDING):
+    if step in MERGING and not (held is not None and step == machine.MERGE_PENDING):
         return "merge"
     if by is None and step == STEP_FAILED:
         by = HUB
+    if held in HELD_BY_PERSON and by in (None, HUB):
+        return "person"
     if by is not None:
         return {CHECKS: "ci", GITHUB: "ci", HUB: "hub"}.get(by, "session")
-    if ready or held:
-        return "merge" if ready else "hub"
-    return "session" if task and step != NO_TASK else "author"
+    nobody = "session" if task and step != NO_TASK else "author"
+    return "merge" if ready else "hub" if held is not None else nobody
 
 
 # ---------------------------------------------------------------------------------------------------- the statements
@@ -1102,7 +1133,10 @@ class Task:
         if not (rests or reviews) or self.working is None:
             return Around(untied, checks[0], tuple(at for at in checks[1:] if at is not None))
         main = self.newest()
-        work = store.work_on(self.working, key, main)
+        work = store.work_on(self.working, key, main, None if main is None else self.sessions[main[0]].worked)
+        if work.lost_at is not None:  # what else the task works on holds nothing (`machine.Facts.lost`)
+            operated = _after(work.operated_at, DELIVERY_BOUND)
+            return Around(None, checks[0], (work.rested_since, checks[1]), operated, work.quiet_since, work.lost_at)
         if reviews:
             if untied is None and self.main() is not None:
                 untied = next((live for _pull, live, reviewer in lives if not reviewer), None)

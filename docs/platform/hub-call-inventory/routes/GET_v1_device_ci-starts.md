@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/v1/device/ci-starts` | device | plain | partly measured [P-PR2817](../P-PR2817.md) |
+| GET | `/v1/device/ci-starts` | device | plain | violation [V-PR5135](../V-PR5135.md) |

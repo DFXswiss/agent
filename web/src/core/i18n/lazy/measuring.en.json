@@ -67,7 +67,7 @@
   "reason.lists_not_read": "The hub could not read the repository's lists.",
   "reason.lists_moved": "The lists on develop changed at the start. Please start it again.",
   "reason.lists_refused": "The hub refused a list of the repository: it does not know its form, or the list is too long.",
-  "reason.nothing_changed": "There was nothing to enter: each row had a newer value on develop already or did not fit into its list.",
+  "reason.nothing_changed": "There was nothing to enter: each row had a newer value on develop already, stands there in a line or a list that cannot be read and needs repair, is no longer in the list there, did not fit into its list, or came back without a line that can be entered.",
   "reason.night_began": "The nightly run took over: it measures these values as well.",
   "reason.other": "The run ended for a reason this page has no sentence for.",
   "nights": "Nights without a run",

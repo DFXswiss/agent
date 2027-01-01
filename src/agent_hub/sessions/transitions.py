@@ -67,7 +67,7 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -162,8 +162,8 @@ RESTED_SIGNAL = "session.rested"
 """The signal (`agent_hub.signals`, after the commit) that the turn of a session of the task `task_id` ended, or the
 session did; once per task of a call (`record_all`)."""
 LOGIN_REFUSED_SIGNAL = "session.login_refused"
-"""The signal that the model provider refused the sign-in of the session `session_id`, whose turn ended with it
-(ADR-4686; `agent_hub.sessions.model_wake.on_refused`)."""
+"""The signal that the model provider refused the sign-in of the session `session_id`, whose turn ended with it, and
+when the hub received that, `stopped_at` in ISO 8601 (ADR-4686; `agent_hub.sessions.model_wake.on_refused`)."""
 LOGIN_REFUSED = MODEL_STOPS["authentication_failed"]
 NO_WAIT: tuple[datetime | None, bool] = (None, False)
 Details = dict[str, str | None]
@@ -476,7 +476,10 @@ def _rested(steps: Sequence[Step], effects: Effects) -> None:
         effects.signal(RESTED_SIGNAL, task_id=task_id)
     for each in steps:
         if each.state == IDLE and each.reason == LOGIN_REFUSED:
-            effects.signal(LOGIN_REFUSED_SIGNAL, session_id=each.session.id)
+            # the exact time, in the characters a signal allows: the order in effect then is the refused one
+            # (`refused_login._AT_STOP`)
+            stopped_at = each.received_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+            effects.signal(LOGIN_REFUSED_SIGNAL, session_id=each.session.id, stopped_at=stopped_at)
 
 
 def _after(connection: Connection, entry: Step, *, ending: bool, effects: Effects) -> None:

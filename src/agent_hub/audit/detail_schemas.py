@@ -4955,6 +4955,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "workspace": [{"type": "string", "enum": ["git", "git_unsaved", "unknown"]}],
             "terminal": [{"type": "boolean"}],
+            "attaches": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
         },
         "required": ["workspace", "terminal"],
     },
@@ -5774,6 +5775,15 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "shifted": [{"type": "integer", "minimum": 0}],
         },
         "required": ["cause"],
+    },
+    "task.standstill": {
+        "properties": {
+            "reason": [{"type": "string", "pattern": "^[a-z0-9_]{1,40}$"}],
+            "named": [{"type": "boolean"}],
+            "open": [{"type": "string", "enum": ["pull", "todo", "merge", "prompt"]}],
+            "stood_s": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["reason", "named", "open", "stood_s"],
     },
     "task.supervision": {
         "properties": {

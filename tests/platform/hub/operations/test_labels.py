@@ -22,7 +22,7 @@ from tests.platform.hub.operations.support import NO_IDENTITY, NOT_CONTRACT, Ops
 
 ROOT = Path(__file__).resolve().parents[4]
 LABEL_TYPES = ("github.create_issue", "github.update_issue", "github.update_pull_request")
-BLOCKED = {"requested": True, "present": False, "review1": False}
+BLOCKED = {"requested": True, "present": False, "review1": False, "person": False}
 RUNNER_CODES_BEFORE_983 = frozenset(
     {
         "unknown_type",
@@ -68,7 +68,12 @@ decision parser of such a runner takes a refusal only with one of these codes.""
 
 
 def facts(requested: bool = True, present: bool | None = False, review1: bool | None = False) -> dict[str, Any]:
-    return {"requested": requested, "present": present, "review1": review1}
+    return {"requested": requested, "present": present, "review1": review1, "person": False}
+
+
+def without_person(named: dict[str, Any]) -> dict[str, Any]:
+    """The facts as a runner from before #3317 names them."""
+    return {name: value for name, value in named.items() if name != "person"}
 
 
 def decide(ops: Ops, session: str, op_type: str, label_ci: dict[str, Any] | None) -> tuple[str, dict[str, Any]]:
@@ -246,11 +251,13 @@ def test_the_refusal_comes_after_the_rights_and_before_the_limits_and_the_slot(o
     ("op_type", "label_ci", "refused"),
     [
         ("github.update_pull_request", None, True),
-        ("github.update_pull_request", labels.LabelFacts(requested=True, present=False, review1=False), True),
-        ("github.update_pull_request", labels.LabelFacts(requested=True, present=True, review1=None), False),
-        ("github.update_pull_request", labels.LabelFacts(requested=True, present=None, review1=True), False),
-        ("github.update_pull_request", labels.LabelFacts(requested=False, present=None, review1=None), False),
+        ("github.update_pull_request", labels.LabelFacts(**facts()), True),
+        ("github.update_pull_request", labels.LabelFacts(**facts(present=True, review1=None)), False),
+        ("github.update_pull_request", labels.LabelFacts(**facts(present=None, review1=True)), False),
+        ("github.update_pull_request", labels.LabelFacts(**facts(requested=False, present=None, review1=None)), False),
+        ("github.update_pull_request", labels.LabelFacts(**without_person(facts(requested=False))), True),
         ("github.comment", None, False),
+        ("github.comment", labels.LabelFacts(**without_person(facts())), False),
     ],
 )
 def test_the_rule(op_type: str, label_ci: labels.LabelFacts | None, refused: bool) -> None:
@@ -273,3 +280,41 @@ def test_labels_that_name_no_person_are_taken(ops: Ops) -> None:
     for op_type in LABEL_TYPES:
         named = {**facts(requested=False, present=None, review1=None), "person": False}
         assert decide(ops, session, op_type, named)[1] == {"state": "accepted"}, op_type
+
+
+@pytest.mark.parametrize("op_type", [*LABEL_TYPES, "web.request"])
+@pytest.mark.parametrize(
+    "named",
+    [
+        facts(requested=False, present=None, review1=None),
+        facts(present=True, review1=None),
+        facts(present=False, review1=True),
+        facts(),
+    ],
+)
+def test_facts_that_do_not_say_whether_a_person_is_named_are_refused(
+    ops: Ops, op_type: str, named: dict[str, Any]
+) -> None:
+    """A runner from before #3317: the hub cannot tell whether its labels name `waits-for:<login>`, so it refuses
+    whatever the facts of `ci` say, in a code that runner reads."""
+    _task, session = ops.session()
+    operation, answer = decide(ops, session, op_type, without_person(named))
+    assert answer == {"state": "rejected", "error_code": "params_invalid"}
+    assert ops.operation(operation)[:2] == ("rejected", "runner_outdated")
+
+
+def test_a_runner_that_knows_the_code_reads_runner_outdated_without_the_person(ops: Ops) -> None:
+    """The registration names `label_ci`, so the answer names no missing field, also on a repetition."""
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [compat.KNOWS_CODE], ops.device.id)
+    _task, session = ops.session()
+    body = ops.request(session, "github.update_pull_request", label_ci=without_person(facts(requested=False)))
+    expected = {"state": "rejected", "error_code": "runner_outdated"}
+    assert ops.register(body).json() == expected
+    assert ops.register(body).json() == {**expected, "replayed": True}
+
+
+def test_a_null_for_the_person_is_outside_the_contract(ops: Ops) -> None:
+    _task, session = ops.session()
+    body = ops.request(session, "github.update_pull_request", label_ci={**facts(), "person": None})
+    response = ops.register(body, extensions=NOT_CONTRACT)
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
