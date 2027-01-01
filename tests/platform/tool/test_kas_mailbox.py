@@ -318,7 +318,8 @@ def test_one_subscription_by_id_and_a_clean_run(tool: Tool, hub: HubFake, accoun
     primary = sealed(hub, account, body())
     hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
     code, named = tool.run(*TAKE, "--id", primary["header"]["id"])
-    assert (code, named["subscriptions"][0]["reason"]) == (0, "primary")
+    assert (code, named["subscriptions"][0]["reason"]) == (1, "primary")
+    assert (named["error"], named["refused"][0]["reason"]) == ("not_done", "primary")
 
 
 def test_a_mail_account_in_use_or_matched_twice_is_never_changed(
@@ -385,7 +386,7 @@ def test_a_record_that_does_not_open_leaves_every_mail_account_unchanged(
     del state_of(hub).records[broken]
     box = add_box(hub, account.id, sealed_box(hub, account, box_body(), key=b"w" * 32))
     code, answer = tool.run(*TAKE, "--id", ada)
-    assert code == 0, answer
+    assert (code, answer["error"], answer["refused"][0]["step"]) == (1, "not_done", "mailbox"), answer
     assert (answer["dry_run"], answer["subscriptions"][0]["reason"], answer["unverifiable"]) == (
         False,
         "records_unverifiable",

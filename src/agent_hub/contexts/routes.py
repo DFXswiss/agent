@@ -54,6 +54,7 @@ from agent_hub import features, github_access
 from agent_hub.audit.chain import StoredAudit
 from agent_hub.audit.readwait import Waiting
 from agent_hub.audit.recorder import unchanged
+from agent_hub.automerge import asked as merge_asked
 from agent_hub.automerge import hubdecide, metrics
 from agent_hub.automerge import store as automerge
 from agent_hub.automerge.models import ReportModel
@@ -77,7 +78,7 @@ from agent_hub.pulls import age as pull_age
 from agent_hub.pulls import core_repos, device_pull, device_reviews, device_writer, linked, tasks
 from agent_hub.pulls import routes as pull_routes
 from agent_hub.pulls.covered import created as created_pulls
-from agent_hub.records import contained, device_local_ci, outside
+from agent_hub.records import contained, device_local_ci, outside, outside_hold
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.effects import Effects
@@ -486,6 +487,7 @@ async def post_pr_link(context: Context, principal: ActiveDevice, body: PrLinkRe
     effects.flush()
     if not replayed:
         linkstates.wake()  # the new link's state and the total of its task's list
+        outside_hold.wake()  # its aliases may have marked links same
     return {"replayed": replayed}
 
 
@@ -937,14 +939,18 @@ async def post_pr_links(
 
 
 def _same(context: HubContext, user: UUID, wg: UUID, places: list[tuple[int, str]], now: datetime) -> int:
+    effects = Effects()
     with transaction(context.pool) as connection:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
         actor = same.Actor("user", user, store.org_of(connection, wg))
         online = context.config.device_online_seconds
         changed = same.mark(connection, wg, actor, places, now=now, online_seconds=online)
-        if not changed:
+        if changed:
+            linkstates.tell(connection, wg, effects)
+        else:
             unchanged()
-        return changed
+    effects.flush()
+    return changed
 
 
 @router.post("/v1/workgroups/{wg}/pr-links/same", auth="browser", right="wg:write")
@@ -958,6 +964,7 @@ async def post_pr_links_same(
     places = _tags(body.places, "/places")
     changed = await asyncio.to_thread(_same, context, user, wg_id, places, context.clock())
     linkstates.wake()
+    outside_hold.wake()  # an `off` of a link marked same holds the pull request of the others
     return {"changed": changed}
 
 
@@ -968,6 +975,7 @@ def _unlink(context: HubContext, user: UUID, link: tuple[UUID, int, str], now: d
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
         online = context.config.device_online_seconds
         store.unlink(connection, user, wg, epoch=epoch, tag=tag, now=now, effects=effects, online_seconds=online)
+        linkstates.tell(connection, wg, effects)
     effects.flush()
 
 
@@ -978,6 +986,7 @@ async def delete_pr_link(
     user = cast(UUID, principal.principal_id)
     await asyncio.to_thread(_unlink, context, user, _link_path(wg, epoch, tag), context.clock())
     linkstates.wake()
+    outside_hold.wake()  # an `off` of the link went with it
     return {"deleted": True}
 
 
@@ -985,10 +994,11 @@ def _assign(
     context: HubContext, user: UUID, link: tuple[UUID, int, str], assignee: UUID | None, now: datetime
 ) -> dict[str, Any]:
     wg, epoch, tag = link
+    effects = Effects()
     with transaction(context.pool) as connection:
         # the right a task's person is changed with (`PUT /v1/tasks/{task}/fields`): `task:write` in its workgroup
         rights.require(connection, user, rights.TASK_WRITE, wg_id=wg, write=True)
-        return store.set_assignee(
+        answer = store.set_assignee(
             connection,
             user,
             wg,
@@ -998,7 +1008,10 @@ def _assign(
             now=now,
             by_person=_by_person(context),
             online_seconds=context.config.device_online_seconds,
+            effects=effects,
         )
+    effects.flush()
+    return answer
 
 
 @router.put("/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee", auth="browser", right="task:write")
@@ -1026,6 +1039,7 @@ def _name_pulls(context: HubContext, user: UUID, wg: UUID, body: NamingRequest, 
     linked.LEFT.add(left)  # after the commit, before the pass `store_later` wakes
     linkstates.store_later(context.pool, wg, named, now=now, online=online)
     effects.flush()  # the frames of renamed links, after the commit and once the lists hold what they say
+    outside_hold.wake()  # an `off` of a named link holds the pull request it is named as, and no other one any more
     return found
 
 
@@ -1115,6 +1129,9 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
     effects.flush()  # the frames of a link the row made (`store.new_link`)
     if not replayed:
         linkstates.wake()  # the row may have made a link or named its pull request
+        outside_hold.wake()  # and its task worked on it
+        if pull is not None:
+            merge_asked.linked(*pull)  # the task's release and its person count for the pull request from now on
         if body.role in created_pulls.ROLES:
             created_pulls.wake()  # the hub keeps the state of a pull request the platform created, in every repository
     return {"replayed": replayed}
@@ -1369,7 +1386,7 @@ async def get_pr_involvement(
 def _ask(context: HubContext, user: UUID, wg: UUID, body: AskRequest, now: datetime) -> tuple[bool, dict[str, Any]]:
     with transaction(context.pool) as connection:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-        return involvement.ask(
+        created, row = involvement.ask(
             connection,
             user,
             wg,
@@ -1381,6 +1398,10 @@ def _ask(context: HubContext, user: UUID, wg: UUID, body: AskRequest, now: datet
             role=body.role,
             now=now,
         )
+    if created:
+        linkstates.wake()  # after the commit: the asked task may watch the link of a closed task from now on
+        outside_hold.wake()  # and it works on the pull request, so an `off` of its unnamed links holds it
+    return created, row
 
 
 @router.post("/v1/workgroups/{wg}/pr-involvement", auth="browser", right="wg:write")

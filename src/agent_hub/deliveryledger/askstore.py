@@ -2,7 +2,7 @@
 
 Every statement reads or writes one hook's gaps by key, by the unique `(hook, delivery_id)` or through a partial index
 that starts with `hook`, one row of `gh_redelivery_budget` by its identity, or a bounded list of small rows (at most
-`store.MAX_HOOKS`), so each stays within 100 ms whatever the tables hold (ADR-1191;
+`store.MAX_HOOKS`), so each stays within its maximum whatever the tables hold (ADR-1191;
 `tests/platform/hub/monitoring/test_delivery_ledger_timing.py` asserts each plan and measures each at volume).
 
 - `recover_pending`: an ask counted before its request whose answer was never recorded (`ask_pending`, a pass that
@@ -26,8 +26,8 @@ that starts with `hook`, one row of `gh_redelivery_budget` by its identity, or a
 - The read of a lost delivery's content (`contents`, ADR-2032, amendment of 2026-12-31): `arm_spent` makes the gaps due
   whose asks an earlier version of the hub spent and left due for nothing, `take_content` counts the read before its
   request as `take` counts an ask, `content_later` makes the gap of a read that did not leave due again, `close_content`
-  closes the gap by what the read brought, `ours` says whether the mirror holds the repository of a delivery refused
-  for its owner, `note_hold` holds the hook after an answer that is the hook's, and
+  closes the gap by what the read brought, `ours` says whether a delivery refused for its owner may be of a repository
+  the hub reads, `note_hold` holds the hook after an answer that is the hook's, and
   `repositories` names the core repositories to read again where GitHub has no content.
 - `note_address`: where the App's webhook posts, read at a time; None when that read failed.
 - `budgets`: what the operator's route shows of the asks per identity.
@@ -267,12 +267,13 @@ def close_content(
     return [str(row[0]) for row in connection.execute(CLOSE_CONTENT, params).fetchall()]
 
 
-OURS = "SELECT " + store.OURS.format(repository="%s")
+OURS = "SELECT " + store.OURS.format(repository="%s::bigint")
 
 
 def ours(connection: Any, github_id: int | None) -> bool:
-    """Whether the mirror holds the repository with GitHub's ID `github_id` (`store.OURS`); none is named: no."""
-    return github_id is not None and bool(connection.execute(OURS, (github_id,)).fetchone()[0])
+    """Whether a delivery of the repository with GitHub's ID `github_id` may be one the hub reads (`store.OURS`): the
+    mirror holds it, or none is named."""
+    return bool(connection.execute(OURS, (github_id, github_id)).fetchone()[0])
 
 
 REPOSITORIES = (

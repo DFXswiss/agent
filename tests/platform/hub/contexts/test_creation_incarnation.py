@@ -22,7 +22,7 @@ from agent_hub.operations import limits
 from tests.platform.hub.automerge.test_merge_owners import named
 from tests.platform.hub.automerge.test_selfmerge import other_task
 from tests.platform.hub.contexts.support import Checkpoints
-from tests.platform.hub.contexts.test_pr_involvement import REPO, done, involve
+from tests.platform.hub.contexts.test_pr_involvement import OTHER, REPO, done, involve
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
@@ -98,9 +98,11 @@ def owner_task(checkpoints: Checkpoints, ops: Ops) -> tuple[str, str, str]:
 
 
 def delivered(ops: Ops, repo_id: str, created: datetime) -> None:
-    """A delivery of GitHub stored the pull request #544 opened at `created` in the reader's row of the number
-    (`hub.core_pull`, one per name and number, so a replacement overwrites it); the repository's GitHub ID and the
-    mirror move only with the next read of the repository."""
+    """The reader's row of the number (`hub.core_pull`, one per name and number, so a replacement overwrites it) names
+    the pull request #544 GitHub opened at `created`, as a delivery moves it at once after a replacement: a new row by
+    the author `someone`, an existing one with only GitHub's creation time changed (its author stays). The repository's
+    GitHub ID moves with the next read of the repository, the mirror with the projection of a delivery, neither here
+    (`incarnation` writes both)."""
     ops.desk.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
@@ -117,10 +119,13 @@ def delivered(ops: Ops, repo_id: str, created: datetime) -> None:
     )
 
 
-def incarnation(ops: Ops, repo_id: str, github_id: int, pull_id: int | None, created: datetime) -> None:
-    """The repository under GitHub's ID `github_id` with its pull request #544, opened on GitHub at `created`, as the
-    next read of the repository stores it: the reader's row of the number (`delivered`) and - unless `pull_id` is None
-    - the mirror's row under GitHub's ID of the pull request (`hub.gh_pull`)."""
+def incarnation(
+    ops: Ops, repo_id: str, github_id: int, pull_id: int | None, created: datetime, *, login: str = "someone"
+) -> None:
+    """The repository under GitHub's ID `github_id` with its pull request #544, opened on GitHub at `created`: the
+    repository's GitHub ID as its next read stores it, the reader's row of the number (`delivered`, whose author an
+    existing row keeps) and - unless `pull_id` is None - the mirror's row under GitHub's ID of the pull request
+    (`hub.gh_pull`) by the author `login`, which the projection of a delivery writes, never a read."""
     ops.desk.execute("UPDATE hub.core_repo SET github_id = %s WHERE id = %s", github_id, repo_id)
     delivered(ops, repo_id, created)
     if pull_id is None:
@@ -129,12 +134,13 @@ def incarnation(ops: Ops, repo_id: str, github_id: int, pull_id: int | None, cre
         "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login,"
         " head_ref, head_sha, base_ref, base_sha, label_ids, labels, created_at, auto_merge, declared_switches,"
         " text_seq, text_digest, fact_digest, seq, as_of, written_at, source) VALUES (%s, %s, %s, %s, 'open', false,"
-        " false, 5150, 'someone', 'feature', %s, 'develop', %s, '{}', '{}', %s, false, '{}', 1,"
+        " false, 5150, %s, 'feature', %s, 'develop', %s, '{}', '{}', %s, false, '{}', 1,"
         " decode(repeat('00', 32), 'hex'), decode(repeat('00', 32), 'hex'), 1, %s, %s, 'delivery')",
         pull_id,
         REPO.split("/")[0].lower(),
         github_id,
         NUMBER,
+        login,
         "a" * 40,
         "b" * 40,
         created,
@@ -277,6 +283,79 @@ def test_the_old_pull_request_s_id_does_not_count_before_the_repository_is_read_
     assert involve(ops, session, created, "created", pull=pull(OLD_PULL)) == (200, {"replayed": False})
     assert exempt(checkpoints, repo_id, owner) == OWNERS
     delivered(ops, repo_id, ops.hub.clock() + later)
+    assert exempt(checkpoints, repo_id, owner) == NOBODY
+
+
+@pytest.mark.parametrize(
+    ("author", "expected"),
+    [("another-login", NOBODY), ("SOMEONE", OWNERS)],
+    ids=["another-login", "the-same-login-the-gap"],
+)
+def test_an_old_pull_request_opened_in_the_same_second_proves_no_creation_of_another_author(
+    checkpoints: Checkpoints, ops: Ops, core_org: CoreOrg, author: str, expected: tuple[bool, ...]
+) -> None:
+    """Follow-up of #4777 (to-do 206): the owner's creation of old #544 names its ID; the repository is replaced and a
+    delivery stores new #544, which GitHub created in the same second as the old one, before the next read moves the
+    repository's GitHub ID. The old mirror row passes the comparison of the times; it names the old author (`someone`),
+    so it proves no creation of new #544 by another login, neither by the ID nor by the times (red on develop at
+    12dfc55b: all three exemptions held). Opened by the same login, compared without case, it is the gap ADR-695 still
+    names (addendum of 2026-12-31), pinned here so that it never grows unnoticed."""
+    owner, session, repo_id = owner_task(checkpoints, ops)
+    opened = ops.hub.clock() - timedelta(seconds=10)
+    incarnation(ops, repo_id, OLD_REPO, OLD_PULL, opened)
+    core_org(ops.scene.org)
+    created = done(ops, session, "github.create_pull_request")
+    assert involve(ops, session, created, "created", pull=pull(OLD_PULL)) == (200, {"replayed": False})
+    assert exempt(checkpoints, repo_id, owner) == OWNERS
+    ops.desk.execute(  # the delivery of new #544, created in the same second: the reader's row names its author
+        "UPDATE hub.core_pull SET author = %s, created_at = %s WHERE repo_id = %s AND number = %s",
+        author,
+        opened,
+        repo_id,
+        NUMBER,
+    )
+    assert exempt(checkpoints, repo_id, owner) == expected
+
+
+@pytest.mark.parametrize(
+    ("author", "expected"),
+    [("another-login", NOBODY), ("SOMEONE", OWNERS)],
+    ids=["another-login", "the-same-login-the-gap"],
+)
+def test_the_times_prove_no_creation_of_an_old_pull_request_of_another_author(
+    checkpoints: Checkpoints, ops: Ops, core_org: CoreOrg, author: str, expected: tuple[bool, ...]
+) -> None:
+    """The case above after the next read moved the repository's GitHub ID, while the mirror does not hold new #544
+    yet: no mirror's row of the number is found, so the times decide, and they fit, as GitHub created both in the same
+    second. The mirror still holds the row's ID as the old pull request of `someone`, so the times prove no creation of
+    new #544 by another login (red without the login beside the mirror's row of the row's ID in
+    `admins.creation_counts`). By the same login it is the gap ADR-695 names."""
+    owner, session, repo_id = owner_task(checkpoints, ops)
+    opened = ops.hub.clock() - timedelta(seconds=10)
+    incarnation(ops, repo_id, OLD_REPO, OLD_PULL, opened)
+    core_org(ops.scene.org)
+    created = done(ops, session, "github.create_pull_request")
+    assert involve(ops, session, created, "created", pull=pull(OLD_PULL)) == (200, {"replayed": False})
+    incarnation(ops, repo_id, NEW_REPO, None, opened)
+    ops.desk.execute("UPDATE hub.core_pull SET author = %s WHERE repo_id = %s AND number = %s", author, repo_id, NUMBER)
+    assert ops.desk.rows("SELECT count(*) FROM hub.gh_pull WHERE repository_id = %s", NEW_REPO) == [(0,)]
+    assert exempt(checkpoints, repo_id, owner) == expected
+
+
+def test_a_known_id_the_mirror_contradicts_proves_nothing_also_by_another_login(
+    checkpoints: Checkpoints, ops: Ops, core_org: CoreOrg
+) -> None:
+    """The owner's creation names an ID the mirror never held (old #544); the mirror holds the present #544 with the
+    reader's creation time under another ID, opened by another login than the reader's author, and GitHub created it
+    within `admins.CREATION_SKEW` after the hub received the end. The login takes no part in finding the mirror's row,
+    so its ID still contradicts the row's and the times decide nothing: not proven (red with the login in the join of
+    the mirror's row: the other login hid that row, and the times proved the creation)."""
+    owner, session, repo_id = owner_task(checkpoints, ops)
+    core_org(ops.scene.org)
+    created = done(ops, session, "github.create_pull_request")
+    assert involve(ops, session, created, "created", pull=pull(OLD_PULL)) == (200, {"replayed": False})
+    incarnation(ops, repo_id, NEW_REPO, NEW_PULL, ops.hub.clock() + timedelta(seconds=30), login="another-login")
+    assert ops.desk.rows("SELECT count(*) FROM hub.gh_pull WHERE id = %s", OLD_PULL) == [(0,)]
     assert exempt(checkpoints, repo_id, owner) == NOBODY
 
 
@@ -431,3 +510,49 @@ def test_only_a_creation_or_adoption_names_the_id(checkpoints: Checkpoints, ops:
         ("adopted", NEW_PULL)
     ]
     assert ops.desk.rows("SELECT count(*) FROM hub.core_pull_task WHERE repo_id = %s", repo_id) == [(1,)]
+
+
+def test_an_adoption_that_turns_out_to_be_the_creation_is_raised_once(
+    checkpoints: Checkpoints, ops: Ops, core_org: CoreOrg
+) -> None:
+    """A device registers a find as adopted while it does not know yet which session opened the pull request, and the
+    same operation as created when it does: the row takes the role, one more task link names the creation, and the
+    creation counts from then on. The way back, and another pull request under the operation's ID, stay refused."""
+    owner, session, repo_id = owner_task(checkpoints, ops)
+    incarnation(ops, repo_id, NEW_REPO, NEW_PULL, ops.hub.clock() - timedelta(seconds=10))
+    core_org(ops.scene.org)
+    found = done(ops, session, "github.create_pull_request")
+    assert involve(ops, session, found, "adopted", pull=pull(NEW_PULL)) == (200, {"replayed": False})
+    assert exempt(checkpoints, repo_id, owner)[0] is False  # taken over: nobody's creation yet
+    conflict = (409, {"error": "id_conflict"})
+    assert involve(ops, session, found, "created", tag=OTHER, pull=pull(NEW_PULL)) == conflict
+    assert involve(ops, session, found, "created", pull=pull(NEW_PULL)) == (200, {"replayed": False})
+    assert exempt(checkpoints, repo_id, owner) == OWNERS
+    assert involve(ops, session, found, "created", pull=pull(NEW_PULL)) == (200, {"replayed": True})
+    assert involve(ops, session, found, "adopted", pull=pull(NEW_PULL)) == conflict
+    assert ops.desk.rows("SELECT role FROM hub.pr_involvement WHERE id = %s", found) == [("created",)]
+    assert ops.desk.rows(
+        "SELECT role, pull_id, id = operation_id FROM hub.core_pull_task WHERE operation_id = %s ORDER BY role", found
+    ) == [("adopted", NEW_PULL, True), ("created", NEW_PULL, False)]
+
+
+def test_a_find_of_somebody_else_s_task_counts_before_it_is_decided_who_opened_it(
+    checkpoints: Checkpoints, ops: Ops, core_org: CoreOrg
+) -> None:
+    """The owner's task created #544, and a member's task found it open without knowing who opened it: registered as
+    adopted at once, it is no merge owner's pull request from that row on; decided to be the member's creation, it is
+    nobody's."""
+    owner, session, repo_id = owner_task(checkpoints, ops)
+    incarnation(ops, repo_id, NEW_REPO, NEW_PULL, ops.hub.clock() - timedelta(seconds=10))
+    core_org(ops.scene.org)
+    created = done(ops, session, "github.create_pull_request")
+    assert involve(ops, session, created, "created", pull=pull(NEW_PULL)) == (200, {"replayed": False})
+    assert exempt(checkpoints, repo_id, owner) == OWNERS
+    task, other = ops.session()
+    found = done(ops, other, "github.create_pull_request")
+    for role, expected in (("adopted", ADMINS), ("created", NOBODY)):
+        # the scene's one device writes for its owner; the task is the member's while the exemption is read
+        ops.desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", owner, task)
+        assert involve(ops, other, found, role, pull=pull(NEW_PULL)) == (200, {"replayed": False})
+        ops.desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", ops.scene.reader.id, task)
+        assert exempt(checkpoints, repo_id, owner) == expected

@@ -104,7 +104,11 @@ describe('the page of the alert rules', () => {
     // a device by its name, never by its ID
     expect(within(firing!).getByTestId('platform-alerts.about')).toHaveTextContent(/^device-a$/);
     expect(document.body.textContent).not.toContain(DEVICE);
-    expect(within(firing!).getByTestId('platform-alerts.since')).toHaveTextContent(/^since .*\d\d:\d\d/);
+    // how long ago the state began, and the exact time on demand
+    const since = within(firing!).getByTestId('platform-alerts.since');
+    expect(since).toHaveTextContent(/^Changed 1 h ago$/);
+    fireEvent.click(within(since).getByTestId('platform-alerts.since.time.toggle'));
+    expect(within(since).getByTestId('platform-alerts.since.time.exact')).toHaveTextContent(/\d\d:\d\d/);
     expect(within(hook!).getByTestId('platform-alerts.about')).toHaveTextContent(
       /^Webhook: app:1 · Reason: failing · plain$/,
     );
@@ -122,6 +126,29 @@ describe('the page of the alert rules', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Alarme der Plattform');
     expect(screen.getByTestId('platform-alerts.name')).toHaveTextContent('Agent-Runner nicht mit dem Hub verbunden');
     expect(screen.getByTestId('platform-alerts.about')).toHaveTextContent('Gerät ohne lesbaren Namen');
+  });
+
+  it('hands out the ID of a VM by its copy control alone, and finds the row of a pasted one', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const t = await world();
+    const short = row('agent-runner-vm-memory', 'firing', {
+      labels: { device: DEVICE, vm: 'vm-0a1b2c3d', kind: 'agent' },
+      device_name: 'device-a',
+    });
+    t.client.on(GET, () => ({ alerts: [short, ...ROWS] }));
+    open(t);
+    await waitFor(() => expect(rows()).toHaveLength(6));
+    const [first] = rows();
+    expect(within(first!).getByTestId('platform-alerts.about')).toHaveTextContent(/^device-a · Kind: agent$/);
+    expect(within(first!).getByTestId('platform-alerts.vm.text')).toHaveTextContent(/^VM$/);
+    expect(document.body.textContent).not.toContain('vm-0a1b2c3d');
+    expect(document.querySelector('[title*="vm-0a1b2c3d"], [aria-label*="vm-0a1b2c3d"]')).toBeNull();
+    expect(screen.getAllByTestId('calm.copy-id')).toHaveLength(1);
+    fireEvent.click(within(first!).getByTestId('calm.copy-id'));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('vm-0a1b2c3d'));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search alerts' }), { target: { value: 'vm-0a1b2c3d' } });
+    await waitFor(() => expect(rules()).toEqual(['agent-runner-vm-memory']));
   });
 
   it('finds a rule by its words, filters by state and orders by the newest change and by name', async () => {
@@ -156,6 +183,32 @@ describe('the page of the alert rules', () => {
     // the hub evaluates again: the same states count once more, without a read
     told(t, false, 2);
     expect(states().at(-1)).toEqual(['In order', 'good']);
+    expect(t.client.of(GET)).toHaveLength(1);
+  });
+
+  it('shows the fresh state of a device beside rules that were not evaluated yet, and ends each by its own', async () => {
+    const t = await world();
+    // the first event of an empty hub: the other rules are stored without data and ended a millisecond later
+    const evaluated = '2026-12-31T10:00:29.000Z';
+    const fresh = { evaluated_at: evaluated, stale_at: '2026-12-31T10:02:59.000Z' };
+    const ended = { evaluated_at: evaluated, stale_at: '2026-12-31T10:00:29.001Z' };
+    t.client.on(GET, () => ({
+      alerts: [
+        { ...FIRING, state: 'pending', ...fresh },
+        row('agent-hub-data-volume-warning', 'no_data', { reason: 'figures_old', ...ended }),
+      ],
+    }));
+    open(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(states()).toEqual([
+      ['Pending', 'warn'],
+      ['Not known (last: No data)', 'neutral'],
+    ]);
+    // the evaluation as a whole stays unknown
+    expect(screen.getByTestId('platform-alerts.evaluated')).toHaveAttribute('data-stale', 'true');
+    await act(() => vi.advanceTimersByTimeAsync(150_000));
+    expect(states()[0]).toEqual(['Not known (last: Pending)', 'neutral']);
     expect(t.client.of(GET)).toHaveLength(1);
   });
 

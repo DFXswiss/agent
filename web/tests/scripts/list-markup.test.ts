@@ -31,6 +31,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/shell/MoreNav.tsx': { count: 1, reason: 'remaining navigation entries of the registry (a handful)' },
   'src/ui/shell/CategoryNav.tsx': { count: 1, reason: 'the pages of one category of the navigation (a handful)' },
   'src/ui/shell/HeaderSignedIn.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
+  'src/ui/shell/FollowUps.tsx': { count: 1, reason: 'at most 10 failed follow-up writes of the person (ADR-4749)' },
   'src/ui/screens/github-pull/PullDeepLinkScreen.tsx': {
     count: 3,
     reason:
@@ -279,6 +280,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the reads of the opened VMs, which render nothing; the rows are the WindowedList of the page',
   },
+  'src/ui/screens/devices/StorageWarning.tsx': {
+    count: 1,
+    reason:
+      'the causes that hold stopped VMs on one device: the closed set of eight reasons of the contract (STORAGE-NOTICE, ' +
+      '`vm_upgrade_hold`), each named once with its number of VMs',
+  },
   'src/ui/browser/BrowserTab.tsx': {
     count: 1,
     reason: 'the three bandwidth choices (closed list)',
@@ -499,8 +506,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'overview); the two groupings are a ToggleGroup',
   },
   'src/ui/screens/home/OrgCard.tsx': {
-    count: 1,
-    reason: 'the five task states of the DFX Work design as the tiles of the organization card (closed list)',
+    count: 2,
+    reason:
+      'the seven task states of the organization card (closed list): five as its tiles, and the two of ADR-4759 as ' +
+      'one line of links below them',
   },
   'src/ui/screens/home/people/PeopleView.tsx': {
     count: 1,
@@ -626,6 +635,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: "the columns of one row of a list page as its cells (the closed set of the card's table)",
   },
+  'src/ui/merges/MergeAfter.tsx': {
+    count: 1,
+    reason:
+      'the card "Merge after Review 1" per organisation the user belongs to that keeps the pull request (a handful, ' +
+      'ADR-1153)',
+  },
   'src/ui/merges/ConditionTree.tsx': {
     count: 2,
     reason:
@@ -691,6 +706,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/open-pulls/FormerLists.tsx': {
     count: 1,
     reason: 'the links to the other lists an older address named (at most the two of the closed set TITLES)',
+  },
+  'src/ui/screens/open-pulls/PersonBars.tsx': {
+    count: 1,
+    reason:
+      'the bars of one chart, one per responsible person with an open pull request (the members of one organization): a ' +
+      'cut would make their sum another number than the total above them (ADR-1516 section 16)',
   },
   'src/ui/screens/pulls/parts.tsx': {
     count: 1,
@@ -807,7 +828,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 3,
     reason:
       'the repositories entered for measuring runs (src/agent_hub/measuring/repositories.json, a handful), what the ' +
-      'last start gave for each of them, and the fields of the four bounds of the setting (BOUND_NAMES, ADR-2852)',
+      'last start gave for each of them, and the fields of the five numbers of the setting (BOUND_NAMES, ADR-2852)',
   },
   'src/ui/screens/repos/light.tsx': {
     count: 3,

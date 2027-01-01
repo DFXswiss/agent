@@ -286,12 +286,18 @@ def test_fix_conflicts_records_that_the_task_was_asked(
     [found] = shown["involved"]["tasks"]
     assert found["roles"] == ["created", "asked"]
     assert [a["user_id"] for a in found["asked"]] == [account.id]
-    # an older hub, a missing key: the instruction went out, the record did not
+    # an older hub, a missing key: the instruction went out, the record did not, and the command says so
+
+    def unrecorded() -> object:
+        code, answer = tool.run("pr", "fix-conflicts", REF, "--anyway")
+        assert (code, answer["error"], [item["step"] for item in answer["refused"]]) == (1, "partly_refused", ["asked"])
+        return answer["asked"]
+
     index(hub).older = True
-    assert ran("pr", "fix-conflicts", REF, "--anyway")["asked"] == {"recorded": False, "code": "not_found"}
+    assert unrecorded() == {"recorded": False, "code": "not_found"}
     index(hub).older = False
     monkeypatch.setattr(involvement, "seal_epoch", lambda state, scope, wg: 99)
-    assert ran("pr", "fix-conflicts", REF, "--anyway")["asked"] == {"recorded": False, "code": "epoch_stale"}
+    assert unrecorded() == {"recorded": False, "code": "epoch_stale"}
 
 
 def test_a_reader_sees_only_the_workgroups_they_may_read(

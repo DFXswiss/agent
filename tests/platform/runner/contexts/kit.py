@@ -195,7 +195,8 @@ class HubContexts:
     """A hub from before CI-02: a replay keeps the stored body, and the device read route does not exist (404)."""
     involved: dict[str, dict[str, Any]] = field(default_factory=dict)
     """`POST /v1/device/pr-involvement` (ADR-650) by operation: the first body is kept, a repeat with the same tag and
-    role is replayed, another one `409 id_conflict` (`refuse["involve"]` refuses before that)."""
+    role is replayed, `created` after `adopted` takes its place, another one is `409 id_conflict` (`refuse["involve"]`
+    refuses before that)."""
     put_bodies: list[dict[str, Any]] = field(default_factory=list)
     """Every body of `PUT /v1/device/contexts/{object}/chunks/{index}`, in order."""
     core_repos: list[str] = field(default_factory=list)
@@ -289,6 +290,8 @@ class HubContexts:
         if refused is not None:
             return refused
         stored = self.involved.setdefault(body["operation_id"], body)
+        if (stored["tag"], stored["role"], body["role"]) == (body["tag"], "adopted", "created"):
+            stored = self.involved[body["operation_id"]] = body
         if stored is not body and (stored["tag"], stored["role"]) != (body["tag"], body["role"]):
             return 409, {"error": "id_conflict"}
         answer = {"replayed": stored is not body}

@@ -809,14 +809,18 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - `hub.merge_operation`: the history of the merge path, to which rows are only added; it follows item 11.
 - `hub.release_canary`, `hub.release_review_run`: part of the release process; they follow item 13.
 - `hub.core_pull_next`, since #4386 `hub.core_pull_shown`: the next step of a pull request, computed by the hub; the column `wgs` hides details from readers of other workgroups, and the filter of Part 3 comes before it.
+- `hub.core_pull_merge_after` (ADR-1153): by which level Review 2 follows the merge of a pull request, worked out by the hub; the filter of Part 3 comes before it.
 - `hub.core_pull_wait` (#4684): what the next step of an own open pull request waits for and since when, worked out by the hub for its guard; no route shows it.
 - `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_pull_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window` (#4386): what the page of the open pull requests shows, worked out by the hub from rows examined here.
   Their scopes are the setting, a workgroup and a person in it; the figures per reach of Part 3 become one more scope.
+- `hub.core_pull_person_figure` (#4725): the figures of the same page per responsible person, already per reach, here the workgroups a member reads; the repositories of Part 3 become a second part of that reach.
 - `hub.covered_repo`, `hub.covered_pull`, `hub.covered_cursor` ([ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md)): per organization and repository, for display only.
   Every member of the organization sees their names and titles until the filter of Part 3 applies to them as to the core repositories.
   Since [ADR-4675](../adr/4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md) they also hold the pull requests the platform created in any further repository, whose name every member sees with the reason why the hub cannot read it.
 - `hub.covered_pull_shown` (ADR-4518): what the page shows of these pull requests, worked out by the hub as `hub.core_pull_shown`; the filter of Part 3 comes before it.
 - `hub.core_branch_head`, `hub.core_branch_red`, `hub.core_branch_red_cause` ([ADR-4679](../adr/4679-the-hub-names-a-red-branch-with-its-cause.md)): bound to a listed branch of a core repository, for display only; they follow `hub.core_branch`.
+- `hub.core_branch_notice` ([ADR-4979](../adr/4979-the-responsible-people-hear-once-of-a-red-branch.md)): one row per red phase and side with the people told; its rows in `hub.notification` name the repository and the branch.
+  They go to admins of the organization and to people whose task is responsible for a pull request of that repository.
 - `hub.core_branch_rule` (ADR-4679): a rule per repository by its name, for one organization or, without one, for every organization that lists the repository.
 - `hub.moved_target_event`: a report of one session about its own task, with the IDs of pull requests.
 - `hub.person_act`, `hub.github_right`: per organization and repository, not per workgroup; items 18 and 26 say what changes.
@@ -954,7 +958,7 @@ The reader is the person, or for a session the workgroup of its task, also when 
 
 The filter of rows is applied inside the statement that reads, never on the finished page; it uses the prepared reach while that is current, and the live assignments otherwise (section 3.3 of the specification).
 Otherwise the length of a page or its cursor tells how much was left out.
-Each filtered statement stays within 100 ms ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
+Each filtered statement stays within its maximum ([ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
 
 ### Read routes with `org:member`, open to the whole organization today
 
@@ -986,7 +990,7 @@ RA-07 gives all of them the filter of the reach.
 | `GET /orgs/{org}/merge-rules` | `automerge/routes.py:158` | rules, and the names of all coordinated repositories | Row |
 | `GET /orgs/{org}/pr-intents` | `merging/routes.py:328` | repository, number, head, planned step | Row |
 | `GET /orgs/{org}/release-reviews` | `release/routes.py:112` | releases with number, head and review state | Row, Task |
-| `GET /orgs/{org}/measuring-runs` | `measuring/routes.py:137` | repository, head, number, list of measured ones | Row |
+| `GET /orgs/{org}/measuring-runs` | `measuring/routes.py:137` | repository, head, number, list of measured ones, names of the rows that need a person | Row |
 | `GET /orgs/{org}/workflow-runs` | `workflowruns/routes.py:98` | workflows, runs, branches | Row |
 | `GET /orgs/{org}/workflow-run-requests/{request}` | `workflowruns/routes.py:85` | repository, workflow, branch, result | Row |
 

@@ -10,7 +10,7 @@ PYTHON ?= python
 COVERAGE = coverage
 RC = --rcfile=.coveragerc-platform
 PYTEST_ARGS = -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib
-PY_PATHS = src/agent_hub src/agent_runner src/agent_guest src/agent_doubles src/agent_platform scripts deploy/monitoring/agent_monitoring tests/platform
+PY_PATHS = src/agent_hub src/agent_runner src/agent_guest src/agent_doubles src/agent_platform src/agent_gitmirror scripts deploy/monitoring/agent_monitoring tests/platform
 PLATFORM_CI_STEPS = platform-lint platform-types platform-test platform-contracts platform-web platform-e2e
 E2E = e2e/platform
 WEB_BIN = ../../web/node_modules/.bin
@@ -18,7 +18,8 @@ WEB_BIN = ../../web/node_modules/.bin
 # configuration, import boundaries, ...) belong to both.
 HUB_TESTS = tests/platform/hub tests/platform/contracts
 RUNNER_TESTS = tests/platform/runner tests/platform/guest tests/platform/guest_linux tests/platform/doubles \
-	tests/platform/tool tests/platform/images tests/platform/monitoring tests/platform/probes tests/platform/atk
+	tests/platform/tool tests/platform/images tests/platform/monitoring tests/platform/probes tests/platform/atk \
+	tests/platform/gitmirror
 TOP_TESTS = $(sort $(wildcard tests/platform/test_*.py))
 
 .PHONY: platform-ci platform-ci-steps platform-ci-concurrent $(PLATFORM_CI_STEPS) platform-ci-linux \

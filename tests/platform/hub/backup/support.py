@@ -602,8 +602,8 @@ class Estate:
             ),
             (
                 # a head of that branch, a red phase that ended and its cause (ADR-4679)
-                "INSERT INTO hub.core_branch_head (branch_id, org_id, head_sha, before_sha, seen_at, kinds, unsure)"
-                " VALUES (%s, %s, %s, %s, %s, '{code}', '{rows}')",
+                "INSERT INTO hub.core_branch_head (branch_id, org_id, head_sha, before_sha, seen_at, kinds, unsure,"
+                " green_kinds) VALUES (%s, %s, %s, %s, %s, '{code}', '{rows}', '{unclear}')",
                 (core_branch, org, "a" * 40, "b" * 40, now),
             ),
             (
@@ -616,6 +616,12 @@ class Estate:
                 " entries_total, first_red_sha, last_good_sha, unjudged, pulls, pulls_unnamed, checks)"
                 " VALUES (%s, %s, %s, 'code', 'failed_check', %s, %s, '[]', 0, %s, %s, 0, '{7}', 0, '{lint}')",
                 (new_id(), org, core_red, now, now, "a" * 40, "b" * 40),
+            ),
+            (
+                # the notice of that red phase (ADR-4979)
+                "INSERT INTO hub.core_branch_notice (red_id, side, org_id, at, ref, told, state, attempts, tried_at)"
+                " VALUES (%s, 'red', %s, %s, %s, '{}', 'none', 0, NULL)",
+                (core_red, org, now, f"{core_red}:code:dfxswiss/agent:develop"),
             ),
             (
                 # its list of response times on that branch with one ignored row (ADR-2784)
@@ -1332,6 +1338,13 @@ class Estate:
                 (org, wg, new_id(), new_id(), now, new_id(), now, new_id()),
             ),
             (
+                # a planned continuation after a refusal of the model provider (ADR-4686), its own wake
+                "INSERT INTO hub.model_wake (id, wake_id, org_id, wg_id, task_id, session_id, stop_seq, event, reason,"
+                " attempt, first_at, due_at, at) SELECT w, w, %s, %s, %s, %s, 4, 'planned', 'model_rate_limit', 1, %s,"
+                " %s, %s FROM (SELECT %s::uuid AS w) k",
+                (org, wg, new_id(), new_id(), now, now, now, new_id()),
+            ),
+            (
                 # the merge freeze of the organization (ADR-1660 section 6)
                 "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, %s)",
                 (org, writer.id, now),
@@ -1494,6 +1507,18 @@ class Estate:
                 " default_handling, default_modes, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-opus-5-5',"
                 " 'claude-opus-5-5', 'orchestrator', ARRAY['coordinator'], %s, %s)",
                 (org, writer.id, now),
+            ),
+            (
+                # a core pull request an admin released to merge after Review 1 (ADR-1153, amendment of 2026-12-30)
+                "INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at)"
+                " VALUES (%s, 1, %s, true, %s, %s)",
+                (core_repo, org, writer.id, now),
+            ),
+            (
+                # the same of the task, taken back since
+                "INSERT INTO hub.task_merge_release (task_id, org_id, released, set_by, set_at)"
+                " VALUES (%s, %s, false, %s, %s)",
+                (self.task, org, writer.id, now),
             ),
             (
                 # a person whose finished pull requests the hub merged at once until the setting ended (ADR-695,

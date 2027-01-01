@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/o/{org}/situation` | anon | plain | open, section 5 |
+| GET | `/o/{org}/situation` | anon | plain | not measured |

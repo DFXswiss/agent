@@ -11,7 +11,7 @@ Until ML-19 that was the audit lock, and the request waited for the writer: 305 
 docs/platform/hub-call-inventory/). Now no request judges: it takes neither lock, answers that its ticket waits, and the
 hub's worker judges the ticket right after the answer (`agent_hub.capacity.later`). It answers within `BOUND` whichever
 lock is held, for a start on the caller's device, a placed `test.run` and a work VM placed anywhere alike; the statement
-budget of every test holds the worker's statements to 100 ms too. The same at production volume:
+budget of every test holds the worker's statements to the maximum too. The same at production volume:
 `test_work_start_timing.py`.
 
 Every measured request comes after an unmeasured one of the same device, so it repeats a row of the write log
@@ -33,6 +33,7 @@ import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import disk, later
+from agent_hub.http import maximum
 from agent_hub.scheduler import occupancy
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_run_placement import REPORT as RUN_REPORT
@@ -50,10 +51,10 @@ from tests.platform.hub.scheduler.test_runner_version_timing import HubTime
 from tests.platform.hub.tasks.support import Desk
 
 pytestmark = [pytest.mark.timing, pytest.mark.usefixtures("work_start_tries")]
-HOLD_S = 0.3
-"""How long the writer holds the lock per request."""
+HOLD_S = 1.5 * maximum.DEFAULT_SECONDS
+"""How long the writer holds the lock per request: over the maximum, so a request that waits for it is seen."""
 TRIES = 10
-BOUND = 0.1
+BOUND = maximum.of_seconds("POST /v1/device/work-start")
 
 
 @pytest.fixture
