@@ -297,12 +297,12 @@ The hub took such a publication for one of a stranger and refused it (`not_setti
 - **Bound by the signature (amendment of 2027-01-01).**
   A settings event names the digest of its merge constraints in its signed header field `ref`: `mc1:` and the SHA-256, in hex, of the canonical JSON (04-crypto.md section 1) of `{merge_criteria, protected_branches, separate_duties}` in the form of the publication, every criterion named with its default and the patterns in their order.
   The header is signed and in the clear, so the hub verifies the digest with the event and stores it (`hub.event.ref`); the form of the event, its contract and the checks of the runner and of the clients stay as they are, and all of them take an event with or without it.
-  The hub sets the constraints of such an event only for a publication with exactly that digest, whoever of the author and the author's connected agent sends it; any other publication sets nothing and is `409 conflict` `constraints_mismatch`.
+  The hub sets the constraints of such an event only for a publication with exactly that digest, whoever of the author and the author's connected agent sends it; any other publication sets nothing, disputes nothing and is `409 conflict` `constraints_not_of_event`, and the author or the author's agent publishes the constraints of the saved settings.
   An event without the digest is one of a client from before it.
   A person's own one is set as the person publishes it, as before.
   A connected agent's one is not taken: `POST /v1/events` refuses a `settings.workgroup` event an agent signed whose `ref` is not such a digest with `409 client_outdated` (`agent_hub.events.store`, check 6b, the form of the refusal of check 6a) and stores nothing.
   The save fails as a whole, so the workgroup stays as it was: the settings event selected before stays selected, its kept constraints stay `current` and its merges go on; the agent's tool is updated and the settings are saved again.
-  Only a new event is checked: a replay of a stored event is not checked again, a restore writes the stored events without this check, and an agent's event without the digest that was stored before stays valid and sets nothing when it is published (`409 conflict` `not_settings_author`).
+  Only a new event is checked: a replay of a stored event is not checked again, a restore writes the stored events without this check, and an agent's event without the digest that was stored before stays valid and sets nothing when it is published (`409 conflict` `settings_event_unbound`): the person, or their agent with full access, saves the settings again with a current client.
   Constraints the hub kept for an event before stay as they are, with or without the digest, so no workgroup changes its state with this amendment.
 - **Compared by the clients (amendment of 2027-01-01).**
   The hub cannot open the settings, so it cannot compare the digest an event names with the settings the event seals; every client that can open them does.
@@ -323,7 +323,10 @@ The hub took such a publication for one of a stranger and refused it (`not_setti
   The pass asks one statement over the workgroups nobody was told of (partial index `wg_merge_constraints_state_untold`), at most 50 per pass, and queues the telling on the notification worker.
   The settings event the admins were told of is kept in the row (`told_seq`), written with the notifications under the lock of the row, so neither a second pass nor another process tells it again.
   The trigger that stores a publication or a dispute clears `told_seq` in the same transaction (hub migration `20270101124100_merge_constraints_dispute_told`).
-  While one event is selected, its state moves only from `stale` to `current` to `disputed`, so no cause is told twice.
+  While one event is selected and the kept row is its own, its state moves only from `stale` to `current` to `disputed`, so no cause is told twice.
+  The trigger holds the stored state to the kept row for every write of it, also by the hub code of the release before and by a restore in either order (hub migration `20270101170500_merge_constraints_kept_follow_selected`).
+  A kept row of another event than the selected one makes the workgroup `stale` in the same transaction, the selected event stays, and the admins are told of that once more; the constraints of the selected event, published again, make it `current`.
+  Without a selected event the stored number is 0 and only the constraints of no event are `current`; the check reads the same and takes kept constraints of an event with a number only for exactly the selected event (`constraints.SELECTED`).
   The trigger on the settings events clears nothing: it meets a `told_seq` with the number of its new event only when a restore wrote the disputed constraints first and the admins were told of that dispute already.
   A publication that makes the constraints current ends the telling; a notification already written stays, since notifications have no resolved state.
   After the migration of the stored state the admins of a workgroup that is stale by then are told once.

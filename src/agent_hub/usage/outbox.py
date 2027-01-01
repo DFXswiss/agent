@@ -410,6 +410,7 @@ def _program_reading(item: ItemContext, body: QuotaBody, family: str, subscripti
         device=item.device,
         whole=_whole(item, body),
         record=subscription,
+        received=item.now,
     )
     if subscription is None:
         history.record_family_reading(item.connection, owner, family)
@@ -477,6 +478,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
             fetched_at=fetched,
             device=item.device,
             whole_at=fetched if _whole(item, body) else None,
+            received=item.now,
         )
         history.record_reading(item.connection, UUID(body.owner_id), UUID(body.subscription_id))
         return
@@ -488,14 +490,15 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
         observed = (body.owner_id, moment(limited.at), until, limited.readable, item.device, fetched)
         item.connection.execute(UPSERT_LIMIT, observed)
     if body.unavailable:
-        order.refused(item.connection, body.owner_id, fetched, item.device)
+        order.refused(item.connection, body.owner_id, fetched, item.device, received=item.now)
         history.record_reading(item.connection, UUID(body.owner_id), None)
         return
     read = [
         (entry.window, entry.used_percent, None if entry.resets_at is None else moment(entry.resets_at), entry.severity)
         for entry in body.windows
     ]
-    order.worked(item.connection, body.owner_id, fetched, item.device, read, whole=_whole(item, body))
+    whole = _whole(item, body)
+    order.worked(item.connection, body.owner_id, fetched, item.device, read, whole=whole, received=item.now)
     history.record_reading(item.connection, UUID(body.owner_id), None)
 
 

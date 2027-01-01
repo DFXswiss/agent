@@ -517,6 +517,58 @@ def test_a_verdict_with_a_record_names_the_tasks_newest_read_of_the_pull_request
     run(rig, body)
 
 
+def test_a_verdict_refused_before_its_read_was_reported_asks_to_repeat_it_later(rig: Rig) -> None:
+    """A verdict the hub refuses with `not_reviewer` is told to read the pull request only while no operation of the
+    task on it is on its way to the hub; else the same verdict is given again later. The registration of the read
+    decides: none, `pending`, or `done` only after the verdict was asked for. Another reason keeps its own sentence."""
+
+    async def body(env: Any) -> None:
+        kit_, _ = await comment_kit(env, executors={"github.get_pull_request": ok, "review.verdict": ok})
+        kit_.pipeline.env.desired = {"limits": {"api": review_record.HUB_READ}}
+        sid = await kit_.session()
+        record = {"run": 1, "passes": 1, "models": ["model-a"], "findings": []}
+        verdict = {"repo": REPO, "number": 7, "head_sha": SHA, "outcome": "passed", "summary": "Clean."}
+
+        async def told(reason: str = "not_reviewer") -> str:
+            answer = {"refused": reason}
+            refused: dict[str, Any] = {"state": "rejected", "error_code": "params_invalid", "review_record": answer}
+            kit_.hub.decisions.append(refused)
+            op = await kit_.run(sid, "review.verdict", {**verdict, "record": record})
+            assert (op.state, op.error_code) == ("rejected", "params_invalid")
+            assert op.answer is not None
+            assert op.answer["error"]["code"] == "params_invalid"
+            return str(op.answer["error"]["message"])
+
+        async def registered(op_id: str, state: str | None, age: int = 0) -> None:
+            async with env.pool.connection() as conn:
+                await conn.execute("DELETE FROM runner.context_pr_involvement WHERE operation_id = %s", (op_id,))
+                if state is not None:
+                    await conn.execute(
+                        "INSERT INTO runner.context_pr_involvement (operation_id, state, updated_at)"
+                        " VALUES (%s, %s, now() - make_interval(secs => %s))",
+                        (op_id, state, age),
+                    )
+
+        unlinked, later = review_record.message("not_reviewer"), review_record.unreported()
+        await kit_.run(sid, "github.get_pull_request", {"repo": REPO, "number": 8})
+        assert await told() == unlinked  # only another pull request was read
+        read = await kit_.run(sid, "github.get_pull_request", {"repo": REPO.upper(), "number": 7})
+        await registered(read.id, None)
+        assert await told() == later
+        assert await told("no_change_yet") == review_record.message("no_change_yet")
+        for state, age, expected in (
+            ("pending", 3600, later),
+            ("done", -3600, later),  # reported after the verdict was asked for
+            ("done", 3600, unlinked),
+            ("skipped", 3600, unlinked),
+            ("refused", 3600, unlinked),
+        ):
+            await registered(read.id, state, age)
+            assert await told() == expected, (state, age)
+
+    run(rig, body)
+
+
 def test_a_hub_of_limits_api_11_answers_the_page_address_and_the_creation_writes_it_first(rig: Rig) -> None:
     """PR-2279: the registration names the repository, the hub's answer is kept with the checks, and the creation
     writes the text a second time with the page address first."""

@@ -24,7 +24,6 @@ from typing import Any
 import pytest
 
 import agent_guest
-from agent_runner.store.migrate import migrate
 from agent_runner.vm import golden
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -322,11 +321,9 @@ def fake_limactl(lima_dir: Path) -> FakeLimactl:
 
 
 @pytest.fixture
-def store_dsn(runner_dsn: str) -> str:
+def store_dsn(migrated_dsn: str) -> str:
     """A migrated runner store."""
-    result = migrate(runner_dsn)
-    assert result.status == "applied"
-    return runner_dsn
+    return migrated_dsn
 
 
 # -- VM-02: pool, lifecycle and tasks against fake Lima VMs with real guest control processes ---------------------

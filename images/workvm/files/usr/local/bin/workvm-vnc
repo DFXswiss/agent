@@ -104,6 +104,9 @@ def start():
         "-forever",
         "-shared",
         "-noxdamage",
+        # the clipboard only from the viewer to the screen: otherwise x11vnc sends an empty one about 15 s after the
+        # first viewer, the moment at which macOS Screen Sharing left (ADR-106 section 4c)
+        "-seldir", "recv",
         "-quiet",
     ]
     if os.environ.get("WORKVM_VNC_START") == "direct":

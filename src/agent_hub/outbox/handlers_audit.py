@@ -22,7 +22,9 @@ windows of ADR-063 section 3 like a read over HTTP (`agent_hub.http.readlog`): t
 (everything the row says except its time) is appended in the push's transaction, so it is committed with the push's
 receipt; an identical read while that window is open writes no row and is counted after the commit, in the window's
 `audit.repeat` row. A session that polls an operation or a subagent therefore leaves one row and a count per 300 s,
-not one row per poll. A push that is rolled back leaves neither a row nor a count.
+not one row per poll. A push that is rolled back leaves neither a row nor a count. A read of the result of an ended step
+in a turn of after its ping also proves that ping, counted or not (`_read_tells`, ADR-4685 section 4): a runner that
+acknowledges nothing reports it all the same.
 """
 
 from __future__ import annotations
@@ -31,10 +33,11 @@ from uuid import UUID
 
 from agent_hub.attention import store as attention
 from agent_hub.audit.agents import session_actor
-from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
+from agent_hub.audit.chain import AuditRow, append_audit, append_held, hold, wait_audit_lock
 from agent_hub.device import decisions
 from agent_hub.errors import HubError
 from agent_hub.http.readlog import read_key
+from agent_hub.notifications import steps
 from agent_hub.outbox.base import ItemContext, session_on_device
 from agent_hub.outbox.bodies import AuditBody
 
@@ -80,13 +83,16 @@ def _mark_ping(item: ItemContext, body: AuditBody, session: UUID | None) -> None
     # before the ping's row, as every other writer of it (`agent_hub.notifications.steps`, "Lock order"); the audit row
     # of the delivery needs the lock in any case
     wait_audit_lock(item.connection)
+    append_held(item.connection)  # what follows a delivered ping may read the chain (`process`, rule 3c)
     marked = item.connection.execute(
         "UPDATE hub.session_ping SET delivered_at = COALESCE(delivered_at, %s), next_at = NULL"
-        " WHERE id = %s AND session_id = %s AND kind = %s RETURNING id",
+        " WHERE id = %s AND session_id = %s AND kind = %s"
+        " RETURNING id, kind, ref, COALESCE(step_ended_at, created_at)",
         (item.now, body.detail["ping_id"], session, body.detail["kind"]),
     ).fetchone()
     if marked is not None:
         if body.detail["kind"] in RUNNER_PING_KINDS:
+            steps.told(item.connection, session, [marked], item.now)  # the second ping of the same end too
             _follow_wake(item, session)
         return
     if body.detail["kind"] in RUNNER_PING_KINDS:
@@ -98,11 +104,42 @@ def _mark_ping(item: ItemContext, body: AuditBody, session: UUID | None) -> None
     raise HubError("not_found")
 
 
+def _read_tells(item: ItemContext, body: AuditBody, session: UUID | None) -> None:
+    """A session that reads the result of a step in a turn of after its ping was told its end (`steps.read_open`), also
+    when the read log only counts this read. The locks as in `_mark_ping`, and only when such a ping is open: most
+    reads are polls of a step that still runs."""
+    kind = steps.READ_KINDS.get(body.action)
+    if session is None or kind is None or body.result != "ok":
+        return
+    found = steps.read_open(item.connection, session, kind, body.target_id)
+    if found:
+        wait_audit_lock(item.connection)
+        append_held(item.connection)
+        steps.told(item.connection, session, found, item.now)
+        _follow_wake(item, session)
+
+
+def _append(item: ItemContext, row: AuditRow) -> None:
+    """Append the row of the item, or keep it for one append with the rows of the part's other items
+    (`agent_hub.audit.chain.hold`, `agent_hub.outbox.process`, rule 3c): appended alone each costs the lock statement, a
+    read of the chain's head and an insert while the part holds the lock the pushes of all devices wait for (ADR-1191).
+    A row is kept only in a part without savepoints (`PushContext.bare`) that surely holds the audit lock
+    (`PushContext.audited`): the append at the end then waits for nothing, so it never waits behind a shared row
+    (rule 2c). The first row of a part that does not hold the lock yet is appended here, as before, and takes it."""
+    if item.push.bare and item.push.audited:
+        hold(item.connection, row)
+        return
+    append_audit(item.connection, row)
+    if item.push.bare:  # no savepoint whose rollback could give the lock back
+        item.push.audited = True
+
+
 def handle(item: ItemContext, body: AuditBody) -> None:
-    """Write the audit row (and mark a delivered ping)."""
+    """Write the audit row (and mark a delivered ping, or one whose step the session read)."""
     org, wg, task, session = _scope(item, body)
     if body.action == PING_DELIVERED:
         _mark_ping(item, body, session)
+    _read_tells(item, body, session)
     actor = None if session is None else session_actor(item.connection, session)
     row = AuditRow(
         at=item.now,
@@ -122,7 +159,7 @@ def handle(item: ItemContext, body: AuditBody) -> None:
     )
     log = item.push.read_log
     if log is None or not body.action.startswith(READ_PREFIX):
-        append_audit(item.connection, row)
+        _append(item, row)
         former = decisions.carried_value(body.detail) if body.action == RUNNER_ALERT else None
         if former is not None:
             # one primary-key insert; the job `device.decision_carry` writes the override (ADR-1191 section 4)

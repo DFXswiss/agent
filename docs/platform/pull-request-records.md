@@ -186,6 +186,9 @@ How the first step decides the details (`agent_hub.operations.review_records`, c
   After `not_core` the review stays a comment, as in every repository that is no listed, coordinated core repository.
   After `not_kept` it stays a comment only while `records_decide` is off; while it is on the hub counts no review comment there, so once the hub has read the pull request a new review subagent gives the verdict with its record again, since a second verdict of the same session at the same head is the `duplicate` of its first.
 - A refusal is about the facts the session named: `rejected` with `params_invalid` and its reason, besides the reasons of the section "Shapes", `review_facts`, `finding`, `stale_head`, `not_reviewer` and `no_change_yet`, so the session corrects them.
+  `not_reviewer` stands until the hub knows the task's link, which it learns only when the device has reported the end of the operation that made it, such as `github.get_pull_request` (`POST /v1/device/pr-involvement`).
+  While that report is on its way the runner words the reason so: do not read the pull request again, give the same verdict again in a few minutes.
+  The check is the same, and a verdict without a link still counts for nothing.
   `no_change_yet` refuses the record of either run for a head that changes no file against its base, by the reader's count for exactly that head or by the kept facts of auto-merge for its head and base, which stand against a count only when they are newer (`agent_hub.pulls.unchanged`): there is nothing a review could pass.
   The form allows 100 findings, so the hub refuses more than 50 with its own reason instead of a malformed registration.
 - The same verdict given again under a new operation ID (the runner's dedupe tag of repository, number, head and session) is the `duplicate` of the first: the hub decides the record after the dedupe slot, so it never answers `review_recorded` for it.
@@ -1099,6 +1102,8 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A head without any check fails the rule `checks` and is named `no_checks`: nothing is green without a check, so the hub never asks for its merge.
   Only green checks start a build, so for such a head the hub's read itself keeps `held:no_checks` on the row, without a build and without a further call to GitHub, once the head is open, no draft, mergeable and reviewed without a merge blocker (`outside_merge.unchecked`, #5207).
   The page names that reason right after the read, and the read that finds a check takes it back.
+  Where a review record is what finished the head, the page names it right after that record: each record wakes the job `records.outside_follow` after its commit, which holds such a head from the hub's newest read (`outside_merge.finished_later`, #5294).
+  A record that names a merge blocker ends that hold the same way.
   The request: the job `records.outside_merge` asks the merge executor once per head (`requests.enqueue_automatic`, origin `records_outside`) when the installation reaches the repository, the organization does not list it, its base is no release base (`main`, `master`, `staging`), the newest read names the build's base and the verdict is `merge`.
   Otherwise the row keeps why (`held:<reason>`) until its next build.
   An auto-merge `off` of any link of the pull request holds the merge as in the core repositories (#4723): of every task, session, workgroup and key epoch, except a link booked `merged` (`requests.OUTSIDE_OFF`).

@@ -20,6 +20,12 @@ no longer than `SECONDS`, then ends it (`SIGTERM`, after `END_SECONDS` `SIGKILL`
 hangs inside one object, or before the first, never holds the read from GitHub up. At most `CHECKS` of them run at
 once: one more raises `ChecksBusy` at once and never waits, because the read from GitHub, which needs no check, is
 there at any time.
+
+The limits of that bound: `SECONDS` runs from the call and no verdict is taken after it, but two steps of the caller
+are not ended at it. The start of the process (`Process.start`: a fork and an exec of the interpreter, no work on the
+pack) runs in the calling thread to its end, and ending a process that did not answer takes up to `END_SECONDS` after
+`SIGTERM` and the same again before `SIGKILL`. So `check_apart` returns at most 2 x `END_SECONDS`, and the time the
+system needs to kill and collect a process, after `SECONDS` plus what the start took beyond it.
 """
 
 from __future__ import annotations
@@ -140,7 +146,8 @@ def _ended(worker: BaseProcess, *, at_once: bool) -> None:
 
 def _apart(path: Path, wants: list[str], seconds: float) -> None:
     """`check_file` in a process of its own, waited for in the calling thread until `seconds` after this call began,
-    the start of the process included (module docstring)."""
+    the start of the process included: a verdict counts only before that moment. The start itself and the end of a
+    process that did not answer are not cut short (module docstring, the limits of the bound)."""
     deadline = time.monotonic() + seconds
     context = multiprocessing.get_context("spawn")
     verdict, sent = context.Pipe(duplex=False)
@@ -149,12 +156,15 @@ def _apart(path: Path, wants: list[str], seconds: float) -> None:
     try:
         worker.start()
         sent.close()  # only the process holds the sending end now: its death ends the wait below
-        if not verdict.poll(max(deadline - time.monotonic(), 0.0)):
+        left = deadline - time.monotonic()
+        if left <= 0 or not verdict.poll(left):  # after the deadline also a verdict that is there already is none
             raise TimeoutError
         try:
             error = verdict.recv()
         except EOFError:
             raise CheckDied from None
+        if time.monotonic() > deadline:  # this thread stood still before or after the wait: the verdict came late
+            raise TimeoutError
         answered = True
     finally:
         verdict.close()
@@ -167,7 +177,8 @@ def _apart(path: Path, wants: list[str], seconds: float) -> None:
 def check_apart(path: Path, wants: list[str], *, seconds: float = SECONDS) -> None:
     """`check_file` in a process of its own (module docstring), waited for in the calling thread: call it in the
     `bulkio` pool. `TimeoutError` after `seconds`, whatever the process does then: it is ended and collected before
-    this returns. A process that died raises `CheckDied`, and `ChecksBusy` says that none was started."""
+    this returns, which can take up to 2 x `END_SECONDS` more (module docstring, the limits of the bound). A process
+    that died raises `CheckDied`, and `ChecksBusy` says that none was started."""
     if not _slots.acquire(blocking=False):
         raise ChecksBusy
     try:

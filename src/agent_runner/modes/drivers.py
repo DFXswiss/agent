@@ -250,17 +250,20 @@ async def deliver(
     retry: bool = False,
     registered: Callable[[AsyncConnection[Any], str], Awaitable[None]] | None = None,
     sending: Callable[[AsyncConnection[Any], str], Awaitable[str | None]] | None = None,
-    answered: Callable[[AsyncConnection[Any], str | None], Awaitable[None]] | None = None,
+    sent: Callable[[], None] | None = None,
+    answered: Callable[[str | None], Awaitable[None]] | None = None,
 ) -> bool:
     """The wake of a working mode with its own prompt ID, text and sender line (`wake`; the monitor's wake with the
     hits as its prompt, `agent_runner.monitor.wakes`, ADR-940 section 4); `cause` the cause of the stored platform
     prompt (`monitor` for a monitor's notice to the hosted orchestrator, `agent_runner.notices`). `sending` runs in a
     transaction of its own right before the registration goes to the guest, and never when none goes: the caller keeps
     what the prompt holds, so a restart after the hand-over still knows it (`notices.delivery.taken`, #4699). It gets
-    the ID of the VM and answers the identity of this attempt the registration names, None for none. `answered`
-    runs in a further one once the guest answered definitively (`_refused`): with None for `2xx`, else with the code of
-    the refusal, which tells the caller whether the guest holds this text or an earlier one; never while the answer is
-    unknown.
+    the ID of the VM and answers the identity of this attempt the registration names, None for none. `sent` runs
+    once that transaction is committed and before the registration goes, so what it does holds whatever becomes of the
+    answer, also when storing that answer fails (#5236). `answered`
+    runs once the guest answered definitively (`_refused`): with None for `2xx`, else with the code of the refusal,
+    which tells the caller whether the guest holds this text or an earlier one; never while the answer is unknown. It
+    gets no transaction: the caller remembers the answer before it opens one, as that can fail too.
 
     With `still` (the hub's continuation of an early stop, `notices.delivery.IDLE_ONLY`) the prompt belongs to one turn
     end: it never goes after an instruction of a person - a waiting one is not handed first, the prompt waits instead -
@@ -308,6 +311,8 @@ async def deliver(
         if sending is not None:
             async with env.transaction() as conn:
                 named = await sending(conn, row.id)
+        if sent is not None:
+            sent()
         try:
             async with await env.client(row) as guest:
                 await speaker.register(
@@ -323,24 +328,16 @@ async def deliver(
                     attempt=named,
                 )
         except (GuestError, RunnerError) as failed:
-            if _refused(failed):
-                await _tell(env, answered, getattr(failed, "error", failed.code))
+            if answered is not None and _refused(failed):
+                await answered(getattr(failed, "error", failed.code))
             # unknown unless refused: the guest may hold the registration, its acceptance decides (`notices.delivery`)
             return not (bind is None or turn is None or _refused(failed))
-        await _tell(env, answered, None)
+        if answered is not None:
+            await answered(None)
         if registered is not None and turn is not None:
             async with env.transaction() as conn:
                 await registered(conn, row.id)
     return True
-
-
-async def _tell(
-    env: Any, answered: Callable[[AsyncConnection[Any], str | None], Awaitable[None]] | None, refusal: str | None
-) -> None:
-    """Tell the caller of `deliver` the guest's definitive answer, in a transaction of its own."""
-    if answered is not None:
-        async with env.transaction() as conn:
-            await answered(conn, refusal)
 
 
 async def _with_turn(

@@ -12,6 +12,9 @@ An event begins its pass at once (`agent_hub.jobs.wake`); its interval is only t
 While nothing of these is due it builds a few overdue facts of any other open pull request, a draft included, so all of
 them stay within `hubfacts.BOUND_S` (`hubfacts.OVERDUE_PER_CALL`), but none while the budget is below `RESERVE`.
 
+Before the builds each pass reads the merge bases the light checks of the hub's own queue wait for, one small request
+per head, also below the reserve (`agent_hub.pulls.mergebase`): `cicontrol.plan` wakes the job when it queues them.
+
 - It reads GitHub with a client of its own on an event loop of its own, but with the reader's rate guard: both spend
   one budget, and while the guard holds the reader this job builds nothing, too.
 - It asks for the repositories the reader reads (`Reader.permitted`), and does nothing before the reader has its client.
@@ -38,7 +41,7 @@ from typing import Any
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
-from agent_hub.pulls import etag_figures, reader, store, told
+from agent_hub.pulls import etag_figures, mergebase, reader, store, told
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, named
 
 LOG = logging.getLogger("agent_hub.pulls")
@@ -88,6 +91,7 @@ def run(context: Any) -> int:
     if _Lane.loop is None:
         _Lane.loop = asyncio.new_event_loop()
     try:
+        _Lane.loop.run_until_complete(mergebase.read_due(context, app, list(repos)))
         return _Lane.loop.run_until_complete(hubfacts.build_told(context, app, repos, scarce=scarce))
     except GitHubAppError as error:
         if error.code not in reader.HOLDING:

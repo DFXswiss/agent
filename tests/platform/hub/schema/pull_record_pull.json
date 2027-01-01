@@ -67,7 +67,8 @@
     "(org_id, id) WHERE ((state = 'open'::text) AND (merge_failure = 'held:opt_out'::text))",
     "(org_id, id) WHERE ((hold IS NOT NULL) AND ((merge_by = 'hub'::text) OR (refused_by = 'hub'::text)))",
     "(org_id, id) WHERE ((hold IS NOT NULL) AND (\nCASE\n    WHEN (hold = ANY (ARRAY['held:ready_refused'::text, 'held:light_refused'::text])) THEN refused_by\n    ELSE merge_by\nEND IS NULL))",
-    "(org_id, id) WHERE ((state = 'open'::text) AND (merge_failure = 'held:not_admin'::text))"
+    "(org_id, id) WHERE ((state = 'open'::text) AND (merge_failure = 'held:not_admin'::text))",
+    "(org_id, id) WHERE ((state = 'open'::text) AND ((facts ->> 'draft'::text) = 'false'::text) AND ((facts ->> 'checks'::text) = 'none'::text) AND ((facts ->> 'mergeable'::text) = 'clean'::text))"
   ],
   "defaults": [
     ["open_blockers", "0"],
@@ -129,7 +130,9 @@
       "(pull_record_pull_hub_merges, 20270101014500_pull_record_pull_by_person);",
       "the rows with a shown hold no judgement of who can merge is kept of, which the job judges again",
       "(pull_record_pull_unjudged), and the open rows held for the role of their person alone, whose holds the job ends",
-      "with the role (pull_record_pull_not_admin), both 20270101062000_pull_record_pull_judged_again"
+      "with the role (pull_record_pull_not_admin), both 20270101062000_pull_record_pull_judged_again;",
+      "the open, ready and mergeable rows whose head has no check, which the job holds once a review record finished them",
+      "(pull_record_pull_no_checks, 20270101183500_pull_record_pull_no_checks)"
     ],
     "plaintext_allowed": [
       "the repository as owner/name in lower case, in the clear by the owner's order of 2026-12-23: the last step of the",
