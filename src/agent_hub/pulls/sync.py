@@ -154,15 +154,17 @@ ENDS_APART = (
     " FROM hub.core_check k JOIN hub.core_repo r ON r.id = k.repo_id JOIN hub.gh_check_run g"
     " ON g.repository_id = r.github_id AND g.owner = split_part(r.full_name, '/', 1) WHERE r.id = %(repo)s"
     " AND k.head_sha = %(sha)s AND k.kind = 'check_run' AND starts_with(k.workflow, %(apart)s)"
-    " AND (k.status <> 'completed' OR (%(reader)s AND k.conclusion = ANY(%(passed)s))) AND g.head_sha = k.head_sha AND g.id = k.github_id AND g.status = 'completed'"
+    " AND (k.status <> 'completed' OR (%(reader)s AND k.conclusion = ANY(%(passed)s)))"
+    " AND g.head_sha = k.head_sha AND g.id = k.github_id AND g.status = 'completed'"
     " AND k.github_id <> ALL(%(besides)s::bigint[]) AND (k.updated_at <= g.as_of OR"
     " ((k.updated_at IS NULL OR k.updated_at = k.started_at) AND g.written_at > k.read_at))"
 )
 """The unfinished rows of a commit's runs that stand apart and that the mirror holds as ended, but those of the runs
 `besides`, each with what its end says, whether the row had ended, whether it was written after `now`, the suite of the
 run, and the workflow of that suite's row, else ''. For the `reader` also those that ended as passed, which may still
-wait for their place (`end_apart`). An end from before GitHub opened the run again ends nothing: the row's time then lies after it (`Ended`). Where the
-row has no time but the start's, an end that came after the row was written counts, whatever its time."""
+wait for their place (`end_apart`). An end from before GitHub opened the run again ends nothing: the row's time then
+lies after it (`Ended`). Where the row has no time but the start's, an end that came after the row was written counts,
+whatever its time."""
 END_APART = (
     "UPDATE hub.core_check k SET status = 'completed', conclusion = g.conclusion, completed_at = g.at,"
     " updated_at = GREATEST(k.updated_at, g.at), read_at = GREATEST(k.read_at, %(now)s), name = g.name"
@@ -170,8 +172,8 @@ END_APART = (
     " g(row, name, conclusion, at) WHERE k.id = g.row"
 )
 """Write the end of each of the `rows` as `ENDS_APART` read it: the proof was judged on that one, and the mirror's own
-writer, which takes no lock of the head, may have stored a later one since. A row takes the name the end gives the run; no other row can
-have that key after `SPARE`, since the workflow is the run's."""
+writer, which takes no lock of the head, may have stored a later one since. A row takes the name the end gives the run;
+no other row can have that key after `SPARE`, since the workflow is the run's."""
 SPARE = (
     "DELETE FROM hub.core_check k WHERE k.repo_id = %(repo)s AND k.head_sha = %(sha)s AND k.kind = 'check_run'"
     " AND starts_with(k.workflow, %(apart)s) AND k.github_id <> ALL(%(besides)s::bigint[]) AND EXISTS (SELECT 1"
@@ -251,10 +253,10 @@ def end_apart(
 ) -> dict[int, bool | None]:
     """End what stands apart on a commit (`derive.apart`) and has ended by the mirror of the deliveries
     (`hub.gh_check_run`), under `lock_head` and before GitHub's answer is written; the runs it changed, each with
-    whether its end proved it a check, None for one that waits for its place (below). A second row of a run goes first (`SPARE`). GitHub's lists may leave such a run
-    out, and its start may be handed over after its end, so no answer and no delivery would end it. The runs `besides`
-    stay: the answer decides over them, and GitHub may open an ended run again, which then ends by a later end alone
-    (`ENDS_APART`). The end decides what the run is and what it is called: one that proves its App moves to the row of a
+    whether its end proved it a check, None for one that waits for its place (below). A second row of a run goes first
+    (`SPARE`). GitHub's lists may leave such a run out, and its start may be handed over after its end, so no answer and
+    no delivery would end it. The runs `besides` stay: the answer decides over them, and GitHub may open an ended run
+    again, which then ends by a later end alone (`ENDS_APART`). The end decides what the run is and what it is called: one that proves its App moves to the row of a
     proven run (`PROVE`), and a display of the hub (`display.shown`) is no check and loses its row.
 
     With the runs `answered` that GitHub's answer names and the workflows of its `suites` (the reader), a check that

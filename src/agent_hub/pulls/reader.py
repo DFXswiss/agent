@@ -1360,9 +1360,7 @@ class Reader:
             self.overtaken.add(Key.pull(repo.id, number))
             self.queue.enqueue(Key.pull(repo.id, number), "reconcile" if by_reconcile else "pull_request")
             return False
-        self._retry_mergeable(Key.pull(repo.id, number), written.pending)
-        if written.waits:  # a run that began since GitHub was asked waits for its place (`sync.end_apart`)
-            self.queue.enqueue(Key.pull(repo.id, number), "check")
+        self._read_again(Key.pull(repo.id, number), written)
         self._answer(Key.pull(repo.id, number), whole, written.ci, now)
         if self.beside and written.pending:
             self.asked[Key.pull(repo.id, number)] = now
@@ -1395,6 +1393,13 @@ class Reader:
             pull.number,
             age,
         )
+
+    def _read_again(self, key: Key, written: store.Written) -> None:
+        """Order the next read of a pull request whose answer left something open: the merge state, which GitHub still
+        computes, or a run that began since GitHub was asked and waits for its place (`sync.end_apart`)."""
+        self._retry_mergeable(key, written.pending)
+        if written.waits:
+            self.queue.enqueue(key, "check")
 
     def _retry_mergeable(self, key: Key, pending: bool) -> None:
         if not pending:

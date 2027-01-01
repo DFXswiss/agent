@@ -274,7 +274,7 @@ def test_a_reconciliation_asks_the_policy_once_per_base(scene: Scene, monkeypatc
     """Review 2 of #1947 on 55814a19: the reconciliation compares the stored Review 2 model of every open pull request
     with a Review 2 comment against the policy's model of its base, read once per base and reconciliation
     (`reader._differs`, `models`): two such pull requests into develop ask the policy once."""
-    second = "e" * 40
+    second = "14" * 20  # no other head: GitHub names one list of checks for a commit
     scene.github.repos[NAME].pulls[14] = FakePull(
         14,
         second,
@@ -791,7 +791,8 @@ def test_a_run_that_waits_for_its_place_orders_the_next_read(
             scene.clock.advance(60)
             scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
         else:
-            answer, done = scene.github._pull, []
+            answer = scene.github._pull
+            done: list[bool] = []
 
             def late(fake: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
                 found = answer(fake, variables)

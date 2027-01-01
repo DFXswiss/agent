@@ -465,14 +465,20 @@ def _write_checks(
         for item in checks
         if item.kind != "check_run" or item.github_id not in outrun
     ] + standing
-    proved = {row[3] for row, _ in unnamed if ended.get(row[6]) and row[10] <= now}
-    _at_once(connection, repo.id, head_sha, proved, (keys.keys() - outrun) | {row.github_id for row in standing})
+    _at_once(
+        connection,
+        repo.id,
+        head_sha,
+        {row[3] for row, _ in unnamed if ended.get(row[6]) and row[10] <= now},
+        (keys.keys() - outrun) | {row.github_id for row in standing},
+    )
     return changed, *rollup([row for row in runs if row.github_id in beside], heavy, named), None in ended.values()
 
 
 def _standing(rows: Sequence[derive.CheckRow], ran: Sequence[Any], now: datetime) -> list[derive.CheckRow]:
     """The displaced `rows` that count: each but one that a newer run of the name among them supersedes. A read that
-    asked at `now` or later and wrote both (`ran`, with one `read_at`) counted both, so there neither supersedes the other."""
+    asked at `now` or later and wrote both (`ran`, with one `read_at`) counted both, so there neither supersedes the
+    other."""
     at = {row[6]: row[10] for row in ran}
     return [
         row
