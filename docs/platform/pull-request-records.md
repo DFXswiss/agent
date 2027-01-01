@@ -305,6 +305,7 @@ A person starts both reviews, the release review and the security review, on the
   While the newest review the pull request has at that head has no result, its state is shown.
   Otherwise the result is the one a release gate counts for the commit, also when another release pull request with the same head has it (section "How a release gate learns the result").
   The hub reads all of it from its own rows; nothing asks GitHub.
+  `GET /v1/me/release-reviews` answers the same for every organization of the person that keeps the release, page by page; the page of the pull request asks it.
   Amended on 2026-12-28 ([ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md), not built yet): from its package RA-07 on it answers only who reaches the repository, and everybody else as for an unknown pull request.
 - The button creates one ordinary task with `release_review` (`POST /v1/tasks`): the repository, the pull request, the type, the head, the tip of `main` and the start of the reviewed range, exactly as the page showed them.
   A release review reads from the tip of `main`; a security review builds on the newest finished security review of the pull request at another head and reads from that head, else from the tip of `main`.
@@ -1109,7 +1110,8 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   An auto-merge `off` of any link of the pull request holds the merge as in the core repositories (#4723): of every task, session, workgroup and key epoch, except a link booked `merged` (`requests.OUTSIDE_OFF`).
   The links are found by their names (`hub.pr_link_pull`).
   A link tied to another core pull request by what its task did there is that one's, whatever its name says (`requests.tie_allows`), so its `off` holds only there.
-  One tied to this very pull request, from when the organization listed the repository, holds it also without a name.
+  That tie is an involvement row of the link or, without one, its watch row while its task worked on the pull request (#5367).
+  One tied to this very pull request, from when the organization listed the repository, holds it also without a name or with another one.
   An `off` of a link without a name holds as well while that link is marked same as a named one or as one tied to this pull request (#4999), or belongs to a task the hub knows worked on the pull request, since the hub cannot tell which pull request it is.
   Such a task is the row's, the one of a named link, one in a working role under a named link (created, adopted, pushed, rebased, resolved its conflicts, or asked by a person, `requests.OWNING_ROLES`), or one that gave a record of it.
   Once the organization lists the repository, only the named links of the old row count beside the core pull request's own.

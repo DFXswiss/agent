@@ -29,6 +29,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.db.arrays import uuid_array
 from agent_hub.log.platform import PlatformState
 from agent_hub.log.rotation import as_json
 from agent_hub.log.state import WG, OrgState, Roster, Scope
@@ -49,15 +50,17 @@ def sync_people(connection: Connection, platform: PlatformState | None, at: date
     known = {str(user): bool(active) for user, active in rows}
     joined = sorted(user for user in people if not known.get(user, False))
     left = sorted(user for user, active in known.items() if active and user not in people)
-    for user in joined:
+    if joined:
         connection.execute(
-            "INSERT INTO hub.support_person (user_id, active, changed_at) VALUES (%s, true, %s)"
+            "INSERT INTO hub.support_person (user_id, active, changed_at)"
+            " SELECT id, true, %s FROM unnest(%s::uuid[]) AS k(id)"
             " ON CONFLICT (user_id) DO UPDATE SET active = true, changed_at = EXCLUDED.changed_at",
-            (user, at),
+            (at, uuid_array(joined)),
         )
-    for user in left:
+    if left:
         connection.execute(
-            "UPDATE hub.support_person SET active = false, changed_at = %s WHERE user_id = %s", (at, user)
+            "UPDATE hub.support_person SET active = false, changed_at = %s WHERE user_id = ANY(%s::uuid[])",
+            (at, uuid_array(left)),
         )
     return joined, left
 

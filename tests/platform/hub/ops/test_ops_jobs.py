@@ -13,7 +13,8 @@ import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
+from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -259,13 +260,13 @@ def test_a_process_with_an_old_figure_never_replaces_the_newer_one_of_another(
     assert collected(older) == GREY
 
 
-@pytest.mark.parametrize("paused", ["open", "fstat"], ids=["before-the-open", "after-the-open"])
+@pytest.mark.parametrize("paused", ["open", "clock", "read"], ids=["before-the-open", "before-the-time", "after-both"])
 def test_of_two_reads_of_the_backup_the_one_that_opened_the_file_later_counts(
     hub: HubHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, paused: str
 ) -> None:
     """Two processes read the status file while a failed run replaces it, and one of them is held up. Held up before it
-    opens the file it sees the failure, which the other one's earlier read does not hide; held up afterwards it still
-    has the good state, which never turns the page green again."""
+    opens the file it sees the failure, which the other one's earlier read does not hide; held up before it takes the
+    time it reads the new file; held up afterwards it still has the good state, which never turns the page green."""
     context = context_of(hub, backup_status_dir=tmp_path)
     at = int(hub.clock().timestamp()) - 3600
     slow, quick = backup.StateStore(), backup.StateStore()
@@ -281,7 +282,7 @@ def test_of_two_reads_of_the_backup_the_one_that_opened_the_file_later_counts(
         quick.put(tmp_path, backup.compute(tmp_path, hub.clock))
         hub.clock.advance(1)
 
-    def pause(*args: Any) -> Any:
+    def meanwhile() -> None:
         monkeypatch.setattr(backup, "os", os)
         if paused == "open":
             quick_read()
@@ -289,14 +290,23 @@ def test_of_two_reads_of_the_backup_the_one_that_opened_the_file_later_counts(
         else:
             publish(0)
             quick_read()
+
+    def pause(*args: Any) -> Any:
+        meanwhile()
         return getattr(os, paused)(*args)
 
+    asked = count()
+
+    def clock() -> datetime:
+        if next(asked) == 1 and paused == "clock":  # the second time is the one right after the open
+            meanwhile()
+        return hub.clock()
+
     publish(1)
-    calls: dict[str, Any] = {"open": os.open, "fstat": os.fstat, "read": os.read, "close": os.close, paused: pause}
-    monkeypatch.setattr(backup, "os", SimpleNamespace(**calls))
-    slow.put(tmp_path, backup.compute(tmp_path, hub.clock))
+    monkeypatch.setattr(backup, "os", SimpleNamespace(**{**vars(os), paused: pause}))
+    slow.put(tmp_path, backup.compute(tmp_path, clock))
     read_by = [states.served(tmp_path, hub.clock()).state.status for states in (quick, slow)]
-    assert read_by == (["ok", "failed"] if paused == "open" else ["failed", "ok"])
+    assert read_by == {"open": ["ok", "failed"], "clock": ["failed", "failed"], "read": ["failed", "ok"]}[paused]
     for states in (quick, slow):
         monkeypatch.setattr(backup, "STATES", states)
         jobs.collect_items(context)

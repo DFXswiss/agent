@@ -9,7 +9,8 @@
     ["unreadable_since", "timestamp with time zone"],
     ["whole_at", "timestamp with time zone"],
     ["windows_at", "jsonb"],
-    ["mark", "text"]
+    ["mark", "text"],
+    ["shown_at", "timestamp with time zone"]
   ],
   "indexes": [
     "(owner_id)"
@@ -20,7 +21,8 @@
       "the newest reading of every non-primary subscription (KOR-69, migration 0033, ADR-090)",
       "unreadable_since: the first refused reading in a row (migration 20261229030002_subscription_quota_unreadable_since)",
       "whole_at: the newest complete reading, windows_at: the time of each window (migration 20261229114500_quota_whole_at)",
-      "mark: the state the row was written with (migration 20261229131500_quota_mark)"
+      "mark: the state the row was written with (migration 20261229131500_quota_mark)",
+      "shown_at: when a reading last showed that the login works, by the hub's clock (migration 20270101183042_quota_shown_at)"
     ]
   }
 }
