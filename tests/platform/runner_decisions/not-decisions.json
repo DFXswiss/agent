@@ -177,6 +177,8 @@
       "BYPASS_KEEP_S": "transport",
       "Controller._ask_retry": "transport",
       "LEFT_KEEP_S": "transport",
+      "RELEASE_WAIT_MAX_S": "transport",
+      "RELEASE_WAIT_S": "transport",
       "RUNNER_ANSWER_S": "transport",
       "RUNNER_SLOW_ANSWER_S": "transport",
       "UNJUDGED_KEEP_S": "transport"
@@ -273,10 +275,6 @@
     },
     "agent_runner.github.merge": {
       "LOCK_POLL_S": "transport"
-    },
-    "agent_runner.github.merge_lists": {
-      "_fixed": "format",
-      "merge": "format"
     },
     "agent_runner.github.person_act": {
       "AGAIN_S": "transport",

@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "a runner of the previous version reports neither that the end of a turn was checked for an early stop, nor whether git holds the files of a resting session and whether a terminal is attached to it, so the hub cannot prove that closing its task loses nothing and keeps the task open"}

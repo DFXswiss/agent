@@ -11,7 +11,9 @@ written anywhere and never leave the controller.
   the merge gate;
 - `open_pulls`: one GraphQL query per hundred open pull requests (`open_pulls_query`, `query CiOpenPulls`, on the
   `graphql` budget; ADR-1052 section 5), else `GET /repos/{repo}/pulls?state=open` -> `Pull(number, head_sha,
-  base_ref, draft, created_at, head_ref, same_repository, title, labels)`; `same_repository` compares GitHub's
+  base_ref, draft, created_at, head_ref, same_repository, title, labels, pull_id)`; `pull_id` is GitHub's immutable
+  ID of the pull request (REST `id`, GraphQL `fullDatabaseId`), which the runner compares with the ID its creation
+  recorded (`area.Area.pull`); `same_repository` compares GitHub's
   numeric repository IDs of head and base (a release rule serves no fork, `repos.Repository.release`); `title` and
   the label names order the checks that wait for room (`controller.priority_of`, ADR-817), `draft` and the label
   `ci` decide whether light checks start (`controller.light_allowed`, ADR-889);
@@ -288,6 +290,9 @@ class Pull:
     labels: tuple[str, ...] = ()
     """The names of the pull request's labels: they order waiting checks (ADR-817), and the label `ci` lets the light
     checks of a draft start (`controller.light_allowed`, ADR-889)."""
+    pull_id: int | None = None
+    """GitHub's immutable ID of the pull request (REST `id`, GraphQL `fullDatabaseId`), None when the answer names
+    none: the runner's `pull` counts no creation that names another ID (`area.Area.pull`)."""
 
 
 @dataclass(frozen=True)
@@ -544,7 +549,13 @@ def _pull(item: object) -> Pull | None:
         _same_repository(head, base),
         title if isinstance(title, str) else "",
         _labels(item.get("labels")),
+        _pull_id(item.get("id")),
     )
+
+
+def _pull_id(value: object) -> int | None:
+    """GitHub's ID of a pull request: a positive integer within `bigint`, None for anything else."""
+    return value if type(value) is int and 0 < value < 2**63 else None
 
 
 def _same_repository(head: object, base: object) -> bool:
@@ -569,9 +580,12 @@ OPEN_PULLS = "CiOpenPulls"
 OPEN_PULLS_QUERY = (
     f"query {OPEN_PULLS}($owner: String!, $name: String!, $after: String) {{ repository(owner: $owner, name: $name) {{"
     " databaseId pullRequests(states: OPEN, first: 100, after: $after, orderBy: {field: CREATED_AT, direction: DESC})"
-    " { pageInfo { hasNextPage endCursor } nodes { number title isDraft createdAt headRefName headRefOid baseRefName"
-    " headRepository { databaseId } labels(first: 100) { pageInfo { hasNextPage } nodes { name } } } } } }"
+    " { pageInfo { hasNextPage endCursor } nodes { number fullDatabaseId title isDraft createdAt headRefName"
+    " headRefOid baseRefName headRepository { databaseId }"
+    " labels(first: 100) { pageInfo { hasNextPage } nodes { name } } } } } }"
 )
+DECIMAL = re.compile(r"[1-9][0-9]{0,18}")
+"""GraphQL's `BigInt` of `fullDatabaseId`, a decimal text."""
 
 
 def _node_pull(node: object, base_id: object) -> dict[str, Any] | None:
@@ -586,8 +600,10 @@ def _node_pull(node: object, base_id: object) -> dict[str, Any] | None:
         return None  # more labels than one page: REST lists them all
     head_repo = node.get("headRepository")
     head_id = head_repo.get("databaseId") if isinstance(head_repo, dict) else None
+    full = node.get("fullDatabaseId")
     return {
         "number": node.get("number"),
+        "id": int(full) if isinstance(full, str) and DECIMAL.fullmatch(full) else None,
         "title": node.get("title"),
         "draft": node.get("isDraft"),
         "created_at": node.get("createdAt"),
