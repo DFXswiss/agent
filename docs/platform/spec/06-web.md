@@ -2054,6 +2054,10 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   Where the access kind of the combination is known - the agent chosen here, the workgroup default being set, the pin of a task - the picker offers of that family only the models that access kind runs (`familyModels` of `core/tasks/combination.ts`, ADR-1027, amendment of 2026-12-31).
   These are for DFX access the models the hub lists an access `platform` for, without the withheld ones, and for a Claude access never a model of DFX access only, because the hub refuses every other one.
   A task without a pinned combination walks its owner's settings, so its picker shows a model of DFX access only with the result the hub names for such a task (`unpinned` of the model: `state`, `until` and `selectable`; `unpinnedModels`), and the reason beside the chosen model of a closed task is read from the same list.
+  The form "New task" never drops a model the person chose without a word.
+  A chosen model can leave the models offered for choice: the agent setup arrived after the choice and its agent does not run the model, or the list no longer offers it.
+  The form then names the model, says that it cannot be used here, and holds the start until the person chooses a model again or takes the default (`composer.model.lost`).
+  A change of the agent by the person still starts on that agent's default.
   Each model is shown with its label, its retirement day ("retires 2027-02-15") and, when no
   access offers it now, its reason as the hub names it (`state`, `until` and `selectable` of the model; KONZEPT E-58): "quota used up until 14:05" (every access that serves it has used up a window that
   counts for it) stays selectable and a line below the select says that the task waits until then; "not with your setting
