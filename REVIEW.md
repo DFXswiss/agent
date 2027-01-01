@@ -748,8 +748,10 @@ Each of these is a defect of a change:
 - The change adds a route, command, operation, tool or option for one side only, or refuses it to one side only, without naming the gap it leaves in ADR-1750 section 4.
 - The change makes the connection origin alone decide whether a platform action is granted or denied.
 - The change adds a manual step or a delegation that only one side needs for the same action.
-- The change opens a step for one side only, or lets anybody but the person's own agents with full access take a step that asks for a personal confirmation or a hardware-backed proof.
-  Such an agent takes it with its own signature, for both sides alike, and never with a copy or an imitation of the person's proof (E-107 above).
+- The change opens a step for one side only, or lets anybody but the person's own agents with full access take a step that asks for the personal confirmation of the person.
+  The signature of such an agent replaces that confirmation, for both sides alike, and nothing else (E-107 above); where the code still asks the person, the step is not opened yet (ADR-4749 section 4).
+- The change closes a gap by dropping or weakening a hardware-backed proof of a device (for DFX the per-device age keys and the YubiKeys) on either side, instead of requiring the same one of both (ADR-1750 section 3).
+  Such a proof is never copied, exported or imitated; what hardware outside the platform demands is no difference the platform makes (ADR-4749 section 6).
 - The change cites ADR-1528, ADR-320 or a merge rule as a permanent exception to this rule.
 
 ## Every VM is self-contained (E-92)
