@@ -20,7 +20,7 @@ because nobody knows whether it lasted; a firing one that is still violated goes
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import astuple, dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
@@ -268,8 +268,5 @@ def load(connection: Any) -> dict[Key, Row]:
 def store(connection: Any, rows: Collection[Row]) -> None:
     """Write the rows of one evaluation, each key once."""
     if rows:
-        columns = [
-            (r.rule, r.labels, r.state, r.rank, r.listed, r.since, r.value, r.reason, r.evaluated_at, r.stale_at, r.seen)
-            for r in rows
-        ]
-        connection.execute(STORE, [list(column) for column in zip(*columns, strict=True)])
+        columns = zip(*map(astuple, rows), strict=True)  # the fields of a row are in the order of `STORE`
+        connection.execute(STORE, [list(column) for column in columns])

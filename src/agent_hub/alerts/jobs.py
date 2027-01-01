@@ -217,8 +217,8 @@ def _device(row: evaluate.Row) -> str | None:
 def _missed(
     connection: Any, before: Rows, over: Rows, rows: Collection[evaluate.Row], now: datetime, *, online_seconds: int
 ) -> list[str]:
-    """The devices that changed without an event (module docstring). Every lost device has a row, also where the list has
-    no room for it, so one that only moves up in the list did not change."""
+    """The devices that changed without an event (module docstring). Every lost device has a row, also one the list has
+    no room for, so one that only moves up in the list did not change."""
     last = before.get((rules.DISCONNECTED.id, evaluate.RULE_ROW))
     if last is None:
         return []

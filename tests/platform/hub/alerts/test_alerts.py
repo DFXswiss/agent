@@ -659,7 +659,7 @@ def test_a_silent_device_whose_connection_is_ended_later_keeps_its_violation(
 def test_a_loss_between_the_time_of_a_pass_and_its_read_begins_once(
     watch: Watch, tmp_path: Path, woken: list[float], pass_of: Any
 ) -> None:
-    """A loss stamped after the time of the pass, but committed before its read, belongs to that pass and begins once."""
+    """A loss stamped after the time of a pass, but committed before its read, belongs to that pass and begins once."""
     figures(watch, f"{USED} 0.4")
     evaluate(watch, tmp_path)
     found = context(watch, tmp_path)
@@ -681,8 +681,8 @@ def test_a_loss_between_the_time_of_a_pass_and_its_read_begins_once(
 
 
 Steps = tuple[tuple[str, float], ...]
-"""What happens to the shared device, one after the other, each a millisecond later: its connection begins or ends, or it
-sends a heartbeat; with how long before its commit the change was stamped."""
+"""What happens to a device, one after the other, each a millisecond later: its connection begins or ends, or it sends a
+heartbeat; with how long before its commit the change was stamped."""
 BEGIN, END, BEAT = ("begin", 0.0), ("end", 0.0), ("beat", 0.0)
 LATE_BEGIN, LATE_END = ("begin", 0.7), ("end", 0.4)
 LOST_NOW, LOST_NEXT = ("pending", "pass"), ("pending", "next")
@@ -742,10 +742,10 @@ def change(watch: Watch, device: Actor, steps: Steps) -> None:
 
 
 def around_the_read(
-    watch: Watch, patch: pytest.MonkeyPatch, device: Actor, before: Steps, after: Steps, real: Any = inputs.presences
+    watch: Watch, patch: pytest.MonkeyPatch, device: Actor, before: Steps = (), after: Steps = ()
 ) -> None:
     """The next read of the presences has these changes right before and right after it, each committed by itself."""
-    steps = [before, after]
+    steps, real = [before, after], inputs.presences
 
     def presences(connection: Any) -> Any:
         change(watch, device, steps.pop(0) if steps else ())
@@ -795,7 +795,7 @@ def test_every_order_of_a_change_and_a_pass(
         for moment in ("pass", "next"):
             named[watch.now()] = moment
             with monkeypatch.context() as patch:
-                around_the_read(watch, patch, device, *((before, after) if moment == "pass" else ((), ())))
+                around_the_read(watch, patch, device, *((before, after) if moment == "pass" else ()))
                 judged(watch, tmp_path)
             state, _, since = own_rows(watch).get(device.id, ("ok", False, None))
             rows.append(OK if state == "ok" else (state, named.get(since, str(since))))
@@ -876,7 +876,7 @@ def test_a_loss_committed_late_is_a_missed_event_in_a_full_list_too(
     evaluate(watch, tmp_path)
     watch.hub.clock.advance(1)
     with monkeypatch.context() as patch:
-        around_the_read(watch, patch, watch.shared, (), (LATE_END,))
+        around_the_read(watch, patch, watch.shared, after=(LATE_END,))
         evaluate(watch, tmp_path)
     assert watch.shared.id not in own_rows(watch)
     caplog.clear()
