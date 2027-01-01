@@ -81,7 +81,9 @@
     ["rest_workspace", "text"],
     ["rest_terminal", "boolean"],
     ["rest_at", "timestamp with time zone"],
-    ["worked_turn_seq", "integer"]
+    ["worked_turn_seq", "integer"],
+    ["terminal_attaches", "integer"],
+    ["rest_attaches", "integer"]
   ],
   "unique": [
     "task_id, agent_path",

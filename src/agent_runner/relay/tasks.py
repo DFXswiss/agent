@@ -11,8 +11,12 @@ desired state changed it takes what that state withdraws from the placed test ru
 (`loop.Relay.withdraw`, before anything that may wait), reads the operator's secrets sealed to this executor
 (`secrets.refresh`), writes the pool's tokens into their `use: pool` records (`secrets.CentralSecrets.import_pool`) and
 runs the loop's pass (`loop.Relay.run_pass`); in between it writes what the HTTP threads observed every `FLUSH_S`
-seconds. While no certificate names it (any more) the relay serves nothing. A failing step is logged and the loop goes
-on; the server stops with the daemon, and then the relay keeps what its test runs used (`loop.Relay.close`).
+seconds. The server listens before the first pass, which may wait for the hub for a minute: until a complete pass has
+loaded the book, also while passes fail, a token the book does not name is answered `503`, never `401` (`server`,
+step 1). A pass in which only the part for the test runs failed serves the sessions already. While no certificate names
+it (any more) the relay serves nothing (`loop.Relay.unload`) and answers every token the same `503`: no grant ended by
+that, and a certificate that comes back serves the same grants again. A failing step is logged and the loop goes on;
+the server stops with the daemon, and then the relay keeps what its test runs used (`loop.Relay.close`).
 
 `central_secrets(context)` is the executor's `secrets.CentralSecrets` (None on every other installation and while no
 certificate names the device): the relay, the DFX key issuer (`dfxkeys.issuer`) and the spend of the platform key
@@ -143,9 +147,8 @@ async def run(context: Any) -> None:
                 named = now_named
                 _line(context, f"central_executor named={str(named).lower()}")
                 if not named and relay is not None:
-                    # no certificate names this device (any more): nothing is served, and no entry of a run comes back
-                    relay.run_entries = ({}, {})
-                    relay.book.replace({}, {})
+                    relay.unload()
+                    since = float("-inf")  # named again, the first round makes a pass, also for the same desired state
             if service is not None and sync is not None and named:
                 if relay is None:
                     relay = build(context, service.env, sync.client)

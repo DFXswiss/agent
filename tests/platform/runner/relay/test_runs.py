@@ -439,6 +439,39 @@ def test_a_failure_of_the_runs_holds_no_session_back(store_dsn: str, monkeypatch
     asyncio.run(main())
 
 
+def test_a_run_is_not_judged_before_its_grants_were_read(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A restarted executor whose part for the runs fails serves its sessions, and a run's token, which its store
+    knows, is no unknown grant: it is not judged until the runs were read. The same holds after `unload`."""
+    made = scene(store_dsn)
+
+    async def main() -> None:
+        state = listing(run_entry(), sessions=(entry(),))
+        await made.relay.run_pass(state)
+        [body] = made.hub.posted
+        token = b64u_decode(token_of(body["items"][0]))
+        [(session_grant, *_rest)] = await session_grants(store_dsn)
+        state = listing(run_entry(), sessions=(entry(grant=session_grant),))
+        again = scene(store_dsn)
+        assert again.relay.book.find(token) == books.NOT_LOADED
+
+        async def broken(*_args: Any) -> Any:
+            raise RuntimeError("runs")
+
+        for _ in range(2):  # the start, and a certificate that came back
+            with monkeypatch.context() as patched:
+                patched.setattr(again.placed, "run_pass", broken)
+                await again.relay.run_pass(state)
+                assert again.relay.book.sessions() == [SESSION]
+                assert again.relay.book.find(token) == books.NOT_LOADED
+            await again.relay.run_pass(state)
+            assert isinstance(again.relay.book.find(token), books.Served)
+            assert again.relay.book.find(bytes(32)) == books.GRANT_UNKNOWN
+            again.relay.unload()
+            assert (again.relay.book.sessions(), again.relay.book.find(token)) == ([], books.NOT_LOADED)
+
+    asyncio.run(main())
+
+
 @pytest.mark.parametrize("failing", ["runs", "sessions"])
 def test_a_failed_pass_keeps_nothing_the_hub_withdrew(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, failing: str
@@ -1095,10 +1128,11 @@ def test_a_failure_after_the_answer_loses_no_usage(
     ("withdraw", "status", "reason"),
     [
         (lambda rig, _found: rig.book.replace({}, {}), 401, books.GRANT_UNKNOWN),
+        (lambda rig, _found: rig.book.unload(), 503, books.NOT_LOADED),
         (lambda rig, found: place(rig, None, found, secret=None, refusal="record_missing"), 503, "record_missing"),
         (lambda rig, found: place(rig, None, found), 503, books.NO_ACCESS),
     ],
-    ids=["ended", "refused", "no-upstream"],
+    ids=["ended", "unloaded", "refused", "no-upstream"],
 )
 def test_a_grant_withdrawn_while_the_body_comes_sends_nothing(
     rig: Rig,

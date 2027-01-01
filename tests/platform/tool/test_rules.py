@@ -57,7 +57,12 @@ def test_set_show_and_clear(tool: Tool, hub: HubFake, account: User) -> None:
     assert (account.id, rules.KIND) not in hub.credentials
     assert not local_file(tool).exists()
     # clearing again: the hub's 404 counts as done, there is no file to remove
-    assert tool.run("rules", "clear")[1]["local"] == {"path": str(local_file(tool)), "written": False, "removed": False}
+    nothing = {"path": str(local_file(tool)), "written": False, "removed": False}
+    assert tool.run("rules", "clear") == (0, {"ok": True, "deleted": True, "local": nothing})
+    # rules deleted elsewhere: the file they left on this computer goes as well
+    local_file(tool).write_text(rules.file_text(TEXT), encoding="utf-8")
+    assert tool.run("rules", "clear") == (0, {"ok": True, "deleted": True, "local": {**nothing, "removed": True}})
+    assert not local_file(tool).exists()
 
 
 @pytest.mark.parametrize("text", ["", " \n\t", "a\x00b", "x" * (credentials.RULES_MAX_CHARS + 1)])

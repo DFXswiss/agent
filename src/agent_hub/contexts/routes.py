@@ -542,6 +542,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
     counted: list[str] = []
     acted: list[tuple[tuple[UUID, int], list[str]]] = []
     renamed: set[tuple[UUID, UUID]] = set()
+    moved: list[tuple[str, int, str]] = []
     for index, item in enumerate(items):
         if (item.state == "conflict") != (item.conflict_key is not None):
             raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/conflict_key"]})
@@ -576,6 +577,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             counted=counted,
             acted=acted,
             renamed=renamed,
+            moved=moved,
             core_org=core_org,
         )
         return found, writelog.append_first(connection, context.read_log, row)
@@ -585,7 +587,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
         context.read_log.opened(first)  # after the commit: a report that is rolled back opens no window
     if renamed:
         linkstates.wake_to_tell(renamed)  # as below, and the lists' pages learn of the new reason, event or not
-    elif counted or any(frame == watch.FRAME for _to, frame, _data, _wg in effects.frames):
+    elif counted or moved or any(frame == watch.FRAME for _to, frame, _data, _wg in effects.frames):
         linkstates.wake()  # what the report changed of a link is in the lists after the next pass: begin it now
     effects.flush()
     for result in counted:

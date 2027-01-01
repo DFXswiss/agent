@@ -74,22 +74,40 @@ SPAN = (
 )
 """The own bar of a task `{t}` and the bar of its direct children (module docstring, "Spans")."""
 SUMMARY = (
-    "WITH epics AS (SELECT t.id, t.status, t.start_date, t.due_date FROM hub.task t WHERE {scope}),"
-    " members AS (SELECT id, start_date, due_date FROM epics"
-    " UNION ALL SELECT c.id, c.start_date, c.due_date FROM hub.task c JOIN epics e ON c.parent_id = e.id),"
-    " below AS (SELECT c.parent_id, min(COALESCE(c.start_date, c.due_date)) AS first,"
-    " max(COALESCE(c.due_date, c.start_date)) AS last"
-    " FROM hub.task c JOIN members m ON c.parent_id = m.id GROUP BY c.parent_id),"
-    " bars AS (SELECT m.id, m.due_date, COALESCE(m.start_date, m.due_date, b.first) AS first,"
-    " COALESCE(m.due_date, m.start_date, b.last) AS last FROM members m LEFT JOIN below b ON b.parent_id = m.id)"
+    "WITH epics AS MATERIALIZED (SELECT t.id, t.status, t.due_date FROM hub.task t WHERE {scope}),"
+    " ends AS MATERIALIZED (SELECT a.id AS blocking, a.start_date AS a_start, a.due_date AS a_due,"
+    " (a.id IN (SELECT id FROM epics))::int + COALESCE(a.parent_id IN (SELECT id FROM epics), false)::int AS a_times,"
+    " b.id AS blocked, b.start_date AS b_start, b.due_date AS b_due,"
+    " (b.id IN (SELECT id FROM epics))::int + COALESCE(b.parent_id IN (SELECT id FROM epics), false)::int AS b_times"
+    " FROM hub.task_link l JOIN hub.task a ON a.id = l.from_task_id JOIN hub.task b ON b.id = l.to_task_id"
+    " WHERE l.kind = 'blocks' AND l.org_id = %s)"
     " SELECT (SELECT count(*) FROM epics WHERE status <> 'completed'),"
-    " (SELECT count(*) FROM bars WHERE due_date BETWEEN %s AND %s),"
-    " (SELECT count(*) FROM hub.task_link l JOIN bars a ON a.id = l.from_task_id"
-    " JOIN bars b ON b.id = l.to_task_id WHERE l.kind = 'blocks' AND a.last > b.first)"
+    " (SELECT count(*) FROM epics WHERE due_date BETWEEN %s AND %s)"
+    " + (SELECT count(*) FILTER (WHERE c.parent_id IN (SELECT id FROM epics)) FROM hub.task c"
+    " WHERE c.wg_id = ANY(%s::uuid[]) AND c.due_date BETWEEN %s AND %s AND c.parent_id IS NOT NULL),"
+    " (SELECT COALESCE(sum(a_times * b_times), 0) FROM ends WHERE a_times > 0 AND b_times > 0"
+    " AND COALESCE(a_due, a_start,"
+    " (SELECT max(COALESCE(c.due_date, c.start_date)) FROM hub.task c WHERE c.parent_id = blocking))"
+    " > COALESCE(b_start, b_due,"
+    " (SELECT min(COALESCE(c.start_date, c.due_date)) FROM hub.task c WHERE c.parent_id = blocked)))"
 )
-"""The three figures of the summary over the rows of `{scope}` and their children, each task's span its first and last
-day as `SPAN` gives it (null without one). The children's bars come from one grouped join, not from a sub-select per
-task, so the statement stays far below the planner's cost of JIT compilation at the volume of production (E-87)."""
+"""The three figures of the summary over the rows of `{scope}` (the epics) and their children, each task's span its
+first and last day as `SPAN` gives it (null without one). No part of it reads every child of every epic:
+
+- the tasks due in the window are the epics and, read by the workgroup and the due day (`task_due`), the children of an
+  epic - a tree lives in one workgroup (ADR-906 section 12, invariant 3), so the children of the epics the caller reads
+  are tasks of the workgroups the caller reads; whether a due task is such a child is a filter of the count, so the
+  planner looks each parent up in the epics once hashed and never joins the due tasks to the epics row by row;
+- the late links are read from the organization's `blocks` links, and only a link between two of those tasks reads the
+  bar of its two ends, the children's days only for an end without a date of its own. A task that is an epic of the
+  topic and the child of one counts twice, as it did while the summary joined every member (`a_times`, `b_times`).
+
+Until #4722 the statement built the bar of every epic and child from two reads of the whole task table (at 100,000
+tasks of one topic 182 to 245 ms; rule E-87)."""
+NO_JIT = "SET LOCAL jit = off"
+"""Before the summary: with its sub-selects the planner prices the statement over the cost where PostgreSQL compiles it
+(JIT), and the compilation took longer than the reads themselves (rule E-87). It holds for the rest of the request's
+transaction, whose other statements are too cheap to be compiled."""
 
 
 @dataclass(frozen=True)
@@ -191,11 +209,15 @@ def _links(connection: Connection, spans: dict[UUID, dict[str, Any] | None]) -> 
 def _summary(connection: Connection, org: UUID, topic: UUID, readable: Sequence[UUID], shown: Window) -> dict[str, int]:
     """The three figures over the epics of the topic the caller reads and their children (module docstring)."""
     scope, params = _scope(org, topic, readable, None)
+    window_days = (shown.first, shown.last)
+    connection.execute(NO_JIT)
     found = cast(
         tuple[int, int, int],
-        connection.execute(SUMMARY.format(scope=scope), [*params, shown.first, shown.last]).fetchone(),
+        connection.execute(
+            SUMMARY.format(scope=scope), [*params, org, *window_days, list(readable), *window_days]
+        ).fetchone(),
     )
-    return {"epics_open": found[0], "due_in_window": found[1], "late_links": found[2]}
+    return {"epics_open": found[0], "due_in_window": found[1], "late_links": int(found[2])}
 
 
 def timeline(

@@ -317,7 +317,7 @@ from agent_hub.macbooking import registration as mac_registration
 from agent_hub.macbooking import store as mac_store
 from agent_hub.merging import requests as merge_requests
 from agent_hub.milestones import operations as milestone_ops
-from agent_hub.models import access, occasions
+from agent_hub.models import access
 from agent_hub.notifications.rules import Notification
 from agent_hub.operations import (
     child_refusal,
@@ -2747,10 +2747,6 @@ def _register(
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
     task, responsible = _held_tasks(connection, request, session, switches=switches)
     session_state = _held_state(connection, request, task, device)
-    if request.type == SUBAGENT_REQUEST:
-        # an own login stored before counts for the child - its program, its device and its access -, also while the row
-        # of the queue it left is still open (#4724)
-        occasions.end_stored(connection, task.owner_id, now)
     parent = Parent(id=UUID(request.session_id), device_id=device, vm_id=session.vm_id, depth=session.depth)
     # H4c (ADR-1259, ADR-1191): one lookup per registration, reused for the refusal and the answer
     dispatched = dispatch.decide(

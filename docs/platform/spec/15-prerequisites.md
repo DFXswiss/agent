@@ -836,6 +836,13 @@ packages that add them.
   - Why it is needed: the central executor gives a build's head archive only to the device the hub placed the build on and takes its image archive only from it, so no other device reads the code or pushes an image (ADR-538 section 4c point 4)
   - Handling: the step the platform starts (E-05): the request over the archive channel is refused; the device of the current placement takes the archive by its own order
   - Started by: runner
+- Code: `other_repository`
+  - Where: background read of GitHub for the chart of the open pull requests over time (the job `pulls.lives`, stored in `hub.pull_life_repo.failure`)
+  - Class: `technical`
+  - Why it is needed: GitHub gives the name of a renamed or deleted repository to another one; the answer for the name is of another repository than the hub's own row names, and its pull requests must not count in the past of the one before (ADR-1516 section 17)
+  - Handling: the step the platform starts (E-05): the hub asks again every five minutes, and once its list of the repositories holds the new ID it reads the past anew by itself; until then the page says since when it has no usable answer
+    Where that lasts, an admin looks the repository up on GitHub and, where it was renamed, writes its new name into the list of the repositories of the page.
+  - Started by: hub, admin
 - Code: `oversized`
   - Where: operation
   - Class: `technical`

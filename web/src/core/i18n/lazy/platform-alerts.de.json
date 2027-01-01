@@ -96,6 +96,7 @@
   "rule.agent-hub-device-start-failing": "Starts auf einem Gerät schlagen wiederholt fehl",
   "rule.agent-hub-device-prompts-late": "Aufträge warten auf einem Gerät auf ihre Zustellung",
   "rule.agent-hub-start-undecided": "Start einer Session wartet auf eine Entscheidung des Hubs",
+  "rule.agent-hub-start-unmeasured": "Hub misst verspätete Starts von Sessions nicht mehr",
   "rule.agent-hub-access-queue-still": "Warteschlange der Zugangsentscheidungen steht still",
   "rule.agent-hub-device-operations-waiting": "Operationen eines Geräts warten auf ihren Start",
   "rule.agent-hub-restarts-unclean": "Hub-Prozess endet wiederholt ungeordnet",

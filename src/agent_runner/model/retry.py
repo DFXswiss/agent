@@ -161,6 +161,8 @@ LOGIN_WAITS = "model_login_waits"
 """The attribute of the session environment with the refused sign-in each subagent waits on (`_LoginWait`)."""
 REPORTED = "model_retry_reported"
 """The attribute of the session environment with the time named to the hub per session (`_report`)."""
+OWN_TIMES = "model_retry_own_times"
+"""The attribute of the session environment with each continuation's own time (`_own_times`)."""
 
 
 def prompt_id(session_id: str, failed_at: datetime) -> str:
@@ -427,6 +429,18 @@ def _reported(env: Any) -> dict[str, datetime | None]:
     return found
 
 
+def _own_times(env: Any) -> dict[str, tuple[datetime, datetime]]:
+    """Per session with a continuation, its failure and the time `align` last found for it without the end of an
+    order's wait: where it returns to once the order waits no more, also when the hub orders no such wait by then. A
+    restarted daemon does not know it and takes the stored time, so the turn then goes on at the former end at the
+    latest."""
+    found = getattr(env, OWN_TIMES, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(env, OWN_TIMES, found)
+    return found
+
+
 async def handed_over(env: Any, conn: AsyncConnection[Any], session_id: str, at: datetime) -> None:
     """Another prompt of the platform took the turn on (`model.fallback`, `observe`): the row is no longer due, so the
     turn is never continued twice; a normal end of that turn or the acceptance of a continuation after a pause removes
@@ -459,7 +473,10 @@ async def align(
 
     While the order waits because no access exists (`missing`, `orders.Order.missing`) its end is only the hub's next
     look and no try follows it: the hub is told once that no time is known, and nothing with the renewals of the order.
-    The next order that is no such wait names the time again."""
+    The next order that is no such wait names the time again.
+
+    When the hub orders no such continuation any more, the one it ordered when the turn failed keeps its own time
+    (`_own_times`) and follows the end `until` like any other; no further one comes after it (`observe`)."""
     cursor = await conn.execute(
         "SELECT stop_error, attempts, failed_at, not_before, due_at, not_before_seq, login_attempts, attempts_before,"
         " chain_until, class_until, login_until FROM runner.turn_retry"
@@ -469,27 +486,18 @@ async def align(
     found = await cursor.fetchone()
     if found is None:
         return
-    end = Ends(*found[8:]).of(found[0])
-    wait = _wait(env, session_id, found[0], found[2], Counts(found[1], *found[6:8]), end=end)
-    if wait is None:
-        return  # the hub orders no such wait any more: the time it ordered when the turn failed stays
-    delay, spread = wait
-    not_before = found[3]
-    if not_before is not None and found[5] is None and seq is not None:
-        await conn.execute("UPDATE runner.turn_retry SET not_before_seq = %s WHERE session_id = %s", (seq, session_id))
-    if not_before is not None and _released(found[5], seq):
-        not_before = None
-        await conn.execute(
-            "UPDATE runner.turn_retry SET not_before = NULL, not_before_seq = NULL WHERE session_id = %s",
-            (session_id,),
-        )
-        _line(env, f"retry_released session_id={session_id} seq={seq}")
-    due = _due(found[2], delay, not_before, end)
-    if until is not None and until > due.timestamp():
-        due = datetime.fromtimestamp(until, UTC)
-    due += timedelta(seconds=spread)
-    if found[0] == LOGIN_REFUSED:
-        due = _login_due(env, session_id, found[2], wait, until=until, not_before=not_before)
+    error, failed_at = found[0], found[2]
+    end = Ends(*found[8:]).of(error)
+    wait = _wait(env, session_id, error, failed_at, Counts(found[1], *found[6:8]), end=end)
+    if wait is None:  # the hub orders no such wait any more
+        own = _own_times(env).get(session_id)
+        ordered_at = own[1] if own is not None and own[0] == failed_at else found[4]
+        due = ordered_at if until is None else max(ordered_at, datetime.fromtimestamp(until, UTC))
+    else:
+        not_before = await _provider_time(env, conn, session_id, found[3], observed_seq=found[5], seq=seq)
+        ordered_at = _due_under(env, session_id, error, failed_at, wait, until=None, not_before=not_before, end=end)
+        due = _due_under(env, session_id, error, failed_at, wait, until=until, not_before=not_before, end=end)
+    _own_times(env)[session_id] = (failed_at, ordered_at)
     if due != found[4]:  # the new time is the one named from now on, a hold counted from the former one
         moved = "UPDATE runner.turn_retry SET due_at = %s, held_until = NULL WHERE session_id = %s"
         await conn.execute(moved, (due, session_id))
@@ -504,6 +512,52 @@ async def align(
     # a restarted daemon does not know whether it withheld the time, so it names one that is ahead once more
     elif due != found[4] or withheld or (session_id not in named and due.timestamp() > env.wall()):
         await _report(env, conn, session_id, due)
+
+
+async def _provider_time(
+    env: Any,
+    conn: AsyncConnection[Any],
+    session_id: str,
+    not_before: datetime | None,
+    *,
+    observed_seq: int | None,
+    seq: int | None,
+) -> datetime | None:
+    """The provider's `not_before` as far as it still holds under the order `seq` (`align`); a time whose order was not
+    known is bound to this one, and one a newer order released is removed."""
+    if not_before is None:
+        return None
+    if observed_seq is None and seq is not None:
+        await conn.execute("UPDATE runner.turn_retry SET not_before_seq = %s WHERE session_id = %s", (seq, session_id))
+    if not _released(observed_seq, seq):
+        return not_before
+    await conn.execute(
+        "UPDATE runner.turn_retry SET not_before = NULL, not_before_seq = NULL WHERE session_id = %s", (session_id,)
+    )
+    _line(env, f"retry_released session_id={session_id} seq={seq}")
+    return None
+
+
+def _due_under(
+    env: Any,
+    session_id: str,
+    error: str,
+    failed_at: datetime,
+    wait: tuple[float, float],
+    *,
+    until: float | None,
+    not_before: datetime | None,
+    end: datetime | None,
+) -> datetime:
+    """When a turn that ended with `error` is continued: after its own `wait`, not before the provider's `not_before`
+    (but at the `end` of these refusals, `_due`) and not before the end `until` the order names; the spread comes after
+    the latest of them."""
+    if error == LOGIN_REFUSED:
+        return _login_due(env, session_id, failed_at, wait, until=until, not_before=not_before)
+    due = _due(failed_at, wait[0], not_before, end)
+    if until is not None and until > due.timestamp():
+        due = datetime.fromtimestamp(until, UTC)
+    return due + timedelta(seconds=wait[1])
 
 
 def _released(observed_seq: int | None, seq: int | None) -> bool:
@@ -525,6 +579,7 @@ def _due(failed_at: datetime, delay: float, not_before: datetime | None, end: da
 
 async def _drop(env: Any, conn: AsyncConnection[Any], session_id: str) -> None:
     _login_waits(env).pop(session_id, None)
+    _own_times(env).pop(session_id, None)
     cursor = await conn.execute(
         "DELETE FROM runner.turn_retry WHERE session_id = %s RETURNING continued_at", (session_id,)
     )

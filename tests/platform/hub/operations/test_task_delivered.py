@@ -30,11 +30,13 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.earlystop import jobs as early_jobs
 from agent_hub.earlystop import rule
 from agent_hub.earlystop import store as early_store
+from agent_hub.errors import HubError
 from agent_hub.notifications import signals as worker
 from agent_hub.outbox import bodies
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion, delivered, looks, pending
+from agent_hub.terminal import routes
 from agent_runner.pings import note, wake
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG
 from tests.platform.hub.measuring.support import prompted
@@ -930,9 +932,14 @@ def test_an_unchecked_turn_keeps_no_task_of_ended_pull_requests_open(ops: Ops) -
 # ------------------------------------------------------------------------------------------ a close loses nothing
 
 
-def reported(ops: Ops, session: str, workspace: str = "git", *, terminal: bool = False) -> str:
-    """The runner's report of the session at rest (ADR-4681 section 8); the hub's answer to it."""
-    detail = {"workspace": workspace, "terminal": terminal}
+def reported(
+    ops: Ops, session: str, workspace: str = "git", *, terminal: bool = False, attaches: int | None = 0
+) -> str:
+    """The runner's report of the session at rest (ADR-4681 section 8); the hub's answer to it. `attaches`: how many
+    terminals it covers, None for a runner that does not count them."""
+    detail: dict[str, Any] = {"workspace": workspace, "terminal": terminal}
+    if attaches is not None:
+        detail["attaches"] = attaches
     item = ops.outbox.audit(ops.outbox.position() + 1, "session.rest", detail, session_id=session)
     [(_seq, status, _error)] = ops.outbox.statuses(item)
     return str(status)
@@ -960,6 +967,8 @@ def _helper(ops: Ops, task: str, session: str) -> None:
 UNSAVED: dict[str, tuple[Callable[[Ops, str, str], object], str]] = {
     "no_report": (lambda _ops, _task, _session: None, "files_unknown"),
     "device_cannot_say": (lambda ops, _task, session: reported(ops, session, "unknown"), "files_unknown"),
+    # nothing binds its report to this rest, and it names no terminal to the hub before a person types
+    "older_runner": (lambda ops, _task, session: reported(ops, session, attaches=None), "files_unknown"),
     "files": (lambda ops, _task, session: reported(ops, session, "git_unsaved"), "files_unsaved"),
     "terminal": (lambda ops, _task, session: reported(ops, session, terminal=True), "terminal_open"),
     "no_pull": (lambda ops, _task, session: _unpublished(ops, session), "pull_missing"),
@@ -1018,6 +1027,44 @@ def test_a_report_counts_for_its_own_rest_alone(ops: Ops, owner: psycopg.Connect
     assert _why(ops, task) != "files_unknown"
     _as_subagent(ops, session)
     assert reported(ops, session) == "rejected"
+
+
+def _joined(ops: Ops, session: str, number: int) -> None:
+    """The session's device joins the tunnel of its terminal `number` (`GET /v1/device/terminal/{request}`)."""
+    [(device,)] = ops.desk.rows("SELECT device_id FROM hub.session WHERE id = %s", session)
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        routes.hold(connection, device, f"{session}:{number}")
+
+
+@pytest.mark.parametrize("merged", [False, True])
+def test_a_report_on_its_way_closes_no_task_a_terminal_was_granted_on(
+    ops: Ops, owner: psycopg.Connection[Any], *, merged: bool
+) -> None:
+    """Red before: the hub heard of a terminal only through the same outbox, so the clean reports queued before it
+    closed the task while the person typed. Only a report that covers the terminal ends the hold."""
+    unreported(owner)
+    task, session = _asked(ops)
+    _turn(ops, session)
+    if merged:
+        _merged(ops, task, session)
+    assert reported(ops, session) == "ok"
+    _joined(ops, session, 1)
+    _wait(ops)
+    assert (_pass(ops), _why(ops, task)) == (0, "terminal_open")
+    for _ in range(2):  # the backlog of the device from before the terminal
+        assert reported(ops, session) == "ok"
+        assert (_pass(ops), _why(ops, task)) == (0, "terminal_open")
+    assert reported(ops, session, "unknown", terminal=True, attaches=1) == "ok"
+    assert (_pass(ops), _why(ops, task)) == (0, "terminal_open")
+    _joined(ops, session, 3)
+    _joined(ops, session, 2)  # two windows, the earlier one joined later
+    assert reported(ops, session, attaches=2) == "ok"
+    assert (_pass(ops), _why(ops, task)) == (0, "terminal_open")
+    assert reported(ops, session, attaches=3) == "ok"
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    with pytest.raises(HubError):  # the close came first: nobody gets a terminal on it
+        _joined(ops, session, 4)
 
 
 # ------------------------------------------------------------------------------------------ a result nobody read

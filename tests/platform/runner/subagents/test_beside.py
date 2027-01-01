@@ -17,9 +17,9 @@ from agent_runner.subagents import instructions, remote, retries, store
 from ..reconcile.rig import Rig
 from ..sessions.kit import desired as main_desired
 from ..settle import until
-from .kit import PROMPT, PURPOSE, TASK, Book, SKit, run
+from .kit import PROMPT, PURPOSE, TASK, Book, SKit, knows_retry, run
 from .test_remote import CHILD_ORDER, _ctx, _instruct, guest, listed, routed, setup, sql, state
-from .test_retries import _attempt, _knows_retry, _refused_child
+from .test_retries import _attempt, _refused_child
 
 
 def beside(child: str, parent: str, request: str, *, retry_of: str | None = None) -> dict[str, Any]:
@@ -176,7 +176,7 @@ def test_the_next_attempt_of_a_refused_child_may_start_beside_its_parent(rig: Ri
 
     async def body(env: Any) -> None:
         found = await setup(env)
-        await _knows_retry(found)
+        await knows_retry(found)
         parent, first, request = await _refused_child(found)
         attempt = uuid7()
         if listed_first:  # it waited for a device before
@@ -251,7 +251,7 @@ def test_a_withdrawn_child_waits_for_its_attempt_like_a_refused_one(rig: Rig, kn
 
     async def body(env: Any) -> None:
         found = await setup(env)
-        await _knows_retry(found)
+        await knows_retry(found)
         parent, child, request = await _refused_child(found)
         await sql(
             env, "UPDATE runner.session SET failure_reason = 'stalled', failure_detail = NULL WHERE id = %s", child

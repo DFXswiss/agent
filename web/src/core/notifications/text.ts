@@ -52,6 +52,8 @@
 //   to the admins; the target is that page; without a known cause the sentence without it) | `{cause, scope_seq}` |
 // | `measuring.standstill` | "A measuring run of X makes no progress – its page says since when and why" (ADR-2852; the
 //   target is the page of the measuring runs) | `{run}` |
+// | `measuring.standstill_over` | "The standstill of a measuring run of X is over – its page shows how it goes on" (the
+//   same target) | `{run}` |
 // | the kinds of the hub's registry of notification kinds (`task.assigned`, `task.status`, `task.changed`,
 //   `task.mentioned`, `task.due`, `sprint.state`, `pr.conflict_unfixable`; ADR-906 section 9; `branch.red`,
 //   `branch.green`, whose target is the page of the repository's branches; ADR-4979) | the sentence of the kind's entry
@@ -158,9 +160,10 @@ export const MERGE_CONSTRAINTS_KIND = 'workgroup.merge_constraints';
 /** The causes of a `workgroup.merge_constraints` (`agent_hub.notifications.view.CONSTRAINTS_RE`). */
 export const CONSTRAINTS_CAUSES = ['stale', 'disputed'];
 
-/** A measuring run under way stands still (ADR-2852); the hub's detail is `{run}` and its target the page of the runs
- *  (`measuring`). */
+/** A measuring run under way stands still, and its standstill is over (ADR-2852); the hub's detail is `{run}` and its
+ *  target the page of the runs (`measuring`). */
 export const MEASURING_STANDSTILL_KIND = 'measuring.standstill';
+export const MEASURING_STANDSTILL_OVER_KIND = 'measuring.standstill_over';
 
 /** The release a `model.access_none` row names (its detail), null without one. */
 export function accessNoneUntil(row: Pick<NotificationRow, 'detail'>): number | null {
@@ -330,6 +333,8 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
     }
     case MEASURING_STANDSTILL_KIND:
       return { key: 'notifications.text.measuring.standstill', params: { org } };
+    case MEASURING_STANDSTILL_OVER_KIND:
+      return { key: 'notifications.text.measuring.standstill_over', params: { org } };
     case ACCESS_NONE_KIND: {
       const until = accessNoneUntil(row);
       if (until === null) return { key: 'notifications.text.model.access_none', params: { org } };
