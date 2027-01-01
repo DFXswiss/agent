@@ -1149,6 +1149,11 @@ def test_a_refused_record_stays_refused_after_a_move_and_back(keys: Keys, subscr
     _given(keys, record, writer, reader, subscription_kind)
     keys.execute(ORDERED, record, keys.hub.clock(), session)
     assert _causes(keys, record) == ["reading", "version"]
+    with transaction(keys.hub.pool) as connection:  # the new owner's history names what went along, each block once
+        moved = records.load_subscription(connection, UUID(record))
+        assert moved is not None
+        shown = refusals.answer(connection, moved, UUID(reader), None, keys.hub.clock(), size=50)
+    assert ([item["end"]["cause"] for item in shown["limits"]], shown["total"]) == (["version", "reading"], 2)
     assert _readable(keys, record) == 0
     assert not _renewed(keys, session, stopped_at)
     _limit(keys, record, "blocked", session, at=keys.hub.clock(), identity="2")
