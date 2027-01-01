@@ -422,6 +422,29 @@ def test_the_wakes_of_a_session_that_holds_its_prompts_hide_no_other_ping(
     assert {"entry-1", "wake-1", f"held-{newest}"} <= set(listed)
 
 
+def test_a_session_suspended_without_a_reason_holds_nothing_while_its_access_order_waits(
+    board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a reason the session is not paused for model quota, so its wake goes before the newer ones of a session
+    that holds its prompts."""
+    _task, held = _session(board.scene, state="idle")
+    _task, plain = _session(board.scene, state="suspended")
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.session SET state_reason = 'credit_exhausted' WHERE id = %s", (held,))
+        connection.execute("UPDATE hub.session SET state_reason = NULL WHERE id = %s", (plain,))
+        connection.execute(
+            "INSERT INTO hub.session_access (session_id, seq, kind, source, key, wait, cause, applied, decided_at)"
+            " VALUES (%s, 1, NULL, NULL, NULL, jsonb_build_object('until', NULL, 'dfx_choice', false), '{}', true, %s)"
+            " ON CONFLICT (session_id) DO UPDATE SET seq = hub.session_access.seq + 1, kind = NULL, source = NULL,"
+            " key = NULL, wait = EXCLUDED.wait",
+            (plain, hub.clock()),
+        )
+    _waiting(hub, held, "held", 3)
+    _waiting(hub, plain, "plain", 1, age=3600)
+    monkeypatch.setattr(pings, "STATE_LIMIT", 1)
+    assert _page(board, hub) == ["plain-1"]
+
+
 def test_every_kind_and_every_session_has_its_turn_on_a_full_page(
     board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:

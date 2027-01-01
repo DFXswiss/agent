@@ -389,11 +389,12 @@ _ONLINE = (
 def holds_sql() -> str:
     """SQL over `hub.session s`: it holds its prompts on purpose - `watchdog.HOLDS_SQL` with the named parameter
     `holding`, or the time of a continuation of a refused turn is still ahead of `now`: every other prompt of the
-    platform waits behind it (`agent_runner.prompts.queue.continuation_due`, ADR-4686)."""
+    platform waits behind it (`agent_runner.prompts.queue.continuation_due`, ADR-4686). Never NULL: a session suspended
+    without a reason while its access order waits holds nothing (`watchdog.QUOTA_PAUSED` is NULL for it)."""
     from agent_hub.failover import watchdog  # noqa: PLC0415 - it ends sessions, which creates their next ones here
 
     held = watchdog.HOLDS_SQL.replace("%s", "%(holding)s")
-    return f"({held} OR COALESCE(s.retry_wait_until > %(now)s, false))"
+    return f"COALESCE({held} OR s.retry_wait_until > %(now)s, false)"
 
 
 def _askable() -> str:
