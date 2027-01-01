@@ -3817,8 +3817,12 @@ On a platform device whose hub names `relay` in `central.functions` (a valid cen
   carries no list, resolves the credential of each session's current access order in every pass (after each desired
   state and every 30 s, never inside a request), checks the grant of every request, injects the credential per family,
   streams the answer unchanged - to a session with the header `x-agent-subscription-id`, the subscription record whose credential served the request, or `none` for an access without one (`relay.server`; one a provider sends is dropped) -, and reports `access_observation`, `access_refused` and the
-  windows of the answers (`quota`) to the hub; its own refusals (an unknown or ended grant, a route, no access) are no
-  observation.
+  windows of the answers (`quota`) to the hub; its own refusals (an unknown or ended grant, a grant it cannot judge yet,
+  a route, no access) are no observation.
+  An unknown or ended grant is answered `401`, which a client takes as final.
+  Until a complete pass has loaded the grants of the sessions and of the placed test runs since the start of the daemon, also while passes fail, a token the relay does not know is answered `503` (`not_loaded`) in the wire's error shape instead, which a client tries again.
+  The same holds from the moment no certificate names the device any more until the next complete pass after one names it again, because losing the certificate ends no grant.
+  A request without a bearer token is `401` at any time.
   A guest with the change `USAGE-SERVED-BY` keeps `x-agent-subscription-id` back from the program; the gateway of an older guest passes it on (a record ID, no secret).
   An answer to a placed test run never carries it, because the run's program calls the relay without a gateway.
   At most 256 connections at once (one more is answered `503`), every socket operation of a client
@@ -3830,7 +3834,7 @@ The central executor also serves the test runs of `central.relay.runs`: it issue
 Its credential is resolved in every pass like a session's.
 Each request of a run is checked against what the last pass resolved, with a refusal of its own that is no observation of the access:
 
-- an unknown or ended grant is `401`, a run without an access it can use `503`, a body without a listed model `400`, a used-up token limit `403` and a request beyond 4 at once `429`;
+- an unknown or ended grant is `401` (`503` while the relay has not loaded its grants, as above), a run without an access it can use `503`, a body without a listed model `400`, a used-up token limit `403` and a request beyond 4 at once `429`;
 - the grant and the access are looked up again after the body arrived and once more when the provider is connected, before the first byte is sent; the credential that holds then is the one sent;
 - the wire is the one of Claude Code (`anthropic-messages`), for the families `claude` and `openrouter`.
 
