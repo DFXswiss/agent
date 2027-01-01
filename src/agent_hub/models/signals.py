@@ -5,8 +5,9 @@
   last of them is decided, it continues the tasks that waited for a login, once for all signals until then
   (`agent_hub.sessions.model_wake.on_access`, ADR-4686). The first decision of a session is none of them: whoever
   places it decides it (#4724).
-- `session.login_refused` (`session_id`): the provider refused the login of a session, whose turn ended with it; the
-  notification worker tells the person who can renew it (`agent_hub.sessions.model_wake.on_refused`, ADR-4686).
+- `session.login_refused` (`session_id`, `stopped_at`): the provider refused the login of a session, whose turn ended
+  with it at that time; the notification worker tells the person who can renew it
+  (`agent_hub.sessions.model_wake.on_refused`, ADR-4686).
 - `access.candidate_rows` (`org`, `owner` or `platform`): a committed write moved prepared candidate lists; the
   notification worker builds them right after the answer (`agent_hub.models.candidate_rows.after_answer`, ADR-1963).
 """

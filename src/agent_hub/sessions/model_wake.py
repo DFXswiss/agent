@@ -430,11 +430,12 @@ def _tell(context: Any, task_id: UUID, now: datetime, wait_ms: int) -> None:
         LOG.exception("model_wake tell task_id=%s failed", task_id)
 
 
-def tell_child(context: Any, session_id: UUID) -> None:
-    """Tell the person who can renew the login the provider refused a subagent (`refused_login.tell`: once per login);
-    nothing for a main session, whose task the attention record and `logins` cover. A notice a lock leaves over is
-    written by the job, which is woken soon (`CHILDREN`)."""
-    _tell_children(context, [refused_login.Stop(session_id, context.clock())])
+def tell_child(context: Any, stop: refused_login.Stop) -> None:
+    """Tell the person who can renew the login the provider refused a subagent at `stop` (`refused_login.tell`: once per
+    login); nothing for a main session, whose task the attention record and `logins` cover. However late the worker
+    comes, the login is the one of the order in effect at the stop, also when another order replaced it since. A notice
+    a lock leaves over is written by the job, which is woken soon (`CHILDREN`)."""
+    _tell_children(context, [stop])
 
 
 def _tell_children(context: Any, refused: Iterable[refused_login.Stop]) -> None:
@@ -450,7 +451,8 @@ def _tell_one(context: Any, stop: refused_login.Stop, wait_ms: int) -> None:
     try:
         with _step(context, wait_ms) as connection:
             child = connection.execute("SELECT depth > 0 FROM hub.session WHERE id = %s", (stop.session,)).fetchone()
-            told = refused_login.tell(connection, stop, stop.at, waited=False) if child and child[0] else None
+            now = context.clock()
+            told = refused_login.tell(connection, stop, now, waited=False) if child and child[0] else None
         publish_rows(told or [], context.pool)
     except turns.REFUSED:
         raise
@@ -565,10 +567,12 @@ def _counted(steps: Sequence[str | None]) -> dict[str, int]:
 
 
 def _close(context: Any, wait_ms: int) -> None:
-    """The notices of the logins that work again end (`refused_login.close`); a failure is logged and stops no task."""
+    """The notices of the logins that work again end (`refused_login.close`), also on the open pages of their
+    recipients; a failure is logged and stops no task."""
     try:
         with _step(context, wait_ms) as connection:
-            refused_login.close(connection, context.clock())
+            ended = refused_login.close(connection, context.clock())
+        publish_rows(ended, context.pool)
     except turns.REFUSED:
         raise
     except Exception:
@@ -634,6 +638,7 @@ def on_access(_name: str, _ids: Mapping[str, Any]) -> None:
 
 
 def on_refused(_name: str, ids: Mapping[str, Any]) -> None:
-    """`session.login_refused` (`agent_hub.sessions.transitions`): the turn of a session ended with a refused login."""
-    session = UUID(str(ids["session_id"]))
-    worker.queue(lambda context: tell_child(context, session))
+    """`session.login_refused` (`agent_hub.sessions.transitions`): the turn of a session ended with a refused login, and
+    when the hub received that (`stopped_at`)."""
+    stop = refused_login.Stop(UUID(str(ids["session_id"])), datetime.fromisoformat(ids["stopped_at"]))
+    worker.queue(lambda context: tell_child(context, stop))

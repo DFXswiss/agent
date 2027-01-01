@@ -7,24 +7,29 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Iterator
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
+from agent_hub import signals
 from agent_hub.credentials import records
+from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import turns
 from agent_hub.models import limits, pending, refused_login
 from agent_hub.models import signals as model_signals
 from agent_hub.models.access import SHARED, Order
+from agent_hub.notifications import rules
 from agent_hub.notifications import signals as worker
 from agent_hub.scheduler import settings
-from agent_hub.sessions import model_wake
+from agent_hub.sessions import model_wake, transitions
+from agent_hub.sessions.effects import Effects
+from agent_hub.stream.publish import MemoryPublisher, Published
 from agent_hub.subscriptions import need
-from tests.platform.hub.conftest import real_decisions
+from tests.platform.hub.conftest import contracts_registry, real_decisions
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.held_lock import brief, held
 from tests.platform.hub.models.pending_support import drained
@@ -219,6 +224,44 @@ def test_the_notice_ends_with_the_renewal_and_a_later_refusal_is_told_anew(keys:
     assert _told(keys) == [(writer, f"manual:{_record_id(keys, writer)}:provider_refused")] * 2
 
 
+def _frames(published: MemoryPublisher) -> list[Published]:
+    """The live frames of the notices of refused logins, each checked against its contract."""
+    found = [item for item in published.items() if item.frame == "notification" and item.data["kind"] == need.KIND]
+    for item in found:
+        contracts_registry().validate("ws/sse/frame.json", {"event": item.frame, "data": dict(item.data)})
+    return found
+
+
+@each_kind()
+def test_the_end_of_a_notice_reaches_an_open_page_at_once(
+    keys: Keys, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, subscription_kind: str
+) -> None:
+    """The resolved notice and the count of its recipient are published after the commit, once and without a push."""
+    writer = keys.bill.scene.writer
+    [session] = _on_own(keys, subscription_kind, 1)
+    assert _observe(keys, session, "401") == ("ok", None)
+    drained(keys)
+    _stopped(keys, session)
+    assert _run(keys) == {}
+    [(notice,)] = keys.rows("SELECT id::text FROM hub.notification WHERE kind = %s", need.KIND)
+    assert [(item.data["notification_id"], item.data["read_at"]) for item in _frames(published)] == [(notice, None)]
+    keys.hub.clock.advance(60)
+    _new_version(keys, writer.id, subscription_kind)
+    _stored(keys, writer.id, subscription_kind)
+    settings.bind(keys.hub.config)
+    published.clear()
+    pushed: list[Any] = []
+    monkeypatch.setattr(rules.sender, "deliver", lambda rows: pushed.extend(rows))
+    for _look in range(2):  # the second one ends nothing more
+        model_wake.after_access(keys.hub.app.state.hub)
+    [frame] = _frames(published)
+    [(read_at,)] = keys.rows("SELECT read_at FROM hub.notification WHERE id = %s", notice)
+    assert (frame.audience.kind, str(frame.audience.id)) == ("user", writer.id)
+    assert (frame.data["notification_id"], frame.data["read_at"]) == (notice, format_time(read_at))
+    assert frame.data["unread"] == writer.browser.get("/v1/me").json()["unread_notifications"]
+    assert pushed == []
+
+
 def test_an_open_notice_of_the_former_login_holds_no_new_one(keys: Keys) -> None:
     """The renewed login is refused before the hub looked at the notice of the former one: one stays open."""
     writer = keys.bill.scene.writer.id
@@ -234,7 +277,8 @@ def test_an_open_notice_of_the_former_login_holds_no_new_one(keys: Keys) -> None
     stop = refused_login.Stop(UUID(session), keys.hub.clock())
     keys.hub.clock.advance(331)
     with transaction(keys.hub.pool) as connection:
-        assert len(refused_login.tell(connection, stop, keys.hub.clock(), waited=True) or []) == 1
+        told = refused_login.tell(connection, stop, keys.hub.clock(), waited=True) or []
+    assert [notice.read_at is None for notice in told] == [False, True]  # an open page ends the one and shows the other
     assert _unread(keys) == [False, True]
 
 
@@ -251,8 +295,8 @@ def test_a_login_that_answers_again_ends_its_notice_and_continues_its_task(keys:
         assert not refused_login.renewed(connection, UUID(session), now - timedelta(seconds=400), now)
     keys.execute("UPDATE hub.access_limit SET ended_at = %s, ended_by = 'success' WHERE kind = 'blocked'", now)
     with transaction(keys.hub.pool) as connection:
-        assert refused_login.close(connection, now) == 1
-        assert refused_login.close(connection, now) == 0
+        assert [notice.read_at for notice in refused_login.close(connection, now)] == [now]
+        assert refused_login.close(connection, now) == []
         assert refused_login.renewed(connection, UUID(session), now - timedelta(seconds=400), now)
         stop = refused_login.Stop(UUID(session), now - timedelta(seconds=400))
         assert refused_login.tell(connection, stop, now, waited=True) == []
@@ -489,15 +533,76 @@ def test_the_refused_login_of_a_subagent_alone_is_told_once(keys: Keys, subscrip
     context = keys.hub.app.state.hub
     assert _observe(keys, child, "401") == ("ok", None)
     drained(keys)
-    model_wake.tell_child(context, UUID(child))  # still a main session
+    model_wake.tell_child(context, _refused_now(keys, child))  # still a main session
     assert _told(keys) == []
     keys.execute(BELOW, main, child)
     with real_decisions(context):
         for _refusal in range(2):
-            model_wake.on_refused("session.login_refused", {"session_id": child})
+            model_wake.on_refused(*_signal(child, keys.hub.clock()))
         worker.wait()
     assert _told(keys) == [(writer, f"manual:{_record_id(keys, writer)}:provider_refused")]
-    model_wake.tell_child(context, UUID(int=1))  # a session that is gone
+    model_wake.tell_child(context, _refused_now(keys, str(UUID(int=1))))  # a session that is gone
+
+
+def _refused_now(keys: Keys, session: str) -> refused_login.Stop:
+    return refused_login.Stop(UUID(session), keys.hub.clock())
+
+
+def _signal(session: str, stopped_at: datetime) -> tuple[str, dict[str, Any]]:
+    """The signal the transition of a turn sends whose login was refused at `stopped_at`."""
+    step: Any = SimpleNamespace(
+        state="idle",
+        reason=LOGIN,
+        received_at=stopped_at,
+        task=SimpleNamespace(id=UUID(int=2)),
+        session=SimpleNamespace(id=UUID(session)),
+    )
+    effects = Effects()
+    transitions._rested([step], effects)
+    [(name, ids)] = [found for found in effects.signals if found[0] == transitions.LOGIN_REFUSED_SIGNAL]
+    signals._check_ids(ids)
+    return name, ids
+
+
+def test_the_signal_of_a_refused_login_carries_the_exact_time_of_the_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    told: list[refused_login.Stop] = []
+    monkeypatch.setattr(model_wake, "tell_child", lambda _context, stop: told.append(stop))
+    monkeypatch.setattr(worker, "queue", lambda work: work(None))
+    stopped_at = datetime(2026, 12, 31, 12, 4, 7, 123457, tzinfo=UTC)
+    model_wake.on_refused(*_signal(str(UUID(int=3)), stopped_at))
+    assert told == [refused_login.Stop(UUID(int=3), stopped_at)]
+
+
+REPLACED = (
+    "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait,"
+    " reason, candidates, applied, decided_at) SELECT gen_random_uuid(), session_id, seq + 1, org_id, device_id,"
+    " trigger, 'subscription', 'shared', %s, NULL, NULL, candidates, applied, %s FROM hub.access_decision"
+    " WHERE session_id = %s ORDER BY seq DESC LIMIT 1"
+)
+"""A later order of a session names another record."""
+
+
+@each_kind()
+def test_a_late_worker_tells_the_owner_of_the_refused_login_not_of_its_replacement(
+    keys: Keys, subscription_kind: str
+) -> None:
+    """The hub orders another access for the subagent before the worker comes: the refused login is the one of the order
+    at the stop."""
+    writer = keys.bill.scene.writer.id
+    main, child = _on_own(keys, subscription_kind)
+    context = keys.hub.app.state.hub
+    assert _observe(keys, child, "401") == ("ok", None)
+    drained(keys)
+    keys.execute(BELOW, main, child)
+    stopped_at = keys.hub.clock()
+    other = _further(keys, keys.bill.scene.reader.id, 20)
+    keys.hub.clock.advance(5)
+    keys.execute(REPLACED, other, keys.hub.clock(), child)
+    keys.hub.clock.advance(5)
+    with real_decisions(context):
+        model_wake.on_refused(*_signal(child, stopped_at))
+        worker.wait()
+    assert _told(keys) == [(writer, f"manual:{_record_id(keys, writer)}:provider_refused")]
 
 
 def test_a_held_notice_lock_neither_holds_the_worker_nor_loses_the_notice(keys: Keys) -> None:
@@ -513,7 +618,7 @@ def test_a_held_notice_lock_neither_holds_the_worker_nor_loses_the_notice(keys: 
     ref = f"manual:{_record_id(keys, writer)}:provider_refused"
     with transaction(keys.hub.pool) as connection:
         connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (refused_login.NOTICE_LOCK, ref))
-        brief(lambda: model_wake.tell_child(context, UUID(child)))
+        brief(lambda: model_wake.tell_child(context, _refused_now(keys, child)))
         assert [stop.session for stop in model_wake.CHILDREN.left()] == [UUID(child)]
         assert brief(lambda: _run(keys)) == {}
     assert _told(keys) == []
@@ -548,7 +653,7 @@ def test_a_failing_notice_of_a_subagent_is_logged(
 
     monkeypatch.setattr(refused_login, "tell", failing)
     with caplog.at_level(logging.ERROR, logger="agent_hub.sessions.model_wake"):
-        model_wake.tell_child(keys.hub.app.state.hub, UUID(child))
+        model_wake.tell_child(keys.hub.app.state.hub, _refused_now(keys, child))
     assert f"model_wake tell session_id={child} failed" in caplog.text
 
 

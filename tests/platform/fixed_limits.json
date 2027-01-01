@@ -1445,6 +1445,9 @@
    "MAX_ANSWERS": "retry",
    "SCAN_PAGE_LIMIT": "page"
   },
+  "src/agent_hub/notices/model_wake.py": {
+   "DUE_PAGE_LIMIT": "page"
+  },
   "src/agent_hub/notices/routes.py": {
    "CODE_MAX": "size"
   },

@@ -14,15 +14,17 @@ it: it goes on once the session has an access that works.
 - `tell(connection, stop, now, waited=...)`: one account-level notification `subscription.attention` (cause
   `provider_refused`) to the person who can renew the login - the owner of the record, for an organization's one its
   admins (`agent_hub.subscriptions.need.recipients`) -, however many tasks wait for it: none while one was written since
-  the login became usable last (`_works_since`), read or not; an unread one from before is replaced. It is sent once the
+  the login became usable last (`_works_since`), read or not; an unread one from before is marked read and returned
+  before the new one. It is sent once the
   hub counts the access as `blocked`, or, when it does not, once the stop has `waited` for the runner's own renewal and
   the login is still the refused one: a request that crossed an automatic renewal tells nobody. None (instead of rows)
   for an access without a subscription record: the caller then notifies the task's owner once per workgroup
   (`agent_hub.notifications.rules.attention_rule`).
 - `close(connection, now)`: the unread notices of a login that became usable after them and that no `blocked` limit
   holds are marked read, because nobody has to do anything any more. `agent_hub.sessions.model_wake.logins` does it
-  after every change of an access and every 300 seconds. No frame of its own tells an open page: it shows the count of
-  the next `notification` frame or of its next read of the profile.
+  after every change of an access and every 300 seconds, and publishes them after its commit like every other row
+  (`agent_hub.notifications.rules.publish_rows`): their frames carry `read_at` and the recipient's count, so an open
+  page ends the notice at once.
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ import psycopg
 
 from agent_hub.credentials.records import LOGGED_IN, LOGIN_AT, load_subscription
 from agent_hub.models import access, limits
-from agent_hub.notifications.rules import Notification, write_account
+from agent_hub.notifications.rules import COLUMNS, Notification, row, write_account
 from agent_hub.sessions.derive import MODEL_STOPS
 from agent_hub.subscription_kinds import BY_FAMILY, SUBSCRIPTION_KINDS
 from agent_hub.subscriptions import need
@@ -186,6 +188,7 @@ def _keys(connection: Connection, record: Record) -> list[str]:
 _TOLD = "SELECT 1 FROM hub.notification WHERE recipient_id = %s AND kind = %s AND ref = %s AND created_at >= %s LIMIT 1"
 _REPLACED = (
     "UPDATE hub.notification SET read_at = %s WHERE recipient_id = %s AND kind = %s AND ref = %s AND read_at IS NULL"
+    f" RETURNING {COLUMNS}"
 )
 OPEN_SQL = (
     "SELECT id, ref, created_at FROM hub.notification WHERE kind = %s AND ref LIKE %s AND read_at IS NULL"
@@ -195,11 +198,14 @@ OPEN_SQL = (
 OPEN_LIMIT = 200
 """The newest unread notices one `close` reads. Older ones stay unread until newer ones are read or closed: a login has
 at most one unread notice per recipient (`tell`), so this takes more than 200 refused logins and recipients at once."""
-_CLOSE = "UPDATE hub.notification SET read_at = %s WHERE id = ANY(%s::uuid[]) AND read_at IS NULL"
+_CLOSE = (
+    f"UPDATE hub.notification SET read_at = %s WHERE id = ANY(%s::uuid[]) AND read_at IS NULL RETURNING {COLUMNS}"
+)
 
 
 def tell(connection: Connection, stop: Stop, now: datetime, *, waited: bool) -> list[Notification] | None:
-    """The notifications written for the refused login of `stop` (module docstring)."""
+    """The notifications written for the refused login of `stop`, each after the ones it replaced, which are read now
+    (module docstring)."""
     order = _order_at(connection, stop.session, stop.at)
     record = None if order is None else record_of(connection, order)
     if order is None or record is None or record.kind not in SUBSCRIPTION_KINDS:
@@ -212,26 +218,28 @@ def tell(connection: Connection, stop: Stop, now: datetime, *, waited: bool) -> 
     written: list[Notification] = []
     for person in need.recipients(connection, record.owner):
         if connection.execute(_TOLD, (person, need.KIND, ref, since)).fetchone() is None:
-            connection.execute(_REPLACED, (now, person, need.KIND, ref))  # one of the former login says nothing now
+            # one of the former login says nothing now
+            written += [row(found) for found in connection.execute(_REPLACED, (now, person, need.KIND, ref)).fetchall()]
             written += write_account(connection, person, need.KIND, now, ref=ref)
     return written
 
 
-def close(connection: Connection, now: datetime) -> int:
-    """Mark the unread notices of the logins that work again as read (module docstring); how many."""
+def close(connection: Connection, now: datetime) -> list[Notification]:
+    """Mark the unread notices of the logins that work again as read (module docstring); the rows, for
+    `publish_rows` after the commit."""
     found = connection.execute(OPEN_SQL, (need.KIND, f"{MANUAL}:%:{PROVIDER_REFUSED}", OPEN_LIMIT)).fetchall()
     if not found:
-        return 0
+        return []
     told: dict[UUID, list[tuple[UUID, datetime]]] = {}
     for notice, ref, created_at in found:
         told.setdefault(UUID(ref.split(":")[1]), []).append((notice, created_at))
     ended: list[UUID] = []
-    for row in connection.execute(_RECORD + "c.id = ANY(%s::uuid[])", (list(told),)).fetchall():
-        record = Record(*row)
+    for values in connection.execute(_RECORD + "c.id = ANY(%s::uuid[])", (list(told),)).fetchall():
+        record = Record(*values)
         keys = _keys(connection, record)
         held = limits.states(connection, keys, now).values()
         if not record.logged_in or any(limit.kind == limits.BLOCKED for limit in held):
             continue
         since = _works_since(connection, keys, record)
         ended += [notice for notice, created_at in told[record.id] if created_at < since]
-    return int(connection.execute(_CLOSE, (now, ended)).rowcount) if ended else 0
+    return [row(values) for values in connection.execute(_CLOSE, (now, ended)).fetchall()] if ended else []
