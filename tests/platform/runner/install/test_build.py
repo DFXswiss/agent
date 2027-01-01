@@ -613,9 +613,8 @@ def test_a_feed_only_run_refuses_the_release_of_another_commit_or_hub(
 ) -> None:
     bench = make_bench(tmp_path, keys)
     build.build(bench.options, bench.tools)
-    again = replace(
-        bench.options, feed_only=True, source=tmp_path / "nowhere", commit=COMMIT, commit_time=SECONDS, **change
-    )
+    fields: dict[str, Any] = {"commit": COMMIT, "commit_time": SECONDS, **change}
+    again = replace(bench.options, feed_only=True, source=tmp_path / "nowhere", **fields)
     with refused("build_failed", "feed_only_manifest"):
         build.build(again, bench.tools)
 
