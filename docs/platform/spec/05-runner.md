@@ -660,23 +660,26 @@ Steps (each idempotent):
   A push with a combined `runtime` item names `needs: ["ticks"]` (`03-api.md` §6.1, ADR-062 section 3).
   A hub from before `ticks` refuses it as a whole (`400 request_invalid`) and has no receipt of it.
   The runner then reads the hub's position (`GET /v1/device/state`, `active`; unconfirmed → retried).
-  A combined item up to that position goes without `needs` in the next push and is answered `replayed`, because the hub that stored it had charged it.
+  A combined item up to that position was charged by the hub that stored it and is only compared: it goes without `needs`, alone with a second item under `origin_seq` 2^53 − 1, so the hub refuses the push in any case and stores nothing.
+  `409 origin_seq_gap` with `detail.expected` above the item counts as `replayed` with `acked_through = expected − 1`; otherwise the hub was restored and the runner resends from `expected`, with `needs`.
+  `409 origin_seq_conflict` is a conflict as above.
   One above it is divided (`sync.outbox.divide`, log `runner.sync runtime_divided hub=… items=…`): the first measurement goes under its number, and the row keeps the combined body (`outbox.sealed`).
   The others follow behind the last item in the transaction that stores the hub's acknowledgement of the first (`runtime_rest origin_seq=… items=…`); no other item is renumbered.
   A conflict at a divided item, also in a later process, means that a push still under way stored the combined item behind that position.
   The item then gets its combined body back (`runtime_undivided origin_seq=…`) and is answered `replayed`, and nothing follows, so its runtime is charged once.
   A push ends at a divided item, and nothing behind it goes before its answer, because the hub deletes the receipts below its position after an hour and then compares no body.
-  After `replayed` for the first measurement the runner reads the hub's position (unconfirmed → `replayed_unconfirmed`, retried).
+  After `replayed` for the first measurement the hub's position in the same answer (`acked_through`) decides; one read later could be that of a hub restored in between.
   At the item, the others follow; beyond it, the hub has the combined item, which the row gets back, and nothing follows.
   After an answered push of the same process a conflict is fatal as above; before one, a combined item in conflict may be one whose division a power cut took from the store: before the repair of a lost tail its first measurement is sent, while the store keeps the combined body (`runtime_asked origin_seq=… question=first`).
   A further conflict is handled like any other.
   `replayed` with the hub's position at the item proves the first measurement: the item is divided and the others follow.
-  With a position beyond it the receipt may have been deleted since the conflict, so the combined item is sent once more (`question=again`).
+  With a position beyond it the receipt may have been deleted since the conflict, so the combined item is compared once more (`question=again`).
   A conflict proves that the receipt is still there and the first measurement was compared: nothing follows (`runtime_taken origin_seq=… as=first`).
   A combined item written less than 30 minutes ago that is answered `replayed` by a hub beyond it while a conflict of several items is narrowed is checked with its first measurement in the same way (`question=check`): a conflict proves that the hub has the combined item (`as=combined`).
   An older one counts as acknowledged, because its receipt may have gone long before the conflict.
   `replayed` to either question from a hub whose position is the item was compared and proves the body that was sent.
   The question stands in `runner.sync_state` (`outbox_asked`), so a restart goes on with it.
+  A hub restored between two questions to a state from before it deleted the receipt is not noticed: an item it never had may then stay uncharged (`runtime_taken` names it), and none is charged twice.
   `replayed` to either question from a hub beyond the item proves that the receipt is gone: an item written less than 30 minutes ago (the hub keeps a receipt for an hour) was never taken by the hub, and the conflict is handled like any other; for an older one it is fatal (`conflict_fatal reason=unproven`).
   A power cut that takes the commit which wrote the other measurements, after items behind them were pushed, leaves no proof which of them the hub has: nothing follows, so those not pushed stay uncharged and none is charged twice.
   `status:"rejected"` items are logged and skipped (HOT-44: `runner.sync

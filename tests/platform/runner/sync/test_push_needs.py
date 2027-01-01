@@ -106,7 +106,9 @@ def test_an_older_hub_charges_every_tick_once_whatever_answer_is_lost(
 
 @PRUNED
 @pytest.mark.parametrize(
-    "nth", [None, 0, 1, 2, 3], ids=["none-lost", "refusal-lost", "position-lost", "first-lost", "rest-lost"]
+    "nth",
+    [None, 0, 1, 2, 3, 4],
+    ids=["none-lost", "refusal-lost", "position-lost", "comparison-lost", "first-lost", "rest-lost"],
 )
 def test_an_item_the_newer_hub_charged_is_not_charged_again_by_the_older_one(
     harness: Harness, nth: int | None, pruned: bool
@@ -382,8 +384,9 @@ def test_a_later_process_goes_on_with_the_question(harness: Harness, behind: int
 def test_an_item_a_restored_hub_takes_meanwhile_is_charged_once(
     harness: Harness, behind: int, pushes: int, question: str
 ) -> None:
-    """The hub was restored to the item before and took what was asked with, but the answer got lost. Then `replayed`
-    comes from a hub whose position is the item, so its receipt is there and was compared."""
+    """The hub was restored to the item before and took the first tick asked with, but the answer got lost. Then
+    `replayed` comes from a hub whose position is the item, so its receipt is there and was compared. The combined item
+    is never stored by a question."""
 
     async def body() -> None:
         async with harness.env() as env:
@@ -394,7 +397,7 @@ def test_an_item_a_restored_hub_takes_meanwhile_is_charged_once(
             env.hub.tamper = [LOST]
             with pytest.raises(HubTransportError):
                 await env.sync.pusher.push_once()
-            assert env.hub.last == 2
+            assert env.hub.last == (1 if question == "again" else 2)
             await env.sync.pusher.drain()
             assert charged() == expected(sent)
             assert "conflict_recovered" not in env.log()
@@ -608,27 +611,108 @@ def test_ticks_lost_with_their_commit_are_not_charged_twice(harness: Harness) ->
     run(body)
 
 
-def test_a_repeated_first_tick_waits_for_the_confirmed_position(harness: Harness) -> None:
-    """`replayed` alone does not say which body the hub has: without its position nothing is taken as acknowledged."""
+def restore_after(env: Env, status: int, stored: dict[int, bytes]) -> None:
+    """The hub is restored to `stored`, every receipt included, right after its next answer with `status`."""
+    push, waiting = env.hub.outbox, [stored]
+
+    def restoring(body: Any) -> tuple[int, dict[str, Any]]:
+        answer = push(body)
+        if answer[0] == status and waiting:
+            env.hub.stored = waiting.pop()
+            env.hub.pruned.clear()
+        return answer
+
+    env.hub.outbox = restoring  # type: ignore[method-assign]
+
+
+def test_a_hub_restored_to_the_item_after_its_answer_charges_it_once(harness: Harness) -> None:
+    """The finding of Review 2 of #5019: the hub has the combined item and one behind it, and answers the first tick
+    `replayed` without a receipt. Then it is restored to the combined item. Its position now names the item, although
+    the first tick was never compared, so only the position in the answer itself may be used."""
 
     async def body() -> None:
         async with harness.env() as env:
             await adopt(env)
             charged = book(env)
+            sent = combined_runtime(session_id=uuid())
+            bodies = [("runtime", sent), ("metrics", METRICS)]
+            for kind, one in bodies:
+                await env.enqueue(kind, one)
             env.hub.takes_ticks = False
+            assert await env.sync.pusher.push_once() == PushOutcome(more=True)  # refused and divided
+            env.hub.takes_ticks = True
+            under_way = [
+                {"origin_seq": seq, "item_kind": kind, "body": one} for seq, (kind, one) in enumerate(bodies, 1)
+            ]
+            assert env.hub.outbox({"items": under_way, "needs": ["ticks"]})[0] == 200
+            env.hub.takes_ticks = False
+            env.hub.prune()
+            restore_after(env, 200, {1: env.hub.stored[1]})
+            await env.sync.pusher.drain()
+            assert env.hub.last == 2  # the item behind it came again
+            assert charged() == expected(sent)
+            assert "runner.sync runtime_undivided origin_seq=1\n" in env.log()
+            assert await state(env) == (2, None)
+
+    run(body)
+
+
+@pytest.mark.parametrize("lost", [False, True], ids=["answered", "answer-lost"])
+def test_a_hub_restored_after_it_named_its_position_never_stores_the_combined_item(harness: Harness, lost: bool) -> None:
+    """The finding of Review 2 of #5019: the older hub named a position at the combined item and was restored to the one
+    before it. It must not refuse the item alone, which a lost answer would hide for good."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            await env.enqueue("metrics", METRICS)
+            await env.sync.pusher.drain()
             sent = combined_runtime(session_id=uuid())
             await env.enqueue("runtime", sent)
-            env.hub.tamper = ["", "", LOST]
+            env.hub.tamper = [LOST]
             with pytest.raises(HubTransportError):
-                await env.sync.pusher.drain()
-            env.hub.device_state = env.hub.active_state() | {"last_origin_seq": 0}
-            with pytest.raises(HubTransportError, match="position_unconfirmed"):
                 await env.sync.pusher.push_once()
-            assert await state(env) == (0, None)
-            assert "runner.sync replayed_unconfirmed\n" in env.log()
-            env.hub.device_state = None
+            env.hub.takes_ticks = False
+            assert await env.sync.pusher.push_once() == PushOutcome(more=True)
+            assert "runner.sync runtime_divided hub=2 items=0\n" in env.log()
+            del env.hub.stored[2]
+            charged = book(env)  # the restored hub forgot what it had charged
+            if lost:
+                env.hub.tamper = [LOST]
+                with pytest.raises(HubTransportError):
+                    await env.sync.pusher.push_once()
+                assert env.hub.last == 1
             await env.sync.pusher.drain()
             assert charged() == expected(sent)
+            assert env.sync.pusher.rejected == 0
+            assert all("ticks" not in item["body"] for item in env.hub.items())
+
+    run(body)
+
+
+def test_items_the_hub_has_are_compared_one_by_one_and_the_others_go_together(harness: Harness) -> None:
+    """Only a combined item is compared alone: what stands before it and behind it goes as always."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            charged = book(env)
+            sent = [combined_runtime(session_id=uuid()) for _ in range(2)]
+            for kind, one in (("metrics", METRICS), ("runtime", sent[0]), ("runtime", sent[1]), ("metrics", METRICS)):
+                await env.enqueue(kind, one)
+            env.hub.tamper = [LOST]
+            with pytest.raises(HubTransportError):
+                await env.sync.pusher.push_once()
+            env.hub.takes_ticks = False
+            await env.enqueue("metrics", METRICS)
+            env.hub.requests.clear()
+            await env.sync.pusher.drain()
+            pushes = [request.body for request in env.hub.requests if request.method == "POST"]
+            numbers = [[item["origin_seq"] for item in push["items"]] for push in pushes]
+            assert numbers == [[1, 2, 3, 4, 5], [1], [2, 2**53 - 1], [3, 2**53 - 1], [4, 5]]
+            assert [push.get("needs") for push in pushes] == [["ticks"], None, None, None, None]
+            assert charged() == expected(*sent)
+            assert await state(env) == (5, None)
 
     run(body)
 
@@ -714,9 +798,9 @@ def test_the_other_ticks_are_stored_with_the_acknowledgement_or_not_at_all(
     run(body)
 
 
-def test_what_a_hub_has_counts_for_one_push(harness: Harness) -> None:
-    """The hub named its position and was restored to an older one before the next push, whose answer got lost: no gap
-    tells the runner, so it must not push a combined item without `needs` once more."""
+def test_a_hub_restored_after_a_lost_comparison_charges_the_item_once(harness: Harness) -> None:
+    """The hub named its position and compared the item, but that answer got lost; then it was restored to an older
+    position. The comparison goes once more and says so."""
 
     async def body() -> None:
         async with harness.env() as env:
