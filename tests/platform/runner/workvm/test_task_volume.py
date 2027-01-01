@@ -477,7 +477,7 @@ def test_a_first_read_of_the_store_that_fails_is_tried_again(
         assert (await stored(fresh), fresh.volumes.unheard) == ([], {})
 
     world.run(body)
-    assert len(world.started) == 1
+    assert len(world.started) == (0 if fails == "once" else 2)
     assert any("unheard_store_failed error=ConnectionError" in line for line in world.logs)
 
 
