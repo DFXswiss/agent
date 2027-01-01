@@ -985,6 +985,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_branch_head": (Kept(ORG, ("branch_id", "head_sha")),),
         "core_branch_red": (Kept(ORG, ("id",)),),
         "core_branch_red_cause": (Kept(ORG, ("id",)),),
+        # the repairs the hub orders for them (ADR-4983, 20270101035000_core_branch_repair): only a changed state is
+        # written
+        "core_branch_repair": (Kept(ORG, ("id",)),),
+        "core_branch_repair_order": (Kept(ORG, ("id",)),),
+        "core_branch_repair_owner": (Kept(ORG, ("repo_id",)),),
         # the notices of a red phase (ADR-4979, 20270101040000_core_branch_notice)
         "core_branch_notice": (Kept(ORG, ("red_id", "side")),),
         # the row for every organization has none and is kept as `none`
@@ -1824,6 +1829,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row, up to which transition the job notifications.wake_steps looked for the ends of subagents nobody"
             " told, only moved forward (20270101012500_step_wake_ends, ADR-4685); not exported, so a restored hub looks"
             " back an hour",
+        ),
+        "device_ping_turn": (
+            "cursor",
+            "one row per device whose page of pings once left some out: which of them its last part shows now"
+            " (20270101180000_device_ping_turn, ADR-4685 section 4), replaced by the next turn; not exported, so a"
+            " restored hub begins a round",
         ),
         "metric_rollup_cursor": ("seeded", "one row, how far the rollup looked; restore replaces the seeded row"),
         "prompt_steps_by_time": ("seeded", "one row of the migration; restore replaces the seeded row"),

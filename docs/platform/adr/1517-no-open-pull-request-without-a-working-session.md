@@ -236,6 +236,20 @@ Nobody saw that these wakes changed nothing.
 - **Locks**: `hub.core_pull_wait` names its pull request without a foreign key, because the check of one locked the row of `hub.core_pull` while the guard waited for the audit lock, and the registration of a review record takes those two the other way round.
   Before it reads anything, a decision takes the turn of its pull request, an advisory lock that is tried and never waited for, so of two hubs that pass at once the older view never overwrites the newer one.
   Every decision waits for a lock only for a moment; one left over is rolled back whole and comes first in a pass that follows soon ([ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7).
+- **A hub from before the retirement** (amendment of 2027-01-01): code from before the migration `20270101090000_core_pull_order_retired` does not read `retired_at`, so on this schema it lists a retired order as well as the one that replaced it.
+  Each has a prompt of its own, so the session could be woken for both.
+  No release brings such a hub onto this schema:
+  - exactly one hub process runs per database ([hub-operation.md](../runbooks/hub-operation.md#1-operating-rules)), and a release stops the old one before it migrates;
+  - its way back after an applied migration first restores the restore point taken before it, which holds no retired order ([platform-release.md](../runbooks/platform-release.md#0-the-hubs-release-step-by-step) steps 4 to 6);
+  - a later release of an older commit stops at its plan, because the database holds a migration its image lacks (`failed checksum`).
+
+  The limit that stays is such a hub started by hand on this schema, past the runbook.
+  It can hand every undelivered retired order of an open pull request's present head to its resting session, each once; each delivery is reported and counts as a wake, so the limit above counts it too.
+  A newer hub that runs again lists no retired order.
+  Such a hub also counts a retired, undelivered order towards the silence of the device, so until the next delivery it can record `unheard` with a beginning that is too early.
+  Not chosen: to mark a retired order as delivered, since the record would name a delivery that never was and a late report would no longer count.
+  Not chosen either: to change its kind, head or session so that the older code skips it, since the record would name an order that was never made and a late report would no longer find it.
+  Nor is the replacement held back: the older code can list a retired order for as long as its pull request keeps the head, and the step that is open would wait for that.
 - Not chosen: a second supervision beside the guard, since two mechanisms would wake one state twice, and a longer pause between endless wakes, since each one still starts a model turn that changes nothing.
 
 ### 11. Amendment of 2026-12-31: a pull request the hub takes the base into

@@ -530,6 +530,146 @@ def test_a_late_merge_outside_the_core_ends_merged_with_its_commit(
     assert (writer.reads, writer.calls) == ([], [])
 
 
+def test_one_pass_ends_every_request_of_a_base_whose_merge_is_known(checkpoints: Checkpoints, woken: list[str]) -> None:
+    """Follow-up of #5251: two merges become known before one pass, both younger than seven requests of the same base
+    that still wait. That pass ends both and none of the seven. Red before: it looked at the six oldest alone, and a
+    pass ended one request of a base."""
+    engine = Engine()
+    idents: list[str] = []
+    for number in range(141, 150):
+        idents.append(waiting(checkpoints, number, engine)[0])
+        later(checkpoints, 0.001)  # the order of the requests is the order of their creation
+    for number, commit in ((148, "e" * 40), (149, "f" * 40)):
+        merged_in_facts(checkpoints, number, commit=commit)
+    told.announce(())
+    later(checkpoints, 0.001)
+    off = Counted(on=False)
+    assert run(checkpoints, engine, off) == 2
+    assert [merge_sha(checkpoints, ident) for ident in idents[7:]] == ["e" * 40, "f" * 40]
+    assert {state(checkpoints, ident) for ident in idents[:7]} == {("queued", executor.MERGE_UNCONFIRMED, 0)}
+    assert (off.reads, off.calls) == ([], [])
+
+
+def test_a_proof_right_after_the_first_look_at_the_facts_begins_a_pass(
+    checkpoints: Checkpoints, woken: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5251: the proof of the merge commits after the executor read the facts and before its request was
+    put back to wait. Its event begins the next pass, which ends the request. Red before: no wait was known yet, so the
+    event began none and a timer settled the request."""
+    basewait.clear()
+    engine, known = Engine(), executor._merge_known
+    begun: list[list[str]] = []
+
+    def late(connection: Any, row: tuple[Any, ...]) -> tuple[bool | None, str | None]:
+        found = known(connection, row)
+        if not begun:
+            merged_in_facts(checkpoints, 155, commit="e" * 40)
+            woken.clear()
+            told.announce(())
+            begun.append(list(woken))
+        return found
+
+    monkeypatch.setattr(executor, "_merge_known", late)
+    ident, _answered = waiting(checkpoints, 155, engine)
+    assert begun == [[basewait.EXECUTE_JOB]]
+    later(checkpoints, 0.001)
+    assert run(checkpoints, engine, Counted(on=False)) == 1
+    assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 0), "e" * 40)
+
+
+def test_a_pass_that_stops_at_its_bound_begins_the_next_one(
+    checkpoints: Checkpoints, woken: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Follow-up of #5251: a base with more settled requests than a pass ends (`PENDING_PER_BASE`) gets the next pass
+    at once, without a timer and until none is left."""
+    monkeypatch.setattr(executor, "PENDING_PER_BASE", 0)
+    engine, off = Engine(), Counted(on=False)
+    idents = [waiting(checkpoints, number, engine)[0] for number in (151, 152)]
+    for number in (151, 152):
+        merged_in_facts(checkpoints, number, commit="e" * 40)
+    told.announce(())
+    for left in (1, 0):
+        woken.clear()
+        later(checkpoints, 0.001)
+        assert run(checkpoints, engine, off) == 1
+        assert [state(checkpoints, ident)[0] for ident in idents].count("queued") == left
+        assert woken == [basewait.EXECUTE_JOB]
+    woken.clear()
+    later(checkpoints, 0.001)
+    assert (run(checkpoints, engine, off), woken) == (0, [])
+
+
+def test_a_cancel_after_an_unclear_answer_is_looked_at_by_the_next_event(
+    checkpoints: Checkpoints, woken: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Follow-up of #5251: a write got an unclear answer a moment ago, and a cancel makes its request wait for the
+    hub's facts. The wait is told once the cancel is committed and begins a pass, and the pass of the next event ends
+    the request. Red before: the wait was told before the commit, and the time of the unclear answer kept that pass
+    from looking at it."""
+    engine = Engine()
+    ident = queued(checkpoints, 153, engine)
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.merge_request SET attempts = 1, reason = 'unclear', looked_at = %s WHERE id = %s",
+        checkpoints.outbox.hub.clock(),
+        ident,
+    )
+    seen: list[tuple[Any, ...]] = []
+    waits = basewait.waits
+
+    def told_now() -> None:
+        seen.append(state(checkpoints, ident))  # read on a connection of its own
+        waits()
+
+    monkeypatch.setattr(basewait, "waits", told_now)
+    cancelled_by_api(checkpoints, ident)
+    assert seen == [("queued", executor.MERGE_UNCONFIRMED, 1)]
+    assert woken == [basewait.EXECUTE_JOB]
+    merged_in_facts(checkpoints, 153, commit="e" * 40)
+    told.announce(())
+    later(checkpoints, 0.001)
+    off = Counted(on=False)
+    assert run(checkpoints, engine, off) == 1
+    assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 1), "e" * 40)
+    assert (off.reads, off.calls) == ([], [])
+
+
+@pytest.mark.parametrize("proven", [True, False])
+def test_a_merge_outside_the_core_ends_a_tried_request_without_a_writer(checkpoints: Checkpoints, proven: bool) -> None:
+    """Follow-up of #5251: a request outside the core repositories whose worker stopped went back with an attempt, and
+    no writer is available. The hub's own read shows the merge at the pinned head with its commit: it ends `merged`.
+    A merge at another head proves nothing, and it waits on. Red before: only the core's rows were read for it."""
+    engine = Engine()
+    ident = queued(checkpoints, 154, engine)
+    desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
+    desk.execute(
+        "UPDATE hub.merge_request SET origin = %s, actor_kind = 'hub', actor_id = NULL, grant_id = NULL,"
+        " attempts = 1, reason = 'lease_expired' WHERE id = %s",
+        requests.OUTSIDE,
+        ident,
+    )
+    task, _session = checkpoints.outbox.session()
+    desk.execute(
+        "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,"
+        " updated_at, state, read_at, facts) VALUES (%s, %s, %s, %s, 154, %s, %s, %s, %s, %s, 'merged', %s, %s)",
+        uuid7(),
+        desk.org,
+        desk.wg,
+        str(row_of(checkpoints, ident)[executor.REPO]),
+        HEAD,
+        task,
+        now,
+        now,
+        now,
+        now,
+        Jsonb({"head_sha": HEAD if proven else "d" * 40, "merge_commit": "e" * 40}),
+    )
+    off = Counted(on=False)
+    assert run(checkpoints, engine, off) == int(proven)
+    assert state(checkpoints, ident) == (("merged", None, 1) if proven else ("queued", "lease_expired", 1))
+    assert merge_sha(checkpoints, ident) == ("e" * 40 if proven else None)
+    assert (off.reads, off.calls) == ([], [])
+
+
 def test_the_facts_of_a_pull_request_outside_the_core_prove_a_merge_of_its_head_alone(checkpoints: Checkpoints) -> None:
     """A request of `requests.OUTSIDE` is decided by the hub's own read of its row (`hub.pull_record_pull`,
     `executor._OUTSIDE_MERGED_KNOWN`): no facts at all tell nothing (None), so such a request is never recorded

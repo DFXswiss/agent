@@ -307,6 +307,7 @@ class Estate:
         core_branch, core_red = new_id(), new_id()
         covered_repo = new_id()
         measuring_run, measuring_job = new_id(), new_id()
+        red_cause, red_repair = new_id(), new_id()
         pull_record, todo_item = new_id(), new_id()
         outside_pull, outside_record = new_id(), new_id()
         merge_obligation, release_id, approval_id = new_id(), new_id(), new_id()
@@ -621,7 +622,23 @@ class Estate:
                 "INSERT INTO hub.core_branch_red_cause (id, org_id, red_id, kind, reason, since, ended_at, entries,"
                 " entries_total, first_red_sha, last_good_sha, unjudged, pulls, pulls_unnamed, checks)"
                 " VALUES (%s, %s, %s, 'code', 'failed_check', %s, %s, '[]', 0, %s, %s, 0, '{7}', 0, '{lint}')",
-                (new_id(), org, core_red, now, now, "a" * 40, "b" * 40),
+                (red_cause, org, core_red, now, now, "a" * 40, "b" * 40),
+            ),
+            (
+                # its repair, the order to a task and who owns the repair tasks of the repository (ADR-4983)
+                "INSERT INTO hub.core_branch_repair (id, org_id, repo_id, cause_id, state, reason, attempt, head_sha,"
+                " since, ended_at) VALUES (%s, %s, %s, %s, 'ended', 'cause_ended', 1, %s, %s, %s)",
+                (red_repair, org, core_repo, red_cause, "a" * 40, now, now),
+            ),
+            (
+                "INSERT INTO hub.core_branch_repair_order (id, org_id, repair_id, kind, attempt, task_id, ordered_at,"
+                " delivered_at, delivered_by, session_id) VALUES (%s, %s, %s, 'order', 1, %s, %s, %s, %s, %s)",
+                (new_id(), org, red_repair, self.task, now, now, new_id(), self.session),
+            ),
+            (
+                "INSERT INTO hub.core_branch_repair_owner (repo_id, org_id, owner_id, wg_id, set_by, set_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s)",
+                (core_repo, org, writer.id, wg, writer.id, now),
             ),
             (
                 # the notice of that red phase (ADR-4979)
@@ -1116,6 +1133,15 @@ class Estate:
                 (new_id(), now, now, now, now, self.session),
             ),
             (
+                # its place in the hub's own queue, over before the hub kept the task there: a restore keeps the null
+                # (migration 20270101205000_ci_placement_task_ended)
+                "INSERT INTO hub.ci_placement (id, check_id, session_id, wg_id, cpus, memory_mib, priority, target_id,"
+                " state, result, created_at, placed_at, started_at, ended_at) SELECT %s, c.id, h.session_id, h.wg_id,"
+                " c.cpus, 4096, h.priority, %s, 'ended', '{}', %s, %s, %s, %s FROM hub.ci_check c"
+                " JOIN hub.ci_head h ON h.id = c.head_id WHERE h.session_id = %s",
+                (new_id(), device.id, now, now, now, now, self.session),
+            ),
+            (
                 # the check run that reported it and that GitHub ended before the hub did, every column filled
                 # (migration 20261230184500_hub_ci_report)
                 "INSERT INTO hub.ci_report (id, head_id, org_id, name, n, check_run_id, phase, said, asked_at,"
@@ -1311,6 +1337,14 @@ class Estate:
                 " 'platform-web.yml', 'develop', 7, %s, true, 5, 1, true, %s, %s, 'rerun-0001', 'unsettled',"
                 " 'no_outcome', %s, %s, %s, %s, 'orchestrator')",
                 (new_id(), org, "a" * 40, writer.id, new_id(), now, now, now, new_id()),
+            ),
+            (
+                # the hub's own re-run for a cause of a red branch (ADR-4983)
+                "INSERT INTO hub.workflow_run_request (id, org_id, repo, action, workflow, branch, head_sha, heavy,"
+                " run_id, run_attempt, failed_only, red_cause_id, idempotency_key, state, reason, created_at, ended_at)"
+                " VALUES (%s, %s, 'dfxswiss/agent', 'rerun', 'light.yaml', 'develop', %s, false, 9, 1, true, %s,"
+                " 'red-00000001', 'refused', 'run_changed', %s, %s)",
+                (new_id(), org, "b" * 40, red_cause, now, now),
             ),
             (
                 # an unsettled re-run outside the list, every column filled (20261228190500_workflow_run_outside)
@@ -2112,8 +2146,8 @@ class Estate:
             ),
             (
                 'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id,'
-                " whole_at, mark) VALUES (%s, 'five_hour', 42.5, %s, %s, %s, %s, %s)",
-                (writer.id, now + timedelta(hours=5), now, device.id, now, "0" * 64),
+                " whole_at, mark, shown_at) VALUES (%s, 'five_hour', 42.5, %s, %s, %s, %s, %s, %s)",
+                (writer.id, now + timedelta(hours=5), now, device.id, now, "0" * 64, now),
             ),
             (
                 "INSERT INTO hub.quota_unreadable (owner_id, since, device_id, refused_at) VALUES (%s, %s, %s, %s)",
@@ -2127,7 +2161,8 @@ class Estate:
             ),
             (
                 "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at,"
-                " device_id, whole_at, windows_at, mark) VALUES (%s, %s, %s, false, %s, %s, %s, %s, %s)",
+                " device_id, whole_at, windows_at, mark, shown_at)"
+                " VALUES (%s, %s, %s, false, %s, %s, %s, %s, %s, %s)",
                 (
                     self.subscription,
                     writer.id,
@@ -2137,6 +2172,7 @@ class Estate:
                     now,
                     Jsonb({"seven_day": now.isoformat()}),
                     "0" * 64,
+                    now,
                 ),
             ),
             (

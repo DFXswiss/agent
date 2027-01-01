@@ -160,12 +160,17 @@ def effective_many(
     return found
 
 
+def starts_read(session_ids: Sequence[UUID | str]) -> Read:
+    """The first read of `effective_many`: the named sessions with their tasks."""
+    return Read(_STARTS, (uuid_array(session_ids),))
+
+
 def _chains(
     connection: Connection, session_ids: Sequence[UUID | str]
 ) -> tuple[list[tuple[Any, ...]], dict[str, tuple[str | None, Any]]]:
     """The rows of `_STARTS` of `session_ids`, and every session of their chains by its ID with its parent and its own
     snapshot (`effective_many`)."""
-    starts = connection.execute(_STARTS, (uuid_array(session_ids),)).fetchall()
+    starts = kept.rows(connection, starts_read(session_ids))
     # every ancestor by its ID: its parent and its own snapshot; a chain ends at a session without a parent (or at a
     # parent the hub no longer holds, as the recursive read did)
     ancestors: dict[str, tuple[str | None, Any]] = {str(row[0]): (row[1], row[2]) for row in starts}

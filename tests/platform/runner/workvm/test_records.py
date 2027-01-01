@@ -10,7 +10,6 @@ import psycopg
 import pytest
 
 from agent_runner.errors import RunnerError
-from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
 from agent_runner.workvm import records
 from agent_runner.workvm.records import WorkVm
@@ -53,9 +52,8 @@ def run(dsn: str, body: Any) -> Any:
 
 
 @pytest.fixture
-def dsn(runner_dsn: str) -> str:
-    assert migrate(runner_dsn).status == "applied"
-    return runner_dsn
+def dsn(migrated_dsn: str) -> str:
+    return migrated_dsn
 
 
 def test_one_live_vm_per_task_scope_and_slot(dsn: str) -> None:
