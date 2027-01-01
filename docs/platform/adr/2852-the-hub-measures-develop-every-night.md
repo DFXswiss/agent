@@ -223,7 +223,8 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
     The run keeps since when, when the hub noticed and why, as far as the hub's own rows show it; the page and `measure list` show them beside the counts of the waiting VMs.
     The first of these that holds is the reason: the hub did not plan the VMs or write the pull request, a VM of the run is there and has reported nothing since, the task is not named or has no session, no online device hosts measuring VMs, a device had a VM of the run for 15 minutes and did not start it, or a VM of the run was given back since it last moved.
     The last refusal says why: the hub had no order for the VM (`no_order`), or its device did not start it.
-    VMs of other runs are the reason only where they fill the guaranteed share of point 12 or are on every device that hosts such VMs; else the hub placed none of this run.
+    VMs of other runs are the reason only where they fill the guaranteed share of point 12 or are on every device that hosts such VMs, or where a device gave one of them back since the run last moved (`not_started`); else the hub placed none of this run.
+    That the hub had no order for the VM of another repository says nothing about this run.
     A VM placed just before the look is no reason: it kept nothing from moving.
     An error while the hub looks for the reason leaves the reason `unknown` and takes no notice away.
     The assignee of the organization's task (point 12), else its owner, gets one notice per standstill, while that person reads its workgroup: the VMs belong to that task and are billed to it.
@@ -241,13 +242,14 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
     PostgreSQL delivers them with the commit to every hub process that listens, and a process that listens again after a gap has all its pages read anew; so nothing is left to send after the commit, also when the process stops there, and nothing has to be tried again.
     The unread count of the notice is read anew by each hub process that delivers it, after the commit: the transaction itself sees neither a notice nor a marking that commits beside it.
     A change that cannot be told is not written: the next look does both again, and the error is at the run.
-    A look of the job is one statement over the runs under way, and one after an event is one statement while no run of the organization stands still, both without a lock and without a write.
+    A look of the job is one statement over the runs under way, and one after an event is one statement while no run of the organization stands still or has an error kept, both without a lock and without a write.
     Only a begin or an end is written, in a transaction of its own that waits for no lock: a run or the audit chain another transaction holds is tried again for half a second after an event, and is left to the next minute then.
     An error while the hub writes the standstill of one run is logged and holds no other run; the job looks at that run again a minute later.
     The run keeps the kind of the error and since when it happens (`stands_failed`), which the page and `measure list` show until a look works again; the text of the error stays in the log.
     It is written without the notice, and the transaction that writes or empties it sends the frame of the page.
     When that fails, the kind is written without the frame, so it stands there also when the frames themselves fail; the next look of that hub tells the page then, once.
-    It replaces only the kind that look had read, so it never covers a newer one of another hub.
+    The hub writes either only while nothing of the run changed since that look read it, so it never covers a newer kind of another hub and none comes back after a movement.
+    An event that moves the run takes the kind back at once as well, also where the standstill was never written.
     Which runs still wait for that frame the hub process knows alone, as no column says what was told ("Alternatives considered"); one that stops in between leaves it to the next change.
     It is never emptied without the frame: the next look does both again.
     It starts no session, no model and no VM, and sends nothing to a device: a person decides what to do.
