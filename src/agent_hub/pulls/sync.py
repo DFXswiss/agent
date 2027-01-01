@@ -234,7 +234,8 @@ PROVE = (
     " k.github_id, k.started_at, k.completed_at, k.updated_at, k.read_at FROM hub.core_check k WHERE k.id = %(row)s"
     " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
     " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, started_at = EXCLUDED.started_at,"
-    " completed_at = EXCLUDED.completed_at, updated_at = EXCLUDED.updated_at, read_at = EXCLUDED.read_at"
+    " completed_at = EXCLUDED.completed_at, updated_at = EXCLUDED.updated_at, read_at = EXCLUDED.read_at,"
+    " counted_at = CASE WHEN c.github_id = EXCLUDED.github_id THEN c.counted_at END"
     " WHERE c.github_id IS NULL OR c.github_id <= EXCLUDED.github_id"
 )
 """Copy the row of a run that stands apart to where a proven run stands: the workflow of its suite's row, else '', and
@@ -264,8 +265,8 @@ def end_apart(
     passed ends but stays apart where the answer leaves it out, its start was written after `now` and its workflow is
     not known: nothing says whether it is the newer run of a check that GitHub names as failed, so it counts beside
     every other. The first read that asked after that start gives it its place, and the caller queues one; one that
-    asked before it and is written after that read finds both rows with one `read_at`
-    (`agent_hub.pulls.store._outrun`)."""
+    asked before it and is written after that read finds both rows counted by it (`counted_at`,
+    `agent_hub.pulls.store._beside`)."""
     asked = {"repo": repo_id, "sha": head_sha, "apart": derive.APART, "now": now, "besides": list(besides)}
     ended: dict[int, bool | None] = {run: False for (run,) in connection.execute(SPARE, asked).fetchall()}
     rows: list[tuple[UUID, str, str, datetime]] = []
