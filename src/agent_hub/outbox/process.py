@@ -62,10 +62,12 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    earlier item took it; so it does before it books a rejection that stood before the item with the limit. While
    another transaction holds the lock, the part is rolled back and runs again with it before its first item
    (`AuditFirst`, `audited`), unless another push stored its items meanwhile and only events are left (rule 2b). It
-   happens only when a limit was written, so a part of measurements alone takes no lock of the hub.
+   happens only behind an item that reported such a write (`took_shared_row`; `access_refused` reports it also when its
+   refusal keeps no limit), so a part of measurements alone takes no lock of the hub.
    **Such a rerun holds no item that takes the audit lock behind a row of its own** (`own_rows`), as the row of a VM:
    its other writers hold that row when they take the lock. The rerun ends before the first of them, or takes that one
-   alone and without the lock ahead, in the order of a first run.
+   alone and without the lock ahead, in the order of a first run. So several of them before the item with the limit may
+   cost the push one part each, while the lock is held again at each; it still runs at most `PARTS` parts.
 2d. **No wait for the audit lock without a turn.** A push whose items may append an audit row (`audits`) waits for its
    turn before it takes a thread and a connection (`agent_hub.audit.turns`). That an item of any other push is refused
    shows only while it runs: such a push takes the lock for the row `outbox.rejected` without waiting. While another
@@ -584,12 +586,19 @@ def audits(item: RawItem) -> bool:
     return item.item_kind not in ("job_memory", "metrics", "usage")
 
 
+LOCK_FREE = frozenset({"central_channel", "dfx_key_state", "operator_quota", "relay_key"})
+"""The kinds outside `REPORTS` whose handlers never take the audit lock (`agent_hub.models.outbox`): they add a row or
+write the device's own one, which its stream row serialises, or write nothing. They may share a part with any item that
+takes the lock first (`own_rows`)."""
+
+
 def own_rows(item: RawItem) -> bool:
     """The item may take the audit lock behind a row whose other writers hold it when they take that lock: the VM's
     (`vm_state`, `agent_hub.vmswitch.service`), the owner's principal (`access_observation`,
     `agent_hub.credentials.records.lock_owner`) or a record's (`quota`). So says every kind that may audit but the
-    `REPORTS`, whose rows come behind the lock. A part that runs again with the lock first never holds one (rule 2c)."""
-    return item.item_kind != "event" and item.item_kind not in REPORTS and audits(item)
+    `REPORTS`, whose rows come behind the lock, and the `LOCK_FREE` ones. A part that runs again with the lock first
+    never holds one (rule 2c)."""
+    return item.item_kind not in REPORTS | LOCK_FREE | {"event"} and audits(item)
 
 
 def _ends(item: RawItem) -> str | None:

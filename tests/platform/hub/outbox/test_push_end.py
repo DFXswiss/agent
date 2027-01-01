@@ -33,7 +33,7 @@ from agent_hub.http import timing
 from agent_hub.models import limits
 from agent_hub.outbox import process, routes
 from agent_hub.outbox.base import session_facts
-from agent_hub.outbox.bodies import RawItem
+from agent_hub.outbox.bodies import ITEM_KINDS, RawItem
 from agent_hub.subscriptions import tokens
 from agent_hub.usage import outbox as usage
 from tests.platform.hub.events.support import Json
@@ -317,14 +317,15 @@ def _mixed(begun: list[Json], good: str, full: str, outbox: Outbox) -> tuple[lis
 
 
 def _before_the_second_run(monkeypatch: pytest.MonkeyPatch, step: Callable[[], Any]) -> None:
-    """Call `step` once the push was rolled back for the refused value, before it runs again."""
+    """Call `step` once the push was rolled back, before it runs again."""
     runs: list[int] = []
+    original = vars(routes)["process"]  # the one of `sent` where a test has it
 
     def run(*args: Any, **kwargs: Any) -> Any:
         runs.append(1)
         if len(runs) == 2:
             step()
-        return process.process(*args, **kwargs)
+        return original(*args, **kwargs)
 
     monkeypatch.setattr(routes, "process", run)
 
@@ -393,14 +394,7 @@ def _until_the_row(
             writer.execute(f"SELECT 1 FROM hub.{table} WHERE id = %s FOR UPDATE", (key,))
 
         sent.runs.clear()
-        original = vars(routes)["process"]  # the one of `sent`
-
-        def run(*args: Any, **kwargs: Any) -> Any:
-            if len(sent.runs) == 1:
-                swap()
-            return original(*args, **kwargs)
-
-        monkeypatch.setattr(routes, "process", run)
+        _before_the_second_run(monkeypatch, swap)
         auditor.execute(HOLD_AUDIT, (AUDIT_LOCK,))
         pushing.start()
         until_waiting(outbox.hub.pool, what=f"the push (for the row of {table})")
@@ -455,6 +449,68 @@ def test_a_push_run_again_with_the_audit_lock_first_ends_its_part_before_a_later
     assert statuses == ["ok", "ok"]
     assert sent.runs == [WHOLE] * 3
     assert outbox.rejected_audit() == []
+
+
+def test_a_resend_before_the_first_item_with_a_row_of_its_own_costs_the_part_nothing(
+    outbox: Outbox, sent: Sent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A committed report of the VM stands before its new one: the run again takes both, not the resend alone."""
+    good, _full_one = _full(outbox)
+    vm = new_vm()
+    committed = outbox.vm(3, vm)
+    outbox.ok(committed)
+    malformed = outbox.audit(5, "runner.alert", {"alert": "vm_budget_exceeded", "value": 2}, target_kind="device")
+    malformed["body"]["more"] = 1  # no body of its kind
+    items = [committed, outbox.vm(4, vm, "stopped"), malformed, _limiting(outbox, 6, good)]
+    statuses, waited = _until_the_row(outbox, sent, monkeypatch, items, ("vm", vm))
+    assert waited == 2
+    assert statuses == ["replayed", "ok", "rejected", "ok"]
+    assert sent.runs == [WHOLE] * 3  # the resend with the new report, then the two behind them
+    assert outbox.receipts()[2:] == [
+        (3, "vm_state", "ok", None),
+        (4, "vm_state", "ok", None),
+        (5, "audit", "rejected", "request_invalid"),
+        (6, "usage", "ok", None),
+    ]
+
+
+def test_items_that_never_take_the_audit_lock_share_the_part_that_runs_again_with_it(
+    outbox: Outbox, sent: Sent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    good, _full_one = _full(outbox)
+    monkeypatch.setattr(limits, "worked", lambda *_args, **_kwargs: new_id())  # it ended the block of an access
+    bodies = [{"session_id": good, "boot_key": letter * 42 + "A", "at": outbox.now()} for letter in "ABC"]
+    items = [item(seq, "relay_key", body) for seq, body in enumerate(bodies[:2], start=3)]
+    sent.runs.clear()
+    with outbox.hub.pool.connection() as other:
+        _before_the_second_run(monkeypatch, other.commit)
+        other.execute(HOLD_AUDIT, (AUDIT_LOCK,))
+        statuses = outbox.statuses(*items, _limiting(outbox, 5, good), item(6, "relay_key", bodies[2]))
+    assert statuses == [(seq, "ok", None) for seq in range(3, 7)]
+    assert sent.runs == [WHOLE] * 2  # one part: the run that found the lock held, and the one with the lock
+
+
+def test_the_kinds_with_a_row_of_their_own_before_the_audit_lock() -> None:
+    """A new kind stands here until someone has read whether its handlers take the audit lock."""
+
+    def own(kind: str, **body: Any) -> bool:
+        return process.own_rows(RawItem.model_validate(item(1, kind, body)))
+
+    assert {kind for kind in ITEM_KINDS if own(kind, vm_kind="mac")} == {
+        "access_observation",
+        "access_refused",
+        "dfx_key_issued",
+        "dfx_key_usage",
+        "orchestrator_claim",
+        "quota",
+        "run_usage",
+        "runtime",
+        "session_release",
+        "session_wait",
+        "vm_state",
+        "wrap",
+    }
+    assert not own("runtime")  # of a VM
 
 
 def test_an_item_refused_behind_the_shared_row_it_wrote_runs_once_with_its_savepoint(
