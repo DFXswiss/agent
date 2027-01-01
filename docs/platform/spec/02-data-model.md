@@ -942,9 +942,12 @@ A turn without that proof and without a case of the check counts as unchecked (`
 `session.worked_turn_seq` integer NULL (hub migration `20261231235000_session_turn_worked`) is the newest of these turn ends whose last instruction of a person asked for work (`scope` `work` of that audit).
 Only such a turn end settles an early stop of an earlier turn.
 
-What a device proved about a main session at rest (ADR-4681 section 8, hub migration `20261231220900_session_rest`, outbox audit `session.rest {workspace, terminal}`):
+What a device proved about a main session at rest (ADR-4681 section 8, hub migration `20261231220900_session_rest`, outbox audit `session.rest {workspace, terminal, attaches?}`):
 `session.rest_seq` integer NULL is the transition the newest report is bound to, `rest_workspace` text NULL (`git`, `git_unsaved`, `unknown`) says whether git holds every file of the session, `rest_terminal` boolean NULL whether a terminal is attached, and `rest_at` timestamptz NULL when the hub received it.
 A report from before the session's newest `working` transition says nothing about its present rest.
+`session.terminal_attaches` integer NULL (hub migration `20270101120600_session_terminal_hold`) is the number of the newest terminal the session's device joined a tunnel for, written before the tunnel is paired, and `rest_attaches` integer NULL how many terminals the newest report covers.
+While the first is greater, or the report names none (an older runner), the hub closes no task on it.
+On the device, `runner.context_session.terminal_attaches` integer counts the terminals granted on the session, and `terminal_open` boolean says that one was granted and not seen gone yet (runner migration `20270101120500_terminal_attaches`).
 On the device, `runner.context_session.rest_reported` (runner migration `20261231150500_rest_reported`) keeps the last report of the present rest.
 `runner.context_session.workspace_state` text NULL (same migration; `git`, `git_unsaved`) keeps the newest answer of this rest to whether git holds the workspace: from a checkpoint, or from an export the guest refused for its conversation alone (`detail.cause` `workspace_clean`, `workspace_unsaved`).
 A later request without an answer leaves it, and the next turn or a person's terminal clears it.

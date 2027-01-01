@@ -40,12 +40,14 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    that stores the events as well (`send_events`, rule 4): no work of the hub's process lies between that lock and the
    answer of the last statement but the audit rows of its events (ADR-1191), which name the seqs. Its items take no
    lock another push waits for, or only behind the audit lock (`_free`): a part with such `REPORTS` takes that lock
-   before its first item. An item that names an event before it in the part finds it in `PushContext.arriving`. The
-   lock order is the one of a registration (`agent_hub.operations.register`): organization rows, the audit lock (for
-   `REPORTS`, a rejected item or an event with an audit row of its own), the rows of the items, scope heads, the common
-   rows. When it cannot be kept after all - an event is refused or asks for a reseal, another call stored
-   one of the events since the checks, a `usage` item wrote the limit of an access - the part is rolled back and run
-   again shorter (`EventsFirst`, `apart`): the leading events alone, or the leading items without an event.
+   before its first item that may need it (`audits`, `PushContext.before_report`), so the measurements ahead of it
+   run before the lock the whole hub waits for. An item that names an event before it in the part finds it in
+   `PushContext.arriving`. The lock order is the one of a registration (`agent_hub.operations.register`):
+   organization rows, the audit lock (for `REPORTS`, a rejected item or an event with an audit row of its own), the
+   rows of the items, scope heads, the common rows. When it cannot be kept after all - an event is refused or asks
+   for a reseal, another call stored one of the events since the checks, a `usage` item wrote the limit of an
+   access - the part is rolled back and run again shorter (`EventsFirst`, `apart`): the leading events alone, or the
+   leading items without an event.
    **An event of a session never shares a part with a transition before it that ended the session** (`_ends`): whether
    the device may still write it (E7) is judged by the session as the queue left it, and the checks of a part run
    before its items. Behind that transition the event begins the next part.
@@ -1019,6 +1021,7 @@ def _run_items(
             item = ItemContext(push=push, origin_seq=seq, item_kind=entry.item.item_kind, stored=stored)
             if not (checked and entry.item.item_kind == "event"):
                 if audits(entry.item):
+                    push.before_report()
                     push.behind_shared_row()
                 shared = push.shared
                 refusal = run_item(item, entry.item, parsed[seq])
@@ -1038,6 +1041,7 @@ def _run_items(
         status = "ok" if code is None else "rejected"
         handled.receipts.append((push.device, seq, entry.item.item_kind, entry.digest, status, code, push.now))
         outcome.acked_through = seq
+    push.before_report()  # no report ran its handlers: the lock still before the tasks, the audit rows and the heads
     return handled
 
 
@@ -1170,7 +1174,9 @@ def process(
     handlers_session.prepare(push, [entry.item for entry in new])
     kinds = {entry.item.item_kind for entry in new}
     first = audited and kinds != {"event"} and not any(own_rows(entry.item) for entry in new)
-    push.audited = first or (checked is not None and not kinds.isdisjoint(REPORTS))
+    # a part with events and `REPORTS` takes the lock before its first item that may need it, not before the
+    # measurements ahead of that item (rule 2a, `PushContext.before_report`): the whole hub waits for it
+    push.audited, push.reports = first, checked is not None and not kinds.isdisjoint(REPORTS)
     if push.audited:
         # before the first item: whatever the items lock is behind the audit lock, the scope heads last. A part run
         # again `audited` may hold nothing but events by now, as another push stored the items before them: these may
