@@ -289,16 +289,18 @@ async def prompt_accepted(
 
 @dataclass
 class Retry:
-    """A prompt registered once more whose answer the runner does not have yet (`RETRIES`): `bound`, the attempt bound
-    before this registration, and whether the guest refused that one meanwhile."""
+    """A prompt registered once more whose answer the runner has not stored yet (`RETRIES`): the session it is for,
+    `bound`, the attempt bound before this registration, and whether the guest refused that one meanwhile."""
 
+    session_id: str
     bound: str | None
     refused: bool = False
 
 
 RETRIES: dict[str, Retry] = {}
 """The registrations under way by the prompt ID (`notices.delivery._keeping`), at most one per prompt: the hand-over
-runs under its session's lock. Each ends with its hand-over, also one without an answer (`notices.delivery.hand`).
+runs under its session's lock. Each ends with its hand-over, also one without an answer (`notices.delivery.hand`), or
+once the guest's refusal of the registration is stored, when that failed at first (`notices.delivery._store_answers`).
 While one is under way its own attempt is bound, so the refusal of the attempt before it marks no row
 (`prompt_refused`) and is kept here: a guest that does not take the registration had refused the only text it held.
 Written and read under the lock of the prompt's row, so neither side misses the other."""
@@ -318,8 +320,8 @@ async def prompt_refused(
     coordinator (no notice bound) that is bound with an attempt is marked only by a refusal that names it: of a guest
     that names none nothing tells which registration it refused, and a job released by the refusal of an earlier one
     would be done twice (`notices.delivery._keeping`, #4786). While such a prompt is registered once more, the refusal
-    of the attempt bound before is kept until the guest answered (`RETRIES`, #5236). An ID that is no UUID names no
-    such prompt or attempt."""
+    of the attempt bound before is kept until the guest answered (`RETRIES`, #5236), only one of the session the prompt
+    is for, as for the row. An ID that is no UUID names no such prompt or attempt."""
     if not _UUID_RE.fullmatch(prompt_id) or (attempt is not None and not _UUID_RE.fullmatch(attempt)):
         return
     # locked first: an update that matches no row waits for nobody, and the answer to a retry may be stored right now
@@ -334,7 +336,7 @@ async def prompt_refused(
         (prompt_id, session_id, attempt, attempt),
     )
     retry = RETRIES.get(prompt_id.lower())
-    if marked.rowcount == 0 and retry is not None:
+    if marked.rowcount == 0 and retry is not None and retry.session_id == session_id:
         # the condition of the statement above, for the attempt that was bound before the retry
         retry.refused |= retry.bound is None or (attempt is not None and attempt.lower() == retry.bound)
 

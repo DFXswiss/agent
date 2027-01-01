@@ -30,8 +30,8 @@ committed a verdict beside it and read the value of before; whoever commits last
 although none of its branches changed with it is a missed event as well, and it logs that in the same way.
 
 What a pass committed goes to the pages in any case, also where a later part of it fails. Behind that a pass that
-changed something sends the notices of the phases that began or ended (`notices.deliver`, ADR-4979), and a sweep those
-left over.
+changed something wakes the job that orders the repairs (`agent_hub.redrepair`, ADR-4983) and sends the notices of the
+phases that began or ended (`notices.deliver`, ADR-4979), and a sweep those left over.
 """
 
 from __future__ import annotations
@@ -42,6 +42,7 @@ from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 from uuid import UUID
 
+from agent_hub import redrepair
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.pulls import frames
@@ -110,6 +111,7 @@ class Passes:
         finally:
             if changed:
                 frames.send(sorted(changed, key=str))
+                redrepair.announce()
             if changed or swept:
                 notices.deliver(context.pool, context.clock, own)
 

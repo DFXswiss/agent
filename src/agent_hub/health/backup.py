@@ -50,6 +50,9 @@ from agent_hub.crypto.encoding import format_time
 STATUS_FILE = "agent_hub_backup.prom"
 MAX_STATUS_BYTES = 64 * 1024
 """A larger status file is no status file of the script (a few hundred bytes): `unknown`, never read further."""
+MAX_STATUS_OPENS = 5
+"""One read opens the status file at most this often. The script replaces it once per run, so a file that is replaced
+at each of them is not the script's: `unknown`."""
 STALE_AFTER_SECONDS = 26 * 3600
 """The daily backup plus two hours of slack: the same bound as the rule for a missing complete backup."""
 CLOCK_SKEW_SECONDS = 3600
@@ -152,29 +155,35 @@ def parse_gauges(text: str) -> dict[str, int]:
 def _read_regular(path: Path, opened: Callable[[], None]) -> bytes | None:
     """At most `MAX_STATUS_BYTES + 1` bytes of the regular file `path`; None when it is missing, unreadable or no
     regular file (a FIFO, a device, a directory). The open never blocks (`_OPEN_FLAGS`); `opened` is called directly
-    after it, also when it failed."""
-    try:
-        descriptor = os.open(path, _OPEN_FLAGS)
-    except OSError:
-        opened()
-        return None
-    try:
-        opened()
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+    after it, also when it failed. A file that was replaced meanwhile is closed and read again, so the one read was
+    still the current one when `opened` was called; None when that happened at each of `MAX_STATUS_OPENS` opens."""
+    for _ in range(MAX_STATUS_OPENS):
+        try:
+            descriptor = os.open(path, _OPEN_FLAGS)
+        except OSError:
+            opened()
             return None
-        chunks: list[bytes] = []
-        size = 0
-        while size <= MAX_STATUS_BYTES:
-            chunk = os.read(descriptor, MAX_STATUS_BYTES + 1 - size)
-            if not chunk:
-                break
-            chunks.append(chunk)
-            size += len(chunk)
-        return b"".join(chunks)
-    except OSError:
-        return None
-    finally:
-        os.close(descriptor)
+        try:
+            opened()
+            found = os.fstat(descriptor)
+            if not os.path.samestat(found, os.stat(path)):
+                continue
+            if not stat.S_ISREG(found.st_mode):
+                return None
+            chunks: list[bytes] = []
+            size = 0
+            while size <= MAX_STATUS_BYTES:
+                chunk = os.read(descriptor, MAX_STATUS_BYTES + 1 - size)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                size += len(chunk)
+            return b"".join(chunks)
+        except OSError:
+            return None
+        finally:
+            os.close(descriptor)
+    return None
 
 
 def read_status(directory: Path, opened: Callable[[], None] = lambda: None) -> dict[str, int] | None:
