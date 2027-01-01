@@ -2935,8 +2935,9 @@ A combined `runtime` item such a hub refused for its `ticks` goes once more too,
   `from_session` (the failed device never sends it); it restores the newest of the cache and the desired entry's
   `context` (the checkpoint the hub pinned at the move).
   Its `note` is the failover sentence: its own earlier
-  conversation, continued on a VM of another device because the device it ran on failed (when the checkpoint's author
-  is this device: continued on this device after it was restarted following a failure, §3.7), from its checkpoint of
+  conversation, continued on a VM of another device because the device it ran on failed or its runner was too old (when
+  the checkpoint's author is this device: continued on this device after it was restarted following a failure or its
+  runner was updated, §3.7), from its checkpoint of
   <manifest `ts`>; the workspace text; work after that checkpoint may be lost and the interrupted instruction is
   repeated next; when `cancelled_runs` > 0, that number of test runs was cancelled there and is to be started again
   when their results are needed; the work VM sentence.
