@@ -106,6 +106,159 @@
       ],
       "additionalProperties": false
     },
+    "value_none": {
+      "description": "An item without a figure: the database, the log access, the evaluation of the alert rules, and every item that was not measured.",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "value_device": {
+      "description": "Kind `device`.",
+      "type": "object",
+      "properties": {
+        "reasons": {
+          "description": "Every reason of the device's state, as the fleet names them.",
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/code"
+          }
+        },
+        "number": {
+          "description": "The number of the device among those of one name; absent where the name is its own.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "last_seen_at": {
+          "description": "When the device was last seen; only while it is offline.",
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "reasons"
+      ],
+      "additionalProperties": false
+    },
+    "value_hub": {
+      "description": "Kind `hub`.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "commit": {
+          "description": "The commit the hub was built from, or the word the hub has for an unknown one.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "version",
+        "commit"
+      ],
+      "additionalProperties": false
+    },
+    "value_volume": {
+      "description": "Kind `volume`.",
+      "type": "object",
+      "properties": {
+        "used_percent": {
+          "description": "The used share of the data volume in whole percent.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "used_percent"
+      ],
+      "additionalProperties": false
+    },
+    "value_backup": {
+      "description": "Kind `backup` with a good backup.",
+      "type": "object",
+      "properties": {
+        "last_success_at": {
+          "description": "When the last good backup ended.",
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "last_success_at"
+      ],
+      "additionalProperties": false
+    },
+    "value_subscriptions": {
+      "description": "Kind `subscriptions`.",
+      "type": "object",
+      "properties": {
+        "waiting": {
+          "description": "How many subscriptions wait for a login or a check.",
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "waiting"
+      ],
+      "additionalProperties": false
+    },
+    "value_source": {
+      "description": "Kinds `hub_env` and `live_tests` whose line one of several results decides.",
+      "type": "object",
+      "properties": {
+        "result": {
+          "description": "The kind of the result that decides the line.",
+          "$ref": "#/$defs/code"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "value_alert": {
+      "description": "Kind `alert`: a firing series of an alert rule (ADR-4754).",
+      "type": "object",
+      "properties": {
+        "since": {
+          "description": "Since when the series fires.",
+          "$ref": "../common.json#/$defs/time"
+        },
+        "labels": {
+          "description": "What the series is about, for example `device` (its ID).",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "device_name": {
+          "description": "The name of the device `labels.device` for display; null without one.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "more": {
+          "description": "Present where more series of the rule fire than the hub lists one by one.",
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        }
+      },
+      "required": [
+        "since",
+        "labels",
+        "device_name"
+      ],
+      "additionalProperties": false
+    },
     "item": {
       "type": "object",
       "properties": {
@@ -142,8 +295,33 @@
           ]
         },
         "value": {
-          "description": "The figures shown beside the state, by kind (08-monitoring.md section 8).",
-          "type": "object"
+          "description": "The figures shown beside the state, by kind (08-monitoring.md section 8.2): one of the closed forms the writers store. A kind a client does not know has a form it does not read.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/value_none"
+            },
+            {
+              "$ref": "#/$defs/value_device"
+            },
+            {
+              "$ref": "#/$defs/value_hub"
+            },
+            {
+              "$ref": "#/$defs/value_volume"
+            },
+            {
+              "$ref": "#/$defs/value_backup"
+            },
+            {
+              "$ref": "#/$defs/value_subscriptions"
+            },
+            {
+              "$ref": "#/$defs/value_source"
+            },
+            {
+              "$ref": "#/$defs/value_alert"
+            }
+          ]
         },
         "measured_at": {
           "description": "When the state was measured; null while it never was.",
