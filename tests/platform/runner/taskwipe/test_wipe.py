@@ -265,6 +265,9 @@ NOT_PER_TASK = {
     # 20261227132219_workvm_placement_end: a placement without a VM row
     "workvm_placement_end": "the end of a placement the hub has not taken yet, keyed by the placement, no session or"
     " task; the row goes once the hub took it",
+    # 20261231221100_workvm_unheard: keyed by the work VM, whose row takes it along (ON DELETE CASCADE)
+    "workvm_unheard": "a failure of a work VM for its next call, the platform's own sentence; it goes after that call"
+    " and with the VM's row, which the wipe deletes",
     "task_wipe": "the wipe's own row, deleted in the transaction that deletes the task's last rows",
 }
 
