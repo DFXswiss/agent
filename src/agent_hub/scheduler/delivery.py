@@ -26,17 +26,26 @@ suspended for model quota whose wait was lifted while its organization's credit 
 outlives the wait, and only a session that costs credit waits for it), one held back for a move
 (`prompts.HELD_FOR_MOVE`) and an interrupted one.
 
-**When.** The job `scheduler.delivery` measures every `INTERVAL_SECONDS` (`measure`) and keeps the result in the hub
-process (`STATE`, one process serves the hub; nothing is stored, like `agent_hub.health.restarts.STATE`), so a placement
-reads it without a statement. A result older than `FRESH_SECONDS` says nothing: every device then counts as not
-delayed, as before the first measurement.
+**Reports that run behind.** A session whose start the hub has not heard of yet waits for no prompt, so the rows above
+miss a device whose reports reach the hub late: on 2027-01-01 such reports were 1 to 2 hours old, many starts stood in
+`requested` and `vm_ready`, and the placement kept choosing the devices they were on. Such a start really waits, since
+the device creates the session in its VM only once the hub took the report of the VM. The hub sees the delay in the
+newest transition of the device's open sessions: its hub time less its device time
+(`agent_hub.failover.watchdog.report_lag`). `behind` names every connected device whose reports run more than
+`BEHIND_SECONDS` behind.
+
+**When.** The job `scheduler.delivery` measures every `INTERVAL_SECONDS` (`measure`, `behind`) and keeps the result in
+the hub process (`STATE`, one process serves the hub; nothing is stored, like `agent_hub.health.restarts.STATE`), so a
+placement reads it without a statement. A result older than `FRESH_SECONDS` says nothing: every device then counts as
+not delayed, as before the first measurement.
 
 **Two consequences:**
 
 1. **A delayed device takes no new work while another one can** (`agent_hub.scheduler.core`, point 9, reason
    `delayed(<n>)`): `DELAYED_THRESHOLD` or more prompts wait there longer than `SLOW_SECONDS`. One session whose agent
-   hangs is no delay of the runner, so it never takes the device out. The device takes work again by itself with the
-   first measurement after its queue shrank. A device that is the only one is never stopped by it.
+   hangs is no delay of the runner, so it never takes the device out. The same holds for a device whose reports run
+   behind (`behind`, reason `behind(<seconds>s)`). The device takes work again by itself with the first measurement
+   after its queue shrank and its reports are on time. A device that is the only one is never stopped by it.
 2. **An alarm** (`lines`): the hub's textfile names per device how many prompts wait longer than `SLOW_SECONDS` and how
    long the oldest of them waits, on which the alert rule `agent-hub-device-prompts-late` fires. The textfile is
    written once a minute and the rule needs two minutes, so it names the largest figures of the last `ALARM_SECONDS`
@@ -69,6 +78,10 @@ SLOW_SECONDS = 10
 """A prompt that waits longer than this counts: a free device delivers in under 5 seconds (2026-12-26)."""
 DELAYED_THRESHOLD = 3
 """Prompts waiting longer than `SLOW_SECONDS` from which a device takes no new work while another device can."""
+BEHIND_SECONDS = 300
+"""How far the reports of a device may run behind before it takes no new work while another device can: above the 136
+seconds in which nine of ten starts of the slowest devices had their VM on 2027-01-01, so a short burst of reports
+takes no device out."""
 FRESH_SECONDS = 45
 """How long a measurement counts for the placement: three intervals of the job."""
 ALARM_SECONDS = 240
@@ -192,12 +205,14 @@ class Waits:
 
 @dataclass(frozen=True)
 class Measured:
-    """One measurement: the hub's time, the devices with a prompt that waits too long and those where one was delivered
-    too late since the measurement before (`delivered`, for the alarm alone)."""
+    """One measurement: the hub's time, the devices with a prompt that waits too long, those where one was delivered
+    too late since the measurement before (`delivered`, for the alarm alone) and the seconds the reports of a device run
+    behind (`behind`, for the placement alone)."""
 
     at: datetime
     waits: Mapping[str, Waits]
     delivered: Mapping[str, Waits] = field(default_factory=dict)
+    behind: Mapping[str, float] = field(default_factory=dict)
 
     def fresh(self, now: datetime) -> bool:
         """The measurement still counts at `now` (`FRESH_SECONDS`)."""
@@ -246,6 +261,12 @@ class State:
     def counts(self, now: datetime) -> dict[str, int]:
         """How many prompts wait too long per device (`Candidate.prompts_waiting`)."""
         return {device: found.count for device, found in self.waits(now).items()}
+
+    def behind(self, now: datetime) -> Mapping[str, float]:
+        """How many seconds the reports of each device run behind (`Candidate.reports_behind`) while the newest
+        measurement is fresh, else none."""
+        recent = self._recent
+        return recent[-1].behind if recent and recent[-1].fresh(now) else {}
 
 
 STATE = State()
@@ -301,6 +322,15 @@ def measure(connection: Connection, now: datetime, online_after: datetime) -> di
         if began < slow:
             begins.setdefault(device, []).append(began)
     return {device: Waits(len(found), round((now - min(found)).total_seconds(), 3)) for device, found in begins.items()}
+
+
+def behind(connection: Connection, now: datetime, online_after: datetime) -> dict[str, float]:
+    """The connected devices whose reports run more than `BEHIND_SECONDS` behind at the hub's time `now`, each with the
+    seconds (`watchdog.report_lags`, which caps them)."""
+    from agent_hub.failover import watchdog  # noqa: PLC0415 - the failover area imports the scheduler
+
+    lags = watchdog.report_lags(connection, now, online_after)
+    return {device: lag.total_seconds() for device, lag in lags.items() if lag.total_seconds() > BEHIND_SECONDS}
 
 
 def _taken_up(queue: prompts.Routed, state: str, at: datetime) -> prompts.Prompt | None:

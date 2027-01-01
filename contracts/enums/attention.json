@@ -37,7 +37,14 @@
         "wake_undelivered",
         "wake_pending",
         "wake_unknown",
-        "pulls_unheard"
+        "pulls_unheard",
+        "ended_early",
+        "end_unchecked",
+        "result_unread",
+        "pull_missing",
+        "terminal_open",
+        "files_unsaved",
+        "files_unknown"
       ]
     },
     {
@@ -66,6 +73,8 @@
         "pull_late_carry_pending",
         "pull_late_light_missing",
         "pull_late_review2_unread",
+        "pull_many_rounds",
+        "pull_job_again",
         "pull_draft",
         "pull_conflict",
         "pull_checks_red",

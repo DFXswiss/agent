@@ -9,9 +9,10 @@
 - **Leased and fenced**: a claim holds `lease_until` (`LEASE_SECONDS`) and a fresh `claim_id`; every later write of the
   claim matches that `claim_id`, so a worker whose lease ran out and whose request another worker claimed again changes
   nothing and writes nothing. A running request whose lease ran out returns to `queued` with one more attempt.
-- **Revalidated right before the write** (`revalidate`, in this order): a requested cancellation ends it `cancelled`; a
-  freeze puts it back to `queued` without an attempt, also one only the assessment saw (`policy.FROZEN`, `_failed`,
-  ADR-2363); else it ends `refused` with `rights_lost`, `grant_revoked`,
+- **Revalidated right before the write** (`revalidate`, in this order): a requested cancellation ends it `cancelled`,
+  after an attempt only once the hub's facts settled it (`_settle`, `_unsettled_end`: `merged` with their proof, else
+  `cancelled` after `CONFIRM_SECONDS`); a freeze puts it back to `queued` without an attempt, also one only the
+  assessment saw (`policy.FROZEN`, `_failed`, ADR-2363); else it ends `refused` with `rights_lost`, `grant_revoked`,
   `order_ended`, `switch_off`, `opt_out` (a request of auto-merge's paths whose pull request has a link set `off`,
   `requests.PULL_OFF`), `task_closed`, `no_merge_account` or `link_conditions` (only a request the orchestration handed
   over, `requests.coordinator_hold`), `pull_unknown`, `not_open`, `base_mismatch`, `stale_head`,
@@ -118,6 +119,8 @@
   (`release_gate.FACTS_MISSING`) take it out as well, since nothing may be written without them, but refuse nothing
   before their limit (`_facts_limit`): out of the queue it waits for them as above (`facts_pending`).
 - **Audited**: every transition is one `pr.merge_request` row (`requests.audit`).
+- **An end is an event**: once the end of a request is committed, the coordinator's next step of its pull request is due
+  (`requests.note_ended`), so what now holds the merge becomes a job without waiting for a sweep (ADR-3487 point 5).
 - **Outside the core repositories** (switch `pull_records_outside_hub`): a request of the origin `requests.OUTSIDE`
   takes the same claim, checks, assessment and write; only its pull request's facts are the row of
   `hub.pull_record_pull` (`requests.OUTSIDE_PULL` in `_facts`), and the assessor judges it on the hub's own build of
@@ -125,8 +128,10 @@
 
 What stays open between the second check and the write (a cancel, a revoke, a freeze or a merge blocker recorded in that
 moment) is not honoured, nor is a push of the base the hub has not heard of when the write is sent, nor one while the
-request waits in GitHub's merge queue; GitHub's expected head still refuses a moved head. Nothing here runs inside a
-request; every statement is keyed by an index (`20261218170000_merge_requests`).
+request waits in GitHub's merge queue; GitHub's expected head still refuses a moved head. Where the check right before
+the send stops the write, that send never goes out, and a cancel that came meanwhile ends the request, or after an
+attempt leaves it to the hub's facts (`_settle`). Nothing here runs inside a request; every statement is keyed by an
+index (`20261218170000_merge_requests`).
 """
 
 from __future__ import annotations
@@ -565,8 +570,15 @@ def _requeue(
     requests.audit(connection, cast(tuple[Any, ...], done), "requeued", now=now, actor=None, said=told)
 
 
+def _automatic(row: tuple[Any, ...]) -> bool:
+    """The hub asked for this merge by itself on one of auto-merge's paths, so a link set `off` holds it."""
+    return row[ACTOR] is None and row[ORIGIN] in requests.AUTOMATIC
+
+
 def _opted_out(connection: Connection, row: tuple[Any, ...]) -> bool:
-    """Whether any link of the request's pull request is set `off` (`requests.PULL_OFF`)."""
+    """Whether a link of the pull request of an automatic request (`_automatic`) is set `off` (`requests.PULL_OFF`)."""
+    if not _automatic(row):
+        return False
     found = connection.execute(
         f"SELECT {requests.PULL_OFF}", {"org": row[ORG], "repo": row[REPO], "number": row[NUMBER]}
     ).fetchone()
@@ -584,6 +596,8 @@ def _handoff_held(connection: Connection, row: tuple[Any, ...]) -> str | None:
     return requests.coordinator_hold(connection, org=row[ORG], wg=row[WG], repo=row[REPO], number=row[NUMBER])
 
 
+OPT_OUT = "opt_out"
+"""The reason of a request of auto-merge's paths whose pull request has a link set `off` (`_authority`, `_proof`)."""
 OWNER_CHANGED = "owner_changed"
 """The reason of a request whose assessment lifted a merge owner's exemption while that person's authority no longer
 holds the pull request (`_owner_gone`): back to `queued` without an attempt, so its next claim assesses the head again
@@ -623,8 +637,8 @@ def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> s
             return "switch_off"
         if order is not None and connection.execute(_ORDER_OPEN, (order, wg)).fetchone() is None:
             return "order_ended"
-        if row[ORIGIN] in requests.AUTOMATIC and _opted_out(connection, row):
-            return "opt_out"
+        if _opted_out(connection, row):
+            return OPT_OUT
         return _handoff_held(connection, row)
     if row[ORIGIN] == release_text.ORIGIN:
         allowed = rights.can(connection, actor, rights.WG_WRITE, wg_id=wg)
@@ -680,7 +694,25 @@ def revalidate(connection: Connection, row: tuple[Any, ...], now: datetime, asse
 def _settle(
     connection: Connection, row: tuple[Any, ...], reason: str, now: datetime, reasons: tuple[str, ...] = ()
 ) -> str:
-    """Settle the claimed request a check stopped with `reason`; what it came to (`_conclude`)."""
+    """Settle the claimed request a check stopped with `reason`; what it came to (`_conclude`). The request `row` is
+    the one its caller read under the row lock (`_fresh`): a cancel it carries comes first, as in `revalidate`, also
+    where the reason was found before the cancel came - by `_look` before `_out_of_queue`, or by the check right before
+    the send (`_proof`, `_proof_lost`). Without an attempt no write of it can have merged - this claim sent nothing, or
+    only what GitHub definitely refused (a merge call it refused for its merge queue or for the permission `workflows`
+    before the check of the next send stopped it, `github_writer._answered`) -, so it ends `cancelled`, as the check
+    would have ended it. With an attempt (`_hides`) an earlier write may merge, or a person merge by hand, after this
+    claim read GitHub's answer (`_retried`), and that merge may be the very reason the send was stopped: the hub's
+    facts settle it (`_unsettled_end`; Review 1 of #4907) - `merged` with the proof (`PROVEN`, which the caller ends
+    with `_proven`), else it waits for them as every request a cancel stops after an attempt. So does one whose check
+    saw the cancel itself (`reason` `cancelled`): GitHub's answer this claim read says nothing of the earlier write
+    landing after it, and before the hub's reader learns of that merge its row cannot show it (follow-up of #4907,
+    point 1; before, it ended `cancelled` at once for good). Before the follow-up of #4837 (point 1), a freeze, an
+    exemption that went or facts that moved put the request back to `queued` with its mark, and without a writer and
+    without proof it never ended."""
+    if row[CANCEL]:
+        if _hides(row):
+            return _unsettled_end(connection, row, now, MERGE_UNCONFIRMED, begins=True)
+        reason = "cancelled"
     if reason == REQUEUED:
         _requeue(connection, row, reason, now, attempt=False)
         return reason
@@ -960,6 +992,15 @@ def _base_moved(pool: Pool, now: datetime, row: tuple[Any, ...]) -> None:
     keys["every"] = light.platform_runs(str(row[REPO]))
     with pool.connection() as connection, connection.transaction():
         connection.execute(_BASE_MOVED, keys)
+    _facts_outdated()
+
+
+def _facts_outdated() -> None:
+    """After the commit of what made kept facts old: their pages show at once that the hub reads them again
+    (`agent_hub.pulls.told.outdated`, KONZEPT E-105)."""
+    from agent_hub.pulls import told  # noqa: PLC0415 - the pulls area imports auto-merge, which imports this area
+
+    told.outdated()
 
 
 def _merged(
@@ -1171,6 +1212,22 @@ def _cleared(
     conditions on rules documents (`_rules`, ADR-4767), which are asked here whatever the assessment said. Last of all
     the kept facts must still be the ones assessed and still decide (`_facts_moved`): else nothing of the head failed,
     and the request waits for the next build of them (`_facts_gone`)."""
+    settled = _cleared_now(pool, clock, row, assessor, assessment, assessed=assessed)
+    if settled == policy.REVIEW_PENDING:
+        _facts_outdated()  # the wait may have asked for facts anew (`release_review.reread`)
+    return settled
+
+
+def _cleared_now(
+    pool: Pool,
+    clock: Callable[[], datetime],
+    row: tuple[Any, ...],
+    assessor: Assessor,
+    assessment: Assessment | None,
+    *,
+    assessed: Assessment | None = None,
+) -> str | None:
+    """`_cleared` in its one transaction."""
     with pool.connection() as connection, connection.transaction():
         now = clock()
         fresh = _fresh(connection, row)
@@ -1218,11 +1275,23 @@ def _exhausted(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) 
     head. The end keeps the reason the request waited with (the claim leaves it) where that says only that GitHub did
     not answer (`requests.PASSING_ENDS`): `UNCLEAR` after its last write, `READ_FAILED` where the reads before this one
     failed, so the automatic merge counts neither against the head. Else it is `attempts_exhausted`: a merge queue that
-    dropped it, or workers that stopped."""
-    reason = str(row[REASON]) if row[REASON] in requests.PASSING_ENDS else "attempts_exhausted"
+    dropped it, or workers that stopped. The last counted attempt alone names the end: two drops of the merge queue and
+    then one failed read (`_unread`) end `read_failed` and are not counted, although GitHub dropped the head twice.
+    The cancel is read from the request as it stands now (`_fresh`), not from the claim, as in `_unread`: one that came
+    while that read ran stops the request, which waits for the hub's facts (`_unsettled_end`: `merged` with them,
+    `cancelled` after `CONFIRM_SECONDS`) - before, it ended `failed` with a reason the automatic merge does not count,
+    which ordered the cancelled head again (Review 2 of #4825)."""
     with pool.connection() as connection, connection.transaction():
-        ended = _end(connection, row, "failed", reason, clock())
-    return reason if ended else "lost"
+        now = clock()
+        fresh = _fresh(connection, row)
+        if fresh is None:
+            return "lost"
+        if fresh[CANCEL]:
+            ended = _unsettled_end(connection, fresh, now, MERGE_UNCONFIRMED, begins=True)
+        else:
+            ended = str(fresh[REASON]) if fresh[REASON] in requests.PASSING_ENDS else "attempts_exhausted"
+            _end(connection, fresh, "failed", ended, now)
+    return _proven(pool, clock, row, ended)
 
 
 def _wait_in_queue(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> str:
@@ -1313,13 +1382,18 @@ def _scope_end(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) 
 
 
 def _unwritten(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> str:
-    """Back to `queued` without an attempt, looked at again after `RECHECK_SECONDS` (`_back`, `UNWRITTEN`); a request a
-    cancel marked after an attempt waits for the hub's facts instead, and their proof ends it `merged` (`_proven`)."""
+    """A retried request whose read could not begin (`_retried`, `SCOPE_UNKNOWN`): back to `queued` without an attempt,
+    looked at again after `RECHECK_SECONDS` (`_back`, `UNWRITTEN`). A reason that says GitHub did not answer
+    (`requests.PASSING_ENDS`) stays, with its longer wait (`_LONGER`): nothing was learned since, and at the third
+    attempt the next read ends the request with it (`_exhausted`), where `UNWRITTEN` made it `attempts_exhausted` and
+    counted a restart of the hub during an outage against the head. A request a cancel marked after an attempt waits for
+    the hub's facts instead, and their proof ends it `merged` (`_proven`)."""
     with pool.connection() as connection, connection.transaction():
         fresh = _fresh(connection, row)
         if fresh is None:
             return "lost"
-        ended = _back(connection, fresh, Written(UNWRITTEN), clock())
+        reason = str(fresh[REASON]) if fresh[REASON] in requests.PASSING_ENDS else UNWRITTEN
+        ended = _back(connection, fresh, Written(UNWRITTEN), clock(), unwritten=reason)
     return _proven(pool, clock, row, ended)
 
 
@@ -1373,8 +1447,10 @@ def _out_of_queue(
             return "lost"
         out = cast(tuple[Any, ...], _update(connection, fresh, "enqueued_at = NULL", ()))
         now = clock()
-        if reason == release_gate.FACTS_MISSING and cast(datetime, out[CREATED]) > now - timedelta(
-            seconds=_facts_limit(connection, out)
+        if (
+            reason == release_gate.FACTS_MISSING
+            and not out[CANCEL]  # a cancel that came after the look ends it (`_settle`)
+            and cast(datetime, out[CREATED]) > now - timedelta(seconds=_facts_limit(connection, out))
         ):
             reason = policy.FACTS_PENDING
             _wait_queued(connection, out, now, reason)
@@ -1470,22 +1546,31 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
 def _based(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor) -> str | None:
     """What the base holds back (`basetake.judge`), the last check before the write: None when the merge follows, else
     the reason the request ends or waits with. An ordered merge of the base into the head is committed with the request
-    already back in the queue, and only then sent (`_take_base`)."""
+    already back in the queue, and only then sent (`_take_base`). A cancel that came after the second check is read
+    here, under the row lock and before the base is judged, and settled as `_settle` settles it: `cancelled` without
+    an attempt, since nothing was sent, else the wait for the hub's facts (`_unsettled_end`). Before (review of #4997,
+    point 2), `_wait_based` put it back to `queued` with its mark, and without a writer no pass ended it."""
     if not basetake.applies(row):
         return None
+    found:basetake.Found | None = None
     with pool.connection() as connection, connection.transaction():
         fresh = _fresh(connection, row)
         if fresh is None:
             return "lost"
         now = clock()
-        found = basetake.judge(connection, fresh, now)
-        if found is None:
-            return None
-        ended = found.reason
-        if ended in basetake.WAITS or ended == policy.FACTS_PENDING:
-            _wait_based(connection, fresh, now, found)
+        if fresh[CANCEL]:  # the row lock is taken, the audit lock comes last in `_settle` (note 13)
+            ended = _settle(connection, fresh, "cancelled", now)
         else:
-            ended = _conclude(connection, fresh, "refused", ended, now)
+            found = basetake.judge(connection, fresh, now)
+            if found is None:
+                return None
+            ended = found.reason
+            if ended in basetake.WAITS or ended == policy.FACTS_PENDING:
+                _wait_based(connection, fresh, now, found)
+            else:
+                ended = _conclude(connection, fresh, "refused", ended, now)
+    if found is None:
+        return _proven(pool, clock, row, ended)  # `merged` where the hub's facts prove it (`PROVEN`)
     if found.reason in basetake.WAITS or found.reason == policy.FACTS_PENDING:
         basewait.waits()
     if found.again is not None:
@@ -1617,9 +1702,9 @@ def _write(
     check = _proof(pool, clock, row, assessment)
     try:
         written = writer.merge(replace(scoped(pool, row), check=check), cast(str, assessment.method))
-    except ProofLost as lost:  # nothing was sent: assessed again, or refused for a rules document (`_proof_lost`)
+    except ProofLost as lost:  # that send never went out: settled as `_proof_lost` decides (`_settle`)
         return _proven(pool, clock, row, _proof_lost(pool, clock, row, str(lost)))
-    except WriterError:  # the writer could not begin (its token did not come): nothing was written
+    except WriterError:  # its token did not come: nothing sent, or only what GitHub definitely refused (`_back`)
         written = Written(UNWRITTEN)
     return _record(pool, clock, row, written)
 
@@ -1629,7 +1714,9 @@ def _proof(
 ) -> Callable[[], None]:
     """The check of what a write rests on, which the writer calls right before every send of the merge write
     (`Pinned.check`, follow-up of #4526, point S4): the conditions on rules documents, of every write (`_rules`,
-    ADR-4767), a merge owner's exemption the assessment lifted (`_owner_gone`:
+    ADR-4767), for a merge the hub asked for by itself that no link of the pull request is set `off` (`_opted_out`,
+    Review 2 of #4723: the setting may come while the writer fetches its token or renews it after a `401`), a merge
+    owner's exemption the assessment lifted (`_owner_gone`:
     `owners.holds`, with the age of the newest kept read of the default branch, `heads.expire`) and the kept facts it
     judged (`_facts_moved`, #4601: a push of the base may arrive while the writer fetches its token) in a transaction
     of its own, committed before the send, so no lock and no transaction is held across the network call and GitHub is
@@ -1641,6 +1728,8 @@ def _proof(
             lost = _rules(connection, row, now)
             if lost is not None:
                 pass  # refused, whatever else moved (`_proof_lost`)
+            elif _opted_out(connection, row):
+                lost = OPT_OUT
             elif assessment.owned and _owner_gone(connection, row, True, now):
                 lost = OWNER_CHANGED
             elif _facts_moved(connection, row, assessment.generation, now):
@@ -1654,8 +1743,8 @@ def _proof(
 def _proof_lost(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], reason: str) -> str:
     """Settle a request whose check right before the send failed (`_proof`), as `_cleared` does: back to `queued`
     without an attempt, for `OWNER_CHANGED` also without the exemption (`_settle`), for facts that moved to wait for
-    the next build of them (`_facts_gone`); refused `FAILED` with the condition on rules documents that holds it
-    (`rulesrelease.REASONS`)."""
+    the next build of them (`_facts_gone`); refused for a link set `off` (`OPT_OUT`), and refused `FAILED` with the
+    condition on rules documents that holds it (`rulesrelease.REASONS`)."""
     with pool.connection() as connection, connection.transaction():
         fresh = _fresh(connection, row)
         if fresh is None:
@@ -1848,17 +1937,26 @@ def _proven(
     return _confirmed(pool, clock, row, told=told, begins=True) if ended == PROVEN else ended
 
 
-def _back(connection: Connection, fresh: tuple[Any, ...], written: Written, now: datetime) -> str:
+def _back(
+    connection: Connection, fresh: tuple[Any, ...], written: Written, now: datetime, *, unwritten: str = UNWRITTEN
+) -> str:
     """Back to `queued` after a write that merged nothing yet (`_record`): enqueued - also an enqueue GitHub may have
-    taken (`code` `unclear`), looked at again -, not begun (`UNWRITTEN`, no attempt) or unclear (one more attempt). An
+    taken (`code` `unclear`), looked at again -, not begun (`UNWRITTEN`, no attempt, with the reason `unwritten`, which
+    a read that could not begin keeps, `_unwritten`) or unclear (one more attempt). An
     unclear answer to a request a cancel marked while it ran is no retry: its write may have merged, so it counts the
     attempt and waits for the hub's facts as a cancel after an attempt makes it (`_unsettled_end`; follow-up of #4452,
     point 2) - `PROVEN` where they prove the merge, which the caller ends `merged` (`_proven`). So does a retry a
     cancel marked whose writer could not begin (`UNWRITTEN`, also `SCOPE_UNKNOWN` of its read, `_unwritten`): before, it
     went back without looking at the cancel, and the next claim read GitHub before the cancel again, so a scope that
-    stayed unknown held it open for ever (follow-up of #4452, point 4 of the second analysis)."""
-    if written.outcome == UNWRITTEN and fresh[CANCEL] and int(fresh[ATTEMPTS]) > 0:
-        return _unsettled_end(connection, fresh, now, MERGE_UNCONFIRMED, begins=True)
+    stayed unknown held it open for ever (follow-up of #4452, point 4 of the second analysis). A first write a cancel
+    marked whose writer could not begin ends `cancelled`: no attempt before, and this claim sent nothing, or only what
+    GitHub definitely refused (`_settle`), so no write of it can have merged; before the follow-up of #4907 (point 2) it
+    went back as `writer_unavailable` with its mark, and without a writer it never ended."""
+    if written.outcome == UNWRITTEN and fresh[CANCEL]:
+        if int(fresh[ATTEMPTS]) > 0:
+            return _unsettled_end(connection, fresh, now, MERGE_UNCONFIRMED, begins=True)
+        _end(connection, fresh, "cancelled", "cancelled", now)
+        return "cancelled"
     if written.outcome == ENQUEUED:
         done = _update(
             connection,
@@ -1875,10 +1973,10 @@ def _back(connection: Connection, fresh: tuple[Any, ...], written: Written, now:
             connection,
             fresh,
             "state = 'queued', reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, looked_at = %s",
-            (UNWRITTEN, now, now),
+            (unwritten, now, now),
         )
         requests.audit(connection, cast(tuple[Any, ...], done), "requeued", now=now, actor=None)
-        return UNWRITTEN
+        return unwritten
     if fresh[CANCEL]:  # a cancel marked it while it ran, and the write just sent may have merged: it waits for facts
         stopped = _update(connection, fresh, "attempts = least(attempts + 1, 10)", ())
         return _unsettled_end(connection, cast(tuple[Any, ...], stopped), now, MERGE_UNCONFIRMED, told=said(written))
@@ -1921,6 +2019,7 @@ def _settle_waiting(pool: Pool, clock: Callable[[], datetime]) -> int:
             _confirmed(pool, clock, claimed)
         except Exception:  # one request's failure never stops the pass; `_EXPIRED` keeps its waiting reason
             LOG.exception("merging.execute waiting request failed")
+        requests.note_ended(pool, claimed[ID])
         moved += 1
     return moved
 
@@ -1953,6 +2052,7 @@ def _settle_tried(pool: Pool, clock: Callable[[], datetime]) -> int:
         except Exception:  # one request's failure never stops the pass; its lease returns it to the queue
             LOG.exception("merging.execute proven request failed")
             continue
+        requests.note_ended(pool, claimed[ID])
         moved += ended == "merged"  # a claim fenced meanwhile (`lost`) or a failure carried nothing to a new state
     return moved
 
@@ -2041,6 +2141,8 @@ def run_pass(
             except Exception:  # one request's failure never stops the pass; its lease returns it to the queue
                 LOG.exception("merging.execute request failed")
                 break
+            finally:  # every claimed request, also one whose run failed after its end was committed
+                requests.note_ended(pool, claimed[ID])
             if not _goes_on(claimed, ended):
                 break
     return moved

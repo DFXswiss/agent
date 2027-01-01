@@ -177,6 +177,8 @@
       "BYPASS_KEEP_S": "transport",
       "Controller._ask_retry": "transport",
       "LEFT_KEEP_S": "transport",
+      "RELEASE_WAIT_MAX_S": "transport",
+      "RELEASE_WAIT_S": "transport",
       "RUNNER_ANSWER_S": "transport",
       "RUNNER_SLOW_ANSWER_S": "transport",
       "UNJUDGED_KEEP_S": "transport"
@@ -187,11 +189,7 @@
     "agent_runner.ci.github": {
       "ASK_S": "transport",
       "AppGitHub.gate_due.read": "format",
-      "GATE_RUN_CREATED_S": "transport",
-      "GIVEN_UP_S": "transport",
-      "LATE_S": "transport",
-      "SETTLED_S": "transport",
-      "SKEW_S": "transport"
+      "GATE_RUN_CREATED_S": "transport"
     },
     "agent_runner.ci.keep": {
       "rank": "format"

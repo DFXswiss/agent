@@ -161,7 +161,7 @@ test('the situations show one overview of all tasks, each counted once, a tile l
   await showTile(page, 'stuck');
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/situation\\?show=stuck$`));
   await expect(titles(page, 'situation:stuck')).toHaveText([CRASH]);
-  await explains(page, 'home.situation.info', 'Failed – somebody has to give it a push');
+  await explains(page, 'home.situation.info', 'Failed, or not known to be finished – somebody has to look at it');
   await expect(page.getByTestId('attention.group.situation:answer')).toHaveCount(0);
   expect(await layoutProblems(page)).toEqual([]);
   await showTile(page, 'result');

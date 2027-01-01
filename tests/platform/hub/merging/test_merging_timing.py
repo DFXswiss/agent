@@ -574,6 +574,8 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
         "requests._GIVES_WAY": (requests._GIVES_WAY, (MEASURED_REQUEST,)),
         "requests._REFUSED_NOW": (requests._REFUSED_NOW, ("act_refused", "act_refused", now, now, MEASURED_REQUEST)),
         "requests._HIDES": (requests._HIDES, (now, MEASURED_REQUEST)),
+        # after each claimed request and each cancel (`requests.note_ended`)
+        "requests._ENDED_PULL": (requests._ENDED_PULL, (MEASURED_REQUEST,)),
         "mergepolicy.engine._ROW": (merge_engine._ROW, (MEASURED_REQUEST,)),
         # the same read with the review columns, while the switch `records_decide` is on
         "mergepolicy.engine._ROW_RECORDED": (merge_engine._ROW_RECORDED, (MEASURED_REQUEST,)),

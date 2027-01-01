@@ -1,2 +1,0 @@
-6d40282f,2026-12-29T16:08:50.032Z,3.8,,POST /v1/workgroups/{wg}/merge-requests
-6d40282f,2026-12-29T16:08:59.247Z,5.4,,POST /v1/workgroups/{wg}/merge-requests/{request}/cancel

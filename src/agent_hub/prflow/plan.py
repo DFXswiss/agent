@@ -265,6 +265,9 @@ class Assessment:
     """A red light run of the head may be re-run (ADR-1467 §3: below its third attempt, not held, not the failure of an
     older head, not cancelled by somebody); the facts say so only where their triage names runs to re-run
     (`facts.assessment_of`). For a run still going the live job waits (`runs.going`)."""
+    light_reruns: tuple[int, ...] = ()
+    """GitHub's IDs of the workflow runs the triage names to re-run: a re-run takes no other red run of the head, such
+    as the failure of an older head beside them (`runs.rerun`), and none while this is empty."""
     light_rerun_waits: bool = False
     """A red run of the head is still going, so its triage names no run to re-run yet (`coordinator.checks`, "Going"):
     neither a re-run nor the fix is planned before it ended."""

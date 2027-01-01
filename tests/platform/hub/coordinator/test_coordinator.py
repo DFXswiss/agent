@@ -90,9 +90,10 @@ def _session(ops: Ops, session: str, state: str) -> None:
     ops.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
 
 
-def _tied(ops: Ops, task: str) -> str:
+def _tied(ops: Ops, task: str, at: datetime | None = None) -> str:
     """A listed repository of the hub's state and the task's link by the title to its pull request `NUMBER`, which the
-    reader has not read yet (ADR-1137)."""
+    reader has not read yet (ADR-1137); the link is of `at`, by default of the database's time. No test can move it
+    later: `hub.core_pull_task` is append-only."""
     repo = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
@@ -103,12 +104,13 @@ def _tied(ops: Ops, task: str) -> str:
     )
     ops.desk.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) VALUES (%s, %s, %s, %s, %s,"
-        " 'title', now())",
+        " 'title', coalesce(%s::timestamptz, now()))",
         str(uuid7()),
         ops.desk.org,
         repo,
         NUMBER,
         task,
+        at,
     )
     return repo
 
@@ -993,7 +995,7 @@ def test_the_wake_leaves_a_held_or_closed_task(ops: Ops) -> None:
         row = lock_task(connection, task)
         assert row is not None
         online = ops.hub.app.state.hub.config.device_online_seconds
-        started: dict[str, Any] = {"wait": timedelta(), "online_seconds": online, "effects": Effects()}
+        started: dict[str, Any] = {"wait": timedelta(), "online_seconds": online, "effects": Effects(), "leads": False}
         kept = store.wake(connection, row, state, later, **started)
     assert kept == state  # a closed task: nothing starts
     assert len(_main_sessions(ops, task)) == 1
@@ -1026,7 +1028,7 @@ def test_the_wake_reads_the_session_again_under_its_locks(ops: Ops) -> None:
         row = lock_task(connection, task)
         assert row is not None
         online = ops.hub.app.state.hub.config.device_online_seconds
-        started: dict[str, Any] = {"wait": timedelta(), "online_seconds": online, "effects": Effects()}
+        started: dict[str, Any] = {"wait": timedelta(), "online_seconds": online, "effects": Effects(), "leads": False}
         kept = store.wake(connection, row, state, later, **started)
     assert kept == state  # the person's session is the newest: nothing starts
     assert [found[0] for found in _main_sessions(ops, task)] == [session, newer]
