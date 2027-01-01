@@ -308,7 +308,7 @@ def allow(*keys: Authenticator) -> None:
     found = trust.current()
     if found is not None:
         added = found.fingerprints | {fingerprint_of(key) for key in keys}
-        trust.install(trust.Trust(found.target, found.device_key, frozenset(added)))
+        trust.install(replace(found, fingerprints=frozenset(added)))  # the listed keys of agents stay (ADR-5312)
 
 
 def withdraw(*keys: Authenticator) -> None:
@@ -316,7 +316,7 @@ def withdraw(*keys: Authenticator) -> None:
     found = trust.current()
     assert found is not None
     kept = found.fingerprints - {fingerprint_of(key) for key in keys}
-    trust.install(trust.Trust(found.target, found.device_key, frozenset(kept)))
+    trust.install(replace(found, fingerprints=frozenset(kept)))
 
 
 def allowed_signers_line(key: Authenticator, namespaces: str = "dfx-deploy-prd") -> str:
