@@ -44,6 +44,8 @@ device has ended it (`agent_hub.measuring.place`). It joins those the job gave u
 may still run when the hub gives up the repetition. A job without a started VM keeps what it had."""
 _LATE = "(r.created_at <= CASE WHEN j.kind = %(enter)s THEN %(entered)s ELSE %(measured)s END)"
 """Whether the run `r` of the job `j` is past its last limit (`_limits`): such a job is ended and never placed."""
+_FIRST = "(text_base IS NOT NULL OR text_again_at IS NULL)"
+"""Whether GitHub takes the text of the run's commit for the first time (`told`)."""
 
 
 @dataclass(frozen=True)
@@ -427,14 +429,15 @@ def told(connection: Connection, run_id: UUID, commit_sha: str, now: datetime, a
     """GitHub took the text of this commit of the run. The first time it is kept, to be sent once more from `again` on:
     a pass that was overtaken may have an older text under way, which GitHub would keep when it arrives last. Once that
     time came and it was sent again, nothing is open any more; before that, a second pass with the same text changes
-    nothing."""
+    nothing. It is the first time while `text_base` is kept, also beside a time an earlier commit left
+    (`dfx_app.pending.OPEN`)."""
     connection.execute(
         "UPDATE hub.measuring_run SET text_base = NULL,"
-        " text_sha = CASE WHEN text_again_at IS NULL THEN text_sha END,"
-        " open_text = CASE WHEN text_again_at IS NULL THEN open_text END,"
-        " text_again_at = CASE WHEN text_again_at IS NULL THEN %s::timestamptz END"
+        f" text_sha = CASE WHEN {_FIRST} THEN text_sha END,"
+        f" open_text = CASE WHEN {_FIRST} THEN open_text END,"
+        f" text_again_at = CASE WHEN {_FIRST} THEN %s::timestamptz END"
         " WHERE id = %s AND commit_sha = %s AND text_sha = commit_sha"
-        " AND (text_again_at IS NULL OR text_again_at <= %s)",
+        f" AND ({_FIRST} OR text_again_at <= %s)",
         (again, run_id, commit_sha, now),
     )
 

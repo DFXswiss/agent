@@ -1994,7 +1994,9 @@ class ScopedClient:
             self._check_pending(recovery)
         elif method != "GET":
             self._check_write(method, rest, json)
-        answer = self._sent(method, path, json=json, params=params, etag=etag if method == "GET" else None)
+        answer = self._sent(
+            method, path, json=json, params=params, etag=etag if method == "GET" else None, recovery=recovery
+        )
         if self.operation.name == "measuring.results":
             self._results.took(method, rest, answer.status, answer.data)
         if recovery is not None:
@@ -2030,10 +2032,13 @@ class ScopedClient:
         json: Any = None,
         params: Mapping[str, str | int] | None = None,
         etag: str | None = None,
+        recovery: results.Recovery | None = None,
     ) -> Answer:
         """One request with the token of the client's key. GitHub carries out nothing of a request it answers with
         `401`: the token is dropped and the same request sent once more with a new one, as the merge writer does
-        (`agent_hub.merging.github_writer`); a second `401` is `unauthorized`."""
+        (`agent_hub.merging.github_writer`); a second `401` is `unauthorized`. The write of a `recovery` is sent once
+        more only when the hub's record still names it as pending after the new token is there: the refused request and
+        the mint take time, in which another pass may have kept a newer commit."""
         provider = self._provider
         for last in (False, True):
             try:
@@ -2041,6 +2046,8 @@ class ScopedClient:
             except DfxAppError as error:  # whatever happened to the mint, nothing of this request was carried out
                 error.unsent = True
                 raise
+            if last and recovery is not None:
+                self._check_pending(recovery)
             status, headers, body = provider._send(
                 method,
                 path,

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -361,6 +362,42 @@ def test_a_refresh_that_is_not_pending_any_more_gets_no_further_write(
     runs.commit = ENTERED
     assert [writes(client, REF, MOVED), writes(client, "pulls/7", TEXT)] == ["body_refused"] * 2
     assert len(github.requests()) == moved
+
+
+@pytest.mark.parametrize("now", [ENTERED, None, OTHER])
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_write_answered_with_401_goes_once_more_only_while_the_refresh_is_pending(
+    key: rsa.RSAPrivateKey, moved: bool, now: str | None
+) -> None:
+    """The record changes while the provider takes the new token: the repeated write asks it again, and a refused one
+    ends the authorization like every other."""
+    github, runs, refused = taking(), Runs(), list[str]()
+    step, body = ("pulls/7", TEXT) if moved else (REF, MOVED)
+    path = f"/repos/DFXswiss/agent/{step}"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == path and not refused:
+            refused.append(request.headers["authorization"])
+            return httpx.Response(401, json={"message": "Bad credentials"})
+        if refused and request.url.path.endswith("/access_tokens"):
+            runs.commit = now
+        return github.handler(request)
+
+    held = provider(github, key, pending=runs, transport=httpx.MockTransport(handler))
+    client = held.role("coordinator").client("measuring.results", "DFXswiss/agent", tenant=TENANT)
+    client.recover(ENTERED, 7)
+    if moved:
+        assert writes(client, REF, MOVED) == ""
+    github.calls.clear()
+    assert writes(client, step, body) == ("" if now == ENTERED else "recovery_refused")
+    sent = github.requests()
+    assert [call.path for call in sent] == ([path] if now == ENTERED else [])
+    assert len(refused) == 1
+    assert refused[0] not in {call.authorization for call in sent}
+    if now != ENTERED:
+        runs.commit = ENTERED
+        assert [writes(client, REF, MOVED), writes(client, "pulls/7", TEXT)] == ["body_refused"] * 2
+        assert github.requests() == []
 
 
 @pytest.mark.parametrize("moved", [False, True])
