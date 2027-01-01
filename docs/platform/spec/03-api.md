@@ -6151,12 +6151,13 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     `kind` and `state` are open codes: a client shows one it does not know with a neutral word.
     The frame `platform_operations` (§5) says when to read again; no client asks at an interval.
     An unknown `order` and a `limit` outside its bounds are `400 request_invalid`.
-- Method and path: `POST /v1/platform/operations/search` **(new, ADR-4753)** `{q, order?, limit?, kinds?, states?, rules?}`
+- Method and path: `POST /v1/platform/operations/search` **(new, ADR-4753)** `{q, numbered?, order?, limit?, kinds?, states?, rules?}`
   - Auth, right: browser, `platform:admin`, refused as above
   - Answer: as `GET /v1/platform/operations` over the items that fit the search, chosen among all stored ones before `limit` cuts; `truncated` when more of them fit, `summary` stays that of all items.
     An item fits when its name, or the device or a label of an alert, holds `q` whatever its case, or when its kind, its state or its alert rule is among `kinds`, `states` and `rules`.
     The labels `device`, `scope` and `statement`, which the page does not show, do not count.
     Items of one name carry a number (`value.number`): `q` that is this number, or the name followed by it, finds that one item.
+    A `q` that reads like the client's label of such an item comes in this form as `numbered` too, at most 128 characters that end with a digit; a hit of either counts, for an item may be named just like the label.
     The state `quiet` stands for the line `alerts` in its state `ok`, which the page says in words of its own; `ok` does not find that line.
     These are the codes whose words in the reader's language hold the text, which only the client knows; at most 200 each.
     `q` has 1 to 128 characters, no control character and not blanks alone; anything malformed is `400 request_invalid` with its pointer.
