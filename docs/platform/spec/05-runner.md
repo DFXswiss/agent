@@ -5858,6 +5858,13 @@ Pipeline for every `request_operation`:
    A repository the App is not installed on is `repo_not_accessible` with the next step `install_app`
    (`<web>/apps/<slug>/installations/new`): held in a pre-check like every access refusal, the failure's message in an
    executor.
+   Only a `404` of `GET /repos/{r}/installation` says so (`app.AppTokens.located`): when GitHub refuses the mint for the repository, or no longer knows the installation the record names, the runner asks there first.
+   The one exception is `github.release_review`, which reads nothing at GitHub (`ops.write_client`): a refused mint is its `review_not_connected`.
+   Another installation GitHub names is used; an installation it names but mints no token for, and a lookup that fails for the moment, are failures of the moment (`upstream_error`, held as `github_unavailable` in a pre-check).
+   **A renamed repository.**
+   GitHub answers a former name with a redirect (`301`, a write `307`), which the runner does not follow, since the workgroup's list and the hub's rules go by the name.
+   With every kind of connection the operation is refused at once with `repo_not_accessible` and the request to use the current name (`reach.renamed`): without a next step for a person and never held.
+   A redirect of a request for one issue, branch or commit (which a branch may name) does not count (`client.moved_repo`): GitHub also redirects a transferred issue and a renamed branch, so that stays an ordinary failure.
    The account check of ADR-078 section 4 is `GET /app` with the JWT naming the record's `app_id`, once per record
    version.
    An App record counts as a signer (FIX-03): `keyed` lists it, `may_write` is its installation's

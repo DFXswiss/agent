@@ -346,7 +346,7 @@ from agent_hub.personacts import rulesops
 from agent_hub.profiles import model as profile_model
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.device_state import device_json
-from agent_hub.records import contained, notes, outside, review
+from agent_hub.records import contained, notes, outside, outside_hold, review
 from agent_hub.records import operations as todo_ops
 from agent_hub.scheduler import settings
 from agent_hub.sessions.derive import CLOSED, FINAL
@@ -2293,6 +2293,8 @@ def _answer_work(
         # H3e (WP-29b): the hub's own writer marks the draft ready (`agent_hub.prflow.ready`); the device writes nothing
         if readying.record(connection, decided.readied, decided.operation, now):
             outcome.body.update(readying.answer(request.type, request.ready_target))
+            if decided.readied is not None and decided.readied.outside is not None:
+                outside_hold.tell(connection, outcome.effects)  # a new Ready ends the hold of a refused one
         # H3f: the review record and its findings (nothing compares it with a review comment) and, with
         # `records_decide`, its review row and columns (the answer's field is `review_records.field` of the outcome)
         review_records.record(connection, decided.recorded, switches=switches, now=now, effects=outcome.effects)
