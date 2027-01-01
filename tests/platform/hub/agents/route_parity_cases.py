@@ -13,10 +13,12 @@ from dataclasses import dataclass
 from datetime import timedelta
 from uuid import UUID
 
+from agent_hub.crypto.agent import sign_fresh
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import LOG_POLICY
 from tests.platform.hub import subscription_addresses
+from tests.platform.hub.agents import test_renewal as renewal_suite
 from tests.platform.hub.agents.route_parity_stage import Side, Stage
 from tests.platform.hub.agents.route_parity_table import Role
 from tests.platform.hub.agents.support import stored_agent
@@ -115,6 +117,26 @@ def automation_actor(stage: Stage) -> None:
     automation.run(tasks)
     actor.browser.post(f"/v1/tasks/{ident}/close", json={})
     automation.run(tasks)
+
+
+@case("writer")
+def agent_renewal(stage: Stage) -> None:
+    """The renewal of an agent's full access (ADR-4880). Nobody's request makes one: it carries the signatures of the
+    person's identity and of a browser signed in with the person's passkey, and the person or the person's agent hands
+    it in with the same answer."""
+    person, agent = stage.person, stage.agent
+    signer = renewal_suite.signed_in(stage.hub, person.id)
+    renewal = sign_fresh(
+        person.identity.sig,
+        signer.session,
+        signer.certificate,
+        agent_id=agent.id,
+        agent_sig=agent.identity.sig_public(),
+        gen=1,
+        issued_at=stage.hub.clock(),
+        user_id=person.id,
+    )
+    stage.actor.browser.put(f"/v1/me/agents/{agent.id}/renewal", json=renewal)
 
 
 @case("writer", session_refused=True)
