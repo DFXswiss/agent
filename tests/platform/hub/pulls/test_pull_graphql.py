@@ -564,10 +564,10 @@ def stale(scene: list[Listed], model: Model, twin: Model, found: reader.Reader) 
 
 def test_the_stored_ci_becomes_the_one_github_s_runs_give_with_one_read_more_than_develop_s_rule() -> None:
     """Reviews of #4709: once GitHub's answer stops changing, the stored CI becomes the one it gives, in every scene,
-    with and without the memory of the read before, also after a stale answer that followed the delivery. The reads of
-    eight reconciliations are at most those of develop's rule and one more. A new run that is delivered and that GitHub
-    never lists orders at most three reads where develop's rule orders none from the same rows; where it leaves no row
-    that gives the CI, develop's rule itself goes on reading (`Stored.miscounted`), which is counted apart."""
+    with and without the memory of the read before, also after a stale answer that followed the delivery. Of the reads of
+    eight reconciliations at most one is none that develop's rule orders from the same rows, and at most three after a
+    new run that is delivered and that GitHub never lists. Where a read leaves no row that gives the CI, develop's rule
+    itself goes on reading (`Stored.miscounted`): that is no read of this rule."""
     found = reader.Reader(None)
     played = more = beyond = 0
     wrong: list[str] = []
@@ -577,8 +577,7 @@ def test_the_stored_ci_becomes_the_one_github_s_runs_give_with_one_read_more_tha
         least = int(unlisted and step == "a new run" and model.ci != "success")
         (reads, extra), (develop, _) = model.reads(found), twin.reads(None)
         played, more, beyond = played + 1, more + (reads > develop), beyond + (reads > develop + 3)
-        within = extra <= 3 if unlisted else reads <= develop + 1
-        if reads < least or not within or model.ci != model.given():
+        if reads < least or extra > (3 if unlisted else 1) or model.ci != model.given():
             runs = [(run.github_id, run.workflow, run.conclusion, first) for run, first in scene]
             wrong.append(f"{step}: {runs}: {reads} reads, {extra} extra, develop {develop}, ci {model.ci}")
 
@@ -603,8 +602,8 @@ def test_the_stored_ci_becomes_the_one_github_s_runs_give_with_one_read_more_tha
     finally:
         found.loop.close()
     print(
-        f"{played} plays, {more} with more reads than develop's rule, {beyond} of them with more than three more"
-        f" (a run GitHub never lists), {len(wrong)} wrong"
+        f"{played} plays, {more} with more reads than develop alone, {beyond} of them with more than three more"
+        f" (develop's rule goes on reading), {len(wrong)} wrong"
     )
     assert not wrong, "\n".join([str(len(wrong)), *wrong[:20]])
     assert played > 60_000

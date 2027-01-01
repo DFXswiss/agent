@@ -642,8 +642,8 @@ class Reader:
         records: bool,
     ) -> bool:
         """`_differs` of the stored row as this reader judges it (`_judged`) in the reconciliation begun at `now`, also
-        when it looks again whether another reader's read has answered what it found (`_answered`): a CI that still waits
-        for a superseding run differs."""
+        when it looks again whether another reader's read has answered what it found (`_answered`): a CI that still
+        waits for a superseding run differs."""
         return _differs(self._judged(key, stored, now), listed, counting_base, model_of, records=records)
 
     def _last(self, key: Key, head_sha: str) -> Answer:
