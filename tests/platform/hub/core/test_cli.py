@@ -102,7 +102,7 @@ def test_the_log_configuration_shows_the_passes_of_the_coordinator() -> None:
     """The runbook of the trial judges passes by their lines. Red before: no logger wrote them, because the root logger
     of the served hub lets nothing below WARNING through."""
     assert cli.log_config()["loggers"][cli.COORDINATOR_LOGGER] == {"handlers": ["default"], "level": "INFO"}
-    assert cli.COORDINATOR_LOGGER == passes.LOG.name
+    assert passes.LOG.name == cli.COORDINATOR_LOGGER
 
 
 def test_no_line_of_the_server_names_the_query_of_a_request() -> None:
