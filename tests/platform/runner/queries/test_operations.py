@@ -215,6 +215,62 @@ def test_an_end_the_hub_set_replaces_the_running_operation_of_this_device(rig: R
     run(rig, body)
 
 
+@pytest.mark.parametrize("at_hub", ["executing", "expired", "succeeded"])
+def test_an_operation_that_ends_while_the_hub_is_asked_is_answered_from_this_device(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, at_hub: str
+) -> None:
+    """The operation runs when this device looks first and ends here before the hub has answered: the session reads the
+    whole result of this device, whatever the hub said, and reads the same again."""
+
+    async def body(k: RKit) -> None:
+        sid = await k.session(1)
+        op_id = await _received(k, sid, "github.comment")
+        result = {"comment_id": 1, "url": "https://x.example/1"}
+        final = {"operation_id": op_id, "status": "succeeded", "result": result}
+        hub_answer = elsewhere.ended
+
+        async def ended(call: Any, op: Any) -> dict[str, Any] | None:
+            found = await hub_answer(call, op)
+            async with k.env.pool.connection() as conn:
+                await op_records.update(conn, op.id, state="succeeded", answer=final)
+            return found
+
+        monkeypatch.setattr(elsewhere, "ended", ended)
+        other = {"status": "succeeded", "result": {**result, "comment_id": 2}}
+        event = _result(k, op_id, other) if at_hub == "succeeded" else None
+        _at_hub(k, op_id, at_hub, code="timeout" if at_hub == "expired" else None, event=event)
+        for _ in range(2):
+            assert await k.ok(sid, "get_operation", {"operation_id": op_id}) == final
+
+    run(rig, body)
+
+
+def test_a_repeated_step_of_this_device_is_answered_by_its_first_one(rig: Rig) -> None:
+    """A duplicate this device holds is never `not_found`: it is `pending` while the first operation runs and has its
+    outcome afterwards, and the hub is not asked."""
+
+    async def body(k: RKit) -> None:
+        sid = await k.session(1)
+        first = await _received(k, sid, "github.comment")
+        again = await _received(k, sid, "github.comment")
+        async with k.env.pool.connection() as conn:
+            await op_records.update(conn, first, dedupe_tag="the same request")
+            await op_records.update(conn, again, state="duplicate", duplicate_of=first, dedupe_tag="the same request")
+        _at_hub(k, again, "duplicate")
+        found = await k.ok(sid, "get_operation", {"operation_id": again})
+        assert found == {"operation_id": again, "status": "pending", "duplicate_of": first}
+        result = {"comment_id": 1, "url": "https://x.example/1"}
+        async with k.env.pool.connection() as conn:
+            answer = {"operation_id": first, "status": "succeeded", "result": result}
+            await op_records.update(conn, first, state="succeeded", answer=answer, result=result)
+        found = await k.ok(sid, "get_operation", {"operation_id": again})
+        assert (found["operation_id"], found["status"], found["duplicate_of"]) == (again, "duplicate", first)
+        assert found["result"]["comment_id"] == 1
+        assert k.hub.queries == []
+
+    run(rig, body)
+
+
 def test_a_hub_that_answers_no_task_or_another_workgroup_gives_no_operation(rig: Rig) -> None:
     async def body(k: RKit) -> None:
         sid = await k.session(1)

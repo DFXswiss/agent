@@ -56,6 +56,7 @@ What the three tasks show:
   So does the successor of a session moved off a device with an outdated runner; the device state then lists it in `failovers`, because a runner delivers an instruction it holds as accepted only to a listed session.
 - The new session reads the result of a step an earlier session requested on another device: `get_operation` takes it from the hub's registration and the signed result event (`agent_runner.queries.elsewhere`).
   It answers an end the hub itself set the same way instead of `pending`.
+  An operation that ends on the session's own device while the hub is asked is answered from that device, with its whole result.
   A runner of before this addition answers `not_found` or `pending`, and the session goes on without the result.
 - A retired device without another one for the task leaves the task waiting as before ([ADR-1006](1006-retiring-a-device-that-will-not-return.md)); its pings reach the next main session.
 
@@ -86,6 +87,10 @@ What the three tasks show:
   The first attempt is no exception: a wake written then has none yet, is listed to the device all the same, and the job asks for the first time once the session can be woken.
 - A task whose wake the hub gave up shows `blocked/wake_undelivered` until its session begins a turn, by the clock of the hub and by that of its device: a turn of before that is reported late does not clear it.
 - Such a ping stays in the desired state, and the next main session takes it over, so a device that comes back still delivers it.
+- The desired state lists at most 1,000 pings of a device (`pings.undelivered_read`), and no kind and no session may hide another one for good.
+  Wakes and whiteboard pings take turns, and of each kind every session has its turn, the newest ping first, since the device keeps a ping it was sent once.
+  What no session takes now gets only the room that is left: the wakes the hub gave up, and the pings of a session that holds its prompts on purpose, whose wakes stay open without an attempt and without an end.
+  When the hold ends, the job asks for the wake, and its ping is among the first again.
 - Each attempt writes the audit row `session.wake` with its cause (`ended`, `carried`, `missed`, `again`), and giving up writes `session.wake_undelivered` with the reason.
   Its `attempts` is 0 when the device went away before the hub asked it once.
 - The job handles every ping in a savepoint of its own, so a fault of one, such as a refused audit row, is undone and logged alone and stops no other.
@@ -99,6 +104,7 @@ What the three tasks show:
   Up to where it looked is stored (`hub.step_wake_cursor`), so neither a restart nor an outage of any length loses an end; only without that row, in the first pass ever, it looks back an hour.
 - A parent whose device reports its rest late still counts as working in that pass.
   When a rest arrives more than a minute after its own time, the job reads the subagents that had a transition after that rest once more, however long ago they ended.
+  The report alone decides the pass: a subagent suspended since then is read all the same, because no later pass looks at that report again.
   Whether the parent rested before the end then follows from the clock of its device, not from the time of the report; a smaller delay cannot be told from two clocks that differ and is judged by the time of the report as before.
 - A stop by the model provider is never the end of a turn for the job, however long ago it was, since the runner may still continue it; the job therefore depends on none of the runner's waits between its attempts.
   When the runner gives the turn up it ends the subagent's session, and the job finds that end like any other.
@@ -153,6 +159,8 @@ What the three tasks show:
   While the session holds its prompts on purpose the wait has no bound of its own: the task shows that reason instead.
 - A step that ended costs at most one model turn more: a repeated attempt carries the same ping, the ends that wait together go out with one prompt, and a working session gets no prompt.
   Only a real result after the hub's expiry can cost a second one.
+- The device state reads the undelivered pings of the device's sessions in one statement, by `session_ping_undelivered`, and sends at most 1,000.
+  It is measured with more than a page of every kind and with successors after `runner_not_updated` (`tests/platform/hub/sessions/test_device_state_timing.py`).
 - The record reads two more lookups per refresh, by `session_ping_undelivered` and by the primary key of the device.
 - An offline or returning device adds the tasks with an open wake on it to those whose record follows, read by `session_ping_due`.
 - The search for lost operations reads the partial index `operation_executing`.
