@@ -944,6 +944,7 @@ Every switch stays off until the one activation turns them on together; no step 
   An admin's local agent and hosted orchestrator may give that start on the admin's order, and a session never does.
   An admin of the organization starts checks in every workgroup of it that is not archived.
   The action serves a pull request outside the core repositories from its row as well, in the workgroup whose session created it, else in that of the row's task (`other_workgroup` in another one).
+  While the hub knows no creating session, an admin of the organization starts them in the workgroup they name, and the CI controller compares it with the one that bears the run.
   The head of a configured release rule, also `develop` -> `staging`, counts as reviewed from its acceptance, so its checks wait for no Review 1.
   On a draft without `ci` a release head starts no check by itself, and there the action still starts the light checks it names.
   The comment command keeps working until the activation.
