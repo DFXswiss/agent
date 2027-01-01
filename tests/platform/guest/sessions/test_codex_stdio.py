@@ -503,7 +503,8 @@ def test_start_read_boundaries_fail_closed_without_raw_diagnostics(
     transport = FakeTransport(items)
     result = CodexStdioSession(transport, CONFIG).start()
     assert code(result.failure) == expected
-    assert repr(result.failure) == f"ProtocolFailure(code=<FailureCode.{expected.name}: '{expected.value}'>)"
+    named = f"code=<FailureCode.{expected.name}: '{expected.value}'>"
+    assert repr(result.failure) == f"ProtocolFailure({named}, stop_error=None)"
     assert transport.closed == 1
 
 
