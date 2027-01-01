@@ -22,8 +22,10 @@ it waited `store.UNPLACED_AFTER` it ends `gone` `unplaced` and its source runs i
 device's). The pause is no statement and holds no lock or connection.
 
 **A check of the hub's own queue that is not placed** stays `requested` and keeps why (`store`, "Why one of them
-waits"). A skipped step is no judgement and never counts as one without room. What a check run has to say anew wakes
-the job that writes it.
+waits"). A skipped step is no judgement and never counts as one without room. A step that changed why one waits, placed
+one, took one back into the queue or ended one of a lost device wakes the job that writes the check runs and tells the
+open pages of its task (`agent_hub.cicontrol.waits.tell`) right after its commit (`_changed`), before the next step: a
+later step may wait for its lock or fail.
 
 After each commit the devices whose orders changed are told to read their desired state (`reconcile`); the source reads
 the new state with its next poll.
@@ -42,7 +44,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import without_audit_lock
-from agent_hub.cicontrol import STATUSES_JOB
+from agent_hub.cicontrol import STATUSES_JOB, waits
 from agent_hub.ciplace import store
 from agent_hub.db.pool import transaction
 from agent_hub.features import CI_CHECK_ANYWHERE
@@ -113,12 +115,18 @@ def _unplaced(context: Any, item: store.Due, until: float) -> list[str] | None:
     return told if isinstance(told, list) and told else None
 
 
-def _keep_unjudged(context: Any, found: dict[str, list[str]]) -> int:
-    """Keep why the checks of the hub's queue this round did not judge wait (`store.unjudged`)."""
+def _keep_unjudged(context: Any, found: dict[str, list[str]]) -> list[str]:
+    """Keep why the checks of the hub's queue this round did not judge wait (`store.unjudged`); those that changed."""
     if not any(found.values()):
-        return 0
+        return []
     with transaction(context.pool) as connection:
-        return sum(store.unjudged(connection, idents, why, context.clock()) for why, idents in found.items())
+        return [ident for why, ids in found.items() for ident in store.unjudged(connection, ids, why, context.clock())]
+
+
+def _changed(context: Any, *idents: str) -> None:
+    """The check runs or the pages of these checks of the hub's queue have something new to say, and it is committed."""
+    wake(STATUSES_JOB)
+    waits.tell(context.pool, placements=idents)
 
 
 def run(context: Any) -> int:
@@ -129,7 +137,7 @@ def run(context: Any) -> int:
     with transaction(context.pool) as connection:
         found = store.due(connection, context.clock(), online)
     deadline = time.monotonic() + ROUND_RETRY_SECONDS
-    decided, held, news = 0, False, 0
+    decided, held = 0, False
     unjudged: dict[str, list[str]] = {store.QUEUE: [], store.BUSY: []}
     for item in found:
         if held and item.hub and item.state == store.REQUESTED:
@@ -153,16 +161,18 @@ def run(context: Any) -> int:
             told = _unplaced(context, item, until) if item.state == store.REQUESTED else None
         if isinstance(told, store.NoRoom):
             held = held or item.holds
-            news += told.told
+            if told.told or item.state != store.REQUESTED:  # another reason, or it is back in the queue
+                _changed(context, item.id)
             continue
         if told is None:
             continue
         decided += 1
-        news += item.hub and bool(told)  # it has a device now, so it says no longer why it waits
+        if item.hub and (told or runs):  # it has a device now and waits no longer, or its device is lost for good
+            _changed(context, item.id)
         for device in dict.fromkeys(told):
             hint(UUID(device), "reconcile")
-    if news + _keep_unjudged(context, unjudged):
-        wake(STATUSES_JOB)
+    if kept := _keep_unjudged(context, unjudged):
+        _changed(context, *kept)
     return decided
 
 

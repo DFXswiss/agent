@@ -136,7 +136,8 @@ def test_only_a_reader_of_the_workgroup_reads_the_runs(scene: Scene) -> None:
     assert scene.reader.browser.get(path(new_id())).status_code == 404
     assert get(scene.writer, task)["total"] == 1
     bare, _session = scene.start_session()
-    assert get(scene.reader, bare) == {"runs": [], "next_before": None, "total": 0}
+    found = get(scene.reader, bare)
+    assert found == {"runs": [], "next_before": None, "total": 0, "waiting": [], "waiting_next_before": None}
 
 
 @pytest.mark.parametrize(
@@ -147,6 +148,9 @@ def test_only_a_reader_of_the_workgroup_reads_the_runs(scene: Scene) -> None:
         ({"events": "21"}, "/events"),
         ({"events": "-1"}, "/events"),
         ({"before": "17"}, "/before"),
+        ({"waiting_run": "17"}, "/waiting_run"),
+        ({"waiting_before": "17"}, "/waiting_before"),
+        ({"waiting_before": new_id()}, "/waiting_before"),  # no check of the task
     ],
 )
 def test_a_malformed_page_is_refused(scene: Scene, query: dict[str, str], pointer: str) -> None:
