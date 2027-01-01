@@ -697,7 +697,7 @@ async def divide(
     divides into several the body of its first part, and keep the combined one beside it (module docstring). No number
     is given to another item, so a position read before (`head`) still covers what it covered. Caller's transaction,
     under the outbox lock; returns the number of items divided. `CryptoError` for a stored item that does not open.
-    With `only` just that item, whose number the hub holds with another body (`agent_runner.sync.push`)."""
+    With `only` just that item, of which the hub already has the first part (`agent_runner.sync.push`)."""
     await _lock(conn)
     floor = max(await pushed_origin_seq(conn) or 0, hub_last)
     cur = await conn.execute(
@@ -765,6 +765,16 @@ async def undivide(conn: AsyncConnection[Any], storage_key: bytes, origin_seq: i
     found = await _combined(conn, origin_seq)
     if found is not None:
         await _set_body(conn, storage_key, (origin_seq, found[0]), found[1], None)
+
+
+async def written_within(conn: AsyncConnection[Any], origin_seq: int, seconds: float) -> bool:
+    """Whether the item was written in the last `seconds`; False for one from the future, when the clock was set."""
+    cur = await conn.execute(
+        "SELECT 1 FROM runner.outbox WHERE origin_seq = %s AND created_at <= now()"
+        " AND created_at > now() - make_interval(secs => %s)",
+        (origin_seq, seconds),
+    )
+    return await cur.fetchone() is not None
 
 
 async def stored(conn: AsyncConnection[Any], origin_seq: int) -> bool:

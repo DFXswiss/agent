@@ -654,7 +654,7 @@ Steps (each idempotent):
   unconfirmed position is retried.
   Every other conflict is real – two devices with one identity (it comes after
   answered pushes, or again), a store restored from an old backup (far behind) – and fatal: stop the `sync` task,
-  keep sessions running, log `runner.sync conflict_fatal reason=after_answer|not_contiguous|hub_behind|too_far` and
+  keep sessions running, log `runner.sync conflict_fatal reason=after_answer|not_contiguous|hub_behind|too_far|unproven` and
   `runner.alert origin_seq_conflict`, set the metric (`agent_runner_device_sync_fatal 1`), require operator action
   (`agent-runner doctor` explains).
   A push with a combined `runtime` item names `needs: ["ticks"]` (`03-api.md` §6.1, ADR-062 section 3).
@@ -668,8 +668,12 @@ Steps (each idempotent):
   A push ends at a divided item, and nothing behind it goes before its answer, because the hub deletes the receipts below its position after an hour and then compares no body.
   After `replayed` for the first measurement the runner reads the hub's position (unconfirmed → `replayed_unconfirmed`, retried).
   At the item, the others follow; beyond it, the hub has the combined item, which the row gets back, and nothing follows.
-  A combined item in conflict may be one whose division a power cut took from the store: before the repair of a lost tail it is divided once more and its first measurement sent (`runtime_divided_again origin_seq=…`).
-  `replayed` settles it as above, a further conflict gives the combined body back and is handled like any other.
+  A combined item in conflict may be one whose division a power cut took from the store: before the repair of a lost tail its first measurement is sent, while the store keeps the combined body (`runtime_asked origin_seq=… with=first`).
+  A further conflict is handled like any other.
+  `replayed` with the hub's position at the item proves the first measurement: the item is divided and the others follow.
+  With a position beyond it the receipt may have been deleted since the conflict, so the combined item is sent once more (`with=combined`).
+  A conflict proves that the receipt is still there and the first measurement was compared: nothing follows (`runtime_first_only origin_seq=…`).
+  `replayed` proves that the receipt is gone: an item written less than 30 minutes ago (the hub keeps a receipt for an hour) was never taken by the hub, and the conflict is handled like any other; for an older one it is fatal (`conflict_fatal reason=unproven`).
   A power cut that takes the commit which wrote the other measurements, after items behind them were pushed, leaves no proof which of them the hub has: nothing follows, so those not pushed stay uncharged and none is charged twice.
   `status:"rejected"` items are logged and skipped (HOT-44: `runner.sync
   item_rejected origin_seq=… item_kind=… error=<code>`, a `session_transition` also with `from=<the hub's state>
