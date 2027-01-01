@@ -300,7 +300,8 @@ every decision is the one above):
 - A red light check of the head ends the wait for Review 1 also without the light checks on push (`_ends_wait`).
 - A light run that only its time limit, or a proven failure of a runner or of GitHub, ended (`Facts.timed_out`) is
   started once more by the hub after a clean Review 1 (`agent_hub.prflow.plan`): the machine waits `RERUN_WAIT` for it
-  before it orders a fix (`State.limited`).
+  before it orders a fix (`State.limited`). One that still ran at that start and is lost later gets its own start, and
+  the machine waits for it once more (`Facts.first_loss`, `_second_start`).
 - One pull request of a task runs its heavy runs at a time (`agent_hub.coordinator.heavyqueue`): the job for their rows
   is given to the pull request nearest to its merge (`distance`), the others wait in `checks` with the reason
   `heavy_queue` and their place (`State.queue_place`), and no time of a job counts before its turn.
@@ -967,6 +968,9 @@ class Facts:
     timed_out: tuple[int, ...] = ()
     """The red check runs of the head that only their time limit or a proven failure of a runner or of GitHub ended,
     when no other check of it is red (`store.timed_out_of`); empty while the hub does not lead."""
+    first_loss: bool = False
+    """Each workflow such an end stopped has no other run of the head (`automerge.check_details.FIRST_LOSS`), so the hub
+    still starts it once more (`_second_start`); false while the hub does not lead."""
     fix_open: bool = False
     """Auto-fix (ADR-1088) ordered the conflict of the head and that order still stands (`autofix.store.repairing`),
     read only while the hub leads: the machine orders no second one."""
@@ -1432,7 +1436,8 @@ class State:
     step or head clears it."""
     limited: tuple[int, ...] = ()
     """The runs of the head that something outside the change ended (`Facts.timed_out`) whose second start the machine
-    waits for, or waited for: a later red head of other runs is a red head."""
+    waits for, or waited for: a later red head of other runs is a red head, unless those had no second start yet
+    (`_second_start`)."""
     limited_since: datetime | None = None
     """When that wait began."""
     silent_since: datetime | None = None
@@ -1462,7 +1467,7 @@ class State:
     stale_spans: Spans = ()
     """The times the facts of the finished head were stale, each up to the first fresh pass after it, the oldest first:
     an end of a check run or merge request counts later by what of them is after it (`_lost`). Those no known end lies
-    between are one (`_spans`). Kept only with `hub_since`."""
+    between are one (`_spans`). Kept only with `hub_since`, the state's own or the one of the job `NOT_MERGED`."""
     ready_open: bool = False
     """The hub closed the head without the job `closing` (`_checks`), so nobody asked the session for its Ready: that
     job still comes, once, when the hub's own Ready turns out to be held (`_ready_left`)."""
@@ -2029,8 +2034,9 @@ def _undelivered(facts: Facts, state: State, now: datetime) -> State:
         return replace(_withdrawn(state), step=OBSERVE, since=order.at, tries=max(state.tries - 1, 0))
     if _rows_over(facts, state):
         return _step(_withdrawn(state), CHECKS, now)
-    if _merges_again(facts, order, now):
-        return replace(_step(_withdrawn(state), DONE, now), hub_since=order.hub_since)
+    if _merges_again(facts, state, order, now):
+        done = _step(_withdrawn(state), DONE, now)
+        return replace(done, hub_since=order.hub_since, stale_spans=state.stale_spans)
     if order.reoffered and _rerun_over(facts, order):
         # a session had the job before and its retry has shown: that counts as the delivery, as in `_unconfirmed`. The
         # job is not withdrawn, which would forget the head's one retry (`State.reran`)
@@ -2038,15 +2044,16 @@ def _undelivered(facts: Facts, state: State, now: datetime) -> State:
     return _unconfirmed(facts, replace(state, order=_renewed(facts, order)), now)
 
 
-def _merges_again(facts: Facts, order: Order, now: datetime) -> bool:
-    """While the hub leads, a merge request goes on again although the undelivered job `order` says that none came, and
-    the `CHECKS_WAIT` of the hub's own step is not over (`_finished`): the job is withdrawn, since its session would
-    push a new head under that merge. After that time a request that goes on keeps the job, as it gives one. A request
-    that started and ended between two passes counts the same while the hour from its end is not over. The hour of an
-    end the hub knew when it first ordered the job was over by then (`_finished`), so only a later end is within it."""
+def _merges_again(facts: Facts, state: State, order: Order, now: datetime) -> bool:
+    """Whether the undelivered job `order` of `state` is withdrawn for a merge request, since its session would push a
+    new head under that merge: the hub leads, the job is `NOT_MERGED`, its `CHECKS_WAIT` is not over
+    (`Order.hub_since`), and a merge request waits or runs (`Facts.merging`) or the newest one ended within the last
+    `HUB_WAIT`, its end counted later by the time the facts were stale after it (`_lost`). Whether that request began
+    after the job is not asked: the hour of an end known when the job was ordered was over by then (`_finished`), and
+    stale time since moved both alike. Once `CHECKS_WAIT` is over, a request that goes on keeps the job."""
     if not facts.leads or order.reason != NOT_MERGED or order.hub_since is None:
         return False
-    ended = facts.merge_ended
+    ended = _lost(state, facts.merge_ended)
     within = facts.merging or (ended is not None and now <= ended + HUB_WAIT)
     return within and now <= order.hub_since + CHECKS_WAIT
 
@@ -2124,18 +2131,20 @@ def _fresh(facts: Facts, state: State, now: datetime) -> State:
     makes neither its Ready nor its merge, so the first fresh facts move the start of its hour (`State.hub_since`) by
     that time, and the ends that start the hour again as well (`State.stale_spans`, `_lost`). The start the job
     `NOT_MERGED` keeps (`Order.hub_since`) moves in the same way, so the time left for a merge request that takes the
-    job back is one of fresh facts as well (`_merges_again`), also when a session had the job in between."""
+    job back is one of fresh facts as well (`_merges_again`), also when a session had the job in between; the stale
+    times since the job are kept beside it, for a merge request that ended during one of them."""
     job = state.order if state.step == ASKED else None
     due = None if job is None else job.hub_since
     if facts.leads and facts.checks_stale and (state.step == DONE or due is not None):
         return replace(state, stale_since=state.stale_since or now)
     if state.stale_since is None:
         return state
+    spans = (*_spans(facts, state.stale_spans), (state.stale_since, now))
     if job is not None and due is not None:
-        return replace(state, order=replace(job, hub_since=due + (now - state.stale_since)), stale_since=None)
+        moved = replace(job, hub_since=due + (now - state.stale_since))
+        return replace(state, order=moved, stale_since=None, stale_spans=spans)
     if state.hub_since is None:
         return replace(state, stale_since=None)
-    spans = (*_spans(facts, state.stale_spans), (state.stale_since, now))
     since = state.hub_since + (now - state.stale_since)
     return replace(state, hub_since=since, stale_since=None, stale_spans=spans)
 
@@ -3644,6 +3653,18 @@ def _finished(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     return state
 
 
+def _second_start(facts: Facts, state: State, now: datetime) -> datetime | None:
+    """Since when the machine waits for the hub's second start of the lost light runs of the head (`Facts.timed_out`);
+    None where none follows. The wait begins once for the first ones, and anew for check runs lost since while no lost
+    workflow was started once more yet (`Facts.first_loss`). That ends: each check run begins it at most once, and a
+    workflow that was started again never counts as such a loss."""
+    if not facts.timed_out:
+        return None
+    if facts.first_loss and not set(facts.timed_out) <= set(state.limited):
+        return now
+    return (state.limited_since or now) if state.limited in ((), facts.timed_out) else None
+
+
 def _red(
     facts: Facts,
     state: State,
@@ -3681,13 +3702,12 @@ def _red(
         works = _worked(facts) and not facts.untied and now - _began(state) <= CHECKS_WAIT
         if told and (works or why == before.reason):
             return _unpushed(facts, state, now, make_id)
-    if facts.timed_out and not review and state.limited in ((), facts.timed_out):
+    limited_since = None if review else _second_start(facts, state, now)
+    if limited_since is not None and now - limited_since <= RERUN_WAIT:
         # the hub starts a light run that nothing in the change ended once more, after a clean Review 1 of the head
         # (`agent_hub.prflow.plan`)
-        limited_since = state.limited_since or now
-        if now - limited_since <= RERUN_WAIT:
-            waits = replace(state, limited=facts.timed_out, limited_since=limited_since)
-            return _waiting(waits, (RERUN_PENDING, None, ()))
+        waits = replace(state, limited=facts.timed_out, limited_since=limited_since)
+        return _waiting(waits, (RERUN_PENDING, None, ()))
     running, since = (None, None) if left is None else left
     kept = {} if running is None else {"tries": state.tries}
     # The budget applies also to retry candidates from an earlier build of the facts (ADR-1467).

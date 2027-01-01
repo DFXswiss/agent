@@ -97,6 +97,7 @@ None beyond ADR-001.
 2026-12-30, a repair of the outbox push; it changes the batch limits of decision 1 for a device with a backlog.
 
 Context: since [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) the hub stores at most four parts of a push and acknowledges those.
+Since #5329 parts that hold no event and never wait for the audit lock have a bound of their own, four as well, so a push runs at most eight parts.
 A part ends where an event meets an item that may wait for a lock, so for a queue that mixes events with session transitions, audit rows and operations four parts may be a few items.
 The runner sent its next 500 items (at most 4 MiB) with every push all the same, and the hub read, checked and hashed all of them, the digests while it held the device's stream row.
 So a push of a device with a backlog cost the most and moved the queue the least.
@@ -209,7 +210,10 @@ Decision:
    The runner sends them while any other item waits in front of one of them, again after 10 s without an answer, and keeps them in the outbox.
    `working` and `failed` stay in the outbox alone while an item before them reports a prompt of the task as withdrawn or refused, or an instruction of the session as refused.
    The hub gives a first turn the oldest prompt it knows of and hands the prompts of a failed start on, so an early step would count a withdrawn prompt as delivered and leave the one that ran waiting.
+   `failed` stays there as well while the refusal of the session's model access waits before it, since the hub chooses the device of the next attempt by that refusal.
+   `working` also stays there once another transition of the session follows it: that turn is over, and the hub would read a session that rests as working (KONZEPT E-106), for example after a restart of the daemon.
    The steps before them still go ahead.
+   When a turn ends after its `working` went ahead, the hub learns of the end with the queue, as of every end of a turn.
 3. The hub looks a step that comes ahead up before it applies it, not only when the state machine refuses it: a late repeat of `working` would otherwise set a session back whose turn has ended.
 4. A `failed` comes ahead only for a session the hub reads in the start chain.
 5. The hub names `start_steps_ahead` in the device state, since a hub of the amendment above refuses these steps.

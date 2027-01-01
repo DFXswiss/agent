@@ -379,10 +379,10 @@ def test_the_backfill_of_the_migration_stores_only_true_starts(
         assert _same(writer, history.tasks) == len(history.sessions)
 
 
-LATER_REASONS = (prompts.OPEN_PULL_REASON, RUNNER_NOT_UPDATED)
+LATER_REASONS = (prompts.OPEN_PULL_REASON, prompts.REPAIR_REASON, RUNNER_NOT_UPDATED)
 """The reasons of `prompts.RETRY_REASONS` added after the backfill ran: no session of the history the backfill read
-carries one (ADR-1517 came later, `runner_not_updated` with #1940 on 2026-12-22), and a migration on the base branch
-never changes."""
+carries one (ADR-1517 and ADR-4983 came later, `runner_not_updated` with #1940 on 2026-12-22), and a migration on the
+base branch never changes."""
 BACKFILL_REASONS = tuple(reason for reason in prompts.RETRY_REASONS if reason not in LATER_REASONS)
 """The reasons the backfill knew, in their order: the generated histories draw from these, as the history the
 backfill read held no other (`RETRY_REASONS[:4]` named them until #1940 put `runner_not_updated` among them)."""

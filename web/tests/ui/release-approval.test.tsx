@@ -15,6 +15,7 @@ import { fingerprint, skKeyBlob } from '../../src/core/deploy/sshsig';
 import { b64uDecode, b64uEncode } from '../../src/core/encoding/b64u';
 import { createI18n } from '../../src/core/i18n';
 import { enrollApprovalKey } from '../../src/core/release/approvalKeys';
+import type { GrantPlace } from '../../src/core/release/reviews';
 import { HubError } from '../../src/core/net/signedFetch';
 import { chooseApprovalKey } from '../../src/core/store/slices/approvalKey';
 import { PROOF_MS } from '../../src/core/personacts/acts';
@@ -22,7 +23,6 @@ import { setConfig } from '../../src/core/store/slices/config';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { I18nProvider } from '../../src/ui/i18n';
 import { FOLLOW_MS, RIGHT_MS } from '../../src/ui/release/useReleaseFlow';
-import type { GrantPlace } from '../../src/ui/release/ReleaseReviews';
 import { ReleaseSections } from '../../src/ui/release/ReleaseSection';
 import { routes as pullRoutes } from '../../src/ui/screens/github-pull/routes';
 import { SETTINGS_PAGES } from '../../src/ui/settings/pages';
@@ -130,7 +130,7 @@ function inApp(
   const app = appStandIn({ store: t.store, tasks: t.context, client: t.client, userId: t.me.id, config: {} });
   const section = (
     <>
-      <ReleaseSections pull={PULL} granted={granted} own={own} />
+      <ReleaseSections pull={PULL} granted={{ places: granted, total: granted.length }} own={own} />
       {children}
     </>
   );
@@ -1456,7 +1456,7 @@ describe('where the action shows', () => {
         <I18nProvider value={createI18n('en')}>
           <ReleaseSections
             pull={{ repo: 'DFXswiss/app', number: 2274 }}
-            granted={[{ org: made.t.org, wg: made.t.wg }]}
+            granted={{ places: [{ org: made.t.org, wg: made.t.wg }], total: 1 }}
             own={[]}
           />
         </I18nProvider>

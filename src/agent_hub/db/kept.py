@@ -28,13 +28,18 @@ simply sent. The rule above holds here as well: only rows the transaction does n
 **Reads sent ahead** (`foresee` with `ahead`). Reads that usually have rows go out beside that count in one pipeline, as
 those of `agent_hub.tasks.completion.report`: the request waits once for all of them, and `rows` gives each its rows.
 The lists that do have rows follow in a second pipeline, so a device with work waits once for all of these as well.
+
+**Reads in rounds** (`Asking`, `rounds`). Some answers need several reads one after another, because the values of a
+later one come from the rows of an earlier one. Such a reader is a generator: it yields the reads it needs next, gets
+their rows and returns its answer. `rounds` runs many of them side by side and sends the reads of one round of all of
+them in one pipeline, so together they wait as often as the longest of them alone. `alone` runs a single one.
 """
 
 from __future__ import annotations
 
 import functools
 import re
-from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Hashable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from typing import Any, NamedTuple, cast
@@ -91,6 +96,10 @@ class Read(NamedTuple):
     query: str
     params: Sequence[Any] | Mapping[str, Any]
 
+
+type Asking[T] = Generator[Sequence[Read], Sequence[list[Any]], T]
+"""A reader in rounds (module docstring): yields the reads of its next round, gets the rows of each, returns its
+answer. No read of a round may depend on another one of the same round."""
 
 _EMPTY = "agent_hub.db.kept.empty"
 """The first part of the key under which the values of a query whose list has no rows are kept."""
@@ -169,6 +178,41 @@ def _together(connection: Any, reads: Sequence[Read]) -> list[list[Any]]:
     with connection.pipeline() if len(reads) > 1 else nullcontext():
         cursors = [connection.execute(read.query, read.params) for read in reads]
     return [cursor.fetchall() for cursor in cursors]
+
+
+def rounds(connection: Any, asking: Sequence[Asking[Any]], ahead: Sequence[Read] = ()) -> list[Any]:
+    """The answers of `asking`, in their order, the reads of one round of all of them in one pipeline (module
+    docstring). Inside a `snapshot` of this connection the reads `ahead` go out with the first round, and `rows`
+    answers them; outside of one nobody could keep their rows, so they are left to `rows`."""
+    found = _KEPT.get()
+    first = list(ahead) if found is not None and found[0] is connection else []
+    answers: list[Any] = [None] * len(asking)
+    waiting: dict[int, Sequence[Read]] = {}
+
+    def go_on(number: int, given: Sequence[list[Any]] | None) -> None:
+        try:
+            # None starts a generator; the type of `send` knows only what a started one gets
+            waiting[number] = asking[number].send(cast(Any, given))
+        except StopIteration as end:
+            waiting.pop(number, None)
+            answers[number] = end.value
+
+    for number in range(len(asking)):
+        go_on(number, None)
+    while waiting or first:
+        sent = list(waiting.items())
+        answered = iter(_together(connection, [*first, *(read for _number, reads in sent for read in reads)]))
+        for read in first:
+            cast(Any, found)[1].setdefault((_ROWS, read.query), []).append((read.params, next(answered)))
+        first = []
+        for number, reads in sent:
+            go_on(number, [next(answered) for _read in reads])
+    return answers
+
+
+def alone[T](connection: Any, asking: Asking[T]) -> T:
+    """The answer of one reader in rounds (`rounds`)."""
+    return cast(T, rounds(connection, [asking])[0])
 
 
 def rows(connection: Any, read: Read) -> list[Any]:

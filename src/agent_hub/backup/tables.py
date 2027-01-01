@@ -513,6 +513,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("measuring_row", ORG_ROWS),
     TableRule("measuring_setting", ORG_ROWS),
     TableRule("measuring_night", ORG_ROWS),
+    # the repairs of the red branches, their orders to tasks and who owns new ones (ADR-4983): after the causes, the
+    # measuring runs and the tasks they name (foreign keys)
+    TableRule("core_branch_repair", ORG_ROWS),
+    TableRule("core_branch_repair_order", ORG_ROWS),
+    TableRule("core_branch_repair_owner", ORG_ROWS),
     # the notes of tasks about a pull request (ADR-2925); it names rows of `core_repo` and `pull_record_pull` above
     TableRule("pull_note", ORG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
@@ -1423,6 +1428,14 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "list_total_due": (
         "the scopes whose totals wait for that job (same migration): a restore's triggers mark every restored scope"
+    ),
+    "release_total": (
+        "the totals of the reviews and of the grants of each release per person (KONZEPT E-101, migration"
+        " 20270101203000_release_total), derived from the memberships, the core pull requests and the merge grants: a"
+        " restored hub holds none and its job release.totals counts them"
+    ),
+    "release_total_due": (
+        "the persons and organizations whose totals wait for that job (same migration): a restore's triggers mark them"
     ),
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"

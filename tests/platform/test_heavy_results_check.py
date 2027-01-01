@@ -407,6 +407,14 @@ HIDDEN = {
         "test.skip(name, 'text', f);",
         "test.skip(name, 'text');",
         "const a = <p>some 'tis</p>; it('lost', f);",
+        "const a = <p>rock, 'n roll</p>; it('lost', f);",
+        "const a = <p>('n roll)</p>; it('lost', f);",
+        "const { it: run } = await import('vitest'); run('lost', f);",
+        "const v = await import('vitest'); v.it('lost', f);",
+        "const { a, it: run } = runner; run('lost', f);",
+        "runner.run = it; runner.run('lost', f);",
+        "runner.itOnly = it.only; runner.itOnly('lost', f);",
+        "import { test } from 'vitest'; const it = test; for (const t of [it]) t('lost', f);",
     ],
     "web/e2e/page.spec.ts": [
         "test.only(name, async () => {});",
@@ -437,9 +445,117 @@ HIDDEN = {
         "from shared import SharedCase\nclass More(SharedCase): ...\n",
         "from shared import Base\nclass More(Base):\n    def test_lost(self): ...\n",
         "class Base: ...\nBase = other\nclass TestMore(Base): ...\n",
+        "from shared import Shared\nclass Base(Shared): ...\nclass TestMore(Base): ...\n",
+        "import shared\nclass Base(shared.Shared): ...\nclass Next(Base): ...\nclass TestMore(Next): ...\n",
     ],
 }
 """Tests a runner collects and the source reader does not follow."""
+HELPERS = (
+    "def test_lost(): ...\n"
+    "def check(): ...\n"
+    "class TestShared:\n    def test_lost(self): ...\n"
+    "class TestChild(TestShared): ...\n"
+    "class TestDouble:\n    def answer(self): ...\n"
+    "test_words = ['a']\n"
+    "class Loop(Loop):\n    def answer(self): ...\n"
+)
+"""A file of the tests that is no test file itself."""
+CASES = (
+    "import unittest\nimport unittest as plain\nfrom unittest import TestCase as Plain\n"
+    "if LINUX:\n    def test_low(): ...\n"
+    "try:\n    class TestLow:\n        def test_lost(self): ...\nexcept OSError: ...\n"
+    "test_made = make()\n"
+    "test_typed: object = make()\n"
+    "class Shared(unittest.TestCase):\n    def test_lost(self): ...\n"
+    "class Next(Shared): ...\n"
+    "class Renamed(Plain):\n    def test_lost(self): ...\n"
+    "class Module(plain.IsolatedAsyncioTestCase):\n    def test_lost(self): ...\n"
+    "class Third(other.ThirdCase): ...\n"
+    "Again = Next\n"
+    "class Empty(unittest.TestCase):\n    def answer(self): ...\n"
+    "class Mixin:\n    def test_lost(self): ...\n"
+)
+"""One whose tests do not stand in its body or are collected under every name; the last two are none."""
+
+
+@pytest.mark.parametrize(
+    ("place", "line"),
+    [
+        ("tests/shared.py", "from shared import TestShared"),
+        ("tests/shared.py", "from tests.shared import TestShared"),
+        ("tests/shared.py", "from .shared import TestShared"),
+        ("tests/shared/__init__.py", "from shared import test_lost"),
+        ("tests/shared.py", "from shared import TestChild"),
+        ("tests/shared.py", "from shared import check as test_check"),
+        ("tests/shared.py", "from shared import *"),
+        ("tests/shared.py", "if LINUX:\n    from shared import test_lost"),
+    ],
+)
+def test_a_test_imported_from_another_file_turns_the_check_red(repository: Repository, place: str, line: str) -> None:
+    repository.write(place, HELPERS)
+    repository.write("tests/test_a.py", f"{FILES['tests/test_a.py']}{line}\n")
+    assert list(repository.verdict(1)["reasons"]["source"]["first"]) == ["tests/test_a.py"]
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        *("test_low", "TestLow", "test_made", "test_typed", "Shared", "Shared as Base", "Next", "Renamed", "Module"),
+        *("Third", "Again", "Mixin as TestMixin", "*"),
+    ],
+)
+def test_a_test_another_file_hides_turns_the_check_red(repository: Repository, names: str) -> None:
+    repository.write("tests/cases.py", CASES)
+    repository.write("tests/test_a.py", f"{FILES['tests/test_a.py']}from cases import {names}\n")
+    assert list(repository.verdict(1)["reasons"]["source"]["first"]) == ["tests/test_a.py"]
+
+
+def test_everything_of_a_file_brings_its_cases_but_no_private_one(repository: Repository) -> None:
+    repository.write("tests/test_a.py", f"{FILES['tests/test_a.py']}from cases import *\n")
+    for name, code in (("_Shared", 0), ("Shared", 1)):
+        source = f"from unittest import TestCase\nclass {name}(TestCase):\n    def test_lost(self): ...\n"
+        repository.write("tests/cases.py", source)
+        repository.verdict(code)
+
+
+@pytest.mark.parametrize("names", ["Empty", "Empty as TestEmpty", "Mixin", "test_low as low", "plain as test_plain"])
+def test_an_import_of_a_name_that_is_no_test_changes_nothing(repository: Repository, names: str) -> None:
+    repository.write("tests/cases.py", CASES)
+    repository.write("tests/test_a.py", f"{FILES['tests/test_a.py']}from cases import {names}\n")
+    assert repository.verdict(0)["verdict"] == "passed"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "from shared import TestDouble",
+        "from shared import test_words",
+        "from shared import check, Loop",
+        "from shared import check, TestShared as Shared",
+        "from tests import test_light",
+        "from starlette.testclient import TestClient",
+        "def late():\n    from shared import test_lost",
+        "import shared",
+    ],
+)
+def test_an_import_that_brings_no_test_changes_nothing(repository: Repository, line: str) -> None:
+    repository.write("tests/shared.py", HELPERS)
+    repository.write("tests/test_a.py", f"{FILES['tests/test_a.py']}{line}\n")
+    assert repository.verdict(0)["verdict"] == "passed"
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        "type Page = import('@playwright/test').Page;",
+        "RuleTester.it = it; RuleTester.itOnly = it.only;",
+        "const a = <p>don't</p>;",
+        "const words = { it: 'a word', test: 1 };",
+    ],
+)
+def test_a_form_that_registers_no_test_changes_nothing(repository: Repository, form: str) -> None:
+    repository.write("web/tests/unit.test.ts", f"{FILES['web/tests/unit.test.ts']}{form}\n")
+    assert repository.verdict(0)["verdict"] == "passed"
 
 
 @pytest.mark.parametrize(("file", "form"), [(file, form) for file, forms in HIDDEN.items() for form in forms])
@@ -626,6 +742,22 @@ def test_a_file_the_check_reads_through_a_link_and_a_broken_definition_stay(repo
 def test_a_new_file_in_the_repository_is_written(repository: Repository) -> None:
     assert repository.check("--json", str(repository.root / "new.json")) == 0
     assert json.loads((repository.root / "new.json").read_text(encoding="utf-8"))["verdict"] == "passed"
+
+
+def test_the_verdict_of_an_earlier_run_in_the_repository_does_not_stay(repository: Repository) -> None:
+    target = repository.root / "new.json"
+    assert repository.check("--json", str(target)) == 0
+    repository.rows[ONE] = f"{FRESH},1.000,4,fail"
+    assert repository.check("--json", str(target)) == 1
+    assert json.loads(target.read_text(encoding="utf-8"))["verdict"] != "passed"
+    repository.write("tests/platform/heavy-suites.json", "{")
+    assert check.main(["--json", str(target)], repository.root, NOW) == 2
+    assert json.loads(target.read_text(encoding="utf-8"))["verdict"] == "error"
+    # any other JSON of the repository is no verdict and stays
+    for text in ('{"schema": "other/v1"}', '["heavy-results-check/v1"]', '{"schema": "heavy-results-check/v1"'):
+        target.write_text(text, encoding="utf-8")
+        assert repository.check("--json", str(target)) == 2
+        assert target.read_text(encoding="utf-8") == text
 
 
 def test_the_option_is_held_against_the_own_repository_also_with_a_commit(

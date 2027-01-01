@@ -11,7 +11,8 @@ the steps of each that moved on sent (`Pusher.steps_ahead`), one request per ses
 numbers and stay in the outbox; what the hub answers decides nothing here, since the copy in the outbox is answered as
 well. Without an answer the steps go again after `AGAIN_S`, until the hub has them one way or the other. The first turn
 or the failure goes with the outbox alone while an older item there takes a prompt of the task out of the hub's queue
-(`outbox.start_steps`): the hub reads from the order of the two which prompt the turn began with.
+(`outbox.start_steps`): the hub reads from the order of the two which prompt the turn began with. So does a failure
+behind the refusal of the session's model access, and a first turn that is over already (`outbox.leading_steps`).
 
 A daemon that starts takes up the starts whose steps an earlier one left in the outbox (`outbox.begun`), once the hub
 says that it takes them (`AHEAD`).
@@ -98,10 +99,13 @@ class Starts:
                 self.follow(session_id)
         if not self._told:
             return
-        states = await self._states(list(self._told))
-        for session_id, told in list(self._told.items()):
+        asked = list(self._told)
+        states = await self._states(asked)
+        for session_id in asked:  # never one that `follow` added during the read: its state was not asked for
             state = states.get(session_id)
-            if session_id in self._sending or state in CONFIRMING or state == told:
+            if session_id not in self._told or session_id in self._sending:
+                continue
+            if state in CONFIRMING or state == self._told[session_id]:
                 continue
             if state is None or (not self.enabled and state not in STARTING):
                 del self._told[session_id]  # no session of this store, or its steps went with the outbox alone

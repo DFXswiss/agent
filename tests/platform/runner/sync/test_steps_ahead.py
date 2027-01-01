@@ -198,6 +198,24 @@ def test_the_first_turn_never_passes_the_end_of_a_prompt(harness: Harness, last:
     run(body)
 
 
+@pytest.mark.parametrize(("last", "ahead"), [("failed", ALL[:3]), ("working", (*ALL[:3], "working"))])
+def test_a_failure_never_passes_the_refusal_of_the_model_access(
+    harness: Harness, last: str, ahead: tuple[str, ...]
+) -> None:
+    """By the refusal the hub chooses the device of the next attempt; a turn that began needs it no more."""
+
+    async def body() -> None:
+        async with harness.env() as env, following(env) as sid:
+            await advance(env, sid, *ALL[:3])
+            for session in (uuid(), sid):
+                await env.enqueue("access_refused", {"session_id": session, "seq": 1, "reason": "unreadable"})
+            await advance(env, sid, last)
+            await until(lambda: sid not in env.sync.pusher.starts._told)
+            assert tuple(told(env)) == ahead
+
+    run(body)
+
+
 def test_the_prompts_of_others_and_a_later_report_hold_nothing_back(harness: Harness) -> None:
     async def body() -> None:
         async with harness.env() as env, following(env) as sid:
@@ -242,8 +260,12 @@ def test_an_older_hub_gets_only_the_steps_it_takes(harness: Harness) -> None:
     run(body)
 
 
-def test_a_daemon_takes_up_the_starts_an_earlier_one_left(harness: Harness) -> None:
-    """Their steps wait in the outbox; the turn has even ended since."""
+@pytest.mark.parametrize(("since", "sent"), [((), ALL), (("idle",), ALL[:-1]), (("idle", "working"), ALL[:-1])])
+def test_a_daemon_takes_up_the_starts_an_earlier_one_left(
+    harness: Harness, since: tuple[str, ...], sent: tuple[str, ...]
+) -> None:
+    """Their steps wait in the outbox. A first turn that ended since is no work any more: the hub would read a session
+    that rests as working until the queue brings the end (E-106)."""
 
     async def body() -> None:
         async with harness.env() as env:
@@ -252,13 +274,13 @@ def test_a_daemon_takes_up_the_starts_an_earlier_one_left(harness: Harness) -> N
             sid, resting = uuid(), uuid()
             for session in (sid, resting):
                 await session_row(env, session)
-            await advance(env, sid, *ALL, "idle")
+            await advance(env, sid, *ALL, *since)
             await env.enqueue("session_transition", step(resting, "working"))  # a later turn, no start
             loop = asyncio.ensure_future(env.sync.pusher.starts.run())
             env.sync.take(BOTH)
             await until(lambda: bool(sent_ahead(env)))
             await asyncio.sleep(0.05)
-            assert sent_ahead(env) == [[(OLDER + place, state) for place, state in enumerate(ALL, start=1)]]
+            assert sent_ahead(env) == [[(OLDER + place, state) for place, state in enumerate(sent, start=1)]]
             loop.cancel()
             await asyncio.gather(loop, return_exceptions=True)
 
@@ -310,8 +332,9 @@ def test_the_order_within_a_session_is_kept() -> None:
         ]
         return [item.body["state"] for item in outbox.leading_steps(items)]
 
-    assert leading(*ALL, "idle", "working") == [*ALL]
-    assert leading("working", "failed") == ["working"]
+    assert leading(*ALL) == [*ALL]
+    assert leading(*ALL, "idle") == leading(*ALL, "idle", "working") == [*ALL[:-1]]  # that turn is over
+    assert leading("working", "failed") == []
     assert leading("prompt_delivering", "failed") == ["prompt_delivering", "failed"]
     assert leading("sandbox_ready", "stopping", "stopped") == ["sandbox_ready"]
     assert leading("idle", "failed") == []
@@ -346,6 +369,43 @@ def test_the_end_of_the_loop_ends_a_request_on_its_way() -> None:
         loop.cancel()
         await asyncio.gather(loop, return_exceptions=True)
         assert ended == ["s"]
+
+    run(body)
+
+
+def test_a_start_that_begins_during_a_read_is_still_followed() -> None:
+    """The answer of that read does not know it, which is no sign that the store lacks it."""
+
+    async def body() -> None:
+        reading, go_on = asyncio.Event(), asyncio.Event()
+        sent: list[str] = []
+
+        async def states(ids: Collection[str]) -> dict[str, str]:
+            answer = dict.fromkeys(ids, "sandbox_ready")
+            if not reading.is_set():
+                reading.set()
+                await go_on.wait()
+            return answer
+
+        async def begun() -> list[str]:
+            return []
+
+        async def send(session: str) -> bool:
+            sent.append(session)
+            return True
+
+        starts = Starts(states=states, begun=begun, send=send, line=sent.append)
+        starts.follow("a")
+        loop = asyncio.ensure_future(starts.run())
+        starts.take(True)
+        async with asyncio.timeout(8):
+            await reading.wait()
+        starts.follow("b")
+        go_on.set()
+        starts.notify()
+        await until(lambda: sorted(sent) == ["a", "b"])
+        loop.cancel()
+        await asyncio.gather(loop, return_exceptions=True)
 
     run(body)
 

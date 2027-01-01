@@ -591,12 +591,15 @@ STEPS = (*START_STEPS, "sandbox_ready", "agent_starting", "prompt_delivering")
 def leading_steps(waiting: Sequence[StoredItem]) -> list[StoredItem]:
     """The steps of a start the waiting transitions of its session begin with, up to its first turn or its failure:
     what stands behind them, such as the end of that turn, goes with the outbox. A transition that is no next step of a
-    start ends them, so the order within the session stays the outbox's."""
+    start ends them, so the order within the session stays the outbox's.
+
+    A first turn another transition follows is over: it goes with the outbox as well, or the hub would read a session
+    that rests as one that works for as long as the end of the turn waits (KONZEPT E-106)."""
     found: list[StoredItem] = []
     place = -1
     for item in waiting:
         state = item.body.get("state")
-        if "resync" in item.body:
+        if "resync" in item.body or (state == FIRST_TURN and item is not waiting[-1]):
             break
         if state in (FIRST_TURN, START_FAILED):
             return [*found, item]
@@ -609,39 +612,40 @@ def leading_steps(waiting: Sequence[StoredItem]) -> list[StoredItem]:
 
 async def start_steps(conn: AsyncConnection[Any], storage_key: bytes, after: int, session_id: str) -> list[StoredItem]:
     """The steps of a start the hub has not acknowledged (`leading_steps`), for `sync.push.Pusher.steps_ahead`. Without
-    the last one, the first turn or the failure, while an older item says what became of a prompt (`_prompt_waits`)."""
+    the last one, the first turn or the failure, while an older item has to reach the hub before it (`_held`)."""
     steps = leading_steps(
         [item async for item in _transitions(conn, storage_key, after) if _session(item) == session_id]
     )
     if not steps or steps[-1].body.get("state") in STEPS:
         return steps
-    held = await _prompt_waits(conn, storage_key, after, steps[-1].origin_seq, session_id)
-    return steps[:-1] if held else steps
+    return steps[:-1] if await _held(conn, storage_key, after, steps[-1]) else steps
 
 
 PROMPT_ENDS = frozenset({"session.prompt_refused", "session.prompt_withdrawn"})
 """The audit actions that take a prompt out of the hub's queue of a task."""
 
 
-async def _prompt_waits(
-    conn: AsyncConnection[Any], storage_key: bytes, after: int, before: int, session_id: str
-) -> bool:
-    """Whether the hub still has to learn, from an item between `after` and `before`, that a prompt of the session's
-    task was withdrawn or refused, or an instruction of the session refused. The hub gives a first turn the oldest
-    prompt it knows of, and hands the prompts of a failed start to the next session, so such an item must come first. A
-    withdrawal may name another session of the task, or none, hence the task."""
+async def _held(conn: AsyncConnection[Any], storage_key: bytes, after: int, last: StoredItem) -> bool:
+    """Whether the hub still has to learn, from an item between `after` and the step `last`, that a prompt of the
+    session's task was withdrawn or refused, or an instruction of the session refused. The hub gives a first turn the
+    oldest prompt it knows of, and hands the prompts of a failed start to the next session, so such an item must come
+    first. A withdrawal may name another session of the task, or none, hence the task. Before a failure comes also the
+    refusal of the ordered model access: by it the hub chooses the device of the next attempt."""
+    session_id = _session(last)
+    failed = last.body.get("state") == START_FAILED
     cur = await conn.execute("SELECT task_id::text FROM runner.session WHERE id = %s", (session_id,))
     row = await cur.fetchone()
     task_id = None if row is None else row[0]
 
-    def ends(item: StoredItem) -> bool:
+    def first(item: StoredItem) -> bool:
         if item.item_kind == "audit":
             return item.body.get("action") in PROMPT_ENDS and item.body.get("task_id") in (task_id, None)
-        return item.body.get("step") == "refused" and _session(item) == session_id
+        refused = failed if item.item_kind == "access_refused" else item.body.get("step") == "refused"
+        return refused and _session(item) == session_id
 
     # read to its end: a generator left early keeps its transaction open on the connection
-    waiting = _waiting(conn, storage_key, after, ("audit", "child_prompt"))
-    return bool([item async for item in waiting if item.origin_seq < before and ends(item)])
+    waiting = _waiting(conn, storage_key, after, ("audit", "child_prompt", "access_refused"))
+    return bool([item async for item in waiting if item.origin_seq < last.origin_seq and first(item)])
 
 
 async def begun(conn: AsyncConnection[Any], storage_key: bytes, after: int) -> list[str]:
