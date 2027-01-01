@@ -175,7 +175,7 @@ _OPEN = (
 _SNAPSHOT = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
 """One state of the queue for every page of a list (`_list`)."""
 _VERSIONS = "SELECT pos FROM hub.access_pending WHERE decided_at IS NULL AND trigger <> 'child'"
-"""The versions that are open now, by `access_pending_open` (`Reading`)."""
+"""The versions that are open now, by `access_pending_open` (`Reading`, `_forget`)."""
 _DECIDED = "UPDATE hub.access_pending SET decided_at = %s WHERE pos = %s AND decided_at IS NULL"
 """Close the version a drain decided (a later request gave the row a new `pos` and keeps it open)."""
 _FAILED = "UPDATE hub.access_pending SET attempts = attempts + 1, retry_at = %s WHERE pos = %s AND decided_at IS NULL"
@@ -233,9 +233,9 @@ class Part:
 
 
 _PART: dict[tuple[str, str, str], Part] = {}
-"""The begun rows (`Pending.key`). Only the drain that holds the claim of a row reads or writes its part, and a restart
-begins the row anew. A part goes with its row: when this process closes it, or when a turn finds it closed by another
-one."""
+"""The begun rows (`Pending.key`). Only the drain that holds the claim of a row works with its part, and a restart
+begins the row anew. A part goes with its row: when this process closes it, when a turn finds it closed by another one,
+or, for a row closed before a drain read its list, by `_forget`."""
 
 
 def announce(effects: Effects) -> None:
@@ -637,7 +637,7 @@ def _turn(
             pause=pause,
         )
         if ended == DONE:
-            del _PART[row.key]
+            _PART.pop(row.key, None)  # `_forget` of another drain may have seen the row closed already
         return ended
 
 
@@ -653,6 +653,23 @@ def _list(connection: Connection, upto: datetime | None, now: datetime) -> list[
             found.extend(rows)
             if len(rows) < BATCH:
                 return found
+
+
+def _forget(connection: Connection, listed: Sequence[Pending]) -> None:
+    """Drop the parts of rows that another process closed before this drain read its list: no turn comes to them any
+    more. A version that is closed or replaced never opens again, so a part whose version is not open now is of no use
+    to anybody and goes without the row's claim. The version of a row another drain holds, or whose next try is not due,
+    is open, so its part stays. The parts are read before the open versions, so each of these was open before. Without a
+    part outside the list nothing is asked."""
+    keys = {row.key for row in listed}
+    kept = [(key, part) for key, part in list(_PART.items()) if key not in keys]
+    if not kept:
+        return
+    with connection.transaction():
+        versions = {int(pos) for (pos,) in connection.execute(_VERSIONS).fetchall()}
+    for key, part in kept:
+        if part.pos not in versions and _PART.get(key) is part:
+            _PART.pop(key, None)
 
 
 def _drained(  # noqa: PLR0917 - the figures of one line
@@ -686,6 +703,7 @@ def drain(context: Any) -> int:
     begun, now = time.perf_counter(), context.clock()
     with context.pool.connection() as connection:
         listed = _list(connection, None, now)
+        _forget(connection, listed)
         work = Round(reading(context, (row.pos for row in listed)))
         left, more = sorted(listed, key=lambda row: row.key in _PART), 0
         for wait_ms in ROUNDS_MS:
@@ -708,6 +726,7 @@ def left_over(context: Any) -> int:
     begun, now, more = time.perf_counter(), context.clock(), 0
     with context.pool.connection() as connection, LEFT.round() as pass_:
         listed = _list(connection, now - timedelta(seconds=GRACE_SECONDS), now)
+        _forget(connection, listed)
         work, rows = Round(reading(context, (row.pos for row in listed))), {row.key: row for row in listed}
         for key in pass_.turns(rows):
             with pass_.step(key) as wait_ms:

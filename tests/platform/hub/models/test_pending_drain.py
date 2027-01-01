@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -436,6 +437,45 @@ def test_what_is_kept_of_a_row_goes_once_the_row_is_closed_by_another_drain(
         assert turn() == {row.key: part}
         keys.execute("UPDATE hub.access_pending SET decided_at = %s", keys.hub.clock())
         assert turn() == {}
+
+
+@pytest.mark.parametrize("look", [pending.drain, pending.left_over], ids=["the worker", "the job"])
+def test_what_is_kept_of_a_row_goes_also_when_it_was_closed_before_the_list(
+    keys: Keys, sessions: list[UUID], monkeypatch: pytest.MonkeyPatch, look: Callable[[Any], int]
+) -> None:
+    """#5348: a drain did a part of three rows. Another process closes the first before the next list is read, so no
+    turn comes to it any more; another drain holds the second, and the next try of the third is not due. Only the part
+    of the closed row goes, and the two others go on where they stopped: their sessions are found once."""
+    _looked(monkeypatch)
+    monkeypatch.setattr("agent_hub.models.pending.worker.queue", lambda *_work: None)
+    monkeypatch.setattr(pending, "PIECE_SECONDS", 0.0)
+    monkeypatch.setattr(pending, "_PART", {})
+    finds: list[UUID | None] = []
+    real = pending.asked
+
+    def asked(connection: Any, row: pending.Pending, *rest: Any) -> list[UUID]:
+        finds.append(row.record_id)
+        return real(connection, row, *rest)
+
+    monkeypatch.setattr(pending, "asked", asked)
+    records = [UUID(uuid7()) for _ in range(3)]
+    for record in records:
+        _stored_again(keys, record)
+    pending.drain(keys.hub)
+    begun = dict(pending._PART)
+    closed, held, later = (next(key for key in begun if str(record) in key[1]) for record in records)
+    keys.execute("UPDATE hub.access_pending SET decided_at = %s WHERE subject = %s", keys.hub.clock(), closed[1])
+    due = keys.hub.clock() + timedelta(seconds=60)
+    keys.execute("UPDATE hub.access_pending SET retry_at = %s WHERE subject = %s", due, later[1])
+    with keys.hub.pool.connection() as other, claimed(other, held, keys.hub.clock()) as claim:
+        assert claim.row is not None
+        look(keys.hub)
+        assert dict(pending._PART) == {held: begun[held], later: begun[later]}
+    keys.hub.clock.advance(60)
+    for _ in range(SESSIONS):
+        look(keys.hub)
+    assert (open_count(keys), pending._PART) == (0, {})
+    assert finds == records
 
 
 def test_rows_opened_again_while_the_list_is_read_do_not_keep_it_from_its_end(
