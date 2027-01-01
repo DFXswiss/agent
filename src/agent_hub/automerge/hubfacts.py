@@ -90,9 +90,10 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   workflow run three answers at one commit, the tip of the base, hold: the listing of the workflows does not name it
   (`_base_workflows`), the comparison with the head names all files of the pull request (`_file_facts`) and it neither
   as new nor as old name (`_changed_at`), and the trusted lifecycle, at the tip of the default branch, names it nowhere
-  as one that counts (`_configured`). Whatever is unknown keeps the run a check of the head, and so does a path or an
-  ID out of GitHub's form (`_is_path`, `_github_id`, `ODD_SUITE`); a comparison or a list of jobs that proves nothing is
-  asked again by the next build (`UNFIT`). The end of the build reads those tips again, and where one is another commit
+  as one that counts (`_configured`); a default branch that is not the base must not list it either. Whatever is
+  unknown keeps the run a check of the head, and so does a path or an ID out of GitHub's form (`_is_path`,
+  `_WORKFLOW_FILE_RE`, `_github_id`, `ODD_SUITE`); a comparison or a list of jobs that proves nothing is asked again by
+  the next build (`UNFIT`). The end of the build reads those tips again, and where one is another commit
   or does not read, or where the repository has another default branch now, the build is `Moved` (`_still`): the head
   stays held until the next build, which judges the new state. The workflow runs are read for a head with a skipped
   check run whatever the lifecycle names. A push to the base makes the kept facts due like every change of it ("Due"),
@@ -138,7 +139,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   `develop` starves none. The facts keep the tip read last (`BASE_TIP`), and the merge executor writes no merge while
   the hub knows another head of a listed base (`at_tip`, #4601). A build that left out skipped runs of deleted
   workflows also reads the pull request at GitHub and raises `Moved` for every other tip and for another default
-  branch, in any repository; one read of the base's tip serves both.
+  branch, in any repository; one read of the base's tip serves both, and its facts keep that tip as well, so a push
+  that brings the workflow back stops the merge before the next build.
   A build whose base the notice's rule selects also proves that a moved base left the files it judged as they were:
   the comparison of the new base's SHA with the head must name exactly those files (`_files_moved`), else `Moved`,
   since another merge base can swap an ordinary file for a migration with the same figures (Review 2 of #3884). A
@@ -297,6 +299,7 @@ from agent_hub.features import FINDING_CLASSES, HUB_PR_ORCHESTRATION
 from agent_hub.ghmirror import ci as mirror_checks
 from agent_hub.jobs import wake
 from agent_hub.mergepolicy import inputs as merge_inputs
+from agent_hub.openpulls import noted as guard_noted
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls import core_repos, derive, leftovers
 from agent_hub.pulls import metrics as pull_metrics
@@ -1282,10 +1285,25 @@ class Ask:
     params: tuple[tuple[str, Any], ...] = ()
     key: str | None = None
     max_pages: int = 0
+    alone: bool = field(default=False, compare=False)
+    """Every time the build asked it, only what stands at its own head was the reason (`_only_here`)."""
 
 
 ASKS: contextvars.ContextVar[dict[Ask, None] | None] = contextvars.ContextVar("hubfacts_asks", default=None)
 """The reads of the build that runs in this context, in their order; None outside one."""
+ALONE: contextvars.ContextVar[bool] = contextvars.ContextVar("hubfacts_alone", default=False)
+"""Whether only what stands at the head of this build is the reason of its reads in this context (`_only_here`)."""
+
+
+@contextlib.contextmanager
+def _only_here(alone: bool) -> Iterator[None]:
+    """The reads within are asked, where `alone`, only because a check run of this very head is skipped: they say
+    nothing of what the build of another head will ask, so they are not learned (`learn`)."""
+    token = ALONE.set(alone)
+    try:
+        yield
+    finally:
+        ALONE.reset(token)
 
 
 def _changes_said() -> int:
@@ -1384,9 +1402,13 @@ def _asked(params: Params | None) -> tuple[tuple[str, Any], ...]:
 
 
 def _note(ask: Ask) -> None:
-    asks = ASKS.get()
-    if asks is not None:
-        asks[ask] = None
+    """Note the read for the build in this context (`ASKS`); one reason beside its own head makes it no `alone` one."""
+    asks, alone = ASKS.get(), ALONE.get()
+    if asks is None:
+        return
+    if not alone:
+        asks.pop(ask, None)  # a key that is there already would stay as it was noted
+    asks[replace(ask, alone=alone)] = None
 
 
 def _filled(ask: Ask, values: Mapping[str, str]) -> Ask:
@@ -1419,7 +1441,8 @@ def _ahead(ask: Ask) -> bool:
 def learn(repo: str, number: int, pull: Mapping[str, Any], asks: Iterable[Ask]) -> None:
     """Keep the reads of a build as the shape of the repository's next one (`SHAPES`); a read that names any other
     commit, a git blob or the jobs of a skipped run (`_jobs_of`) belongs to that pull request alone and is left out, and
-    so is a page after the first of a list read page by page (`_ahead`)."""
+    so is one asked only because a check run of its head is skipped (`_only_here`) and a page after the first of a list
+    read page by page (`_ahead`)."""
     base = f"/repos/{repo}"
     own = f"{base}/pulls/{number}"
     values = _pull_values(pull)
@@ -1439,7 +1462,7 @@ def learn(repo: str, number: int, pull: Mapping[str, Any], asks: Iterable[Ask]) 
             )
             shape = replace(shape, params=params)
         named = " ".join([shape.path, *(str(value) for _name, value in shape.params)])
-        if shape.kind == "one" and _JOBS_RE.fullmatch(shape.path) is not None:
+        if shape.alone or (shape.kind == "one" and _JOBS_RE.fullmatch(shape.path) is not None):
             continue
         if BLOBS not in shape.path and _SHA_IN.search(named) is None and not _ahead(shape):
             kept.append(shape)
@@ -1568,11 +1591,8 @@ def _name(value: object, absent: str) -> str:
     return text or absent
 
 
-def _github_id(value: object) -> int | None:
-    """GitHub's ID of a check run, check suite, workflow run or status, as `hub.core_check.github_id` keeps it: a whole
-    number above zero; None out of form. It is the one judgement of an ID, so no two entries meet at a value that names
-    none (`_left_out`)."""
-    return value if type(value) is int and 0 < value < 2**63 else None
+_github_id = checks.github_id
+"""The one judgement of GitHub's ID of a check run, check suite, workflow run or status."""
 
 
 def _is_count(value: object) -> TypeGuard[int]:
@@ -1590,6 +1610,13 @@ def _is_path(value: object) -> TypeGuard[str]:
     if not isinstance(value, str) or _NO_PATH_RE.search(value) is not None:
         return False
     return all(part not in ("", ".", "..") for part in value.split("/"))
+
+
+_WORKFLOW_FILE_RE = re.compile(r"\.github/workflows/[ !-$&-.0-?A-~]+\.(?:yml|yaml)")
+"""The path of a workflow file, also one with a space in its name, which `guard_config.WORKFLOW_PATH_RE` refuses in the
+configuration: printable ASCII without a further `/`. A `%` may be a second way to write another character and an `@`
+sets a ref apart from a path, either of which would make a file of the listing look deleted, so such a path stays out
+(`_left_out`)."""
 
 
 ODD_SUITE = 0
@@ -1778,7 +1805,7 @@ async def _commit_runs(
                 "path": item.get("path"),
                 "status": item.get("status"),
                 "conclusion": item.get("conclusion"),
-                "order": (str(item.get("created_at") or ""), ident or 0),
+                "order": (checks.time_of(item.get("created_at")), ident or 0),
                 "suite": _github_id(item.get("check_suite_id")),
                 "id": ident,
                 "attempt": item.get("run_attempt"),  # which attempt `status` and `conclusion` are of (`heavyrows`)
@@ -1956,17 +1983,17 @@ async def _left_out(
     `check_runs` their check runs, none of these lists cut; `pull` is GitHub's answer of the pull request, whose figures
     prove its files (`_changed_at`), `ignored` are the suites left out already, `config` the trusted configuration the
     build read by the name of the `default` branch, `trusted` reads it at a commit, `tip` is the base's tip where the
-    build read it (`_at_tip`). Each answer is asked only while a suite may still be left out, so without a candidate
-    nothing is asked, and the jobs of the runs (`_jobs_alone`) only once all else holds. A workflow run whose suite is
-    not known may be one of any suite, so nothing is left out beside it; a check run without one stays a check
-    itself."""
+    build read it (`_at_tip`). Where the default branch is not the base, it must not have the workflow either.
+    Each answer is asked only while a suite may still be left out, so without a candidate nothing is asked, and the jobs
+    of the runs (`_jobs_alone`) only once all else holds. A workflow run whose suite is not known may be one of any
+    suite, so nothing is left out beside it; a check run without one stays a check itself."""
     if any(run["suite"] is None for run in runs):
         return frozenset(), {}
     configured = _configured(config)
 
     def may_go(run: Mapping[str, Any]) -> bool:
         path = run["path"]
-        named = _is_path(path) and guard_config.WORKFLOW_PATH_RE.fullmatch(path) is not None
+        named = _is_path(path) and _WORKFLOW_FILE_RE.fullmatch(path) is not None
         return named and path not in configured and checks.skipped(run)
 
     held = {*ignored, *(run["suite"] for run in runs if not may_go(run))}
@@ -1988,6 +2015,11 @@ async def _left_out(
     counted = None if trusted_at is None else await _configured_at(trusted, trusted_at)
     if trusted_at is None or counted is None:
         return frozenset(), {}
+    if default != base_ref:
+        elsewhere = await _base_workflows(read, repo, trusted_at)
+        if elsewhere is None:
+            return frozenset(), {}
+        counted.update(elsewhere)  # a workflow the default branch still has is not deleted
     counted.update(changed)
     suites = [suite for suite, found in gone.items() if found.isdisjoint(counted)]
     proven = await _jobs_alone(read, repo, suites, runs, check_runs)
@@ -1999,13 +2031,16 @@ async def _jobs_alone(
 ) -> frozenset[int]:
     """Those of `suites` each of whose `check_runs` is proven to be a job of one of its workflow `runs` (`_jobs_of`): a
     workflow can write a check run with its token, and GitHub adds it to any suite of GitHub Actions on the commit
-    (ADR-2111). An answer that does not prove it is not kept and notes `UNFIT`, so each later build asks once more. The
-    lists may name a run twice, so each attempt is asked once by its address: a failed read is kept nowhere."""
+    (ADR-2111). The jobs of every run of the suite must read, so the list of one never hides what another's did not say.
+    An answer that does not prove it is not kept and notes `UNFIT`, so each later build asks once more. The lists may
+    name a run twice, so each attempt is asked once by its address: a failed read is kept nowhere."""
     found: set[int] = set()
     for suite in suites:
         own = {_jobs_path(repo, run): run for run in runs if run["suite"] == suite}
-        jobs = set[int]().union(*[await _jobs_of(read, repo, run) for run in own.values()])
-        if {run["id"] for run in check_runs if run["suite"] == suite} <= jobs:
+        answers = [await _jobs_of(read, repo, run) for run in own.values()]
+        listed = [jobs for jobs in answers if jobs is not None]
+        named = {run["id"] for run in check_runs if run["suite"] == suite}
+        if len(listed) == len(answers) and named <= set[int]().union(*listed):
             found.add(suite)
             continue
         for path in filter(None, own):
@@ -2019,27 +2054,31 @@ def _jobs_path(repo: str, run: Mapping[str, Any]) -> str | None:
     return None if ident is None or attempt is None else f"/repos/{repo}/actions/runs/{ident}/attempts/{attempt}/jobs"
 
 
-async def _jobs_of(read: Any, repo: str, run: Mapping[str, Any]) -> set[int]:
-    """GitHub's IDs of the jobs of the skipped workflow run `run`, each the ID of its check run; none where the list
-    does not read or names one entry that is no skipped job of exactly this attempt.
+async def _jobs_of(read: Any, repo: str, run: Mapping[str, Any]) -> set[int] | None:
+    """GitHub's IDs of the jobs of the skipped workflow run `run`, each the ID of its check run; None where the list
+    does not read, is no list, is not whole by GitHub's `total_count` (`_all_given`; one page is read, and no canceller
+    has more jobs) or names one entry that is no skipped job of exactly this attempt.
     GitHub lists a check run a workflow wrote with its token there as well, as a job of the run whose suite it was added
     to. Only the address GitHub gives it (`html_url`) tells the two apart: a job's names the workflow run and the job,
     a written one's only the check run (`/runs/{id}`), whatever `details_url` its writer set; `html_url` is no
     parameter of the API that writes one. Measured at 00b6a912 of DFXswiss/agent (ADR-695, addendum of 2026-12-31)."""
     path = _jobs_path(repo, run)
     try:
-        listed = None if path is None else _obj(await read.get(path, {"per_page": PAGE})).get("jobs")
+        answer = {} if path is None else _obj(await read.get(path, {"per_page": PAGE}))
     except GitHubAppError as error:
         _swallow(error)
-        return set()
+        return None
+    listed = answer.get("jobs")
+    if not isinstance(listed, list) or not _all_given(listed, [answer.get("total_count")]):
+        return None
     found: set[int] = set()
-    for job in map(_obj, listed if isinstance(listed, list) else ()):
+    for job in map(_obj, listed):
         ident = _github_id(job.get("id"))
         address = f"https://github.com/{repo}/actions/runs/{run['id']}/job/{ident}"
         named = _github_id(job.get("run_id")), _github_id(job.get("run_attempt")), str(job.get("html_url")).lower()
         ended = job.get("status"), job.get("conclusion")
         if ident is None or named != (run["id"], run["attempt"], address.lower()) or ended != ("completed", "skipped"):
-            return set()
+            return None
         found.add(ident)
     return found
 
@@ -2071,11 +2110,12 @@ async def _suites_left_out(
     named = _ignored_suites(ignored_names, runs, others)
     if named is None or runs is None or cut:  # a cut list may lack a failed run of the suite
         return LeftOut(named)
-    deleted, tips = await _left_out(
-        read, repo, head, pull=pull, base_ref=base_ref, default=default, tip=tip, config=config,
-        trusted=partial(rules["guard_config"].trusted, read, repo), ignored=named, runs=[*runs, *others],
-        check_runs=check_runs,
-    )  # fmt: skip
+    with _only_here(True):
+        deleted, tips = await _left_out(
+            read, repo, head, pull=pull, base_ref=base_ref, default=default, tip=tip, config=config,
+            trusted=partial(rules["guard_config"].trusted, read, repo), ignored=named, runs=[*runs, *others],
+            check_runs=check_runs,
+        )  # fmt: skip
     return LeftOut(named, deleted, tips)
 
 
@@ -2583,16 +2623,18 @@ def _notice_failed(facts: dict[str, Any], notice: database_notice.Judged) -> Non
 
 
 async def _runs_of(
-    read: Any, repo: str, number: int, shas: tuple[str, ...], cut: set[str]
+    read: Any, repo: str, number: int, shas: tuple[str, ...], cut: set[str], *, alone: bool
 ) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None, list[dict[str, Any]]]:
     """The workflow runs of the head, the first of `shas`, those of all of them, and the runs of all of them GitHub
     links only to other pull requests (`_commit_runs`, which notes a cut list in `cut`); None, None and none when one
     does not read, and for no `shas`, a build that needs none of them. The rows of the heavy runs belong to the head
-    alone, so a run of the merge commit owes no verdict on them."""
+    alone, so a run of the merge commit owes no verdict on them. `alone`: only a skipped check run needs them
+    (`_only_here`)."""
     if not shas:
         return None, None, []
     try:
-        listed = [await _commit_runs(read, repo, sha, number, cut) for sha in shas]
+        with _only_here(alone):
+            listed = [await _commit_runs(read, repo, sha, number, cut) for sha in shas]
     except GitHubAppError as error:
         _swallow(error)
         return None, None, []
@@ -2661,8 +2703,10 @@ async def _check_facts(
         shas = (head,) if other == head else (head, other)
         workflows, names = checks.required_lifecycle(config, base_ref, _labels(pull))
         ignored_names = set(_obj(config.get("lifecycle")).get("ignored_workflows", []))
-        needed = bool(workflows or ignored_names or owes) or _skips(both[0])
-        own_runs, runs, others = await _runs_of(read, repo, number, shas if needed else (), cut)
+        named = bool(workflows or ignored_names or owes)
+        own_runs, runs, others = await _runs_of(
+            read, repo, number, shas if named or _skips(both[0]) else (), cut, alone=not named
+        )
         workflows, names = _lifecycle_judged(
             notice, (workflows, names), runs, config=config, base_ref=base_ref, pull=pull
         )
@@ -3011,20 +3055,24 @@ notice. No part of the facts key or a decision (`UNKEYED`, `facts_of`)."""
 
 BASE_TIP = "base_tip"
 """The kept fact of the tip of the base branch at which a build judged the aggregate of the light checks the platform
-runs (`_tip_judged`, #4601), None where the definition did not read; no other repository has it. The hub's merge
-executor writes no merge on facts of another tip than the one the hub knows (`at_tip`). No part of the facts key or a
-decision (`UNKEYED`, `facts_of`)."""
+runs (`_tip_judged`, #4601), None where the definition did not read. In any other repository only the facts of a build
+that left out a skipped run of a workflow the base deleted have it (`_left_out`): the commit whose tree, configuration
+and comparison allowed that. The hub's merge executor writes no merge on facts of another tip than the one the hub knows
+(`at_tip`). No part of the facts key or a decision (`UNKEYED`, `facts_of`)."""
 
 
 def at_tip(facts: Mapping[str, Any], repo: str, tip: str | None) -> bool:
-    """Whether the kept `facts` of a pull request of `repo` judged the aggregate of its light checks at `tip`, the head
-    of its base the hub keeps (`hub.core_branch.head_sha`). A push whose delivery was lost or is late moves that head
-    by the reader's next read (`agent_hub.pulls.store.write_branch`), and a merge of the hub itself moves the branch
-    before either says so: whichever of the facts and the kept head is newer, they differ until both know the same
-    commit. True where nothing is to compare: a repository whose light checks the platform does not run, and a base the
-    hub keeps no head of (it is not listed), whose facts only a delivered push, a merge of the hub and their age
+    """Whether the kept `facts` of a pull request of `repo` hold at `tip`, the head of its base the hub keeps
+    (`hub.core_branch.head_sha`): they judged the aggregate of its light checks there, or left out a run of a workflow
+    that commit does not have (`BASE_TIP`). A push whose delivery was lost or is late moves that head by the reader's
+    next read (`agent_hub.pulls.store.write_branch`), and a merge of the hub itself moves the branch before either says
+    so: whichever of the facts and the kept head is newer, they differ until both know the same commit. True where
+    nothing is to compare: facts without a tip in a repository whose light checks the platform does not run, and a base
+    the hub keeps no head of (it is not listed), whose facts only a delivered push, a merge of the hub and their age
     (`MAX_AGE_S`) end."""
-    return tip is None or not platform_light.platform_runs(repo) or facts.get(BASE_TIP) == tip
+    if tip is None or not (platform_light.platform_runs(repo) or BASE_TIP in facts):
+        return True
+    return facts.get(BASE_TIP) == tip
 
 
 def evidence_owed(repo: str | None, facts: Mapping[str, Any] | None = None) -> bool:
@@ -3517,7 +3565,8 @@ async def _still(
     answer does not name the `default` branch whose configuration it judged them by: another one may require the
     workflow. The base's tip is read once for both. A build whose base the notice's rule selects is also moved where
     its base moved to a merge base with other files than it judged (`_files_moved`). The answer is the fact `BASE_TIP`,
-    the tip of the base the aggregate was judged at; no fact where the platform runs no light checks."""
+    the tip of the base the aggregate was judged at, or, where the platform runs no light checks, the one the runs were
+    left out at; no fact where neither was judged."""
     platform = platform_light.platform_runs(repo)
     judged = platform or bool(noticing) or bool(tips)
     again = await _last_read(read, f"/repos/{repo}/pulls/{number}", whole=judged)
@@ -3525,16 +3574,19 @@ async def _still(
         raise Moved
     if tips and _obj(_obj(again.get("base")).get("repo")).get("default_branch") != default:
         raise Moved
-    now = await _tip(read, repo, base_ref) if tips or (platform and definition is not None) else None
-    moved, judged_at = await _tip_judged(read, repo, now, tip, definition) if platform else (False, None)
+    aggregate = platform and definition is not None
+    with _only_here(not aggregate):
+        now = await _tip(read, repo, base_ref) if tips or aggregate else None
+    moved, judged_at = await _tip_judged(read, repo, now, tip, definition) if platform else (False, tips.get(base_ref))
     if moved:
         raise Moved
-    for branch, at in tips.items():
-        if at != (now if branch == base_ref else await _tip(read, repo, branch)):
-            raise Moved
+    with _only_here(True):
+        for branch, at in tips.items():
+            if at != (now if branch == base_ref else await _tip(read, repo, branch)):
+                raise Moved
     if base_ref in noticing and await _files_moved(read, repo, files, pull, again):
         raise Moved
-    return {BASE_TIP: judged_at} if platform else {}
+    return {BASE_TIP: judged_at} if platform or tips else {}
 
 
 # ---------------------------------------------------------------------------------------------- kept and due
@@ -3685,7 +3737,7 @@ _CLEAN = (
     " OR (%(self_merge)s AND " + mergerules.NAMED + ")))"
 )
 """The reviews a merge of the current head needs are clean: both, or Review 1 alone where the setting of the repository
-and the base names it (`mergerules.NAMED`)."""
+and the base names it or an admin released the pull request or its task (`mergerules.NAMED`)."""
 _AWAITED = (
     f"({_REQUESTED} OR {_RELEASE} OR ({_CLEAN} AND p.ci <> 'failure'"
     " AND NOT coalesce(p.mergeable = 'conflict' AND p.mergeable_current, false)))"
@@ -3722,8 +3774,8 @@ instead of standing until `REBUILD_S`."""
 _RENEWABLE = f"({_CLEAN} AND (f.built_at < %(renew)s OR {_UNNAMED}))"
 """A pull request whose reviews of its current head are clean and whose facts expire soon or did (`RENEW_S`) or say
 nothing of its rows (`_UNNAMED`): both, or
-Review 1 alone where the setting of the repository and the base names it (`mergerules.NAMED`, whoever's pull request
-it is; `_params`: only while the hub merges by itself). Whatever its checks say and
+Review 1 alone where the setting of the repository and the base names it, whoever's pull request it is, or a release
+does (`mergerules.NAMED`; `_params`: only while the hub merges by itself). Whatever its checks say and
 whether it changed since, so its decision always names what holds it."""
 BOUND_S = 900
 """The oldest the kept facts of any open pull request whose facts are built may become in the background, a draft and
@@ -3805,12 +3857,18 @@ call of the same pass read it a second time."""
 _RETRYING = f"({_FAILED} AND f.built_at >= %(retry)s)"
 """The last build failed less than `FAILED_RETRY_S` ago and nothing changed since (`_FAILED`): not due
 (`_DUE_BODY`)."""
+_NAMED = f"{_RELEASE} OR {_CANDIDATE} OR {_COORDINATED} OR {_REQUESTED} OR {_MEASURED}"
+"""Something other than a review record makes the facts of the pull request due (module docstring, "Due")."""
+BUILT_FOR = f"({_NAMED} OR (%(records)s AND {_RECORDED}))"
+"""Whether the hub builds facts of the open pull request `p` of a core repository at all, as `_DUE_SET` asks it, with
+its kept facts `f` and its repository `r`; `records` is the switch `records_decide` (`review_columns.records`). The
+guard of open pull requests waits only for facts that come (`agent_hub.openpulls.jobs`)."""
 _DUE_SET = (
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
     " AND r.read_error IS NULL"
-    f" AND ({_RELEASE} OR {_CANDIDATE} OR {_COORDINATED} OR {_REQUESTED} OR {_MEASURED} OR {_RECORDED})"
+    f" AND ({_NAMED} OR {_RECORDED})"
     " AND (f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha"
     f" OR f.source_read_at < p.changed_at OR {_AGED})"
 )
@@ -4416,9 +4474,14 @@ def _step(job: _Job, *, repaired: bool) -> None:
     were kept and decided: the job `coordinator.step` takes it, no build waits for it, and the sweep comes only once a
     minute (`agent_hub.coordinator.noted`, ADR-3487). `repaired`: the build repeated one that left them missing and has
     them now; the change itself is no news any more then (`Due.changed`), but the step after the first build did not
-    know its facts."""
-    if job.pull.coordinated and (job.pull.changed or repaired):
-        noted.note_pull((job.pull.repo_id, job.pull.number))
+    know its facts. The guard of open pull requests waits for the facts of every pull request, whatever the mode of its
+    task (`agent_hub.openpulls.noted`)."""
+    if not (job.pull.changed or repaired):
+        return
+    key = (job.pull.repo_id, job.pull.number)
+    if job.pull.coordinated:
+        noted.note_pull(key)
+    guard_noted.note_pulls([key])
 
 
 def _note_uncomputed(state: _Pass, key: tuple[UUID, int], built: Built | None) -> None:
@@ -4663,9 +4726,12 @@ def _inputs(context: Any, job: _Job) -> str:
     return repr((job.fell_back, job.visual, pull.coordinated, pull.conflicted, on, *rules))
 
 
-def _covers(read: AppRead, ask: Ask, job: _Job, base: str, merge: object) -> dict[str, str] | None:
+def _covers(
+    read: AppRead, ask: Ask, job: _Job, base: str, merge: object, *, default: object = None
+) -> dict[str, str] | None:
     """The branches with their tips a read of the build stands on, none for one that stands on another input of
-    `unchanged`; None for a read nothing there answers for."""
+    `unchanged`; None for a read nothing there answers for. `default` is the default branch of the repository, whose
+    listing of the workflows a build may read beside the base's (`_left_out`)."""
     held, query = cast(mirrored.Mirrored, job.held), _query(dict(ask.params))
     path, root = ask.path, f"/repos/{held.repo}"
     if _ANNOTATIONS_RE.fullmatch(path) is not None:  # an empty list may still grow
@@ -4674,7 +4740,8 @@ def _covers(read: AppRead, ask: Ask, job: _Job, base: str, merge: object) -> dic
     of_repo = (root, f"{root}/rules/branches/{base}")
     if _defined(held, path, query):  # the definition or the workflows at the base's tip (`_definition`, `_heavy`)
         ref = dict(query)["ref"]
-        return {base: ref} if job.tips.get(base) == ref else None
+        names = {base, default} if _listing_ref(held, ask) is not None and isinstance(default, str) else {base}
+        return {name: ref for name in sorted(names) if job.tips.get(name) == ref} or None
     if path in (*of_pull, *of_repo) or BLOBS in path or _fixed(path, query):
         return {}
     if _CONTENTS_RE.fullmatch(path) is not None:
@@ -4687,11 +4754,12 @@ def _covers(read: AppRead, ask: Ask, job: _Job, base: str, merge: object) -> dic
 
 def _defined(held: mirrored.Mirrored, path: str, query: heldchecks.Query) -> bool:
     """Whether a read is the definition of the checks at a SHA (`_definition_file`) in a repository whose light checks
-    the platform runs, or the listing of the base's workflows at a SHA (`_base_workflows`) in any: it stands on the
-    base only where that SHA is the base's proven tip (`_covers`), so a build that judged the definition or the listing
-    of an older or newer commit than the proven one is not remembered, and one whose base moved since is built again
-    (`unchanged.Seen.same` compares the tips). The read of the tip itself (`_tip`) is no read a build stands on: it
-    only names this SHA."""
+    the platform runs, or the listing of the workflows at a SHA (`_base_workflows`) in any: it stands on the base only
+    where that SHA is the base's proven tip (`_covers`), so a build that judged the definition or the listing of an
+    older or newer commit than the proven one is not remembered, and one whose base moved since is built again
+    (`unchanged.Seen.same` compares the tips). The listing of a default branch that is not the base stands on that
+    branch in the same way, beside the base's own (`_seen`). The read of the tip itself (`_tip`) is no read a build
+    stands on: it only names this SHA."""
     ref, root = dict(query).get("ref"), f"/repos/{held.repo}/contents/"
     return (
         (
@@ -4702,6 +4770,14 @@ def _defined(held: mirrored.Mirrored, path: str, query: heldchecks.Query) -> boo
         and ref is not None
         and _SHA_IN.fullmatch(ref) is not None
     )
+
+
+def _listing_ref(held: mirrored.Mirrored, ask: Ask) -> str | None:
+    """The SHA whose workflows a read lists (`_base_workflows`), None for any other read."""
+    query = _query(dict(ask.params))
+    if not ask.path.endswith(f"/{WORKFLOWS_DIR.rstrip('/')}") or not _defined(held, ask.path, query):
+        return None
+    return dict(query)["ref"]
 
 
 STATUS_PAGES = frozenset((("page", str(number)), ("per_page", str(PAGE))) for number in range(1, CHECK_PAGES + 1))
@@ -4760,12 +4836,15 @@ def _seen(
     if changed is None or changed < held.as_of or built.head_sha != held.sha or pull.get("draft") is not held.draft:
         return None
     final = held.draft or pull.get("mergeable_state") in unchanged.FINAL
-    if not isinstance(mergeable, bool) or not final or built.facts.get("head_at") == _ms(job.at):
+    # the base's listing is always read first: one at another commit that is the default branch's tip proves nothing
+    listed = {_listing_ref(held, ask) for ask in asks} - {None}
+    elsewhere = bool(listed) and tip not in listed
+    if not isinstance(mergeable, bool) or not final or elsewhere or built.facts.get("head_at") == _ms(job.at):
         return None
     merge = pull.get("merge_commit_sha") if isinstance(pull.get("merge_commit_sha"), str) else None
-    tips = {base: tip}
+    tips, default = {base: tip}, _obj(_obj(pull.get("base")).get("repo")).get("default_branch")
     for ask in asks:
-        found = _covers(read, ask, job, base, merge)
+        found = _covers(read, ask, job, base, merge, default=default)
         if found is None:
             return None
         tips.update(found)
@@ -4841,7 +4920,8 @@ def _grounds(context: Any, job: _Job, drafted: readied.Drafted, now: datetime) -
 
 def _renew(context: Any, state: _Pass, job: _Job) -> bool:
     """Keep the facts of a pull request whose build would read exactly what the last one read, without a request and
-    with the time they are proven for (`unchanged`); False when it must be built."""
+    with the time they are proven for (`unchanged`); False when it must be built, also once the rule of the base merge
+    reaches a pull request it did not reach at the last build (`basestate.owed`): only a build reads that state."""
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
     from agent_hub.merging import requests  # noqa: PLC0415 - the merging area imports auto-merge
 
@@ -4852,6 +4932,8 @@ def _renew(context: Any, state: _Pass, job: _Job) -> bool:
     if not seen.same(_inputs(context, job), job.held, job.tips, job.at):
         return False
     with transaction(context.pool) as connection:
+        if merge_inputs.enabled(context.config.features) and basestate.owed(connection, *key):
+            return False
         proven = unchanged.renew(
             connection, key, seen, job.at, pull.source_read_at, proven_at=job.held.proven_at, aged_s=REBUILD_S
         )
@@ -4864,12 +4946,21 @@ def _renew(context: Any, state: _Pass, job: _Job) -> bool:
     return True
 
 
+def _decide_again(key: tuple[UUID, int]) -> None:
+    """After the commit of the facts of `key`, kept or failed: the job `evaluation.decide` decides it at once, so the
+    page shows what they say by this event and not by the job's interval (KONZEPT E-105). Memory only."""
+    from agent_hub.evaluation import decide  # noqa: PLC0415 - the decision imports this module
+
+    decide.again(*key)
+
+
 def _renewed(state: _Pass, key: tuple[UUID, int], *, waited: bool, finished: bool) -> None:
     """Count the facts kept without a build; `waited`: a live merge request waited for them."""
     from agent_hub.merging import requests  # noqa: PLC0415 - the merging area imports auto-merge
 
     if waited:
         wake(requests.EXECUTE_JOB)
+    _decide_again(key)
     state.kept += 1
     state.renewed += 1
     buildhours.ended(buildhours.RENEWED)
@@ -5089,6 +5180,7 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
         if not _keep(connection, job, built, failure, used):
             return  # a build of a newer state was kept meanwhile
         waited = requests.facts_kept(connection, job.org_id, pull.full_name, pull.number)
+    _decide_again((pull.repo_id, pull.number))
     finished = built is not None and hubdecide.finished_of(built, records=records)
     unsure = bool(faults) or (built is not None and basestate.unread(built.facts))
     # the hub's own base merge is proven before the head is decided (`takenin`)

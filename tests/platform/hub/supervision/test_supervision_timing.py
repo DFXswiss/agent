@@ -1,7 +1,7 @@
 """U-HUB-supervision (timing, ADR-1191, ADR-1490 section 3): `GET /v1/device/notices` and every path of
 `POST /v1/device/notices/{id}` of the kind `supervision`, and `PUT /v1/tasks/{task}/fields`, whose attention refresh
 reads the newest supervision row of the task in `_INPUTS` (`agent_hub.attention.store`), answer each call within
-100 ms in the hub's process, on a real PostgreSQL.
+the maximum in the hub's process, on a real PostgreSQL.
 
 The volume is that of the monitor notices' timing test (`tests/platform/hub/monitorops/test_notices_timing.py`: 100
 listed monitor notices, 220,000 delivered ones, 202,000 ended main sessions and 2,000 hosted orchestrators of other
@@ -113,7 +113,7 @@ def _volume(ops: Ops, owner: psycopg.Connection[Any], session: str) -> None:
 
 
 @pytest.mark.timing
-def test_the_supervision_wakes_stay_below_100_ms(
+def test_the_supervision_wakes_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _wakes(ops)
@@ -165,7 +165,7 @@ def test_the_supervision_wakes_stay_below_100_ms(
 
 
 @pytest.mark.timing
-def test_the_attention_refresh_of_a_supervised_task_stays_below_100_ms(
+def test_the_attention_refresh_of_a_supervised_task_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`PUT /v1/tasks/{task}/fields` that moves the status of a task with its wake between `todo` and `inProgress`:
@@ -191,13 +191,13 @@ def test_the_attention_refresh_of_a_supervised_task_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_the_statements_of_the_sweep_stay_below_100_ms(
+def test_the_statements_of_the_sweep_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The sweep is a job, no request, but its statements hold rows a request may wait for: the candidates
     (`store.candidates`, `_CANDIDATES`, a whole pass of `SWEEP_LIMIT`) and the facts of one woken task (`facts.read`:
     its task, session, attention inputs and pull requests, with the guard's orders of ADR-1490 section 5), each within
-    100 ms on the same volume; the guard's rule 5 of ADR-1517 (`openpulls.store.supervised`, any task) for a woken
+    the maximum on the same volume; the guard's rule 5 of ADR-1517 (`openpulls.store.supervised`, any task) for a woken
     head, and the locks of the woken task's pull requests (`facts.lock_pulls`, ADR-1490 section 5)."""
     _wakes(ops)
     session, _listed = _seed(ops, owner, monkeypatch)

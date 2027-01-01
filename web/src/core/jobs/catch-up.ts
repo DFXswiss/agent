@@ -15,8 +15,8 @@
 //   user opens, for the admins of the verified log and their agents and never for a device (KM-35), so an admin added
 //   later reads the organization's subscriptions and its KAS login.
 // Nothing is sent when nothing is left; a run that started before a sign-out sends nothing. The wraps go out one request
-// after another, at most `WRAPS_PER_REQUEST` each, so the hub answers each within 100 ms (ADR-1191). Right before each
-// request, a run checks that the identity, the organization's verified log and the platform log are still the ones it
+// after another, at most `WRAPS_PER_REQUEST` each, so the hub answers each within its maximum (ADR-1191). Right before
+// each request, a run checks that the identity, the organization's verified log and the platform log are still the ones it
 // confirmed the wraps with; else it starts again with a new offer. The logs of the other organizations matter to the
 // user's own `cred` slots alone, which are confirmed once more with the logs of that moment, so the logs that arrive one
 // by one at sign-in start no run again. So nobody whose right ended meanwhile gets a key.

@@ -5,18 +5,23 @@ so the job of the hub (`figurestore`) and a trial in a test VM compute the same 
 `compute(tasks, until)` answers per task and for three groups: all tasks, those with the mode and those without it. The
 definitions follow docs/pr-process-measurement.md where that document has one.
 
-- **Pull requests**: those of a task created in the period. One that several tasks share counts once in a group.
+- **Pull requests**: those of a task created in the period. One that several tasks share counts once in a group. With
+  the mode it has the coordinator's rows and the marks of all of them, for each task as for a group (`_joined`), so a
+  group never looks better than its tasks; what is lost or came again on purpose is judged by each task's own rows
+  (`_One.by_task`).
 - **Published**: the arrival of the head the first Review 1 names. It exists with and without the mode.
 - **A fix**: a head no comparison proved to have the same own change as a reviewed one (`Pull.same`), so a head that
   only takes the base branch in, or changes only lists, is none.
 - **A wait**: more than `WAIT` between two events of a pull request, from its publishing to its end. With the mode it
   counts only while the coordinator names neither a job nor a reason (`UNNAMED`).
-- **Doubled and repeated**: a job, review or review session that came again on purpose (`_again`, `_review_marks`) is
-  `repeated`; every other one for the same head and kind is `doubled`.
+- **Doubled and repeated**: a job, review, review session or start of checks that came again on purpose (`_again`,
+  `_review_marks`, `_start_marks`) is `repeated`; every other one for the same head and kind is `doubled`.
 - **Skipped and permitted**: a merge that lacked a review or its checks is `skipped`, unless a rule of the repository
-  allows exactly what it lacked (`Pull.later`, `Pull.measured`): then it is `permitted`.
+  allows exactly what it lacked (`Pull.later`, `Pull.measured`): then it is `permitted`. While the hub does not keep how
+  a check stood at a merge (`Pull.unknown`), neither can be counted.
 - **Not measured**: a figure nothing can be computed for has `count` null and a code in `not_measured`, never a 0. One
-  that a read which reached its bound may make too small is `cut`.
+  that a read which reached its bound may make too small is `cut`; one that needs a row of the coordinator nobody can
+  give to one of two pull requests of the same number is `not_stored` (`OF_STEPS`).
 """
 
 from __future__ import annotations
@@ -35,14 +40,16 @@ from typing import Any
 from agent_hub.crypto.encoding import format_time
 from agent_hub.pulls.derive import APART, FAILURE
 
-from .machine import REVIEW_IDLE
+from .failing import STEP_FAILED
+from .machine import HAND_BACK, REVIEW_IDLE
 
 WAIT = timedelta(minutes=10)
 """A longer time between two events of a pull request is a wait (the criterion "No unnamed wait" of the trial)."""
 LOST = timedelta(hours=2)
 """A job no row of its pull request followed (`_lost`) in this time, while its head stayed the newest, is lost."""
-UNNAMED = frozenset({"silent", "review_late", "light_late"})
-"""The reasons of the coordinator that say that it knows none, or that a start is late."""
+UNNAMED = frozenset({"silent", "review_late", "light_late", STEP_FAILED})
+"""The reasons of the coordinator that say that it knows none, that a start is late, or that its decision fails
+(`failing.STEP_FAILED`): none says what the pull request waits for."""
 ITEMS_SHOWN = 200
 """The findings an answer names one by one; `items_left_out` says how many more there are."""
 RED = FAILURE | {"stale"}
@@ -52,6 +59,9 @@ SESSION_ENDED = "session_ended"
 """The reason of a job's row when the hub started a main session for it (`store.SESSION_ENDED`)."""
 REVIEW_JOBS = frozenset({"job_review_1", "job_review_2"})
 NO_PULL, NO_REVIEW, NO_MERGE, NO_MODE = "no_pull", "no_review", "no_merge", "no_mode"
+SKIPPED, PERMITTED = "skipped", "permitted"
+CLOCKS = timedelta(minutes=1)
+"""How far GitHub's clock and the hub's may be apart (`_start_marks`)."""
 CUT, NOT_STORED, WITHHELD = "cut", "not_stored", "withheld"
 """Why a figure is not measured: a read reached its bound, so it may be too small; the hub keeps no such value; or the
 reader lacks the right to see it (`figurestore`)."""
@@ -78,6 +88,8 @@ class Review:
     result: str
     record: bool = True
     started: datetime | None = None
+    counts: bool = True
+    """False for a Review 2 of a model the hub did not count at the merge (`figurestore._counted`)."""
 
 
 @dataclass(frozen=True)
@@ -103,6 +115,8 @@ class Start:
     head: str
     what: str
     ordered: bool = False
+    hub: bool = False
+    """The hub ordered it by itself, no person."""
 
 
 @dataclass(frozen=True)
@@ -117,6 +131,10 @@ class Step:
     reason: str | None = None
     delivery: bool = False
     mid: bool = False
+    cause: str | None = None
+    """What a job `fix_checks` or `write_back` is for (`store._cause`); None for another job and for an older row."""
+    task: str = ""
+    """The task whose row it is, named only in a pull request that several tasks share (`_joined`)."""
 
 
 @dataclass(frozen=True)
@@ -141,11 +159,15 @@ class Pull:
     later: bool = False
     """The setting of its repository let Review 2 follow the merge when it was merged."""
     measured: bool = False
-    """A measuring run wrote it: no review is ordered for it."""
+    """A measuring run wrote the merged head: no review is ordered for it."""
     light: tuple[str, ...] = ()
     """The light checks its repository requires, each a workflow or a status; empty where the hub knows none."""
     checks: tuple[Check, ...] = ()
+    unknown: bool = False
+    """A check of the merged head stood at the merge in a way the hub keeps no longer."""
     starts: tuple[Start, ...] = ()
+    restarts: tuple[tuple[str, datetime], ...] = ()
+    """The starts of checks the hub itself recorded as another one of the head, and when."""
     cut: bool = False
     """A read reached its bound: no figure counts this pull request."""
 
@@ -156,6 +178,7 @@ class Outside:
 
     number: int
     created: datetime
+    name: str = ""
 
 
 @dataclass(frozen=True)
@@ -173,6 +196,8 @@ class Task:
     """The turns the task's main sessions began in the period."""
     waits: tuple[tuple[int, int], ...] = ()
     """The waits of its sessions for GitHub's budget: how many, and the seconds of the longest, per row."""
+    waits_kept: bool = True
+    """The hub kept those waits during the whole period."""
     cut: tuple[str, ...] = ()
     """The reads of the task that reached their bound."""
 
@@ -187,34 +212,46 @@ class _One:
     steps: tuple[Step, ...]
     until: datetime
     heads: tuple[tuple[datetime, str], ...]
+    unclear: bool = False
+    """A row of the coordinator may mean this pull request or another one of the same number: no figure that needs the
+    rows (`OF_STEPS`) can be said of it."""
 
     @property
     def end(self) -> datetime:
         """Its merge, its closing, or the end of the period."""
         return self.pull.merged or self.pull.closed or self.until
 
+    @cached_property
+    def by_task(self) -> list[tuple[Step, ...]]:
+        """The rows of each task: the coordinator leads a shared pull request in every one by itself, so a row of one
+        task neither follows nor replaces a job of another."""
+        found: dict[str, list[Step]] = {}
+        for step in self.steps:
+            found.setdefault(step.task, []).append(step)
+        return [tuple(steps) for steps in found.values()]
+
     # each finding is computed once, however many groups count the pull request
     @cached_property
     def waits(self) -> list[tuple[datetime, int]]:
-        return _waits(self)
+        return [] if self.unclear else _waits(self)
 
     @cached_property
     def repeats(self) -> tuple[list[Finding], list[Finding]]:
         """What is doubled, and what came again on purpose."""
-        return _repeats(self)
+        return ([], []) if self.unclear else _repeats(self)
 
     @cached_property
-    def lacks(self) -> tuple[list[str], bool]:
-        """What its merge lacked, and whether a rule permits that."""
+    def lacks(self) -> tuple[list[str], str | None]:
+        """What its merge lacked, and how that counts."""
         return _lacks(self)
 
     @cached_property
     def lost(self) -> list[Step]:
-        return _lost(self)
+        return [] if self.unclear else _lost(self)
 
 
-def _not_after(at: datetime | None, until: datetime) -> datetime | None:
-    return at if at is not None and at <= until else None
+def _before(at: datetime | None, until: datetime) -> datetime | None:
+    return at if at is not None and at < until else None
 
 
 def _heads(pull: Pull) -> tuple[tuple[datetime, str], ...]:
@@ -225,20 +262,20 @@ def _heads(pull: Pull) -> tuple[tuple[datetime, str], ...]:
 
 
 def _up_to(pull: Pull, until: datetime) -> Pull:
-    """The pull request as it was at the end of the period."""
+    """The pull request as it was at the end of the period, whose own moment is no part of it."""
     return replace(
         pull,
-        merged=_not_after(pull.merged, until),
-        closed=_not_after(pull.closed, until),
-        changes=tuple(change for change in pull.changes if change.at <= until),
-        reviews=tuple(sorted((item for item in pull.reviews if item.at <= until), key=lambda item: item.at)),
-        review_sessions=tuple(at for at in pull.review_sessions if at <= until),
-        starts=tuple(start for start in pull.starts if start.at <= until),
+        merged=_before(pull.merged, until),
+        closed=_before(pull.closed, until),
+        changes=tuple(change for change in pull.changes if change.at < until),
+        reviews=tuple(sorted((item for item in pull.reviews if item.at < until), key=lambda item: item.at)),
+        review_sessions=tuple(at for at in pull.review_sessions if at < until),
+        starts=tuple(start for start in pull.starts if start.at < until),
     )
 
 
-Key = tuple[int, datetime]
-"""A pull request of a task by its number and its creation."""
+Key = tuple[int, datetime, str]
+"""A pull request of a task by its number, its creation and its name: two repositories may have one of a number."""
 
 
 class _Meaning:
@@ -247,41 +284,53 @@ class _Meaning:
     def __init__(self, task: Task) -> None:
         self.numbers: dict[int, list[Key]] = {}
         self.heads: dict[str, list[Key]] = {}
-        keys: list[Key] = [(pull.number, pull.created) for pull in task.pulls]
-        keys += [(older.number, older.created) for older in task.outside]
+        self.outside: set[Key] = {(older.number, older.created, older.name) for older in task.outside}
+        keys: list[Key] = [(pull.number, pull.created, pull.name) for pull in task.pulls]
+        keys += self.outside
         for key in keys:
             self.numbers.setdefault(key[0], []).append(key)
         for pull in task.pulls:
             for sha in {sha for _, sha in _heads(pull)}:
-                self.heads.setdefault(sha, []).append((pull.number, pull.created))
-        known = sorted(keys, key=lambda key: key[1])
-        self.created = [created for _, created in known]
-        self.highest = list(accumulate(known, max))
-        """Per creation the pull request with the highest number until then."""
+                self.heads.setdefault(sha, []).append((pull.number, pull.created, pull.name))
+        known = sorted((created, number) for number, created, _ in keys)
+        self.created = [created for created, _ in known]
+        self.highest = list(accumulate((number for _, number in known), max))
+        """Per creation the highest number until then."""
 
-    def of(self, step: Step) -> Key | None:
-        """The number the row names, else the head it names, else the task's own pull request at that time: the one
-        with the highest number, as the driver takes it (`store.facts`; it names the number of every other one)."""
-        if step.number is not None:
-            return max((key for key in self.numbers.get(step.number, ()) if key[1] <= step.at), default=None)
-        named = self.heads.get(step.head or "", ())
-        found = max((key for key in named if key[1] <= step.at), default=None)
+    def of(self, step: Step) -> list[Key]:
+        """The number the row names, else the one of the head it names, else the task's own pull request at that time:
+        the one with the highest number, as the driver takes it (`store.facts`; it names the number of every other
+        one). Of several repositories with that number the head tells which; one that is of none whose heads are known
+        is of a pull request outside the period. More than one is left where nothing tells them apart."""
+        named = [key for key in self.heads.get(step.head or "", ()) if key[1] <= step.at]
         place = bisect_right(self.created, step.at)
-        return found or (self.highest[place - 1] if place else None)
+        number = step.number
+        if number is None:
+            number = max(named)[0] if named else self.highest[place - 1] if place else 0
+        meant = [key for key in self.numbers.get(number, ()) if key[1] <= step.at]
+        if len(meant) > 1 and step.head:
+            of_head = [key for key in meant if key in named] or [key for key in meant if key in self.outside]
+            return of_head or meant
+        return meant
 
 
 def _of_task(task: Task, until: datetime) -> list[_One]:
-    """The pull requests of the task with the coordinator's rows about each."""
-    meaning, rows = _Meaning(task), dict[Key, list[Step]]()
+    """The pull requests of the task with the coordinator's rows about each. The heads come from the whole history: the
+    first one is known only by the change that replaced it, which may lie after the period."""
+    meaning, rows, unclear = _Meaning(task), dict[Key, list[Step]](), set[Key]()
     for step in sorted(task.steps, key=lambda step: step.at):
-        meant = meaning.of(step) if step.at <= until else None
-        if meant is not None:
-            rows.setdefault(meant, []).append(step)
+        meant = meaning.of(step) if step.at < until else []
+        if len(meant) == 1:
+            rows.setdefault(meant[0], []).append(step)
+        else:
+            unclear.update(meant)
     found = []
     for pull in task.pulls:
-        if pull.created <= until:
-            steps, own = tuple(rows.get((pull.number, pull.created), ())), _up_to(pull, until)
-            found.append(_One(task.id, task.mode, own, steps, until, _heads(own)))
+        if pull.created < until:
+            key = (pull.number, pull.created, pull.name)
+            heads = tuple((at, sha) for at, sha in _heads(pull) if at < until)
+            steps = tuple(rows.get(key, ()))
+            found.append(_One(task.id, task.mode, _up_to(pull, until), steps, until, heads, key in unclear))
     return found
 
 
@@ -289,8 +338,33 @@ Part = tuple[Task, list[_One]]
 """A task and its pull requests (`_of_task`), computed once for every group."""
 
 
+def _whole(one: _One, sharing: Sequence[_One]) -> _One:
+    """The pull request with the rows and the marks of all tasks `sharing` it, itself among them."""
+    if len(sharing) < 2:
+        return one
+    steps = (replace(step, task=other.task) for other in sharing for step in other.steps)
+    cut, unknown = any(other.pull.cut for other in sharing), any(other.pull.unknown for other in sharing)
+    return replace(
+        one,
+        steps=tuple(sorted(steps, key=lambda step: step.at)),
+        unclear=any(other.unclear for other in sharing),
+        pull=replace(one.pull, cut=cut, unknown=unknown),
+    )
+
+
+def _joined(parts: Sequence[Part]) -> list[Part]:
+    """The parts with each pull request that several tasks with the mode share made whole (`_whole`). A task without the
+    mode has no rows of the coordinator and keeps its own."""
+    shared: dict[str, list[_One]] = {}
+    for task, ones in parts:
+        for one in ones if task.mode else ():
+            shared.setdefault(one.pull.name, []).append(one)
+    return [(task, [_whole(one, shared[one.pull.name]) for one in ones] if task.mode else ones) for task, ones in parts]
+
+
 def _ones(parts: Sequence[Part]) -> list[_One]:
-    """The pull requests of the tasks, each once: one that several tasks share belongs to the first with the mode."""
+    """The pull requests of the tasks, each once: one that several tasks share is named by the first with the mode and
+    holds the rows of all of them (`_joined`)."""
     found: dict[str, _One] = {}
     for _, ones in sorted(parts, key=lambda part: not part[0].mode):
         for one in ones:
@@ -378,10 +452,18 @@ def _jobs(one: _One) -> list[Step]:
 def _again(steps: Sequence[Step], before: int, place: int) -> bool:
     """Whether the job `steps[place]` repeats the one at `before` on purpose, as the machine orders a job again: a
     session got the one before and `REVIEW_IDLE` passed since, or that session ended and the hub started another one
-    for the new job; or no session got it and another step or job had taken its place."""
+    for the new job; or no session got it and another step or job had taken its place; or no session got a hand-back
+    whose decision failed since, as its kept state is given up and it is given once more (`failing.UNREAD_WAIT`); or
+    the new one is for another cause. A delivery belongs to the last job ordered before it, so it is looked for only
+    up to the next one."""
     job, between = steps[place], steps[before + 1 : place]
-    given = next((step.at for step in between if step.delivery), None)
+    if None not in (steps[before].cause, job.cause) and steps[before].cause != job.cause:
+        return True
+    ordered = next((at for at, step in enumerate(between) if step.job is not None and step.reason is None), None)
+    given = next((step.at for step in between[:ordered] if step.delivery), None)
     if given is None:
+        if job.job == HAND_BACK and any(step.reason == STEP_FAILED for step in between):
+            return True
         return any(step.reason is None and (step.job, step.head) != (job.job, job.head) for step in between)
     for step in steps[place + 1 :]:
         if step.reason is None:
@@ -392,24 +474,31 @@ def _again(steps: Sequence[Step], before: int, place: int) -> bool:
 
 
 def _job_marks(one: _One) -> Iterator[Mark]:
-    last: dict[tuple[str, str], int] = {}
-    for place, step in enumerate(one.steps):
-        if step.job is None or step.reason is not None or step.head is None:
-            continue
-        before = last.get((step.job, step.head))
-        if before is not None:
-            yield f"job_{step.job}", step.head, step.at, _again(one.steps, before, place)
-        last[step.job, step.head] = place
+    """The jobs ordered again for a head: within a task on purpose or not (`_again`), by a further task never."""
+    first: dict[tuple[str, str], list[datetime]] = {}
+    for steps in one.by_task:
+        last: dict[tuple[str, str], int] = {}
+        for place, step in enumerate(steps):
+            if step.job is None or step.reason is not None or step.head is None:
+                continue
+            before = last.get((step.job, step.head))
+            if before is None:
+                first.setdefault((step.job, step.head), []).append(step.at)
+            else:
+                yield f"job_{step.job}", step.head, step.at, _again(steps, before, place)
+            last[step.job, step.head] = place
+    for (job, head), times in first.items():
+        yield from ((f"job_{job}", head, at, False) for at in sorted(times)[1:])
 
 
 def _review_marks(one: _One) -> Iterator[Mark]:
-    """A review of a head that has one of the same run: on purpose when the one before was not clean."""
-    last: dict[tuple[int, str], str] = {}
+    """A review of a head that has one of the same run: on purpose when the one before was not clean or not counted."""
+    last: dict[tuple[int, str], Review] = {}
     for review in _reviews_once(one):
         before = last.get((review.run, review.head))
         if before is not None:
-            yield f"review_{review.run}", review.head, review.at, before != CLEAN
-        last[review.run, review.head] = review.result
+            yield f"review_{review.run}", review.head, review.at, before.result != CLEAN or not before.counts
+        last[review.run, review.head] = review
 
 
 def _session_marks(one: _One, ordered: Mapping[str, int]) -> Iterator[Mark]:
@@ -427,28 +516,36 @@ def _session_marks(one: _One, ordered: Mapping[str, int]) -> Iterator[Mark]:
                 yield "review_session", head, at, place < ordered.get(head, 0)
 
 
-def _once(what: Sequence[tuple[str, str, datetime]]) -> Iterator[Mark]:
-    """What the process does once for a head: every further time is a double."""
-    seen: set[tuple[str, str]] = set()
-    for name, head, at in what:
-        if (name, head) in seen:
-            yield name, head, at, False
-        seen.add((name, head))
+def _start_marks(pull: Pull) -> Iterator[Mark]:
+    """A start of the same checks at a head that had one: on purpose when the hub recorded another start of the head
+    since the one before (`Pull.restarts`), or ordered it by itself after the pull request was opened again. A run's
+    time is GitHub's, in whole seconds, so the hub's record of its start may be up to `CLOCKS` later; one record
+    explains one start."""
+    ordered = {start.head for start in pull.starts if start.ordered}  # an order names its checks, a run only its file
+    opened = [change.at for change in pull.changes if change.kind == "reopened"]
+    last: dict[tuple[str, str], datetime] = {}
+    for start in sorted(pull.starts, key=lambda start: start.at):
+        if start.ordered or start.head not in ordered:
+            before, used = last.get((start.what, start.head)), start.at
+            if before is not None:
+                known = [at for head, at in pull.restarts if head == start.head and before < at <= start.at + CLOCKS]
+                known += [at for at in opened if start.hub and before < at <= start.at]
+                yield f"start_{start.what}", start.head, start.at, bool(known)
+                used = max(start.at, min(known, default=start.at))
+            last[start.what, start.head] = used
 
 
 def _repeats(one: _One) -> tuple[list[Finding], list[Finding]]:
     """The jobs, reviews, review sessions, starts of checks and merges there were more than one of for the same head
-    and kind: the doubled ones, and those that came again on purpose."""
+    and kind: the doubled ones, and those that came again on purpose. A second merge never is."""
     pull, jobs = one.pull, list(_job_marks(one))
-    ordered = {start.head for start in pull.starts if start.ordered}  # an order names its checks, a run only its file
-    starts = [start for start in pull.starts if start.ordered or start.head not in ordered]
-    merges = [("merge", _at_head(one, change.at), change.at) for change in pull.changes if change.kind == "merged"]
+    merges = [change.at for change in pull.changes if change.kind == "merged"]
     marks = [
         *jobs,
         *_review_marks(one),
         *_session_marks(one, Counter(head for what, head, _, meant in jobs if meant and what in REVIEW_JOBS)),
-        *_once([(f"start_{start.what}", start.head, start.at) for start in starts]),
-        *_once(merges),
+        *_start_marks(pull),
+        *(("merge", _at_head(one, at), at, False) for at in merges[1:]),
     ]
     found: tuple[dict[tuple[str, str], list[datetime]], ...] = ({}, {})
     for what, head, at, meant in marks:
@@ -469,7 +566,7 @@ def _clean(one: _One, run: int, merged: datetime) -> bool:
     """The merged head had a clean review of the run at the merge: its own, else one carried over to it until then."""
     own = _own_review(one, run, merged)
     if own is not None:
-        return own.result == CLEAN
+        return own.result == CLEAN and own.counts
     return any(carried == run and at <= merged for carried, at in one.pull.carried)
 
 
@@ -503,40 +600,54 @@ def _checked(one: _One, merged: datetime) -> bool:
     return bool(passed) and passed.issuperset(one.pull.light)
 
 
-def _lacks(one: _One) -> tuple[list[str], bool]:
-    """What the merge of the pull request lacked, and whether the rules of its repository permit that (`Pull.later`, but
-    never over a Review 2 that found defects; `Pull.measured`). Without checks no merge is permitted. A release has
-    rules of its own and is left out."""
+def _excused(one: _One, run: int, merged: datetime) -> bool:
+    """The rules of the repository permit the merge without the run (`Pull.later`, `Pull.measured`), but never over a
+    review of the merged head that is not clean."""
+    own = _own_review(one, run, merged)
+    return (one.pull.measured or (one.pull.later and run == 2)) and (own is None or own.result == CLEAN)
+
+
+def _lacks(one: _One) -> tuple[list[str], str | None]:
+    """What the merge of the pull request lacked, and how it counts: `SKIPPED`, `PERMITTED` when its rules allow all of
+    it (`_excused`; without checks no merge is permitted), `NOT_STORED` while nothing else is skipped and the hub does
+    not keep how its checks stood, None for a merge that lacked nothing. A release has rules of its own and is left
+    out."""
     pull, merged = one.pull, one.pull.merged
     if merged is None or pull.release:
-        return [], False
-    held = {"review_1": _clean(one, 1, merged), "review_2": _clean(one, 2, merged), "checks": _checked(one, merged)}
-    missing = [name for name, there in held.items() if not there]
-    excused: set[str] = {"review_1", "review_2"} if pull.measured else set()
-    if pull.later and _own_review(one, 2, merged) is None:
-        excused.add("review_2")
-    left = [name for name in missing if name not in excused]
-    return (left, False) if left else (missing, bool(missing))
+        return [], None
+    missing = [run for run in (1, 2) if not _clean(one, run, merged)]
+    left = [f"review_{run}" for run in missing if not _excused(one, run, merged)]
+    if not pull.unknown and not _checked(one, merged):
+        left.append("checks")
+    if left:
+        return left, SKIPPED
+    if pull.unknown:
+        return [], NOT_STORED
+    return [f"review_{run}" for run in missing], PERMITTED if missing else None
 
 
 def _lost(one: _One) -> list[Step]:
     """The jobs nothing followed (`LOST`): neither a delivery nor another step or job. A row with a reason follows none:
-    before the delivery nobody took the job, whatever the hub names, and after it the delivery followed."""
-    followers = [step.at for step in one.steps if step.reason is None]
+    before the delivery nobody took the job, whatever the hub names, and after it the delivery followed. A job whose
+    time is over only with the period is none: what followed at that moment is no part of it. Only a row of the same
+    task follows a job (`_One.by_task`)."""
     found = []
-    for step in _jobs(one):
-        late, place = step.at + LOST, bisect_right(followers, step.at)
-        followed = place < len(followers) and followers[place] <= late
-        if not followed and one.end >= late and step.head in (None, _at_head(one, late)):
-            found.append(step)
+    for steps in one.by_task:
+        followers = [step.at for step in steps if step.reason is None]
+        for step in (step for step in steps if step.job is not None and step.reason is None):
+            late, place = step.at + LOST, bisect_right(followers, step.at)
+            followed = place < len(followers) and followers[place] <= late
+            over = late < one.until and one.end >= late
+            if not followed and over and step.head in (None, _at_head(one, late)):
+                found.append(step)
     return found
 
 
 def _together(ones: Sequence[_One]) -> int:
-    """The most jobs that ran at the same time: a job runs until the next step or job of its pull request."""
+    """The most jobs that ran at the same time: a job runs until the next step or job of its task's pull request."""
     moves: list[tuple[datetime, int]] = []
-    for one in ones:
-        ordered = [step for step in one.steps if not step.delivery and step.reason is None]
+    for one, steps in ((each, steps) for each in ones for steps in each.by_task):
+        ordered = [step for step in steps if not step.delivery and step.reason is None]
         for step, after in pairwise((*ordered, None)):
             end = one.end if after is None else after.at
             if step is not None and step.job is not None and end > step.at:
@@ -600,9 +711,9 @@ def _durations(ones: Sequence[_One], none: str | None) -> dict[str, Any]:
     }
 
 
-def _counted(count: int, why: str | None) -> dict[str, Any]:
+def _counted(count: int, why: str | None, left: int = 0) -> dict[str, Any]:
     """The figure of a number without values; with `why` it is not measured."""
-    return _figure(None if why else count, why=why)
+    return _figure(None if why else count, why=why, left=left)
 
 
 def _of_steps(ones: Sequence[_One], none: str | None, leading: bool) -> dict[str, Any]:
@@ -612,13 +723,15 @@ def _of_steps(ones: Sequence[_One], none: str | None, leading: bool) -> dict[str
     ended = [one for one in ones if one.pull.merged is not None and not one.pull.release]
     unmerged = none or (NO_MERGE if not ended else None)
     unled = (none or (NO_PULL if not led else None)) if leading else NO_MODE
-    lacking = [permitted for missing, permitted in (one.lacks for one in ended) if missing]
+    merges = Counter(verdict for _, verdict in (one.lacks for one in ended))
+    unknown = merges[NOT_STORED]
+    unjudged = unmerged or (NOT_STORED if unknown else None)
     return {
         "waits": _figure(None if none else len(waits), waits, why=none),
         "doubled": _counted(sum(len(one.repeats[0]) for one in ones), none),
         "repeated": _counted(sum(len(one.repeats[1]) for one in ones), none),
-        "skipped": _counted(lacking.count(False), unmerged),
-        "permitted": _counted(lacking.count(True), unmerged),
+        "skipped": _counted(merges[SKIPPED], unjudged, unknown),
+        "permitted": _counted(merges[PERMITTED], unjudged, unknown),
         "lost": _counted(sum(len(one.lost) for one in led), unled),
     }
 
@@ -627,13 +740,14 @@ def _of_tasks(tasks: Sequence[Task], ones: Sequence[_One], until: datetime) -> d
     """Jobs, sessions, prompts and the waits for GitHub's budget."""
     led = [task for task in tasks if task.mode]
     jobs = sum(len(_jobs(one)) for one in ones if one.mode)
-    told = sum(step.reason == "undelivered" and step.at <= until for task in led for step in task.steps)
+    told = sum(step.reason == "undelivered" and step.at < until for task in led for step in task.steps)
     why = None if led else NO_MODE
-    prompts = {task.id: task.turns + sum(step.mid for step in task.steps if step.at <= until) for task in tasks}
-    made = {task.id: sum(pull.created <= until for pull in task.pulls) for task in tasks}
+    prompts = {task.id: task.turns + sum(step.mid for step in task.steps if step.at < until) for task in tasks}
+    made = {task.id: sum(pull.created < until for pull in task.pulls) for task in tasks}
     working = [task.id for task in tasks if made[task.id]]
     waits = [wait for task in tasks for wait in task.waits]
     together = _figure(jobs if led else None, why=why)
+    held = hub_waits(sum(held for held, _ in waits), max((seconds for _, seconds in waits), default=None))
     return {
         "jobs_at_once": {**together, "max": _together([one for one in ones if one.mode]) if led else None},
         "jobs_told_again": _figure(told if led else None, why=why),
@@ -644,10 +758,7 @@ def _of_tasks(tasks: Sequence[Task], ones: Sequence[_One], until: datetime) -> d
             why=None if working else NO_PULL,
             left=len(tasks) - len(working),
         ),
-        "github_waits": {
-            **_figure(sum(held for held, _ in waits)),
-            "max": max((seconds for _, seconds in waits), default=None),
-        },
+        "github_waits": held if all(task.waits_kept for task in tasks) else not_stored(),
     }
 
 
@@ -656,6 +767,8 @@ OF_PULLS = (
     "jobs_at_once",
 )
 """The figures counted from the pull requests."""
+OF_STEPS = ("waits", "doubled", "repeated", "lost", "jobs_at_once")
+"""Those of them that need the coordinator's rows about each pull request (`_One.unclear`)."""
 TOO_SMALL: Mapping[str, tuple[str, ...]] = {
     "pull": OF_PULLS,
     "pulls": (*OF_PULLS, "prompts"),
@@ -670,12 +783,17 @@ TOO_SMALL: Mapping[str, tuple[str, ...]] = {
 
 def _group(parts: Sequence[Part], until: datetime) -> tuple[dict[str, Any], list[_One]]:
     """The figures of the tasks together, and the pull requests they counted. A figure that a cut read may make too
-    small is not measured (`TOO_SMALL`); one that needs the mode stays `no_mode` without it."""
+    small is not measured (`TOO_SMALL`), nor is one that needs rows of which nobody can say what they mean
+    (`OF_STEPS`); one that needs the mode stays `no_mode` without it."""
     tasks, every = [task for task, _ in parts], _ones(parts)
     ones = [one for one in every if not one.pull.cut]
     none = None if ones else NO_PULL
     leading = any(task.mode for task in tasks)
     figures = {**_durations(ones, none), **_of_steps(ones, none, leading), **_of_tasks(tasks, ones, until)}
+    unclear = sum(one.unclear for one in ones)
+    for name in OF_STEPS if unclear else ():
+        if figures[name]["not_measured"] != NO_MODE:
+            figures[name] = _figure(None, why=NOT_STORED, left=unclear)
     cut = {read for task in tasks for read in task.cut} | ({"pull"} if len(ones) < len(every) else set())
     for name in {name for read in cut for name in TOO_SMALL[read]}:
         if figures[name]["not_measured"] != NO_MODE:
@@ -688,24 +806,35 @@ def _item(one: _One, kind: str, at: datetime, **more: Any) -> dict[str, Any]:
     return {"kind": kind, "task": one.task, "pull": one.pull.name, "at": format_time(at), **blank, **more}
 
 
+def _task_of(one: _One, what: str, at: datetime) -> str:
+    """The task whose job `what` was ordered at `at`; for every other finding the one that names the pull request."""
+    return next((step.task for step in one.steps if step.at == at and f"job_{step.job}" == what), "") or one.task
+
+
 def _items(ones: Sequence[_One]) -> list[dict[str, Any]]:
     """Every finding by itself: the skipped, doubled and lost steps, the waits, the longest first, then what was done
     again on purpose and what a rule permits."""
-    lacking: dict[bool, list[dict[str, Any]]] = {False: [], True: []}
+    lacking: dict[str, list[dict[str, Any]]] = {SKIPPED: [], PERMITTED: []}
     again: dict[str, list[dict[str, Any]]] = {"doubled": [], "repeated": []}
     lost = []
     for one in ones:
-        missing, permitted = one.lacks
-        if missing and one.pull.merged is not None:
-            kind, more = "permitted" if permitted else "skipped", {"head": one.pull.head, "missing": missing}
-            lacking[permitted].append(_item(one, kind, one.pull.merged, what="merge", **more))
+        missing, verdict = one.lacks
+        if verdict in lacking and one.pull.merged is not None:
+            more = {"head": one.pull.head, "missing": missing}
+            lacking[verdict].append(_item(one, verdict, one.pull.merged, what="merge", **more))
         for kind, found in zip(again, one.repeats, strict=True):
-            again[kind] += [_item(one, kind, at, what=what, head=sha, count=count) for what, sha, count, at in found]
+            again[kind] += [
+                _item(one, kind, at, what=what, head=sha, count=count, task=_task_of(one, what, at))
+                for what, sha, count, at in found
+            ]
         if one.mode:
-            lost += [_item(one, "lost", step.at, what=f"job_{step.job}", head=step.head) for step in one.lost]
+            lost += [
+                _item(one, "lost", step.at, what=f"job_{step.job}", head=step.head, task=step.task or one.task)
+                for step in one.lost
+            ]
     waits = sorted(((seconds, at, one) for one in ones for at, seconds in one.waits), key=lambda wait: -wait[0])
     waited = [_item(one, "wait", at, seconds=seconds) for seconds, at, one in waits]
-    return [*lacking[False], *again["doubled"], *lost, *waited, *again["repeated"], *lacking[True]]
+    return [*lacking[SKIPPED], *again["doubled"], *lost, *waited, *again["repeated"], *lacking[PERMITTED]]
 
 
 def not_stored() -> dict[str, Any]:
@@ -724,9 +853,9 @@ def hub_waits(count: int, longest: int | None) -> dict[str, Any]:
 
 
 def compute(tasks: Sequence[Task], until: datetime, hub: Mapping[str, Any]) -> dict[str, Any]:
-    """The figures of `tasks` (module docstring) up to `until`, the end of the period or the present if that is
+    """The figures of `tasks` (module docstring) before `until`, the end of the period or the present if that is
     earlier, beside those of the hub's load (`hub`), which are of no task."""
-    parts = [(task, _of_task(task, until)) for task in tasks]
+    parts = _joined([(task, _of_task(task, until)) for task in tasks])
     split = {"mode": [part for part in parts if part[0].mode], "no_mode": [part for part in parts if not part[0].mode]}
     total, ones = _group(parts, until)
     items = _items(ones)
@@ -735,7 +864,7 @@ def compute(tasks: Sequence[Task], until: datetime, hub: Mapping[str, Any]) -> d
             "task": task.id,
             "mode": task.mode,
             "outside": len(task.outside),
-            "cut": sorted({*task.cut, *(["pulls"] if any(pull.cut for pull in task.pulls) else [])}),
+            "cut": sorted({*task.cut, *(["pulls"] if any(one.pull.cut for one in own) else [])}),
             **{name: value for name, value in _group([(task, own)], until)[0].items() if name != "tasks"},
         }
         for task, own in parts

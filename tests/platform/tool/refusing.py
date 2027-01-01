@@ -272,7 +272,6 @@ def seeded(world: World) -> World:
     """What the commands name, made by the commands themselves where the tool has one."""
     fake, ada, bob = world.fake, world.tool, world.second_tool
     fake.features = dict.fromkeys(FEATURES, True)
-    fake.add_route("PUT", r"/v1/workgroups/(?P<wg>[^/]+)/merge-constraints", lambda _request, _body, wg: (200, {}))
     private = next(org.id for org in fake.orgs.values() if org.private)
     org = str(ran(ada, "org", "create", "--session-vm-cpus", "4", "--name", "Acme")["org_id"])
     wg = str(ran(ada, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])

@@ -5,6 +5,7 @@ It extends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositor
 Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (2026-12-27): a list may have a folder of entries, which the same two queries read, and one ID stands for the file with its folder.
 Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) (2026-12-27): the hub also reads the entries a pull request adds and refuses a test run it ignores without a running repair task or for over 3 days, unless the entry names an overrun of 100 ms and lasts at most 30 days.
 Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): beside a list of response times with a folder of entries the same two queries read `production-values.csv`, and the one ID stands for it as well ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) points 3 and 6); the hub keeps nothing of that file.
+Amended on 2026-12-31 ([#4819](https://github.com/DFXswiss/agent/pull/4819)): a list the hub took over is read once more as well when the rules of its reader change, not only a refused one (points 4 and 7).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no
@@ -27,7 +28,7 @@ Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): be
    Where GitHub fails on that part of the query, the hub keeps what it knew, marks since when it fails and asks again a minute later.
 3. The reconciliation query asks for the blob ID of each file on its first page.
    That adds no request.
-4. The content is read only for a blob ID the hub neither holds nor refused: one query per repository for all of its changed files, at most every 300 seconds.
+4. The content is read only for a blob ID the hub neither holds nor refused by its own rules (point 7): one query per repository for all of its changed files, at most every 300 seconds.
    The time of a question is kept before it is sent, so neither a failed read nor a restart shortens that wait.
    Six repositories with such a branch and a list are at most 72 more requests per hour.
 5. `hub.core_list` holds per file the ID GitHub named last, the ID whose rows the hub holds, an ID it refused with the reason (`unreadable`, `too_large`), and since when GitHub fails on it.
@@ -38,10 +39,11 @@ Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): be
    The hub keeps the values of these two lists and no other content of a repository, and never the file itself.
    This is an exception to [E-67](../KONZEPT.md#e-67) by the owner's decision of 2026-12-26 („mach alles vollständig!“, on the question whether the hub may store the values of exactly these two lists).
 7. A file that is no text, or has another header, a row without a name or with one over 1,024 bytes, or more than 5,000 rows, is refused as a whole, and the rows of the last file stay.
-   It is read again once the file changes, or once a hub runs that reads other columns: the mark of a refused file is its ID together with the columns of the hub that refused it (`refusal`).
-   So a list refused for its columns is read again after each release that reads other ones, also after a rollback and the way forward again, where a migration would not run a second time.
-   The mark covers the columns alone: a release that accepts a list for another reason, such as a higher bound of its rows, reads a refused one only once the file changes.
-   The list of response times may have the two columns `max_ms` and `max_reason` after `ignored_until`; the hub reads past them and keeps neither.
+   A file, refused or taken over, is read again once it changes, or once a hub runs that reads by other rules: what the hub keeps of a read file is its ID together with `READER`, the mark of these rules (`mark`).
+   So every list is read once more after a release that changes them, also after a rollback and the way forward again, where a migration would not run a second time; until then it is shown as waiting, never as current.
+   `READER` is the digest of the code that turns GitHub's answer into rows or refuses it, also one GitHub cut, and a test computes it from the source: a change of that code without the new value fails, and the failure names the value to set.
+   The migration `20261230141308_core_list_maximum` clears the marks of the lists of response times once more, so that the lists the hub holds are read again with their maxima.
+   The list of response times may have the two columns `max_ms` and `max_reason` after `ignored_until`; the hub keeps the maximum of each row and not its reason (ADR-4525).
    A row with them below a header without them is unreadable.
 8. A failed read of the lists neither fails the reconciliation nor counts as a failed read of the repository, because no pull request rests on it.
    The next reconciliation names the files again.

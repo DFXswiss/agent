@@ -164,8 +164,9 @@ def test_the_dashboard_over_organizations(real: RealHub) -> None:
     assert set(everything["organizations"]) >= {org, other_org}
     assert everything["counts"]["by_status"]["completed"] >= 1
     assert everything["counts"]["by_urgency"]["urgent"] >= 1
-    # captured, never started: "no agent" of the start page's three groups; the completed one is not open
-    assert everything["counts"]["by_overview"] == {"working": 0, "waiting": 0, "no_agent": 2}
+    # captured, never started: "no agent" of the start page's groups; the completed one is not open
+    waits = {"pending": 0, "unknown": 0}
+    assert everything["counts"]["by_overview"] == {"working": 0, **waits, "waiting": 0, "no_agent": 2}
     assert set(ids("--overview", "no-agent")) == {urgent["task_id"], mine["task_id"]}
     assert ids("--overview", "working") == []
     assert ids("--wg", wg, "--overview", "no-agent", "--urgency", "urgent") == [urgent["task_id"]]

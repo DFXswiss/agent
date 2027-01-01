@@ -1368,7 +1368,7 @@ class HubFake:
             found = self._attention_rows(request, org)
             rows = [(t, a) for t, a in found if a["overview"] == overview]
             category = OVERVIEW[overview][0]
-        elif category not in ("needs_decision", "blocked", "working", "done"):
+        elif category not in ("needs_decision", "blocked", "working", "pending", "unknown", "done"):
             return 400, {"error": "invalid"}
         else:
             rows = [(t, a) for t, a in self._attention_rows(request, org) if a["category"] == category]

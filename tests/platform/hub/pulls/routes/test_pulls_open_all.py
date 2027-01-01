@@ -19,6 +19,7 @@ import psycopg
 import pytest
 
 from agent_hub import features
+from agent_hub.automerge import selfmerge
 from agent_hub.automerge.rules import policy
 from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.coordinator import store as coordinated
@@ -237,9 +238,15 @@ def test_no_author_is_waived_review_2_and_who_acts_on_a_waiting_pull_request(des
     assert sorted(numbers(read(desk, state="waiting"))) == [3, 4]
 
 
-def test_a_missing_review_is_named_only_where_it_is_due(desk: Desk, seed: Seed) -> None:
+@pytest.mark.parametrize("merges", [True, False], ids=["the hub merges by itself", "it does not"])
+def test_a_missing_review_is_named_only_where_it_is_due(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, *, merges: bool
+) -> None:
     """Red before: a release and a head whose Review 2 follows the merge named missing reviews nobody has to give. The
-    rule holds per base (`hub.core_merge_rule`), Review 1 stays due, and defects count wherever they were found."""
+    rule holds per base (`hub.core_merge_rule`), Review 1 stays due, and defects count wherever they were found. It
+    holds only while the hub merges by itself (`selfmerge.review2_after`), as at the merge. Red before: without that
+    the rule alone hid a Review 2 the merge still asks for."""
+    monkeypatch.setattr(selfmerge, "_BOUND", [merges])
     now = seed.now
     app = seed.repo("example-org/app", read_at=now, reconciled_at=now)
     rule = {"org_id": seed.org, "repo": "example-org/app", "base": "develop", "merge_after": "review1", "pulls": "all"}
@@ -256,8 +263,8 @@ def test_a_missing_review_is_named_only_where_it_is_due(desk: Desk, seed: Seed) 
     put(desk, ["example-org/app"])
     rows = {item["number"]: item for item in read(desk, kind="all")["pulls"]}
     assert {number: (row["state"], row["blockers"]) for number, row in rows.items()} == {
-        1: ("ready", []),
-        2: ("review_missing", ["review1_missing"]),
+        1: ("ready", []) if merges else ("review_missing", ["review2_missing"]),
+        2: ("review_missing", ["review1_missing"] if merges else ["review1_missing", "review2_missing"]),
         3: ("review_defects", ["review2_defects"]),
         4: ("review_missing", ["review2_missing"]),
         5: ("ready", ["release"]),
@@ -293,10 +300,13 @@ def test_the_filters_of_the_hub(desk: Desk, seed: Seed) -> None:
         ({"state": "red", "next": "author"}, [3]),
         ({"state": "red", "repo": "example-org/app"}, [3]),
         ({"state": "review", "next": "author"}, [4, 7]),
-        ({"next": "ci", "person": "none"}, [5]),
     ):
         found = read(desk, status=200, **several)
         assert (numbers(found), found["total"], found["uncounted"]) == (expected, None, 1), several
+    # a bar has a figure for each of them (`agent_hub.pulls.persons`); a page from before it has none
+    for form, total in ((every.FORM, 1), (every.FORM_WG, None)):
+        found = read(desk, next="ci", person="none", form=form)
+        assert (numbers(found), found["total"], found["uncounted"]) == ([5], total, 1), form
     # the age is the page's age filter at the top while `pulls_age_filter` is on (the test hub's state)
     assert numbers(read(desk, age="24h")) == [2, 3, 5]
     assert numbers(read(desk, age="3d")) == [3, 5]
@@ -416,7 +426,9 @@ def test_a_client_from_before_is_refused_what_its_words_cannot_answer_and_nothin
     )
     for asked in (*combined, *unknown):
         assert former(desk, status=409, **asked) == {"error": "client_outdated"}, asked
-        assert (read(desk, status=200, **asked)["total"] is None) == (asked in combined), asked
+        known = read(desk, status=200, form=every.FORM_WG, **asked)
+        assert (known["total"] is None) == (asked in combined), asked
+        read(desk, status=200, **asked)
     former(desk)
     assert any("core_pull_shown" in text for text in texts)
     assert [text for text in texts if "count(" in text.lower()] == []

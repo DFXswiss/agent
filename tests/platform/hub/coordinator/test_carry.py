@@ -876,7 +876,7 @@ def test_a_failed_build_of_the_same_head_keeps_the_carry_of_the_baselines_for_th
     _session(ops, session, "idle")
     _sweep(ops, now)
     assert (_state(ops, task).step, _state(ops, task).order) == ("checks", None)
-    _set(ops, repo, head_sha="c" * 40)
+    _set(ops, repo, head_sha="d" * 40)
     assert _counted(ops, task, now) == [None, None]
     _set(ops, repo, head_sha=HEAD)
     later = now + timedelta(minutes=1)
@@ -900,6 +900,27 @@ def test_workflow_runs_that_did_not_read_only_make_the_head_wait_for_the_next_bu
     order = _state(ops, task).order
     assert order is not None
     assert (order.kind, order.head) == ("review_1", HEAD)
+
+
+def test_a_carried_review_1_alone_waits_while_the_light_checks_are_unread(ops: Ops) -> None:
+    """Review 1 of #4856: only Review 1 is carried and the rows of the heavy runs are green. Red before, Review 2 was
+    ordered although nobody knew the light checks; it comes once a build read them as passed."""
+    task, session, repo, now = _observed(ops)
+    ids = (task, session, repo)
+    _record(ops, ids, 1, OLD, blockers=0, at=now - timedelta(minutes=9))
+    carried = {"visual_carried": [{"base": OLD, "record": _visual(ops, ids, "approved", now)}]}
+    _session(ops, session, "idle")
+    later = now + machine.CARRY_WAIT + timedelta(minutes=1)  # no wait for a judgement holds the run any more
+    _checks(ops, repo, "failure", built=later, more={**carried, hubfacts.LIGHT_UNREAD: True})
+    assert _counted(ops, task, later) == [("no_defect", now), None]
+    _sweep(ops, later)
+    assert (_state(ops, task).step, _state(ops, task).order) == ("checks", None)
+    read = later + timedelta(seconds=hubfacts.REBUILD_S)
+    _checks(ops, repo, "success", built=read, more=carried)
+    _sweep(ops, read)
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.head) == ("review_2", HEAD)
 
 
 @pytest.mark.parametrize(
@@ -1016,6 +1037,127 @@ def test_the_read_of_the_carried_reviews_is_measured_at_volume(
     assert "Seq Scan on pull_record" not in plan
     assert "Seq Scan on core_review" not in plan
     measured("coordinator.carried_reviews", max(spent), f"200,000 review records, the slowest of {READS}")
+
+
+@pytest.mark.parametrize("module", [carry, scope], ids=["carry-over", "scope"])
+def test_a_pass_looks_at_a_bounded_number_of_tasks_and_starves_none(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, module: Any
+) -> None:
+    """Review 2 of #4833: a pass reads the driver states of at most `LOOKED` tasks and the next one goes on behind them,
+    also when it found none. Red before, one pass went through all of them. One task is judged and scoped already, the
+    other is due."""
+    task, _session_id, repo, now = _observed(ops)
+    at = store.in_ms(now)
+    judged = [machine.Carry(run, "changed", OLD, 300 + run, at, "patch_id") for run in (1, 2)]
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert carry.keep(connection, UUID(task), JUDGED, judged, now)
+        assert scope.keep(connection, UUID(task), JUDGED, machine.Scope("full", OLD, 301, at, reason="wide"), now)
+    second, session = _on(ops)
+    _another(ops, second, repo, NUMBER + 1, "d" * 40)
+    _session(ops, session, "working")
+    _sweep(ops, now)
+    _reviewed(ops, repo, 1, "no_defect", comment=303, head=OLD, at=now, author="dev-one", number=NUMBER + 1)
+    monkeypatch.setattr(carry, "LOOKED", 1)
+    found: list[str] = []
+    seen: list[UUID] = []
+    with ops.hub.pool.connection() as connection:
+        while not seen or seen[-1] != store.FIRST:
+            items, after = module.due(connection, after=seen[-1] if seen else store.FIRST)
+            found += [str(item.task_id) for item in items]
+            seen.append(after)
+    assert found == [second]
+    assert seen == [*sorted((UUID(task), UUID(second))), store.FIRST]
+
+
+JUDGED_TASKS = 5_000
+"""The open tasks in the mode whose two reviews are judged and whose Review 1 is scoped already, and as many closed ones
+with the mode still on."""
+
+
+def _judged_tasks(ops: Ops, owner: psycopg.Connection[Any], ids: tuple[str, str, str], now: datetime) -> None:
+    """`JUDGED_TASKS` judged tasks and as many closed ones, all before the measured one, each with an open pull request
+    of its own and a driver state that also keeps twenty closed pull requests."""
+    task, _session_id, repo = ids
+    own = "('01940000-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid"
+    many = f"generate_series(1, {2 * JUDGED_TASKS}) AS n"
+    judged = [machine.Carry(run, "changed", OLD, run, store.in_ms(now), "patch_id").json() for run in (1, 2)]
+    named: dict[str, Any] = {"task": UUID(task), "repo": UUID(repo), "head": HEAD, "name": REPO, "at": now}
+    files = tuple(f"src/invented/file_{n}.py" for n in range(20))
+    scoped = machine.Scope("scoped", OLD, 1, store.in_ms(now), files=files).json()
+    named |= {"judged": json.dumps(judged), "scoped": json.dumps(scoped), "since": "2026-12-31T08:00:00.000Z"}
+    owner.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, closed_at)"
+        f" SELECT {own}, t.org_id, t.wg_id, t.owner_id, CASE WHEN n %% 2 = 0 THEN 'closed' ELSE 'working' END, %(at)s,"
+        f" %(at)s, %(at)s, CASE WHEN n %% 2 = 0 THEN %(at)s::timestamptz END FROM hub.task t, {many}"
+        " WHERE t.id = %(task)s",
+        named,
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " mergeable, mergeable_head_sha, mergeable_current, created_at, updated_at, class, counted, merge_ready,"
+        f" release, read_at, written_by, changed_files, changed_files_head) SELECT {own}, r.org_id, r.id, 1000 + n,"
+        " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %(head)s, 'clean', %(head)s, true, %(at)s,"
+        f" %(at)s, 'draft', true, false, false, %(at)s, 'reconcile', 1, %(head)s FROM hub.core_repo r, {many}"
+        " WHERE r.id = %(repo)s",
+        named,
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        f" SELECT {own}, r.org_id, r.id, 1000 + n, {own}, 'title', %(at)s FROM hub.core_repo r, {many}"
+        " WHERE r.id = %(repo)s",
+        named,
+    )
+    owner.execute(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)"
+        f" SELECT {own}, 'coordinator', 1, 'on', t.owner_id, 'web', %(at)s, jsonb_build_object('step', 'checks',"
+        " 'repo', %(name)s::text, 'number', 1000 + n, 'head', %(head)s::text, 'since', %(since)s::text, 'order', NULL,"
+        " 'carry', %(judged)s::jsonb, 'scope', %(scoped)s::jsonb, 'others', o.kept)"
+        f" FROM hub.task t, {many}, (SELECT jsonb_object_agg('invented-org/old#' || k, jsonb_build_object('step',"
+        " 'closed', 'number', k, 'carry', (SELECT string_agg(md5(k::text || '-' || m), '')"
+        " FROM generate_series(1, 20) AS m))) AS kept FROM generate_series(1, 20) AS k) o WHERE t.id = %(task)s",
+        named,
+    )
+
+
+def _passes(ops: Ops, owner: psycopg.Connection[Any], database: HubDatabase, due_of: Any) -> list[float]:
+    """The seconds of each pass of `due_of` (`carry.due`, `scope.due`) over the tasks of `_judged_tasks`, from the first
+    task to the last; they find the one task that is due, behind all the others."""
+    task, session, repo, now = _observed(ops)
+    _judged_tasks(ops, owner, (task, session, repo), now)
+    quiet(database, "hub.task", "hub.task_mode", "hub.core_pull", "hub.core_pull_task")
+    spent: list[float] = []
+    found: list[str] = []
+    after = store.FIRST
+    with ops.hub.pool.connection() as connection:
+        while not spent or after != store.FIRST:
+            started = time.perf_counter()
+            items, after = due_of(connection, after=after)
+            spent.append(time.perf_counter() - started)
+            found += [str(item.task_id) for item in items]
+    assert found == [task]
+    assert len(spent) == JUDGED_TASKS // carry.LOOKED + 1
+    return spent
+
+
+@pytest.mark.timing
+def test_a_pass_over_judged_tasks_alone_is_measured_at_volume(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """ADR-1191, Review 2 of #4833: the passes over 5,000 tasks whose reviews are judged already, beside as many closed
+    ones, find the one that is due; the slowest pass is the row `WORK coordinator.carry_due` of the response times,
+    judged there alone (ADR-3753)."""
+    spent = _passes(ops, owner, migrated_db, carry.due)
+    measured("coordinator.carry_due", max(spent), f"5,000 judged tasks, the slowest of {len(spent)} passes")
+
+
+@pytest.mark.timing
+def test_a_pass_over_scoped_tasks_alone_is_measured_at_volume(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """The same for the scope of a later Review 1 (`scope.due`) over 5,000 tasks that have theirs already: the row
+    `WORK coordinator.scope_due`."""
+    spent = _passes(ops, owner, migrated_db, scope.due)
+    measured("coordinator.scope_due", max(spent), f"5,000 scoped tasks, the slowest of {len(spent)} passes")
 
 
 def test_a_newest_record_without_its_review_row_leaves_its_run_without_a_candidate(ops: Ops) -> None:

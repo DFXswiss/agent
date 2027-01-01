@@ -103,6 +103,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   It names `job` and `head` on the row of every new job, also when the step stays the same, and writes one row with
   `reason` `undelivered` (with `job`, `head`) for a job that stays unconfirmed and one with `reason` `session_ended`
   each time it started a main session for a job (ADR-1417, addendum of 2026-12-21).
+  The row of a job `fix_checks` or `write_back` also names its `cause`, a code without any name or text, so the figures tell a second job for another cause from a doubled one (ADR-1417, "The figures of named tasks").
   A job that stays unconfirmed is told to the device again after 15, 45 and 105 minutes and then every 120, without a
   further row; after one hour a resting session that did not take it ends `stopped` (`stalled`) and the task's next one
   starts (ADR-3370).
@@ -130,7 +131,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   While the hub leads, a hand-back ends once the hub can lead the pull request, and until then it is ordered again while nobody works on it (ADR-3398).
   The reasons `review_late` and `light_late` name a review job, or a start of the light checks, that has not come 15 minutes after nothing else was left to wait for; both are errors of the hub.
   From ten rounds of a pull request on the row `many_rounds` names their `count`, one row for each further round, and the next Review 1 waits with `rounds_pause`, from 15 minutes up to two hours; the row `job_again` names how often a job came again without a result, from the third time on (ADR-4718).
-  While the hub leads, `review_waits_device` names a review whose subagent has no device yet, and `session_asked` a stop a session has the job `ask` for (ADR-4700; `person_asked` stands only in rows before it).
+  A head pushed for the job for migrations counts such a round too, and that job waits with `rounds_pause` like the Review 1 it comes in place of.
+  While the hub leads, `review_waits_device` names a review whose subagent has no device yet, `review_refused` one whose subagent a limit refused until its job comes again, and `session_asked` a stop a session has the job `ask` for (ADR-4700; `person_asked` stands only in rows before it).
   A job that waits for the end of the session's turn has one row `parked` and is not `undelivered` meanwhile.
   A session whose turn showed no sign of work for two hours is replaced for the job that waits, with the row `turn_hung`.
   What keeps the hub from replacing a session that does not take its job has one row each: `session_busy`, `session_paused`, `session_updating`, `session_offline` or `no_device`.

@@ -1,6 +1,6 @@
 """U-HUB-capacity (timing, rule E-87, ADR-1191 sections 1, 3 and 6; ML-15 of ADR-2020): `room.pick`, the pick of a
 move's target under the audit lock (`agent_hub.capacity.rebalance`, `agent_hub.sessions.prompts.moved_to`), while many
-moves book its candidates: every single statement within 100 ms, and a number of statements per pick that does not
+moves book its candidates: every single statement within the maximum, and a number of statements per pick that does not
 grow with the number of candidates or of the moves booking them.
 
 The estate is the one of `test_work_start_timing.py` (`_seeded`: 300 devices online with a fresh load score, 100,000
@@ -20,7 +20,7 @@ picks each, every pick in its own transaction under the audit lock and owned by 
 - `few`: the plan cut to its first `FEW` candidates, booked by `FEW * MOVES_PER_DEVICE` moves;
 - `many`: the whole plan, booked by every mark of the scene.
 
-Asserted: no statement of the job over 100 ms; every pick ran the same number of statements in both scenes; the
+Asserted: no statement of the job over the maximum; every pick ran the same number of statements in both scenes; the
 bookings were read once per pick for every ranked candidate in one batch (`room.booked_many`) and never device by
 device (`room.booked_mib`); every pick answered None. Printed: every figure, the statements of each scene and the time
 of each pick. Before #2651 the pick read `room.booked_mib` per candidate, one round of `need_mib` statements per moving
@@ -41,7 +41,7 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import room
 from agent_hub.db.pool import HubPool, open_served_pool, transaction
 from agent_hub.device import rehearsal
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.sessions.taskstate import TaskRow
 from tests.platform.hub.capacity.test_work_start_timing import _counted_bookings, _seeded
 from tests.platform.hub.conftest import HubDatabase
@@ -51,8 +51,8 @@ from tests.platform.hub.orgs.support import World
 from tests.platform.hub.seeding import seeding
 from tests.platform.hub.tasks.support import Desk
 
-BOUND = 0.100
-"""ADR-1191 section 1: every statement within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every statement within the maximum, each single one."""
 TRIES = 20
 FEW = 3
 """The candidates of the plan of the scene `few`."""
@@ -91,7 +91,8 @@ def hub_pool(migrated_db: HubDatabase) -> Iterator[HubPool]:
 
 
 def _ran() -> dict[str, tuple[int, int, float]]:
-    """Per statement shape of the job: how many ran, how many over 100 ms and the slowest, from the hub's own timing."""
+    """Per statement shape of the job: how many ran, how many over the maximum and the slowest, from the hub's own
+    timing."""
     return {
         f"{item.shape.digest} {item.shape.text}": (item.count, item.over, item.largest)
         for item in timing.TIMINGS.snapshot().statements
@@ -100,7 +101,8 @@ def _ran() -> dict[str, tuple[int, int, float]]:
 
 
 def _since(before: dict[str, tuple[int, int, float]]) -> dict[str, tuple[int, int, float]]:
-    """The statements of the job since `before` (`_ran`): their runs and runs over 100 ms since then, the slowest."""
+    """The statements of the job since `before` (`_ran`): their runs and runs over the maximum since then, the
+    slowest."""
     found = {}
     for shape, (count, over, largest) in _ran().items():
         earlier = before.get(shape, (0, 0, 0.0))
@@ -140,7 +142,7 @@ def _picks(desk: Desk, pool: HubPool, plan: room.Plan) -> tuple[list[int], list[
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
-def test_a_pick_weighs_many_booked_candidates_in_statements_that_do_not_grow_and_each_within_100_ms(
+def test_a_pick_weighs_many_booked_candidates_in_statements_that_do_not_grow_and_each_within_the_maximum(
     world: World,
     migrated_db: HubDatabase,
     hub_pool: HubPool,
@@ -183,14 +185,14 @@ def test_a_pick_weighs_many_booked_candidates_in_statements_that_do_not_grow_and
             f" {max(seconds) * 1000:.1f} ms, every pick ms {[round(value * 1000, 1) for value in seconds]}"
         )
         lines.extend(
-            f"{name} statement: {count} runs, {over} over 100 ms, slowest {largest * 1000:.1f} ms: {shape[:160]}"
+            f"{name} statement: {count} runs, {over} over the maximum, slowest {largest * 1000:.1f} ms: {shape[:160]}"
             for shape, (count, over, largest) in sorted(ran.items(), key=lambda item: -item[1][2])
             if count
         )
     statements = [item for item in found.snapshot().statements if item.owner == OWNER]
     over = sum(item.over for item in statements)
     slowest = max(item.largest for item in statements)
-    lines.append(f"the job: {over} statements over 100 ms, slowest {slowest * 1000:.1f} ms")
+    lines.append(f"the job: {over} statements over the maximum, slowest {slowest * 1000:.1f} ms")
     print("\n".join(lines))
     # the bookings of every ranked candidate in one batch per pick, never device by device
     assert reads == [FEW] * TRIES + [len(whole.candidates)] * TRIES, lines

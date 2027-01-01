@@ -1,5 +1,5 @@
 """U-HUB-coordinator (timing, ADR-1191, ADR-1417 section 5): `GET /v1/device/notices` and every path of `POST
-/v1/device/notices/{id}` of the kind `coordinator` answer each call within 100 ms in the hub's process, on a real
+/v1/device/notices/{id}` of the kind `coordinator` answer each call within the maximum in the hub's process, on a real
 PostgreSQL, with 100 coordinator jobs listed (the list's maximum) beside the volume of the monitor notices' timing test
 (`tests/platform/hub/monitorops/test_notices_timing.py`: 100 listed monitor notices, 220,000 delivered ones, 202,000
 ended main sessions and 2,000 hosted orchestrators of other users), measured by the same timer around the hub app's
@@ -34,6 +34,7 @@ from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import carry, enrol, failing, jobs, machine, nextstep, nextstore, standstill, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import HubPool, transaction
+from agent_hub.http import maximum
 from agent_hub.modes import catalog
 from agent_hub.notices import coordinator as coordinator_notices
 from agent_hub.prflow.facts import time_limited
@@ -135,7 +136,7 @@ def _others(ops: Ops) -> None:
 
 @pytest.mark.timing
 @pytest.mark.parametrize("turn", ["idle", "working", "late report"])
-def test_the_coordinator_jobs_stay_below_100_ms(
+def test_the_coordinator_jobs_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, turn: str
 ) -> None:
     _seed(ops, owner, monkeypatch)
@@ -295,7 +296,8 @@ def test_the_listing_of_jobs_for_the_rows_stays_below_100_ms(
 
 
 def _late_statements(ops: Ops, item: dict[str, Any]) -> None:
-    """The two statements that tell which turn a late report's jobs `item` went into, each below 100 ms by itself."""
+    """The two statements that tell which turn a late report's jobs `item` went into, each below the maximum by
+    itself."""
     mids = "SELECT (driver_state -> 'order' ->> 'mid')::boolean FROM hub.task_mode"
     [(mid,)] = ops.desk.rows(f"{mids} WHERE driver_state -> 'order' ->> 'id' = %s", item["covers"][0])
     assert mid is True  # the delivery read them: it went into the turn before its own
@@ -315,18 +317,18 @@ def _late_statements(ops: Ops, item: dict[str, Any]) -> None:
 LINKS = 50_000
 """Task links of other tasks in the repository of the measured task's link (the start reason's timing test)."""
 CALLS = 200
-BOUND_S = 0.1
+BOUND_S = maximum.DEFAULT_SECONDS
 
 
 @pytest.mark.timing
-def test_the_start_reason_stays_below_100_ms(
+def test_the_start_reason_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The reason of `start` (ADR-1417 section 2, E-88): its one statement (`store.start_reason_of`, `_WHY`) and the
-    whole decision of a task in `start` that writes its state and its audit row (`store.step`) each stay below 100 ms
-    in every one of `CALLS` calls (ADR-1191: every statement, measured with the wait for the pool's connection), with
-    the measured task's link beside `LINKS` links of other tasks and a throttled reader with a failed read. The state is
-    cleared outside the timer before each measured decision, so each one writes."""
+    whole decision of a task in `start` that writes its state and its audit row (`store.step`) each stay below the
+    maximum in every one of `CALLS` calls (ADR-1191: every statement, measured with the wait for the pool's connection),
+    with the measured task's link beside `LINKS` links of other tasks and a throttled reader with a failed read. The
+    state is cleared outside the timer before each measured decision, so each one writes."""
     task, session = _on(ops)
     _session(ops, session, "working")
     repo = _tied(ops, task)
@@ -406,12 +408,17 @@ for them."""
 @pytest.mark.timing
 def test_the_count_of_what_stands_still_is_measured_at_volume(ops: Ops, migrated_db: HubDatabase) -> None:
     """The one statement of the gauge `agent_hub_coordinator_standstill`, which the job `storage.textfile` runs every
-    minute (ADR-1191 section 6): `JOBS` open tasks in the mode, each late with its newest pull request and with the
-    older one kept beside it, beside `CLOSED` closed ones of the same form, which count nothing. The slowest of `CALLS`
-    calls, each with the wait for the pool's connection, is the row `WORK coordinator.standstill` of the response times,
-    which alone judges it (ADR-3753)."""
+    minute (ADR-1191 section 6): `JOBS` open tasks in the mode of a workgroup the hub leads, each late with its newest
+    pull request and with the older one kept beside it and each with two failures that are shown, beside `CLOSED` closed
+    ones of the same form, which count nothing. The slowest of `CALLS` calls, each with the wait for the pool's
+    connection, is the row `WORK coordinator.standstill` of the response times, which alone judges it (ADR-3753)."""
     _jobs(ops)
-    ops.desk.execute("UPDATE hub.task_mode SET driver_state = driver_state || jsonb_build_object('late', 'silent')")
+    lead(ops.desk)  # only then do the kept states count
+    failure = {"count": failing.LIMIT, "error": "KeyError", "since": "2026-12-31T08:00:00.000Z"}
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = driver_state || %s",
+        Jsonb({"late": "silent", failing.FAILED: {failing.NEWEST: failure, failing.SHARED: failure}}),
+    )
     _others(ops)
     with migrated_db.admin(autocommit=False) as admin, admin.transaction():
         # history, no writes of the hub: no trigger runs for it (`hub/sessions/test_task_works_timing.py`)
@@ -424,7 +431,8 @@ def test_the_count_of_what_stands_still_is_measured_at_volume(ops: Ops, migrated
         with transaction(ops.hub.pool) as connection:
             found = standstill.measured(connection)
         slowest = max(slowest, time.perf_counter() - started)
-        assert found == {machine.SILENT: 0, store.REVIEW_LATE: 2 * JOBS, store.LIGHT_LATE: 0}
+        late = {machine.SILENT: 0, store.REVIEW_LATE: 2 * JOBS, store.LIGHT_LATE: 0}
+        assert found == {**late, failing.STEP_FAILED: 2 * JOBS}
     figure("coordinator.standstill", slowest, f"{JOBS} open and {CLOSED} closed tasks")
 
 
@@ -433,14 +441,14 @@ OPEN = 5
 
 
 @pytest.mark.timing
-def test_a_task_with_several_open_pull_requests_stays_below_100_ms(
+def test_a_task_with_several_open_pull_requests_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The sweep's statements of the addendum "Every open pull request" (Review 1 of #1958): the open pull requests of
     the task (`store.others`, `_OPEN`), the reason of a wait of exactly one of them (`store.start_reason_of` with
     `pull`, `_WHY` narrowed) and the whole decision of a task with `OPEN` open pull requests whose session's turn has
-    ended, each read and decided with its own facts and given its first job (`store.step`), each below 100 ms in every
-    one of `CALLS` calls,
+    ended, each read and decided with its own facts and given its first job (`store.step`), each below the maximum in
+    every one of `CALLS` calls,
     beside `LINKS` links of other tasks in the repository and a reader that cannot read it (no facts: each wait reads
     its own reason). The state is cleared outside the timer before each measured decision, so each one decides every
     pull request afresh and writes."""
@@ -573,10 +581,10 @@ def _transitions(owner: psycopg.Connection[Any], migrated_db: HubDatabase, sessi
 def _kept_and_started(
     ops: Ops, owner: psycopg.Connection[Any], ids: tuple[str, str, str], value: dict[str, Any], now: Any
 ) -> None:
-    """The decisions of `test_a_task_with_several_open_pull_requests_stays_below_100_ms` beyond its open pull requests:
-    a kept one closed and a kept one whose link is gone (each from the decided state `value`) while their delivered
-    jobs hold (no `working` after the delivery: each runs `store._ENTERED`) and after the session's `working`, and a
-    pass whose wake starts a main session."""
+    """The decisions of `test_a_task_with_several_open_pull_requests_stays_below_the_maximum` beyond its open pull
+    requests: a kept one closed and a kept one whose link is gone (each from the decided state `value`) while their
+    delivered jobs hold (no `working` after the delivery: each runs `store._ENTERED`) and after the session's `working`,
+    and a pass whose wake starts a main session."""
     task, repo, session = ids
     pool, task_id = ops.hub.pool, UUID(task)
     online = ops.hub.app.state.hub.config.device_online_seconds
@@ -646,14 +654,14 @@ and after of the call behind it (`POST /v1/device/pr-outcomes`, V9 of `docs/plat
 
 
 @pytest.mark.timing
-def test_the_carried_runs_of_a_kept_pull_request_stay_below_100_ms(
+def test_the_carried_runs_of_a_kept_pull_request_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """`carry.carried_runs` (`carry._CARRIED`, behind `POST /v1/device/pr-outcomes` through `carry.covered` and
     `agent_hub.tasks.obligations`, V9) of a merged pull request kept under `others` of a task in the mode with `KEPT`
-    kept pull requests, each with two carried runs, beside `LINKS` links of other tasks in the repository: below 100 ms
-    in every one of `CALLS` calls, and the statement before #1958 (`_CARRIED_BEFORE`, which reads the driver state's own
-    pull request only) measured the same way for comparison (ADR-1191 section 6)."""
+    kept pull requests, each with two carried runs, beside `LINKS` links of other tasks in the repository: below the
+    maximum in every one of `CALLS` calls, and the statement before #1958 (`_CARRIED_BEFORE`, which reads the driver
+    state's own pull request only) measured the same way for comparison (ADR-1191 section 6)."""
     task, _session_id = _on(ops)
     repo = _tied(ops, task)  # the link of the task's pull request 41, the measured one
     owner.execute(
@@ -711,16 +719,16 @@ record's timing test)."""
 
 
 @pytest.mark.timing
-def test_the_closing_record_of_a_pass_stays_below_100_ms(
+def test_the_closing_record_of_a_pass_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The closing record of a pass (`store._closing_records`, docs/platform/pull-request-records.md, "Closing and
     notice records"), with the switches of the test hub (every one on): a new closing job at a new head each call
     writes its record (`hub_records.INSERT_BY_NAME`, by the repository's listed name, the pull request's key and the
     task's primary key), and the same job at a head that has its record writes none (`ON CONFLICT DO NOTHING` on
-    `pull_record_closing_once`), each below 100 ms in every one of `CALLS` calls (ADR-1191: every statement, measured
-    with the wait for the pool's connection), beside `RECORDS` closing records of other pull requests and `LINKS` links
-    of other tasks in the repository."""
+    `pull_record_closing_once`), each below the maximum in every one of `CALLS` calls (ADR-1191: every statement,
+    measured with the wait for the pool's connection), beside `RECORDS` closing records of other pull requests and
+    `LINKS` links of other tasks in the repository."""
     task, _session_id = _on(ops)
     repo = _pull(ops, task)
     owner.execute(
@@ -769,7 +777,7 @@ def test_the_closing_record_of_a_pass_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_the_enrolment_stays_below_100_ms(
+def test_the_enrolment_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The hub leads every pull request of a workgroup whose setting is on (`hub.wg_hub_leads`,
@@ -853,15 +861,15 @@ def _lanes(owner: psycopg.Connection[Any], tasks: list[UUID], reviews: int, now:
 
 
 @pytest.mark.timing
-def test_the_sessions_with_their_lanes_stay_below_100_ms(
+def test_the_sessions_with_their_lanes_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
-    """The two statements that tell a review a review started (`store.Subagent.lane`), each below 100 ms in every one of
-    `CALLS` calls (ADR-1191 section 6), with their plans printed: the subagents of one task as the machine reads them
-    (`store._SUBAGENTS`), 2,000 with 1,000 lanes; and the sessions of a page of `nextstore.PAGE` tasks as the job of the
-    pull request pages reads them (`nextstep._SESSIONS`), every task with a job that rests, 40 subagents and 20 running
-    lanes, the most this statement reads for each. Beside them `ENDED_SESSIONS` ended sessions of other tasks and
-    `TRANSITIONS` transitions of other sessions."""
+    """The two statements that tell a review a review started (`store.Subagent.lane`), each within the maximum in every
+    one of `CALLS` calls (ADR-1191 section 6), with their plans printed: the subagents of one task as the machine
+    reads them (`store._SUBAGENTS`), 2,000 with 1,000 lanes; and the sessions of a page of `nextstore.PAGE` tasks as
+    the job of the pull request pages reads them (`nextstep._SESSIONS`), every task with a job that rests, 40
+    subagents and 20 running lanes, the most this statement reads for each. Beside them `ENDED_SESSIONS` ended
+    sessions of other tasks and `TRANSITIONS` transitions of other sessions."""
     _jobs(ops)
     task, session = _on(ops)
     now = _now(ops)
@@ -968,7 +976,7 @@ def _writes(pool: HubPool, repo: handoff.Repo) -> tuple[tuple[str, Callable[[], 
 
 
 @pytest.mark.timing
-def test_what_a_hub_that_leads_reads_stays_below_100_ms(
+def test_what_a_hub_that_leads_reads_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The statements of a hub that leads the pull requests of the workgroup (`hub.wg_hub_leads`) the machine runs for

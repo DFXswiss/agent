@@ -482,7 +482,7 @@ the contract changes `contracts/changes/WM-02.md`).
      1,161.8 s, with the job's pauses), so the steps stay at 5 tasks.
      That is open (priority 1): the archive, the change and the move's read are violations
      ([V-PR2190](../hub-call-inventory/V-PR2190.md), [V-PR2190-b](../hub-call-inventory/V-PR2190-b.md),
-     [V-PR2190-c](../hub-call-inventory/V-PR2190-c.md)) until a volume-gate run a person starts on the CI's hardware
+     [V-PR2190-c](../hub-call-inventory/M-PR4525.md)) until a volume-gate run a person starts on the CI's hardware
      measures them within the bound (REVIEW.md).
 - **A whole workflow is sent back as it was read:** a status that stays archived may name its stored successor
   again; another successor is refused, because its tasks have theirs already.
@@ -3729,7 +3729,7 @@ of work management").
   3. **The statuses come from the hub's answers.**
      A new board starts with one column per status the topic's boards show - the computed default board's columns, or a live stored board's columns and its unmapped statuses -, the first ten; the section reads no workflow for them and orders nothing of its own.
   4. **No write over 100 ms is offered.**
-     The change of a Scrum board to Kanban settles its planned sprints inside the request and is the one case of the route measured over 100 ms (hub-call inventory [V40](../hub-call-inventory/V40.md), 136.8 ms in 1 of 1,000 requests of runs 4 and 5); the archive of a board settles them too ([V31](../hub-call-inventory/V31.md)).
+     The change of a Scrum board to Kanban settles its planned sprints inside the request and is the one case of the route measured over 100 ms (hub-call inventory [V40](../hub-call-inventory/P-PR4525.md), 136.8 ms in 1 of 1,000 requests of runs 4 and 5); the archive of a board settles them too ([V31](../hub-call-inventory/V31.md)).
      The section offers neither and says that they stay the agent tool's (`board save --mode`, `board archive`, `board unarchive`); the change of a Kanban board to Scrum, measured at 21.9 ms at most in run 8 of V31, is offered.
   5. **Column names and quick filters belong to the board's name.**
      The contract of `board.profile` requires a name, so a board without a profile is named first, and a board whose profile cannot be opened here keeps its name, its column names and its filters unchanged.

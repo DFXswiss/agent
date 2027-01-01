@@ -250,15 +250,6 @@ KEPT: tuple[Kept, ...] = (
         ("hosted",),
         (),
     ),
-    # repaired by another pull request
-    Kept(
-        "#4743",
-        "merge_constraints",
-        ("PUT /v1/workgroups/{wg}/merge-constraints",),
-        "the hub takes the constraints only of settings the person signed",
-        CONFLICT,
-        whole=(),
-    ),
 )
 """Everything the hub still keeps for the person: the one list of the expected failures (module docstring)."""
 
@@ -434,6 +425,10 @@ CASES: Mapping[str, tuple[str, ...]] = {
         "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge",
         "PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix",
     ),
+    "merge_release": (
+        "PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release",
+        "PUT /v1/tasks/{task}/merge-release",
+    ),
     "ci_start": ("POST /v1/workgroups/{wg}/ci-starts",),
     "release_branches": ("PUT /v1/orgs/{org}/release-branches",),
     "task_modes": ("PUT /v1/tasks/{task}/modes/{mode}", "DELETE /v1/tasks/{task}/modes/{mode}"),
@@ -556,6 +551,7 @@ BASELINE = frozenset(
         "POST /v1/platform/invites",
         "POST /v1/platform/invites/search",
         "POST /v1/platform/invites/{id}/revoke",
+        "POST /v1/platform/operations/search",
         "POST /v1/session/end",
         "POST /v1/session/renew",
         "POST /v1/sessions/{session}/control",
@@ -634,6 +630,7 @@ REFUSALS: Mapping[str, tuple[str, ...]] = {
         "POST /v1/platform/invites",
         "POST /v1/platform/invites/search",
         "POST /v1/platform/invites/{id}/revoke",
+        "POST /v1/platform/operations/search",
         "PUT /v1/platform/decisions",
         "PUT /v1/platform/devices/{device}/pause",
         "PUT /v1/platform/devices/{device}/vm-class",

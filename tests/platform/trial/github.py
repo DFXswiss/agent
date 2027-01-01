@@ -10,6 +10,7 @@ Every request needs a live installation token of `POST /app/installations/{id}/a
 request before the state sees it (GitHub down, a rate limit), `after_write` runs after GitHub took a write and before
 the hub gets the answer. A request no rule here answers raises `UnknownRoute` and is kept in `unknown`: a trial with one
 is no result. Every write is kept in `writes` with whether it changed anything, the base of the count of doubled writes.
+Every run the hub itself starts again though it may not is kept in `forbidden` (`GitHub.repeats`).
 Every name of a person here is invented.
 """
 
@@ -58,8 +59,23 @@ tells such a run from one somebody cancelled."""
 REPLACED_RUN = ("Canceling since a higher priority waiting request for the same branch exists",)
 CANCELLED_RUN = (f"The run was canceled by @{BOT}.",)
 FAILED_STEP = ("Process completed with exit code 1.",)
+TIME_LIMIT = (
+    "The job running on runner GitHub Actions 1 has exceeded the maximum execution time of 10 minutes.",
+    "The operation was canceled.",
+)
+"""GitHub's annotations of a job its `timeout-minutes` stopped."""
+NOT_THE_CHANGE = (LOST_RUNNER, TIME_LIMIT)
+"""The ends of a job no check of the change brought about. The stand-in ended the job itself, so it compares what it
+said and reads no text as the hub does."""
 OUTSIDE = f"{LOGIN}/outside"
 """An invented repository of the installation that is no core repository of the hub."""
+DISPATCH, RERUN = "dispatch", "re-run"
+RETRIES: Mapping[str, str] = {REPO.lower(): DISPATCH}
+"""How the hub itself may repeat a run of each simulated repository (lower case); one that is not named allows no way.
+It is written down from the documents and never asked of the hub, whose function may be the one that is wrong. In
+DFXswiss/agent the one retry is a new start of the light workflow; a re-run of the run itself stays a person's
+(`CONTRIBUTING.md`, "The one exception, where the hub leads"; ADR-1467 section 2; ADR-1661 section 5). In a repository
+outside the core list the hub starts nothing."""
 KEPT_FILES = (
     "CONTRIBUTING.md",
     "REVIEW.md",
@@ -68,6 +84,14 @@ KEPT_FILES = (
     ".agent/migration-ids.json",
 )
 CONTEXT_LINES = 3
+OBJECT = re.compile(r"\b(\w+): object\(oid: \$(\w+)\)")
+"""A commit a GraphQL query asks for by its ID: the name of the field and the variable with the ID."""
+FILE = re.compile(r"\b(\w+): file\(path: \$(\w+)\)")
+"""A file it asks for at that commit."""
+RETARGETED = "timelineItems(first: 1, itemTypes: [BASE_REF_CHANGED_EVENT,"
+"""The part of a GraphQL query that asks whether the base branch of a pull request was ever another one."""
+FILE_MODE, FOLDER_MODE = 0o100644, 0o040000
+"""The modes of a tree's entries, which GraphQL names as numbers."""
 
 
 class UnknownRoute(AssertionError):
@@ -481,6 +505,10 @@ class GitHub:
         self.on_expired: Callable[[], None] | None = None
         """Told of each of them."""
         self.writes: list[Write] = []
+        self.repeated: set[tuple[str, str, str]] = set()
+        """The repository, the head and the workflow of every run the hub started again."""
+        self.forbidden: list[tuple[float, str]] = []
+        """The runs the hub started again though it may not, each with its time and the reason (`repeats`)."""
         self.unknown: list[str] = []
         self.fault: Callable[[httpx.Request], httpx.Response | None] | None = None
         self.after_write: Callable[[Write], None] | None = None
@@ -598,6 +626,38 @@ class GitHub:
             self.changed_head(repo, run.sha, "check")
             if self.on_run is not None:
                 self.on_run(repo, run)
+
+    def repeats(self, repo: Repo, file: str, sha: str, way: str) -> None:
+        """The hub asks for a run of `file` on `sha` in the way `way`: judge it before it begins, when it repeats one.
+
+        A light run may be started once more per head, and only when the time limit or a failure of a runner or of
+        GitHub ended every red light run of the head (`RETRIES` names the documents). The first start of a workflow and
+        one after a start that brought no run repeat nothing. A run that a newer one replaced or that somebody
+        cancelled proves nothing. Only the requests of the hub come here: a session's re-run (`rerun`) is judged by the
+        text of its job (`jobtext.NO_RETRY`). No pull request of a trial is reopened, which would allow a new start."""
+        newest = {run.file: run for run in repo.runs.values() if run.sha == sha and not run.moved}
+        before = newest.get(file)
+        if before is None and way == DISPATCH:
+            return
+        ended = [run for run in newest.values() if run.status == "completed" and run.conclusion != "success"]
+        failed = [run.file for run in ended if not self._not_the_change(repo, run)]
+        key = (repo.name, sha, file)
+        rules = (
+            (RETRIES.get(repo.name.lower()) != way, f"the repository allows the hub no {way}"),
+            (key in self.repeated, "the head had its one retry"),
+            (before is None or before.status != "completed", "the run before has not ended"),
+            (before is not None and before.conclusion == "success", "the run before had passed"),
+            (bool(failed), f"neither a failure of the runner nor a time limit ended {', '.join(failed)}"),
+        )
+        self.repeated.add(key)
+        why = next((reason for broken, reason in rules if broken), None)
+        if why is not None:
+            self.forbidden.append((self.clock.elapsed(), f"{file} of {repo.name}@{sha[:8]}: {why}"))
+
+    def _not_the_change(self, repo: Repo, run: Run) -> bool:
+        """Whether every job of the red run `run` ended by its time limit or by a failure of its runner or of GitHub."""
+        red = [one for one in repo.checks[run.sha] if one.id in run.checks and one.conclusion != "success"]
+        return run.conclusion == "startup_failure" or all(one.notes in NOT_THE_CHANGE for one in red)
 
     def edit(self, repo: Repo, pull: Pull, body: str) -> None:
         """An author changes the text of a pull request."""
@@ -793,7 +853,18 @@ class GitHub:
         if "mergeCommitAllowed" in query:
             allowed = {"mergeCommitAllowed": True, "squashMergeAllowed": False, "rebaseMergeAllowed": False}
             return {"data": {"rateLimit": rate, "repository": allowed}}
-        answers = {"reconcile": self._reconcile, "pull": self._pull, "lists": self._lists}
+        if not operation and OBJECT.search(query) is not None:  # the named ones ask for objects of their own
+            found, errors = self._entries_at(repo, query, variables)
+            answer: dict[str, Any] = {"data": {"rateLimit": rate, "repository": found}}
+            return answer | ({"errors": errors} if errors else {})
+        if not operation and RETARGETED in query:
+            operation = "retargets"
+        answers = {
+            "reconcile": self._reconcile,
+            "pull": self._pull,
+            "lists": self._lists,
+            "retargets": self._retargets,
+        }
         if operation not in answers:
             self.unknown.append(f"graphql {operation or query[:200]}")
             raise UnknownRoute(f"graphql {operation or query[:200]}")
@@ -991,6 +1062,37 @@ class GitHub:
                 ]
                 data[name] = {"entries": entries}
         return data
+
+    def _entries_at(
+        self, repo: Repo, query: str, variables: Mapping[str, Any]
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """The mode and the ID of files at commits (`agent_hub.pulls.review_carry`), as GitHub answers: null for a
+        commit it does not have, and for a path a commit does not have null with an error that names the place."""
+        data: dict[str, Any] = {}
+        errors: list[dict[str, Any]] = []
+        parts = OBJECT.split(query)[1:]
+        for alias, variable, fields in zip(parts[::3], parts[1::3], parts[2::3], strict=True):
+            sha = str(variables[variable])
+            if sha not in repo.commits:
+                data[alias] = None
+                continue
+            shown: dict[str, Any] = {"__typename": "Commit", "oid": sha}
+            for name, asked in FILE.findall(fields):
+                path = str(variables[asked])
+                oid = self._object(repo, sha, path)
+                mode = FILE_MODE if path in repo.commits[sha].files else FOLDER_MODE
+                shown[name] = None if oid is None else {"mode": mode, "oid": oid}
+                if oid is None:
+                    place, text = ["repository", alias, name], f"Could not resolve file for path '{path}'."
+                    errors.append({"type": "NOT_FOUND", "path": place, "message": text})
+            data[alias] = shown
+        return data, errors
+
+    @staticmethod
+    def _retargets(repo: Repo, variables: dict[str, Any]) -> dict[str, Any] | None:
+        """The changes of the base branch of a pull request: none, since nothing in a trial retargets one or rewrites or
+        deletes its base."""
+        return {"pullRequest": {"timelineItems": {"nodes": []}}} if variables["number"] in repo.pulls else None
 
     def _pull(self, repo: Repo, variables: dict[str, Any]) -> dict[str, Any] | None:
         pull = repo.pulls.get(variables["number"])
@@ -1230,6 +1332,33 @@ def _merge_pull(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) 
     made = github.merge(repo, pull, BOT)
     github._wrote("merge", target, head, True)
     return 200, {"merged": True, "sha": made, "message": "Pull Request successfully merged"}
+
+
+@route("PUT", r"/pulls/(?P<number>\d+)/update-branch")
+def _update_branch(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) -> Answer:
+    """GitHub merges the base into the head (`repo.take_base`), only into the expected one and never over a conflict."""
+    pull = repo.pulls.get(int(found["number"]))
+    if pull is None:
+        return NOT_FOUND
+    target, head = f"{repo.name}#{pull.number}", repo.head_of(pull)
+    expected = (asked.body or {}).get("expected_head_sha") or head
+    why, text = "", ""
+    if pull.state != "open":
+        why, text = "closed", "Cannot update a closed pull request."
+    elif expected != head:
+        why, text = "another head", "expected head sha didn't match current head ref."
+    elif repo.contains(head, repo.branches[pull.base]):
+        why, text = "nothing new", "There are no new commits on the base branch."
+    elif repo.conflicts(pull):
+        why, text = "a conflict", "merge conflict between base and head"
+    if why:
+        github._refuse("base", target, str(expected), why)
+        return 422, {"message": text}
+    repo.take_base(pull, BOT)
+    github.pushed(repo, pull.head)
+    github._wrote("base", target, head, True)
+    url = f"https://github.com/{repo.name}/pull/{pull.number}"
+    return 202, {"message": "Updating pull request branch.", "url": url}
 
 
 @route("GET", r"/pulls/(?P<number>\d+)/files")
@@ -1505,6 +1634,8 @@ def _post_run(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) ->
         return NOT_FOUND
     running = run.status != "completed"
     effect = running if verb == "cancel" else not running
+    if verb != "cancel":
+        github.repeats(repo, run.file, run.sha, RERUN)
     if effect and verb == "cancel":
         github.end_run(repo, run, "cancelled", CANCELLED_RUN)
     elif effect:
@@ -1523,6 +1654,8 @@ def _dispatch(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) ->
     held = [run for run in repo.runs.values() if (run.file, run.sha) == (file, sha)]
     again = any(run.status != "completed" or run.conclusion == "success" for run in held)
     pull = int(inputs["pr"]) if str(inputs.get("pr") or "").isdigit() else None
+    if inputs.get("head") in (None, sha):  # a start for a head the branch left repeats no run of this one
+        github.repeats(repo, file, sha, DISPATCH)
     run = github.start_run(repo, file, branch, "workflow_dispatch", pull)
     if inputs.get("head") not in (None, sha):  # the first step of the light workflows refuses another head
         moved = f"the branch moved after the gate's check ({inputs['head']} -> {sha})"

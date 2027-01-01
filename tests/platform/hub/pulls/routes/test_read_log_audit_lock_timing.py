@@ -1,21 +1,21 @@
 """U-HUB-read-log-audit-lock (timing, ADR-1191 sections 2, 3 and 6, rule E-87): the read log's background work - its
 regular sweep and the final flush of a stop - never waits for the global audit lock, and never holds it so long that
-an API call that writes to the chain waits beyond 100 ms (ADR-063 section 3 amendment of 2026-12-19).
+an API call that writes to the chain waits beyond the maximum (ADR-063 section 3 amendment of 2026-12-19).
 
 The scene has the volume of `tests/platform/hub/audit/test_readwait_timing.py` (a chain of 2 million stand-in rows,
 2 million chained rows of `hub.audit_read_wait` and `readwait.BATCH` * 5 waiting ones). Two phases, each measured at
 the hub (`agent_hub.http.timing`: every statement by its shape and owner, every request by its route, section 2):
 
-1. The lock held 250 ms at a time: another transaction holds the audit lock for `HOLD_SECONDS`, lets go for
+1. The lock held over the maximum at a time: another transaction holds the audit lock for `HOLD_SECONDS`, lets go for
    `GAP_SECONDS`, and takes it again, throughout. The read log has `WINDOWS` windows with repeats and the waiting
    rows. Regular sweeps and the final flush end at once, each measured whole: what they cannot append they store to
    wait for its place, and a pass after the holder stopped appends it. No statement of `task read_log` and no sweep
-   may take longer than 100 ms (before this fix its `pg_advisory_xact_lock` waited out the hold, and its
+   may take longer than the maximum (before this fix its `pg_advisory_xact_lock` waited out the hold, and its
    `audit.repeat` rows were appended one by one under one hold of the lock).
 2. Ordinary API writes competing with the sweep: `PUT /v1/orgs/{org}/pull-overview` takes the audit lock and appends
    its audit row (as the writes of the hub do) `CALLS` times, while the read log sweeps again and again over
    `WINDOWS` new windows with repeats and `WINDOWS` new waiting rows each round. Every single request must answer
-   within 100 ms, measured at the hub and at the client.
+   within the maximum, measured at the hub and at the client.
 
 Every figure is printed before it is checked, so a run of the code before the fix shows its figures too."""
 
@@ -33,7 +33,7 @@ import pytest
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, verify_chain
 from agent_hub.db.pool import transaction
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.http.readlog import REPEAT_ACTION, ReadLog
 from tests.platform.hub import statement_budget
 from tests.platform.hub.audit.test_readwait_timing import SEEDED, WAITING, _seed
@@ -43,10 +43,11 @@ from tests.platform.hub.pulls.routes.test_pull_overview_timing import SETTING
 from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
-BOUND = 0.100
-"""ADR-1191 section 1: every call and every statement within 100 ms, each single one."""
-HOLD_SECONDS = 0.250
-"""How long another transaction holds the audit lock at a time (the hold of DFX task #2254)."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call and every statement within the maximum, each single one."""
+HOLD_SECONDS = 1.5 * maximum.DEFAULT_SECONDS
+"""How long another transaction holds the audit lock at a time: over the maximum, so a wait for it is seen (DFX task
+#2254 met a hold of 250 ms)."""
 GAP_SECONDS = 0.050
 """How long it lets go between two holds."""
 WINDOWS = 1000
@@ -124,7 +125,7 @@ def _read_log_statements(found: timing.Timings) -> list[tuple[str, int, int, flo
 
 def _report(title: str, rows: list[tuple[str, int, int, float]]) -> list[str]:
     lines = [
-        f"{title}: {statement!r} x{count}, {over} over 100 ms, slowest {largest:.1f} ms"
+        f"{title}: {statement!r} x{count}, {over} over the maximum, slowest {largest:.1f} ms"
         for statement, count, over, largest in rows
     ]
     print("\n".join(lines))
@@ -247,8 +248,8 @@ def _phase_two(
     lines = _report("phase 2 (API writes beside the sweep)", statements)
     summary = (
         f"phase 2: {len(clients)} PUT {ROUTE} beside {rounds[0]} sweep rounds of {WINDOWS} repeat and {WINDOWS}"
-        f" waiting rows: hub slowest {hub_figures.largest * 1000:.1f} ms, {hub_figures.over} over 100 ms;"
-        f" client slowest {max(clients) * 1000:.1f} ms, {sum(value > BOUND for value in clients)} over 100 ms"
+        f" waiting rows: hub slowest {hub_figures.largest * 1000:.1f} ms, {hub_figures.over} over the maximum;"
+        f" client slowest {max(clients) * 1000:.1f} ms, {sum(value > BOUND for value in clients)} over the maximum"
     )
     print(summary)
     lines.append(summary)

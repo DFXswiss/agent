@@ -1,7 +1,7 @@
 """E-87 / ADR-1191 for the overview page of a GitHub owner (ADR-2895): `GET /v1/orgs/{org}/github/{owner}` and
 `GET /v1/orgs/{org}/github/{owner}/entries` with each kind of filter, at its first page and one from the end, within
-100 ms, each single request by the hub's own clock and not rounded (ADR-1191 section 2, `agent_hub.http.timing`), and
-each statement. The client's times are printed beside them, by the filter.
+the maximum, each single request by the hub's own clock and not rounded (ADR-1191 section 2, `agent_hub.http.timing`),
+and each statement. The client's times are printed beside them, by the filter.
 
 The volume, seeded as marked fixture setup: `REPOS` repositories of the owner with both lists on both branches (`ROWS`
 rows each, 4,800 of one branch together, where production holds about 1,350, and as many rows that are gone), an
@@ -34,7 +34,7 @@ OWNER = "invented"
 RUNS, REPOS, ROWS, PULLS, CHECKS, MARKERS = 15, 8, 300, 3_000, 150, 500
 _FILES = (
     "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at, blob_sha, written_at)"
-    " SELECT r.org_id, r.id, b, l, 'docs/' || l || '.csv', %(sha)s, %(now)s, %(sha)s, %(now)s FROM hub.core_repo r"
+    " SELECT r.org_id, r.id, b, l, 'docs/' || l || '.csv', %(sha)s, %(now)s, %(mark)s, %(now)s FROM hub.core_repo r"
     " CROSS JOIN unnest(ARRAY['develop', 'staging']) b CROSS JOIN unnest(%(lists)s::text[]) l"
 )
 _ROWS = (
@@ -92,6 +92,7 @@ def volume(desk: Desk) -> Seed:
     seed = Seed(desk.hub.pool, desk.scene.org, desk.hub.clock())
     values = {
         "sha": SHA_A,
+        "mark": lists.mark(SHA_A),
         "now": seed.now,
         "lists": list(lists.LISTS),
         "rows": ROWS,
@@ -115,7 +116,7 @@ def volume(desk: Desk) -> Seed:
 
 
 @pytest.mark.timing
-def test_the_page_and_its_lists_answer_within_100_ms_at_volume(
+def test_the_page_and_its_lists_answer_within_the_maximum_at_volume(
     desk: Desk, volume: Seed, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     quiet(migrated_db, *TABLES)  # the seed's checkpoints and autovacuum before the timed calls

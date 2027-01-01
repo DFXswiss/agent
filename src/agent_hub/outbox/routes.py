@@ -18,33 +18,137 @@ decision HUB-10 25) is run once more, and so is one that cannot store its events
 both apart (`agent_hub.outbox.base.EventsFirst`). One whose items' common rows the database refused as data is run again
 with half of its new items until the one at fault is alone and rejected (`agent_hub.outbox.process.RowsRefused`); what
 is behind it follows in the next part or, after the last one, with the runner's next push.
+
+A push with `ahead` is no part of the stream: it brings the steps of one start before the older items of the device, in
+one transaction that leaves the stream position and the receipts as they are (`agent_hub.outbox.ahead`).
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit import turns
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES
 from agent_hub.http.context import Context
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.notifications.rules import publish_rows_async
-from agent_hub.outbox import parts
-from agent_hub.outbox.base import EventsFirst
-from agent_hub.outbox.bodies import OutboxRequest
+from agent_hub.outbox import ahead, parts
+from agent_hub.outbox.base import AuditFirst, EventsFirst, TurnFirst
+from agent_hub.outbox.bodies import OutboxRequest, RawItem
 from agent_hub.outbox.chains import chains
-from agent_hub.outbox.copies import run_push
+from agent_hub.outbox.copies import announced, run_push
 from agent_hub.outbox.pacing import pacer_of
 from agent_hub.outbox.process import PARTS, Outcome, RowsRefused, process
 
 LOG = logging.getLogger("agent_hub.outbox")
 router = HubRouter()
 chains()  # a broken handler registration stops the start of the hub, never a push
+
+
+@dataclass
+class _Part:
+    """What the runs of one part so far say of the next one (`agent_hub.outbox.process.process`)."""
+
+    apart: bool = False
+    audited: bool = False
+    limit: int | None = None
+    refused: tuple[int, ...] = ()
+    repeated: bool = False
+    """The part ran again as a deadlock's victim: it does so once."""
+
+
+@dataclass
+class _Run:
+    """The work of one push: its parts one after the other (`agent_hub.outbox.process`, rule 2). `run_push` calls it
+    once, or again in its turn when it ended with `TurnFirst`: then it goes on with the part that was rolled back and
+    with what its runs found (`part`), and the parts before, which are stored, keep their results and effects."""
+
+    device: UUID
+    items: int
+    attempt: Callable[..., Outcome]
+    turn: bool
+    """Whether the call has a turn, so a part may wait for the audit lock (rule 2d)."""
+    part: _Part = field(default_factory=_Part)
+    outcome: Outcome | None = None
+    ran: int = 0
+    stored: int = 0
+
+    def __call__(self) -> Outcome:
+        try:
+            return self._parts()
+        except TurnFirst:
+            self.turn = self.part.audited = True  # the audit lock before the first item of the part
+            raise
+
+    def _parts(self) -> Outcome:
+        outcome = self.outcome
+        if outcome is None:
+            outcome = self.outcome = self._part(None)
+            resends = [result.status for result in outcome.results] == ["replayed"] * self.items
+            self.ran, self.stored = 1, int(outcome.stores or resends)  # a push of nothing but resends is one part
+        while outcome.following is not None and self.ran < PARTS:
+            try:
+                following = self._part(outcome)
+            except TurnFirst:
+                raise
+            except Exception as error:
+                # the parts before are committed and acknowledged: the runner pushes the rest, whose first part this
+                # one is then, and gets its failure as the answer; the class and codes only, no value of an item
+                LOG.warning(
+                    "an outbox push ended before a part that failed device_id=%s acked_through=%d error=%s code=%s",
+                    self.device,
+                    outcome.acked_through,
+                    type(error).__name__,
+                    getattr(error, "code", None) or getattr(error, "sqlstate", None),
+                )
+                break
+            outcome.join(following)
+            self.ran += 1
+            self.stored += following.stores
+        if self.stored:
+            parts.PUSHES.ended(self.stored, left=outcome.following is not None)
+        return outcome
+
+    def _part(self, before: Outcome | None) -> Outcome:
+        """The next part of the push, run again at most once as a deadlock's victim, once with its events apart and once
+        with the audit lock first, and with half of its new items each time the database refuses their common rows."""
+        part = self.part
+        while True:
+            try:
+                outcome = self.attempt(
+                    before,
+                    apart=part.apart,
+                    audited=part.audited,
+                    turn=self.turn,
+                    limit=part.limit,
+                    refused=part.refused,
+                )
+            except psycopg.errors.DeadlockDetected:
+                if part.repeated:
+                    raise
+                part.repeated = True
+            except RowsRefused as rows:
+                if len(rows.origin_seqs) > 1:
+                    part.limit = len(rows.origin_seqs) // 2
+                else:
+                    part.limit, part.refused = 1, rows.origin_seqs
+            except EventsFirst:
+                part.apart = True
+            except AuditFirst:  # a part without events; the same items again, or fewer of them, stay one
+                part.audited = True
+            else:
+                self.part = _Part()
+                return outcome
 
 
 @router.post("/v1/device/outbox", auth="device", right="device", max_body=EVENT_BATCH_BYTES)
@@ -54,8 +158,14 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
     if retry_after is not None:
         raise HubError("rate_limited", headers={"Retry-After": str(retry_after)})
     now, root = context.clock(), context.config.platform_root_key
+    if body.ahead:
+        ahead.check(body.items)
+        storing = turns.REGISTRATIONS.run(lambda: _ahead(context, device, body.items, now))
+        return await turns.kept(_answered(context, storing))
 
-    def attempt(before: Outcome | None, *, apart: bool, limit: int | None, refused: tuple[int, ...]) -> Outcome:
+    def attempt(
+        before: Outcome | None, *, apart: bool, audited: bool, turn: bool, limit: int | None, refused: tuple[int, ...]
+    ) -> Outcome:
         with context.pool.connection() as connection, connection.transaction():
             return process(
                 connection,
@@ -67,60 +177,38 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
                 read_log=context.read_log,
                 admin=context.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
                 apart=apart,
+                audited=audited,
+                turn=turn,
                 limit=limit,
                 refused=refused,
                 before=before,
                 clock=context.clock,
             )
 
-    def part(before: Outcome | None) -> Outcome:
-        """The next part of the push, run again at most once as a deadlock's victim and once with its events apart, and
-        with half of its new items each time the database refuses their common rows."""
-        apart, repeated = False, False
-        limit: int | None = None
-        refused: tuple[int, ...] = ()
-        while True:
-            try:
-                return attempt(before, apart=apart, limit=limit, refused=refused)
-            except psycopg.errors.DeadlockDetected:
-                if repeated:
-                    raise
-                repeated = True
-            except RowsRefused as rows:
-                if len(rows.origin_seqs) > 1:
-                    limit = len(rows.origin_seqs) // 2
-                else:
-                    limit, refused = 1, rows.origin_seqs
-            except EventsFirst:
-                apart = True
+    run = _Run(device, len(body.items), attempt, turn=announced(body.items))
+    # a request that is cancelled leaves the transaction running: what follows its commit goes out all the same
+    return await turns.kept(_answered(context, run_push(device, body.items, run)))
 
-    def run() -> Outcome:
-        outcome = part(None)
-        resends = [result.status for result in outcome.results] == ["replayed"] * len(body.items)
-        stored = int(outcome.stores or resends)  # a push of nothing but resends is one part
-        for _ in range(PARTS - 1):
-            if outcome.following is None:
-                break
-            try:
-                following = part(outcome)
-            except Exception as error:
-                # the parts before are committed and acknowledged: the runner pushes the rest, whose first part this
-                # one is then, and gets its failure as the answer; the class and codes only, no value of an item
-                LOG.warning(
-                    "an outbox push ended before a part that failed device_id=%s acked_through=%d error=%s code=%s",
-                    device,
-                    outcome.acked_through,
-                    type(error).__name__,
-                    getattr(error, "code", None) or getattr(error, "sqlstate", None),
-                )
-                break
-            outcome.join(following)
-            stored += following.stores
-        if stored:
-            parts.PUSHES.ended(stored, left=outcome.following is not None)
-        return outcome
 
-    outcome = await run_push(device, body.items, run)
+def _ahead(context: Context, device: UUID, items: Sequence[RawItem], now: datetime) -> Outcome:
+    """The steps of a start before the older items of the device (`agent_hub.outbox.ahead`), run again at most once as a
+    deadlock's victim, as a part of a push is."""
+
+    def attempt() -> Outcome:
+        with context.pool.connection() as connection, connection.transaction():
+            return ahead.process(
+                connection, device, items, now=now, root_key=context.config.platform_root_key, clock=context.clock
+            )
+
+    try:
+        return attempt()
+    except psycopg.errors.DeadlockDetected:
+        return attempt()
+
+
+async def _answered(context: Context, storing: Awaitable[Outcome]) -> dict[str, Any]:
+    """Wait for the push that is stored and send what its items left for after the commit; the answer of the push."""
+    outcome = await storing
     await asyncio.to_thread(outcome.flush)
     await publish_rows_async(context, outcome.notices)
     # what an item left for a connection of its own (the log counts of `handlers_audit`; the `session` frames of the

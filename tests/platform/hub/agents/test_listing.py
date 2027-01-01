@@ -1,7 +1,7 @@
 """U-HUB-agents (the paged list, 11-agent-access.md section 4, contracts/changes/LISTS-ACCOUNT.md): `GET /v1/me/agents`
 with `state`, `before` or `limit` answers one page newest first and the total under the state; without a parameter it
 answers every agent as before. The live agents of a user are read from their own partial index, and each request of the
-timing test stays within 100 ms at its volume (ADR-1191)."""
+timing test stays within the maximum at its volume (ADR-1191)."""
 
 from __future__ import annotations
 
@@ -18,13 +18,14 @@ from agent_hub.agents.store import LISTED_COLUMNS
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.db.pool import transaction
 from agent_hub.events import totals, views
+from agent_hub.http import maximum
 from tests.platform.hub import statement_budget
 from tests.platform.hub.agents.support import ensure_user, stored_agent
 from tests.platform.hub.conftest import HubDatabase, HubHarness, uuid7
 from tests.platform.hub.quiet import quiet
 
 PATH = "/v1/me/agents"
-BOUND_MS = 100.0
+BOUND_MS = maximum.of_ms("GET /v1/me/agents")
 ENDED, LIVE = 60_000, 60
 EXPIRED_EVERY = 30
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
@@ -208,7 +209,7 @@ def many(hub: HubHarness, migrated_db: HubDatabase, owner: psycopg.Connection[An
 
 
 @pytest.mark.timing
-def test_the_pages_of_many_agents_answer_within_100_ms(hub: HubHarness, many: uuid.UUID) -> None:
+def test_the_pages_of_many_agents_answer_within_the_maximum(hub: HubHarness, many: uuid.UUID) -> None:
     """The first page and the page after it of every agent, of the live and of the ended ones, each single request held
     to the bound, and with it each of its statements. No live agent holds the identity, so the read for `live_held`
     passes every row of the index."""

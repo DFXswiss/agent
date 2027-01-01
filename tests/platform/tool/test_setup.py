@@ -15,9 +15,10 @@ from typing import Any, cast
 import pytest
 
 from agent_platform import account as account_module
-from agent_platform import claude, diagnose, orgs, subscriptions
+from agent_platform import claude, diagnose, orgs, subscriptions, window
 from agent_platform.account import Account
 from agent_platform.batch import build_batch
+from agent_platform.diagnose import decisions_late
 from agent_platform.errors import PlatformError
 from agent_platform.state import Home
 from agent_runner.crypto import invite as invite_format
@@ -953,6 +954,109 @@ def test_diagnose_task(tool: Tool, hub: HubFake, account: User, task: dict[str, 
     assert "<script>" not in json.dumps(findings)
 
 
+REFUSED_TASK = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+RETRY_AT = "2026-12-31T12:10:00.000Z"
+
+
+@pytest.mark.parametrize(
+    ("stop", "child", "record", "reason", "cause", "step"),
+    [
+        # the next try is planned: the task waits and does not work
+        (
+            "model_rate_limit",
+            None,
+            {"category": "blocked", "reason": "model_retry", "wait_until": RETRY_AT},
+            "task_continues",
+            "model_rate_limit",
+            "continues it by itself",
+        ),
+        # nothing continues it: a person has the next step, by the cause
+        (
+            "model_authentication_failed",
+            None,
+            {"category": "needs_decision", "reason": "model_refused"},
+            "task_needs_person",
+            "model_authentication_failed",
+            "signs in to it again",
+        ),
+        (
+            "model_billing_error",
+            None,
+            {"category": "needs_decision", "reason": "model_refused"},
+            "task_needs_person",
+            "model_billing_error",
+            "Add credit",
+        ),
+        (
+            "model_overloaded",
+            None,
+            {"category": "needs_decision", "reason": "model_refused"},
+            "task_needs_person",
+            "model_overloaded",
+            "write to the task",
+        ),
+        # a subagent's turn was refused: the record says it, the task's own row does not
+        (
+            None,
+            "model_overloaded",
+            {"category": "blocked", "reason": "model_retry", "wait_until": RETRY_AT},
+            "task_continues",
+            "model_overloaded",
+            "continues it by itself",
+        ),
+        # its credential was deleted afterwards: the missing access holds it, not the refusal before
+        (
+            "model_rate_limit",
+            "model_rate_limit",
+            {"category": "blocked", "reason": "model_access_missing"},
+            "task_needs_person",
+            "model_access_unavailable",
+            "No model access serves",
+        ),
+        # its computer is silent: unknown whether the turn goes on, so no person is asked to continue it
+        (
+            "model_rate_limit",
+            None,
+            {"category": "blocked", "reason": "pulls_unheard"},
+            "pulls_unheard",
+            None,
+            "Unknown whether",
+        ),
+        # an idle task that no refusal ended, and a record of another task, change nothing: the agent ended its turn
+        (None, None, {"category": "done", "reason": "idle"}, "task_idle", None, "a new prompt continues"),
+        (None, None, {"task_id": "other", "reason": "model_refused"}, "task_idle", None, "a new prompt continues"),
+    ],
+)
+def test_diagnose_a_task_the_model_provider_refused(
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    *,
+    stop: str | None,
+    child: str | None,
+    record: dict[str, Any],
+    reason: str,
+    cause: str | None,
+    step: str,
+) -> None:
+    """ADR-4686, KONZEPT E-106: a wait is never presented as work, so diagnose names the cause and the next step."""
+    main = {"state": "idle", "created_at": "2026-12-31T10:00:00.000Z", "state_reason": stop}
+    children = [{**main, "created_at": "2026-12-31T11:00:00.000Z", "state_reason": child}] if child else []
+    hub.tasks[REFUSED_TASK] = {
+        "task": {"task_id": REFUSED_TASK, "state": "idle", "state_reason": stop},
+        "attention": {"task_id": REFUSED_TASK, **record},
+        "sessions": [{"session": session, "transitions": []} for session in [main, *children]],
+        "transitions": [],
+    }
+    document = tool.run("diagnose", "--task", REFUSED_TASK)[1]
+    found = document["findings"][-1]
+    assert (found["reason"], found.get("cause")) == (reason, cause)
+    assert step in found["next"]
+    assert found.get("retry_at") == (RETRY_AT if reason == "task_continues" else None)
+    if reason not in diagnose.HEALTHY:
+        assert document["healthy"] is False
+
+
 def test_diagnose_unknown_task_and_no_org(tool: Tool, hub: HubFake) -> None:
     user = hub.add_user(private_org=False)
     pair_user(tool, hub, user)
@@ -1082,8 +1186,11 @@ def _session(state: str, created: _Ago, *transitions: tuple[str, _Ago]) -> dict[
         ),
         ([_session("prompt_delivering", _at(60))], "task_running"),
         ([_session("working", _at(1200), ("prompt_delivering", _at(1100)))], "task_running"),
-        # only the newest session counts: an older one stuck before it was replaced is not the task's state
-        ([_session("prompt_delivering", _at(1200)), _session("working", _at(600))], "task_running"),
+        # an earlier main session that was stuck before it was replaced has ended: it is not the task's state
+        (
+            [_session("stopped", _at(1200), ("prompt_delivering", _at(1200))), _session("working", _at(600))],
+            "task_running",
+        ),
         ([_session("working", _at(1200)), _session("agent_starting", _at(700))], "session_start_stuck"),
         # rows that do not have the contract's form are left out
         ("x", "task_running"),
@@ -1151,6 +1258,58 @@ def test_diagnose_a_session_that_does_not_come_back(
         assert document["healthy"] is False
 
 
+def _requested(created: _Ago, device: str | None = "d", **extra: Any) -> dict[str, Any]:
+    row = {"state": "requested", "created_at": created, "device_id": device, "parent_session_id": None, **extra}
+    return {"session": row, "usage": None, "transitions": []}
+
+
+@pytest.mark.parametrize(
+    ("task", "sessions", "reason"),
+    [
+        # a child on an online device whose start nobody decided, while its parent works
+        ({"state": "working"}, [_requested(_at(40), parent_session_id="p")], "session_start_undecided"),
+        ({"state": "working"}, [_requested(_at(10), parent_session_id="p")], "task_running"),
+        # its device is offline: the check of the devices names it
+        ({"state": "working"}, [_requested(_at(40), "gone", parent_session_id="p")], "task_running"),
+        # a child without a device waits for one and names why itself
+        ({"state": "working"}, [_requested(_at(40), None, parent_session_id="p")], "task_running"),
+        # a main session nobody has judged, and one that waits for a named reason or a later attempt
+        ({"state": "scheduling", "state_reason": None}, [_requested(_at(40), None)], "session_start_undecided"),
+        ({"state": "scheduling", "state_reason": None}, [_requested(_at(10), None)], "task_waiting"),
+        ({"state": "scheduling", "state_reason": "keys_pending"}, [_requested(_at(40), None)], "keys_pending"),
+        (
+            {"state": "scheduling", "state_reason": None},
+            [_requested(_at(40), None, recovery_not_before=_at(-60))],
+            "task_waiting",
+        ),
+        ({"state": "closed"}, [_requested(_at(40))], "task_closed"),
+    ],
+)
+def test_diagnose_a_start_without_a_decision(  # noqa: PLR0917 - the fixtures and the case
+    tool: Tool, hub: HubFake, account: User, task: dict[str, Any], sessions: Any, reason: str
+) -> None:
+    task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+    hub.devices[account.id] = [{"device_id": "d", "online": True}, {"device_id": "gone", "online": False}]
+    hub.tasks[task_id] = {"task": task, "sessions": _resolved(sessions), "transitions": []}
+    document = tool.run("diagnose", "--task", task_id)[1]
+    assert document["findings"][-1]["reason"] == reason
+    assert document["healthy"] is False or reason == "task_running"
+
+
+@pytest.mark.parametrize(
+    ("decisions", "late"),
+    [
+        ({"pending": 3, "failed": 0, "oldest_requested_at": _at(90)}, True),
+        ({"pending": 3, "failed": 0, "oldest_requested_at": _at(20)}, False),
+        ({"pending": 2, "failed": 2, "oldest_requested_at": _at(90)}, False),
+        ({"pending": 0, "failed": 0, "oldest_requested_at": None}, False),
+        ("x", False),
+    ],
+)
+def test_the_access_decisions_that_are_late(*, decisions: Any, late: bool) -> None:
+    assert decisions_late({"access_decisions": _resolved(decisions)}, datetime.now(UTC)) is late
+
+
 _IDLE = "01a1ee56-5e00-7242-9e24-f87629ad2979"
 _WORKING = "01a1ee56-5e00-7242-9e24-f87629ad297a"
 _PAUSED = "01a1ee56-5e00-7242-9e24-f87629ad297b"
@@ -1184,8 +1343,8 @@ def _late(reason: str, session: str = _IDLE, state: str = "waiting") -> dict[str
         ({"prompts": [_queued("waiting", _at(240), _PAUSED)]}, "prompt_undelivered"),
         # a session in a credit or budget stop holds its prompts on purpose: no finding before five minutes (no mark
         # yet) or after them (the hub's `session_held`, or no mark at all)
-        ({"prompts": [_queued("waiting", _at(240), _CREDIT), _queued("waiting", _at(240), _BUDGET)]}, "task_running"),
-        ({"prompts": [_late("session_held", _HELD)]}, "task_running"),
+        ({"prompts": [_queued("waiting", _at(240), _CREDIT), _queued("waiting", _at(240), _BUDGET)]}, "task_idle"),
+        ({"prompts": [_late("session_held", _HELD)]}, "task_idle"),
         # 2026-12-19 (tasks #1718 and #2216): `model_quota_exhausted` alone holds nothing - it outlives the wait the
         # hub lifted; without the attention record of a wait (`test_diagnose_a_prompt_held_by_a_quota_wait`) the
         # prompt is not delivered, never `task_running`
@@ -1193,19 +1352,19 @@ def _late(reason: str, session: str = _IDLE, state: str = "waiting") -> dict[str
         ({"prompts": [_queued("waiting", _at(400), _HELD)]}, "prompt_undelivered"),
         ({"prompts": [_late("session_paused", _HELD)]}, "prompt_undelivered"),
         # a follow-up behind a running turn waits on purpose, also past five minutes (`session_working`)
-        ({"prompts": [_queued("waiting", _at(240), _WORKING)]}, "task_running"),
-        ({"prompts": [_late("session_working", _WORKING)]}, "task_running"),
+        ({"prompts": [_queued("waiting", _at(240), _WORKING)]}, "task_idle"),
+        ({"prompts": [_late("session_working", _WORKING)]}, "task_idle"),
         # a device that is offline (the devices check names it), a session that holds its prompts on purpose, one
         # that is not among the task's sessions, a delivery in progress or a withdrawal is no finding
-        ({"prompts": [_late("device_offline", state="waiting_for_device")]}, "task_running"),
-        ({"prompts": [_late("session_held", _PAUSED), _late("session_ending")]}, "task_running"),
-        ({"prompts": [_queued("waiting", _at(240), "01a1ee56-5e00-7242-9e24-f87629ad297c")]}, "task_running"),
-        ({"prompts": [_queued("waiting", _at(30))]}, "task_running"),
-        ({"prompts": [_queued("waiting_for_device", _at(240)), _queued("withdrawing", _at(240))]}, "task_running"),
-        ({"prompts": []}, "task_running"),
+        ({"prompts": [_late("device_offline", state="waiting_for_device")]}, "task_idle"),
+        ({"prompts": [_late("session_held", _PAUSED), _late("session_ending")]}, "task_idle"),
+        ({"prompts": [_queued("waiting", _at(240), "01a1ee56-5e00-7242-9e24-f87629ad297c")]}, "task_idle"),
+        ({"prompts": [_queued("waiting", _at(30))]}, "task_idle"),
+        ({"prompts": [_queued("waiting_for_device", _at(240)), _queued("withdrawing", _at(240))]}, "task_idle"),
+        ({"prompts": []}, "task_idle"),
         # rows that do not have the contract's form are left out
-        ({"prompts": "x"}, "task_running"),
-        ({"prompts": ["x", _queued("waiting", _at(240), received_at="garbage"), {"state": "waiting"}]}, "task_running"),
+        ({"prompts": "x"}, "task_idle"),
+        ({"prompts": ["x", _queued("waiting", _at(240), received_at="garbage"), {"state": "waiting"}]}, "task_idle"),
     ],
 )
 def test_diagnose_a_prompt_that_does_not_reach_the_agent(
@@ -1240,11 +1399,11 @@ def test_diagnose_a_prompt_that_does_not_reach_the_agent(
     [
         # a model-quota wait reported with `session_wait` sets the hub's `wait_until` without a `state_reason`: the
         # task's attention record names it (`quota_wait`, or `quota_choice` while DFX access could take over)
-        ({"reason": "quota_wait", "ref_kind": "session", "ref_id": _IDLE}, "task_running"),
-        ({"reason": "quota_choice", "ref_kind": "session", "ref_id": _IDLE}, "task_running"),
+        ({"reason": "quota_wait", "ref_kind": "session", "ref_id": _IDLE}, "task_idle"),
+        ({"reason": "quota_choice", "ref_kind": "session", "ref_id": _IDLE}, "task_idle"),
         # a held session (the urgency rule, ADR-1148) or one whose credit is used up holds its prompts on purpose
-        ({"reason": "urgency_hold", "ref_kind": "session", "ref_id": _IDLE}, "task_running"),
-        ({"reason": "credit_empty", "ref_kind": "session", "ref_id": _IDLE}, "task_running"),
+        ({"reason": "urgency_hold", "ref_kind": "session", "ref_id": _IDLE}, "task_idle"),
+        ({"reason": "credit_empty", "ref_kind": "session", "ref_id": _IDLE}, "task_idle"),
         # a quota wait of another session, another reason or no record holds nothing
         ({"reason": "quota_wait", "ref_kind": "session", "ref_id": _PAUSED}, "prompt_undelivered"),
         ({"reason": "idle", "ref_kind": None, "ref_id": None}, "prompt_undelivered"),
@@ -1277,8 +1436,8 @@ def test_diagnose_a_prompt_held_by_a_quota_wait(
         # a prompt that does not arrive says more
         ("pulls_unheard", [_queued("waiting", _at(240))], "prompt_undelivered"),
         # any other reason, one of a malformed record included, is no finding of its own
-        ("idle", [], "task_running"),
-        (7, [], "task_running"),
+        ("idle", [], "task_idle"),
+        (7, [], "task_idle"),
     ],
 )
 def test_diagnose_a_pull_request_nobody_moves_on(  # noqa: PLR0917 - the cases
@@ -1292,8 +1451,20 @@ def test_diagnose_a_pull_request_nobody_moves_on(  # noqa: PLR0917 - the cases
     hub.hooks[("GET", f"/v1/tasks/{task_id}/queue")] = lambda body, request: (200, answer)
     document = tool.run("diagnose", "--task", task_id)[1]
     assert document["findings"][-1]["reason"] == reason
-    if reason != "task_running":
+    if reason != "task_idle":
         assert document["healthy"] is False
+
+
+@pytest.mark.usefixtures("account")
+@pytest.mark.parametrize("used_up", [True, False])
+def test_diagnose_names_used_up_wakes_beside_a_failure(tool: Tool, hub: HubFake, *, used_up: bool) -> None:
+    """ADR-1517 section 10. Red before: only the failure was named, and nobody saw that no session starts by itself."""
+    task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+    attention = {"task_id": task_id, "reason": "session_failed", **({"pulls_unfinished": True} if used_up else {})}
+    hub.tasks[task_id] = {"task": {"state": "failed"}, "sessions": [], "transitions": [], "attention": attention}
+    found = tool.run("diagnose", "--task", task_id)[1]["findings"]
+    named = [item["reason"] for item in found if item["check"] == "task"]
+    assert named == ["task_failed", *(["pulls_unfinished"] if used_up else [])]
 
 
 @pytest.mark.usefixtures("account")
@@ -1304,6 +1475,8 @@ def test_diagnose_a_pull_request_nobody_moves_on(  # noqa: PLR0917 - the cases
         ("wake_unknown", "task_wake_unknown", "whether the agent works is unknown"),
         # the hub gave the wake up: page and API show the task as stuck, and so does diagnose
         ("wake_undelivered", "task_wake_undelivered", "The task is stuck: a step it waited for has ended"),
+        # a send waits for a person, who need not be the one who asks here (ADR-4759)
+        ("confirmation", "task_confirmation", "waits until the person whose account sends it confirms it"),
     ],
 )
 @pytest.mark.parametrize("since", ["2026-12-31T10:00:00.000Z", "garbage", None])
@@ -1330,13 +1503,50 @@ def test_diagnose_a_task_whose_agent_is_woken_for_a_step(
         assert document["healthy"] is False
 
 
+@pytest.mark.usefixtures("account")
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("ended_early", "stopped before its work was finished"),
+        ("end_unchecked", "nobody checked whether the last turn stopped early"),
+        ("result_unread", "has not read that result yet"),
+        ("pull_missing", "no pull request holds the changes"),
+        ("terminal_open", "a terminal is attached to its session"),
+        ("files_unsaved", "holds files git does not"),
+        ("files_unknown", "Unknown whether git holds every file"),
+    ],
+)
+def test_diagnose_names_why_the_hub_cannot_prove_the_end_of_a_task(
+    tool: Tool, hub: HubFake, case: tuple[str, str]
+) -> None:
+    """ADR-4681 section 9: the page shows such a task as unknown or stopped early, and diagnose said `task_running`,
+    nothing to do. The finding has the record's reason and beginning, and the task is not healthy."""
+    record, says = case
+    task_id, since = "01a1ee56-5e00-7242-9e24-f87629ad2977", "2026-12-31T10:00:00.000Z"
+    sessions = [{"session": {"session_id": _IDLE, "state": "idle", "state_reason": None}}]
+    attention = {"task_id": task_id, "reason": record, "ref_kind": "session", "ref_id": _IDLE, "since": since}
+    hub.tasks[task_id] = {"task": {"state": "idle"}, "sessions": sessions, "transitions": [], "attention": attention}
+    answer = {"task_id": task_id, "withdrawals": [], "prompts": []}
+    hub.hooks[("GET", f"/v1/tasks/{task_id}/queue")] = lambda body, request: (200, answer)
+    document = tool.run("diagnose", "--task", task_id)[1]
+    finding = document["findings"][-1]
+    assert (finding["reason"], finding["since"]) == (record, since)
+    assert says in finding["next"]
+    assert document["healthy"] is False
+
+
+def test_diagnose_knows_every_reason_the_window_says_for_an_unproven_end() -> None:
+    """Both read the same attention record, so a reason one of them names and the other does not is a gap."""
+    assert {("blocked", reason) for reason in diagnose.UNPROVEN} <= set(window.RECORDS)
+
+
 @pytest.mark.parametrize(
     ("case", "reason"),
     [
         # the wait holds: the attention record names it, or the task's open urgency hold names the session
-        (({"reason": "quota_wait", "ref_kind": "session", "ref_id": _HELD}, None), "task_running"),
-        (({"reason": "urgency_hold", "ref_kind": "session", "ref_id": _HELD}, None), "task_running"),
-        (({"reason": "question", "ref_kind": "operation", "ref_id": _IDLE}, {"session_id": _HELD}), "task_running"),
+        (({"reason": "quota_wait", "ref_kind": "session", "ref_id": _HELD}, None), "task_idle"),
+        (({"reason": "urgency_hold", "ref_kind": "session", "ref_id": _HELD}, None), "task_idle"),
+        (({"reason": "question", "ref_kind": "operation", "ref_id": _IDLE}, {"session_id": _HELD}), "task_idle"),
         # 2026-12-19 (tasks #1718 and #2216): the hub lifted the wait, the session stayed `suspended` with the reason
         # `model_quota_exhausted` and its prompts `waiting`; diagnose said `task_running`
         (({"reason": "idle", "ref_kind": None, "ref_id": None}, None), "prompt_undelivered"),

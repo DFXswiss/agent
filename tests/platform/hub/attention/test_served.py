@@ -48,7 +48,8 @@ def _raw(attention: dict[str, Any], owner: str) -> tuple[Any, ...]:
             return parse_time(value)
         return UUID(value) if name in IDS else value
 
-    return (*(column(name) for name in store.ROW_FIELDS), UUID(owner))
+    need = "pulls_unfinished" if "pulls_unfinished" in attention else None
+    return (*(column(name) for name in store.ROW_FIELDS), UUID(owner), need)
 
 
 def test_the_hub_produces_every_value_of_the_shared_fixture() -> None:
@@ -83,18 +84,40 @@ BY_RECORD = {
     "blocked/conflict_untold": "failed",  # ADR-608 amendment of 2026-12-12: nobody was told of a conflict
     "blocked/urgency_hold": "paused",  # ADR-1148 section 7: it continues by itself, like a quota wait
     "blocked/pulls_unfinished": "failed",  # ADR-1490: the agent stopped with review work open, a person looks
-    "blocked/model_refused": "failed",  # ADR-4581: the model provider refused the request and nothing continues it
+    "blocked/model_retry": "paused",  # ADR-4686: it stands still until the platform continues its turn
+    "needs_decision/model_refused": "question",  # ADR-4686: nothing continues it by itself, a person has the next step
+    "blocked/ended_early": "failed",  # ADR-4681: the last turn stopped early and nothing continued it
+    # ADR-4681: the hub cannot prove the end of the work, or that a close loses nothing: no result and no failure
+    "blocked/end_unchecked": "unknown",
+    "blocked/result_unread": "unknown",
+    "blocked/pull_missing": "unknown",
+    "blocked/terminal_open": "unknown",
+    "blocked/files_unsaved": "unknown",
+    "blocked/files_unknown": "unknown",
     "blocked/pulls_unheard": "unknown",  # ADR-1517 section 10: a silent device, so nobody knows that the agent failed
     "blocked/wake_undelivered": "failed",  # ADR-4685: a step ended, but the hub could not wake the agent for it
     "blocked/wake_pending": "paused",  # KONZEPT E-106: a step ended, the agent is being woken - no work and no end
     "blocked/wake_unknown": "paused",  # the same while its device is away: never working
-    "working/queued": "starting",
-    "working/starting": "starting",
+    "needs_decision/confirmation": "question",  # ADR-4759: a send waits until a person confirms it
     "working/working": "working",
     "working/operation": "working",
     "working/subagents": "working",
-    "working/github_wait": "working",
-    "working/model_retry": "paused",  # P1 of 2026-12-22: it stands still until the platform continues its turn
+    # what the task waits for by itself, and a device that does not answer (ADR-4759)
+    "pending/queued": "starting",
+    "pending/starting": "starting",
+    "pending/operation": "waits",
+    "pending/test_vm": "waits",
+    "pending/work_vm": "waits",
+    "pending/github_wait": "waits",
+    "pending/checks": "waits",
+    "pending/mail": "waits",
+    "pending/host": "waits",
+    "pending/subagent": "waits",
+    "pending/quota_wait": "paused",
+    "pending/urgency_hold": "paused",
+    "pending/device": "waits",
+    "unknown/device_silent": "unknown",
+    "unknown/test_unreported": "unknown",
     "done/idle": "result",
     "done/closed": "closed",
     "done/unstarted": "none",
@@ -172,6 +195,10 @@ def test_every_record_has_one_state_word_with_its_since_line() -> None:
         # it moves by itself, also with a device chosen by hand (rule E-78 point 6, ADR-087 section 3)
         ("blocked", "device_failed", None),
         ("working", "working", None),
+        ("pending", "queued", None),
+        ("unknown", "device_silent", None),
+        ("needs_decision", "model_refused", None),
+        ("needs_decision", "confirmation", None),
         ("done", "idle", None),
         ("done", "pull_review_missing", None),
     ],
@@ -197,8 +224,9 @@ def test_the_step_of_a_task_that_waits_for_a_place(state: str, reason: str | Non
     assert waiting_action(state, reason) == expected
 
 
-def test_a_record_waits_for_the_owner_or_the_assigned_person() -> None:
+def test_a_record_waits_for_the_owner_or_the_person_it_names() -> None:
     assert waits_for(OWNER, "question", None) == OWNER
+    assert waits_for(OWNER, "confirmation", PERSON) == PERSON
     assert waits_for(OWNER, "assigned", PERSON) == PERSON
     assert waits_for(OWNER, "assigned", None) is None
 

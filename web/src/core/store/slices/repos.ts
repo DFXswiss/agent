@@ -1,8 +1,9 @@
 // Slice `repos`: how many live frames `pulls` (ADR-1137 section 7, 03-api.md section 5) each organization received.
 // The pages of the repository overview read the hub again when the number of their org changes; the slice keeps no
 // copy of a hub answer (owner rule 2026-12-10: the page shows what the database holds and reloads it with the data).
-// A frame with `measuring` says that the standstill of a measuring run began or ended (ADR-2852 point 20): it counts for
-// the page of the measuring runs alone (`measuring`), and no page of pull requests reads again.
+// A frame with `measuring` says that the standstill of a measuring run began or ended (ADR-2852 point 20) or that the
+// hub stored other rows that need a person: it counts for the pages of the measuring runs alone (`measuring`), and no
+// page of pull requests reads again.
 import { isRecord } from '../../registry';
 import type { Slice, Store } from '../store';
 

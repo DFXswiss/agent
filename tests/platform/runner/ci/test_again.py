@@ -433,6 +433,7 @@ def test_the_ledger_leaves_out_an_ended_entry_that_does_not_fit_and_forgets_one_
             {**good, "pending": float("nan")},
             {**good, "ordered": 1},
             {**good, "own": "yes"},
+            {**good, "whole": 1},
             {**good, "name": "lint", "pending": 1_000_000.0},
         ]
     )

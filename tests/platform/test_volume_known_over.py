@@ -10,13 +10,14 @@ one.
   entry's text names the head, so the evidence is the inventory's, not free text. It asks for evidence, not for the
   newest run: a field that had to name the last run would force a new head after every run.
 
+- Its evidence names a figure over the maximum of the call (`worst <ms> ms`, `agent_hub.http.maximum`).
 - `KNOWN_OVER` is bound once, as a literal at module level, and never changed (`changes`): the reader reads that
   literal only, so a row set after it would escape the check; the volume test also runs `row_problems` on its rows as
   the process holds them (`known_rows_hold`).
 
 Every call of `CALLS` names an entry of the inventory that the route's state names. Removing a row is a person's change
 after a re-measurement; this test only keeps the rows truthful. A light consistency test: it reads the files with `ast`
-and text only (no import of the hub, no database); a missing inventory fails.
+and text only (of the hub it imports the maxima alone, no database); a missing inventory fails.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ import re
 
 import pytest
 
+from agent_hub.http import maximum
 from tests.platform import hub_call_inventory as inventory
 
 ROOT = inventory.ROOT
@@ -160,12 +162,27 @@ def test_every_known_violation_is_a_violation_of_the_inventory_with_its_evidence
     tree = ast.parse(VOLUME_TEST.read_text(encoding="utf-8"))
     rows, table = known_over(tree), calls(tree)
     assert table, "CALLS is read"
-    assert rows, "KNOWN_OVER is read"
     listed = inventory.load()
     problems = [
         p for name, (entry, evidence) in rows.items() for p in row_problems(name, entry, evidence, table, listed)
     ]
     assert problems == []
+    figures = {name: worst(evidence) for name, (_, evidence) in rows.items()}
+    assert {name: ms for name, ms in figures.items() if ms <= maximum.of_ms(name)} == {}
+
+
+def worst(evidence: str) -> float:
+    """The slowest figure in ms the evidence names (`worst 612.4 ms`), 0 when it names none."""
+    return max(map(float, re.findall(r"\bworst ([0-9.]+) ms", evidence)), default=0.0)
+
+
+def test_the_reader_reads_the_rows_and_their_worst_figure() -> None:
+    """The list may be empty, so the reader is shown on rows of its own."""
+    text = "2026-12-31, abc1234, 2 of 20 warm (run 1, worst 612.4 ms); run 2 (worst 540.0 ms, one statement 63.1 ms)"
+    tree = ast.parse(f'KNOWN_OVER: dict[str, Known] = {{"GET /x": Known("V1", {text!r})}}\n')
+    assert known_over(tree) == {"GET /x": ("V1", text)}
+    assert worst(text) == 612.4
+    assert worst("2026-12-31, abc1234, 2 of 20 warm") == 0.0
 
 
 def test_every_call_names_the_entry_its_route_has() -> None:
@@ -187,7 +204,7 @@ INVENTORY_SAMPLE = inventory.Inventory(
     },
     {
         ("GET", "/x", "browser", "plain"): "violation [V1](../V1.md)",
-        ("GET", "/y", "browser", "plain"): "open, section 5; violation [V2](../V2.md)",
+        ("GET", "/y", "browser", "plain"): "violation [V2](../V2.md)",
         ("GET", "/z", "browser", "plain"): "holds [M1](../M1.md)",
     },
 )
@@ -251,9 +268,7 @@ def test_a_change_of_known_over_after_its_literal_is_refused() -> None:
 
 
 def test_the_readers_refuse_a_row_without_its_facts() -> None:
-    """The readers fail on a row that is no `Known(entry, evidence)` and find the rows of the real file."""
+    """The reader fails on a row that is no `Known(entry, evidence)`."""
     bad = ast.parse('KNOWN_OVER = {"GET /x": "V1: some text"}\nCALLS = ()')
     with pytest.raises(AssertionError, match=r"Known\(entry, evidence\)"):
         known_over(bad)
-    rows = known_over(ast.parse(VOLUME_TEST.read_text(encoding="utf-8")))
-    assert all(EVIDENCE.match(evidence) for _entry, evidence in rows.values())

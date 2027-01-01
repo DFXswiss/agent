@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-28), on the owner's order of that day.
 It amends every earlier record that has a test or a test run judge the bound of 100 ms: the measurement of the response times judges it alone.
 The bound itself stays as [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) states it.
+Amended by [ADR-4525](4525-every-endpoint-has-its-own-maximum-response-time.md) (2026-12-30): the bound is the maximum of each endpoint, 500 ms by default, and no longer 100 ms; the separation stays.
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no

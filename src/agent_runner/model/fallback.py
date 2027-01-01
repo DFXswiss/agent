@@ -241,10 +241,10 @@ def _order(env: SessionEnv, session: LocalSession) -> orders.Order | None:
 async def _align_child(env: SessionEnv, session_id: str, order: orders.Order | None) -> None:
     """A subagent is never paused: its turn ends on the provider's refusal and is continued (`model.retry`), not
     before the end of the wait its order names."""
+    until, seq = (None, None) if order is None else (order.until, order.seq)
+    missing = order is not None and order.missing
     async with env.transaction() as conn:
-        await retry.align(
-            env, conn, session_id, None if order is None else order.until, None if order is None else order.seq
-        )
+        await retry.align(env, conn, session_id, until, seq, missing=missing)
 
 
 async def _align_suspended(env: SessionEnv, session: LocalSession) -> None:
@@ -417,6 +417,12 @@ async def carry_on(deliverer: Any, session: LocalSession, pause: pauses.Pause) -
                     return waiting
     if waiting and not isinstance(outcome, (Resolved, ordered.Unserved)):
         return True
+    if waiting and pause.interrupted and isinstance(outcome, Resolved):
+        # the wait of many sessions ended at the same moment: the first answer on the access tells it for the others
+        until = await retry.held(env, session.id, outcome.key)
+        if until is not None:
+            await retry.report_hold(env, session.id, until)
+            return True
     # the order names an access: the resume provisions it, or - when the runner's check refuses it - reports that
     return await _continue(deliverer, session.id, pause)
 
@@ -567,7 +573,8 @@ async def _run(deliverer: Any, env: SessionEnv, context: Any) -> None:
                 held = await carry_on(deliverer, session, found)
             elif session.id in refused and not _ordered_first(env, session):
                 held = await renew(deliverer, session)
-            elif session.state in RUNNING:
+            elif session.state in RUNNING or (session.depth > 0 and session.state == "suspended"):
+                # a suspended subagent may wait for its continuation, whose time follows its order as well (`check`)
                 held = await check(deliverer, session)
             else:
                 if session.state in RESUMABLE:

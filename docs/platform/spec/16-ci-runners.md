@@ -503,6 +503,7 @@ Confirmed with it:
   the release pull request a release rule of the repository names (the repository's own branch, exactly a configured
   head and base branch, never a fork) runs whoever opened it, under the repository's fixed task, without the Review 1
   hold.
+  **Extended 2027-01-01** (§18.1c): the hub's own CI controller also runs the light checks of a pull request no task leads, from a branch of the repository itself, without the Review 1 hold.
 
 So every job has a task, a workgroup and an organization: it is a workload of that task, like a test run
 ([A9](../KONZEPT.md#a-9)), not an infrastructure workload and not a technical workgroup.
@@ -1574,6 +1575,7 @@ read rights (configuration `push_attribution`) is a decision of the client.
   - Decision or tendency: **Decided 2026-11-27: none of (a)–(c); a CI job runs only when its pull request was started through agent.dfx.swiss, and belongs to that pull request's task** (wording and confirmations in §6.4): push after the merge → the merged pull request's task; scheduled runs and deploys → a fixed task per repository in its workgroup;
     a pull request a person opens on GitHub does not run.
     **Extended 2026-12-06:** a release rule of the repository (§18.2) serves the release pull request from the repository's own branch, whoever opened it, under the fixed task and without the Review 1 hold
+    **Extended 2027-01-01:** the hub's own CI controller runs the light checks of a pull request no task leads as well (§18.1c, [ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md))
 - ID: D-13
   - Decision: Billing
   - Options: (a) internal exemption; (b) internal cost centre
@@ -2007,9 +2009,11 @@ Neither is one a request only found already
 open (its result `existing`), and such a request never takes it over.
 The lookup is the runner's own record of the
 operation - of several operations of the runner that opened one, the newest counts (a repository name reused after a
-deletion or a rename numbers its pull requests anew) - and only without one the hub's opaque link of a pull request
-created on another device (04-crypto.md section 4.11a), as §18.6 decided and built; the runner's own record goes
-before the hub's link.
+deletion or a rename numbers its pull requests anew), and one whose result names another GitHub ID of the pull request
+than the controller's `pull_id` opened another pull request and is skipped - and only without one the hub's opaque
+link of a pull request created on another device (04-crypto.md section 4.11a), as §18.6 decided and built; the
+runner's own record goes before the hub's link, and the link of a session whose own record was skipped for its ID does
+not count either.
 A job that is not taken is not acquired and stays at GitHub.
 
 ### 17.4 VM, capacity and runner process
@@ -2290,11 +2294,16 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    One list of the open pull requests without the start's head revokes it, whether or not a poll saw that head before.
    A start older than what this controller itself saw of the head without a break is revoked too (`controller.Controller._stands`).
    Its age is the one the hub says (`age_ms`), counted back by the monotonic clock from the moment the controller asked (`controller._given`); no wall clock of the device counts, and a start without an age is revoked.
+   The hub counts it by a clock nobody sets back, in the process that took the start, as well as by its wall clock and says the larger one, so a wall clock set back alone makes no start younger; a hub that started again since, or whose wall clock is behind the start, says none.
    A start that names its workgroup - a rerun, one past the review rule and every start of a pull request outside the core repositories (list `poll_only`) - waits while no workgroup bears the run yet.
    One of another workgroup is refused `other_workgroup`, and one of a pull request no session created `not_from_session`.
    No start of the lists `past_review` and `poll_only` causes a read of a fact at GitHub ([E-93](../KONZEPT.md#e-93)): its head is not followed for it.
    While the poll does not follow the head by itself the start stays open, and the hub shows `head_not_synced` (`Controller._start_lacks`).
    On a followed head its check causes the fetch of the archive that every queued check causes, and no other (the table of every call is in ADR-4463).
+   A restarted controller follows no draft for the retry decision of a check only such starts ordered: it decides from the ledger, and the check ends with its own error (`Controller._judge_left`).
+   That end reads nothing at GitHub in any setting of `reports`; with `check_runs` it waits in the ledger while the hub's record cannot tell yet what became of a check run asked for (step 6).
+   It is posted on a name only where the ledger proves that no other pull request has anything for that name on the commit (`parties`, `Controller._sole`); elsewhere the decision ends without a report.
+   The decision of an ordinary check keeps its last word whoever else reported there (step 6).
    The ledger keeps for each ordered check the workgroup it was ordered for (`Controller.bearers`), and that check alone waits (`owner`) while the head is attributed to another.
    Such a check looks for no room and asks GitHub for no download link, and one that a release alone lets start gets the link only after the release was spent (`Controller._start`).
    A start of a repository the configuration does not name is reported `repository_not_served` once (`Controller._unserved`) and stays open for another controller.
@@ -2399,7 +2408,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    It has no time limit and no rule of its own for this, so without a decision it creates nothing and asks again.
    That holds for a later state of the check as well: it goes out only when the hub lets the open creation be sent once more.
    Where the hub does not decide for the device, or GitHub refuses check runs (`403`, `ci.check_run_forbidden`), the hub answers `status`: the report goes out as a commit status (`ci.check_run_as_status`), and the unfinished check run of the name gets the same report.
-   Without that answer the controller changes the form of no report.
+   Without that answer the controller changes the form of no report, and after a `403` it writes no check run of that name on the commit, also after a restart; it asks the hub again.
+   Where the report went out as a commit status meanwhile (`both`, `statuses`), the first poll after the answer writes its check run.
    A check the definition no longer names ends as `neutral`.
    After every poll the controller ends each unfinished run that no followed head and no last word reports, with "no result: this head is no longer checked".
    Where a status of the app stands on the commit already, from before the change of the setting, it is kept up to date beside the check run until the next push.
@@ -2570,7 +2580,7 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
    A row a device claimed stays as it is and is followed.
    Without a clear answer the area asks again, until the check's time limit and 15 minutes have passed, or 15 minutes after a cancel; then the check ends `error` (`vm_lost`), or `cancelled`, and never runs a second time.
    A hub that does not know this form is asked with the order again, and its row is followed.
-   No route takes or waits for the global audit lock (ADR-1191, the owner's rule that every request answers within 100 ms): the decisions are the job's, and the routes' write log rows wait for their place in the audit chain instead (`agent_hub.audit.readwait`).
+   No route takes or waits for the global audit lock (ADR-1191, the owner's rule that every request answers within the maximum of its endpoint): the decisions are the job's, and the routes' write log rows wait for their place in the audit chain instead (`agent_hub.audit.readwait`).
    The job takes the global audit lock nowhere either, since a decision appends no audit row: it waits at most 50 ms in the queue of the placement lock alone (`occupancy.lock_alone`, [ADR-2964](../adr/2964-a-placement-never-waits-for-the-audit-lock.md)) and leaves a step to the next round while another placement holds that lock.
 3. **Run**: The device it is placed on reads it in `ci_placements` of its desired state, opens it, checks that its link points to GitHub's codeload host, and runs the check in a fresh CI VM of scope `ci` exactly as step 5 does on the controller's device.
    The one difference: the CI VM downloads the head from that link itself, from inside the VM with the network it has for everything else (`curl` over HTTPS only, no redirect followed, at most 2 GiB; the link on the VM's stdin, `area.FETCH_SCRIPT`).
@@ -2607,8 +2617,11 @@ An administrator starts a run by hand; the hub of production also starts one per
 From 04:45 on a night without them gets its run all the same, which ends with the reason.
 The same job keeps, at any hour, every night that passed without a run of a measured repository in `hub.measuring_night` with its reason (`agent_hub.measuring.nights`), also for an organization without a setting and after an outage of the hub.
 A pass starts the runs first and records the nights afterwards, so a record that fails or is blocked takes no start away.
+Between the nights the job `measuring.renew` (every 300 s, `agent_hub.measuring.renewal`) starts a run of the rows of develop that would be too old within `renew_hours` of the setting, 24 at first: its VMs are bounded and entered like those of every other run, the urgent ones are placed first (point 1), and a row gets at most three such runs per expiry.
+From 04:45 on the night ends such a run and measures its rows with its own.
 
-1. **Placement**: the hub's job `measuring.place` (every 5 s, at most 20 VMs a round, `agent_hub.measuring.place`) places the waiting VMs, the one that enters results first, then the longest.
+1. **Placement**: the hub's job `measuring.place` (every 5 s, at most 20 VMs a round, `agent_hub.measuring.place`) places the waiting VMs: first the urgent ones, the one whose row is too old first before the others, then the one that enters results, then the longest.
+   Urgent is a VM of a run of `measuring.renew` that measures or enters a row which is too old within `renew_hours` (`renewal.urgent`); the run of a night and one by hand have none.
    Eligible are those of these devices that are online, announce `ci.measuring`, have a class that offers the cores and have room, in the order of ADR-1452; the free share stays free beside the VM.
    A VM that gets the whole memory of its device goes only to a device that holds no VM.
    A VM that measures endpoints goes only to a device with a load score of at most 50 and without another measuring VM, and no other one joins it there.
@@ -2635,7 +2648,12 @@ A pass starts the runs first and records the nights afterwards, so a record that
    A check that waits on its controller's device, and the waiting start of any VM there for the CI area, holds this device.
    A work VM a session asks for while it runs a `test.run` counts too, because the hub cannot tell the two apart.
    What waits for an organization without credit holds no device.
-   The guaranteed share is the exception: while an organization has fewer placed measuring VMs than half of its `total_vms`, rounded up, the next one is placed although something waits (`Bounds.guaranteed`, 4 of the default 8).
+   An urgent VM no free device takes goes to a device that test runs alone wait for, beyond the share below and without its pause (`agent_hub.measuring.place._preferred`).
+   It does so on one device per repository at a time: the one its run has its VMs on, any one while it has none, and no further one while it has VMs on two.
+   A device a CI check waits for stays closed to it, and it needs the same room as every measuring VM: nothing is ended and no device is kept free for it.
+   When it is not there for an hour (`renewal.PATIENT`), its rows stand in `given_up` with the reason `not_placed` until its device asks for its source, or with that of its end once the hub gave it up.
+   A VM repeated after a loss is urgent only for rows it still has to measure.
+   The guaranteed share is the other exception: while an organization has fewer placed measuring VMs than half of its `total_vms`, rounded up, the next one is placed although something waits (`Bounds.guaranteed`, 4 of the default 8).
    It goes to a device nothing waits for when one has room, else to one that is waited for.
    The latter gets it only while it hosts no measuring VM of any organization, also none the hub gave up, and none ended there within the last 60 seconds (`agent_hub.measuring.place.FREED`).
    So the measuring VMs of a device that is waited for leave it together, and what waits has that time to take it; a device nothing waits for is refilled at once.
@@ -2650,7 +2668,8 @@ A pass starts the runs first and records the nights afterwards, so a record that
    It runs the platform's program (`agent_runner.ci.measuring_program`), which knows no repository.
    `.agent/measuring.json` of the commit names the commands that prepare the VM (`setup`) and, per list, renew one row (`run`) and enter the results (`enter`, `file`).
    Every command gets the kind of the VM as `$KIND` and the measured commit as `$HEAD`; a `setup` whose runs compare files with the history fetches that itself, since the download holds none.
-   It also names how a line with a result begins (`line`) and what in it says that the result is bad (`fail`, or `milliseconds` above `over`).
+   It also names how a line with a result begins (`line`) and what in it says that the result is bad (`fail`, or `milliseconds` above the maximum).
+   That maximum is the one the endpoint's row names in the list (`max_ms`), else the one the line names (`maximum`), else the default of 500 ms (ADR-4525).
    A row without such a line has no result, and nothing runs twice.
    Around every endpoint the program times a fixed piece of work of its own.
    When that took more than twice its fastest, something else was at work on the device, and the value is left out as not finished.
@@ -2676,17 +2695,31 @@ A pass starts the runs first and records the nights afterwards, so a record that
    A VM of the run that is there, is lost or ends moves it, and while it waits for VMs one of any run of its organization does as well, a loss from its own time.
    A VM is there once its device asked for its source; the claim before it moves nothing, since the device can still refuse the VM.
    A run that waits for its pull request counts from the end of its last VM, also of one given up without a start.
-   The run keeps since when and why; the assignee of the organization's task, else its owner, is told once, by the stream frame `notification` after the commit.
+   The run keeps since when and why; the assignee of the organization's task, else its owner, is told once, by the stream frame `notification`.
+   An end and a loss count from their own time, however long ago the VM started; a VM whose run was stopped between the claim and the VM counts as none.
    That the job finds the begin by its timer has no event to replace it: a standstill is that no event came.
    The end is an event: after its commit the signal `measuring.moved` has the notification worker judge the runs of the organization (`agent_hub.measuring.signals`), and the job is the safety net, which logs each end it still finds 15 seconds after the movement or later as a defect of the event path.
    A begin and an end send the frame `pulls` with `measuring` to the organization's browsers.
-   Both looks read without a lock and write only when a standstill begins or is over.
+   The transaction of the change sends this frame and that of the notice itself (`agent_hub.stream.bus.tell`), so they reach every hub process with the commit, also when the writing one stops right after it.
+   Both looks read without a lock and write only when a standstill begins or is over, or when the error of such a write begins, changes or is over: the run keeps it as `stands_failed` with its time.
 
 ### 18.1c The hub's own CI controller (ADR-1316 P11a and P11b)
 
 Since #4534 the hub runs the controller itself (`agent_hub.cicontrol`), and the service `agent-ci` of a device is no longer needed.
 The rules of the steps of section 18.1 hold for the light checks: which heads are checked, the definition from the base branch, the Review 1 before the checks, the statuses and their words.
 The hub runs no heavy check, on a release head and on an order neither ([ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md)): a start that names one, or none, ends `refused` with `unknown_check`.
+
+One rule goes beyond section 18.1 ([ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), amendment of 2027-01-01): a pull request no task leads gets its light checks too, without a Review 1, because nobody orders one for it.
+
+- No open task is linked to it, and five minutes passed since it was opened (`agent_hub.prflow.unled.IS_ONE`).
+- Its head is proven to lie in the repository itself, by the kept facts or by the mirror of GitHub (`cicontrol.store.OWN`); a fork's head, or one nobody has proven yet, gets no check.
+- The task it still has bears the checks, also a closed one, else the fixed task of the organization, with the audit basis `repository_task`.
+
+**Security review of that rule.**
+Whoever can push a branch to the repository decides what runs in the CI VM of such a pull request, without a review.
+The bounds are those of the release rule (section 18.2): a fresh VM of scope `ci` without any secret, which gets the head's archive alone and is deleted after the check, and a result that grants no right.
+What an attacker with push rights can do is spend CI minutes of the fixed task, within the admission of the devices, the timeouts of `.agent/ci.json` and the credit of the organization, and run code in an isolated VM.
+Accepted, because the same person can push to `develop` or open a pull request through a session, whose code runs in the same kind of VM; a fork never qualifies, so nobody without push rights gains anything.
 
 1. **Who leads**: the hub does nothing while a device's controller asks for its starts (`GET /v1/device/ci-starts`); it leads once none has asked for 5 minutes (`cicontrol.lead`).
    The question counts only from a platform device with a workgroup in an organization whose repository the platform checks; an organization's own device never silences the hub.
@@ -2909,7 +2942,8 @@ Before, both lookups of the controller's runner read only that device's
   - Verdict: not chosen: no creating session, so D-12 and D-13 break
 
 **Attribution** (`ci/links.py`, `Area.pull`): the runner's own record first - a succeeded `github.create_pull_request`
-that did not adopt a pull request open already (`result.existing`); else, for every workgroup of the repository's
+that did not adopt a pull request open already (`result.existing`) and names no other GitHub ID of the pull request
+than the controller's `pull_id`, where both name one; else, for every workgroup of the repository's
 organization (named by the controller from its configuration) that the device is assigned to and every epoch of it
 whose key the device holds (newest first), the tag of `(repo, number)` and `GET /v1/device/pr-links/{wg}/{epoch}/{tag}`
 (`device:wg`, read audit `read.device.pr_link`; another workgroup names nothing).
@@ -2920,6 +2954,8 @@ authenticates no task), the body opens with that epoch's key under the origin `d
 names exactly this repository and number, and is not sealed as adopted (04-crypto.md §4.11a: the registering runner
 seals a pull request its session adopted as such, so a person's pull request a session adopted is never checked or
 billed to that session, D-12).
+A link names repository and number only, so the link of a session of this device whose creation names another ID of the
+pull request does not count: it was registered for the old pull request of a repository made anew under the name.
 A session that asks again for a pull request it created itself (`existing` with a
 succeeded creation of the same session, repository and number, where the two do not name differing pull request IDs or
 differing head repository IDs: `contexts.store.OWN_CREATION`, so a repository made anew under the same name is never
@@ -2928,14 +2964,29 @@ without a registration (`contexts.store.settle_own_adoptions`), and the link sta
 `existing`
 itself names only a pull request the operation did not open (`github.pulls`): an open pull request found for the same
 head and base is the session's own creation only when its author is the identity's own account (numeric `user.id`) and
-GitHub's `created_at` lies inside the span of an operation of this session for that repository, head and base that may
-have sent the `POST` without getting its answer, each end widened by `github.pulls.OWN_SKEW_S` (30 s): this operation
-from its `created_at` to now once it may have sent its `POST` (a later attempt after a lost answer; the `422` of a
-pull request that exists answers the attempt's own `POST`, which created nothing, so on the first attempt the pull
-request it finds is an adoption), or an earlier operation that ended without a pull-request number (failed, expired, or failed
-as `timeout` after a restart) from its `created_at` to its `updated_at`.
+GitHub's `created_at` lies inside the span of a `POST` of this session for that repository, head and base whose answer
+was lost, each end widened by `operations.creations.OWN_SKEW_S` (30 s).
+The device keeps every such `POST` before it leaves and how it ended (`runner.creation_post`, 02-data-model.md): `opened`
+with GitHub's ID, `refused` (a refusal, such as the `422` of a pull request that exists, or a `POST` that never left the
+device), or `sent` while it is on its way and for good once its answer is lost.
+The row stays whatever the operation does afterwards, and an operation without one sent nothing: an attempt that failed
+before its `POST` makes no pull request the session's own.
 Its link is then sealed as created; a pull
 request of the same account opened outside every such span stays an adoption.
+The account does not tell two sessions apart, so such a find is undecided while a `POST` of another session of this
+device for the same repository, head and base may have opened the pull request (`operations.creations`): one that is
+`sent` and whose span holds GitHub's `created_at`.
+The undecided result is `existing` to everybody, and this device's `result` column alone names those rows
+(`undecided_by`).
+`creations.settle` takes both away once each of them is known to have opened nothing or another pull request: the row is
+then an ordinary creation, its link is sealed as created and its involvement (ADR-650) is `created`.
+It runs when an operation or a `POST` of the repository ends, and the registrations then go out at once, not at their
+next poll; it runs as well before every round of registrations and before the controller's question (after a restart).
+Until then the involvement is registered as `adopted` at once (below), and the link waits at most `ADOPTED_WAIT_S`
+(below) and says adopted after that; what was registered so is registered again as the creation once it is decided.
+Where both sessions lost an answer nobody is the creator.
+The reads have indexes of their own (`20270101094500_creation_post`,
+`tests/platform/runner/github/test_creations_timing.py`).
 An adoption is registered
 `contexts.store.ADOPTED_WAIT_S` (the bound of "Late links" below, `ci.bounds.LINK_WAIT_S`, 30 minutes) after its
 operation at the earliest: the hub keeps the first link of a tag, and only the registering session may seal its body

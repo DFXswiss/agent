@@ -63,7 +63,7 @@ ACTIONS = ("stop", "interrupt")
 OPERATION_KINDS = "operation.params,operation.result"
 OPERATIONS_LIMIT = 50
 TASK_PAGE = 50
-TASK_STATES = ("scheduling", "starting", "working", "idle", "failed", "closed")
+TASK_STATES = ("scheduling", "starting", "working", "pending", "unknown", "idle", "failed", "closed")
 OVERVIEW_PAGES = 20
 OPEN = "open"
 """The list state of `task overview` for every task state but `closed`."""
@@ -425,7 +425,7 @@ WG_MAX = 100
 COUNTING_REASONS = ("building", "marked")
 """Why the hub answers `counting` instead of figures (`task_counts_counting`, KEPT-COUNTS): its kept counts of the
 workgroups are still being built, or more tasks changed than one request may fold, and the present read does not fit
-into the request's 100 ms; the tool passes `{"counting": {"reason": ...}}` on as the web client shows it."""
+into the request's maximum; the tool passes `{"counting": {"reason": ...}}` on as the web client shows it."""
 
 
 def _counts(
@@ -482,10 +482,11 @@ def _counts(
     }
 
 
-OVERVIEW_KEYS = ("working", "waiting", "no_agent")
+OVERVIEW_KEYS = ("working", "pending", "unknown", "waiting", "no_agent")
 OVERVIEW_HELP = (
-    "only open tasks: in progress (working), waiting for a question (waiting), without an agent (no-agent), or one"
-    " situation of the start page (answer, person, merge, decision, stuck, paused, pull, result, todo)"
+    "only open tasks: in progress (working), waiting for something other than a person (pending), on a device that does"
+    " not answer (unknown), waiting for a question (waiting), without an agent (no-agent), or one situation of the"
+    " start page (answer, person, merge, decision, stuck, paused, pull, result, todo)"
 )
 LIST_OVERVIEW_HELP = (
     OVERVIEW_HELP + ", or stalled: idle tasks whose agent announced further work of its own (read in the task's chat)"

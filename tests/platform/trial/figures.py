@@ -12,7 +12,7 @@ from agent_hub.http import timing
 from tests.platform.trial.actors import SIMPLIFIED, Crew, Work
 from tests.platform.trial.driver import Driver
 from tests.platform.trial.github import GitHub, Write
-from tests.platform.trial.invariants import left, outside, unexplained
+from tests.platform.trial.invariants import SHOWN, left, maximum, outside, unexplained
 from tests.platform.trial.process import HubProcess
 
 
@@ -57,10 +57,11 @@ def times(works: Sequence[Work]) -> dict[str, Any]:
 
 def waits(works: Sequence[Work]) -> dict[str, float]:
     """The minutes all pull requests together spent per named reason, the longest first."""
-    total: Counter[str] = Counter()
+    total: dict[str, float] = {}
     for work in works:
-        total.update(work.waits)
-    return {reason: round(seconds / 60, 1) for reason, seconds in total.most_common()}
+        for reason, seconds in work.waits.items():
+            total[reason] = total.get(reason, 0) + seconds
+    return {reason: round(total[reason] / 60, 1) for reason in sorted(total, key=lambda one: -total[one])}
 
 
 def repeated(works: Sequence[Work]) -> list[str]:
@@ -88,6 +89,11 @@ def _again(github: GitHub) -> list[Write]:
 def doubled(github: GitHub) -> list[str]:
     """The doubled writes, each with its time."""
     return [f"{w.at:.0f}s {w.kind} {w.target} {w.detail[:90]}" for w in _again(github)]
+
+
+def forbidden(github: GitHub) -> list[str]:
+    """The runs the hub itself started again though it may not (`GitHub.repeats`), each with its time."""
+    return [f"{text} (at {at / 60:.0f}m)" for at, text in github.forbidden]
 
 
 def refused(github: GitHub) -> list[str]:
@@ -135,6 +141,12 @@ def load(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
     for name in order:
         jobs[name]["statements_per_pass"] = round(counted[f"job {name}"] / jobs[name]["count"], 1)
     longest = sorted(statements, key=lambda one: -one.largest)[:8]
+    names = {f"{one.owner} {one.shape.digest}": one for one in statements}
+    asked = {
+        name: {"largest": one.largest * 1000, "over": one.over, "count": one.count, "text": one.shape.text}
+        for name, one in names.items()
+        if one in longest or one.largest * 1000 > maximum(name)
+    }
     held = process.audit_lock.seconds
     return {
         "job_pass_ms": {name: jobs[name] for name in order},
@@ -146,7 +158,7 @@ def load(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
         ),
         "routes_ms": routes,
         "routes_not_timed": untimed(process, routes),
-        "statements_over_100_ms": len(process.notes.slow),
+        "statements_ms": asked,
         "slowest_statements": process.notes.slow[:10],
         "github_requests": sum(requests.values()),
         "github_unchanged": crew.github.unchanged,
@@ -163,10 +175,11 @@ def first_breaches(driver: Driver, process: HubProcess, crew: Crew) -> list[tupl
         "logged error": left(process.notes.errors, crew.explained),
         "decision fails": [(at, f"{name}: {error}") for name, (at, error) in crew.failing.items()],
         "doubled write": [(w.at, f"{w.kind} {w.target}") for w in _again(crew.github)],
+        "forbidden re-run": crew.github.forbidden,
         "wrong job": crew.wrong_jobs,
         "failed": driver.failed_at,
     }
-    return [(at, f"{kind}: {text}") for kind, found in kinds.items() if found for at, text in [min(found)]]
+    return [(at, f"{kind}: {text[:SHOWN]}") for kind, found in kinds.items() if found for at, text in [min(found)]]
 
 
 def result(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
@@ -215,6 +228,7 @@ def result(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
         "writes": dict(Counter(write.kind for write in crew.github.writes)),
         "doubled_writes": doubled(crew.github),
         "refused_writes": refused(crew.github),
+        "forbidden_reruns": forbidden(crew.github),
         "wrong_jobs": [f"{text} (at {at / 60:.0f}m)" for at, text in crew.wrong_jobs],
         "unknown_routes": dict(Counter(crew.github.unknown)),
         "failures": dict(driver.failures),

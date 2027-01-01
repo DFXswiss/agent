@@ -17,9 +17,10 @@
 //
 // The client computes nothing of this: the state, the blockers, the person, the total and the order are the hub's.
 import { holdOf, type MergeHold } from '../merges/tree';
+import { NOBODY } from '../pulls/filters';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
-import { FORM, setPerson, unknownParameter } from './openCounts';
+import { FORM_WG, setPerson, unknownParameter } from './openCounts';
 import { OverviewError } from './overview';
 
 /** The kinds of list: every pull request, the feature and the release pull requests (the stored fact `release`). */
@@ -100,6 +101,7 @@ export const WORK_STEPS = [
   'rounds_pause',
   'session_asked',
   'review_waits_device',
+  'review_refused',
   'parked',
   'session_busy',
   'session_paused',
@@ -131,8 +133,8 @@ export type WorkRepeats = (typeof WORK_REPEATS)[number];
 export const AGES = ['day', 'week', 'month'] as const;
 /** The orders the hub sorts by; the first is its default. */
 export const SORTS = ['newest', 'oldest', 'changed', 'state'] as const;
-/** `person=none`: the open pull requests without a responsible task. */
-export const NO_TASK = 'none';
+/** `person=none`: the open pull requests without a responsible task, so without a responsible person. */
+export const NO_TASK = NOBODY;
 /** The rows of one page of the hub (`agent_hub.pulls.every.OPEN_ALL_MAX`). */
 export const OPEN_ALL_PAGE = 50;
 
@@ -191,10 +193,8 @@ export interface OpenAllQuery {
   readonly state?: string;
   /** One of `NEXT`. */
   readonly next?: string;
-  /** A user ID, `NO_TASK` (never with `wg`), or absent. */
+  /** A user ID, `NO_TASK`, `hidden` (`core/pulls/filters.ts`) or absent: of every workgroup the reader reads. */
   readonly person?: string | null;
-  /** The workgroup the person's pull requests are of (null or absent: the default one); it goes only with a person. */
-  readonly wg?: string | null;
   readonly age?: string;
   readonly sort?: string;
 }
@@ -323,19 +323,17 @@ export function openAllQuery(query: OpenAllQuery, after: string | null, limit: n
     const value = query[name];
     if (value !== undefined && value !== '') found.set(name, value);
   }
-  if (query.person === NO_TASK) found.set('person', NO_TASK);
-  else if (query.person !== undefined && query.person !== '') setPerson(found, query.person, query.wg ?? null);
+  if (query.person !== undefined && query.person !== '') setPerson(found, query.person);
   if (query.sort !== undefined && query.sort !== '' && query.sort !== SORTS[0]) found.set('sort', query.sort);
   if (limit !== null) found.set('limit', String(limit));
   if (after !== null) found.set('after', after);
   return found;
 }
 
-/** Whether a hub from before `form` can answer exactly `query`. It has one state for both states of a review, and lists a
- *  person's pull requests over every workgroup the reader reads: either would be a wider list under the same filter. */
+/** Whether a hub from before `form` can answer exactly `query`. It has one state for both states of a review, which would
+ *  be a wider list under the same filter, and a person goes to no hub from before the present form. */
 function formerlyKnown(query: OpenAllQuery): boolean {
-  const ofPerson = query.person !== undefined && query.person !== null && query.person !== '';
-  if (ofPerson && query.person !== NO_TASK) return false;
+  if (query.person !== undefined && query.person !== null && query.person !== '') return false;
   return query.state !== 'review_defects' && query.state !== 'review_missing';
 }
 
@@ -349,7 +347,8 @@ export async function loadOpenAll(
 ): Promise<OpenAll> {
   const route = `/v1/orgs/${encodeURIComponent(org)}/pulls/open-all`;
   const search = openAllQuery(query, after, limit);
-  search.set('form', FORM);
+  // without a person both forms mean the same, and the one before is known to a hub that is not deployed yet as well
+  if (!search.has('form')) search.set('form', FORM_WG);
   const body = await context.client.request('GET', `${route}?${search.toString()}`).catch((error: unknown) => {
     if (!unknownParameter(error)) throw error;
     if (!formerlyKnown(query)) invalid();

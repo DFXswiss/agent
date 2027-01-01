@@ -15,13 +15,23 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.automerge import selfmerge
 from agent_hub.crypto.encoding import b64u_decode, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.personacts import offers, rights, store
 from agent_hub.workflowruns import store as runs
+from tests.platform.hub.automerge.support import merge_rule, pull_release
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
-from tests.platform.hub.merging.support import HEAD, freeze_path, local_client, manage, reviewed, session_client
+from tests.platform.hub.merging.support import (
+    HEAD,
+    freeze_path,
+    local_client,
+    manage,
+    repo_id,
+    reviewed,
+    session_client,
+)
 from tests.platform.hub.model_credentials.test_store import executor as central_executor
 from tests.platform.hub.model_credentials.test_store import runner
 from tests.platform.hub.personacts.support import (
@@ -529,6 +539,24 @@ def test_a_recorded_review_is_no_condition_of_ready(checkpoints: Checkpoints) ->
     before = acts.shown("ready")[1]
     reviewed(checkpoints, NUMBER, 1)
     assert set(acts.shown("ready")[1]) <= set(before)
+
+
+def test_ready_asks_for_no_review_2_of_a_released_pull_request(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1153, amendment of 2026-12-30: a missing Review 2 is no condition of a person's Ready while an admin's
+    release stands, as under the organization's setting; a missing Review 1 stays one."""
+    monkeypatch.setattr(selfmerge, "_BOUND", [True])
+    acts = Acts(checkpoints)
+    acts.set_pull(draft=True)
+    repo, admin = repo_id(checkpoints, name=KEPT), str(checkpoints.scene.admin.id)
+    assert acts.shown("ready")[1] == ["review1_missing", "review2_missing"]
+    pull_release(acts.desk, repo, NUMBER, admin)
+    assert acts.shown("ready")[1] == ["review1_missing"]
+    pull_release(acts.desk, repo, NUMBER, admin, released=False)
+    assert acts.shown("ready")[1] == ["review1_missing", "review2_missing"]
+    merge_rule(acts.desk, KEPT)
+    assert acts.shown("ready")[1] == ["review1_missing"]
 
 
 def test_an_agent_and_a_session_bring_no_request_of_the_person(checkpoints: Checkpoints) -> None:

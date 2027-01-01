@@ -190,6 +190,10 @@
             "rule": {
               "type": "boolean",
               "description": "automation.notice (contracts/changes/WM-14.md): a rule's notice"
+            },
+            "branches": {
+              "type": "boolean",
+              "description": "branch.red and branch.green (contracts/changes/ADR-4979.md): a listed branch turned red or is green again"
             }
           },
           "required": [
@@ -288,9 +292,24 @@
               "$ref": "../common.json#/$defs/task_waiting_reason"
             },
             {
+              "$ref": "../common.json#/$defs/wait_cause"
+            },
+            {
               "$ref": "../common.json#/$defs/model_stop_reason"
             }
           ]
+        },
+        "waits": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/task_wait"
+          },
+          "description": "contracts/changes/TASK-WAITS.md: every part of the task that waits or is unknown, the oldest first, also while another part works; empty when nothing waits; absent from an older hub"
+        },
+        "task_state": {
+          "$ref": "../common.json#/$defs/task_state",
+          "description": "contracts/changes/TASK-WAITS.md: the state of the task on the rows of the device API, where state says scheduling for pending and unknown (a runner of an older release drops a row with a state it does not know); absent everywhere else and from an older hub"
         },
         "created_at": {
           "$ref": "../common.json#/$defs/time"
@@ -1312,6 +1331,56 @@
       ],
       "additionalProperties": false
     },
+    "task_wait": {
+      "type": "object",
+      "description": "a part of a task that waits or is unknown (ADR-4759, agent_hub.sessions.work): the cause, since when, the time it goes on or is checked again (null: unknown), and the session and the operation it belongs to (null: none)",
+      "properties": {
+        "cause": {
+          "$ref": "../common.json#/$defs/wait_cause"
+        },
+        "since": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "operation_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "cause",
+        "since",
+        "until",
+        "session_id",
+        "operation_id"
+      ],
+      "additionalProperties": false
+    },
     "attention_row": {
       "type": "object",
       "description": "attention record of a task (03-api.md section 4.6.0, ADR-076; KOR-39): category and reason code, the operation or session it refers to, when it entered its category, a counter that grows with every change, the subagent counters",
@@ -1334,7 +1403,7 @@
                 "session",
                 "user"
               ],
-              "description": "user: the person a task captured for another person waits for (needs_decision/assigned, ADR-351)"
+              "description": "user: the person a task captured for another person waits for (needs_decision/assigned, ADR-351), or the person whose confirmation a held send waits for (needs_decision/confirmation, ADR-4759)"
             },
             {
               "type": "null"
@@ -1375,12 +1444,18 @@
               "type": "null"
             }
           ],
-          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a model rate limit, an overload or a server error ended) continues by itself; for a github_wait record (HOT-52: an operation waits for the GitHub account's quota) the time the operation is checked again, when it goes on by itself or is held again (ADR-1051 addendum of 2026-12-21) (null: unknown); absent for every other reason and from an older hub"
+          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a refusal of the model provider ended) continues by itself; for every other record of the category pending the time its oldest wait goes on or is checked again; for a github_wait record (HOT-52: an operation waits for the GitHub account's quota) the time the operation is checked again, when it goes on by itself or is held again (ADR-1051 addendum of 2026-12-21); for a confirmation record (ADR-4759) the time the hub stops holding the send, which then fails as not confirmed (null: unknown); absent for every other reason and from an older hub"
+        },
+        "pulls_unfinished": {
+          "const": true,
+          "description": "contracts/changes/ADR-1517.md: on a blocked record of a failed task, beside the reason of its failure: the hub used up its wakes for an open pull request of the task and starts no further session by itself; absent otherwise and from an older hub"
         },
         "agent_state": {
           "type": "string",
           "enum": [
             "working",
+            "waits",
+            "unknown",
             "result",
             "question",
             "merge",
@@ -1389,7 +1464,6 @@
             "starting",
             "failed",
             "paused",
-            "unknown",
             "closed",
             "none"
           ],
@@ -1399,12 +1473,13 @@
           "type": "string",
           "enum": [
             "working",
+            "waits",
+            "unknown",
             "done",
             "needs_decision",
             "starting",
             "blocked",
             "paused",
-            "unknown",
             "pull",
             "none"
           ],
@@ -1416,6 +1491,8 @@
               "type": "string",
               "enum": [
                 "working",
+                "pending",
+                "unknown",
                 "waiting",
                 "no_agent"
               ]
@@ -1440,6 +1517,8 @@
                 "pull",
                 "result",
                 "todo",
+                "unknown",
+                "pending",
                 "working"
               ]
             },
@@ -1457,6 +1536,8 @@
                 "merge",
                 "waiting",
                 "working",
+                "pending",
+                "unknown",
                 "noagent",
                 "done"
               ]
@@ -1465,7 +1546,7 @@
               "type": "null"
             }
           ],
-          "description": "contracts/changes/DFX-WORK-STATES.md: the task state of the design DFX Work the record lies in (agent_hub.attention.derive.work_state_of): merge (the situation merge), waiting and working (the rest of their overview), noagent (the overview no_agent), done (a closed task); null for a category the hub does not know; absent from an older hub"
+          "description": "contracts/changes/DFX-WORK-STATES.md: the task state of the design DFX Work the record lies in (agent_hub.attention.derive.work_state_of): merge (the situation merge), waiting, working, pending and unknown (the rest of their overview), noagent (the overview no_agent), done (a closed task); null for a category the hub does not know; absent from an older hub"
         },
         "next_action": {
           "anyOf": [
@@ -1603,6 +1684,9 @@
         },
         "state": {
           "$ref": "../common.json#/$defs/session_state"
+        },
+        "meaning": {
+          "$ref": "../common.json#/$defs/session_meaning"
         },
         "state_reason": {
           "anyOf": [
@@ -2856,11 +2940,19 @@
         "task.agent_offer",
         "automation.notice",
         "deploy.attention",
-        "measuring.standstill"
+        "measuring.standstill",
+        "workgroup.merge_constraints",
+        "branch.red",
+        "branch.green"
       ]
     },
     "notification_ref": {
       "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^(stale|disputed):(0|[1-9][0-9]{0,15})$",
+          "description": "workgroup.merge_constraints (ADR-1316 D-7): <cause>:<scope_seq of the newest settings event>, the hub keeps no current merge constraints of the workgroup wg_id"
+        },
         {
           "type": "string",
           "pattern": "^deploy:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[0-9a-f]{64}$",
@@ -2946,6 +3038,11 @@
           "type": "string",
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
           "description": "task.agent_offer and automation.notice (ADR-906 section 9, WM-14): <rule ID>:<offer ID> and <rule ID>:<run ID>"
+        },
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:(?:code|infrastructure|rows|unclear)(?:,(?:code|infrastructure|rows|unclear)){0,3}:[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}:[!-9;-~]{1,255}$",
+          "description": "branch.red and branch.green (ADR-4979): <red phase>:<causes>:<owner>/<name>:<branch>"
         }
       ],
       "description": "kept for clients of before E-58; clients read detail instead"
@@ -2963,6 +3060,28 @@
           },
           "required": [
             "run"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "workgroup.merge_constraints (ADR-1316 D-7): why the hub cannot merge for the workgroup wg_id - stale (the newest settings event has no published constraints: publish them) or disputed (publications of one event differ: save the settings again) - and the scope_seq of that settings event",
+          "properties": {
+            "cause": {
+              "type": "string",
+              "enum": [
+                "stale",
+                "disputed"
+              ]
+            },
+            "scope_seq": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "cause",
+            "scope_seq"
           ],
           "additionalProperties": false
         },
@@ -3575,6 +3694,45 @@
           ],
           "additionalProperties": false,
           "description": "automation.notice (WM-14): the rule and the run"
+        },
+        {
+          "type": "object",
+          "description": "branch.red and branch.green (ADR-4979): the red phase, its kinds of cause, and the repository and branch as GitHub names them, plain data of a bounded form",
+          "properties": {
+            "red": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "causes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "code",
+                  "infrastructure",
+                  "rows",
+                  "unclear"
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 4,
+              "uniqueItems": true
+            },
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+            },
+            "branch": {
+              "type": "string",
+              "pattern": "^[!-9;-~]{1,255}$"
+            }
+          },
+          "required": [
+            "red",
+            "causes",
+            "repo",
+            "branch"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -3607,7 +3765,8 @@
             "messages",
             "milestone",
             "deploy",
-            "measuring"
+            "measuring",
+            "repo_branches"
           ]
         },
         "org": {
@@ -3646,6 +3805,16 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
           "description": "kind deploy (ADR-849 section 7): the request ID of the approval page"
+        },
+        "owner": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$",
+          "description": "kind repo_branches (ADR-4979): the GitHub owner of the repository whose branches the page shows"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,100}$",
+          "description": "kind repo_branches (ADR-4979): the name of that repository"
         }
       },
       "required": [
@@ -7109,10 +7278,28 @@
     },
     "start_task": {
       "type": "object",
-      "description": "one task of the start tree (ADR-715): its row with its attention record (`task.attention`, null without a record), the caller's pin (null without one), its creator (null when the hub knows none) and its group on the page (`group`, from the record's `work_state`: merge and waiting `waiting`, working `running`, noagent `noagent`, done `finished`; null without a record or state); `attention` and `group` are absent from an older hub",
+      "description": "one task of the start tree (ADR-715): its row with its attention record (`task.attention`, null without a record), the caller's pin (null without one), its creator (null when the hub knows none) and its group on the page (`group`, from the record's `work_state`: merge and waiting `waiting`, working `running`, noagent, pending and unknown `noagent`, done `finished`; null without a record or state) and, for a client that knows it, `state_group` (contracts/changes/TASK-WAITS.md: the same group, except `pending` and `unknown` each by its own name); `attention`, `group` and `state_group` are absent from an older hub",
       "properties": {
         "task": {
           "$ref": "#/$defs/task_row"
+        },
+        "state_group": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "waiting",
+                "running",
+                "pending",
+                "unknown",
+                "noagent",
+                "finished"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "group": {
           "anyOf": [
@@ -7160,7 +7347,7 @@
     },
     "start_count": {
       "type": "object",
-      "description": "the figures of one creator's card in the start tree (ADR-715 addendum of 2026-12-23), counted by the hub over the listed tasks: `tasks` the distinct tasks of the creator (never main sessions), `groups` its tasks per group (null while a task of the creator has no group); the creator as in `start_task`, its card's key is its session where named, else its kind and ID, else unknown",
+      "description": "the figures of one creator's card in the start tree (ADR-715 addendum of 2026-12-23), counted by the hub over the listed tasks: `tasks` the distinct tasks of the creator (never main sessions), `groups` its tasks per group and `state_groups` per `state_group` (absent from an older hub), both null while a task of the creator has no group; the creator as in `start_task`, its card's key is its session where named, else its kind and ID, else unknown",
       "properties": {
         "creator": {
           "anyOf": [
@@ -7175,6 +7362,51 @@
         "tasks": {
           "type": "integer",
           "minimum": 1
+        },
+        "state_groups": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "waiting": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "running": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "pending": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "unknown": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "noagent": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "finished": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "waiting",
+                "running",
+                "pending",
+                "unknown",
+                "noagent",
+                "finished"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "groups": {
           "anyOf": [
@@ -7261,6 +7493,14 @@
         },
         "working": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "pending": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "contracts/changes/TASK-WAITS.md: open tasks that wait for something other than a person; absent from an older hub"
+        },
+        "unknown": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "contracts/changes/TASK-WAITS.md: open tasks whose device does not answer; absent from an older hub"
         },
         "subagents_active": {
           "$ref": "../common.json#/$defs/count"
@@ -7713,6 +7953,14 @@
           "$ref": "../common.json#/$defs/count",
           "description": "open tasks an agent works on (category working)"
         },
+        "open_pending": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "contracts/changes/TASK-WAITS.md: open tasks nothing works on now that go on by themselves (category pending); absent from an older hub"
+        },
+        "open_unknown": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "contracts/changes/TASK-WAITS.md: open tasks whose work the hub cannot see because their device does not answer (category unknown); absent from an older hub"
+        },
         "open_waiting": {
           "$ref": "../common.json#/$defs/count",
           "description": "open tasks waiting for a person's answer, approval or decision (category needs_decision)"
@@ -7743,11 +7991,11 @@
         },
         "open_stuck": {
           "$ref": "../common.json#/$defs/count",
-          "description": "open tasks that are stuck: somebody must push them (category blocked except quota_wait and urgency_hold)"
+          "description": "open tasks that are stuck: somebody must push them (category blocked except quota_wait, urgency_hold and model_retry)"
         },
         "open_paused": {
           "$ref": "../common.json#/$defs/count",
-          "description": "open tasks waiting for model quota that continue by themselves (blocked/quota_wait; ADR-1148: blocked/urgency_hold, held while the free subscription quota of their organization is below the threshold of their urgency; ADR-4685: blocked/wake_pending and blocked/wake_unknown, whose agent the hub is waking for the end of a step)"
+          "description": "open tasks that wait and continue by themselves (blocked/quota_wait: model quota; blocked/model_retry: the next try after a refusal of the model provider, ADR-4686; ADR-1148: blocked/urgency_hold, held while the free subscription quota of their organization is below the threshold of their urgency; ADR-4685: blocked/wake_pending and blocked/wake_unknown, whose agent the hub is waking for the end of a step)"
         },
         "open_pull": {
           "$ref": "../common.json#/$defs/count",
@@ -7763,7 +8011,7 @@
         },
         "open_total": {
           "$ref": "../common.json#/$defs/count",
-          "description": "every open task: the sum of the ten situations (HOME-TOTALS, rule E-58: the hub computes it, clients show it)"
+          "description": "every open task: the sum of the situations (HOME-TOTALS, rule E-58: the hub computes it, clients show it)"
         },
         "needs_decision_mine_tasks": {
           "$ref": "../common.json#/$defs/count",
@@ -7843,10 +8091,18 @@
         },
         "by_overview": {
           "type": "object",
-          "description": "the open tasks per overview of the start page (working, waiting, no_agent; a closed task in none of them), matching every filter but the overview",
+          "description": "the open tasks per overview of the start page (working, pending, unknown, waiting, no_agent; a closed task in none of them), matching every filter but the overview",
           "properties": {
             "working": {
               "$ref": "../common.json#/$defs/count"
+            },
+            "pending": {
+              "$ref": "../common.json#/$defs/count",
+              "description": "contracts/changes/TASK-WAITS.md: open tasks that wait for something other than a person; absent from an older hub"
+            },
+            "unknown": {
+              "$ref": "../common.json#/$defs/count",
+              "description": "contracts/changes/TASK-WAITS.md: open tasks whose device does not answer; absent from an older hub"
             },
             "waiting": {
               "$ref": "../common.json#/$defs/count"
@@ -7895,6 +8151,14 @@
             },
             "working": {
               "$ref": "../common.json#/$defs/count"
+            },
+            "pending": {
+              "$ref": "../common.json#/$defs/count",
+              "description": "contracts/changes/TASK-WAITS.md: open tasks that wait for something other than a person; absent from an older hub"
+            },
+            "unknown": {
+              "$ref": "../common.json#/$defs/count",
+              "description": "contracts/changes/TASK-WAITS.md: open tasks whose device does not answer; absent from an older hub"
             }
           },
           "required": [
@@ -7913,7 +8177,7 @@
         },
         "by_work_state": {
           "type": "object",
-          "description": "contracts/changes/DFX-WORK-STATES.md: the tasks per task state of the design DFX Work (agent_hub.attention.derive.work_state_of; every task with an attention record in exactly one), matching every filter but the overview and the situation: merge (the situation merge), waiting and working (the rest of their overview), noagent (the overview no_agent) and done (the closed tasks); absent from an older hub",
+          "description": "contracts/changes/DFX-WORK-STATES.md: the tasks per task state of the design DFX Work (agent_hub.attention.derive.work_state_of; every task with an attention record in exactly one), matching every filter but the overview and the situation: merge (the situation merge), waiting, working, pending and unknown (the rest of their overview), noagent (the overview no_agent) and done (the closed tasks); absent from an older hub",
           "properties": {
             "merge": {
               "$ref": "../common.json#/$defs/count"
@@ -7923,6 +8187,14 @@
             },
             "working": {
               "$ref": "../common.json#/$defs/count"
+            },
+            "pending": {
+              "$ref": "../common.json#/$defs/count",
+              "description": "contracts/changes/TASK-WAITS.md: open tasks that wait for something other than a person; absent from an older hub"
+            },
+            "unknown": {
+              "$ref": "../common.json#/$defs/count",
+              "description": "contracts/changes/TASK-WAITS.md: open tasks whose device does not answer; absent from an older hub"
             },
             "noagent": {
               "$ref": "../common.json#/$defs/count"
@@ -8064,7 +8336,7 @@
     },
     "task_count_people": {
       "type": "object",
-      "description": "The open tasks (status todo or inProgress) per responsible person (only in an answer to a request with people=1; agent_hub.tasks.people): the task's person, else the person who opened it, an agent read as its user - every task has one, so there is no entry without a person. open counts the person's open tasks that match every other filter of the request, active those of them whose agent works now (state starting or working). The most open tasks first, then the person's ID; at most 200 people, complete false when there are more. With members (GET /v1/orgs/{org}/tasks/counts) one entry for each person it names, open 0 for one without an open task, and complete true; without it every open is at least 1.",
+      "description": "The open tasks (status todo or inProgress) per responsible person (only in an answer to a request with people=1; agent_hub.tasks.people): the task's person, else the person who opened it, an agent read as its user - every task has one, so there is no entry without a person. open counts the person's open tasks that match every other filter of the request, active those of them whose agent works now (state working). The most open tasks first, then the person's ID; at most 200 people, complete false when there are more. With members (GET /v1/orgs/{org}/tasks/counts) one entry for each person it names, open 0 for one without an open task, and complete true; without it every open is at least 1.",
       "properties": {
         "items": {
           "type": "array",
@@ -8084,7 +8356,7 @@
               },
               "by_work_state": {
                 "type": "object",
-                "description": "contracts/changes/DFX-WORK-STATES.md: the person's tasks that open counts, per task state of the design DFX Work, with the mapping of by_work_state of the counters (agent_hub.attention.derive.work_state_of); a task without an attention record yet counts in none, so the five add up to open at most; absent from an older hub",
+                "description": "contracts/changes/DFX-WORK-STATES.md: the person's tasks that open counts, per task state of the design DFX Work, with the mapping of by_work_state of the counters (agent_hub.attention.derive.work_state_of); a task without an attention record yet counts in none, so they add up to open at most; absent from an older hub",
                 "properties": {
                   "merge": {
                     "$ref": "../common.json#/$defs/count"
@@ -8094,6 +8366,14 @@
                   },
                   "working": {
                     "$ref": "../common.json#/$defs/count"
+                  },
+                  "pending": {
+                    "$ref": "../common.json#/$defs/count",
+                    "description": "contracts/changes/TASK-WAITS.md: open tasks that wait for something other than a person; absent from an older hub"
+                  },
+                  "unknown": {
+                    "$ref": "../common.json#/$defs/count",
+                    "description": "contracts/changes/TASK-WAITS.md: open tasks whose device does not answer; absent from an older hub"
                   },
                   "noagent": {
                     "$ref": "../common.json#/$defs/count"
@@ -8268,6 +8548,9 @@
           "type": "string",
           "pattern": "^[a-z_]{1,32}$"
         },
+        "meaning": {
+          "$ref": "../common.json#/$defs/session_meaning"
+        },
         "model_id": {
           "anyOf": [
             {
@@ -8328,6 +8611,8 @@
             "scheduling",
             "starting",
             "working",
+            "pending",
+            "unknown",
             "idle",
             "failed",
             "closed"
@@ -8610,7 +8895,7 @@
     },
     "auto_merge_read_detail": {
       "type": "object",
-      "description": "ADR-1316 P5 (agent_hub.automerge.reads): what the hub knows about a reason without facts of the head - source (hub: its own reader of the core repositories; device: the watching device's read of the facts, only on a link's state a hub before the hub-built facts of ADR-1316 P5 decided - kept (E-66) and served as stored until the hub decides the link again; a hub that builds the facts never writes it), GitHub's code of the failed read (the App client's code, or not_configured, not_installed, forbidden, alias_unmapped), its HTTP status and GitHub's own message (printable characters, at most 200), the time of the failed read (at), the points of the reader's budget remaining then and the time it reads again (reset_at), and for not_read_yet the period of the reader's reconciliation; only flags, codes, counts, times and GitHub's message, never a name, path or text of a repository",
+      "description": "with the reason constraints_unjudged (ADR-1316 D-7, agent_hub.mergepolicy.kept) only code and message: the cause - stale, disputed or unpublished - and one sentence of the hub that names it and the step that repairs it. Else ADR-1316 P5 (agent_hub.automerge.reads): what the hub knows about a reason without facts of the head - source (hub: its own reader of the core repositories; device: the watching device's read of the facts, only on a link's state a hub before the hub-built facts of ADR-1316 P5 decided - kept (E-66) and served as stored until the hub decides the link again; a hub that builds the facts never writes it), GitHub's code of the failed read (the App client's code, or not_configured, not_installed, forbidden, alias_unmapped), its HTTP status and GitHub's own message (printable characters, at most 200), the time of the failed read (at), the points of the reader's budget remaining then and the time it reads again (reset_at), and for not_read_yet the period of the reader's reconciliation; only flags, codes, counts, times and GitHub's message, never a name, path or text of a repository",
       "properties": {
         "source": {
           "type": "string",
@@ -8801,7 +9086,7 @@
           ]
         },
         "detail": {
-          "description": "ADR-1316 P5: what the hub knows about a reason without facts of the head (auto_merge_read_detail); absent with every other reason, so a client that knows no detail still reads those links (contracts/changes/ADR-695.md, rollout of the addendum of 2026-12-15)",
+          "description": "ADR-1316 P5: what the hub knows about a reason without facts of the head, or with constraints_unjudged why the hub keeps no current merge constraints of the workgroup and what repairs it (auto_merge_read_detail); absent with every other reason and with constraints_unjudged of a workgroup whose settings leave the merge to a person, so a client that knows no detail still reads those links (contracts/changes/ADR-695.md, rollout of the addendum of 2026-12-15)",
           "$ref": "#/$defs/auto_merge_read_detail"
         },
         "refusals": {
@@ -12283,6 +12568,159 @@
       ],
       "additionalProperties": false
     },
+    "merge_release_pull": {
+      "type": "object",
+      "description": "ADR-1153, amendment of 2026-12-30: whether one pull request of a core repository merges after a clean Review 1, with Review 2 following the merge, and by whose word.",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "base": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "merge_after": {
+          "description": "review1 while an admin released it, else inherit: the next level decides",
+          "enum": [
+            "review1",
+            "inherit"
+          ]
+        },
+        "set_by": {
+          "description": "the admin of the newest change, null while nobody set it",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "set_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "task": {
+          "description": "the release of a task of the pull request that holds in the place of its own, null without one",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "task_id": {
+                  "description": "null for a reader who does not read the task's workgroup",
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "set_by": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "set_at": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "task_id",
+                "set_by",
+                "set_at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "level": {
+          "description": "by whose word Review 2 follows the merge now, the first that says so: the release of the pull request, that of its task, the organization's setting; null while the hub waits for both reviews",
+          "enum": [
+            "pull",
+            "task",
+            "org",
+            null
+          ]
+        },
+        "releasable": {
+          "description": "whether the pull request takes a release: never a release pull request or one into staging or main",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "base",
+        "merge_after",
+        "set_by",
+        "set_at",
+        "task",
+        "level",
+        "releasable"
+      ],
+      "additionalProperties": false
+    },
+    "merge_release_task": {
+      "type": "object",
+      "description": "ADR-1153, amendment of 2026-12-30: whether an admin released the task, so that every pull request the task wrote to merges after a clean Review 1 and Review 2 follows the merge.",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "merge_after": {
+          "description": "review1 while an admin released it, else inherit: the next level decides",
+          "enum": [
+            "review1",
+            "inherit"
+          ]
+        },
+        "set_by": {
+          "description": "the admin of the newest change, null while nobody set it",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "set_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "task_id",
+        "merge_after",
+        "set_by",
+        "set_at"
+      ],
+      "additionalProperties": false
+    },
     "merge_grant": {
       "type": "object",
       "description": "ADR-1660: a merge grant of a workgroup - person_id may request merges of pull requests of repo into exactly base until until (null: no end); release is true exactly for a release base (staging, main); set and revoked by an active admin or a live merge manager of the organization (owner decisions of 2026-12-18 and 2026-12-29), never by a session; a revoked grant stays (revoked_by, revoked_at), and it stays valid when its setter stops being a manager",
@@ -12501,7 +12939,7 @@
           ]
         },
         "blockers": {
-          "description": "ADR-1822: every rule that blocked a refused request, in the order of the assessment, one line each (code and one sentence for a person); null when the request was not refused or was refused before the hub kept them",
+          "description": "ADR-1822: every rule that blocked a refused request, in the order of the assessment, one line each (code and one sentence for a person), behind merge_criteria also why the hub keeps no current merge constraints of the workgroup and what repairs it (merge_criteria_stale, merge_criteria_disputed, merge_criteria_unpublished; ADR-1316 D-7); null when the request was not refused or was refused before the hub kept them",
           "anyOf": [
             {
               "type": "array",

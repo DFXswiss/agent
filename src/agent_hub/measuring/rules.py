@@ -7,7 +7,7 @@ them), `publishing` (the hub writes the commit and the pull request) and ends `d
 A **job** is one VM. A job whose VM the platform lost - a VM that went away, a set-up that failed - with rows that have
 no result is placed once more for those; the second loss leaves it `unfinished`, and its rows without a report stay as
 they were. A VM a device refused before it existed ran nothing: its job waits for another device and has lost nothing.
-A red test run and an endpoint over 100 ms are results: they are never repeated.
+A red test run and an endpoint over its maximum are results: they are never repeated.
 """
 
 from __future__ import annotations
@@ -16,7 +16,8 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta
 
 from agent_hub.pulls.derive import storable
-from agent_hub.pulls.lists import MAX_DURATION, one_line
+from agent_hub.pulls.list_entries import DEFAULT_MAX_MS
+from agent_hub.pulls.lists import MAX_DURATION, RUN, Row, one_line
 
 LISTING, MEASURING, ENTERING, PUBLISHING = "listing", "measuring", "entering", "publishing"
 DONE, FAILED, STOPPED = "done", "failed", "stopped"
@@ -26,13 +27,18 @@ TEST, TIME, ENTER = "test", "time", "enter"
 MAX_LOSSES = 2
 NOTHING_MEASURED = "nothing_measured"
 """The reason of a run without a single result: it opens no pull request."""
+NIGHT_BEGAN = "night_began"
+"""The reason of a renewal the night took over from, because it still ran at `night.LAST`: the night's run measures its
+rows with all the others (`agent_hub.measuring.night`)."""
+NO_ORDER = "no_order"
+"""The hub itself gave a placed VM back: it had no order for it (`agent_hub.measuring.orders.order`)."""
 VERDICTS = ("pass", "fail")
 MAX_LINE_BYTES = 4096
-DEFAULT_MAXIMUM = 500
+DEFAULT_MAXIMUM = int(DEFAULT_MAX_MS)
 """The maximum response time of an endpoint in ms where no reason is written down for a higher one: the owner's rule of
-2026-12-30. The scripts of the repositories have the same number (`DEFAULT_MAX_MS`)."""
+2026-12-30, as a whole number of the one place that defines it (`list_entries.DEFAULT_MAX_MS`, ADR-4525)."""
 MAX_ROWS = 200
-"""The most rows of one VM, and of one statement that writes rows: so a report stays below 100 ms (ADR-1191)."""
+"""The most rows of one VM, and of one statement that writes rows: so a report stays within its maximum (ADR-1191)."""
 NOT_STARTED = timedelta(minutes=15)
 """A device that did not start a VM placed on it within this time gives it back."""
 OFFLINE = timedelta(minutes=15)
@@ -56,6 +62,9 @@ that a run always ends. The first holds for a VM that measures, the second for o
 the next night."""
 NO_DEVICE, TOO_LATE = "no_room", "too_late"
 """The reasons of a job that ended by `NO_ROOM`, and by a last limit."""
+NOT_PLACED = "not_placed"
+"""The reason while no device takes a VM that waits: of a run that stands still (`agent_hub.measuring.standstill`) and
+of a row whose renewal waits for its VM (`agent_hub.measuring.renewal`)."""
 
 
 def after_loss(losses: int, *, complete: bool) -> str:
@@ -85,6 +94,18 @@ def fits(line: str, verdict: str) -> bool:
 def duration(milliseconds: float | None) -> float | None:
     """A reported duration the hub can keep, else None."""
     return milliseconds if milliseconds is not None and 0 <= milliseconds <= MAX_DURATION else None
+
+
+def limit(row: Row) -> float:
+    """The maximum in ms the row is judged by, in every repository: its own, or the default for one that names none."""
+    return DEFAULT_MAX_MS if row.maximum is None else row.maximum
+
+
+def good(row: Row | None) -> bool:
+    """Whether a row holds a good result: a run that passed, or a response time within its maximum (`limit`)."""
+    if row is None or row.state != RUN:
+        return False
+    return row.result == "pass" if row.duration is None or row.result else row.duration <= limit(row)
 
 
 def replaces(was: str, becomes: str) -> bool:

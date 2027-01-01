@@ -61,6 +61,7 @@ import psycopg
 from agent_hub.agents import fullaccess
 from agent_hub.agents import proof as agent_proof
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.automerge import mergerules, selfmerge
 from agent_hub.automerge.hubfacts import GITHUB_MERGE
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -155,7 +156,9 @@ def _pull(records: bool, *, page: bool = False) -> str:
         " CASE WHEN d.head_sha = p.head_sha THEN d.blockers END, COALESCE(z.frozen, false), "
         + merging.off_at("o", "p.repo_id", "p.number")
         + f", {review_source.held(1, records)} AND p.review1_result = 'no_defect',"
-        f" {review_source.held(2, records)} AND p.review2_result = 'no_defect'"
+        f" {review_source.held(2, records)} AND p.review2_result = 'no_defect',"
+        f" {mergerules.FACT} IS NOT NULL"
+        f" AND ({review_source.held(2, records)} AND p.review2_result = 'defects') IS NOT TRUE"
         f" FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id{'' if page else one}"
         " LEFT JOIN hub.gh_pull g ON g.repository_id = r.github_id AND g.number = p.number"
         " AND g.owner = split_part(r.full_name, '/', 1)"
@@ -300,6 +303,8 @@ class Pull:
     off: bool
     review1: bool | None
     review2: bool | None
+    follows: bool = False
+    """Review 2 follows the merge of the pull request (`mergerules.FACT`) and none of its head has defects."""
     kept: bool = True
     """False for a pull request of a repository the hub does not keep (`outside`)."""
     methods: list[str] | None = None
@@ -392,7 +397,8 @@ def _ready(found: Pull) -> Judged:
         return Judged("facts_missing")
     if not found.kept:
         return Judged(needs=NEEDS[READY])
-    missing = (("review1_missing", found.review1), ("review2_missing", found.review2))
+    second = found.review2 or (found.follows and selfmerge.on())
+    missing = (("review1_missing", found.review1), ("review2_missing", second))
     return Judged(None, tuple(code for code, held in missing if not held), NEEDS[READY])
 
 

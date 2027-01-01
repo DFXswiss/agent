@@ -47,6 +47,9 @@ It rests on searches over every package named below and on reading the code of t
 - `automerge/routes.py:208` and `:249` (`PUT /v1/orgs/{org}/merge-rules`, `PUT /v1/orgs/{org}/merge-owners`)
   - Agent: a session reads the rules and owners and changes none.
   - Verdict: `not full access`.
+- `automerge/routes.py:340` and `:383`, `automerge/mergereleases.py` (`PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release`, `PUT /v1/tasks/{task}/merge-release`)
+  - Agent: a session releases no pull request and no task to merge after Review 1, its own included.
+  - Verdict: `not full access`.
 - `automerge/owners.py`
   - The owner of a task is the user, also for a task the user's agent created.
   - Verdict: `equal`.

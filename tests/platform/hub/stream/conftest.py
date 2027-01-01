@@ -37,12 +37,13 @@ def live(hub: HubHarness) -> Iterator[LiveHub]:
 
 @pytest.fixture
 def emitted() -> Iterator[list[tuple[str, dict[str, Any]]]]:
-    """Every `device.presence` and `device.capacity` signal (the discovered subscribers are restored afterwards)."""
+    """Every `device.presence`, `device.renewed` and `device.capacity` signal (the discovered subscribers are restored
+    afterwards)."""
     seen: list[tuple[str, dict[str, Any]]] = []
 
     def record(name: str, ids: Mapping[str, Any]) -> None:
         seen.append((name, dict(ids)))
 
-    signals.configure({"device.presence": [record], "device.capacity": [record]})
+    signals.configure({name: [record] for name in ("device.presence", "device.renewed", "device.capacity")})
     yield seen
     signals.configure()

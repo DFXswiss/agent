@@ -7,7 +7,7 @@ written as one line `hub.measured work=<name> ms=<ms> kind=work` on the hub's ti
 run of the response times records that line (`scripts/response_times_recorder.py`, started by
 `scripts/measure_response_time.py "WORK <name>"`); the row `WORK <name>` of the list
 (`docs/platform/measurements/response-times.csv`) takes the slowest figure of the test, and the list alone judges it at
-100 ms. `measured-work.csv` beside the list names the test of each piece of work.
+the maximum. `measured-work.csv` beside the list names the test of each piece of work.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ MARK = "hub.measured"
 
 def measured(work: str, seconds: float, what: str = "") -> None:
     """Print the figure of `work` (with `what` it measured, when given) and write its line `MARK`; it judges nothing.
-    Only the print is rounded: the line carries the figure at full precision, so 100.004 ms stays over 100 ms."""
+    Only the print is rounded: the line carries the figure at full precision, so 100.004 ms stays over the maximum."""
     ms = seconds * 1000
     print(f"{work}{f' ({what})' if what else ''}: {ms:.2f} ms")
     logging.getLogger(timing.LOGGER).info("%s work=%s ms=%r kind=work", MARK, work, ms)

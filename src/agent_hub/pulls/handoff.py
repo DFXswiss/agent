@@ -5,7 +5,8 @@ the request that stored the delivery has committed, outside that request, in the
 delivery's row of the feed (`hub.github_delivery`, whose `seq` it passes) and moves the relay's position - only for a
 delivery new in the feed (never a replay), with the payload it parsed from the stored body
 (`hub.github_delivery_raw`). A delivery of a repository that is no listed core repository (`hub.core_repo` with
-`unlisted_at` NULL, matched by its `full_name`) writes nothing of the core repositories' tables here. A `pull_request`
+`unlisted_at` NULL, matched by its `full_name`) writes nothing of the core repositories' tables here but the place of a
+pushed branch of one that was listed before (`PLACE`). A `pull_request`
 delivery of any repository the installation reaches also writes the state it carries on the named links of that pull
 request (`agent_hub.pulls.linked.from_delivery`, ADR-1316 D-2: open, merged or closed with GitHub's `updated_at`, never
 older than the stored one), after the listed repository's pull request, so the repository's claim lock comes before
@@ -56,6 +57,10 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   `changed_at` moves in every repository, since it alone tells a read under way that the base moved (`store.Seen`). A
   listed branch also keeps its chain of pushes (`LINEAR`): the head the newest delivered push left and since when each
   push was not forced and started where the one before it ended, which proves that the branch was not rewritten since.
+- `push` to any branch of a core repository, its deletion included, also while the repository is not listed: whether
+  the branch is there (`hub.core_branch_place`, `PLACE`), the order GitHub's time of the push (`repository.pushed_at`)
+  where both name one, else the deliveries'; the account that writes the branch is chosen by it
+  (`agent_hub.pulls.device_writer`). It is written with the signs below, so an error of the rest does not lose it.
 - `pull_request_review` (every action), and `issue_comment` `edited` or `deleted` while the review comments decide (the
   switch `records_decide` off): the open pull request's `changed_at` alone (`OUTDATED`), so the kept facts from before
   the delivery decide nothing any more and no Ready keeps them (ADR-3487); what it says is read by the queued read.
@@ -76,17 +81,19 @@ lock of the repository's heads before their first row, a check the one of its co
 - any other `check_run`, `check_suite` or `status`: an open pull request with that head only when its CI state changed,
   `check`, at most once per `CHECK_EVERY` seconds per pull request (`CheckThrottle`: a later one is delayed, never
   dropped);
-- `push` to a listed branch: the branch, `push`;
+- `push` to a listed branch: the branch, `push` (the push also keeps the head before the new one, and like a result of a
+  check there and a pull request merged into it, it wakes the judge of the red branches, ADR-4679);
 - `push` to any branch: every open pull request into it, `base_moved`, and every one with that head branch, `push`;
 - `issues`: the repository, `issues`.
 
 `workflow_run` and `ping` hand nothing over. Before all of it, in a savepoint of its own that an error of the rest does
 not roll back, every delivery that names a listed core repository keeps its signs of the default branch's ancestry
-(`signs`, `heads.doubted`). Any error of the hand-off - of the database or of the code - rolls back the
-hand-off only (a savepoint), is logged and counted (`hub.github_delivery_count` outcome `handoff_failed` by event, the
-textfile's `agent_hub_github_handoff_failures_total`, rule `agent-hub-github-handoff-failed`): the delivery is stored
-all the same, and the reconciliation corrects the state within 60 seconds. A text field that PostgreSQL cannot store (a
-lone surrogate or NUL) and a time without a UTC value count as missing.
+(`signs`, `heads.doubted`), and a push the place of its branch. Any error of the hand-off - of the database or of the
+code - rolls back the hand-off only (a savepoint), is logged and counted (`hub.github_delivery_count` outcome
+`handoff_failed` by event, the textfile's `agent_hub_github_handoff_failures_total`, rule
+`agent-hub-github-handoff-failed`): the delivery is stored all the same, and the reconciliation corrects the state
+within 60 seconds. A text field that PostgreSQL cannot store (a lone surrogate or NUL) and a time without a UTC value
+count as missing.
 """
 
 from __future__ import annotations
@@ -103,11 +110,14 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.automerge import asked
 from agent_hub.coordinator import light
 from agent_hub.dfx_app import display
 from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import derive, linked, locks, tasks, told
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
+from agent_hub.pulls.redbranch import heads as red_heads
+from agent_hub.pulls.redbranch import told as red_told
 from agent_hub.pulls.sync import branch_ci, head_ci, head_rows, lock_head, new_id, pull_ci, rollup
 from agent_hub.records import contained
 from agent_hub.sessions.effects import Effects
@@ -123,6 +133,7 @@ LOGIN_MAX = 100
 BRANCH_MAX = 255
 GITHUB_ID_MAX = 2**63 - 1
 NUMBER_MAX = 2**31 - 1
+SECONDS_MAX = 2**32 - 1
 FINAL_STATUSES = frozenset({"success", "failure", "error"})
 _HEX = frozenset("0123456789abcdef")
 
@@ -540,6 +551,7 @@ def write_pull(
     now: datetime,
     count_contained: bool = False,
     readied: list[tuple[datetime, datetime]] | None = None,
+    effects: Effects | None = None,
 ) -> bool:
     """The fast path of a `pull_request` payload (module docstring); False when the stored row is newer. A new pull
     request or a changed title writes the title's task link in the same transaction (`tasks.link_title`); the
@@ -547,7 +559,9 @@ def write_pull(
     `task_todos` on) a write that makes a release pull request new or changes its state, base or head, or that links a
     merged pull request to a task by its title, queues the count of the repository's release pull requests at its end
     (`agent_hub.records.contained`). `readied` takes the row's `changed_at` before and after a write that only took the
-    pull request out of draft (`Read.readied`)."""
+    pull request out of draft (`Read.readied`). A pull request of a measuring run that is new or changed its state or
+    base stores the rows that need a person anew (`agent_hub.measuring.renewal.moved`); `effects` takes the frame that
+    tells it."""
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=fields["title"])
     found = _pulls(connection, repo, "number = %s", (number,))
     old = found[0] if found else None
@@ -571,7 +585,13 @@ def write_pull(
             connection, org_id=repo.org_id, pull=(repo.id, number), title=fields["title"], now=now
         )
     if count_contained and contained.moves_count(old, fields, linked=linked is not None):
-        contained.queue_repo(connection, repo.id, now)  # last: after the pull request's row and its links
+        contained.queue_repo(connection, repo.id, now)  # after the pull request's row and its links
+    if old is None or (old["state"], old["base"]) != (fields["state"], fields["base"]):
+        from agent_hub.measuring import renewal  # noqa: PLC0415 - the measuring runs import the pulls area
+
+        announced = Effects() if effects is None else effects
+        # last: it holds the row of the setting
+        renewal.moved(connection, repo.org_id, repo.id, number, now, effects=announced)
     return True
 
 
@@ -797,20 +817,24 @@ def _store(connection: Any, repo: Repo, check: Check, workflow: str, now: dateti
     return row is not None
 
 
-def recompute_head(connection: Any, repo: Repo, head_sha: str, seq: int, now: datetime) -> tuple[list[int], list[int]]:
+def recompute_head(
+    connection: Any, repo: Repo, head_sha: str, seq: int, now: datetime, *, branches: list[UUID] | None = None
+) -> tuple[list[int], list[int]]:
     """Compute the CI of every pull request and listed branch with `head_sha` again; the open pull requests whose CI
     state changed, and those where only its counts did. Only the rows whose rollup differs are read and locked: the
     checks of one CI run arrive at once and mostly leave the rollup as it is, so their hand-offs no longer read and
     lock every pull request of the head in turn under the delivery lock (V50 of docs/platform/hub-call-inventory.md,
     ADR-1191). The checks are read once for both; a branch counts what a heavy check left, a pull request does not
-    (`branch_ci`, `head_ci`)."""
+    (`branch_ci`, `head_ci`). `branches` takes the repository when a listed branch changed (`Reads.branches`)."""
     rows = head_rows(connection, repo.id, head_sha)
     ci, counts = rollup(rows)
-    connection.execute(
+    written = connection.execute(
         "UPDATE hub.core_branch SET ci = %s, ci_counts = %s, read_at = %s WHERE repo_id = %s AND head_sha = %s"
         " AND unlisted_at IS NULL AND (ci <> %s OR ci_counts <> %s)",
         (ci, Jsonb(counts), now, repo.id, head_sha, ci, Jsonb(counts)),
     )
+    if branches is not None and written.rowcount:
+        branches.append(repo.id)
     ci, counts = pull_ci(connection, repo.id, head_sha, rows)
     changed: list[int] = []
     counted: list[int] = []
@@ -838,7 +862,8 @@ def _open_with_head(connection: Any, repo: Repo, head_sha: str) -> list[int]:
 class Hand:
     """One delivery handed to one listed repository: the transaction, the repository, the event, its payload, its
     `seq`, the hub's time and the switch `task_todos` (`write_pull`, `count_contained`); `unread` takes the pull
-    requests that changed without a read of GitHub (`Reads.unread`)."""
+    requests that changed without a read of GitHub (`Reads.unread`), `branches` the repository when a listed branch did
+    (`Reads.branches`), `effects` the live frames of the hand-off."""
 
     connection: Any
     repo: Repo
@@ -848,6 +873,8 @@ class Hand:
     now: datetime
     count_contained: bool = False
     unread: list[told.Key] = field(default_factory=list)
+    branches: list[UUID] = field(default_factory=list)
+    effects: Effects | None = None
 
 
 Handler = Callable[[Hand], list[Read]]
@@ -869,8 +896,13 @@ def _pull_request(hand: Hand) -> list[Read]:
             now=hand.now,
             count_contained=hand.count_contained,
             readied=readied,
+            effects=hand.effects,
         )
     closed = fields is not None and hand.payload.get("action") == "closed"
+    pull = _obj(hand.payload.get("pull_request"))
+    base = _text(_obj(pull.get("base")).get("ref"), BRANCH_MAX)
+    if closed and pull.get("merged") is True and base in hand.repo.branches:
+        hand.branches.append(hand.repo.id)  # an open cause may name this pull request now
     key = Key.pull(hand.repo.id, number)
     return [Read(key, "pull_request", readied=readied[0] if readied else None, closed=closed)]
 
@@ -921,7 +953,7 @@ def _check(hand: Hand) -> list[Read]:
     if _own(event, item):
         if event != "check_run" or check is None or not retire_check(connection, repo, check, hand.now):
             return []
-        moved, _ = recompute_head(connection, repo, check.head_sha, hand.seq, hand.now)
+        moved, _ = recompute_head(connection, repo, check.head_sha, hand.seq, hand.now, branches=hand.branches)
         return [Read(Key.pull(repo.id, number), "check", throttled=True) for number in moved]
     pulls = item.get("pull_requests")
     named = isinstance(pulls, list) and any(_int(_obj(found).get("number"), NUMBER_MAX) is not None for found in pulls)
@@ -931,7 +963,7 @@ def _check(hand: Hand) -> list[Read]:
         and (named or _known_head(connection, repo, check.head_sha))
         and write_check(connection, repo, check, hand.now)
     ):
-        changed, counted = recompute_head(connection, repo, check.head_sha, hand.seq, hand.now)
+        changed, counted = recompute_head(connection, repo, check.head_sha, hand.seq, hand.now, branches=hand.branches)
         if check.conclusion is not None:  # a check ended beside others that run: a merge may wait for this one alone
             hand.unread.extend((repo.id, number) for number in counted)
     if event == "check_suite" and hand.payload.get("action") == "completed":
@@ -942,41 +974,73 @@ def _check(hand: Hand) -> list[Read]:
 
 
 LINEAR = (
-    "UPDATE hub.core_branch SET pushed_sha = %(after)s,"
-    " linear_since = CASE WHEN %(plain)s AND pushed_sha = %(before)s THEN linear_since ELSE %(now)s END"
+    "UPDATE hub.core_branch SET pushed_sha = %(after)s, linear_since = CASE"
+    " WHEN %(plain)s AND (pushed_sha IS NOT DISTINCT FROM %(after)s OR pushed_sha = %(before)s) THEN linear_since"
+    " ELSE %(now)s END, delivered_pushes = delivered_pushes + 1"
     " WHERE repo_id = %(repo)s AND name = %(name)s AND unlisted_at IS NULL"
-    " AND NOT (%(plain)s AND pushed_sha IS NOT DISTINCT FROM %(after)s)"
 )
 """The chain of a listed branch's delivered pushes (hub migration `20261226095417_core_branch_linear`): a push that is
 `plain` - `forced` exactly false and a head left - and starts at the kept `pushed_sha` goes on with it; any other one
 starts it anew at the hub's time: a forced push, a deleted branch, and one after a lost delivery or out of order. A
-second hook's copy of the newest push changes nothing. It is a chain of its own beside `head_sha`, which the reader also
-moves without a push."""
+second hook's copy of the newest push leaves the chain as it is. It is a chain of its own beside `head_sha`, which the
+reader also moves without a push.
+
+Every push it takes counts in `delivered_pushes` (hub migration `20270101074000_core_branch_delivered_pushes`), also one
+that leaves the chain as it is: after a missed push forced back to an ancestor, the plain push forward to the kept head
+again changes neither `pushed_sha` nor `head_sha`, and a read of the branches that GitHub answered with the ancestor in
+between must still see that the branch moved since it asked (`store.write_branch`, follow-up of #4838)."""
 
 
-def signs(connection: Any, event: str, payload: Mapping[str, Any], now: datetime) -> None:
+PLACE = (
+    "INSERT INTO hub.core_branch_place AS b (repo_id, name, org_id, present, at, pushed_at)"
+    " SELECT r.id, %(name)s::text, r.org_id, %(present)s, %(now)s, %(pushed)s::timestamptz FROM hub.core_repo r"
+    " WHERE r.full_name = %(full_name)s ORDER BY r.id ON CONFLICT (repo_id, name) DO UPDATE"
+    " SET present = EXCLUDED.present, at = EXCLUDED.at, pushed_at = EXCLUDED.pushed_at"
+    " WHERE COALESCE(EXCLUDED.pushed_at >= b.pushed_at, true)"
+)
+"""The place of a branch after a delivered push (hub migration `20270101060000_core_branch_place`) in every row of the
+repository's name, listed now or not: a repository listed again knows what moved in between. `at` is the hub's time,
+the clock of `hub.core_head_write.at` it is compared with. A push GitHub made before the kept one changes nothing,
+whenever it is delivered."""
+
+
+def _pushed_at(payload: Mapping[str, Any]) -> datetime | None:
+    """GitHub's time of the newest push of the repository: a push names it in seconds, every other event as text."""
+    seconds = _int(_obj(payload.get("repository")).get("pushed_at"), SECONDS_MAX)
+    return None if seconds is None else datetime.fromtimestamp(seconds, UTC)
+
+
+def signs(connection: Any, event: str, payload: Mapping[str, Any], now: datetime) -> tuple[UUID, ...]:
     """The signs a delivery gives of the default branch's ancestry the merge owner's proofs rest on (ADR-695 addendum of
     2026-12-30, `heads.doubted`), for every listed core repository it names, before anything else of the delivery and
     whatever its event: a delivery whose repository has another GitHub ID than the hub keeps (a push that names none
     too), and a push of a branch that is no plain forward push (forced, deleted, created), which counts where the branch
     is the default branch. A tag push or an event the reader does not take still compares the ID. A check's delivery
-    takes the lock of its head first (`lock_head`), as the reader does before it writes the repository's row."""
+    takes the lock of its head first (`lock_head`), as the reader does before it writes the repository's row. A push or
+    a deletion also keeps whether its branch is there (`PLACE`), here because no error of the hand-off may lose it. The
+    repositories the delivery counts against, for `Reads.doubted`."""
     from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
     full_name = repo_of(payload)
     github_id = _int(_obj(payload.get("repository")).get("id"), GITHUB_ID_MAX)
     if full_name is None or (github_id is None and event != "push"):
-        return
+        return ()
     ref, branch = payload.get("ref"), None
     if event == "push" and isinstance(ref, str) and ref.startswith("refs/heads/"):
         branch = _text(ref[11:], BRANCH_MAX)
     after, before = _sha(payload.get("after")), _sha(payload.get("before"))
     forward = event != "push" or (payload.get("forced") is False and before is not None and after is not None)
     check = check_of(event, payload) if event in ("check_run", "check_suite", "status") else None
+    found: list[UUID] = []
     for repo in listed_repos(connection, full_name):
         if check is not None:
             lock_head(connection, repo.id, check.head_sha)
-        heads.doubted(connection, repo.id, branch=branch, plain=forward, github_id=github_id, now=now)
+        if heads.doubted(connection, repo.id, branch=branch, plain=forward, github_id=github_id, now=now):
+            found.append(repo.id)
+    if branch is not None:
+        place = {"full_name": full_name, "name": branch, "present": payload.get("deleted") is not True, "now": now}
+        connection.execute(PLACE, {**place, "pushed": _pushed_at(payload)})
+    return tuple(found)
 
 
 def _not_current(hand: Hand, pulls: Sequence[Mapping[str, Any]], *, outdated: bool) -> None:
@@ -1016,6 +1080,7 @@ def _push(hand: Hand) -> list[Read]:
         chain = {"after": after, "before": before, "plain": plain, "now": hand.now, "repo": repo.id, "name": branch}
         connection.execute(LINEAR, chain)
         if after is not None:
+            red_heads.pushed(connection, repo.id, branch, after, before=before if plain else None, now=hand.now)
             # only a push that starts where the stored head is (or a branch without one) moves it: a late delivery
             # of an older push never sets the head back; any other case is left to the queued read of the branch
             ci, counts = branch_ci(connection, repo.id, after)
@@ -1025,6 +1090,7 @@ def _push(hand: Hand) -> list[Read]:
                 " AND (head_sha IS NULL OR head_sha = %s)",
                 (after, ci, Jsonb(counts), hand.now, repo.id, branch, after, before),
             )
+        hand.branches.append(repo.id)
         reads.append(Read(Key.branch_of(repo.id, branch), "push"))
     judged = light.platform_runs(repo_of(hand.payload) or "")
     # the merge state and the definition are those of the base's tip, whether the hub lists the base or not
@@ -1058,6 +1124,8 @@ HANDLERS: dict[str, Handler] = {
     "push": _push,
 }
 """The events handed to the reader (module docstring); `workflow_run` and `ping` are not."""
+MOVING = ("opened", "closed", "reopened")
+"""The actions of a `pull_request` delivery that change whether it is open (`Reads.moved`)."""
 
 
 def hand_off(
@@ -1070,20 +1138,24 @@ def hand_off(
     count_contained: bool = False,
     effects: Effects | None = None,
     unread: list[told.Key] | None = None,
+    branches: list[UUID] | None = None,
 ) -> list[Read]:
     """Write what the delivery `seq` of `event` carries for every listed core repository it names, and for a
     `pull_request` the state of the linked pull request of any repository (`linked.from_delivery`), in the caller's
     transaction; the reads to queue after the commit (module docstring). `count_contained` as of `write_pull`.
     `effects` takes the `pr_watch` frame of every linked pull request's link whose cause of a failed read the delivery
-    cleared (`linked.cause_frames`), sent after the commit; `unread` the pull requests of `Reads.unread`."""
+    cleared (`linked.cause_frames`) and the frame of the rows of measuring runs that need a person (`write_pull`), sent
+    after the commit; `unread` the pull requests of `Reads.unread` and `branches` the repositories of
+    `Reads.branches`."""
     handler = HANDLERS.get(event)
     full_name = repo_of(payload)
     if handler is None or full_name is None:
         return []
     reads: list[Read] = []
     alone: list[told.Key] = [] if unread is None else unread
+    moved: list[UUID] = [] if branches is None else branches
     for repo in listed_repos(connection, full_name):
-        reads.extend(handler(Hand(connection, repo, event, payload, seq, now, count_contained, alone)))
+        reads.extend(handler(Hand(connection, repo, event, payload, seq, now, count_contained, alone, moved, effects)))
     if event == "pull_request":
         # the state of a linked pull request of any repository the installation reaches (ADR-1316 D-2), written only for
         # the organizations whose installation reaches it (the delivery's); after the listed repository's pull request,
@@ -1097,17 +1169,30 @@ def hand_off(
 
 
 class Reads(list[Read]):
-    """The reads a hand-off asks for, with the live frames it queued (`frames`: the `pr_watch` frame of a linked pull
-    request whose cause of a failed read the delivery cleared) and the pull requests that changed without a read of
-    GitHub (`unread`: a check of the head ended and the CI state stayed); `enqueue` sends and announces them after the
-    commit, with the reads."""
+    """The reads a hand-off asks for, with the live frames it queued (`frames`, the `effects` of `hand_off`), the pull
+    requests that changed without a read of GitHub (`unread`: a check of the head ended and the CI state stayed), the
+    repositories of which a listed branch got a push, a result of a check or a merged pull request (`branches`,
+    `agent_hub.pulls.redbranch`) and the core repositories the delivery is a sign against (`doubted`, `signs`);
+    `enqueue` sends and announces them after the commit, with the reads. `moved`: the delivery opened, closed or
+    reopened a pull request (`MOVING`), listed or named by a link alone, so the stored states of its links are worked
+    out again at once."""
 
     def __init__(
-        self, reads: Sequence[Read] = (), frames: Effects | None = None, unread: Sequence[told.Key] = ()
+        self,
+        reads: Sequence[Read] = (),
+        frames: Effects | None = None,
+        unread: Sequence[told.Key] = (),
+        branches: Sequence[UUID] = (),
+        doubted: Sequence[UUID] = (),
+        *,
+        moved: bool = False,
     ) -> None:
         super().__init__(reads)
         self.frames = Effects() if frames is None else frames
         self.unread = tuple(unread)
+        self.branches = tuple(branches)
+        self.doubted = tuple(doubted)
+        self.moved = moved
 
 
 def hand_off_safely(
@@ -1124,21 +1209,31 @@ def hand_off_safely(
     hand-off carries none. The delivery's signs (`signs`) come first in a savepoint of their own, which an error of the
     hand-off does not roll back; an error of theirs fails the caller's step, so no sign is lost."""
     with connection.transaction():
-        signs(connection, event, payload, now)
+        doubted = signs(connection, event, payload, now)
     try:
         with connection.transaction():
             frames = Effects()
             unread: list[told.Key] = []
+            branches: list[UUID] = []
             reads = hand_off(
-                connection, event, payload, seq, now, count_contained=count_contained, effects=frames, unread=unread
+                connection,
+                event,
+                payload,
+                seq,
+                now,
+                count_contained=count_contained,
+                effects=frames,
+                unread=unread,
+                branches=branches,
             )
-        return Reads(reads, frames, unread)
+        moved = event == "pull_request" and payload.get("action") in MOVING
+        return Reads(reads, frames, unread, branches, doubted, moved=moved)
     except Exception as exc:  # whatever fails, the delivery is stored all the same
         LOG.warning(
             "pulls.handoff event=%s seq=%d failed (%s); the reconciliation reads it", event, seq, type(exc).__name__
         )
         _count_failure(connection, event, now)
-        return []
+        return Reads(doubted=doubted)
 
 
 def _count_failure(connection: Any, event: str, now: datetime) -> None:
@@ -1192,7 +1287,10 @@ def enqueue(
     full queue refuses new keys, the reconciliation reads them). Then the live frames the hand-off queued with them
     (`Reads.frames`) are sent, and the job `pulls.ready` learns which pull requests changed, at once also where the
     read is throttled or none is needed (`Reads.unread`, `agent_hub.pulls.told`). A pull request the delivery closed
-    lets the hub decide the waiting links of its repository again at once (`Read.closed`, `hubdecide.again`)."""
+    lets the hub decide the waiting links of its repository again at once (`Read.closed`, `hubdecide.again`), and one it
+    opened or ended lets the stored states of the links follow at once (`Reads.moved`, `contexts.linkstates.wake`). By
+    which level Review 2 follows the merge is stored anew of a pull request whose own delivery it was, and of those of a
+    repository the delivery is a sign against (`agent_hub.automerge.asked`)."""
     target = QUEUE if queue is None else queue
     limiter = THROTTLE if throttle is None else throttle
     taken = 0
@@ -1203,6 +1301,9 @@ def enqueue(
     if isinstance(reads, Reads):
         reads.frames.flush()
         unread = reads.unread
+        red_told.announce(reads.branches)
+        asked.repos(reads.doubted)
+    asked.pulls((read.key.repo_id, read.key.number) for read in reads if read.reason == "pull_request")
     for read in reads:
         if read.readied is not None:  # before the announcement: the build it begins finds the note
             told.TOLD.readied((read.key.repo_id, read.key.number), *read.readied)
@@ -1223,4 +1324,8 @@ def enqueue(
 
         for repo in sorted(closed, key=str):  # a later pull request that waited for the closed one is decided at once
             hubdecide.again(repo=repo)
+    if isinstance(reads, Reads) and reads.moved:
+        from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the pulls area
+
+        linkstates.wake()
     return taken

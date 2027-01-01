@@ -28,6 +28,7 @@ import pytest
 
 from agent_hub.automerge import hubfacts, selfmerge
 from agent_hub.automerge.rules import checks
+from agent_hub.crypto.ids import uuid7
 from agent_hub.pulls import metrics
 from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import HEAD, Scene, scene
@@ -427,6 +428,11 @@ def test_a_clean_review_1_alone_is_renewed_where_review_2_follows_the_merge(
     support.merge_rule(scene.desk, "invented-org/invented-core", base="next")
     assert order() == waiting
     support.merge_rule(scene.desk, "invented-org/invented-core", "both")
+    assert order() == waiting
+    [(repo,)] = scene.desk.rows("SELECT id::text FROM hub.core_repo WHERE full_name = 'invented-org/invented-core'")
+    support.pull_release(scene.desk, repo, expiring, str(uuid7()))  # an admin's release (amendment of 2026-12-30)
+    assert order() == renewed
+    support.pull_release(scene.desk, repo, expiring, str(uuid7()), released=False)
     assert order() == waiting
     support.merge_rule(scene.desk, "invented-org/invented-core")
     assert order() == renewed

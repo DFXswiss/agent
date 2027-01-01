@@ -89,7 +89,7 @@ def test_the_states_blockers_and_actors_of_a_row_are_those_of_the_contract() -> 
     assert tuple(row["next"]["enum"]) == facts.NEXT
     asked = json.loads(CONTRACT.with_name("pulls-open-all.request.json").read_text())["properties"]
     assert tuple(asked["state"]["enum"]) == every.STATES
-    assert asked["form"]["enum"] == [every.FORM]
+    assert tuple(asked["form"]["enum"]) == every.FORMS
     assert tuple(asked["next"]["enum"]) == facts.NEXT
 
 
@@ -148,7 +148,7 @@ def test_what_the_hub_reads_by_itself_is_awaited_and_no_rest() -> None:
             assert shown(found) == ("waiting", step, awaits, None, None)
             assert nextstep.actor(found.json(NOW), ready=False, release=False, task=pull.task) == "ci"
             assert derive(pull, kept, None, NOW).kind == "idle"
-    # what is missing stays named: checks nobody started, a job nobody works on, a finished head's wait for a person
+    # what is missing stays named: checks that are held, a job nobody works on, a finished head's wait for a person
     held = state("checks", ago(minutes=5), wait_reason="checks_held")
     assert derive(Pull(HEAD, awaits="checks"), held, None, NOW).step == "checks_held"
     resting = derive(Pull(HEAD, awaits="checks"), job("fix_review", ago(minutes=20)), None, NOW)
@@ -413,11 +413,19 @@ def test_a_decision_that_keeps_failing_is_the_next_step() -> None:
         task = failed(**{name: entry(3)})
         assert task.failure(store.key_of(REPO, 8), task.of(REPO, 8)) is not None
         assert task.failure(key, task.of(REPO, 7)) is None
+    # a state under a malformed key fails under that key: shown at the pull request the state names. Red before: nowhere
+    misnamed = {**state("checks", ago(minutes=5)), "number": 9}
+    lost = Task({**kept, failing.FAILED: {"no number": entry(3, "ValueError")}}, {"no number": misnamed})
+    found = lost.failure(store.key_of(REPO, 9), lost.of(REPO, 9))
+    assert found == failing.Shown("ValueError", format_time(since))
+    assert lost.failure(key, lost.of(REPO, 7)) is None
 
 
 def test_every_word_of_the_machine_and_of_the_reader_is_a_step() -> None:
-    """A word added to one of them fails here until it is in `STEPS`, the contract and the client's texts."""
-    words = {*machine.KINDS, *machine.WAITS, *reads.READ_REASONS}
+    """A word added to one of them fails here until it is in `STEPS`, the contract and the client's texts. `turn_hung`
+    is none: it names why a session was started, in the audit alone (contracts/changes/ADR-4700.md)."""
+    jobs = set(machine.JOB_REASONS) - {machine.TURN_HUNG}
+    words = {*machine.KINDS, *machine.WAITS, *jobs, *reads.READ_REASONS}
     assert sorted(words - set(nextstep.STEPS)) == []
     assert sorted(set(nextstep.STEPS) - words) == sorted(nextstep.OWN)
 
@@ -528,6 +536,25 @@ def test_a_job_that_waits_for_the_end_of_a_turn_says_so() -> None:
         assert shown(derive(Pull(HEAD), kept, None, NOW, main=main))[:2] == ("idle", "conflict")
 
 
+def test_the_time_of_a_job_that_waited_for_a_turn_begins_with_the_end_of_that_turn() -> None:
+    """ADR-4700 point 6, as `machine.retold` counts it. Red before: after a turn longer than `DELIVERY_BOUND` a job just
+    offered was shown as `idle` and overdue."""
+    at, offered = ago(hours=1), ago(minutes=1)
+    kept = state("conflict", at, order=order("conflict", at, offered=format_time(offered)))
+    found = derive(Pull(HEAD), kept, None, NOW, main=session())
+    assert shown(found) == ("ordered", "conflict", "hub", *times(offered, offered + DELIVERY_BOUND))
+    assert found.json(NOW)["overdue"] is False
+    late = found.json(offered + DELIVERY_BOUND + timedelta(minutes=1))
+    assert (late["kind"], late["overdue"]) == ("idle", True)
+    # what keeps the hub from replacing the session holds the job since it was offered as well
+    held = {**kept, "order": {**kept["order"], "held": "session_busy"}}
+    waits = derive(Pull(HEAD), held, None, NOW, main=session())
+    assert shown(waits) == ("waiting", "session_busy", "hub", *times(offered, None))
+    # once a session has the job, it is shown since its order as before
+    given = {**kept, "order": {**kept["order"], "delivered_at": format_time(NOW)}}
+    assert derive(Pull(HEAD), given, None, NOW, given=session()).since == at
+
+
 @pytest.mark.parametrize("held", machine.TAKE_HOLDS)
 def test_a_job_its_session_does_not_take_says_what_keeps_the_hub_from_replacing_it(held: str) -> None:
     """ADR-4700: also while that session is in a turn, which hangs; other work on the pull request still shows."""
@@ -552,6 +579,23 @@ def test_a_review_without_a_device_waits_for_one() -> None:
             *("waiting", "review_waits_device", "review"),
             *times(at, None),
         )
+
+
+def test_a_review_a_limit_refused_waits_for_its_next_order() -> None:
+    """ADR-4700: it was shown as a review job nobody works on. Once its time passed it rests, as every wait does."""
+    at, until = ago(minutes=20), NOW + timedelta(minutes=10)
+    kept = job("review_1", at, wait_reason="review_refused", wait_until=format_time(until))
+    waits = derive(Pull(HEAD), kept, None, NOW)
+    assert shown(waits) == ("waiting", "review_refused", "hub", *times(at, until))
+    assert waits.json(until + timedelta(minutes=1))["kind"] == "idle"
+
+
+def test_the_pause_after_many_rounds_begins_when_the_head_came() -> None:
+    came, until = ago(minutes=20), NOW + timedelta(minutes=10)
+    kept = state("observe", ago(minutes=1), wait_reason="rounds_pause", wait_until=format_time(until))
+    paused = derive(Pull(HEAD), {**kept, "arrived": format_time(came)}, None, NOW)
+    assert shown(paused) == ("waiting", "rounds_pause", "hub", *times(came, until))
+    assert derive(Pull(HEAD), kept, None, NOW).since == ago(minutes=1)  # a state stored before that time
 
 
 def test_an_order_nobody_took_in_time_is_idle() -> None:
@@ -1397,7 +1441,12 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, date
             at + 10 * minute + machine.FIX_WAIT,
         ),
         "unread review beside another that runs": (
-            replace(unread, ci="success", helpers_read=True, helper_busy_since=at, reviewing_since=at),
+            replace(
+                replace(unread, review1=cases.clean(1, at - minute), ci="success"),
+                helpers_read=True,
+                helper_busy_since=at,
+                reviewing_since=at,  # after the result of Review 1, so it is none of that run
+            ),
             State(),
             0 * minute,
             "review2_unread",
@@ -1683,7 +1732,8 @@ def test_the_first_job_of_review_2_waits_in_the_step_of_review_1(leads: bool) ->
     led = Pull(found.head, hub=leads)
     shows = derive(led, kept.value, task.tied(kept, key, works), later, given=session(), around=around)
     assert (shows.kind, shows.step, shows.by, shows.id) == ("running", "review_running", "review", REVIEW)
-    assert shows.until == cases.NOW + machine.REVIEW_WAIT
+    # where the hub leads, the four hours count from the start of the review, else from the start of the step
+    assert shows.until == (began if leads else cases.NOW) + machine.REVIEW_WAIT
     nobody = derive(led, kept.value, None, later, given=session())
     assert (nobody.kind, nobody.step) == ("idle", "review_running")
     # the wait for Review 1 itself, and the job once it is given, name no held run

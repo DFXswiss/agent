@@ -18,7 +18,10 @@ it twice, and nothing of either text leaves the guest:
    `matched`, through `agent_guest.turn_rules`)
    whose scope is `WORK`: the cause of an early stop in the final text (`cause`) - the `session.state idle` record then
    names `early_stop {rule, cause}`, the rule's version and the kind, never the text. A turn end the moved-target rule
-   matched names only that (`agent_guest.moved_target`): its own answer continues the session.
+   matched names only that (`agent_guest.moved_target`): its own answer continues the session. A turn end the rule was
+   applied to without a finding names the rule's version instead (`early_stop_checked`, `applied`, #4681), so the hub
+   tells a turn that was checked from one nobody checked, and the scope it was read with (`early_stop_scope`), so the
+   answer to a mere question never settles an earlier early stop.
 
 `cause` reads the casefolded final text (its last `moved_target.TEXT_MAX` characters) without the lines that name
 other work worth doing (`handed`, the hub's `OTHER_LINE`), split into
@@ -200,3 +203,19 @@ def matched(context: Any, rule: object, session_id: str, text: object) -> dict[s
         return None
     kind = cause(found, text)
     return None if kind is None else {"rule": found.version, "cause": kind}
+
+
+def applied(context: Any, rule: object, session_id: str, text: object) -> tuple[int, str] | None:
+    """The version of the rule and the scope of the turn (`WORK`, `ONLY`) when the rule was applied to the final `text`
+    of the turn and found no early stop: the proof of this one turn that it did not end early (pull request #4681).
+    None when an early stop was found, and whenever nothing was proven: no usable rule, no final text, or no
+    instruction of a person this control process saw (a restart of it forgets the scope). An instruction that asked
+    only for an answer, a plan or a stop is read by the rule as well, and no end of its turn is early. Such a turn
+    proves nothing about work an earlier turn left open, so the hub needs the scope (ADR-4681 section 7)."""
+    found = compiled(rule)
+    if found is None or not isinstance(text, str) or not text.strip():
+        return None
+    scope = scope_of(context, session_id)
+    if scope is None or (scope == WORK and cause(found, text) is not None):
+        return None
+    return found.version, scope
