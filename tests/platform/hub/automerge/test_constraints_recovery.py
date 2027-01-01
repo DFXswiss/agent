@@ -626,6 +626,59 @@ def test_a_pass_takes_up_a_bounded_number_and_the_next_one_the_rest(
     assert set(checkpoints.outbox.desk.rows("SELECT base_since FROM hub.merge_request")) == {(None,)}
 
 
+def test_more_than_a_page_that_ended_at_one_instant_is_taken_up_once_each(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Five refusals of one instant and two later ones, two per pass: every one is looked at exactly once in the order
+    of end and ID, and every one whose pull request did not move is queued again. The first page holds only requests
+    that stay refused, so they lie in front of the next page."""
+    monkeypatch.setattr(resume, "PER_PASS", 2)
+    engine, writer, hub = Judging(checkpoints), Writer(), checkpoints.outbox.hub
+    desk = checkpoints.outbox.desk
+    merging_policy_configure(engine)
+    seq, event = saved(checkpoints, checkpoints.scene.writer)
+    numbers: dict[str, int] = {}
+    for number in range(80, 87):
+        if number > 84:
+            hub.clock.advance(1)
+        pull(checkpoints, number)
+        numbers[ordered(checkpoints, number)] = number
+        executed(checkpoints, engine, writer)
+    made = list(numbers)
+    assert ends(checkpoints) == dict.fromkeys(made, REFUSED)
+    desk.execute(
+        "UPDATE hub.merge_request SET ended_at = (SELECT max(ended_at) FROM hub.merge_request"
+        " WHERE id = ANY(%s::uuid[])) WHERE id = ANY(%s::uuid[])",
+        made[:5],
+        made[:5],
+    )
+    order = [*sorted(made[:5], key=UUID), *made[5:]]
+    moved, eligible = order[:2], order[2:]
+    for request in moved:
+        set_pull(checkpoints, numbers[request], head_sha="d" * 40)
+    looked: list[str] = []
+    resumed = resume._resume
+
+    def looking(connection: Any, ident: UUID, *rest: Any) -> bool:
+        looked.append(str(ident))
+        return resumed(connection, ident, *rest)
+
+    monkeypatch.setattr(resume, "_resume", looking)
+    assert publish(checkpoints, body(seq, event))[0] == 200
+    place = "SELECT held_since, held_id::text FROM hub.wg_merge_constraints_state"
+    passes = []
+    for _ in range(4):
+        taken = resume.take_up(hub.pool, hub.clock)
+        [(since, behind)] = desk.rows(place)
+        assert (since is None) == (behind is None)
+        passes.append((taken, behind))
+    assert passes == [(0, order[1]), (2, order[3]), (2, order[5]), (1, None)]
+    assert resume.take_up(hub.pool, hub.clock) == 0
+    assert looked == order
+    assert ends(checkpoints) == dict.fromkeys(moved, REFUSED) | dict.fromkeys(eligible, ("queued", None))
+    assert [told_of(checkpoints, request).count("requeued") for request in order] == [0, 0, 1, 1, 1, 1, 1]
+
+
 def test_the_index_of_the_refused_merges_holds_what_the_pass_reads() -> None:
     """`resume.HELD` and the predicate of the partial index are one rule, with the codes of `kept.BLOCKERS`."""
     name = "20261231214900_merge_request_held.sql"

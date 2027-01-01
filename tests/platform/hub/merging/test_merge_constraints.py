@@ -631,6 +631,40 @@ def test_the_stored_state_keeps_since_when_merges_may_have_been_refused(owner: p
     assert stored() == ("disputed", 3, at(5), at(1))
 
 
+def test_the_place_of_the_refused_merges_keeps_its_request_only_with_its_time(
+    owner: psycopg.Connection[Any],
+) -> None:
+    """`held_id` belongs to `held_since`: a settings event, a publication and a dispute keep both while merges are to be
+    taken up again, and a time they set anew names no request, whatever ID was left beside none."""
+    wg, request_ = UUID(str(uuid7())), UUID(str(uuid7()))
+    place = "UPDATE hub.wg_merge_constraints_state SET held_since = %s, held_id = %s WHERE wg_id = %s"
+
+    def held() -> tuple[Any, ...]:
+        row = owner.execute(
+            "SELECT state, held_since, held_id FROM hub.wg_merge_constraints_state WHERE wg_id = %s", (wg,)
+        ).fetchone()
+        assert row is not None
+        return tuple(row)
+
+    took(owner.execute, wg, 1, 1)
+    assert held() == ("stale", EPOCH, None)
+    kept_for(owner.execute, wg, 1, 2)
+    owner.execute(place, (AT, request_, wg))
+    kept_for(owner.execute, wg, 1, 2, disputed=3)
+    assert held() == ("disputed", AT, request_)
+    took(owner.execute, wg, 2, 4)
+    assert held() == ("stale", AT, request_)
+    kept_for(owner.execute, wg, 2, 5)
+    assert held() == ("current", AT, request_)
+    owner.execute(place, (None, request_, wg))
+    kept_for(owner.execute, wg, 2, 5, disputed=6)
+    assert held() == ("disputed", AT + timedelta(minutes=6), None)
+    kept_for(owner.execute, wg, 2, 7)
+    owner.execute(place, (None, request_, wg))
+    took(owner.execute, wg, 3, 8)
+    assert held() == ("stale", AT + timedelta(minutes=8), None)
+
+
 def test_the_existing_workgroups_get_their_state_with_the_migration(hub_db: HubDatabase, tmp_path: Path) -> None:
     """MIG-01 for migration `20261231214800_merge_constraints_state`: on the schema before it, a workgroup of every
     kind; afterwards each has the state the triggers would have stored, one without settings and publication no row."""

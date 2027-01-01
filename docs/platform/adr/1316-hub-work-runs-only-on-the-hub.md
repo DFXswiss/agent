@@ -338,7 +338,8 @@ The hub took such a publication for one of a stranger and refused it (`not_setti
   - The same request goes back from `refused` to `queued`, audited `requeued`, and its next claim decides everything again: rights, grant, head, base, freeze, policy version and the whole assessment.
     A new request would need a key of its own, and the client that repeats its order with the first key would find the refusal; so the refusal is final for every other reason and not for this one.
   - Only a request whose blockers are exactly `merge_criteria` and its cause, refused since the constraints stopped being current (`held_since`), not cancelled, the newest one of its pull request, and the pull request open at the pinned base and head.
-  - At most 50 refusals per workgroup and pass by a partial index (`merge_request_held`); `held_since` moves on behind them, so the rest follows and a restart loses nothing.
+  - At most 50 refusals per workgroup and pass by a partial index (`merge_request_held`); the place moves on behind them, so the rest follows and a restart loses nothing.
+    The place is the end and the ID of the last one looked at (`held_since`, `held_id`), so more than a page of refusals that ended at the same instant are all looked at, each once.
   - Its wait for the hub's facts counts from then on (`merge_request.facts_since`), and a wait for a merge of its base from before the refusal is over.
   - A refusal and a publication never miss each other: the executor waits for a publication on its way before it refuses for this rule, and a request whose constraints became current during its assessment is assessed again.
   - The hub's own merges are ordered anew by the decision above, and a release is renewed by its approval (ADR-1821), so neither is taken up here.
