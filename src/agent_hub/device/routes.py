@@ -45,6 +45,8 @@ from agent_hub.device.keys import ACTIVE, PENDING, ActiveDevice, AnyDevice, devi
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.jobs import wake
+from agent_hub.ops import COLLECT_JOB
 from agent_hub.orgs.routes import publish_append_async
 from agent_hub.runplace import store as runplace
 from agent_hub.sessions.effects import Effects
@@ -167,6 +169,7 @@ async def post_enroll(request: Request, context: Context, body: enroll.EnrollReq
     now, root = context.clock(), context.config.platform_root_key
     handler = enroll.enroll_org if body.kind == "org" else enroll.enroll_platform
     enrolled = await _write(context, lambda connection: handler(connection, body, now=now, root_key=root))
+    wake(COLLECT_JOB)  # the operations page lists the new device now (ADR-4753)
     if enrolled.append is not None:
         await publish_append_async(context, enrolled.append)
     return enrolled.answer

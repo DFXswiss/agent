@@ -16,6 +16,12 @@ now (`agent_hub.models.pending.left_over`). These two jobs wait for a lock only 
 they left over (`agent_hub.jobs.turns`, ADR-4716 section 7). A missing first decision of a subagent is the job
 `sessions.first_start`'s (`agent_hub.sessions.first_start`).
 
+`models.refusal_wake` runs every 15 s: the main sessions the model provider refused and no runner continues are
+continued by the hub, and the devices are told of the continuations that are due
+(`agent_hub.sessions.model_wake.run`, ADR-4686). `models.refused_logins` runs every 300 s: the safety net of the event
+that continues the sessions a refused login stopped, and the notice to the person who can renew it
+(`agent_hub.sessions.model_wake.logins`). Both wait for a lock only for a moment, as the jobs above.
+
 `access.candidate_rows` runs at start, before the hub serves its first request (`at_start`), and every minute (ADR-1963
 section 2): the prepared candidate lists of the access decision whose rows do not hold any more - versions moved, a log
 entry appended, a MAC that does not verify after a rotation of the hub's key, no list yet after a deploy or a restore -
@@ -37,6 +43,7 @@ from agent_hub.billing import binding
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.models import candidate_rows, dfx, names, occasions, pending, verdict_key
+from agent_hub.sessions import model_wake
 from agent_hub.stream.publish import hint
 
 INTERVAL_SECONDS = 10.0
@@ -83,4 +90,12 @@ JOBS = (
     Job("models.dfx_keys", INTERVAL_SECONDS, keys_pass, initial_delay_seconds=5.0),
     Job("models.access_review", occasions.REVIEW_SECONDS, occasions.review, initial_delay_seconds=20.0, wakeable=True),
     Job("models.access_pending", pending.JOB_SECONDS, pending.left_over, initial_delay_seconds=15.0, wakeable=True),
+    Job(model_wake.JOB, model_wake.JOB_SECONDS, model_wake.run, initial_delay_seconds=15.0, wakeable=True),
+    Job(
+        model_wake.LOGIN_JOB,
+        model_wake.LOGIN_JOB_SECONDS,
+        model_wake.logins,
+        initial_delay_seconds=30.0,
+        wakeable=True,
+    ),
 )

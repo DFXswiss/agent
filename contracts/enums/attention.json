@@ -12,7 +12,8 @@
         "device_missing",
         "quota_choice",
         "assigned",
-        "merge"
+        "merge",
+        "model_refused"
       ]
     },
     {
@@ -33,7 +34,6 @@
         "conflict_untold",
         "urgency_hold",
         "pulls_unfinished",
-        "model_refused",
         "wake_undelivered",
         "wake_pending",
         "wake_unknown",
@@ -59,7 +59,6 @@
         "operation",
         "subagents",
         "github_wait",
-        "model_retry",
         "test_wait",
         "subagent_wait"
       ]

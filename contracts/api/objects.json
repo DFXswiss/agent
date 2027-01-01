@@ -1375,7 +1375,7 @@
               "type": "null"
             }
           ],
-          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a model rate limit, an overload or a server error ended) continues by itself; for a github_wait record (HOT-52: an operation waits for the GitHub account's quota) the time the operation is checked again, when it goes on by itself or is held again (ADR-1051 addendum of 2026-12-21) (null: unknown); every other record has it only where it stores a time (ADR-4783); absent from an older hub"
+          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a refusal of the model provider ended) continues by itself; for a github_wait record (HOT-52: an operation waits for the GitHub account's quota) the time the operation is checked again, when it goes on by itself or is held again (ADR-1051 addendum of 2026-12-21) (null: unknown); every other record has it only where it stores a time (ADR-4783); absent from an older hub"
         },
         "agent_state": {
           "type": "string",
@@ -7773,11 +7773,11 @@
         },
         "open_stuck": {
           "$ref": "../common.json#/$defs/count",
-          "description": "open tasks that are stuck: somebody must push them (category blocked except quota_wait and urgency_hold)"
+          "description": "open tasks that are stuck: somebody must push them (category blocked except quota_wait, urgency_hold and model_retry)"
         },
         "open_paused": {
           "$ref": "../common.json#/$defs/count",
-          "description": "open tasks waiting for model quota that continue by themselves (blocked/quota_wait; ADR-1148: blocked/urgency_hold, held while the free subscription quota of their organization is below the threshold of their urgency; ADR-4685: blocked/wake_pending and blocked/wake_unknown, whose agent the hub is waking for the end of a step)"
+          "description": "open tasks that wait and continue by themselves (blocked/quota_wait: model quota; blocked/model_retry: the next try after a refusal of the model provider, ADR-4686; ADR-1148: blocked/urgency_hold, held while the free subscription quota of their organization is below the threshold of their urgency; ADR-4685: blocked/wake_pending and blocked/wake_unknown, whose agent the hub is waking for the end of a step)"
         },
         "open_pull": {
           "$ref": "../common.json#/$defs/count",

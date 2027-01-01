@@ -477,6 +477,7 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/github-quota": "structural: a page of at most 16 GitHub identities with 360 steps each",
     # ADR-1914: 100 kept rows a page (quota.ROWS), the next one after `after`
     "/v1/platform/github-quota/identities": "structural: a page of at most 100 GitHub identities",
+    "/v1/platform/operations": "capped:500",  # ADR-4753: ops.store.LISTED_MAX, `truncated` beyond
     "/v1/platform/users/{user}": ONE,
     "/v1/platform/waiting": "capped:10000",
     "/v1/scopes/{scope_id}/events": "paged",

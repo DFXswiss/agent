@@ -77,15 +77,14 @@ def test_recheck_follows_the_device_assignment_of_a_waiting_task(
     assert [data["task_id"] for _, data in attention_frames(published)] == [waiting]
 
 
-@pytest.mark.parametrize(
-    ("column", "reason"), [("github_wait_until", "github_wait"), ("retry_wait_until", "model_retry")]
-)
+@pytest.mark.parametrize(("column", "shown"), [("github_wait_until", "github_wait"), ("retry_wait_until", "working")])
 def test_recheck_ends_a_timed_wait_whose_time_passed(
-    situation: Situation, published: MemoryPublisher, column: str, reason: str
+    situation: Situation, published: MemoryPublisher, column: str, shown: str
 ) -> None:
     """HOT-52, review of stage 3b: a runner restarted during a reported GitHub wait never reports its end; once the
-    time has passed the recheck derives the task again, without any further report. The same holds for the
-    continuation of a turn a model error ended (`model_retry`, FIX-02 amendment 2026-12-11)."""
+    time has passed the recheck derives the task again, without any further report. The time of a continuation after a
+    refusal of the model provider is no such wait while a session of the task works: it shows its work (ADR-4686; the
+    task that only waits is `test_task_works.py`'s)."""
     task, session = situation.working()
     context = situation.hub.app.state.hub
     now = context.clock()
@@ -96,7 +95,9 @@ def test_recheck_ends_a_timed_wait_whose_time_passed(
     with context.pool.connection() as connection, connection.transaction():
         store.refresh(connection, task, now, effects)
     effects.flush()
-    assert situation.kind(task) == ("working", reason)
+    assert situation.kind(task) == ("working", shown)
+    if shown == "working":
+        return
     published.clear()
     # the time passes without a report: the session's column still holds it
     situation.desk.execute("UPDATE hub.task_attention SET wait_until = %s WHERE task_id = %s", now, task)

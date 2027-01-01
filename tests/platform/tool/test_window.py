@@ -1366,7 +1366,8 @@ def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: Us
          {"task_id": task, "category": "blocked", "reason": "github_wait", "hub_next": "continues"},
          "An action of the session waits for GitHub's quota; it goes on by itself when the quota is back."),
         ({"state": "idle"}, {"task_id": task, "category": "blocked", "reason": "model_retry", "hub_next": "continues"},
-         "The model provider refused the session's last request for a while; its turn goes on by itself."),
+         "The model provider refused the session's last request; the session waits, and the platform continues its turn"
+         " by itself."),
         ({"state": "working"}, {"task_id": task, "category": "working", "reason": "operation", "hub_next": "continues"},
          diagnose.REASONS["task_continues"]),
         ({"state": "working"}, {"task_id": task, "category": "working", "reason": "working", "hub_next": "unknown"},

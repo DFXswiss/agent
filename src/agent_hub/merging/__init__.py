@@ -6,7 +6,7 @@
   idempotent per actor and key, at most one live request per pull request; `enqueue_automatic` for the hub's own paths.
 - `pages`: the pages and totals of the lists of grants, requests and managers.
 - `freeze`: the emergency stop of every merge of an organization.
-- `executor`: one pass of the executor - serialized per base, leased, revalidated right before the single write; the
+- `executor`: one pass of the executor - serialized per base, leased, revalidated right before each write; the
   assessor and the writer are fail-closed until the decision engine and the hub's write credential exist.
 - `routes`, `jobs`: the API (feature `merge_requests`) and the executor's job (feature `merge_executor`).
 """

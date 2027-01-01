@@ -402,7 +402,7 @@ def test_the_continuation_reported_after_a_refused_turn_replaces_the_expected_ti
     assert _retry_wait(keys, session, None, keys.bill.meter.time(1)) == ("ok", None)
     keys.hub.clock.advance(int(STOP_REPORT_WAIT.total_seconds()) + 1)
     assert attention_jobs.recheck(keys.hub.app.state.hub) == 1
-    assert _attention(keys, task)[:4] == ("blocked", "model_refused", "session", session)
+    assert _attention(keys, task)[:4] == ("needs_decision", "model_refused", "session", session)
 
 
 def test_a_failed_session_keeps_the_continuation_it_owed(keys: Keys) -> None:

@@ -86,6 +86,7 @@ def test_the_event_of_every_reason_of_an_attention_record() -> None:
         for reason in reasons
     }
     assert {kind for (category, _reason), kind in found.items() if category == "working"} == {None}
+    assert found["needs_decision", "model_refused"] == "question"
     blocked = {reason: kind for (category, reason), kind in found.items() if category == "blocked"}
     # the turn of a task whose end nobody can prove ended like any other (ADR-4681)
     assert {blocked.pop(reason) for reason in UNPROVEN} == {"idle"}
@@ -94,8 +95,9 @@ def test_the_event_of_every_reason_of_an_attention_record() -> None:
     assert (found["needs_decision", "merge"], found["done", "closed"]) == ("idle", "stopped")
     assert (found["blocked", "session_failed"], found["blocked", "quota_wait"]) == ("failed", "stopped")
     assert {found["done", reason] for reason in ("idle", *PULL_LACKS)} == {"idle"}
-    # every reason but the start of a task, the work itself, an unknown state and a wait that ends by itself within
-    # minutes (ADR-4685, ADR-4783) wakes, also one that is added later
+    # every reason but the start of a task, the work itself, an unknown state and a wait that ends by itself - for the
+    # wake of an agent (ADR-4685), the next try after a refusal of the model provider (ADR-4686) or GitHub's quota
+    # (ADR-4783) - wakes, also one that is added later
     silent = {key for key, kind in found.items() if kind is None and key[0] != "working"}
     waits = {("blocked", reason) for reason in ("wake_pending", "wake_unknown", "github_wait", "model_retry")}
     assert silent == {("done", "unstarted"), ("blocked", "pulls_unheard"), *waits}

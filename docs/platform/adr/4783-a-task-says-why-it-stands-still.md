@@ -59,7 +59,8 @@ Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention 
 
 ### 2. A wait is a wait
 
-- `github_wait` and `model_retry` stand in the category `blocked`, state word `paused`, while nothing of the task works, and in `working`, state word `working`, while something works beside them.
+- `github_wait` stands in the category `blocked`, state word `paused`, while nothing of the task works, and in `working`, state word `working`, while something works beside it.
+- `model_retry` stands in `blocked` too, and only for a resting task ([ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md) section 4): a task of which something works shows that work.
 - So the state word, the overview, the lists, the task state and `hub_next` say the same of them.
 - They stay quiet: no notification, no event of an orchestrator, and a task that has one is not finished (`agent_hub.attention.derive.QUIET_WAITS`, one set with the wakes of [ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md)).
 - A task whose agent the hub is waking says `continues`, while the agent's device is silent `unknown`, and `person` once the hub gave up; all three keep the end of the step as their `since`, and `diagnose` names them with their own findings.

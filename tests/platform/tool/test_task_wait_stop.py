@@ -42,7 +42,7 @@ def test_a_stop_nothing_continues_settles_the_wait_at_once_with_its_reason(
     finished turn. The wait ends at once - a refused turn has no final message to wait for - and names the stop."""
     task, _write = working_task(tool, hub, account)
     stopped(hub, task)
-    record(hub, task, "blocked", "model_refused")
+    record(hub, task, "needs_decision", "model_refused")
     queue(hub, task, [[]])
     clock = clocked(monkeypatch, [])
     code, waited = tool.run("task", "wait", "--task", task)
@@ -54,7 +54,7 @@ def test_a_stop_nothing_continues_settles_the_wait_at_once_with_its_reason(
         0,
     )
     assert waited["stop"] == {"reason": "model_rate_limit", "at": STOPPED_AT, "retry_at": None, "continues": False}
-    assert (waited["agent_state"], waited["agent_reason"]) == ("failed", "model_refused")
+    assert (waited["agent_state"], waited["agent_reason"]) == ("question", "model_refused")
     shown = tool.run("task", "show", "--task", task)[1]
     assert shown["stop"] == waited["stop"]
 
@@ -69,7 +69,7 @@ def test_a_stop_of_a_subagent_still_waits_for_the_final_message_of_the_main_turn
     write("session.hook", ACCEPTED)  # the main session's last turn began, and its final message has not arrived
     stopped(hub, task)
     hub.tasks[task]["sessions"][0]["session"] |= {"state": "idle", "state_reason": None}
-    record(hub, task, "blocked", "model_refused")
+    record(hub, task, "needs_decision", "model_refused")
     queue(hub, task, [[]] * 8)
     clock = clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
@@ -94,7 +94,7 @@ def test_a_stop_of_the_main_turn_settles_at_once_also_after_a_resume_without_a_t
         {"seq": seq, "state": state, "reason": reason, "at": STOPPED_AT, "received_at": STOPPED_AT}
         for seq, (state, reason) in enumerate(steps, start=1)
     ]
-    record(hub, task, "blocked", "model_refused")
+    record(hub, task, "needs_decision", "model_refused")
     queue(hub, task, [[]])
     clock = clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task)[1]
@@ -123,7 +123,7 @@ def test_a_stop_of_the_main_turn_settles_at_once_after_more_pauses_than_the_hub_
         for seq, (step, reason) in enumerate(served, start=8)
     ]
     assert len(item["transitions"]) == 100
-    record(hub, task, "blocked", "model_refused")
+    record(hub, task, "needs_decision", "model_refused")
     queue(hub, task, [[]])
     clock = clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task)[1]
@@ -165,7 +165,7 @@ def test_a_continuation_behind_a_record_that_outranks_it_holds_the_wait(
     fields: dict[str, object],
 ) -> None:
     """The runner continues the refused turn at a time it scheduled, but the hub's record is one that outranks
-    `model_retry` (a quota wait, an operation that waits for a person) and carries no time of it: the hub
+    `blocked/model_retry` (a quota wait, an operation that waits for a person) and carries no time of it: the hub
     serves that time as the task's `retry_at`, so the stop still says that it continues, and the wait is held."""
     task, _write = working_task(tool, hub, account)
     stopped(hub, task)
@@ -350,7 +350,7 @@ def test_a_stop_the_row_and_the_served_transitions_no_longer_name_settles_at_onc
     assert tasks.main_refused(answer) is False  # the row and the served transitions alone do not say it
     answer["main_stop"] = "model_rate_limit"
     assert tasks.main_refused(answer) is True
-    record(hub, task, "blocked", "model_refused")
+    record(hub, task, "needs_decision", "model_refused")
     queue(hub, task, [[]])
     clock = clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task)[1]
@@ -372,7 +372,7 @@ def test_the_same_stop_of_a_resting_main_session_holds_the_wait_in_the_answer_of
     answer = _hidden(hub, task, "idle", None)
     assert "main_stop" not in answer
     assert tasks.main_refused(answer) is False
-    record(hub, task, "blocked", "model_refused")
+    record(hub, task, "needs_decision", "model_refused")
     queue(hub, task, [[]] * 8)
     clock = clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
@@ -428,7 +428,7 @@ def test_a_null_main_stop_holds_the_wait_for_the_final_message_of_the_main_turn(
     answer = hub.tasks[task]
     answer["sessions"][0]["session"] |= {"state": "idle", "state_reason": None}
     answer["main_stop"] = None
-    record(hub, task, "blocked", "model_refused")
+    record(hub, task, "needs_decision", "model_refused")
     queue(hub, task, [[]] * 8)
     clock = clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
@@ -453,7 +453,7 @@ def test_a_newer_turn_of_the_main_session_ends_its_refusal_while_a_subagent_hold
         ("working", None), ("idle", "model_rate_limit"), ("working", None), ("idle", None)
     )
     assert tasks.main_refused(answer) is False
-    record(hub, task, "blocked", "model_refused")
+    record(hub, task, "needs_decision", "model_refused")
     queue(hub, task, [[]] * 8)
     clock = clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]

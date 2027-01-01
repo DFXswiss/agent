@@ -55,6 +55,10 @@ none, and so is every session of a task that failed, is closed or names the reas
 have been open for more than `DECISIONS_SECONDS` (`access_decisions` of `GET /v1/me`) without having failed
 (`decisions_late`).
 
+A task whose turn the model provider refused stands still and is no `task_running` either (KONZEPT E-106, ADR-4686):
+`task_continues` while the platform continues it, else `task_needs_person`, each with the `cause`. Both follow the
+hub's attention record and the task's stop (`agent_platform.tasks.provider_stop`); the findings above come first.
+
 A resting task with an open pull request that nobody moves on is not healthy either (ADR-1517 section 10): the hub's
 attention record names it, and its reason is the finding instead of `task_running` (`STANDING`) - `pulls_unheard` while
 the computer of its agent takes no notice of the hub, so nobody knows whether the agent still works, and
@@ -274,6 +278,15 @@ REASONS |= {
         " `agent-platform task queue --task <task_id>`: a prompt listed there still waits; sent again, it would run"
         " twice."
     ),
+    "task_continues": (
+        "The task waits and does not work now: the platform continues it by itself, at `retry_at` where that is known."
+        " `agent-platform task show --task <task_id>` names what it waits for. Nothing to do."
+    ),
+    "task_needs_person": (
+        "The task stands still and the platform does not know that it goes on by itself: a person has the next step."
+        " `agent-platform task show --task <task_id>` names the reason; write to the task to continue it. While its"
+        " device is offline (`agent-platform device list`) it is unknown whether it still goes on there."
+    ),
     "pulls_unheard": (
         "Unknown whether the task's agent still works: its computer has not taken the platform's reminder about an open"
         " pull request. Check that the computer is on and online (`agent-platform device list`); it gets the reminder"
@@ -285,13 +298,26 @@ REASONS |= {
         ' to the task what to do next (`agent-platform task prompt --task <task_id> --text "…"`).'
     ),
 }
+# The next step of a `task_needs_person` whose turn the model provider refused, by the reason of the stop; any other
+# reason gets the step of `REASONS`.
+REFUSED: dict[str, str] = {
+    "model_authentication_failed": (
+        "The model provider refused the login. Whoever owns the subscription signs in to it again (`agent-platform"
+        " claude connect` or `agent-platform program login`); the task then continues by itself."
+    ),
+    "model_billing_error": (
+        "The model provider refused the request for want of credit. Add credit at the provider or connect another model"
+        " access, then write to the task to continue it."
+    ),
+    "model_access_unavailable": (
+        "No model access serves a subagent of the task. Whoever owns the task signs in to a subscription or stores a"
+        " key (`agent-platform claude connect` or `agent-platform program login`); the subagent then continues by"
+        " itself."
+    ),
+}
 STANDING = frozenset({"pulls_unheard", "pulls_unfinished"})
 """The reasons of the task's attention record that are a finding of the same name (module docstring)."""
 REASONS |= {
-    "task_continues": (
-        "The task waits and goes on by itself. `task show` names what it waits for and, where it is known, the time."
-    ),
-    "task_needs_person": "A person has the next step of the task. `task show` names the reason.",
     "task_merges": "The hub merges the pull request of the task by itself.",
     "task_watches_pull": (
         "No agent works on the task; the hub follows its open pull request. `task show` names what the pull request"
@@ -639,11 +665,11 @@ def hub_next(answer: dict[str, Any]) -> object:
     return None
 
 
-def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, str]:
+def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, Any]:
     """The finding of a task that neither waits for a place nor ended: a start that does not finish, a prompt that does
-    not arrive, a resume that does not finish, a pull request nobody moves on (`STANDING`) or an agent the hub is waking
-    or could not wake (`WAKE_RECORDS`), both with the record's `since`, else what the hub's record says of a task that
-    stands still (`STANDS`), else running."""
+    not arrive, a resume that does not finish, a turn the model provider refused, a pull request nobody moves on
+    (`STANDING`) or an agent the hub is waking or could not wake (`WAKE_RECORDS`), both with the record's `since`, else
+    what the hub's record says of a task that stands still (`STANDS`), else running."""
     now = datetime.now(UTC)
     if start_stuck(answer, now):
         return finding("task", "session_start_stuck")
@@ -652,16 +678,55 @@ def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, s
         return finding("task", "prompt_undelivered")
     if resume_stuck(answer, now):
         return finding("task", "session_resume_stuck")
+    stands = STANDS.get(str(hub_next(answer)), "task_running")
+    return _refused(answer) or _recorded(answer) or finding("task", stands)
+
+
+def _refused(answer: dict[str, Any]) -> dict[str, Any] | None:
+    """The finding of a task that stands still because the model provider refused a turn (module docstring), None for
+    any other: `task_continues` with the `retry_at` of the next try, or `task_needs_person`; `cause` is the reason of
+    the stop, of the task or else of the session that reported it (a subagent's; null when none names it)."""
+    from agent_platform import tasks  # noqa: PLC0415 - it reads the modules that import this one
+
+    row = answer["task"]
+    stop = tasks.provider_stop(answer)
+    record = answer.get("attention")
+    named = tasks.record_field(row, record, "reason")
+    if named == tasks.ACCESS_MISSING:  # what holds a subagent now, not the refusal before it (ADR-4686)
+        missing = tasks.MODEL_ACCESS_STOP
+        return {**finding("task", "task_needs_person"), "next": REFUSED[missing], "cause": missing}
+    if named == tasks.MODEL_RETRY and hub_next(answer) == "unknown":
+        return None  # the computer that continues the turn is silent: nobody knows whether it goes on (`STANDS`)
+    if named in STANDING or (stop is None and named not in (tasks.MODEL_RETRY, tasks.MODEL_REFUSED)):
+        return None  # a silent computer: unknown whether the turn goes on (`_recorded`)
+    if stop is not None:
+        cause, retry_at, continues = stop["reason"], stop["retry_at"], stop["continues"]
+    else:  # a subagent's turn was refused: the task's own row names no stop
+        reasons = [session.get("state_reason") for _created, session, _transitions in _listed(answer)]
+        cause = next((reason for reason in reasons if reason in tasks.MODEL_STOPS), None)
+        until = cast(dict[str, Any], record).get("wait_until")
+        retry_at = until if isinstance(until, str) else None
+        continues = named == tasks.MODEL_RETRY
+    if continues:
+        return {**finding("task", "task_continues"), "cause": cause, "retry_at": retry_at}
+    step = REFUSED.get(str(cause), REASONS["task_needs_person"])
+    return {**finding("task", "task_needs_person"), "next": step, "cause": cause}
+
+
+def _recorded(answer: dict[str, Any]) -> dict[str, Any] | None:
+    """The finding the task's attention record names, with the record's `since`: a pull request nobody moves on
+    (`STANDING`), or an agent the hub is waking or could not wake for the end of a step (`WAKE_RECORDS`); None for any
+    other."""
     record = answer.get("attention")
     reason = str(record.get("reason")) if isinstance(record, dict) else ""
     named = reason if reason in STANDING else WAKE_RECORDS.get(reason)
     if named is None:
-        return finding("task", STANDS.get(str(hub_next(answer)), "task_running"))
+        return None
     since = cast(dict[str, Any], record).get("since")
     return {**finding("task", named), **({} if _time(since) is None else {"since": str(since)})}
 
 
-def _task(account: Account, task: str, online: set[str]) -> dict[str, str]:
+def _task(account: Account, task: str, online: set[str]) -> dict[str, Any]:
     answer = account.call("GET", f"/v1/tasks/{segment(task)}")
     found_row = answer.get("task")
     row: dict[str, Any] = found_row if isinstance(found_row, dict) else {}
@@ -687,7 +752,7 @@ def _task(account: Account, task: str, online: set[str]) -> dict[str, str]:
 
 def diagnose(account: Account, task: str | None) -> dict[str, Any]:
     me = account.me()
-    findings: list[dict[str, str]] = []
+    findings: list[dict[str, Any]] = []
     if not me.get("orgs"):
         findings.append(finding("organizations", "no_org"))
     settings = me.get("settings")

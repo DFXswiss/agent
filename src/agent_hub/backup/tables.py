@@ -554,6 +554,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("moved_target_event", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the cases of the early-stop check, every step append-only (#2194, 20261223084500_early_stop_event)
     TableRule("early_stop_event", "wg_id = ANY(%(wgs)s)", append_only=True),
+    # the hub's continuations after a refusal of the model provider (ADR-4686, 20261231081500_model_wake)
+    TableRule("model_wake", "wg_id = ANY(%(wgs)s)", append_only=True),
     TableRule("merge_freeze", "org_id = %(org)s"),
     # the merge managers of the organization (ADR-1660, owner decision of 2026-12-18)
     TableRule("merge_manager", "org_id = %(org)s"),
@@ -1168,6 +1170,10 @@ EXCLUDED: Mapping[str, str] = {
     "gh_total": (
         "the running totals of gh_count, gh_compare and the open reasons (ADR-2032 S3a): no org's data; like the rows"
         " they total no export carries them, so a restored hub starts at none against empty tables"
+    ),
+    "ops_item": (
+        "the items of the operations page (ADR-4753, migration 20261231113500_ops_item): no org's data, derived from"
+        " the devices, the hub's own environment and what other writers report; a restored hub's jobs store them again"
     ),
     "github_budget_word": (
         "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"

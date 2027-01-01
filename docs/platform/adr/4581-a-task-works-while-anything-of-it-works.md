@@ -211,6 +211,7 @@ Of section 2:
 - Neither of the two belongs to the category `working`, and `stop.continues` must not depend on that category.
 - After a stop by the model provider that nothing continues, only a person can get the task going again, so `idle` is wrong here as well and the task shows a wait for a person.
   The ADR of the code pull request settles in its state table how the hub stores this wait.
+- [ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md) section 4 carries out the part of the attention record: `blocked/model_retry` while a continuation is due, `needs_decision/model_refused` once nothing continues the turn, and `stop.continues` by the reason.
 
 The records `working/subagents` for a subagent on its way and `working/operation` for an operation that only waits ("Consequences for existing consumers", rule 5) are waits for the same reason.
 

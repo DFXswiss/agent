@@ -12,7 +12,7 @@ owner names (the verified profile events) and, for the reasons `question` and `a
 &ref=`), opened only after the reader checks (device author, kind rule, signature) and only when its body names that
 operation and the asking type. Items that do not fit the API shape are left out and counted (`unverified`). An entry
 carries the hub's `wait_until` (ADR-081 section 5: `blocked/quota_wait`, `needs_decision/quota_choice` and, FIX-02
-amendment 2026-12-11, `model_retry` continue by themselves at that time; HOT-52, `github_wait` is
+amendment 2026-12-11, `blocked/model_retry` continue by themselves at that time; HOT-52, `github_wait` is
 checked again at that time, when it goes on by itself or is held again, ADR-1051 addendum of 2026-12-21; null
 otherwise, and from a hub of an older release). An entry names the task's main agent (`agent`: `<name>
 #<number>`, KOR-52, `agentnames`) and what the hub derives of the

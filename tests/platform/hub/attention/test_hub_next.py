@@ -85,7 +85,7 @@ def _next(record: Attention, task_state: str = "idle", **facts: Any) -> str | No
         # a stuck task needs somebody; its open pull request does not hide that
         (Attention("blocked", "session_failed"), "failed", {}, "person"),
         (Attention("blocked", "session_failed"), "failed", {"pull_open": True}, "person"),
-        (Attention("blocked", "model_refused"), "idle", {"pull_open": True}, "person"),
+        (Attention("needs_decision", "model_refused"), "idle", {"pull_open": True}, "person"),
         (Attention("done", "pull_checks_red"), "idle", {"pull_open": True}, "watches_pull"),
         (Attention("done", "pull_hub_merge"), "idle", {"pull_open": True}, "merges"),
         (Attention("done", "pull_person"), "idle", {"pull_open": True}, "person"),
@@ -110,21 +110,25 @@ def test_the_next_step_of_the_hub(
     assert _next(record, task_state, **facts) == expected
 
 
-@pytest.mark.parametrize(("field", "reason"), [("github_wait_until", "github_wait"), ("retry_until", "model_retry")])
-def test_a_wait_beside_something_that_works_is_work_and_alone_a_wait(field: str, reason: str) -> None:
-    """KONZEPT E-106: category, state word, overview, situation, task state and next step tell the same."""
+@pytest.mark.parametrize(
+    ("field", "reason", "beside"),
+    [("github_wait_until", "github_wait", "github_wait"), ("retry_until", "model_retry", "working")],
+)
+def test_a_wait_beside_something_that_works_is_work_and_alone_a_wait(field: str, reason: str, beside: str) -> None:
+    """KONZEPT E-106: category, state word, overview, situation, task state and next step tell the same. A task that
+    works beside a continuation shows its work (ADR-4686), one beside GitHub's quota names the wait."""
     working = ("working", "working", "working", "working", "working", "works")
     waiting = ("blocked", "paused", "no_agent", "paused", "noagent", "continues")
     for task_state, facts, expected in (
-        ("working", {"turn_runs": True}, working),
-        ("working", {"machine_runs": True}, working),
-        ("working", {}, waiting),
+        ("working", {"turn_runs": True, "main_working": True}, working),
         ("idle", {}, waiting),
     ):
         given: dict[str, Any] = {field: AT, **facts}
         inputs = Inputs(task_state, None, main_id=MAIN, main_state="idle", **given)
         record = derive(inputs)
-        assert (record.reason, record.wait_until, record.ref_kind) == (reason, AT, None)
+        named = reason if expected is waiting else beside
+        assert (record.reason, record.wait_until) == (named, AT if named == reason else None)
+        assert record.ref_kind is None
         shown = served(record.category, record.reason, owner=MAIN, ref_id=None)
         assert (
             record.category,
@@ -135,6 +139,14 @@ def test_a_wait_beside_something_that_works_is_work_and_alone_a_wait(field: str,
             hub_next(inputs, record),
         ) == expected
         assert ((record.category, record.reason) in QUIET_WAITS) is (expected is waiting)
+
+
+def test_an_action_that_waits_for_github_is_a_wait_also_while_the_task_counts_as_working() -> None:
+    """A machine that works beside the wait makes it work, the open action alone does not (ADR-4783)."""
+    for facts, category, step in (({}, "blocked", "continues"), ({"machine_runs": True}, "working", "works")):
+        inputs = Inputs("working", None, main_id=MAIN, main_state="idle", github_wait_until=AT, **facts)
+        record = derive(inputs)
+        assert (record.category, record.reason, hub_next(inputs, record)) == (category, "github_wait", step)
 
 
 def test_no_record_says_that_it_works_and_that_it_waits() -> None:
@@ -195,7 +207,7 @@ def test_a_standstill_after_work_begins_now_whatever_older_time_the_record_names
     """The stop of a turn that a test outlasted, and a step captured long ago that is opened again after it was closed:
     `since` is that older time, the standstill is not."""
     stopped = AT - timedelta(minutes=30)
-    outlasted = _store(STORED, Attention("blocked", "model_refused"), state_at=stopped)
+    outlasted = _store(STORED, Attention("needs_decision", "model_refused"), state_at=stopped)
     assert (outlasted.since, outlasted.stands_since, outlasted.cause_since) == (stopped, AT, AT)
     closed = replace(STORED, category="done", reason="closed", hub_next=None)
     captured = AT - timedelta(days=3)

@@ -75,7 +75,7 @@
       ]
     },
     "retry_at": {
-      "description": "ADR-4581 (contracts/changes/TASK-WORKS.md): the time the runner continues by itself the turn of a live session of the task that a model error ended, the earliest that has not passed at the hub's time of the answer; null without one. It is the time of the attention record model_retry, served whatever record wins: under a quota wait or a blocking operation the continuation is still due. Absent from an older hub",
+      "description": "ADR-4581 (contracts/changes/TASK-WORKS.md): the time the platform continues by itself the turn of a live session of the task that a model error ended, the earliest that has not passed at the hub's time of the answer; null without one. It is the time of the attention record blocked/model_retry, served whatever record wins: under a quota wait or a blocking operation the continuation is still due. Absent from an older hub",
       "anyOf": [
         {
           "$ref": "../common.json#/$defs/time"

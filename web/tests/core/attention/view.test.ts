@@ -66,11 +66,11 @@ describe('reasons and actions', () => {
       'attention.reason.github_wait',
     );
     // FIX-02 amendment 2026-12-11: the platform continues a turn a model rate limit ended by itself at that time
-    expect(reasonText('working', { reason: 'model_retry', wait_until: until }, options)).toEqual({
+    expect(reasonText('blocked', { reason: 'model_retry', wait_until: until }, options)).toEqual({
       key: 'attention.reason.model_retry.at',
       params: { time: '14:05' },
     });
-    expect(reasonText('working', { reason: 'model_retry', wait_until: null }, options).key).toBe(
+    expect(reasonText('blocked', { reason: 'model_retry', wait_until: null }, options).key).toBe(
       'attention.reason.model_retry',
     );
     // the same waits while nothing of the task works (ADR-4783): the same words under `blocked`

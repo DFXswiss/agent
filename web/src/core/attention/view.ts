@@ -34,6 +34,9 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'assigned',
     // its own pull requests are finished and wait for a person's merge (HOT-53); the entry names them (`PullLine`)
     'merge',
+    // the model provider refused the request that ended the agent's last turn and the platform does not go on (ADR-4581,
+    // ADR-4686): a person signs in again or writes; the "since" line names the time of the stop
+    'model_refused',
   ],
   blocked: [
     'session_failed',
@@ -59,9 +62,6 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the agent stopped with review work of a pull request it changed for the newest instruction unfinished, and the
     // platform's one wake did not finish it (ADR-1490): a person looks at the task
     'pulls_unfinished',
-    // the model provider refused the request that ended the agent's last turn and the platform continues nothing by
-    // itself (ADR-4581): a person looks at the task; the "since" line names the time of the stop
-    'model_refused',
     // a step the task waited for ended and the platform could not wake its agent for it (ADR-4685): a person looks at
     // the task; the next prompt starts the next turn
     'wake_undelivered',
@@ -72,8 +72,10 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the computer of the agent's session does not take the platform's reminder of an open pull request (ADR-1517
     // section 10): whether the agent still works is unknown; the "since" line names how long the computer is silent
     'pulls_unheard',
-    // the two waits below while nothing of the task works beside them (ADR-4783): paused, never "Running"
+    // an operation waits for GitHub's quota while nothing of the task works beside it (ADR-4783): paused, never "Running"
     'github_wait',
+    // the platform continues a turn a refusal of the model provider ended at a time (FIX-02): nothing works until then
+    // (KONZEPT E-106), so it is no "In progress"
     'model_retry',
     // the early-stop check found that the last turn ended with a question, an announced step or open work, and nothing
     // continued it (ADR-4681): the hub does not close the task
@@ -88,22 +90,11 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'files_unknown',
   ],
   // `github_wait`: an operation waits for the GitHub account's quota and is checked again at a time, when it goes on
-  // by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21);
-  // `model_retry`: the platform continues a turn a model rate limit or overload ended at a time (FIX-02); both stand
-  // here only while a turn or an operation of the task runs beside the wait (ADR-4783);
+  // by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21); it stands here only while a turn or an
+  // operation of the task runs beside the wait (ADR-4783);
   // `test_wait`, `subagent_wait`: nothing of the task works, and a test of it waits for its machine or a helper for its
   // start (ADR-4783)
-  working: [
-    'queued',
-    'starting',
-    'working',
-    'operation',
-    'subagents',
-    'github_wait',
-    'model_retry',
-    'test_wait',
-    'subagent_wait',
-  ],
+  working: ['queued', 'starting', 'working', 'operation', 'subagents', 'github_wait', 'test_wait', 'subagent_wait'],
   // `unstarted`: nobody started an agent on the task (HOT-53); `pull_*`: what the own pull request furthest from its
   // merge lacks when it does not wait for a person's merge (`agent_hub.attention.pulls`)
   done: ['idle', 'closed', 'unstarted', ...PULL_LACKS],

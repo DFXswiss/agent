@@ -12,26 +12,25 @@ a record is never selected, and a refresh of the same state writes nothing. A ba
 (`device_missing`, `device_unreachable`, `queued`), which change without a write to the task - and of the tasks whose
 record is `github_wait` or `model_retry` with a `wait_until` that has passed (HOT-52, FIX-02 amendment 2026-12-11: a
 runner restarted during the wait never reports its end, and nothing else is written when the time passes;
-`store.read_inputs_all` takes such a time as none). For the same reason it looks at every other open record whose next
-step a device decides (ADR-4783): one that goes on by itself or whose device is silent, one of a running operation (a
-test begins on its computer without a write to the task), and one of a working task with a session on a device that went
-offline or was retired. A task that waits for model quota or is held by the urgency rule is not among them: every change
-of those waits writes to its record. What works beside such a wait, beside a question or beside a refused operation
-changes without a write too, and with it `stands_since`: so it also looks at every record that names no work while
-something works, and at every record of a standstill whose task has a running operation or a session with a turn.
-A changed record is
-announced like any refresh (frame, notification after the commit); an unchanged one writes nothing. Each task
-has its own short transaction (the refresh holds the global audit lock), and the backfill batches are small for the
-same reason. It also re-derives, once, the `done/idle` records of tasks that never had a session: a release before
-HOT-53 stage 2 derived `done/idle` for them, now `done/unstarted` (the select finds none once they are re-derived).
-Then it follows the pull requests of the idle tasks: a review, a check, a conflict or the hub's decision changes what
-they lack (`agent_hub.attention.pulls`) without a write to the task. It reads that for every idle task with an open link
-whose record rule 6 made, `PULLED` tasks per statement and every link of each of them, page by page, and re-derives only
-the tasks whose record names something else, so a pass without a change takes no lock and writes nothing, and a record
-is at most one pass behind the hub's state. A refresh reads a bounded number of links, so the job hands it what it
-found.
-Last it books the tasks whose agent reported them done while something was still open, once nothing is
-(`agent_hub.tasks.completion.recheck_reports`, HOT-53): a late pull-request link, a captured task a person completed.
+`store.read_inputs_all` takes such a time as none, that of a continuation after `RETRY_STARTS_S`). For the same reason
+it looks at every other open record whose next step a device decides (ADR-4783): one that goes on by itself or whose
+device is silent, one of a running operation (a test begins on its computer without a write to the task), and one of a
+working task with a session on a device that went offline or was retired. A task that waits for model quota or is held
+by the urgency rule is not among them: every change of those waits writes to its record. What works beside such a wait,
+beside a question or beside a refused operation changes without a write too, and with it `stands_since`: so it also
+looks at every record that names no work while something works, and at every record of a standstill whose task has a
+running operation or a session with a turn. A changed record is announced like any refresh (frame, notification after
+the commit); an unchanged one writes nothing. Each task has its own short transaction (the refresh holds the global
+audit lock), and the backfill batches are small for the same reason. It also re-derives, once, the `done/idle` records
+of tasks that never had a session: a release before HOT-53 stage 2 derived `done/idle` for them, now `done/unstarted`
+(the select finds none once they are re-derived). Then it follows the pull requests of the idle tasks: a review, a
+check, a conflict or the hub's decision changes what they lack (`agent_hub.attention.pulls`) without a write to the
+task. It reads that for every idle task with an open link whose record rule 6 made, `PULLED` tasks per statement and
+every link of each of them, page by page, and re-derives only the tasks whose record names something else, so a pass
+without a change takes no lock and writes nothing, and a record is at most one pass behind the hub's state. A refresh
+reads a bounded number of links, so the job hands it what it found. Last it books the tasks whose agent reported them
+done while something was still open, once nothing is (`agent_hub.tasks.completion.recheck_reports`, HOT-53): a late
+pull-request link, a captured task a person completed.
 
 Both parts look first without a lock (`store.moved`, `completion.report_holds`) and take the global audit lock only for
 a task they would change, each wait for it bounded and a refused one repeated soon (`agent_hub.jobs.turns`, ADR-4716
@@ -134,6 +133,8 @@ _RECHECK = (
     " UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.stands_since IS NOT NULL"
     " AND EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = a.task_id AND s.state = 'working'"
     " AND s.state NOT IN ('stopped', 'failed'))"
+    # stored by a release before ADR-4686 moved the reason to `needs_decision`
+    " UNION SELECT a.task_id FROM hub.task_attention a WHERE a.category = 'blocked' AND a.reason = 'model_refused'"
     f" UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason = '{PULLS_UNFINISHED[1]}'"
     " AND EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.task_id = a.task_id AND o.kind = 'limit')"
     f" AND NOT ({limited('a.task_id', store.person_input('a.task_id'))})"
@@ -141,7 +142,10 @@ _RECHECK = (
     f" AND {silent('a.task_id', 'a.ref_id')} IS NULL"
     " ORDER BY 1"
 )
-"""Among them the records that say the wakes of a pull request are used up after that pull request ended or somebody
+"""The records time alone moves (module docstring), and those stored as `blocked/model_refused` before that stop became
+a wait for a person (ADR-4686).
+
+Among them the records that say the wakes of a pull request are used up after that pull request ended or somebody
 moved on (`agent_hub.openpulls.wakes.limited`): nothing else is written to the task when its pull request is closed. A
 record of the supervision alone (ADR-1490), whose task has no order `limit`, is none of them. And the records of a
 silent device whose silence ended (`agent_hub.openpulls.wakes.silent`)."""

@@ -40,7 +40,9 @@ never stop, suspend, read or report it.
   when the retry is given up, the child's device ends the turn with its end mark and fails the child. The turn is
   closed and the parent pinged `subagent.finished` with the ping ID of the instruction only once that end settled
   (`tick`, `_settled`): the outputs of the turn's last message may follow its end, as transcript records follow the
-  end of a local child's turn. Until then `get_subagent_result` (`view`) answers the turn as running; then like for a
+  end of a local child's turn. Until then `get_subagent_result` (`view`) answers the turn as running, but a child the
+  hub lists `idle` or `suspended` before that end mark as `idle` with the cause and the beginning of the `wait` the hub
+  names, and as `unknown` without one (ADR-4686, `retries.rests_elsewhere`); after the end settled like for a
   local child, the final text opened from the kept outputs of that turn: its last message by the child's own order
   and below the turn ceiling the end mark names, kept on the instruction when the turn closed (`turn_message`,
   `instructions.result_message`), so a turn a person typed into the child's pane, during the turn or afterwards, is
@@ -1097,6 +1099,9 @@ class Remote:
                 answer: dict[str, Any] = {"session_id": child.session_id, "state": state}
                 if newest is not None:
                     answer["instruction_id"] = newest.operation_id
+                if child.state in retries.RESTING and not await self._end_seen(conn, child, newest):
+                    # it rests while its instruction is open: what it waits for, as the hub lists it (ADR-4686)
+                    return await retries.rests_elsewhere(conn, caller, answer, child.state, entry)
                 # an attempt that waits for a device after a refusal for capacity says so (SUBAGENT-RETRY)
                 waiting = code if state == "requested" else None
                 return await retries.explained(conn, caller, answer, waiting, waiting=True)
@@ -1107,6 +1112,13 @@ class Remote:
                 "finished_at": time_text(newest.ended_at.timestamp()),
                 "instruction_id": newest.operation_id,
             }
+
+    async def _end_seen(
+        self, conn: AsyncConnection[Any], child: RemoteChild, newest: instructions.Instruction | None
+    ) -> bool:
+        """Whether the end mark of the newest instruction's turn arrived: the turn is over and only its last outputs
+        may still come (`_settled`), so `view` answers it as running until then."""
+        return newest is not None and await turn_end_of(conn, child.session_id, newest.operation_id) is not None
 
     async def _ended_view(
         self, conn: AsyncConnection[Any], child: RemoteChild, newest: instructions.Instruction | None

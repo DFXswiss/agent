@@ -984,6 +984,118 @@ def test_diagnose_says_of_a_standing_task_what_its_record_says(
     assert tool.run("diagnose", "--task", task_id)[1]["findings"][-1]["reason"] == "task_running"
 
 
+REFUSED_TASK = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+RETRY_AT = "2026-12-31T12:10:00.000Z"
+
+
+@pytest.mark.parametrize(
+    ("stop", "child", "record", "reason", "cause", "step"),
+    [
+        # the next try is planned: the task waits and does not work
+        (
+            "model_rate_limit",
+            None,
+            {"category": "blocked", "reason": "model_retry", "wait_until": RETRY_AT},
+            "task_continues",
+            "model_rate_limit",
+            "continues it by itself",
+        ),
+        # the computer that continues it is silent: nobody knows whether it goes on (ADR-4783)
+        (
+            "model_rate_limit",
+            None,
+            {"category": "blocked", "reason": "model_retry", "wait_until": RETRY_AT, "hub_next": "unknown"},
+            "task_unknown",
+            None,
+            "does not know",
+        ),
+        # nothing continues it: a person has the next step, by the cause
+        (
+            "model_authentication_failed",
+            None,
+            {"category": "needs_decision", "reason": "model_refused"},
+            "task_needs_person",
+            "model_authentication_failed",
+            "signs in to it again",
+        ),
+        (
+            "model_billing_error",
+            None,
+            {"category": "needs_decision", "reason": "model_refused"},
+            "task_needs_person",
+            "model_billing_error",
+            "Add credit",
+        ),
+        (
+            "model_overloaded",
+            None,
+            {"category": "needs_decision", "reason": "model_refused"},
+            "task_needs_person",
+            "model_overloaded",
+            "write to the task",
+        ),
+        # a subagent's turn was refused: the record says it, the task's own row does not
+        (
+            None,
+            "model_overloaded",
+            {"category": "blocked", "reason": "model_retry", "wait_until": RETRY_AT},
+            "task_continues",
+            "model_overloaded",
+            "continues it by itself",
+        ),
+        # its credential was deleted afterwards: the missing access holds it, not the refusal before
+        (
+            "model_rate_limit",
+            "model_rate_limit",
+            {"category": "blocked", "reason": "model_access_missing"},
+            "task_needs_person",
+            "model_access_unavailable",
+            "No model access serves",
+        ),
+        # its computer is silent: unknown whether the turn goes on, so no person is asked to continue it
+        (
+            "model_rate_limit",
+            None,
+            {"category": "blocked", "reason": "pulls_unheard"},
+            "pulls_unheard",
+            None,
+            "Unknown whether",
+        ),
+        # an idle task that no refusal ended, and a record of another task, change nothing
+        (None, None, {"category": "done", "reason": "idle"}, "task_running", None, "nothing to do"),
+        (None, None, {"task_id": "other", "reason": "model_refused"}, "task_running", None, "nothing to do"),
+    ],
+)
+def test_diagnose_a_task_the_model_provider_refused(
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    *,
+    stop: str | None,
+    child: str | None,
+    record: dict[str, Any],
+    reason: str,
+    cause: str | None,
+    step: str,
+) -> None:
+    """ADR-4686, KONZEPT E-106: a wait is never presented as work, so diagnose names the cause and the next step."""
+    main = {"state": "idle", "created_at": "2026-12-31T10:00:00.000Z", "state_reason": stop}
+    children = [{**main, "created_at": "2026-12-31T11:00:00.000Z", "state_reason": child}] if child else []
+    hub.tasks[REFUSED_TASK] = {
+        "task": {"task_id": REFUSED_TASK, "state": "idle", "state_reason": stop},
+        "attention": {"task_id": REFUSED_TASK, **record},
+        "sessions": [{"session": session, "transitions": []} for session in [main, *children]],
+        "transitions": [],
+    }
+    document = tool.run("diagnose", "--task", REFUSED_TASK)[1]
+    found = document["findings"][-1]
+    assert (found["reason"], found.get("cause")) == (reason, cause)
+    assert step in found["next"]
+    assert found.get("retry_at") == (RETRY_AT if reason == "task_continues" else None)
+    if reason != "task_running":
+        assert document["healthy"] is False
+
+
 def test_diagnose_unknown_task_and_no_org(tool: Tool, hub: HubFake) -> None:
     user = hub.add_user(private_org=False)
     pair_user(tool, hub, user)

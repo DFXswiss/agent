@@ -445,7 +445,8 @@ SPEC_ATTENTION = {
     "needs_decision": (
         "since_asc",
         # ADR-351 (assigned), HOT-53 (merge)
-        "question approval connection_missing credit_empty device_missing quota_choice assigned merge",
+        "question approval connection_missing credit_empty device_missing quota_choice assigned merge"
+        " model_refused",  # ADR-4581; ADR-4686: it waits for a person (before: blocked)
     ),
     "blocked": (
         "since_desc",
@@ -458,16 +459,16 @@ SPEC_ATTENTION = {
         " conflict_untold"  # ADR-608 amendment of 2026-12-12
         " urgency_hold"  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
         " pulls_unfinished"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
-        " model_refused"  # ADR-4581 (contracts/changes/TASK-WORKS.md)
         " wake_undelivered wake_pending wake_unknown"  # ADR-4685 (contracts/changes/STEP-WAKE.md)
         " pulls_unheard"  # ADR-1517 section 10 (contracts/changes/ADR-1517.md)
-        " github_wait model_retry"  # ADR-4783: while nothing of the task works beside the wait
+        " github_wait"  # ADR-4783: while nothing of the task works beside the wait
+        " model_retry"  # ADR-4686: a wait is no work (before: working; contracts/changes/ADR-4686.md)
         " ended_early end_unchecked"  # ADR-4681 section 7 (contracts/changes/ADR-4681-delivered-tasks.md)
         " result_unread pull_missing terminal_open files_unsaved files_unknown",  # ADR-4681 sections 2 and 8
     ),
     "working": (
         "since_desc",
-        "queued starting working operation subagents github_wait model_retry"  # HOT-52, FIX-02
+        "queued starting working operation subagents github_wait"  # HOT-52
         " test_wait subagent_wait",  # ADR-4783: what the task waits for while nothing of it works
     ),
     "done": (
@@ -732,6 +733,9 @@ ADR1316_P9B_AUDIT = "session.moved_target session.target_moved"
 EARLY_STOP_AUDIT = "session.early_stop session.stopped_early"
 """The hub decided a case of the early-stop check, or a device reported its continuation delivered or an early stop
 (#2194, contracts/changes/EARLY-STOP.md)."""
+ADR4686_AUDIT = "session.model_wake"
+"""The hub planned, a device delivered or the hub gave up a continuation after a refusal of the model provider
+(contracts/changes/ADR-4686.md)."""
 ADR4681_AUDIT = "session.turn_checked session.rest"
 """A device reported what it proved about a main session at rest (ADR-4681, contracts/changes/ADR-4681-session-rest.md):
 its guest checked the end of the turn; whether git holds its files and whether a terminal is attached."""
@@ -808,6 +812,9 @@ task to merge after Review 1, or took it back; the two reads come from INDEX.jso
 MERGE_OWNERS_AUDIT = "org.merge_owner"
 """ADR-695, addendum of 2026-12-28 (contracts/changes/ORG-MERGE-OWNERS.md): an admin changed whether the hub merges the
 finished pull requests of a person at once; the read comes from INDEX.json."""
+ADR4753_AUDIT = "ops.log_access"
+"""The log store answers the hub's login otherwise than before (ADR-4753, contracts/changes/platform-operations.md); the
+read comes from INDEX.json."""
 ADR4767_AUDIT = "pr.rules_release"
 """An admin of a repository released one pull request that changes rules documents alone (ADR-4767,
 contracts/changes/ADR-4767.md)."""
