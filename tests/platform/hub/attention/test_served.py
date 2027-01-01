@@ -102,7 +102,6 @@ BY_RECORD = {
     "blocked/pulls_unheard": "unknown",  # ADR-1517 section 10: a silent device, so nobody knows that the agent failed
     # ADR-4783: a wait stands here while nothing of the task works, and under `working` while something does
     "blocked/github_wait": "paused",
-    "blocked/model_retry": "paused",
     "blocked/wake_undelivered": "failed",  # ADR-4685: a step ended, but the hub could not wake the agent for it
     "blocked/wake_pending": "paused",  # KONZEPT E-106: a step ended, the agent is being woken - no work and no end
     "blocked/wake_unknown": "paused",  # the same while its device is away: never working

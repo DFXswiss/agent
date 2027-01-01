@@ -143,8 +143,8 @@ def test_a_wait_beside_something_that_works_is_work_and_alone_a_wait(field: str,
 
 def test_an_action_that_waits_for_github_is_a_wait_also_while_the_task_counts_as_working() -> None:
     """A machine that works beside the wait makes it work, the open action alone does not (ADR-4783)."""
-    for facts, category, step in (({}, "blocked", "continues"), ({"machine_runs": True}, "working", "works")):
-        inputs = Inputs("working", None, main_id=MAIN, main_state="idle", github_wait_until=AT, **facts)
+    for runs, category, step in ((False, "blocked", "continues"), (True, "working", "works")):
+        inputs = Inputs("working", None, main_id=MAIN, main_state="idle", github_wait_until=AT, machine_runs=runs)
         record = derive(inputs)
         assert (record.category, record.reason, hub_next(inputs, record)) == (category, "github_wait", step)
 

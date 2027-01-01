@@ -462,6 +462,8 @@
         "subagents_total": 0,
         "subagents_active": 0,
         "updated_at": "2026-11-21T12:00:00.000Z",
+        "hub_next": "person",
+        "stands_since": "2026-11-21T12:00:00.000Z",
         "agent_state": "unknown",
         "since_kind": "unknown",
         "overview": "no_agent",
@@ -551,7 +553,7 @@
     },
     {
       "task": {
-        "task_id": "01930024-0000-7000-8000-000000000024",
+        "task_id": "01930025-0000-7000-8000-000000000025",
         "org_id": "01930001-0000-7000-8000-000000000001",
         "wg_id": "01930002-0000-7000-8000-000000000002",
         "owner_id": "0193000a-0000-7000-8000-00000000000a",
@@ -561,17 +563,17 @@
         "state_at": "2026-11-21T12:00:00.000Z",
         "last_activity_at": "2026-11-21T12:00:00.000Z",
         "closed_at": null,
-        "main_session_id": "01930044-0000-7000-8000-000000000044",
+        "main_session_id": "01930045-0000-7000-8000-000000000045",
         "title_event_id": null,
         "pr_links": 1,
         "pr_open": 1
       },
       "attention": {
-        "task_id": "01930024-0000-7000-8000-000000000024",
+        "task_id": "01930025-0000-7000-8000-000000000025",
         "category": "blocked",
         "reason": "pulls_unheard",
         "ref_kind": "session",
-        "ref_id": "01930044-0000-7000-8000-000000000044",
+        "ref_id": "01930045-0000-7000-8000-000000000045",
         "since": "2026-11-21T12:00:00.000Z",
         "seq": 1,
         "subagents_total": 0,
