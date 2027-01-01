@@ -223,8 +223,9 @@ function OwnAll() {
   const items = own?.items;
   // a list some of which is not read shows its rows, but neither their number nor "no subscription"
   const whole = state.kind === 'ready' && state.found.whole;
-  // once it was whole its rows stay while it is read again, so they keep the order by name as well; one that is new
-  // since then stands behind them until the list is whole again (state derived during render)
+  // once it was whole its rows stay while it is read again, so they keep their places by name as well, also one whose
+  // address changed; one that is new since then stands behind them until the list is whole again (state derived during
+  // render)
   const [last, setLast] = useState<readonly Subscription[] | null>(null);
   if (whole && items !== undefined && items !== last) setLast(items);
   // a row that could not be read stands in the list with its number; the way to try again stands above it
@@ -236,11 +237,13 @@ function OwnAll() {
   );
   const sorts = useMemo<readonly SortDef<Managed>[]>(() => {
     // titled by the address, as the rows are; over the whole list, which reads its parts by itself
-    const listed = new Set((last ?? []).map((item) => item.id));
-    const fresh = ({ item }: Managed): boolean => !listed.has(item.id);
+    const placed = new Map((last ?? []).map((item) => [item.id, item]));
     const byName = (a: Managed, b: Managed): number => byTitle(a.item, b.item, locale);
-    const known = (a: Managed, b: Managed): number =>
-      Number(fresh(a)) - Number(fresh(b)) || (fresh(a) ? 0 : byName(a, b));
+    const known = (a: Managed, b: Managed): number => {
+      const [first, second] = [placed.get(a.item.id), placed.get(b.item.id)];
+      if (first === undefined || second === undefined) return Number(first === undefined) - Number(second === undefined);
+      return byTitle(first, second, locale);
+    };
     return [
       { id: 'attention', label: t('subscription-login.sort.attention'), compare: (a, b) => attention(a.item, b.item) },
       { id: 'name', label: t('subscription-login.sort.name'), compare: last === null ? ofWhole(byName) : known },
