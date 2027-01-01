@@ -1123,7 +1123,7 @@ def test_the_hub_before_the_held_header_forgets_a_terminal_it_stored(ops: Ops, o
     today = pending.unsaved_sql("t.id")
     head, cut, tail = today.partition(" OR (pu.terminal_attaches IS NOT NULL")
     _, end, order = tail.partition(" IS NOT TRUE)")
-    assert cut and end
+    assert "" not in (cut, end)
     before = f"{head} OR pu.terminal_attaches > COALESCE(pu.rest_attaches, 0){order}"
     words = [ops.desk.rows(f"SELECT {rule} FROM hub.task t WHERE t.id = %s", task) for rule in (before, today)]
     assert words == [[(None,)], [("terminal_open",)]]
