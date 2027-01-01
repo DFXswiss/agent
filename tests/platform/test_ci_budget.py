@@ -106,6 +106,8 @@ it starts, decides that the run does not need its work and ends within seconds. 
 def push_web(event: str) -> tuple[int, str]:
     """The figure of the part `web` on a push to `event`: the longest of its measured runs, with its run."""
     return max(PUSH_WEB_RUNS[event], key=lambda measured: measured[0])
+
+
 WEB_ESTIMATE: tuple[tuple[str, int, str], ...] = (
     ("the longest job `web checks` on a runner of its own", 169, "51618189195"),
     ("the longest job `release build` on a runner of its own, with the launcher check", 153, "51644832146"),
@@ -199,10 +201,10 @@ ESTIMATES: dict[tuple[str, tuple[str, str]], int] = {
     **{(event, (CHECK, BEGIN)): BEGIN_ESTIMATE for event in ("pull_request", *PLATFORM_BASIS)},
 }
 """Every estimate of `INVENTORY` by event and job, with its figure; no other figure is an estimate. Besides the new job
-`begin` only the pushes to develop, staging and main keep estimates, for the jobs whose push runs since ADR-2775 this file
-has not taken in yet; the part `web` of a push is measured (`PUSH_WEB_RUNS`). The pull request update is measured cold (`COLD_UPDATE`) and warm
-(`WARM_UPDATE`, the run of the next head of the branch of ADR-2775; docs/ci-runner-budget.md,
-"Warm pull request update")."""
+`begin` only the pushes to develop, staging and main keep estimates, for the jobs whose push runs since ADR-2775 this
+file has not taken in yet; the part `web` of a push is measured (`PUSH_WEB_RUNS`). The pull request update is measured
+cold (`COLD_UPDATE`) and warm (`WARM_UPDATE`, the run of the next head of the branch of ADR-2775;
+docs/ci-runner-budget.md, "Warm pull request update")."""
 SKIPPED = "skipped"
 """A run whose job its condition skips (or a canceller, whose job takes no runner): 0 s."""
 INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
