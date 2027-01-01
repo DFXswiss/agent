@@ -2,7 +2,8 @@
 base is taken in": a push or a conflict order on its branch, the place of another base merge, a new head or a read of
 the base), or for the hub's facts of a merge it may hide (`executor.WAITING`).
 
-The executor says so when it puts such a request back (`waits`), and so does a cancel that stops one (`requests`).
+The executor says so when it puts such a request back (`waits`), and so does a cancel that stops one, after its commit
+(`routes`).
 Whatever may end the wait says `moved` after its commit: the end of an operation or of a conflict order
 (`agent_hub.merging.signals`), an event of a pull request (`agent_hub.pulls.told`), new facts of a head
 (`agent_hub.automerge.hubfacts`), the merge commit the mirror stored (`agent_hub.automerge.mergestore`) and the executor
@@ -41,15 +42,21 @@ _began: list[float | None] = [None]
 _asked: list[float] = [_NEVER]
 _news: list[bool] = [False]
 """Whether something moved since the last pass asked (`news`)."""
+_told: list[int] = [0]
+"""How often `waits` was said."""
+_seen: list[int] = [0]
+"""`_told` as the last pass began to ask the database (`asks`): one said since may be missing in its answer."""
 
 
 def waits() -> None:
     """A request waits now."""
+    _told[0] += 1
     _until[0] = _monotonic() + KEPT_SECONDS
 
 
 def asks() -> bool:
     """Whether this pass asks the database if a request waits (module docstring)."""
+    _seen[0] = _told[0]
     began, now = _began[0], _monotonic()
     if _until[0] > 0.0 or began is None:
         return True
@@ -57,11 +64,14 @@ def asks() -> bool:
 
 
 def learn(waiting: bool) -> None:
-    """What the database answered."""
+    """What the database answered. A wait said since this pass asked (`asks`) stays, whatever the answer: its commit may
+    have come after the read."""
     _asked[0] = _monotonic()
     if _began[0] is None:
         _began[0] = _asked[0]
     _until[0] = _asked[0] + KEPT_SECONDS if waiting else 0.0
+    if _told[0] != _seen[0]:  # looked at last, so one said right now is never erased
+        _until[0] = _asked[0] + KEPT_SECONDS
 
 
 def clear() -> None:
