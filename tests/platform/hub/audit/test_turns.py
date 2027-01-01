@@ -22,7 +22,8 @@ from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.lock_waits import LIMIT, STEP
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.outbox.conftest import desk, fleet, fresh_chains, fresh_state, outbox, published, world
-from tests.platform.hub.outbox.support import Outbox
+from tests.platform.hub.outbox.support import Outbox, item
+from tests.platform.hub.outbox.test_job_memory import job
 
 __all__ = ["desk", "fleet", "fresh_chains", "fresh_state", "outbox", "published", "world"]
 
@@ -111,6 +112,76 @@ def test_a_failure_is_the_calls_answer_and_ends_its_turn() -> None:
         return await found.run(lambda: "next")
 
     assert asyncio.run(scene()) == "next"
+
+
+def test_what_follows_the_work_of_a_cancelled_call_runs_all_the_same() -> None:
+    """Also of a call that still waited for its turn: its transaction runs later, and its frames go out with it."""
+    found = turns.Turns(1)
+    begun, free = threading.Event(), threading.Event()
+    sent: list[str] = []
+
+    def work() -> None:
+        begun.set()
+        free.wait(LIMIT)
+
+    async def call(name: str) -> None:
+        await found.run(work)
+        sent.append(name)
+
+    async def scene() -> None:
+        calls = [asyncio.create_task(turns.kept(call(name))) for name in ("running", "queued")]
+        await asyncio.to_thread(begun.wait, LIMIT)
+        for one in calls:
+            one.cancel()
+        assert [type(end) for end in await asyncio.gather(*calls, return_exceptions=True)] == [
+            asyncio.CancelledError
+        ] * 2
+        assert sent == []
+        free.set()
+        until = time.monotonic() + LIMIT
+        while len(sent) < 2:
+            assert time.monotonic() < until, sent
+            await asyncio.sleep(STEP)
+
+    asyncio.run(scene())
+    assert sent == ["running", "queued"]
+    assert not turns._KEPT
+
+
+def test_the_turns_of_an_ended_loop_are_dropped() -> None:
+    found = turns.Turns(1)
+
+    async def scene() -> None:
+        await asyncio.gather(*(found.run(lambda: time.sleep(STEP)) for _ in range(2)))  # one waits: bound to the loop
+
+    for _ in range(3):
+        asyncio.run(scene())
+    assert len(found._loops) == 1
+
+
+def test_a_push_takes_a_turn_when_one_of_its_items_may_take_the_audit_lock(
+    outbox: Outbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, session = outbox.session()
+    status = outbox.scene.wg_event(outbox.device, "session.status", task=task, session=session)
+    asked: list[None] = []
+    run = turns.PUSHES.run
+
+    async def counted(work: Callable[[], Any]) -> Any:
+        asked.append(None)
+        return await run(work)
+
+    monkeypatch.setattr(turns.PUSHES, "run", counted)
+    pushes = [
+        ([outbox.output(1, session), outbox.usage(2, session)], 0),  # measurements and output wait for no lock
+        ([outbox.event(3, status)], 1),  # an event with an audit row of its own, no report beside it
+        ([outbox.usage(4, session), outbox.transition(5, session, "idle")], 1),
+        ([item(6, "job_memory", job(session))], 0),
+    ]
+    for items, expected in pushes:
+        asked.clear()
+        assert {found[1] for found in outbox.statuses(*items)} == {"ok"}
+        assert len(asked) == expected
 
 
 def test_the_turns_leave_half_of_the_device_pool() -> None:

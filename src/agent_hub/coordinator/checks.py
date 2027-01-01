@@ -129,8 +129,8 @@ async def kinds(
     run without an ID is not listed (it stays red and is never re-run)."""
     found: dict[int, str] = {}
     for run in runs:
-        ident = run.get("id")
-        if not failed(run) or run.get("name") in verdicts or not isinstance(ident, int):
+        ident = checks.github_id(run.get("id"))
+        if not failed(run) or run.get("name") in verdicts or ident is None:
             continue
         found[ident] = UNREAD if len(found) >= READS else _retry_kind(await annotations_of(read, repo, ident), head)
     return found
@@ -181,7 +181,7 @@ async def ended_outside(
         for run in runs
         if run.get("conclusion") in ("cancelled", "failure", "startup_failure")
         and run.get("name") not in verdicts
-        and isinstance(run.get("id"), int)
+        and checks.github_id(run.get("id")) is not None
     ]
     limited: list[int] = []
     lost: list[int] = []
@@ -211,9 +211,9 @@ async def _workflow_runs(read: Any, repo: str, head: str) -> list[dict[str, Any]
 
 
 def _number(value: object) -> int | None:
-    """An ID or the number of an attempt as GitHub names it, a whole number above zero; None for any other value, also
-    for the suite of a check run that names one out of form (`hubfacts.ODD_SUITE`), which belongs to no workflow run."""
-    return value if type(value) is int and value > 0 else None
+    """An ID or the number of an attempt as GitHub names it (`checks.github_id`); None for any other value, also for the
+    suite of a check run that names one out of form (`hubfacts.ODD_SUITE`), which belongs to no workflow run."""
+    return checks.github_id(value)
 
 
 async def rerun(
@@ -229,6 +229,9 @@ async def rerun(
         suites.add(suite)
     workflow = await _workflow_runs(read, repo, head)
     if workflow is None:
+        return [], False
+    named = [item["check_suite_id"] for item in workflow if item.get("check_suite_id") is not None]
+    if any(_number(suite) is None for suite in named):  # such a run may be a second one of any suite
         return [], False
     found: dict[int, int] = {}
     going = False

@@ -508,7 +508,7 @@ FIX_CHECKS_STEPS = (
     "1. A check of this head failed: read the failed jobs with github.get_job_logs for the pull request. When no check"
     f" on GitHub is red, or {HEAVY_ROWS} alone, look first at the test runs this change ignores: the hub refuses one"
     " whose time lies too far ahead, or whose entry names a task that is closed, missing or this pull request's own."
-    " Name a task that may repair it, or the overrun of 100 ms when the run is red for that alone, as your rules say,"
+    " Name a task that may repair it, or the overrun of a maximum when a run is red for that alone, as your rules say,"
     " or take the ignored time back.",
     BASE_STEP,
     ROWS_STEP,

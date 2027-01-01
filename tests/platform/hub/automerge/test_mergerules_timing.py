@@ -1,8 +1,8 @@
 """U-HUB-automerge (timing, ADR-1153, amendment of 2026-12-26; ADR-1191 sections 1 and 2, rule E-87): `GET` and `PUT
-/v1/orgs/{org}/merge-rules` answer every single call within 100 ms in the hub's process, and every database statement of
-them stays within 100 ms, for an organization at both bounds - `STORED_MAX` rules and `REPOS_MAX` listed repositories -
-beside 50,000 rules of other organizations; the saves also while another transaction holds the global audit lock again
-and again.
+/v1/orgs/{org}/merge-rules` answer every single call within the maximum in the hub's process, and every database
+statement of them stays within the maximum, for an organization at both bounds - `STORED_MAX` rules and `REPOS_MAX`
+listed repositories - beside 50,000 rules of other organizations; the saves also while another transaction holds the
+global audit lock again and again.
 
 Each call is measured by the auto-fix timing test's timer around the hub app's whole ASGI stack (`Timer`), each
 statement by the hub's own figures (`agent_hub.http.timing.TIMINGS`, a fresh instance for the test): its largest single
@@ -50,7 +50,7 @@ SELECT gen_random_uuid(), 'example-org/repo-' || i, 'develop', 'review1', 'admin
 
 
 @pytest.mark.timing
-def test_the_routes_of_the_merge_rules_stay_below_100_ms(
+def test_the_routes_of_the_merge_rules_stay_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client

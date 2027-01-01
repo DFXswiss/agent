@@ -241,7 +241,7 @@ def tried(connection: Connection) -> None:
 TRY_WAIT_MS = 50
 """The longest wait for a lock in a transaction that places without the audit lock - the placement lock itself in
 `lock_alone`, any other lock after `try_alone`: the hub's usual bound of a lock wait
-(`agent_hub.autofix.store.LOCK_WAIT_MS`), so a request keeps its own bound of 100 ms (ADR-1191). A wait ends later than
+(`agent_hub.autofix.store.LOCK_WAIT_MS`), so a request keeps its own maximum (ADR-1191). A wait ends later than
 its bound when the server wakes up late: with 80 ms (`audit.chain.BRIEF_WAIT_MS`) `lock_alone` took up to 91.4 ms."""
 _TRY_ALONE = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s), pg_catalog.set_config('lock_timeout', %s, true)"
 

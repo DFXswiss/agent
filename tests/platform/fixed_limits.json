@@ -1218,6 +1218,9 @@
    "MAX_BUCKETS": "rate",
    "MAX_STREAMS_PER_USER": "open"
   },
+  "src/agent_hub/http/maximum_table.py": {
+   "MAXIMA": "time"
+  },
   "src/agent_hub/http/readlog.py": {
    "MAX_KEYS": "answer"
   },
@@ -1227,7 +1230,8 @@
   },
   "src/agent_hub/http/timing.py": {
    "MAX_SHAPES": "answer",
-   "MAX_STATEMENT_KEYS": "answer"
+   "MAX_STATEMENT_KEYS": "answer",
+   "limit": "time"
   },
   "src/agent_hub/images/routes.py": {
    "max_bytes": "size"
@@ -1461,6 +1465,7 @@
    "AGENTS_MAX": "integer"
   },
   "src/agent_hub/openpulls/jobs.py": {
+   "PASS_LIMIT": "page",
    "SWEEP_LIMIT": "page"
   },
   "src/agent_hub/openpulls/wakes.py": {
@@ -1740,12 +1745,17 @@
    "SETTLE_MAX": "page",
    "UNREAD_MAX": "page"
   },
+  "src/agent_hub/pulls/list_entries.py": {
+   "DEFAULT_MAX_MS": "time",
+   "limits": "time"
+  },
   "src/agent_hub/pulls/lists.py": {
    "MAX_CORES": "integer",
    "MAX_DURATION": "integer",
    "MAX_ENTRY_BYTES": "size",
    "MAX_FILES": "answer",
-   "MAX_ROWS": "answer"
+   "MAX_ROWS": "answer",
+   "maximum": "time"
   },
   "src/agent_hub/pulls/overview.py": {
    "MAX_REPOS": "setting",
@@ -2721,11 +2731,17 @@
    "PATH_MAX": "size",
    "TREES_MAX": "size"
   },
+  "src/agent_runner/github/gitmirror_facts.py": {
+   "TICKET_MAX": "size"
+  },
   "src/agent_runner/github/gitsend.py": {
    "CONTENT_LIMIT": "size",
    "OFFER_LIMIT": "size",
    "REPORT_LIMIT": "size",
    "STALE_MAX": "answer"
+  },
+  "src/agent_runner/github/gitwhole.py": {
+   "LIMIT": "size"
   },
   "src/agent_runner/github/gitwire.py": {
    "MAX_PKT": "external",
@@ -4803,6 +4819,8 @@
    "/properties/runs/maxItems": "answer"
   },
   "contracts/api/measuring-runs.response.json": {
+   "/properties/given_up/properties/rows/items/properties/number/anyOf/0/maximum": "integer",
+   "/properties/given_up/properties/rows/maxItems": "answer",
    "/properties/nights/maxItems": "page",
    "/properties/repositories/maxItems": "answer",
    "/properties/runs/items/properties/number/anyOf/0/maximum": "integer",
@@ -4810,6 +4828,7 @@
    "/properties/setting/anyOf/0/properties/device_cores/maximum": "setting",
    "/properties/setting/anyOf/0/properties/device_vms/maximum": "setting",
    "/properties/setting/anyOf/0/properties/free_percent/maximum": "setting",
+   "/properties/setting/anyOf/0/properties/renew_hours/maximum": "setting",
    "/properties/setting/anyOf/0/properties/total_cores/maximum": "setting",
    "/properties/setting/anyOf/0/properties/total_vms/maximum": "setting"
   },
@@ -4817,6 +4836,7 @@
    "/properties/device_cores/maximum": "setting",
    "/properties/device_vms/maximum": "setting",
    "/properties/free_percent/maximum": "setting",
+   "/properties/renew_hours/maximum": "setting",
    "/properties/total_cores/maximum": "setting",
    "/properties/total_vms/maximum": "setting"
   },
@@ -4824,6 +4844,7 @@
    "/properties/device_cores/maximum": "setting",
    "/properties/device_vms/maximum": "setting",
    "/properties/free_percent/maximum": "setting",
+   "/properties/renew_hours/maximum": "setting",
    "/properties/total_cores/maximum": "setting",
    "/properties/total_vms/maximum": "setting"
   },
@@ -4978,8 +4999,8 @@
    "/$defs/metric_sample/properties/mem_alarms/maxItems": "answer",
    "/$defs/milestone/properties/reasons/maxItems": "answer",
    "/$defs/milestone_events/maxProperties": "page",
-   "/$defs/notification_detail/anyOf/23/properties/seq/maximum": "integer",
-   "/$defs/notification_detail/anyOf/25/properties/fields/maxItems": "answer",
+   "/$defs/notification_detail/anyOf/24/properties/seq/maximum": "integer",
+   "/$defs/notification_detail/anyOf/26/properties/fields/maxItems": "answer",
    "/$defs/one_subscription/properties/limits/maxItems": "page",
    "/$defs/one_subscription/properties/use/properties/orgs/maxItems": "open",
    "/$defs/operator_subscription/properties/free_percent/anyOf/0/maximum": "integer",
@@ -6464,10 +6485,14 @@
   "contracts/audit/mail.write.json": {
    "/properties/recipients/maximum": "answer"
   },
+  "contracts/audit/measuring_run.start.json": {
+   "/properties/rows/maximum": "integer"
+  },
   "contracts/audit/measuring_setting.set.json": {
    "/properties/device_cores/maximum": "setting",
    "/properties/device_vms/maximum": "setting",
    "/properties/free_percent/maximum": "setting",
+   "/properties/renew_hours/maximum": "setting",
    "/properties/total_cores/maximum": "setting",
    "/properties/total_vms/maximum": "setting"
   },

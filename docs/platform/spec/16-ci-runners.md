@@ -2578,7 +2578,7 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
    A row a device claimed stays as it is and is followed.
    Without a clear answer the area asks again, until the check's time limit and 15 minutes have passed, or 15 minutes after a cancel; then the check ends `error` (`vm_lost`), or `cancelled`, and never runs a second time.
    A hub that does not know this form is asked with the order again, and its row is followed.
-   No route takes or waits for the global audit lock (ADR-1191, the owner's rule that every request answers within 100 ms): the decisions are the job's, and the routes' write log rows wait for their place in the audit chain instead (`agent_hub.audit.readwait`).
+   No route takes or waits for the global audit lock (ADR-1191, the owner's rule that every request answers within the maximum of its endpoint): the decisions are the job's, and the routes' write log rows wait for their place in the audit chain instead (`agent_hub.audit.readwait`).
    The job takes the global audit lock nowhere either, since a decision appends no audit row: it waits at most 50 ms in the queue of the placement lock alone (`occupancy.lock_alone`, [ADR-2964](../adr/2964-a-placement-never-waits-for-the-audit-lock.md)) and leaves a step to the next round while another placement holds that lock.
 3. **Run**: The device it is placed on reads it in `ci_placements` of its desired state, opens it, checks that its link points to GitHub's codeload host, and runs the check in a fresh CI VM of scope `ci` exactly as step 5 does on the controller's device.
    The one difference: the CI VM downloads the head from that link itself, from inside the VM with the network it has for everything else (`curl` over HTTPS only, no redirect followed, at most 2 GiB; the link on the VM's stdin, `area.FETCH_SCRIPT`).
@@ -2615,6 +2615,8 @@ An administrator starts a run by hand; the hub of production also starts one per
 From 04:45 on a night without them gets its run all the same, which ends with the reason.
 The same job keeps, at any hour, every night that passed without a run of a measured repository in `hub.measuring_night` with its reason (`agent_hub.measuring.nights`), also for an organization without a setting and after an outage of the hub.
 A pass starts the runs first and records the nights afterwards, so a record that fails or is blocked takes no start away.
+Between the nights the job `measuring.renew` (every 300 s, `agent_hub.measuring.renewal`) starts a run of the rows of develop that would be too old within `renew_hours` of the setting, 24 at first: its VMs are placed, bounded and entered like those of every other run, and a row gets at most three such runs per expiry.
+From 04:45 on the night ends such a run and measures its rows with its own.
 
 1. **Placement**: the hub's job `measuring.place` (every 5 s, at most 20 VMs a round, `agent_hub.measuring.place`) places the waiting VMs, the one that enters results first, then the longest.
    Eligible are those of these devices that are online, announce `ci.measuring`, have a class that offers the cores and have room, in the order of ADR-1452; the free share stays free beside the VM.
@@ -2658,7 +2660,8 @@ A pass starts the runs first and records the nights afterwards, so a record that
    It runs the platform's program (`agent_runner.ci.measuring_program`), which knows no repository.
    `.agent/measuring.json` of the commit names the commands that prepare the VM (`setup`) and, per list, renew one row (`run`) and enter the results (`enter`, `file`).
    Every command gets the kind of the VM as `$KIND` and the measured commit as `$HEAD`; a `setup` whose runs compare files with the history fetches that itself, since the download holds none.
-   It also names how a line with a result begins (`line`) and what in it says that the result is bad (`fail`, or `milliseconds` above `over`).
+   It also names how a line with a result begins (`line`) and what in it says that the result is bad (`fail`, or `milliseconds` above the maximum).
+   That maximum is the one the endpoint's row names in the list (`max_ms`), else the one the line names (`maximum`), else the default of 500 ms (ADR-4525).
    A row without such a line has no result, and nothing runs twice.
    Around every endpoint the program times a fixed piece of work of its own.
    When that took more than twice its fastest, something else was at work on the device, and the value is left out as not finished.
@@ -2958,6 +2961,8 @@ The undecided result is `existing` to everybody, and this device's `result` colu
 every such operation is excluded: the row is then an ordinary creation, its link is sealed as created and its
 involvement (ADR-650) is `created`; both wait for it at most `ADOPTED_WAIT_S` (below) and say adopted after that.
 Where both sessions lost an answer, or the other one failed without a result, nobody is the creator.
+Such a find is judged again with every question, by two indexes of its own (`20270101080000_operation_creation`,
+`tests/platform/runner/github/test_creations_timing.py`).
 An adoption is registered
 `contexts.store.ADOPTED_WAIT_S` (the bound of "Late links" below, `ci.bounds.LINK_WAIT_S`, 30 minutes) after its
 operation at the earliest: the hub keeps the first link of a tag, and only the registering session may seal its body

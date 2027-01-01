@@ -49,7 +49,7 @@ Rule [E-105](../KONZEPT.md#e-105): where this document describes an interval or 
     Runners MUST verify (pinned hub key); browsers SHOULD.
     Streaming responses (SSE `/v1/stream`, the WebSocket upgrade `/v1/device/ws` and its frames) are **not** response-signed: they carry hints or data that is itself signed (events, log entries, wraps).
     Long polls are ordinary signed responses.
-    The long poll and the streams of the hub that ADR-1191 section 5 lists by name are open calls under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
+    A long poll has a higher maximum response time with that reason in the list of the response times, and a stream is timed to the start of its answer ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
 - Topic: Root-signed requests
   - Rule: Operator CLI requests (`POST /v1/platform/log`, `GET /v1/platform/enrollments`) use `agent-request-v1` with key ID `platform-root`, signed by the platform root key (Ed25519); the hub verifies against `AGENT_HUB_PLATFORM_ROOT_KEY`.
 - Topic: Idempotency
@@ -63,12 +63,12 @@ Rule [E-105](../KONZEPT.md#e-105): where this document describes an interval or 
     In the hub process that still runs the first request the copy waits for the end of its transaction without a database connection and is then answered from the database.
     Answers that do not verify are never repeated (KOR-18, `05-runner.md` §2.3).
 - Topic: Response time
-  - Rule: Every route of the hub answers every single request within 100 ms, and no database statement behind a route takes longer ([E-87](../KONZEPT.md#e-87), [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
+  - Rule: Every route of the hub answers every single request within the maximum of its endpoint, 500 ms by default, and a database statement behind it takes at most the default or the higher maximum of its endpoint ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
+    The maximum and the reason of a higher one stand in [response-times.csv](../measurements/response-times.csv).
     The measure runs at the hub from the moment its server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or to the end of the hub's work when the client leaves first, receiving the body and every wait inside the hub included (ADR-1191 section 2).
-    Work that needs longer is rebuilt (ADR-1191 section 4); a call over the bound is a bug.
-    Each wait, hold or timeout of this document that ADR-1191 section 9 lists is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
-    Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
-    The page budget of `06-web.md` section 12.2a (50 ms for the requests a held page waits for) stays the stricter bound where it applies.
+    Work that needs longer is rebuilt (ADR-1191 section 4); a call over its maximum is a bug.
+    A wait, hold or timeout of this document that ADR-1191 section 9 lists and that exceeds the maximum of its endpoint is open under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9, [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md) section 9).
+    What a pull request that touches a call must show is stated in ADR-1191 section 6.
 - Topic: HEAD
   - Rule: Every route that answers `GET` answers `HEAD` with the status and headers of that `GET` (`Content-Length`, `Cache-Control`, security headers) and no body; rights, rate limit and read log as for the `GET`; the route ends after its response start, so the runner package is not read and a stream is closed at once (HOT-19).
 - Topic: Pagination
@@ -472,7 +472,7 @@ The hub is operated as exactly one process
     handed over from the hub's memory and never stored (owner decision of 2026-12-12, `hostbridge.relay`); the bridge opens them as the session device's and runs them only when their stored form (§10 "Stored forms") is the `params` of the session's sealed `operation.params` event - or `null`;
     a poll without `relay` (a bridge older than that rule, which would read the stored form) gets no request, and a waiting one ends `outdated`; a request whose parameters the hub no longer holds (a restart) ends `params_lost` (nothing ran); first the user's requests whose time ran out end (`host_offline` not taken by its time, `timeout` taken and not answered within 900 s;
     also requests the device abandoned, so none blocks the bridge or the limit); a request whose operation is no longer open, whose session ended or whose task closed ends `closed`, one whose workgroup no longer passes the release or the owner-only rule `released` - each audited, never handed over; audit `host.use` (outcome `taken`); `enabled` false: the bridge is switched off
-    This long poll, held up to 20 s, is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
+    This long poll, held up to 20 s, has a higher maximum with that reason ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
 - Endpoint: `POST /v1/me/host/answer` **(ADR-904 stage S4a)**
   - Right: user (the user's personal agent, else `403 agent_only`, or `403 personal_agent_only` for the agent of a platform session, stage S4b)
   - Request → Response: `{operation_id, attempt, answer | reason}` → `{recorded}`: exactly one of the sealed answer (the event format of `04-crypto.md` §4.3, kind `host.answer`, the request's organization, workgroup, task, session and operation as `ref`, under the workgroup key and signed by the agent; else `400 request_invalid`;
@@ -752,7 +752,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: org:member (org scope) / wg:read (wg scope)
   - Request → Response: `?after=&limit=&kinds=a,b&task=&session=&ref=` (`kinds`: at most 64, ADR-1049) → `{events:[{scope_seq,received_at,event}],next_after,head}`; newest first with `before=<scope_seq>` instead of `after` (both: `400 request_invalid`;
     KOR-44): the `limit` matching events below it in descending order plus `next_before` (the smallest returned `scope_seq` while older ones exist, else null); the watched kinds `session.terminal` and `browser.action` only when listed in `kinds`; the newest page: `before` above `head`, e.g. 9999999999999999; every filter applies; both directions are read in index order (ADR-086 §2);
-    a page holds at most `limit` events and at most 1 MiB of stored event bytes (header, `ct`, `sig`) beyond its first event, and ends once it has read for 30 ms, so the call stays within 100 ms (ADR-1191);
+    a page holds at most `limit` events and at most 1 MiB of stored event bytes (header, `ct`, `sig`) beyond its first event, and ends once it has read for 30 ms, so the call stays within its maximum (ADR-4525);
     `next_after`/`next_before` point behind the last event served (HOT-29); a page that ended before `limit` events although more match adds `short: true`: a reader that needs them reads on there;
     a read with `session` may answer an empty page with `short: true` and a cursor at a position it passed, and the reader goes on there as well
 - Endpoint: `GET /v1/scopes/{scope_id}/removed-events`
@@ -831,7 +831,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Request → Response: → `{rules:[{repo, base, merge_after, pulls, repair_ignores, verified_rows, database_notice, set_by, set_at}], total, repos}` / `{repo, base, merge_after, pulls, repair_ignores?, verified_rows?, database_notice?}` → the answer of `GET`: when the hub merges a finished pull request, per repository and base (`hub.core_merge_rule`).
     `merge_after` is `review1` or `both` (also the meaning of no rule); `pulls` is `all` or, with `review1` only, `admins`.
     What these values mean for the reviews of a pull request is in `docs/a38.md`, "Which reviews Ready and a merge need".
-    `repair_ignores` says whether a test run a pull request ignores must name its repair task or its overrun of 100 ms (ADR-3374); without it in the body the stored value stays, false without a rule and never true for `main`.
+    `repair_ignores` says whether a test run a pull request ignores must name its repair task or its overrun of a time bound (ADR-3374); without it in the body the stored value stays, false without a rule and never true for `main`.
     `verified_rows` says whether the repository's light workflow names the verdict on its heavy test rows and no head is Ready or merged without a green one (ADR-3478); one rule with it holds for every pull request of the repository, and it is stored and refused like `repair_ignores`.
     `database_notice` says whether the hub judges the database change notice of a pull request into that base itself (ADR-3826, amendment of 2026-12-28); likewise kept without it in the body, false without a rule and never true for `main`.
     For the base `main` `merge_after` is `release_gate` (a release waits until the status `release gate` passed on its head; amendment of 2026-12-27) or `both` (without that condition).
@@ -1102,9 +1102,14 @@ The platform never writes an allowed-signers list: the line of a retired approva
     A pull request no task of the workgroup is linked to is `404 not_found`; read audit `read.workgroup.merge_conditions`
 - Endpoint: `GET /v1/workgroups/{wg}/merge-constraints` / `PUT …/merge-constraints` **(ADR-1316 D-7, ADR-1660 amendment of 2026-12-19)**
   - Right: wg:read / wg:write (never a session, `403 mode_needs_instruction`)
-  - Request → Response: → `{constraints: merge_constraints|null, newest_seq}` / `merge_constraints_publication` `{scope_seq, event_id, merge_criteria, separate_duties, protected_branches}` → `merge_constraints`: the merge constraints of the workgroup's settings in the clear (`hub.wg_merge_constraints`), which the hub applies to its own merges while `current` and not `disputed`.
+  - Request → Response: → `{constraints: merge_constraints|null, newest_seq, state}` / `merge_constraints_publication` `{scope_seq, event_id, merge_criteria, separate_duties, protected_branches}` → `merge_constraints`: the merge constraints of the workgroup's settings in the clear (`hub.wg_merge_constraints`), which the hub applies to its own merges while `current` and not `disputed`.
     The hub keeps a publication only for exactly the newest `settings.workgroup` event of the workgroup scope it holds (`scope_seq` 0 and `event_id` null: none), else `409 conflict` reason `settings_stale`.
-    Only the event's author (a person) sets its row; another person only confirms a kept row (`409 conflict` reason `not_settings_author` without one).
+    `state` is exactly one of `current` (the hub merges by them), `stale` (the newest settings event has no published constraints: publish them), `disputed` (two publications of it differ: save the settings again) and `unpublished` (neither a settings event nor a publication).
+    It lies stored (`hub.wg_merge_constraints_state`) and moves in the transaction of the settings event, the publication or the dispute.
+    Only the event's author sets its row: the person who wrote it, or whose connected agent did by the hub's own rows (`hub.agent`; the agent of a session counts only as the person's hosted orchestrator); anybody else only confirms a kept row (`409 conflict` reason `not_settings_author` without one).
+    The author may publish the newest event again at any time; an accepted publication lets the hub decide the waiting merges again at once and puts the merge requests people ordered that were refused only for it since the constraints stopped being current back to `queued`, at an unchanged head (ADR-1316, amendment of 2026-12-31).
+    A refusal `not_settings_author` or `constraints_mismatch` tells the organization's admins at once, and the hub tells them of a settings event whose publication did not come within 60 seconds (`workgroup.merge_constraints`, section 4.9).
+    A settings event the hub took and a publication that sets or disputes the kept constraints send the frame `merge_constraints` (section 5) after their commit; an unchanged or refused publication sends none.
     No device publishes them (KONZEPT E-88, ADR-1316): a workgroup no person published has no kept constraints, and its finished links wait `constraints_unjudged` (WP-29a: no device merges instead).
     The same event with other constraints disputes the row and is `409 conflict` reason `constraints_mismatch` (also every later publication of that event); the same ones are unchanged.
     The web client and `agent-platform wg settings` publish right after every save; audit `workgroup.merge_constraints {scope_seq, passed_verdicts, verdict_profile, checks_green, github_approvals, separate_duties, protected_count}`, a dispute as result `rejected` with `disputed` true; read audit `read.workgroup.merge_constraints`
@@ -2406,10 +2411,13 @@ the starts that failed on the device in the hub's window - also a start without 
 whose access decision excluded a subscription as `runner_refused` by a refusal of the device's runner for a reason of
 the device (`missing`, `unreadable` or `record_invalid`, §4.6.2 point 8) - and whether they take the device out of the placement of new sessions (`failing`, from `threshold` on,
 while another eligible device fails less); an older hub does not send it.
-They also carry `operations_waiting` `{count, oldest_seconds, limit_seconds}` (`agent_hub.operations.waiting.state_json`):
+They also carry `operations_waiting` `{count, oldest_seconds, limit_seconds, at?}` (`agent_hub.operations.waiting.state_json`):
 the operations the hub accepted for the device more than `limit_seconds` (120) ago whose start it has not reported, and
-the age of the oldest (null without one); an older hub does not send it.
+the age of the oldest in whole minutes (null without one); an older hub does not send it.
+Only the hub's time of the decision counts, never the time the device named.
 The device is the central executor an operation was routed to, else the session's.
+The job `operations.waiting` counts both and stores them with the hub time `at` (`device_presence.operations_waiting`); a request only reads them ([KONZEPT E-101](../KONZEPT.md#e-101)).
+A reported start, an end by the hub itself and the moment a figure changes begin its pass, and each change goes out as the frame `device_waiting` (§5, [KONZEPT E-105](../KONZEPT.md#e-105)).
 
 **Short and room (ADR-631 §1).**
 The scheduler places a *new* session; what a task already has stayed on its device
@@ -4083,7 +4091,7 @@ Each subscription is listed once; who holds, may use and used it is read in one 
 One of another owner, also one of the workspace, is listed under the owner of the use the caller sees in that entry's own span: the present holder when it held the subscription at such a use, else the first of the earlier ones by ID.
 `primary` is true for a person's own subscription of either provider, also another person's, while that person still holds it, and false for every one an organization holds or held at the use.
 `by_session` (ADR-103 §5): the person's sessions on the subscription in the span, the latest use first, at most 500 (`by_session_truncated: true` when cut); `readable` with `wg_id` and `org_id` (else null) when the caller reads the session's workgroup, so the client may open the task's title; times exact to five minutes.
-It is listed only for a request with `subscription`, `session` or `task` (ADR-103 §8, SUB-USAGE-SESSIONS): the sessions of every subscription together do not fit into 100 ms (ADR-1191).
+It is listed only for a request with `subscription`, `session` or `task` (ADR-103 §8, SUB-USAGE-SESSIONS): the sessions of every subscription together did not fit into one answer at the bound of 100 ms of that time (ADR-1191).
 `subscription` (a UUID, `400 request_invalid` otherwise) keeps that subscription's entry alone, with `people` and `people_total` over it.
 `by_session` (1 to 500, only with one of these three, `400 request_invalid` at `/by_session` otherwise) lists at most that many sessions of each person; `sessions` stays the number of all (contracts/changes/LISTS-SUBSCRIPTIONS.md).
 `people` (1 to 100, only without these three, `400 request_invalid` at `/people` otherwise) gives what a page of the first people shows (contracts/changes/LISTS-ADMIN.md): only that many people, each with at most ten of its `subscriptions` and `subscriptions_total`, `subscriptions` empty,
@@ -4363,6 +4371,8 @@ the same decision again changes nothing; another decision of a decided one `409 
 The kind `model.access_none` (2026-12-14) has the detail `{until}`, the release until which no subscription of the organization is usable (null while nobody knows it), opens the organization's home (`org`) and is pushed with the variant `no_access`.
 
 The kind `deploy.attention` (ADR-849 section 7) has the `ref` `deploy:<target>:<request ID>` and the detail `{target, request}`, opens the approval page of the request (target kind `deploy` `{org, deploy_target, request}`) and is pushed with the variant `deploy`.
+
+The kind `workgroup.merge_constraints` (ADR-1316 D-7, to the organization's admins, at most once per workgroup and settings event) has the `ref` `<cause>:<scope_seq>` and the detail `{cause, scope_seq}` (`stale` or `disputed`, the newest settings event), opens the settings of the workgroup (target kind `workgroup_settings`), where the step that repairs it is, and is not pushed.
 
 The kind `measuring.standstill` (ADR-2852) has a measuring run as its `ref` and the detail `{run}`, and opens the page of the organization's measuring runs (target kind `measuring` `{org}`); it is not pushed.
 
@@ -4838,7 +4848,7 @@ row a reader does not see.
     `waiting` is counted up to 10,000 (`readwait.STATUS_LIMIT`) and `more` is true when more wait, so each of its two statements counts at most 10,001 however many wait; `oldest_at` is the `at` of the oldest of them: a read's time, or for a repeat row the end of its window.
     When `more` is true, `oldest_at` describes only the rows and windows that were counted, so an older one may wait beyond them: no index orders the windows by time, and the earliest of all would need a read of every window that is over.
     Like `head`, `reads_waiting` covers the whole hub, the waiting rows and windows of every organization: a count and a time, no row and no organization of another.
-  - Notes: the answer reads what the hub job `audit.verify` verified and stored (`hub.audit_verify`, ADR-1191 §4, `agent_hub.audit.verification`) and recomputes no hash, so it holds 100 ms at any length of the chain.
+  - Notes: the answer reads what the hub job `audit.verify` verified and stored (`hub.audit_verify`, ADR-1191 §4, `agent_hub.audit.verification`) and recomputes no hash, so its time does not grow with the length of the chain.
     The job verifies the rows after the last verified one in steps of at most 500 rows (`verified`: the last verified row and the time of the job's newest step, `{seq: 0, hash: "0" * 64, at: null}` before its first step), and again every row from `seq` 1 at most once a day (`swept`: `{started_at,seq}` of the newest complete sweep, or null).
     `unverified` is the number of rows of `head` after `verified`; `broken_seq` the first row the job found that does not verify, or null.
     `ok` is true when no such row was found and the newest checkpoint holds (its signature and the stored hash at its `seq`), or none exists yet.
@@ -4877,6 +4887,7 @@ row a reader does not see.
     It reads those devices' rows page by page of at most `DEVICES_MAX` keys, each page in the bounded parts of the device read, so every statement stays as bounded as the device read of the answer.
     One figure of the free capacity per device: `load_use:{pct,free_pct?,binding,measured_at,fresh}` or null, `pct`, the use, = 100 less the free figure the hub stored with the newest load measurement (`load.free`, ADR-2020 D-2020-15), rounded up to a whole percent, `binding` the resource that binds it (`cpu`, `memory`, `disk`).
     `load_use` is null while the device never reported a measurement or the measurement has no free figure: a device that reports no disk figures or no container size has none, and the hub never falls back to the CPU and memory alone.
+    A measurement recorded after its connection ended has none either when its disk figures are not those of the stored `device.capacity` (ADR-4674).
     What is free (contracts/changes/FLEET-FREE-CAPACITY.md): `load_use.free_pct` = 100 less `load_use.pct`, so it is the stored free figure rounded down to a whole percent.
     `free_shares` holds the free parts 0 to 1 of the CPU, memory and disk of the device, each 1 less the share of the use the row carries (`cpu_share`, else the CPU of `load`; `mem_share`; `disk_share`), null without that share (`agent_hub.platform.fleet.free_shares`).
     `free` is the free capacity of the whole platform: `pct` with one decimal place, the start `ts` of its step, the `devices` that reported in it, those `measured` and their `cores`.
@@ -5290,7 +5301,7 @@ Its three routes exist only while the hub has the feature `ai_value` on; off, th
   Each assignment comes with `address` (absent for a record that no longer exists), `provider` (null for such a record) and `owner_id` as above.
   The contract is `contracts/api/org-costs-value-settings.response.json`.
 - `PUT /v1/orgs/{org}/costs/value/settings` (`org:admin`, audit `org.ai_value_settings`): the monthly price per subscription tier and the tier of each subscription the organization counts, appended with their history; the answer is the settings after the write and `written`, the rows it added.
-  One write takes at most every tier once and 500 assignments (`400 request_invalid` above), so the largest body stays within the 100 ms of ADR-1191.
+  One write takes at most every tier once and 500 assignments (`400 request_invalid` above), so the largest body stays within the maximum of the endpoint (ADR-4525).
   An assignment of a subscription the organization does not own, the rule does not release for it now and that never served one of its sessions is `400 request_invalid` with the entry's pointer.
   A tier that is no plan of the subscription's provider is `400 request_invalid` with the pointer `/assignments/<i>/tier`, for either kind of record.
 - Errors as above.
@@ -6060,7 +6071,7 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     Default `24h`; another `range` or `sort` and an `after` that is no `next_after` are `400 request_invalid`.
 - Method and path: `GET /v1/platform/alerts` **(new, ADR-4754)**
   - Auth, right: browser, `platform:admin`
-  - Answer: `{alerts:[{rule, title, severity, component, operator, threshold, for_seconds, labels, device_name, state, since, value, reason, evaluated_at, stale_at}]}`: every alert rule of the platform (`08-monitoring.md` §6.5) as the job `alerts.evaluate` stored it last, at most 1449 rows (read resource `platform.alerts`).
+  - Answer: `{alerts:[{rule, title, severity, component, operator, threshold, for_seconds, labels, device_name, state, since, value, reason, evaluated_at, stale_at}]}`: every alert rule of the platform (`08-monitoring.md` §6.5) as the job `alerts.evaluate` stored it last, at most 1428 rows (read resource `platform.alerts`).
     A rule has one row, or one per series that is not in order; the rows stand in the stored order: firing critical, firing warning, pending, no data, in order.
     `state` is `firing`, `pending`, `no_data` or `ok`; `no_data` names its `reason`, and the reason `more_series` says that a rule has more series that are not in order than the list shows.
     From `stale_at` on a reader shows the state as unknown, also an `ok`.
@@ -6536,11 +6547,13 @@ Without them the run ends: at once with `lists_moved` (they changed before the p
 After a lost delivery of a push the hub knows the head before it until the pull reader's next read, and a start measures that one.
 The job `measuring.night` starts the runs of the night (`night` their date, `started_by` null).
 It also keeps the nights without one, which the read only shows.
+The job `measuring.renew` starts a run of the rows of develop that would soon be too old (`night` and `started_by` null), at most three per row and expiry, with the audit row `measuring_run.start` of the hub and the detail `{reason: "renewal", rows}`.
+From 04:45 on the night takes over from such a run, with the audit row `measuring_run.stop` of the hub and the detail `{reason: "night_began"}`.
 The job `measuring.place` puts the VMs on runner devices, `measuring.source` fetches the links of their source, and `measuring.publish` writes the pull request (spec 16 §18.1b).
 The job `measuring.night` also keeps since when and why a run stands still, which the read only shows, and writes the audit rows `measuring_run.standstill` and `measuring_run.standstill_over`.
 The end of a standstill does not wait for that job: the hub judges it on its notification worker right after the commit of the event (signal `measuring.moved`), and both begin and end send the frame `pulls` with `measuring`.
 
-- Method and path: `GET /v1/orgs/{org}/measuring-runs?before&nights_before&nights_sort`
+- Method and path: `GET /v1/orgs/{org}/measuring-runs?before&nights_before&nights_sort&given_from`
   - Auth, right: browser, `org:member` (read resource `org.measuring_runs`)
   - Answer: `{runs:[{id, repo, alias, head, night, started_by, state, reason, stopped_by, number, created_at, ended_at, vms:{waiting, placed, done, unfinished}, rows:{total, passed, failed}}], next_before, repositories:[{repo, alias}], setting:{task_id, free_percent}|null}`, ten runs per page, the newest first;
     a run also has `stands:{since, at, reason}|null`: since when nothing moved a run under way, when the hub noticed, and why as of then (null once it ended), one of
@@ -6549,6 +6562,11 @@ The end of a standstill does not wait for that job: the hub judges it on its not
     The answer also has `nights:[{id, repo, alias, night, reason}]` and `next_nights_before`: the nights that passed without a run of a measured repository, ten per page, the newest first; `nights_before` is the `next_nights_before` of the page before;
     `nights_sort` is `newest` (as without it) or `oldest`, the order of the nights and of their pages, any other value `400 request_invalid`;
     `reason` is `no_task`, `run_under_way`, `not_read`, `lists_not_read`, `lists_moved`, `start_failed` or `no_pass` (ADR-2852 point 2)
+    `given_up:{total, rows:[{repo, alias, list, entry, due_at, tries, reason, number}]}` are the rows of develop within the lead time, or too old already, that need a person, as the hub stored them: how many, and ten per page, the first that is too old first; `due_at` is when the row is too old;
+    `reason` `to_merge` with `tries` 0: the new result waits in the open pull request `number`, to be merged by `due_at`; `lists_refused` and `lists_not_read`: no run can start, because the hub refused a list of develop or has not read them for 15 minutes since the row was due, `number` null;
+    for every other row the hub starts no further run, and `number` is null unless the pull request with its last result is still open;
+    `given_from` is the `next_given_from` of the page before, a place in the stored rows (1 to 999999, any other value `400 request_invalid`); `next_given_from` is null on the last page;
+    `reason` is else why the last run did not renew it: `no_room`, `too_late`, `not_finished`, `not_entered`, `not_merged`, `pull_closed`, `not_taken`, `stopped`, or the reason of the run or of its VM (ADR-2852, "The renewal between the nights")
 - Method and path: `POST /v1/orgs/{org}/measuring-runs`
   - Auth, right: browser, `org:admin`
   - Answer: `{repo}` (`owner/name` in any case, the alias, or null for every measured repository) → `{runs:[{repo, alias, id, joined, reason}]}`; `joined` true: a run of the repository was under way and no second one began;
@@ -6560,14 +6578,15 @@ The end of a standstill does not wait for that job: the hub judges it on its not
   - Auth, right: browser, `org:admin`
   - Answer: `{task_id, free_percent}` → the setting as it is now: the task of the organization the VMs belong to and are billed to, and the share (0 to 90 percent) of every device's VM memory they leave free; a task of another organization or without a main session `404 not_found`; audit `measuring_setting.set`, none for an unchanged setting
     The body may also name `device_vms` (1 to 4), `device_cores` (1 to 6), `total_vms` (1 to 32) and `total_cores` (16 to 64): how many measuring VMs are placed at the same time and how many cores they have together, on one device and in all (`16-ci-runners.md` §18.1b).
-    A number that is not named, `free_percent` as well, keeps its value, also beside another change at the same time, at first the default 30, 2, 4, 8 and 24; null is `400 request_invalid` with its pointer.
-    The answer, and `setting` of the runs, always carry all five.
+    `renew_hours` (4 to 48) is how many hours before a row of develop is too old the hub renews it.
+    A number that is not named, `free_percent` as well, keeps its value, also beside another change at the same time, at first the default 30, 2, 4, 8, 24 and 24; null is `400 request_invalid` with its pointer.
+    The answer, and `setting` of the runs, always carry all six.
 
 ## 5. Browser live channel
 
 `GET /v1/stream` (signed, read with `fetch` streaming; `Accept: text/event-stream`).
 Every event has to reach the pages of the web client over it, in under one second and never by an interval; a page that still depends on an interval today is a defect ([E-105](../KONZEPT.md#e-105)).
-The stream stays open, so it is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
+The stream stays open; the hub times it to the start of its answer, and that stays within the maximum of its endpoint ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
 Query: `org=<id>` (one
 active org), optional `terminal=<session_id>` (repeatable, max 3), `browser=<session_id>` (repeatable, max 3, with `browser_kbps=100…10000`, default 1000; KOR-44, `13-work-vm.md` §13.6), `cursors=<scope_id>:<seq>,…`, `monitoring=1` (adds `metrics` frames).
 Response frames
@@ -6619,7 +6638,7 @@ A refused client waits the
   - Data: `{org_id, wg_id}`: the repository overview of the workgroup changed (ADR-1035, §4.19), only to readers of the workgroup; the page reads the overview again
 - Frame: `pulls`
   - Data: `{org_id}`: the hub's pull reader wrote a change of the stored pull requests of the organization's core repositories, their checks, reviews, branches or reader state (ADR-1137 sections 3 and 7), to the browsers of the organization; content-free, the client reads the pull requests again
-    With `measuring` true it says that the standstill of a measuring run began or ended (ADR-2852 point 20): the page of the measuring runs reads them again, and no pull request changed.
+    With `measuring` true it says that the standstill of a measuring run began or ended (ADR-2852 point 20), or that other rows of develop need a person (`given_up`, §4.22): the pages of the measuring runs read them again, and the frame says nothing of a pull request.
     The registration of a review record (check H3f of `POST /v1/device/operations`) sends it as well, after its commit, while the switch `records_decide` is on and the record changed the pull request's review columns (`agent_hub.operations.review_records`).
 - Frame: `pr_watch`
   - Data: `{wg_id, epoch, tag, watch, untold}` after a device's watch report changed what a reader is shown of a link (a first report, another state or conflict, a state no longer current read again, or another `untold`: a session told, another reason; ADR-608, contracts/changes/PR-LIST-OPEN.md), and from the job `contexts.pr_watch_untold` for each link it audits past the bound;
@@ -6632,6 +6651,9 @@ A refused client waits the
     sent after that commit by the job `contexts.link_states`, by a member's change of a link and by a device's report; only to readers of the workgroup; content-free, the client reads the lists and figures it shows again
 - Frame: `direct_message`
   - Data: `{org, id, with}` – a new direct message of the conversation with `with` (ADR-1050 C6), to the sender's and the recipient's user channel; content-free, the client reads the conversation again
+- Frame: `merge_constraints`
+  - Data: `{org_id, wg_id}`: the state of the merge constraints the hub keeps of the workgroup changed (ADR-1316 D-7), only to readers of the workgroup; content-free, the client reads `GET /v1/workgroups/{wg}/merge-constraints` again.
+    Sent after the commit of a `settings.workgroup` event the hub took (beside its frame `event`, in either order), of a publication that set the constraints and of one that disputed them.
 - Frame: `ci_waits`
   - Data: `{org_id, wg_id, task_id}`: the checks of the task that wait for a device changed (contracts/changes/CI-WAITS.md), only to readers of the workgroup; content-free, the page reads `waiting` of `GET /v1/tasks/{task}/ci-runs` again
 - Frame: `platform_alerts`
@@ -6641,6 +6663,9 @@ A refused client waits the
   - Data: `{}` – an item of the operations page appeared, left, changed or was measured again (ADR-4753, §4.17), to the user channel of each person with a live platform role; the client reads `GET /v1/platform/operations` again
 - Frame: `platform_ops_sources`
   - Data: `{}`: an operations source was registered or retired, or results were stored, also unchanged ones, or ended (ADR-4755, §4.11c), to the user channel of each person with a platform role; the page reads the list again
+- Frame: `device_waiting`
+  - Data: `{device_id, operations_waiting}`: the operations of the device that wait for their start changed (§4.5), to the browsers of each organization that lists the device and to the user channel of each person who reads the platform overview.
+    Of this value and that of a list the newer `at` counts; after a reconnect the client reads its list again
 - Frame: `resync`
   - Data: `{reason}` – client MUST re-pull with its cursors (sent after a buffer overflow or hub restart)
 
@@ -6651,7 +6676,7 @@ Gap detection: a frame with `scope_seq >
 cursor + 1` makes the client pull the gap with `GET /v1/scopes/{scope_id}/events`.
 Latency target hub
 receive → browser frame: p95 < 300 ms on LAN.
-This target is a percentile above 100 ms and is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
+The target is a percentile of a chain and no maximum: each call of the hub in it stays within the maximum of its endpoint ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
 
 ## 6. Device API (signed by the device key)
 
@@ -7621,8 +7646,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     the first missing condition of `enums/auto-merge-reasons.json` (`agent_hub.automerge.conditions`, fail closed) `waiting` with it
     (`not_eligible` right after the reasons without facts for a head in no class, ADR-1276, decided on the class of the hub's facts for every link, also one set `on` or of a task with the mode, with its `class_reason` kept on the state),
     or - none missing and facts other than those of the last ordered attempt - a new attempt (`merging`), which goes only to the hub's merge executor (ADR-1660 section 3, a request of origin `auto_merge` or `merge_order` keyed by the attempt); the answer's `attempt` is always null (WP-29a, RG-04: no device merges).
-    An attempt the hub cannot hand over is taken back and the link waits with the reason why, decided again at its next report, audited as `waiting` when the head or the reason is new and never told to the task:
-    `executor_unavailable` (the hub hands nothing over - executor, `merge_criteria_hub` or the shared provider not ready - or its merge writer cannot write for the link's organization), `out_of_scope` (the repository is outside the organization's authorized scope) or `constraints_unjudged` (the executor cannot pass the workgroup's own constraints, ADR-1316 D-7).
+    An attempt the hub cannot hand over is taken back and the link waits with the reason why, decided again at its next report, audited as `waiting` when the head, the reason or its cause is new and never told to the task:
+    `executor_unavailable` (the hub hands nothing over - executor, `merge_criteria_hub` or the shared provider not ready - or its merge writer cannot write for the link's organization), `out_of_scope` (the repository is outside the organization's authorized scope) or `constraints_unjudged` (the executor cannot pass the workgroup's own constraints, ADR-1316 D-7;
+    while the hub keeps no current ones with `detail` `{code, message}`: `stale`, `disputed` or `unpublished` and the sentence that names the repair).
     The outcome of an attempt a device still holds from a hub before WP-29a is taken from the report as above.
     While an attempt is open, a report without its outcome changes nothing.
     A link that is no candidate any more takes the pending outcome of its attempt as above (`merged` audited and counted also when the outcome route or the task's completion came first) but gets no new order;
@@ -7796,7 +7822,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     One process holds at most 64 accepted queries; without a free place the admission is `limit_exceeded`, retryable.
     The asks are audited as unchanged writes (windowed `request.write`).
     Every request of such a device is an ordinary call of rule [E-87](../KONZEPT.md#e-87).
-    The request of an older runner, which does not know `pending`, still waits for the log store, with the deadline of 20 s: for it this route is open under that rule ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6) until no such runner is left.
+    The request of an older runner, which does not know `pending`, still waits for the log store, with the deadline of 20 s: for it this route has a higher maximum with that reason ([ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)) until no such runner is left.
 - Endpoint: `POST /v1/device/loki/claim` **(LOKI-02, ADR-775 §3)**
   - Right: device:session
   - Request → Response: `{session_id, position}` (`position`: the device's outbox position at the claim) → `{granted}`: while the hub sends `outside_claims` in the desired state, the device claims a start or resume of its session on a model access outside the permitted one before it makes it.
@@ -7817,7 +7843,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     or one outside the owner's private organization or with another writer (`rights_denied`, decision 13), a session on a device that is no own device of the task's organization (`rights_denied`, decision 5), a bridge that is not connected while `wait_seconds` is 0 (`host_offline`, naming when it was last seen), more than 4 open requests of the owner (`limit_exceeded`).
     An admitted request (audit `host.use` `started`) that the bridge does not take within 30 s, or within `wait_seconds` when the session asked to wait, ends `host_offline`; while it waits for a bridge that is not connected, the task owner gets the notification `host.waiting` (stage S4b, section 4.9: in the app and as a push notification, naming only the operation);
     one it took and does not answer within 900 s ends `timeout`; it is never queued for later.
-    With its hold of up to 20 s (`agent_hub.hostbridge.routes.HOLD`) this route is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
+    With its hold of up to 20 s (`agent_hub.hostbridge.routes.HOLD`) this route has a higher maximum with that reason ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
 - Endpoint: `POST /v1/device/pr-involvement` **(ADR-650)**
   - Right: device:session
   - Request → Response: `{session_id,operation_id,epoch,tag,role,sealed,pull?,aliases?,release?}` → `{replayed}`: a succeeded operation of the session - a main session or a subagent - touched the pull request of the opaque tag (`agent_hub.contexts.involvement`): rights as for `POST /v1/device/pr-links`, the epoch one of the workgroup (`400` at `/epoch`);
@@ -8262,7 +8288,10 @@ failure is E6 (`epoch_stale`) gets `status:"reseal"`; processing of the batch st
 previous item) and the runner re-seals it with the current epoch.
 An `event` item of kind `workvm.run` or `workvm.state` from an older runner is acknowledged (`ok`) and gets its receipt, but the hub stores no event and writes no audit row for it (rule 3a of `agent_hub.outbox.process`, [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
 The hub stores a batch in consecutive parts, in request order, each complete in one transaction: its events, its other items, their receipts and the stream position (`agent_hub.outbox.process`, rule 2, ADR-1191).
-Events share a part with `operation_transition`, `session_transition`, `child_prompt` and `audit` items (at most 16 of these together), `metrics`, `job_memory`, `runtime` items except those of a dedicated Mac, and `usage` items that book neither a charge nor a cost of a device's key: the hub takes the audit lock before the first item and the scope heads last.
+Events share a part with `operation_transition`, `session_transition`, `child_prompt` and `audit` items (at most 16 of these together), `metrics`, `job_memory`, `runtime` items except those of a dedicated Mac, and `usage` items that book neither a charge nor a cost of a device's key.
+A part that holds events and any of the first four kinds takes the audit lock before its first item, and every part that holds events and other items takes the scope heads last.
+An event behind the transition that ended its session begins a new part, so the hub judges it (E7) by the session as that transition left it.
+A part without events that wrote the limit of an access never waits for the audit lock behind it: while another transaction holds that lock, the hub runs the part again with the lock first.
 A part ends where an event would share a transaction with any other item, and between other items and an event that is neither one of the kinds without an audit row of their own nor `session.status`, `session.error`, `test.run`, `browser.action`, `browser.state` or `mac.state`.
 Every other batch is one part, unless the database refuses a value of it.
 When the database refuses, as data, a row the items of a part add to common counters, for example one that would overflow, the hub runs the part again with half of its new items until the item at fault is alone and `rejected`; the items behind it follow in the next parts.
@@ -8292,7 +8321,7 @@ ADR-047).
 
 ### 6.2 Device WebSocket (`GET /v1/device/ws`, signed upgrade request)
 
-The WebSocket stays open while the device is connected, so it is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6); so are the terminal and remote screen WebSockets of the hub.
+The WebSocket stays open while the device is connected; the hub times it to its accept, and that stays within the maximum of its endpoint ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)); the same holds for the terminal and remote screen WebSockets of the hub.
 
 The upgrade request may carry the header `Agent-Features: <feature>[,<feature>…]` (not signed, not a query parameter:
 an older hub ignores unknown headers but refuses unknown query parameters).
@@ -8807,8 +8836,8 @@ all others → `{}`.
 ### 8.3 Operation registration (runner → hub)
 
 `POST /v1/device/operations`:
-`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1,person?},review_once?:{review,run,head,defects,blocks_merge,model?,posted:[{comment_id,defects,blocks_merge,model?}],pull},merge_release?:{base_release,head_release},dispatch_pull?:{epoch,tags,workflow?},ready_target?:{wanted,repo?,number?,head_sha?,pull?:{epoch,tag}},review_record?:{repo,number,head_sha,run,passes,models,findings},visual_record?:{repo,number,head_sha,base_sha,result,defects,files,digest},visual_comment?:{repo,number},local_ci_record?:{repo,number,head_sha,base_sha,ran_at,private,omitted?,jobs}|{repo,number,unreadable},release_record?:{repo,number,head_sha,type,outcome,findings},notice_record?:{repo,number,closes,waits_for},pull_page?:{repo},mirror_target?,rerun_target?:{repo,run_id,own,fork,event,branch,workflow}}`
-→`{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,executor_id?,dispatch_pull?:{tag}|{refused},ready_target?:{accepted}|{refused},review_record?:{accepted,decides?}|{refused},local_ci_record?:{accepted,post?}|{refused},release_record?:{accepted,post}|{refused},notice_record?:{accepted}|{refused},pull_page?:{prefix},rerun_target?:{refused}}`
+`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1,person?},review_once?:{review,run,head,defects,blocks_merge,model?,posted:[{comment_id,defects,blocks_merge,model?}],pull},merge_release?:{base_release,head_release},dispatch_pull?:{epoch,tags,workflow?},ready_target?:{wanted,repo?,number?,head_sha?,pull?:{epoch,tag}},review_record?:{repo,number,head_sha,run,passes,models,findings},visual_record?:{repo,number,head_sha,base_sha,result,defects,files,digest},visual_comment?:{repo,number},local_ci_record?:{repo,number,head_sha,base_sha,ran_at,private,omitted?,jobs}|{repo,number,unreadable},release_record?:{repo,number,head_sha,type,outcome,findings},notice_record?:{repo,number,closes,waits_for},pull_page?:{repo},mirror_target?,rerun_target?:{repo,run_id,own,fork,event,branch,workflow},git_mirror?:{repo}}`
+→`{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,executor_id?,dispatch_pull?:{tag}|{refused},ready_target?:{accepted}|{refused},review_record?:{accepted,decides?}|{refused},local_ci_record?:{accepted,post?}|{refused},release_record?:{accepted,post}|{refused},notice_record?:{accepted}|{refused},pull_page?:{prefix},rerun_target?:{refused},git_mirror?:{url,ticket}}`
 (the ADR-631 fields and `executor_id` below).
 Hub checks in this order: H1 session belongs to device and is not stopped; H2 actor (task owner) has `wg:write`
 now; H3 type known and enabled; H3a the label `ci` (ADR-983): a type that can set labels (`github.create_issue`,
@@ -8990,6 +9019,11 @@ The page address of a pull request (pull request #2279, `agent_hub.operations.pu
 With the switch off, absent or of any other value the registration is the one it was before the change.
 An accepted one is answered `pull_page:{prefix}` - the hub's public address, `/github/`, the repository as the hub keeps it and `/pull/` - while the switch `pull_page_link` is on and the repository is a listed, coordinated repository of the task's organization (one probe of `hub.core_repo`), also on a repetition; otherwise, and to a registration without the fact, the answer names nothing of it.
 The runner puts that address with the number first in the text it writes; no registration is refused for the fact.
+The Git mirror of the local network ([ADR-4717](../adr/4717-a-git-mirror-in-the-local-network-serves-reads.md), `agent_hub.gitmirror.grant`): a `github.checkout`, `github.bundle` or `github.merge_base` that passed names `git_mirror:{repo}` in plaintext.
+It does so only to a hub with `limits.api` 24 whose device state publishes `limits.git_mirror` true, which it is for a platform device while `AGENT_HUB_GIT_MIRROR_ORIGIN` is set.
+An accepted one is answered `git_mirror:{url,ticket}` when the hub's settings cover the repository: the mirror's origin and a ticket of 300 s for exactly that repository, device and operation, signed after the commit and anew on a repetition.
+Any other registration is answered without it, and none is refused for the fact; it costs no statement.
+The runner reads the commits from the mirror first and from GitHub when that fails; the results name `source` (`mirror`, `github`) and, after a failed read, `mirror_fallback`.
 What a reading operation reads (ADR-2032 S9, pull request #3069): a `github.get_pull_request`, `github.list_reviews`, `github.get_checks`, `github.list_pull_requests` or `github.get_job_logs` with `number` or `ref` that passed names `mirror_target`, sent only to a hub with `limits.api` 17 (the device state's `limits.api` is 15 since this change).
 It is the SHA-256 in hex of the repository in lower case, a line feed, `number`, `ref` or `repository`, a line feed, and the number, the ref or nothing: a digest, because the hub never sees the parameters.
 The hub keeps it with the operation (`hub.operation.mirror_target`) and its mirror answers the operation for that object alone (section 6.1); the field with another type is `request_invalid`, and a registration without it is decided as before.
@@ -9222,14 +9256,14 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Formal checks (runner): allow-list (when set); `ref` branch/tag/sha syntax; archive ≤ 512 MiB
   - Dedupe fields: repo, ref (resolved sha), session
   - Window: 10 min
-  - Result: `{repo,commit_sha,dir:"repos/<owner>/<name>",files,bytes}` (`dir` in lower case: GitHub names are case-insensitive);
+  - Result: `{repo,commit_sha,dir:"repos/<owner>/<name>",files,bytes,source?,mirror_fallback?}` (`dir` in lower case: GitHub names are case-insensitive);
     its files come with one Git fetch (smart HTTP v2; the tarball via REST when that fails) into the session workspace (regular files only; a `100755` file keeps its execute bit, `0700`, every other file `0600`; HOT-62)
 - Type: `github.bundle`
   - Params: `{repo,ref?,base?,github_identity?}`
   - Formal checks (runner): allow-list (when set); `ref` and `base` branch/tag/sha syntax, both resolved in `repo` (`not_found`); GitHub's answer ≤ 512 MiB
   - Dedupe fields: –
   - Window: –
-  - Result: `{repo,head_sha,base_sha?,path:"bundles/<owner>/<name>/git.bundle",objects,bytes}`: one Git fetch (smart HTTP v2) of `ref` and `base` with their history, written as a Git bundle (refs `refs/heads/head`, `refs/heads/base`, `HEAD`) into the workspace;
+  - Result: `{repo,head_sha,base_sha?,path:"bundles/<owner>/<name>/git.bundle",objects,bytes,source?,mirror_fallback?}`: one Git fetch (smart HTTP v2) of `ref` and `base` with their history, written as a Git bundle (refs `refs/heads/head`, `refs/heads/base`, `HEAD`) into the workspace;
     `git clone` of it in a VM of the session is a clean checkout of `ref` with the commit's file modes and the base commit, in the test VM of `test.run` the one `agent a38 run` takes;
     a commit GitHub does not serve from `repo` (`ERR not our ref`) is `not_found` (HOT-58, 05-runner.md section 12.1)
 - Type: `github.get_pull_request`
@@ -9505,7 +9539,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Formal checks (runner): allow-list (when set); number ≥ 1; the head branch not protected (`branch_protected`, pre-check) (KOR-48)
   - Dedupe fields: –
   - Window: –
-  - Result: `{repo,number,branch,base,head_sha,base_sha,merge_base_sha,up_to_date,conflicts:[{path,kind}],conflicts_total,dir,files,bytes}`: pre-check: write access; the pull request open with its head in the same repository or on the task's own branch of the fork its writes go to (a head the task created, as for `github.rebase`;
+  - Result: `{repo,number,branch,base,head_sha,base_sha,merge_base_sha,up_to_date,conflicts:[{path,kind}],conflicts_total,dir,files,bytes,source?,mirror_fallback?}`: pre-check: write access; the pull request open with its head in the same repository or on the task's own branch of the fork its writes go to (a head the task created, as for `github.rebase`;
     the merge commit and the push then go to that fork branch), else `merge_unsupported`;
     a head in the repository itself needs an identity that writes the repository: one that may only read it is replaced by an identity that signs and writes it, or refused `repo_read_only` when it was chosen or a default, or when there is no other (ADR-078, addendum of 2026-12-24);
     the base **tip** from its ref, the merge base from compare; `up_to_date` when the merge base is the tip (nothing else happens); the workspace directory must equal the head's tree or what the runner last put into or read from it (build artefacts the compared tree does not track left out, tracked ones count;
@@ -10131,8 +10165,8 @@ same pair and kind under another link ID); direct messages (ADR-1050 C4): `confl
 
 ## 12. Limits and timeouts (defaults; configurable only where marked)
 
-Every route of the hub answers within 100 ms (section 1, "Response time").
-Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
+Every route of the hub answers within the maximum of its endpoint (section 1, "Response time").
+What a pull request that touches a call must show is stated in ADR-1191 section 6.
 
 - Item: Ceremony TTL
   - Value: 300 s

@@ -21,9 +21,9 @@ Measured at the hub as ADR-1191 section 2 says (`HubTime`: from the request hand
 handed to the transport): the first request after the estate was written and analysed (`cold`) and `TRIES` requests
 one after another (`warm`). Each statement of the route is measured by the hub's own timing
 (`agent_hub.http.timing.TIMINGS`, per statement shape), and the statement budget of the test run fails the test on any
-one over 100 ms as well. Printed: per phase every request, its largest and its median; the largest single request over
-both phases (the cold one included); the statements per request; and every statement shape of this test with its runs,
-its largest and its median run. The bound holds for the slowest single request and statement; no percentile and no
+one over the maximum as well. Printed: per phase every request, its largest and its median; the largest single request
+over both phases (the cold one included); the statements per request; and every statement shape of this test with its
+runs, its largest and its median run. The bound holds for the slowest single request and statement; no percentile and no
 average decides.
 
 Develop before V57's repair read the work VMs over every raw sample of the grace (`DISTINCT ON`); the figures of both
@@ -37,7 +37,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.monitoring import read
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -54,8 +54,8 @@ from tests.platform.hub.scheduler.test_runner_version_timing import (
 )
 from tests.platform.hub.tasks.support import Desk
 
-BOUND = 0.1
-"""ADR-1191 section 1: every request and every statement within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every request and every statement within the maximum, each single one."""
 ROUTE = "/v1/monitoring/overview"
 TRIES = 20
 SESSIONS = 1000
@@ -177,7 +177,7 @@ def _route_statements() -> dict[str, tuple[int, float]]:
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
 @pytest.mark.parametrize("resting", [SESSIONS, CAPPED_SESSIONS], ids=["listed", "capped"])
-def test_the_overview_answers_every_request_within_100_ms_with_many_work_vms(
+def test_the_overview_answers_every_request_within_the_maximum_with_many_work_vms(
     world: World,
     fleet: Fleet,
     migrated_db: HubDatabase,
@@ -198,9 +198,9 @@ def test_the_overview_answers_every_request_within_100_ms_with_many_work_vms(
     runs: dict[str, list[float]] = {}
     record = timing.TIMINGS.statement
 
-    def statement(owner_name: str, shape: timing.Shape, seconds: float) -> None:
+    def statement(owner_name: str, shape: timing.Shape, seconds: float, *limit: float) -> None:
         # every single run of each statement shape of the route, for its median next to its largest run
-        record(owner_name, shape, seconds)
+        record(owner_name, shape, seconds, *limit)
         if ROUTE in owner_name:
             runs.setdefault(f"{shape.digest} {shape.text}", []).append(seconds)
 
@@ -220,7 +220,7 @@ def test_the_overview_answers_every_request_within_100_ms_with_many_work_vms(
     every = [value for found in phases.values() for value in found]
     lines = [
         f"overview {name}: {len(found)} requests, largest {max(found) * 1000:.1f} ms,"
-        f" median {statistics.median(found) * 1000:.1f} ms, {sum(value > BOUND for value in found)} over 100 ms;"
+        f" median {statistics.median(found) * 1000:.1f} ms, {sum(value > BOUND for value in found)} over the maximum;"
         f" every request ms {[round(value * 1000, 1) for value in found]}"
         for name, found in phases.items()
     ]

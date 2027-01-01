@@ -1,6 +1,6 @@
 """E-87 / ADR-1191 for the job `github_budgets.fold` (ADR-1914 section 2b): every pass - each report folded into the
 hour, the changes of the limit, the breakdown and the defects of its holds, and its row deleted (ADR-1914 gap G6), in
-one transaction - holds the bound of 100 ms at a volume above production's; the time each pass holds the global audit
+one transaction - holds the maximum at a volume above production's; the time each pass holds the global audit
 lock is printed.
 
 The tables a pass writes are seeded and quieted first at the volume of `github_capacity_volume`:
@@ -131,6 +131,6 @@ def test_every_fold_pass_and_its_audit_lock_hold_the_bound(
     assert len(COMMITS) == len(folds)
     volume.figures("job github_budgets.fold commit", COMMITS)
     over = volume.over(folds)
-    assert not over, f"github_budgets.fold: {len(over)} passes over 100 ms: {over}"
+    assert not over, f"github_budgets.fold: {len(over)} passes over the maximum: {over}"
     slow = volume.over(COMMITS)
-    assert not slow, f"github_budgets.fold: {len(slow)} commits over 100 ms: {slow}"
+    assert not slow, f"github_budgets.fold: {len(slow)} commits over the maximum: {slow}"

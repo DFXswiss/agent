@@ -1174,7 +1174,7 @@ def test_a_repository_the_hub_does_not_coordinate_or_no_longer_lists_keeps_the_c
 def test_the_recorded_pull_statement_reads_by_keys(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
 ) -> None:
-    """`reviews.RECORDED_PULL` (ADR-1191: every statement under an endpoint within 100 ms): with scans off it finds
+    """`reviews.RECORDED_PULL` (ADR-1191: every statement under an endpoint within the maximum): with scans off it finds
     the watch by its primary key and the repository by its key - no sequential scan, no sort."""
     scene = make_scene(writer)
     watch(owner, scene, KEPT, scene.repo)

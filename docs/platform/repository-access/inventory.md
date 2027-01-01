@@ -956,7 +956,7 @@ The reader is the person, or for a session the workgroup of its task, also when 
 
 The filter of rows is applied inside the statement that reads, never on the finished page; it uses the prepared reach while that is current, and the live assignments otherwise (section 3.3 of the specification).
 Otherwise the length of a page or its cursor tells how much was left out.
-Each filtered statement stays within 100 ms ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
+Each filtered statement stays within its maximum ([ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
 
 ### Read routes with `org:member`, open to the whole organization today
 
@@ -988,7 +988,7 @@ RA-07 gives all of them the filter of the reach.
 | `GET /orgs/{org}/merge-rules` | `automerge/routes.py:158` | rules, and the names of all coordinated repositories | Row |
 | `GET /orgs/{org}/pr-intents` | `merging/routes.py:328` | repository, number, head, planned step | Row |
 | `GET /orgs/{org}/release-reviews` | `release/routes.py:112` | releases with number, head and review state | Row, Task |
-| `GET /orgs/{org}/measuring-runs` | `measuring/routes.py:137` | repository, head, number, list of measured ones | Row |
+| `GET /orgs/{org}/measuring-runs` | `measuring/routes.py:137` | repository, head, number, list of measured ones, names of the rows that need a person | Row |
 | `GET /orgs/{org}/workflow-runs` | `workflowruns/routes.py:98` | workflows, runs, branches | Row |
 | `GET /orgs/{org}/workflow-run-requests/{request}` | `workflowruns/routes.py:85` | repository, workflow, branch, result | Row |
 

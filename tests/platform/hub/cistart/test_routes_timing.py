@@ -1,4 +1,4 @@
-"""U-HUB-cistart (timing, ADR-1191): every route of the starts of checks answers each call within 100 ms in the
+"""U-HUB-cistart (timing, ADR-1191): every route of the starts of checks answers each call within the maximum in the
 hub's process, on a real PostgreSQL, at a volume far above the real one, and so does every statement under it.
 
 The estate is the core pull requests' timing seed (`tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: 50
@@ -16,8 +16,8 @@ at `HEAD` with a defect-free Review 1 record of that head (`RECORDED`) and linke
 - `OTHERS` ended starts of other organizations.
 
 Measured, `CALLS` calls each, by the auto-fix timing test's timer around the hub app's whole ASGI stack (`Timer`,
-`Bench`, ADR-1191 section 2), every one below 100 ms (section 1); each call starts from its path's state, set through
-the owner's connection before the call and outside the timer (`Bench.resets`):
+`Bench`, ADR-1191 section 2), every one below the maximum (section 1); each call starts from its path's state, set
+through the owner's connection before the call and outside the timer (`Bench.resets`):
 
 - `POST /v1/workgroups/{wg}/ci-starts`: a new start and a rerun stored (the head's earlier start ended by the reset),
   an admin's start past the missing Review 1 of a head without one (`past_review`, ADR-4463), a start of a pull request
@@ -400,7 +400,7 @@ def plans(owner: psycopg.Connection[Any], org: str, wg: str, now: Any) -> dict[s
 
 
 @pytest.mark.timing
-def test_every_route_of_the_starts_stays_below_100_ms(
+def test_every_route_of_the_starts_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bench = prepare(checkpoints, owner, migrated_db, monkeypatch)
