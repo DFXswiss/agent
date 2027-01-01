@@ -56,7 +56,8 @@ A pull request of the same account opened outside every such span (hours after a
 asked) is somebody else's and stays `existing`. So is one that another session of this device may have opened (follow-up
 of #4598): the same account does not tell two sessions apart. Such a find is undecided, which this device alone keeps
 (`undecided_by`, the rows of the other sessions' `POST`s for that head, whatever their base): it becomes the
-session's creation once each of them is known to have opened nothing or another pull request. CI counts only a result without `existing` (`ci/area.py`).
+session's creation once each of them is known to have opened nothing or another pull request. CI counts only a result
+without `existing` (`ci/area.py`).
 """
 
 from __future__ import annotations
