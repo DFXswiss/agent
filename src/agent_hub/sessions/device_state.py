@@ -632,6 +632,12 @@ the IDs it knows how many rows it reads. Both reads run in the request's one rep
 (`agent_hub.device.routes`), and the second keeps every condition of the first, so the rows are the same."""
 
 
+def of_sessions(request: StateRequest) -> tuple[kept.Read, ...]:
+    """The read of the rows of the device's sessions; none without a session."""
+    live = [session for session, _wg in request.live_sessions()]
+    return (kept.Read(SESSIONS_SQL, (LOGS_READ_OUTCOME, live, request.device_id)),) if live else ()
+
+
 def _pull_repos(request: StateRequest, mains: list[dict[str, Any]]) -> None:
     """`pull_repos` of every main session whose task has an open pull request (module docstring): one statement over
     the open pull requests of the sessions' organizations, whatever the number of sessions (`pull_repos.of_tasks`)."""
@@ -644,12 +650,7 @@ def _pull_repos(request: StateRequest, mains: list[dict[str, Any]]) -> None:
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The five fields for the device of `request` (module docstring)."""
-    live = [session for session, _wg in request.live_sessions()]
-    rows = (
-        request.connection.execute(SESSIONS_SQL, (LOGS_READ_OUTCOME, live, request.device_id)).fetchall()
-        if live
-        else []
-    )
+    rows = [row for read in of_sessions(request) for row in kept.rows(request.connection, read)]
     listed = [row for row in rows if request.view.reads_wg(row[3])]
     read = _together(request, listed)
     mains_read = _mains(request, listed, read.offers)
@@ -768,4 +769,5 @@ SECTION = Section(
         STARTS_AHEAD,
     ),
     provide=provide,
+    of_sessions=of_sessions,
 )

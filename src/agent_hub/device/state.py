@@ -199,6 +199,8 @@ class Section:
     lists: Callable[[StateRequest], Sequence[kept.Read]] = lambda _request: ()
     ahead: Callable[[StateRequest], Sequence[kept.Read]] = lambda _request: ()
     """The reads the provider needs for this device in any case: all of them go out together, beside the count."""
+    of_sessions: Callable[[StateRequest], Sequence[kept.Read]] = lambda _request: ()
+    """The reads whose values come from `StateRequest.live_sessions`: all of them go out together once it is read."""
 
 
 _lock = threading.Lock()
@@ -314,6 +316,7 @@ def _active_state(
             *(read for section in areas for read in section.ahead(request)),
         ],
     )
+    kept.foresee(connection, (), [read for section in areas for read in section.of_sessions(request)])
     for section in areas:
         provided = dict(section.provide(request))
         if set(provided) != set(section.fields):
