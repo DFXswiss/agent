@@ -503,6 +503,7 @@ The page `/o/:org/pulls` is an overview:
 - An address with a filter, an order or a search of a former list on the page leads to that list page, and one with the fragment of a former section shows the part that took its place.
   Where it names choices of several lists, the list it opens offers a link to each other one with its choices.
 - It may be higher than C2 allows on the desktop only: measured on 2026-12-30 it is 1 157 px high there and 2 047 px on the phone, and with the card of the four reasons of an unknown state up to 1 430 px and 2 332 px.
+  The heights of the page with the bars and the course below them stand in section 17.
 
 The list pages:
 
@@ -618,7 +619,7 @@ The job `pulls.course` counts the lines from these times:
 The page:
 
 - The chart stands below the bars, 140 px high, as wide as its card and drawn by the shared chart ([ADR-3670](3670-every-chart-spans-its-card.md), [ADR-3757](3757-every-chart-fills-the-full-width.md)).
-  It is the compact card of the start page: below 861 px the drawing is 64 px high with its newest value beside it, and "Data table" is out of sight until it has the keyboard focus, so the page keeps the height of calm rule C2 on a phone.
+  It is the compact card of the start page: below 861 px the drawing is 64 px high with its newest value beside it, and "Data table" is out of sight until it has the keyboard focus, so the page keeps the height of calm rule C2 on a phone: 2 526 px there and 1 742 px on the desktop, measured on 2027-01-01.
 - It has the choice of its period (24 hours, 7 or 30 days) and no other filter of its own.
 - With `pulls_one_page` off the same chart stands at the top of the former landing page (section 8), without an age.
 - The notes on gaps, on since when the hub counts and on how many repositories count from a day on are gone, because none of it exists any more.

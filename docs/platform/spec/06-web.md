@@ -8068,7 +8068,7 @@ A **list page** is a sub-page whose single purpose is one list.
   - Criterion: The height of a landing page, `document.documentElement.scrollHeight` right after the page is ready and with nothing expanded, is at most 1385 px on the desktop size (1.5 screens) and at most 2532 px on the phone size (3 screens).
     Exception by the owner's decision of 2026-12-11: "My subscriptions" (`/subscriptions`) may be higher, its two charts stand one below the other in the full width (ADR-796 §8 point 6).
     The start page `/o/:org` may be higher for the same two charts (ADR-1189 §11).
-    While the feature `pulls_one_page` is on, `/o/:org/pulls` may be higher on the desktop, because it holds the chart, the figures of the setting's repositories and those of the linked pull requests: up to 1 430 px with the card of the reasons of an unknown state, 1 157 px without it (ADR-1516 section 15); on the phone it keeps the bound.
+    While the feature `pulls_one_page` is on, `/o/:org/pulls` may be higher on the desktop, because it holds the bars, the course over time, the figures of the setting's repositories and those of the linked pull requests: 1 742 px (ADR-1516 sections 15 to 17); on the phone it keeps the bound.
     The platform overview `/platform/fleet` and the cost overview `/o/:org/costs` may be higher on the desktop, because their charts stand one below the other in the full width (ADR-3757 point 9, 2026-12-28).
 - #: C3
   - Criterion: A list on a page that shows anything else as well has at most 10 items (the direct items of `ul`, `ol`, `tbody`, `[role=list]`, `[role=rowgroup]` inside `main`), and no more than these are loaded from the Agent API.
