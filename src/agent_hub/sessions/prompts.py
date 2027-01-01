@@ -152,9 +152,9 @@ ended (`agent_hub.autofix.store.wake`, ADR-1088 section 6a): like a person's pro
 failure HOT-51 would not retry, at most once per pull request and head; it takes over like HOT-51's attempt."""
 OPEN_PULL_REASON = "platform_open_pull"
 """The reason of the first transition of the session the hub starts for an open pull request no session works on
-(`agent_hub.openpulls`, ADR-1517): like a person's prompt, also after a person's stop, a failure or the close of the
-task, again every `REPEAT_AFTER` per pull request and head while nothing changes (ADR-1517 section 6); it takes over
-like HOT-51's attempt."""
+(`agent_hub.openpulls`, ADR-1517): like a person's prompt, also after a failure or the close of the task, not after a
+person's stop of an open one; again after `REPEAT_AFTER` while nothing changes, up to the limit of ADR-1517 section 10;
+it takes over like HOT-51's attempt."""
 HELD_FOR_MOVE = "(release_requested_at IS NOT NULL AND release_closed_at IS NULL)"
 """SQL over a `hub.session` row that has not begun to end: its mark `release_requested` is open, so the hub holds its
 prompts back (`agent_hub.capacity.marks`, ADR-631 section 3 step 1)."""

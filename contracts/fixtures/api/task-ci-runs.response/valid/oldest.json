@@ -11,5 +11,7 @@
     }
   ],
   "next_before": "eyJhdCI6MCwiaWQiOiJiZGZhZTE4YTQ1ZTFhYmM0fDAxOTMwMDQ0LTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDA0NCJ9",
-  "total": 12
+  "total": 12,
+  "waiting": [],
+  "waiting_next_before": null
 }

@@ -45,6 +45,18 @@ describe('the reads of the measuring runs', () => {
     expect(asked).toEqual([`/v1/orgs/${t.org}/measuring-runs`, `/v1/orgs/${t.org}/measuring-runs?before=${RUN}`]);
   });
 
+  it('reads since when a run stands still, when the hub noticed and why, also from a hub without them', async () => {
+    const stands = { since: '2026-12-31T01:00:00.000Z', at: '2026-12-31T03:15:00.000Z', reason: 'not_placed' };
+    const under = { state: 'measuring', number: null, ended_at: null };
+    const rows = [runRow(RUN, { ...under, stands }), runRow(OLDER, { ...under, stands: null }), runRow(TASK)];
+    const { read } = await served(runPage(rows));
+    expect((await read()).runs.map((run) => run.stands)).toEqual([stands, null, null]);
+    for (const name of ['since', 'at', 'reason']) {
+      const broken = await served(runPage([runRow(RUN, { stands: { ...stands, [name]: undefined } })]));
+      await expect(broken.read()).rejects.toMatchObject({ code: 'response_invalid' });
+    }
+  });
+
   it('reads the nights without a run, with the page after them', async () => {
     const nights = { nights: [nightRow(OLDER, { repo: null, alias: 'api' })], next_nights_before: OLDER };
     const { t, asked, read } = await served(runPage([], nights));
