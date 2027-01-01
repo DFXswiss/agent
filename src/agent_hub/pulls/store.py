@@ -338,9 +338,9 @@ def _write_checks(
     rows, so another read of the same moment decides alike, and an earlier one that is written last follows what the
     later one counted (`_at_once`), with two limits until the next read: of two runs of a name without a workflow only
     the newer has a row, so the earlier read shows its result alone; and after a delivery that wrote one of two runs
-    again since the later read, the newer one supersedes the older, as in the CI that delivery computed. A row of an earlier read that the answer leaves out
-    for no such reason counts no more. For the pull request `number` what a heavy check left does not count
-    (`_heavy`)."""
+    again since the later read, the newer one supersedes the older, as in the CI that delivery computed. A row of an
+    earlier read that the answer leaves out for no such reason counts no more. For the pull request `number` what a
+    heavy check left does not count (`_heavy`)."""
     answered = [check for check in checks if check.kind == "check_run"]
     unfinished = [check.github_id for check in answered if check.status != "completed"]
     names = {check.github_id: check.name for check in answered}
