@@ -18,4 +18,5 @@ All changes are additive (ADR-027 section 3).
 - The outbox item `ping.delivered` of these kinds marks the row of the hub delivered when there is one, and is audited without a row as before.
 - The outbox item `operation_transition` with `succeeded` or `failed` is accepted for an operation the hub itself ended `expired` with `timeout`, and replaces that state; before, it was refused.
   Not for `mac.request`, and not for an operation a device reported `expired`.
+- The ping of a subagent's turn end the hub found itself has an ID the runner does not derive; a current runner keeps one ping for that end and sends `ping.delivered` for both IDs, an older one keeps two pings.
 - No runner needs a new version.

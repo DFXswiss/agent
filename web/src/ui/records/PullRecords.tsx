@@ -99,6 +99,8 @@ const LINK = 'inline-flex min-h-11 min-w-0 items-center text-blue-800 underline 
 const SHORT = 12;
 /** How often a visible page reads the head's records again to offer what is new (never applied by itself). */
 export const FRESH_MS = 30_000;
+/** How long after a failed read of a change the page reads it again, one entry per try; then `FRESH_MS` finds it. */
+export const RETRY_MS: readonly number[] = [300, 1_000, 3_000];
 
 /** A task that links the pull request in one organization. */
 interface LinkedTask {
@@ -235,17 +237,30 @@ function usePullRead(org: string, pull: PullRef, wgOf: (task: string | null) => 
   const again = useCallback(
     (change?: string) => {
       const reads = turns.current;
-      reads.started += 1;
-      const turn = reads.started;
-      void read().then((value) => {
-        // a failed read keeps the page as it is, and an answer a later read overtook says nothing any more; only a
-        // change is offered, and an offer goes once the hub is back at what the page shows
-        if (reads !== turns.current || turn < reads.answered || value.kind !== 'ready') return;
-        reads.answered = turn;
-        if (change !== undefined) followed.current = change;
-        setLoad((now) => holding(now, value.view));
-        setFresh(signature(value.view) === shown ? null : value.view);
-      });
+      const ask = (failed: number): void => {
+        reads.started += 1;
+        const turn = reads.started;
+        void read().then((value) => {
+          // an answer a later read overtook says nothing any more
+          if (reads !== turns.current || turn < reads.answered) return;
+          if (value.kind !== 'ready') {
+            // a failed read keeps the page as it is; the one of a change is tried again a few times, since no frame
+            // and no reconnect may follow, unless the page shows another read by then
+            const wait = change === undefined ? undefined : RETRY_MS[failed];
+            if (wait === undefined) return;
+            window.setTimeout(() => {
+              if (reads === turns.current && turn >= reads.answered) ask(failed + 1);
+            }, wait);
+            return;
+          }
+          reads.answered = turn;
+          if (change !== undefined) followed.current = change;
+          setLoad((now) => holding(now, value.view));
+          // only a change is offered, and an offer goes once the hub is back at what the page shows
+          setFresh(signature(value.view) === shown ? null : value.view);
+        });
+      };
+      ask(0);
     },
     [read, shown],
   );
