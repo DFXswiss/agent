@@ -69,7 +69,31 @@
         "sessions": 22,
         "vms": 1
       },
-      "feature_difference": null
+      "feature_difference": null,
+      "storage_notice": {
+        "held_vms": {
+          "count": 3,
+          "bytes": 32212254720,
+          "after_seconds": 86400,
+          "reasons": [
+            {
+              "reason": "subagent",
+              "count": 2,
+              "since": "2026-11-27T08:00:00.000Z"
+            },
+            {
+              "reason": "workspace_incomplete",
+              "count": 1,
+              "since": "2026-11-24T08:00:00.000Z"
+            }
+          ]
+        },
+        "low_disk": {
+          "need": "start",
+          "free_bytes": 32212254720,
+          "needed_bytes": 38654705664
+        }
+      }
     }
   ],
   "vms": [
