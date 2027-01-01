@@ -210,8 +210,8 @@ DEVICE_ONLY = ("head_repo_id", "head_repo_id_kept", "undecided_at")
 """The keys of a result only this device's plain `result` column keeps (`contexts.store.pull_of_branch`): GitHub's
 immutable ID of the repository of the head, and whether the response cache gave it (`github.ops.confirmed`); and of a
 pull request found after a lost answer that another session may have opened, its time (`operations.creations`). The
-session's answer, the `operation.result` event and the sealed result never name them (`stripped`), so no contract, no guest, no hub and no older runner sees a key it does not know. One
-rule (Review 2 of #4439): nothing leaves the device without `stripped` - a fresh result in `pipeline._finish`, the
+session's answer, the `operation.result` event and the sealed result never name them (`stripped`), so no contract,
+no guest, no hub and no older runner sees a key it does not know. One rule (Review 2 of #4439): nothing leaves the device without `stripped` - a fresh result in `pipeline._finish`, the
 sealed one in `_sealed`, every `Operation` read from the store in `_row` (also a duplicate's original whose sealed
 result does not open, answered from its plain references), and a central executor's result in
 `central.operations.Executor`; only SQL on the plain column reads them."""

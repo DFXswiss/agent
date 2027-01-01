@@ -654,8 +654,7 @@ def test_a_creation_found_again_while_another_session_runs_keeps_its_creator(sto
             opened.append(pull(start + timedelta(seconds=1)))
             running = await kept(env, second, "executing", None, start)
             undecided = await run(ctx(env, PR_PARAMS, start, first, attempt=2))
-            assert (undecided["existing"], undecided["undecided_at"]) == (True, opened[0]["created_at"])
-            assert "undecided_at" not in records.stripped(undecided)  # no answer, event or sealed result names it
+            assert undecided["existing"] is True
             await kept(env, first, "succeeded", undecided, start)
             assert await creators(env) == []  # B may have opened it: nobody counts yet
             empty.extend([True] if found == "422" else [])
@@ -667,6 +666,8 @@ def test_a_creation_found_again_while_another_session_runs_keeps_its_creator(sto
                     (Jsonb(adopted), running),
                 )
             assert await creators(env) == [first]
+            assert undecided["undecided_at"] == opened[0]["created_at"]
+            assert "undecided_at" not in records.stripped(undecided)  # no answer, event or sealed result names it
             # a later retry of B finds A's settled creation: A stays the one creator
             again = await run(ctx(env, PR_PARAMS, start, second, attempt=2))
             assert again["existing"] is True
