@@ -170,8 +170,15 @@ MODEL_STOPS = (
 `agent_hub.sessions.derive.MODEL_STOP_REASONS`, a test holds the two together)."""
 MODEL_ACCESS_STOP = "model_access_unavailable"
 """`state_reason` of a `failed` task whose session got no model access at its start (`provider_stop`)."""
+GITHUB_WAIT = "github_wait"
+"""The attention reason of a task whose operation waits for the GitHub quota and is checked again by itself."""
 MODEL_RETRY = "model_retry"
 """The attention reason of a task whose refused turn the platform continues by itself at the record's `wait_until`."""
+MODEL_REFUSED = "model_refused"
+"""The attention reason of a task of whose refused turn no continuation is known (`diagnose`)."""
+ACCESS_MISSING = "model_access_missing"
+"""The attention reason of an `idle` task of which a subagent waits for a model access that does not exist
+(`provider_stop`, `diagnose`)."""
 ANSWER_GRACE_S = 300
 """`task wait`: how long a task that waits after a turn is waited for its main session's output of that turn, which can
 reach the hub after the session's state (`turn_ended`)."""
@@ -536,7 +543,7 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
     of the category `pending`). A task that waits for the continuation is `pending` for `model_retry` (ADR-4759): its
     stop names the class its session carries.
 
-    A record that outranks `pending/model_retry` in the hub's rules (a quota wait of an operation in `blocked`, an
+    A record that outranks `blocked/model_retry` in the hub's rules (a quota wait of an operation in `blocked`, an
     operation that waits for a person) carries no time of the continuation: the answer's `retry_at` is that time,
     apart from the record."""
     row = answer["task"]
@@ -556,13 +563,16 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
         # the record of a stopped task names a wait while something goes on by itself: the continuation of the turn
         # (`model_retry`, with its time) or a wait that comes before it, such as a GitHub quota wait of an operation;
         # a hub before ADR-4759 sorted these waits into the category `working`
-        if record_field(row, record, "reason") == MODEL_RETRY:
+        waits = record_field(row, record, "reason")
+        if waits == MODEL_RETRY:
             until = record.get("wait_until")
             retry = until if isinstance(until, str) else retry
             # a waiting task without a time: the runner's report of the continuation is due within a minute
             continues = retry is not None or state == "pending"
         elif record.get("category") in ("pending", "working"):
             continues = True
+        elif waits == ACCESS_MISSING:  # no try is made before an access exists, whatever time was named before
+            retry, continues = None, False
     return {"reason": reason, "at": row.get("state_at"), "retry_at": retry, "continues": continues}
 
 

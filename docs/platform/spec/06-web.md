@@ -1809,7 +1809,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     - When (the hub's record): also `blocked/urgency_hold`, held by the urgency rule, which continues by itself (ADR-1148).
     - When (the hub's record): also `blocked/wake_pending` and `blocked/wake_unknown`, whose agent the hub is waking for the end of a step (ADR-4685).
     - When (the hub's record): also `pending/quota_wait` and `pending/urgency_hold`, the same waits of a part of the task other than its main session (ADR-4759).
-    - When (the hub's record): also `pending/model_retry`, a turn a model refusal ended that the platform continues by itself at its time; nothing runs until then (P1 of 2026-12-22).
+    - When (the hub's record): also `blocked/model_retry`, a turn a model refusal ended that the platform continues by itself at its time; nothing runs until then (P1 of 2026-12-22, ADR-4686).
   - State: `closed`
     - English: Closed
     - Deutsch: Abgeschlossen
@@ -1861,10 +1861,10 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
   quota – continues at 14:05") and needs nobody (ADR-081 §5); `github_wait` (category `pending`, HOT-52: an operation
   waits for the GitHub account's quota) names the time of its next check ("Waiting for GitHub quota – checks again at
-  00:34"; ADR-1051 addendum of 2026-12-21: the operation may be held again then) and needs nobody; `model_retry` (category `pending`, FIX-02 amendment 2026-12-11: the platform continues by itself
+  00:34"; ADR-1051 addendum of 2026-12-21: the operation may be held again then) and needs nobody; `model_retry` (category `blocked` since ADR-4686, FIX-02 amendment 2026-12-11: the platform continues by itself
   a turn a model rate limit, an overload or a server error ended) names its time the same way ("Model provider busy –
   continues by itself at 00:34") and needs nobody; the title of every entry is the link to its task (`attention.open`; there is no control "Open task").
-  `model_refused` (category `needs_decision`, ADR-4581 and ADR-4759) says that the model provider refused the request that ended the agent's last turn and that the platform continues nothing by itself; its "since" is the time of the stop, and it offers nothing but the link to its task.
+  `model_refused` (category `needs_decision` since ADR-4686, ADR-4581) says that the model provider refused the request that ended the agent's last turn and that no continuation is known; its "since" is the time of the stop, and it offers nothing but the link to its task.
   `confirmation` (category `needs_decision`, ADR-4759) says that a mail or a Telegram message of the task waits until the person whose account sends it confirms it; its "since" is the beginning of that wait, and it offers nothing but the link to its task.
   `ended_early` (category `blocked`, ADR-4681 section 7) says that the agent's last turn ended with a question in plain text, an announced step or open work and that nothing continued it for 15 minutes; its "since" is the end of that turn, and it offers nothing but the link to its task.
   `end_unchecked` (category `blocked`, the same section) says that nobody knows whether the work is finished, because the end of the agent's last turn was not checked.

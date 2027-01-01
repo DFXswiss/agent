@@ -837,7 +837,7 @@ Deleted credentials
 (`404`) are purged from cache and from all guest gateways (`PUT …/credential` with access removed → session
 gets `model_access_unavailable` on the next request and is stopped with that reason), unless the session is a running
 main session that another access allowed now takes over: then it is moved there (§10.7 running sessions, ADR-081 §4
-point 9).
+point 9), or a subagent whose refused turn is still continued: then it waits without an access (§10.7 "A removed own record", ADR-4686).
 
 ## 3. VM management (ADR-009)
 
@@ -4768,7 +4768,7 @@ what the runner does: it carries the order out and reports facts.
   take in place and orders a wait instead (ADR-818 §6).
   The runner takes a subagent's access away - and ends it
   with `model_access_unavailable` - only for an order it cannot carry out in place: no access and no wait, a check
-  of its own that fails, or such a kind arriving all the same; it never keeps the former token silently
+  of its own that fails (unless its refused turn is still continued, "A removed own record" below), or such a kind arriving all the same; it never keeps the former token silently
   (`model.gateways.ordered_target`).
   A session
   without an order - a hub that sends none, or a session the device state does not list - is left as it is.
@@ -4788,6 +4788,9 @@ what the runner does: it carries the order out and reports facts.
   Without an order, with an order
   without an access, for a subagent and for a session that is still starting the session fails with
   `model_access_unavailable`.
+  A subagent that is `idle` on a refused turn the platform still continues is not ended (`model.gateways._rests`, ADR-4686): its gateway is emptied all the same, and neither its turn nor an instruction behind it goes on (`access.Provisions.resting`).
+  The same holds when a shared release ended or the runner's check refused the order.
+  The hub's next order decides: an access is delivered in place and the turn goes on once the guest confirmed it, a wait keeps the subagent, and an order with neither ends it.
 - **Model rate limit** (FIX-02, `model.retry`, in the same daemon task): a session (main session or subagent) whose
   turn Claude Code ended with `StopFailure` `rate_limit`, `overloaded` or `server_error` (guest `session.state idle`
   `stop_error`; since 2026-12-11 also a class that is missing or `unknown` while the hook's error text names an HTTP
@@ -4806,9 +4809,21 @@ what the runner does: it carries the order out and reports facts.
   turn ended early.
   Continue the interrupted work where you stopped." and the platform's sender line
   (`runner.turn_retry`).
+  Towards a hub with `model_fallback.api` ≥ 6 the hub's schedule `model_fallback.retry` holds instead of these waits and counts (ADR-4686).
+  Each attempt waits `after_s` and the session's own part of `spread_s`, added after the provider's `Retry-After` and the end the order names; the last wait repeats until `attempts` of the error class.
+  A class counts its own continuations since another class refused the turn (`runner.turn_retry.attempts_before`), and the largest of the numbers bounds all of them together.
+  A continued turn that ran `worked_s` starts the count anew.
+  After a rate limit the sessions of the device on one access share one answer (`pace`): while one continuation is younger than `answer_s` the others stay due, a refusal holds them for `refused_s`, and one that goes on frees them, each at its own place in the first spread.
+  A session is held for a refusal at most the longest `after_s` past its own time, and never when a person's prompt waits.
+  The same holds for the main sessions whose wait of the access order ended.
+  The runner reports the end of a hold once as the new time of the continuation (`retry.report_hold`), so the task goes on showing that it waits.
   It continues on the same access and ranks nothing (ADR-818 §6).
   A **subagent** whose turn ended with `authentication_failed` is continued the same way: a renewal revokes the former access token at once, and the turn goes on once the gateway holds the new token or the hub's order names another access.
-  The hub orders how often and after which waits (`model_fallback.child_login.backoff_s` of the device state: 10, 180 and 600 s; contracts/changes/CHILD-LOGIN-RETRY.md, KONZEPT E-76); without that field the runner continues no such turn and logs `decision_missing field=model_fallback.child_login`.
+  The hub orders how often and after which waits (KONZEPT E-76): by its one schedule `model_fallback.retry` (ADR-4686), and a hub that sends none by `model_fallback.child_login.backoff_s` of the device state (10, 180 and 600 s; contracts/changes/CHILD-LOGIN-RETRY.md).
+  Without either order the runner continues no such turn and logs `decision_missing field=model_fallback.child_login`.
+  With the hub's schedule the waits go on at the longest one up to the attempts of the class, and `retry.align` starts the turn already at the first wait after the gateway of the session got another credential (`revocation.renewed`, ADR-4686).
+  No time goes to such a hub, which tells the person who can sign in; a hub without the schedule gets the time.
+  The provider's `Retry-After` holds such a turn only towards a hub without the schedule, because it says nothing about the sign-in.
   Before the first device state after a start of the runner the turn stays open undecided (`runner.turn_retry.undecided`); once that state is there it is scheduled or ended.
   These continuations are counted apart from those after the other errors, both until a turn ends normally, so errors that alternate end as well (runner migrations `20261231100500_turn_retry_login` and `20261231193500_turn_retry_login_attempts`).
   The continuation follows a wait of its order, and after the last one the subagent fails as before.
@@ -4822,13 +4837,15 @@ what the runner does: it carries the order out and reports facts.
   retry continues the session itself.
   Towards a hub with `model_fallback.api` ≥ 4 the retry reports its time as the
   item `session_wait` with the cause `model_retry` and `null` once nothing is due any more (continued, handed over,
-  dropped, given up), so the task shows `pending/model_retry` ("continues by itself at 14:05") instead of an idle
+  dropped, given up), so the task shows `blocked/model_retry` ("continues by itself at 14:05") instead of an idle
   session that seems to need a person; that report holds no prompt (FIX-02, later change 2026-12-11).
   The `idle` transition of a turn the model provider refused carries the class as its reason (ADR-4581, `agent_runner.sessions.journal.MODEL_STOPS`): `model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error`.
   The runner reports that transition before the wait of its continuation, so the hub expects the report of the wait for 60 seconds before it names a stop nothing continues (`needs_decision/model_refused`).
-  A prompt of a
-  person or of the platform (the wake of a finished subagent) that the guest accepts first drops the continuation:
-  it starts a turn anyway, and when that turn ends on a model error again, it is continued in its turn.
+  A person's prompt that the guest accepts first drops the continuation: it starts a turn anyway, and when that turn ends on a model error again, it is continued in its turn.
+  Every other prompt of the platform (the wake of a finished subagent or operation, a notice, an obligation, the order of a merge conflict, the driver of a working mode) waits while a continuation is due (`prompts.queue.continuation_due`, ADR-4686), because the provider would refuse its turn as well.
+  One that was already on its way when the turn was refused takes the turn on and keeps the count, so a further refusal does not start with the shortest wait again; the end of a credit or model pause starts it anew.
+  The instructions behind a subagent's refused turn stay in the queue.
+  `get_subagent_result` answers `idle` with `cause` for a local subagent whose refused turn is still continued (`subagents.retries.turn_refused`).
   A subagent's turn ended this way
   stays its instruction's turn (no `agent_exited`, no ping; the continuation bounds nothing); instead of the subagent
   being stopped, its continuation waits while its order waits - not before the hub's `until`, and at its own backoff
@@ -6825,7 +6842,11 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   `server_error`, and a refused login, `authentication_failed`, as often as the hub orders it): that turn stays the instruction's turn and the platform continues it (§ "Model rate limit"), and
   only when it gives up does the child fail.
   Until then the parent's next instruction waits as behind any running
-  turn and the result answers `working`; `subagent.stop` ends the wait.
+  turn and the result answers `idle` with the cause; `subagent.stop` ends the wait.
+  A child that waits so is suspended once its unit has run 7 of its 8 hours, unless the next try is due within 2 minutes or a person's terminal is on its pane, and it is resumed in a new unit when the try is due (`Turns.rest_waiting`, `model.retry`, ADR-4686).
+  It is resumed only while its access order names an access and does not wait.
+  An instruction to a suspended child whose order waits and names no access waits as well, because the resume would end the child.
+  The result of such a child answers `idle` with the missing or used-up access as its cause and the beginning of the wait (`cause.since` of the order); while no access exists the runner reports no time of a next try (`model.retry.align`).
   An idle child is suspended after the hub's decision `idle.session_s` (ADR-820)
   like a main session (never while an instruction waits, never while a person's terminal is on its pane, its idle time
   counting from when the last one left) and resumed with its conversation by the next instruction or by a person's
@@ -6869,6 +6890,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   `get_subagent_result {session_id, wait_seconds?}` answers the newest instruction: `working` (or a start
   state) with `instruction_id` while it waits or its turn runs; `idle`/`suspended` with `final_text`, `finished_at`
   and `instruction_id` once that turn ended; `stopped` with the last turn's `final_text`; `failed`.
+  A child that waits after a refused turn or for an access is `idle` with `cause` and without `final_text`; a child on another device for which nothing names a wait or work is `unknown` (ADR-4686).
   `wait_seconds`
   (≤ 30) waits for the end of that turn or of the child.
   The text is read from the outbox (ADR-038); for a child on
@@ -6902,9 +6924,11 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   the child's event order ends that instruction's turn.
   A `Stop` or `StopFailure` of the child ends nothing on the
   parent's device: a turn a retryable model error ended stays the instruction's turn while the child's device continues
-  it (`model.retry`), so `get_subagent_result` answers `working` and the parent gets no ping until the continued turn
+  it (`model.retry`), so the parent gets no ping until the continued turn
   ended, and its result is the continued answer, as for a local child; a turn's outputs at or above its
   `turn_ceiling` are none of its result.
+  While the hub lists such a child `idle` or `suspended` with a `wait` (`remote_children[].wait`), `get_subagent_result` answers `idle` with the cause and the beginning.
+  Without a `wait` it answers `unknown`, never `working` (`retries.rests_elsewhere`, ADR-4686).
   The turn is closed, the parent pinged and `get_subagent_result` answered as
   above only once that end settled, since the outputs of the turn's last message may follow its end: `SETTLE_S` (2 s) after the parent's device first saw the end and a pull
   begun after that moment drained the workgroup's inbox scope, at the latest `SETTLE_MAX_S` (30 s) after the first

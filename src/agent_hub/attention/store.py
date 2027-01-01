@@ -24,7 +24,8 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    entered its category (a phase change inside `working` changes neither) - inside `done` the time it entered its
    reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
    agent (HOT-53, "Finished today"), of `needs_decision/model_refused` the time of the stop (the task's `state_at`,
-   ADR-4581), of `needs_decision/confirmation` the time the hub began to hold the send (ADR-4759; another send is
+   ADR-4581), of `blocked/model_access_missing` for a subagent the beginning of its wait (`Attention.since`,
+   ADR-4686), of `needs_decision/confirmation` the time the hub began to hold the send (ADR-4759; another send is
    another occasion), of `blocked/pulls_unheard` the beginning of the device's silence (ADR-1517 section 10), of
    `blocked/ended_early` and every reason of `derive.UNPROVEN` the end of the turn (ADR-4681), of
    `blocked/wake_pending` and `blocked/wake_unknown` the end of the step the agent is being woken for
@@ -99,6 +100,7 @@ from agent_hub.billing import credit
 from agent_hub.openpulls.wakes import LIMIT, limited, silent
 from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.orchestration import events
+from agent_hub.sessions.derive import unserved_subagents_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
 from agent_hub.sessions.work import CONFIRMATION, GITHUB_WAIT, MODEL_RETRY, machine_runs_sql
@@ -283,6 +285,8 @@ _INPUTS = (
     # the same wake while the session's device is away: offline or retired
     " EXISTS (SELECT 1 FROM hub.device v WHERE v.id = m.device_id"
     " AND (v.offline_since IS NOT NULL OR v.retired_at IS NOT NULL)),"
+    # rules 3d and 6 (ADR-4686): the subagents that stand still without a model access
+    " u.missing_since, u.instruction_until,"
     # rule 6 (ADR-1517 section 10): since when the device of the main session takes no notice of the guard
     f" {silent('t.id', 'm.id')},"
     # rule 2b (ADR-4759): who decides on the oldest send of the task that waits for a confirmation, found by the
@@ -305,6 +309,7 @@ _INPUTS = (
     " WHERE h.wait->>'session_id' = session.id::text AND h.wait->>'operation_id' IS NULL"
     " AND h.wait->>'cause' <> 'github_wait')) AS subagents_active"
     " FROM hub.session WHERE task_id = t.id) s"
+    f" CROSS JOIN LATERAL {unserved_subagents_sql('t.id')} u"
     " WHERE t.id = %(task)s"
 )
 # Rule 3a: the task's open question - the newest question or approval of any of its main sessions (an earlier one too:
@@ -554,7 +559,7 @@ def _read(
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent = row[:9]
     _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
     pulls_unfinished, order_waits, step_of, created_at, ended_early, end_unchecked, result_unread, unsaved = row[24:32]
-    wake_undelivered, wake_since, device_away, silent_since, confirm_by = row[32:37]
+    wake_undelivered, wake_since, device_away, missing_since, instruction_until, silent_since, confirm_by = row[32:39]
     wait = _named_wait(state, main_id, row[20])
     until = None if wait is None or wait["until"] is None else datetime.fromisoformat(wait["until"])
     held_send = next((found for found in row[20] if found["cause"] == CONFIRMATION), None) if confirm_by else None
@@ -584,6 +589,8 @@ def _read(
         pull=pull,
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),
+        access_missing_since=missing_since,
+        instruction_until=instruction_until,
         pulls_unheard=silent_since,
         ended_early=bool(ended_early),
         end_unchecked=bool(end_unchecked),
@@ -659,7 +666,11 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
     """The record to store (module docstring, step 3)."""
     step = derived.category in OCCASIONS and read.captured_at is not None
     captured = cast(datetime, read.captured_at)  # of an open step, also one that was closed and opened again
-    stopped = (current.category, current.reason) != MODEL_REFUSED  # a stop by the model provider would be a new record
+    retried = (derived.category, derived.reason) == (BLOCKED, MODEL_RETRY)
+    began = derived.since or (read.waits_since if retried else None) or read.state_at
+    # a record that names the beginning of a stop: a refusal, continued or not, or a missing access of a subagent
+    stops = derived.since is not None or retried or (derived.category, derived.reason) == MODEL_REFUSED
+    same = (derived.category, derived.reason) == (current.category, current.reason)
     if derived.category in (PENDING, UNKNOWN):
         # since the wait began or the device went away, also when the task comes back to it (ADR-4759)
         seq = 1 if new else current.seq + (derived.category != current.category)
@@ -667,17 +678,18 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
     elif (derived.category, derived.reason) == CONFIRMATION_ASKED and not step:
         # since the hub began to hold the send (ADR-4759); another send is another occasion
         since = read.confirm_since or now
-        same = (current.category, current.reason, current.ref_id) == (*CONFIRMATION_ASKED, derived.ref_id)
-        seq = 1 if new else current.seq + int(not same or since != current.since)
+        kept = (current.category, current.reason, current.ref_id) == (*CONFIRMATION_ASKED, derived.ref_id)
+        seq = 1 if new else current.seq + int(not kept or since != current.since)
     elif new:
-        seq, since = 1, captured if step else read.state_at
-    elif (derived.category, derived.reason) == MODEL_REFUSED and (_refused_before(current) or not step or stopped):
+        seq, since = 1, captured if step else began
+    elif stops and (not step or not same):
         # the stop began when the hub received it (the task's `state_at`, ADR-4581), not when the wait for the runner's
-        # continuation ended or the task came back to it after a pause. The same stop as a hub before ADR-4759 stored it
-        # is no new occasion, and neither is the same record for another stop: the one that held before ended and an
-        # older one still holds
-        seq = current.seq + int(stopped and not _refused_before(current))
-        since = captured if step and (stopped or _refused_before(current)) else read.state_at
+        # continuation ended or the task came back to it after a pause; a missing access began with its first order. The
+        # same stop as a hub before ADR-4759 stored it is no new occasion, and neither is the same record for another
+        # stop: the one that held before ended and an older one still holds
+        legacy = _refused_before(current) and (derived.category, derived.reason) == MODEL_REFUSED
+        seq = current.seq + int(not same and not legacy)
+        since = captured if step else began
     elif derived.reason != IDLE and (derived.category, derived.reason) in RESTING:
         # the beginning is the end of the turn, not the pass that looked (E-106); never of an open step (rule 1a)
         entered = derived.category != current.category or (
@@ -724,8 +736,8 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
 def _occasions(current: Stored, stored: Stored, new: bool) -> list[str]:
     """The reasons of the occasions that start with the record `stored` (module docstring, step 4): its own when it
     entered it or its ref changed, and the need of an agent on an open step when that starts. None for an end the hub
-    cannot prove, and none for the wait for an agent's wake: it ends by itself, and `blocked/wake_undelivered` tells the
-    people when it does not."""
+    cannot prove, and none for a wait that ends by itself (`QUIET_WAITS`): `blocked/wake_undelivered` and
+    `needs_decision/model_refused` tell the people when it does not."""
     if stored.category not in OCCASIONS or stored.reason in UNPROVEN:
         return []
     if (stored.category, stored.reason) in QUIET_WAITS:

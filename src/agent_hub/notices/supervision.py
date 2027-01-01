@@ -33,6 +33,7 @@ from agent_hub.attention.store import person_input
 from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.errors import HubError, busy
+from agent_hub.notices import model_wake
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 from agent_hub.supervision import store, texts
 from agent_hub.supervision.rules import OF_TODOS, TURN_ENDED, Row
@@ -138,7 +139,8 @@ def outcome(
         raise HubError("request_invalid", detail={"pointers": ["/covers"]})
     row = connection.execute(_ONE, {"wake": key, "session": session, "device": device}).fetchone()
     if row is None:
-        raise HubError("not_found")
+        # the hub's continuation after a refusal of the model provider travels as this kind (ADR-4686)
+        return model_wake.outcome(connection, device, key, outcome, session=session, now=now)
     if outcome != "delivered":
         unchanged()
         return {"state": "open"}

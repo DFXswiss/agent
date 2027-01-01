@@ -28,6 +28,7 @@ from agent_hub.sessions import derive
 from agent_hub.sessions import rows as session_rows
 from agent_hub.sessions import signals as session_signals
 from agent_hub.sessions import transitions as session_transitions
+from agent_hub.sessions.derive import RETRY_STARTS_S
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, lock_task, refresh_task, settle_all
 from agent_hub.stream import presence
@@ -651,7 +652,7 @@ def test_the_task_names_the_continuation_whichever_record_wins(situation: Situat
     situation.desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", due, session)
     assert operation_jobs.settle_lagging(situation.hub.app.state.hub) == 1
     body = _get(situation, task)
-    assert (body["attention"]["category"], body["attention"]["reason"]) == ("pending", "model_retry")
+    assert (body["attention"]["category"], body["attention"]["reason"]) == ("blocked", "model_retry")
     assert body["retry_at"] == body["attention"]["wait_until"] == format_time(due)
     # a record that outranks the continuation carries no time of it: the task still names it
     situation.desk.execute(
@@ -662,9 +663,12 @@ def test_the_task_names_the_continuation_whichever_record_wins(situation: Situat
     body = _get(situation, task)
     assert (body["attention"]["category"], body["attention"]["reason"]) == ("blocked", "quota_wait")
     assert body["retry_at"] == format_time(due)
-    # the hub's clock decides: at the time itself and after it nothing is due any more
+    # the hub's clock decides: from the time itself on the turn starts within a bounded time, after it nothing is due
     situation.hub.clock.advance(179)
     assert _get(situation, task)["retry_at"] == format_time(due)
+    for seconds in (1, RETRY_STARTS_S - 1):
+        situation.hub.clock.advance(seconds)
+        assert _get(situation, task)["retry_at"] == format_time(due + timedelta(seconds=RETRY_STARTS_S))
     situation.hub.clock.advance(1)
     assert _get(situation, task)["retry_at"] is None
 
@@ -807,6 +811,6 @@ def test_the_stop_of_a_subagent_and_an_ended_main_session_are_no_refused_last_tu
 def test_the_statement_of_the_stop_answers_one_row_also_without_a_session(situation: Situation) -> None:
     """The statement is an aggregate: a task without a session, here an ID no task has, gives both values as null."""
     with situation.hub.pool.connection() as connection:
-        found = connection.execute(read.STOP_SQL, (situation.hub.clock(), uuid4(), uuid4())).fetchall()
+        found = connection.execute(read.STOP_SQL, {"now": situation.hub.clock(), "task": uuid4()}).fetchall()
         assert found == [(None, None)]
         assert read.stop_facts(connection, uuid4(), situation.hub.clock()) == {"retry_at": None, "main_stop": None}

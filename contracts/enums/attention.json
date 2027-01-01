@@ -39,6 +39,7 @@
         "wake_pending",
         "wake_unknown",
         "pulls_unheard",
+        "model_retry",
         "ended_early",
         "end_unchecked",
         "result_unread",
@@ -71,7 +72,6 @@
         "mail",
         "host",
         "subagent",
-        "model_retry",
         "quota_wait",
         "urgency_hold",
         "device"

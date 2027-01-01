@@ -88,7 +88,7 @@ def test_the_event_of_every_reason_of_an_attention_record() -> None:
     # work, a wait that ends by itself and a state the hub cannot know are no event, whatever their state word
     # (ADR-4759): the waits for the model provider are shown as paused
     quiet = {key for key in found if key[0] in {"working", "pending", "unknown"}}
-    assert quiet >= {("pending", reason) for reason in ("model_retry", "quota_wait", "urgency_hold")}
+    assert quiet >= {("pending", reason) for reason in ("quota_wait", "urgency_hold")}
     assert {key: found[key] for key in quiet} == dict.fromkeys(quiet)
     # the wait for the wake of an agent (ADR-4685) and a silent computer (ADR-1517 section 10) are the only quiet parts
     # of `blocked`
@@ -106,6 +106,7 @@ def test_the_event_of_every_reason_of_an_attention_record() -> None:
     assert {found["done", reason] for reason in ("idle", *PULL_LACKS)} == {"idle"}
     # every other reason but the start of a task wakes, also one that is added later
     silent = {key for key, kind in found.items() if kind is None}
+    assert found["needs_decision", "model_refused"] == "question"
     assert silent - quiet == {("done", "unstarted"), *still}
 
 

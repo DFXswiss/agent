@@ -49,6 +49,7 @@
     "attention.reason.files_unsaved": "state",
     "attention.reason.idle": "state",
     "attention.reason.model_refused": "state",
+    "attention.reason.model_retry.at": "state",
     "attention.reason.pull_missing": "state",
     "attention.reason.pulls_unfinished": "state",
     "attention.reason.pulls_unheard": "state",

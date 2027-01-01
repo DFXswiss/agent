@@ -462,6 +462,7 @@ SPEC_ATTENTION = {
         " pulls_unfinished"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
         " wake_undelivered wake_pending wake_unknown"  # ADR-4685 (contracts/changes/STEP-WAKE.md)
         " pulls_unheard"  # ADR-1517 section 10 (contracts/changes/ADR-1517.md)
+        " model_retry"  # ADR-4686: a wait is no work (before: working; contracts/changes/ADR-4686.md)
         " ended_early end_unchecked"  # ADR-4681 section 7 (contracts/changes/ADR-4681-delivered-tasks.md)
         " result_unread pull_missing terminal_open files_unsaved files_unknown",  # ADR-4681 sections 2 and 8
     ),
@@ -469,7 +470,7 @@ SPEC_ATTENTION = {
     # ADR-4759 (contracts/changes/TASK-WAITS.md): what goes on by itself, and a device that does not answer
     "pending": (
         "since_desc",
-        "queued starting operation test_vm work_vm github_wait checks mail host subagent model_retry quota_wait"
+        "queued starting operation test_vm work_vm github_wait checks mail host subagent quota_wait"
         " urgency_hold device",
     ),
     "unknown": ("since_desc", "device_silent test_unreported"),
@@ -735,6 +736,9 @@ ADR1316_P9B_AUDIT = "session.moved_target session.target_moved"
 EARLY_STOP_AUDIT = "session.early_stop session.stopped_early"
 """The hub decided a case of the early-stop check, or a device reported its continuation delivered or an early stop
 (#2194, contracts/changes/EARLY-STOP.md)."""
+ADR4686_AUDIT = "session.model_wake"
+"""The hub planned, a device delivered or the hub gave up a continuation after a refusal of the model provider
+(contracts/changes/ADR-4686.md)."""
 ADR4681_AUDIT = "session.turn_checked session.rest"
 """A device reported what it proved about a main session at rest (ADR-4681, contracts/changes/ADR-4681-session-rest.md):
 its guest checked the end of the turn; whether git holds its files and whether a terminal is attached."""

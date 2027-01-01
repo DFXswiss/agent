@@ -28,7 +28,7 @@
       },
       "attention": {
         "task_id": "01930003-0000-7000-8000-000000000003",
-        "category": "pending",
+        "category": "blocked",
         "reason": "model_retry",
         "ref_kind": null,
         "ref_id": null,
@@ -40,11 +40,11 @@
         "wait_until": "2026-11-21T12:00:10.000Z",
         "agent_state": "paused",
         "since_kind": "paused",
-        "overview": "pending",
-        "situation": "pending",
+        "overview": "no_agent",
+        "situation": "paused",
         "next_action": null,
         "waits_for": "0193000a-0000-7000-8000-00000000000a",
-        "work_state": "pending"
+        "work_state": "noagent"
       }
     }
   ],

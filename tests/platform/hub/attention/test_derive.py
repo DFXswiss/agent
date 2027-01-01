@@ -607,7 +607,7 @@ def test_nothing_that_waits_is_shown_as_work() -> None:
 def test_the_words_of_a_wait() -> None:
     words = {cause: derive.agent_state("pending", cause) for cause in derive.GOES_ON}
     assert {cause for cause, word in words.items() if word == "starting"} == {"queued", "starting"}
-    assert {cause for cause, word in words.items() if word == "paused"} == {"quota_wait", "urgency_hold", "model_retry"}
+    assert {cause for cause, word in words.items() if word == "paused"} == {"quota_wait", "urgency_hold"}
     assert set(words.values()) == {"starting", "paused", "waits"}
     assert derive.agent_state("unknown", "device_silent") == "unknown"
     assert {"pending", "unknown"}.isdisjoint(derive.OCCASIONS)
@@ -637,19 +637,60 @@ def test_a_held_send_waits_for_the_person_who_confirms_it() -> None:
 
 def test_a_stop_by_the_model_provider_asks_a_person_and_is_never_a_plain_idle() -> None:
     """ADR-4581, ADR-4759: an idle task whose reason is a stop by the model provider is `needs_decision/model_refused`,
-    state word `failed`, before what its pull requests lack; while the platform continues it the task is `pending`."""
+    a wait for a person (ADR-4686), before what its pull requests lack; while the platform continues it the task is
+    `pending`."""
     stopped = Attention("needs_decision", "model_refused", "session", MAIN)
     for reason in sorted(MODEL_STOP_REASONS):
         assert derive.derive(_inputs("idle", main_state="idle", task_reason=reason)) == stopped
     limited = _inputs("idle", main_state="idle", task_reason="model_rate_limit", pull="pull_review_missing")
     assert derive.derive(limited) == stopped
-    assert derive.agent_state(*derive.MODEL_REFUSED) == "failed"
+    assert derive.agent_state(*derive.MODEL_REFUSED) == "question"
     assert derive.situation_of(*derive.MODEL_REFUSED) == derive.SITUATION_DECISION
+    assert derive.overview_of(*derive.MODEL_REFUSED) == derive.OVERVIEW_WAITING
     assert derive.MODEL_REFUSED[1] in derive.CATEGORIES[derive.MODEL_REFUSED[0]][1]
     # an open question of the task stays the record, as before every record that is not `BEFORE_ANSWER`
     asked = _inputs("idle", main_state="idle", task_reason="model_overloaded", asked=_op("human.question", "succeeded"))
     assert derive.derive(asked) == Attention("needs_decision", "question", "operation", OP)
     assert derive.derive(_inputs("idle", main_state="idle")) == Attention("done", "idle")
+
+
+def test_a_refused_turn_on_a_silent_device_is_unknown_and_no_wait_for_a_person() -> None:
+    """ADR-4686 with ADR-1517 section 10 (KONZEPT E-106): the runner continues a rate limit, an overload and a server
+    error by itself, so once its device is known to be silent nobody knows whether the turn goes on. A refused login
+    waits for a person in any case, a known time of the next try comes first, and an agent that was woken is not
+    silent."""
+    silent = {"main_state": "idle", "pulls_unheard": datetime(2026, 12, 31, 9, 0, tzinfo=UTC)}
+    refused = Attention("needs_decision", "model_refused", "session", MAIN)
+    for reason in sorted(MODEL_STOP_REASONS):
+        unknown = Attention("blocked", "pulls_unheard", "session", MAIN)
+        expected = unknown if reason in derive.CONTINUED_STOPS else refused
+        assert derive.derive(_inputs("idle", **silent, task_reason=reason)) == expected
+    limited = _inputs("idle", **silent, task_reason="model_rate_limit", retry_until=WAIT_UNTIL)
+    assert derive.derive(limited) == Attention("blocked", "model_retry", None, None, WAIT_UNTIL)
+    woken = _inputs("idle", **silent, task_reason="model_rate_limit", pulls_unfinished=True)
+    assert derive.derive(woken) == refused
+
+
+def test_a_subagent_that_stands_still_without_an_access_is_a_wait_with_its_cause() -> None:
+    """Rules 3d and 6 (ADR-4686, KONZEPT E-106): a missing access has its cause and its beginning and no time, an
+    instruction that waits for a used-up one has that time; what a person must do first and real work come before."""
+    since = datetime(2026, 12, 31, 9, 0, tzinfo=UTC)
+    until = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
+    missing = Attention("blocked", "model_access_missing", "session", MAIN, since=since)
+    for more in ({}, {"task_reason": "model_rate_limit"}, {"retry_until": until}, {"instruction_until": until}):
+        assert derive.derive(_inputs("idle", main_state="idle", access_missing_since=since, **more)) == missing
+    works = _inputs("working", main_state="working", main_working=True, access_missing_since=since)
+    assert derive.derive(works) == Attention("working", "working")
+    assert derive.derive(_inputs("closed", access_missing_since=since)) == Attention("done", "closed")
+    waits = Attention("blocked", "quota_wait", "session", MAIN, until)
+    assert derive.derive(_inputs("idle", main_state="idle", instruction_until=until)) == waits
+    login = _inputs("idle", main_state="idle", task_reason="model_authentication_failed", instruction_until=until)
+    assert derive.derive(login) == Attention("needs_decision", "model_refused", "session", MAIN)
+    credit = _inputs("idle", main_state="idle", main_reason="credit_exhausted", instruction_until=until)
+    assert derive.derive(credit) == Attention("needs_decision", "credit_empty", "session", MAIN)
+    assert derive.derive(_inputs("working", main_state="working", main_working=True, instruction_until=until)) == (
+        Attention("working", "working")
+    )
 
 
 def test_a_turn_that_stopped_early_or_that_nobody_checked_is_no_plain_idle() -> None:

@@ -156,7 +156,11 @@ The names `pending` and `unknown` are chosen because installed command line clie
 
 ### 5. The attention record
 
-- The category `pending` holds the waits the platform or an outside system ends: `queued`, `starting`, `operation`, `test_vm`, `work_vm`, `github_wait`, `checks`, `mail`, `host`, `subagent`, `model_retry`, `quota_wait`, `urgency_hold`, `device`.
+- The category `pending` holds the waits the platform or an outside system ends: `queued`, `starting`, `operation`, `test_vm`, `work_vm`, `github_wait`, `checks`, `mail`, `host`, `subagent`, `quota_wait`, `urgency_hold`, `device`.
+- The wait `model_retry` keeps the attention record of [ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md), `blocked/model_retry` with `wait_until` and `since`, state word `paused`: the task is stored as `pending` with that cause, and the record, its notifications and the tools that read it stay as that decision built them.
+  The wait counts for 60 seconds past its time, while the turn starts, as there.
+- An instruction that waits behind a subagent that stands still, and a subagent whose access order names no access because none exists, are no wait that goes on by itself (ADR-4686 section 4): they are no part of the task, so it rests and its record names what holds it, `needs_decision/model_refused` or `blocked/model_access_missing`.
+- `needs_decision/model_refused` has the state word `question`, as ADR-4686 decided.
 - The cause `confirmation` is no reason of `pending`, because a person ends that wait: its record is `needs_decision/confirmation`.
   Its ref is the person who decides, who need not be the task's owner; its `since` is the beginning of the hold, and `wait_until` its end.
   It stays the record while another part of the task works or is unknown, and comes before an open question, a quota wait and a hold by urgency.

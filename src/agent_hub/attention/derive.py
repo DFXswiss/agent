@@ -61,7 +61,17 @@ record of rule 2b (ADR-4759):
    `agent_hub.sessions.work`) → `pending/<cause>` of the oldest wait, with its known end as `wait_until`; task
    `unknown` → `unknown/device_silent` (the device that carries a part does not answer) or `unknown/test_unreported`
    (the runner of a test does not say whether it runs); neither names an object, and `since` is when the wait began,
-   the device went away or the test was requested;
+   the device went away or the test was requested. The one exception is the wait `model_retry`: a turn the model
+   provider refused and the platform continues by itself - the runner by the hub's schedule, or the hub
+   (`agent_hub.sessions.model_wake`) - keeps the record of ADR-4686, `blocked/model_retry` (`MODEL_RETRY`) with that
+   time and `since` the beginning of the wait: "Paused" and never "In progress", for
+   `agent_hub.sessions.work.RETRY_STARTS` past its time, while the turn starts;
+3d. task `idle` and a subagent with something left to do waits for a model access that does not exist - a deleted
+   credential, a refused sign-in - (`Inputs.access_missing_since`, ADR-4686) → `blocked/model_access_missing` (ref: the
+   main session) with `since` the beginning of that wait and no time: it goes on by itself only once an access serves
+   it, which a person must provide. Such a subagent and an instruction that waits behind a subagent that stands still
+   are no wait that goes on by itself (`agent_hub.sessions.derive.instruction_waits_sql`), so the task is `idle` and
+   this rule or rule 6 names what holds it;
 4. task `scheduling` → a waiting reason of `SCHEDULING_REASONS` (KOR-41) → its record, except `device_offline`
    (`WG_DEVICE_REASONS`), which yields to a missing assignment; else no active device assigned to the workgroup →
    `needs_decision/device_missing`; otherwise the reason's record or `pending/queued`;
@@ -73,8 +83,13 @@ record of rule 2b (ADR-4759):
    (ref: the user it is assigned to); a task whose reason is a stop by the model provider
    (`agent_hub.sessions.derive.MODEL_STOP_REASONS`, ADR-4581: a live session of it ended its last turn because the
    provider refused the request, and no continuation is due, or the task would be `pending`) →
-   `needs_decision/model_refused` (ref: the main session): the task waits for a person;
-   a task whose main session the hub could not wake for the end of a step it waited for
+   `needs_decision/model_refused` (ref: the main session): no continuation is known - after a refused sign-in or once
+   the platform gave up none is planned, from a device that fell silent the hub does not know -, so it waits for a
+   person, who signs in again or looks at it (KONZEPT E-106, ADR-4686; before `blocked/model_refused`), except that a
+   stop the runner continues (`CONTINUED_STOPS`) on a device known to be silent (`Inputs.pulls_unheard`) is
+   `blocked/pulls_unheard`; a task whose instruction waits for a suspended subagent until a used-up model quota is free
+   and whose state names no wait for it (`Inputs.instruction_until`) → `blocked/quota_wait` (ref: the main session)
+   with that time; a task whose main session the hub could not wake for the end of a step it waited for
    (`Inputs.wake_undelivered`, ADR-4685: the hub's attempts are used up and the session began no turn since) →
    `blocked/wake_undelivered` (ref: the main session); a task whose live main session is being woken for the end of a
    step (`Inputs.wake_since`, ADR-4685: the hub's attempts still run) → `blocked/wake_pending` (ref: the main session),
@@ -116,9 +131,11 @@ every `done` record but `done/closed` "No agent"; `done/closed` is not open. Not
 The situation of an open task (`SITUATIONS`, `situation_of`; HOT-53, ADR-387 section 4) splits these overviews into what
 really is the matter, one situation per record: `answer` (a question or an approval waits for its person), `person` (a
 task assigned to a person who has not begun), `merge` (its pull requests are finished and wait for a person's merge),
-`decision` (another decision of a person: a connection, credit, a device, model quota, a held send), `stuck` (every
+`decision` (another decision of a person: a connection, credit, a device, model quota, a held send, a model provider
+that refuses), `stuck` (every
 other `blocked` record: somebody must push it, or its end is not proven, `UNPROVEN`), `paused` (`blocked/quota_wait`: it
-waits for model quota and continues by itself, the card's "Paused"; `blocked/urgency_hold`: the urgency rule holds it
+waits for model quota and continues by itself, the card's "Paused"; `blocked/model_retry`: the platform continues a refused
+turn at a known time; `blocked/urgency_hold`: the urgency rule holds it
 while its organization's free subscription quota is low, ADR-1148; `blocked/wake_pending` and `blocked/wake_unknown`:
 its agent is being woken for the end of a step, ADR-4685), `pull` (`done/pull_*`: its pull request lacks something other
 than a person's merge, which the reason names), `result` (`done/idle`: the agent ended its turn, nothing is open, nobody
@@ -146,14 +163,24 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.sessions.derive import MODEL_STOP_REASONS
-from agent_hub.sessions.work import CAUSES, CONFIRMATION, DEVICE_SILENT, QUEUED, STARTING, UNKNOWNS
+from agent_hub.sessions.work import (
+    CAUSES,
+    CONFIRMATION,
+    CONTINUED_STOPS,
+    DEVICE_SILENT,
+    QUEUED,
+    STARTING,
+    UNKNOWNS,
+)
+from agent_hub.sessions.work import MODEL_RETRY as RETRY
 
 NEEDS_DECISION, BLOCKED, WORKING, DONE = "needs_decision", "blocked", "working", "done"
 PENDING, UNKNOWN = "pending", "unknown"
 """The task waits for something other than a person, and the hub cannot know what it does (ADR-4759)."""
-GOES_ON = tuple(cause for cause in CAUSES if cause != CONFIRMATION)
+GOES_ON = tuple(cause for cause in CAUSES if cause not in (CONFIRMATION, RETRY))
 """The causes of a wait that is no person's: the reasons of `pending`. The one for a person's confirmation is a reason
-of `needs_decision` (rule 2b)."""
+of `needs_decision` (rule 2b), the one for the next try after a refusal of the model provider one of `blocked`
+(`MODEL_RETRY`, ADR-4686)."""
 ASCENDING, DESCENDING = "since_asc", "since_desc"
 PULL_LATE = (
     "pull_late_silent",
@@ -228,6 +255,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "wake_pending",
                 "wake_unknown",
                 "pulls_unheard",
+                "model_retry",
                 "ended_early",
                 "end_unchecked",
                 "result_unread",
@@ -366,8 +394,12 @@ of `pulls_unfinished` or `pulls_unheard`."""
 MODEL_REFUSED: Outcome = (NEEDS_DECISION, "model_refused")
 """Rule 6 (ADR-4581, ADR-4759): an idle task of which a live session ended its last turn because the model provider
 refused the request (the task's reason is one of `agent_hub.sessions.derive.MODEL_STOP_REASONS`) and no continuation of
-the platform is due: nothing goes on by itself, the task waits for a person. It comes before the pull
-requests of the task: what they lack waits for the agent that stands still."""
+the platform is known (a due one makes the task `pending`), so it waits for a person - who signs in again after a
+refused sign-in, or looks at a refusal the platform gave up on or whose device fell silent: whether that device goes
+on, the hub does not know (KONZEPT E-106). It comes before the pull requests of the task: what they lack waits for the
+agent that stands still."""
+ACCESS_MISSING: Outcome = (BLOCKED, "model_access_missing")
+"""Rules 2 and 3d: the main session failed, or a subagent stands still, because no model access exists for it."""
 ENDED_EARLY: Outcome = (BLOCKED, "ended_early")
 """Rule 6 (ADR-4681 section 7): the early-stop check found that the last turn of an idle task ended with a plain-text
 question, an announced step or open work, and no turn followed: the hub does not close it, and somebody must push it."""
@@ -398,10 +430,6 @@ it. No agent works yet and the task is not finished: a wait of its own, which en
 the attempts are used up, as `WAKE_UNDELIVERED`."""
 WAKE_UNKNOWN: Outcome = (BLOCKED, "wake_unknown")
 """The same while the device of the main session is offline or retired: whether the agent works is unknown."""
-QUIET_WAITS = frozenset({WAKE_PENDING, WAKE_UNKNOWN})
-"""Records of a wait that ends by itself within minutes: no occasion of theirs notifies a person
-(`agent_hub.attention.store`), wakes an orchestrator (`agent_hub.orchestration.events`) or closes the task
-(`agent_hub.tasks.completion`)."""
 MODEL_QUOTA = "model_quota_exhausted"
 SUSPENDED = "suspended"
 ENDED = frozenset({"stopped", "failed"})
@@ -424,6 +452,13 @@ BEFORE_4759 = frozenset(
     }
 )
 """Records a hub before ADR-4759 stored and this one never derives: `attention.recheck` derives them again."""
+MODEL_RETRY: Outcome = (BLOCKED, RETRY)
+"""The platform continues by itself at `wait_until` a turn a refusal of the model provider ended (FIX-02 amendment
+2026-12-11, ADR-4686). Nothing works until then: a wait with its cause and its beginning, never "In progress" (KONZEPT
+E-106). The task is `pending` with that cause (rule 3c); its record stays the one of ADR-4686."""
+QUIET_WAITS = frozenset({WAKE_PENDING, WAKE_UNKNOWN, MODEL_RETRY})
+"""Records of a wait that ends by itself: no occasion of theirs notifies a person (`agent_hub.attention.store`), wakes
+an orchestrator (`agent_hub.orchestration.events`) or closes the task (`agent_hub.tasks.completion`)."""
 RUNNING_OPERATION_STATES = ("accepted", "executing")
 WG_WIDE = frozenset({"device_missing", "device_unreachable", "no_capacity", "device_failed"})
 """Reasons that concern a whole workgroup (one notification per owner, workgroup and reason, ADR-076 section 5)."""
@@ -441,8 +476,8 @@ OVERVIEW: Mapping[str, tuple[str, ...]] = MappingProxyType(
         OVERVIEW_UNKNOWN: (UNKNOWN,),
         # a person must answer, approve or decide (a question, an approval, a connection, credit, a device, quota)
         OVERVIEW_WAITING: (NEEDS_DECISION,),
-        # no agent works and nobody is asked: the session failed, ended or waits for model quota (with the time it
-        # continues), the task lies idle and is not closed
+        # no agent works and nobody is asked: the session failed, ended or waits for model quota or for the next try
+        # after a refusal (with the time it continues), the task lies idle and is not closed
         OVERVIEW_NO_AGENT: (BLOCKED, DONE),
     }
 )
@@ -460,7 +495,10 @@ SITUATIONS: Mapping[str, tuple[str, tuple[str, ...] | None]] = MappingProxyType(
         SITUATION_MERGE: (NEEDS_DECISION, (MERGE[1],)),
         SITUATION_DECISION: (NEEDS_DECISION, None),
         SITUATION_STUCK: (BLOCKED, None),
-        SITUATION_PAUSED: (BLOCKED, (QUOTA_WAIT[1], URGENCY_HOLD[1], WAKE_PENDING[1], WAKE_UNKNOWN[1])),
+        SITUATION_PAUSED: (
+            BLOCKED,
+            (QUOTA_WAIT[1], URGENCY_HOLD[1], WAKE_PENDING[1], WAKE_UNKNOWN[1], MODEL_RETRY[1]),
+        ),
         SITUATION_PULL: (DONE, PULL_LACKS),
         SITUATION_RESULT: (DONE, None),
         SITUATION_TODO: (DONE, (UNSTARTED,)),
@@ -513,12 +551,14 @@ WORK_OF_OVERVIEW: Mapping[str, str] = MappingProxyType(
 AGENT_STATES: Mapping[str, Mapping[str, str]] = MappingProxyType(
     {
         NEEDS_DECISION: MappingProxyType(
-            {ASSIGNED[1]: "assigned", MERGE[1]: "merge", MODEL_REFUSED[1]: "failed", "": "question"}
+            {ASSIGNED[1]: "assigned", MERGE[1]: "merge", "": "question"}
         ),
         # `blocked/pulls_unheard`: nobody knows whether the agent failed, so it is never called so (KONZEPT E-106)
         BLOCKED: MappingProxyType(
             {
-                **dict.fromkeys((QUOTA_WAIT[1], URGENCY_HOLD[1], WAKE_PENDING[1], WAKE_UNKNOWN[1]), "paused"),
+                **dict.fromkeys(
+                    (QUOTA_WAIT[1], URGENCY_HOLD[1], WAKE_PENDING[1], WAKE_UNKNOWN[1], MODEL_RETRY[1]), "paused"
+                ),
                 **dict.fromkeys((PULLS_UNHEARD[1], *UNPROVEN), "unknown"),
                 "": "failed",
             }
@@ -557,8 +597,8 @@ or its helpers work), `waits` (it waits for something other than a person: a tes
 quota), `unknown` (its device does not answer, so nobody knows whether the agent still works), `result` (the agent ended
 its turn), `question` (a person must answer, approve or decide), `merge` (its pull requests are finished and wait for a
 person's merge), `pull` (a pull request of it lacks something else, which the clients name by the reason), `assigned`
-(it waits for its person), `starting` (it waits for a computer or starts), `failed` (stuck, also after a refusal of the
-model provider nothing continues), `paused` (it waits for model quota, the platform continues a turn a model refusal
+(it waits for its person), `starting` (it waits for a computer or starts), `failed` (stuck; a refusal of the
+model provider nothing continues is a `question`, ADR-4686), `paused` (it waits for model quota, the platform continues a turn a model refusal
 ended at a known time, the urgency rule holds it, or its agent is being woken for the end of a step), `closed` and
 `none` (nobody started an agent on it). `unknown` is also the word of a resting task whose end the hub cannot prove
 (`UNPROVEN`, ADR-4681); the reason names which.
@@ -788,6 +828,12 @@ class Inputs:
     (`agent_hub.openpulls.wakes.limited`, `NO_AGENT_STEP`), or
     the task's newest row of the hub's supervision that is not `delivered` is `escalated` under the newest input of
     a person (ADR-1490, rule 6): that about its pull requests or that about its to-dos (ADR-4681)."""
+    access_missing_since: datetime | None = None
+    """Since when a subagent of the task that has something left to do waits for a model access that does not exist
+    (rule 3d, `agent_hub.sessions.derive.unserved_subagents_sql`), else None."""
+    instruction_until: datetime | None = None
+    """Until when a suspended subagent waits for a used-up access with an instruction of its parent that waits for it
+    (rule 6, the same read), else None."""
     pulls_unheard: datetime | None = None
     """Since when the main session's device takes no notice of the guard of open pull requests while an agent has the
     next step of one of the task's (`agent_hub.openpulls.wakes.silent`, `NO_AGENT_STEP`), else None (rule 6)."""
@@ -821,6 +867,8 @@ class Attention:
     ref_id: UUID | None = None
     wait_until: datetime | None = None
     need: str | None = None
+    since: datetime | None = None
+    """When what the record names began, where the inputs say so (`model_access_missing` of a subagent)."""
 
 
 def _session(outcome: Outcome, main_id: UUID | None) -> Attention:
@@ -926,7 +974,11 @@ def _idle(inputs: Inputs) -> Attention:
         return _session(credit, inputs.main_id)
     if inputs.assigned_to is not None and inputs.main_id is None:
         return Attention(*ASSIGNED, "user", inputs.assigned_to)
-    held = MODEL_REFUSED if inputs.task_reason in MODEL_STOP_REASONS else _held_pulls(inputs)
+    held = _held_pulls(inputs)
+    # the runner of a silent device may be continuing such a stop: unknown, no wait for a person (KONZEPT E-106)
+    unheard = held == PULLS_UNHEARD and inputs.task_reason in CONTINUED_STOPS
+    if inputs.task_reason in MODEL_STOP_REASONS and not unheard:
+        held = MODEL_REFUSED
     if held is not None:
         return _session(held, inputs.main_id)
     if inputs.pull is not None:
@@ -935,6 +987,15 @@ def _idle(inputs: Inputs) -> Attention:
         return Attention(DONE, UNSTARTED)
     open_end = _open_end(inputs)
     return Attention(DONE, IDLE) if open_end is None else _session(open_end, inputs.main_id)
+
+
+def _instruction_waits(inputs: Inputs) -> Attention | None:
+    """Rule 6: an instruction waits for a subagent whose model quota is used up. What a person must do comes first."""
+    if inputs.main_reason in IDLE_REASONS or inputs.task_reason in MODEL_STOP_REASONS:
+        return None
+    if inputs.instruction_until is None:
+        return None
+    return Attention(*QUOTA_WAIT, "session", inputs.main_id, inputs.instruction_until)
 
 
 def _open_end(inputs: Inputs) -> Outcome | None:
@@ -962,12 +1023,21 @@ def _by_state(inputs: Inputs) -> Attention:
             return _working(inputs)
         case "pending":
             # a state always carries its cause; one a later hub knows is still a wait
+            if inputs.task_reason == RETRY:
+                return Attention(*MODEL_RETRY, wait_until=inputs.wait_until)
             cause = inputs.task_reason if inputs.task_reason in GOES_ON else "operation"
             return Attention(PENDING, cause, wait_until=inputs.wait_until)
         case "unknown":
             return Attention(UNKNOWN, inputs.task_reason if inputs.task_reason in UNKNOWNS else DEVICE_SILENT)
         case _:
-            return _idle(inputs)
+            return _access_missing(inputs) or _instruction_waits(inputs) or _idle(inputs)
+
+
+def _access_missing(inputs: Inputs) -> Attention | None:
+    """Rule 3d."""
+    if inputs.access_missing_since is None or inputs.task_state != "idle":
+        return None
+    return Attention(*ACCESS_MISSING, "session", inputs.main_id, since=inputs.access_missing_since)
 
 
 def _ended(inputs: Inputs) -> Attention | None:

@@ -174,19 +174,22 @@ session not at all (`model_quota_exhausted`); without a release time, or when on
 could be waited for, the session gets no access (`model_access_unavailable`). A subscription that serves the session
 but is used up, blocked or refused by the runner for a time nobody knows (`HELD`) has a release time for this rule: the
 time of its next try after
-`limits.PROBE` (`pool`, `own_step`). What the runner makes of such an order is unchanged: a running child keeps its
-gateway and its continuation waits until that time (`agent_runner.model.gateways._without_access` `KEEP`,
-`agent_runner.model.retry.align`); a child that has not started yet fails at its start with `model_quota_exhausted`,
-like every new child whose order waits (`agent_runner.model.ordered.attempt`); a main session waits on a used-up one;
-and a new main session whose only access is blocked or refused by the runner gets an order without a kind that waits,
-and fails at its start with `model_access_unavailable` - a running one is suspended until that time. Every wait is
-moved by the session's own offset of at most `SPREAD` (`spread`), so the sessions of one account resume one after the
-other; the release an order names for the access it leaves stays the true one. When a wait comes while every
-subscription of the organization, of any agent program, is used up as a whole or exhausted or blocked by a limit the
-hub keeps (`org_outage`, decided from the organization's state alone, never from one session's model, family or device),
-its admins are told once per outage that none of them is usable until the earliest true release, or for an unknown time
-(`_outage`, `agent_hub.notifications.rules.no_access_rule`); the periodic job asks the same for every organization with
-a waiting session, whose order may stay as it is (`agent_hub.models.occasions.outage`).
+`limits.PROBE` (`pool`, `own_step`). A running child also waits that long, with the reason `model_access_unavailable`,
+for a released subscription that only needs a login, for the owner's own one that is refused, and for a credential it
+ran on that was deleted (`_awaits_login`, ADR-4686). What the runner makes of such an order is unchanged: a running
+child keeps its gateway and its continuation waits until that time (`agent_runner.model.gateways._without_access`
+`KEEP`, `agent_runner.model.retry.align`); a child that has not started yet fails at its start with
+`model_quota_exhausted`, like every new child whose order waits (`agent_runner.model.ordered.attempt`); a main
+session waits on a used-up one; and a new main session whose only access is blocked or refused by the runner gets an
+order without a kind that waits, and fails at its start with `model_access_unavailable` - a running one is
+suspended until that time. Every wait is moved by the session's own offset of at most `SPREAD` (`spread`), so the
+sessions of one account resume one after the other; the release an order names for the access it leaves stays the
+true one. When a wait comes while every subscription of the organization, of any agent program, is used up as a
+whole or exhausted or blocked by a limit the hub keeps (`org_outage`, decided from the organization's state alone,
+never from one session's model, family or device), its admins are told once per outage that none of them is usable
+until the earliest true release, or for an unknown time (`_outage`, `agent_hub.notifications.rules.no_access_rule`);
+the periodic job asks the same for every organization with a waiting session, whose order may stay as it is
+(`agent_hub.models.occasions.outage`).
 
 **Among the subscriptions the rule of KONZEPT E-73 decides** (ADR-818 sections 3 and 4; `candidates`, `choose`). It is
 defined there alone; here `product` gives the free quota, `agent_hub.models.assigned` the sessions that count, `share`
@@ -263,6 +266,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.profiles.store import effective
 from agent_hub.scheduler import settings as bound
+from agent_hub.sessions import child_wait
 from agent_hub.sessions import rows as session_rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, refresh_task
@@ -2488,8 +2492,11 @@ RECORD = (
     " placed_at) VALUES (%(session)s, 1, %(kind)s, %(source)s, %(key)s, %(wait)s, %(cause)s, %(applied)s, %(at)s,"
     " %(placed)s)"
     " ON CONFLICT (session_id) DO UPDATE SET seq = a.seq + 1, kind = EXCLUDED.kind, source = EXCLUDED.source,"
-    " key = EXCLUDED.key, wait = EXCLUDED.wait, cause = EXCLUDED.cause, applied = EXCLUDED.applied,"
-    " decided_at = EXCLUDED.decided_at, placed_at = CASE WHEN a.applied AND a.key IS NOT DISTINCT FROM EXCLUDED.key"
+    " key = EXCLUDED.key, wait = EXCLUDED.wait, cause = CASE WHEN EXCLUDED.cause ->> 'since' IS NOT NULL"
+    " AND a.cause ->> 'since' IS NOT NULL AND a.cause ->> 'reason' = EXCLUDED.cause ->> 'reason'"
+    " THEN EXCLUDED.cause || jsonb_build_object('since', a.cause -> 'since') ELSE EXCLUDED.cause END,"
+    " applied = EXCLUDED.applied, decided_at = EXCLUDED.decided_at,"
+    " placed_at = CASE WHEN a.applied AND a.key IS NOT DISTINCT FROM EXCLUDED.key"
     " THEN COALESCE(a.placed_at, a.decided_at) ELSE EXCLUDED.placed_at END,"
     " crossed = a.crossed AND a.key IS NOT DISTINCT FROM EXCLUDED.key RETURNING a.seq"
 )
@@ -2497,7 +2504,8 @@ RECORD = (
 names) is kept while a runner carried the former order out and the subscription stays the same: a new order for it is no
 new placement. The time of an order no runner carried out is no placement time: the new one brings its own (`record`,
 `since`). The mark `crossed` of a running session (`CROSSED_AT`) stays as long as its order names the same
-subscription."""
+subscription. The beginning of a subagent's wait without an access (`SINCE`) is kept while each new order is such a wait
+for the same reason."""
 LOGGED = (
     "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait,"
     " reason, candidates, applied, decided_at) VALUES (%(id)s, %(session)s, %(seq)s, %(org)s, %(device)s,"
@@ -2519,9 +2527,17 @@ def applies(facts: Facts, order: Order) -> bool:
     return facts.obeys and order.kind is not None
 
 
+def unserved(facts: Facts, order: Order) -> bool:
+    """The order keeps a subagent waiting without an access (`_walked`, `order_of`)."""
+    return facts.depth > 0 and order.kind is None and order.wait_until is not None
+
+
 POOL = "pool_org"
 """The key of `hub.session_access.cause` that names the organization whose subscriptions serve the hosted orchestrator
 (`agent_hub.sessions.rows` tells it as `serving_org_id` of a task that failed for want of an access)."""
+SINCE = "since"
+"""The key of `hub.session_access.cause` with the beginning of a subagent's wait without an access (ADR-4686): the time
+of the first order that named none for its reason, which the renewals of the order do not move (`RECORD`)."""
 
 
 def cause_of(trigger: str, order: Order, former: moves.Former | None, pool: UUID | None = None) -> dict[str, Any]:
@@ -2583,6 +2599,9 @@ def record(
     that is earlier than this order (a session adopted from a runner that chose itself); a subscription the session
     was ordered onto before keeps its time anyway (`RECORD`). `pool`: `cause_of`."""
     wait = order.wait()
+    cause = cause_of(trigger, order, former, pool)
+    if unserved(facts, order):
+        cause[SINCE] = format_time(facts.now)
     values = {
         "session": facts.session,
         "org": facts.org,
@@ -2592,7 +2611,7 @@ def record(
         "source": order.source,
         "key": order.key,
         "wait": None if wait is None else Jsonb(wait),
-        "cause": Jsonb(cause_of(trigger, order, former, pool)),
+        "cause": Jsonb(cause),
         "reason": order.reason,
         "candidates": Jsonb(log_of(found, order.key, order.source, wait is not None)),
         "applied": applies(facts, order),
@@ -2727,10 +2746,15 @@ def decide(
         # the hold before the wait: the derivation of the task that `_written` runs reads the hold as it is now
         _held(connection, task, judged)
         held = judged.verdict is not None and judged.verdict.differs
+        # what a subagent waits for decides its task's record too (`agent_hub.attention.store`, ADR-4686)
+        held = held or (facts.depth > 0 and current is not None and None in (order.kind, current[0]))
         label = reader.label(order.source, order.key, order.kind)
         found = _written(
             connection, facts, order, former, label=label, catalog=catalog, task=task, effects=effects, held=held
         )
+        if task is not None and facts.obeys and order.reason == UNAVAILABLE and unserved(facts, order):
+            # its main session may go on working, and then no record of the task tells the owner
+            found += rules.access_rule(connection, task.id, facts.now)
         if former is None and current is None and placing is not None:
             found += _first_wait(connection, facts, order, reader.refusing(order), catalog=catalog, task=placing)
     # also for an order that stays as it is, when a decision is made for it all the same; a waiting order the periodic
@@ -2750,6 +2774,8 @@ def decide(
         return Order(current[0], current[1], current[2])
     if judged.changed and again and effects is not None:
         effects.hint(facts.device, RECONCILE_HINT, {})
+        if facts.depth > 0 and current is not None and None in (order.kind, current[0]):
+            child_wait.tell_parent(connection, facts.session, effects)  # its parent reads what it waits for (ADR-4686)
     return order
 
 
@@ -3193,7 +3219,52 @@ def _walked(
     exhausted = out.choice and credit.exhausted(connection, facts.org, now=facts.now)
     # an unbound session's order with an access for a runner that obeys binds it (`bind`, `applies`)
     order = order_of(out, depth=facts.depth, credit_exhausted=exhausted, binds=facts.obeys and not facts.bound)
+    if order == Order(reason=UNAVAILABLE) and _awaits_login(connection, facts, reader):
+        # the reason stays the true one: no quota is used up
+        until = recheck(facts.now, limits.PROBE, facts.waiting)
+        order = Order(wait_until=until, dfx_choice=out.choice and not exhausted, reason=UNAVAILABLE)
     return _pinned_order(facts, order)
+
+
+LAST_ACCESS = (
+    "SELECT kind, source, chosen FROM hub.access_decision WHERE session_id = %s AND kind IS NOT NULL"
+    " ORDER BY seq DESC LIMIT 1"
+)
+"""The newest order of a session that named an access, by the unique index of the log."""
+RECORD_STORED = "SELECT 1 FROM hub.credential WHERE id = %s::uuid"
+
+
+def _awaits_login(connection: Connection, facts: Facts, reader: Reader) -> bool:
+    """A running child nothing serves now, although a login or a stored credential would (ADR-4686): it waits for that
+    like for a blocked subscription. Without an access its runner would end it, and with it the instructions queued
+    behind its turn. That is so while
+
+    - a released subscription only needs a login (`TOKEN`), or the owner's own one is refused or needs one (`REFUSED`);
+    - the credential it ran on last was deleted: it may be stored again (`_deleted`).
+
+    A main session and a child that has not started get no access as before: the next prompt, the attempt after a stored
+    credential (`agent_hub.sessions.model_kinds`) or the parent's next request starts them."""
+    if facts.depth == 0 or reader.gateway is None:
+        return False
+    if any(candidate.reason == TOKEN and candidate.source == SHARED for candidate in reader.listed()):
+        return True
+    own = {step: found.state for step, found in reader.seen.items() if step in OWN_STEPS and reader.serves(step)}
+    return REFUSED in own.values() or _deleted(connection, facts.session, own)
+
+
+def _deleted(connection: Connection, session: UUID, own: Mapping[str, str]) -> bool:
+    """The credential of the session's last access is stored no more: the owner's own one, whose step the walk found
+    without a record (`own`: the state of each own step), or the record its order named. A record that is still stored
+    but no longer released is no such case: a person ended its use."""
+    row = connection.execute(LAST_ACCESS, (session,)).fetchone()
+    if row is None:
+        return False
+    kind, source, key = row
+    if source == OWN:
+        return own.get(kind) == MISSING
+    if source != SHARED or not limits.RECORD_RE.fullmatch(key or ""):
+        return False
+    return connection.execute(RECORD_STORED, (key,)).fetchone() is None
 
 
 def _pinned_order(facts: Facts, order: Order) -> Order:
@@ -3388,7 +3459,9 @@ def _written(
       or when a hold by urgency began or ended with the order (`held`, ADR-1148 section 6 point 4) - a hold that takes
       over the time of a quota wait still ahead keeps the wait as it is (`recheck`), and so does a release that the
       quota wait takes over, yet the task's attention record changes with the hold. Once per decision, never twice.
-      The placement of a session derives its task itself, after the decision.
+      The placement of a session derives its task itself, after the decision. An order of a subagent that names no
+      access, or ends such a wait, derives the task as well (`held`): its record shows what a subagent that stands
+      still waits for (ADR-4686).
     - A session that ran on an access before (`former`): another access label is a switch (`moves.switched`); a
       subscription of the organization that does not cover the session's model is `model_unavailable` while the
       session has to wait for one that does, and `renewed` when another subscription of the organization takes it

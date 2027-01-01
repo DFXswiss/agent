@@ -20,7 +20,7 @@ socket with a hub client of that thread (`agent_runner.ci.beside.answers`), `sta
   check for the first time does not read (`Controller._known_run`). An admin's starts past the review rule (ADR-4463)
   come in a fifth one (`past_review`), with their workgroup as the reruns and in no other list, so a controller from
   before it never takes one and then holds its checks; each says how old it was when the hub answered (`age_ms`), by the
-  hub's clock alone.
+  hub's clocks alone.
   The other starts the hub refused before ADR-4463 come in a sixth one (`poll_only`) of the same form and in no other
   list: those of pull requests outside the core repositories, whose workgroup the controller compares with the one that
   bears the head's run (`outside`, whoever gave them), and those an admin gave for a core repository in a workgroup they
@@ -147,7 +147,7 @@ def _of_wg(found: object) -> list[dict[str, Any]]:
 
 def _past(found: object) -> list[dict[str, Any]]:
     """The starts of the list `past_review` that fit (`_scoped`), each with its age when the hub answered (`age_ms`,
-    None from a hub that does not say one): the controller compares it with when the pull request last left its head
+    None from a hub that does not know one): the controller compares it with when the pull request last left its head
     (`Controller._stands`). `created_at`, the time the hub took the start, is for a controller from before the age; none
     for an answer without the list."""
     kept: list[dict[str, Any]] = []

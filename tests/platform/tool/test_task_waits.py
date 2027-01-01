@@ -41,7 +41,7 @@ def test_a_task_that_waits_for_its_continuation_names_the_stop_of_its_session(
     task, _write = working_task(tool, hub, account)
     hub.tasks[task]["task"] |= {"state": "pending", "state_reason": "model_retry", "state_at": STOPPED_AT}
     hub.tasks[task]["sessions"][0]["session"] |= {"state": "idle", "state_reason": "model_overloaded"}
-    record(hub, task, "pending", "model_retry", wait_until=RETRY_AT)
+    record(hub, task, "blocked", "model_retry", wait_until=RETRY_AT)
     assert tasks.provider_stop(hub.tasks[task]) == {
         "reason": "model_overloaded",
         "at": STOPPED_AT,
@@ -67,7 +67,7 @@ def test_diagnose_names_a_wait_as_a_wait(
     answer = {"task": {"state": state, "waits": waits}, "sessions": [], "transitions": []}
     answers = {"/v1/tasks/t": answer, "/v1/tasks/t/queue": {"prompts": []}}
     account = SimpleNamespace(call=lambda _method, path: answers[path])
-    (found,) = diagnose._task(cast(Any, account), "t")
+    (found,) = diagnose._task(cast(Any, account), "t", set())
     assert (found["reason"], found["reason"] in diagnose.HEALTHY) == (reason, healthy)
     assert found.get("waits", []) == waits
 
@@ -80,7 +80,7 @@ def test_diagnose_names_a_test_whose_runner_does_not_report_it() -> None:
         "/v1/tasks/t/queue": {"prompts": []},
     }
     account = SimpleNamespace(call=lambda _method, path: answers[path])
-    (found,) = diagnose._task(cast(Any, account), "t")
+    (found,) = diagnose._task(cast(Any, account), "t", set())
     assert (found["reason"], found["waits"]) == ("test_unreported", [unreported])
     assert found["reason"] not in diagnose.HEALTHY
 
@@ -93,5 +93,5 @@ def test_diagnose_names_a_refused_turn_nothing_continues() -> None:
     }
     answers = {"/v1/tasks/t": answer, "/v1/tasks/t/queue": {"prompts": []}}
     account = SimpleNamespace(call=lambda _method, path: answers[path])
-    (found,) = diagnose._task(cast(Any, account), "t")
-    assert found["reason"] == "model_refused"
+    (found,) = diagnose._task(cast(Any, account), "t", set())
+    assert found["reason"] == "task_needs_person"

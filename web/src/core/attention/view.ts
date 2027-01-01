@@ -34,8 +34,8 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'assigned',
     // its own pull requests are finished and wait for a person's merge (HOT-53); the entry names them (`PullLine`)
     'merge',
-    // the model provider refused the request that ended the agent's last turn and the platform continues nothing by
-    // itself (ADR-4581, ADR-4759): a person decides; the "since" line names the time of the stop
+    // the model provider refused the request that ended the agent's last turn and the platform does not go on (ADR-4581,
+    // ADR-4686): a person signs in again or writes; the "since" line names the time of the stop
     'model_refused',
     // the hub holds a mail or a Telegram message until the person it names confirms it, at most 15 minutes (ADR-4759)
     'confirmation',
@@ -74,6 +74,9 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the computer of the agent's session does not take the platform's reminder of an open pull request (ADR-1517
     // section 10): whether the agent still works is unknown; the "since" line names how long the computer is silent
     'pulls_unheard',
+    // the platform continues a turn a refusal of the model provider ended at a time (FIX-02): nothing works until then
+    // (KONZEPT E-106), so it is no "In progress"
+    'model_retry',
     // the early-stop check found that the last turn ended with a question, an announced step or open work, and nothing
     // continued it (ADR-4681): the hub does not close the task
     'ended_early',
@@ -101,7 +104,6 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'mail',
     'host',
     'subagent',
-    'model_retry',
     'quota_wait',
     'urgency_hold',
     'device',

@@ -50,7 +50,7 @@ const PAIRS: Readonly<Record<string, Served>> = {
   'pending/starting': served('starting', 'starting', 'pending', 'pending'),
   'pending/quota_wait': served('paused', 'paused', 'pending', 'pending'),
   'pending/urgency_hold': served('paused', 'paused', 'pending', 'pending'),
-  'pending/model_retry': served('paused', 'paused', 'pending', 'pending'),
+  'blocked/model_retry': served('paused', 'paused', 'no_agent', 'paused'),
   'working/quota_wait': served('paused', 'paused', 'working', 'working'),
   'done/closed': served('closed', 'done', null, null),
   'done/pull_late_silent': served('pull', 'pull', 'no_agent', 'pull'),

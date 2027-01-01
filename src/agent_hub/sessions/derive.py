@@ -34,7 +34,9 @@ Otherwise the parts of the task decide (`agent_hub.sessions.work`), in this orde
 
 So a wait is never `working` (E-106), and a task whose main session ended its turn while a subagent, a review, a test
 run or a wait for checks goes on is never `idle`. Every part that waits or is unknown stands in `hub.task.waits`
-beside the state, also while another part works.
+beside the state, also while another part works. An instruction that waits behind a subagent that stands still
+(`instruction_waits_sql`, ADR-4686) and a subagent whose access order names no access because none exists are no part:
+nothing of them goes on by itself, so the task is `idle` and its attention record names what holds it.
 
 A failed main session counts as `idle` in step 6 when it
 only rests (`MainSession.rests`, addendum of 2026-12-14 to ADR-076): it failed `agent_exited` after its
@@ -108,6 +110,61 @@ MODEL_STOP_REASONS = frozenset(MODEL_STOPS.values())
 
 def _quoted(values: tuple[str, ...] | frozenset[str]) -> str:
     return ", ".join(f"'{value}'" for value in sorted(values))
+
+
+INSTRUCT = "subagent.instruct"
+ACCESS_UNAVAILABLE = "model_access_unavailable"
+"""The reason of an access order that names no access because none exists (`agent_hub.models.access.UNAVAILABLE`)."""
+
+
+def instruction_waits_sql(operation: str) -> str:
+    """SQL, a boolean over a running `hub.operation` row aliased `operation`: it is an instruction to a subagent that
+    waits instead of running (ADR-4686), so it is no work (KONZEPT E-106). The parent's device hands an instruction over
+    only once the subagent takes it: not while the turn before it waits for the provider (`continued_stop_sql`), and not
+    to a suspended subagent whose access order names no access. Once it is handed over the subagent itself works or is
+    on its way to work, which counts as before.
+
+    The operation's row does not name its subagent (its parameters are sealed), so every subagent of the requesting
+    session is looked at: while one of them stands still, an instruction to another one that rests counts from the
+    moment that one starts to work, seconds later. The lookup asks for one row (`LIMIT 1`), so no plan hashes the
+    sessions."""
+    return (
+        f"({operation}.type = '{INSTRUCT}' AND (SELECT true FROM hub.session c"
+        f" WHERE c.parent_session_id = {operation}.session_id"
+        f" AND ((c.state IN ('{IDLE}', '{SUSPENDED}') AND {continued_stop_sql('c.id')})"
+        f" OR (c.state = '{SUSPENDED}' AND EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = c.id"
+        " AND q.kind IS NULL AND q.wait IS NOT NULL))) LIMIT 1) IS TRUE)"
+    )
+
+
+def unserved_subagents_sql(task: str) -> str:
+    """SQL, a subquery of exactly one row `(missing_since, instruction_until)` about the subagents of the task whose ID
+    is the SQL expression `task` that stand still because their access order names no access and waits (ADR-4686):
+
+    - `missing_since`: since when the first of them waits for an access that does not exist (`cause.since` of its
+      order), NULL without one. Only a subagent with something left to do counts: its turn ended with a refusal the
+      platform continues after at a time (a refused sign-in is `needs_decision/model_refused` with a notice of its own,
+      `agent_hub.models.refused_login`), or it is suspended and an instruction of its parent waits for it.
+    - `instruction_until`: until when the first suspended one with such an instruction waits for an access that is used
+      up, NULL without one."""
+    timed = _quoted(MODEL_STOP_REASONS - {MODEL_STOPS["billing_error"], MODEL_STOPS["authentication_failed"]})
+    running = ", ".join(repr(state) for state in RUNNING_OPERATIONS)
+    return (
+        f"(SELECT min(y.since) FILTER (WHERE y.missing AND (y.stop IN ({timed}) OR (y.stop IS NULL AND y.instructed)))"
+        " AS missing_since, min(y.until) FILTER (WHERE NOT y.missing AND y.instructed) AS instruction_until"
+        " FROM (SELECT COALESCE((q.cause ->> 'since')::timestamptz, q.decided_at) AS since,"
+        " (q.wait ->> 'until')::timestamptz AS until,"
+        f" COALESCE(q.cause ->> 'reason' = '{ACCESS_UNAVAILABLE}', false) AS missing,"
+        f" (SELECT CASE WHEN n.state = '{IDLE}' THEN n.reason END FROM hub.session_transition n"
+        f" WHERE n.session_id = c.id AND (n.state = '{WORKING}' OR (n.state = '{IDLE}'"
+        f" AND n.reason IN ({_quoted(MODEL_STOP_REASONS)}))) ORDER BY n.seq DESC LIMIT 1) AS stop,"
+        f" c.state = '{SUSPENDED}' AND (SELECT true FROM hub.operation i WHERE i.task_id = c.task_id"
+        f" AND i.state IN ({running}) AND i.type = '{INSTRUCT}' AND i.session_id = c.parent_session_id"
+        " ORDER BY i.created_at DESC, i.id DESC LIMIT 1) IS TRUE AS instructed"
+        " FROM hub.session c JOIN hub.session_access q ON q.session_id = c.id"
+        f" WHERE c.task_id = {task} AND c.depth > 0 AND c.state IN ('{IDLE}', '{SUSPENDED}')"
+        " AND q.kind IS NULL AND q.wait IS NOT NULL) y)"
+    )
 
 
 def derivation_sql(task: str) -> str:
@@ -194,14 +251,38 @@ def moded_sql(task: str) -> str:
     )
 
 
+def continued_stop_sql(session: str) -> str:
+    """SQL, a boolean: the newest turn of the session whose ID is the SQL expression `session` was ended by a refusal
+    of the model provider the platform continues after (every class of `MODEL_STOPS` but the want of credit)."""
+    billing = MODEL_STOPS["billing_error"]
+    return (
+        f"COALESCE((SELECT n.state = '{IDLE}' AND n.reason <> '{billing}' FROM hub.session_transition n"
+        f" WHERE n.session_id = {session} AND (n.state = '{WORKING}' OR (n.state = '{IDLE}'"
+        f" AND n.reason IN ({_quoted(MODEL_STOP_REASONS)}))) ORDER BY n.seq DESC LIMIT 1), false)"
+    )
+
+
+RETRY_STARTS_S = int(work.RETRY_STARTS.total_seconds())
+"""How long after its named time a continuation still counts as due: the device hands it over, and the turn is reported,
+within this time. After it the device was silent past its bound, and nothing says any more that the turn goes on. The
+wait `model_retry` of a session follows the same bound (`agent_hub.sessions.work.RETRY_STARTS`)."""
+
+
 def retry_until_sql(now: str) -> str:
     """SQL, an aggregate over rows of `hub.session`: the earliest continuation of a turn a model error ended that the
-    runner scheduled for a live session (`retry_wait_until`, the item `session_wait` with the cause `model_retry`) and
-    that has not passed at the SQL expression `now`, NULL without one. A runner restarted during the wait never reports
-    its end, so a time that passed is none. The rule of `retry_at` of `GET /v1/tasks/{task}`
-    (`agent_hub.tasks.read.stop_facts`), which names it whatever record wins (ADR-4581); the wait `model_retry` of a
-    session follows the same rule (`agent_hub.sessions.work`)."""
-    return f"min(retry_wait_until) FILTER (WHERE state NOT IN ('stopped', 'failed') AND retry_wait_until > {now})"
+    runner scheduled for a live session (`retry_wait_until`, the item `session_wait` with the cause `model_retry`) or
+    the hub planned (`agent_hub.sessions.model_wake`) and that has not passed at the SQL expression `now`, NULL without
+    one. One whose time passed at most `RETRY_STARTS_S` ago starts at this moment: it is named with the end of that
+    time, so the record does not turn into a wait for a person between the named time and the turn (KONZEPT E-106).
+    A runner restarted during the wait never reports its end, so a time that passed longer ago is none. The rule of
+    `retry_at` of `GET /v1/tasks/{task}` (`agent_hub.tasks.read.stop_facts`), which names it whatever record wins
+    (ADR-4581); the wait `model_retry` of a session, and with it the record `blocked/model_retry`, follows the same rule
+    (`agent_hub.sessions.work`)."""
+    starts = f"interval '{RETRY_STARTS_S} seconds'"
+    return (
+        f"min(CASE WHEN retry_wait_until > {now} THEN retry_wait_until ELSE retry_wait_until + {starts} END)"
+        f" FILTER (WHERE state NOT IN ('stopped', 'failed') AND retry_wait_until > {now}::timestamptz - {starts})"
+    )
 
 
 def failover_cut_sql(failover_of: str) -> str:

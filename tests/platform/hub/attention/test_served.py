@@ -83,6 +83,8 @@ BY_RECORD = {
     "blocked/conflict_untold": "failed",  # ADR-608 amendment of 2026-12-12: nobody was told of a conflict
     "blocked/urgency_hold": "paused",  # ADR-1148 section 7: it continues by itself, like a quota wait
     "blocked/pulls_unfinished": "failed",  # ADR-1490: the agent stopped with review work open, a person looks
+    "blocked/model_retry": "paused",  # ADR-4686: it stands still until the platform continues its turn
+    "needs_decision/model_refused": "question",  # ADR-4686: nothing continues it by itself, a person has the next step
     "blocked/ended_early": "failed",  # ADR-4681: the last turn stopped early and nothing continued it
     # ADR-4681: the hub cannot prove the end of the work, or that a close loses nothing: no result and no failure
     "blocked/end_unchecked": "unknown",
@@ -95,7 +97,6 @@ BY_RECORD = {
     "blocked/wake_undelivered": "failed",  # ADR-4685: a step ended, but the hub could not wake the agent for it
     "blocked/wake_pending": "paused",  # KONZEPT E-106: a step ended, the agent is being woken - no work and no end
     "blocked/wake_unknown": "paused",  # the same while its device is away: never working
-    "needs_decision/model_refused": "failed",  # ADR-4581: the provider refused, nothing continues it
     "needs_decision/confirmation": "question",  # ADR-4759: a send waits until a person confirms it
     "working/working": "working",
     "working/operation": "working",
@@ -111,7 +112,6 @@ BY_RECORD = {
     "pending/mail": "waits",
     "pending/host": "waits",
     "pending/subagent": "waits",
-    "pending/model_retry": "paused",
     "pending/quota_wait": "paused",
     "pending/urgency_hold": "paused",
     "pending/device": "waits",

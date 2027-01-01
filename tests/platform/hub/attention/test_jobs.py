@@ -107,7 +107,8 @@ def test_a_timed_wait_whose_time_passed_ends_without_a_report(
     effects.flush()
     record = situation.record(task)
     assert record is not None
-    assert (record.kind, record.since) == (("pending", reason), begun)
+    category = "blocked" if reason == "model_retry" else "pending"
+    assert (record.kind, record.since) == ((category, reason), begun)
     assert operation_jobs.settle_lagging(context) == 0
     published.clear()
     situation.hub.clock.advance(20 * 60)

@@ -703,6 +703,117 @@ def test_a_remote_turn_a_retryable_model_error_ended_runs_on_until_the_continued
     run(rig, body)
 
 
+SINCE, DUE = "2026-12-31T12:00:00.000Z", "2026-12-31T12:05:00.000Z"
+CAUSES, WAITS = guest_features.SUBAGENT_RETRY.name, guest_features.SUBAGENT_WAITS.name
+
+
+async def guest_knows(env: Any, *changes: str) -> None:
+    """The guest of the workgroup VM has exactly these contract changes."""
+    await sql(env, "UPDATE runner.golden SET guest_changes = %s", list(changes))
+
+
+@pytest.mark.parametrize(
+    ("child_state", "wait", "cause"),
+    [
+        (
+            "idle",
+            {"reason": "model_rate_limit", "since": SINCE, "until": DUE},
+            retries.CAUSE_REFUSED.format(code="model_rate_limit", since=SINCE, due=DUE),
+        ),
+        (
+            "idle",
+            {"reason": "model_overloaded", "since": SINCE},
+            retries.CAUSE_REFUSED_OPEN.format(code="model_overloaded", since=SINCE),
+        ),
+        (
+            "idle",
+            {"reason": "model_authentication_failed", "since": SINCE},
+            retries.CAUSE_LOGIN.format(code="model_authentication_failed", since=SINCE),
+        ),
+        (
+            "suspended",
+            {"reason": "model_access_unavailable", "since": SINCE},
+            retries.CAUSE_MISSING.format(code="model_access_unavailable", since=SINCE),
+        ),
+        (
+            "suspended",
+            {"reason": "model_quota_exhausted", "since": SINCE, "until": DUE},
+            retries.CAUSE_USED_UP.format(code="model_quota_exhausted", since=SINCE),
+        ),
+        (
+            "idle",
+            {"reason": "of_a_later_hub", "since": SINCE},
+            retries.CAUSE_LISTED.format(code="of_a_later_hub", since=SINCE),
+        ),
+    ],
+)
+def test_a_remote_child_that_waits_is_answered_idle_with_its_cause(
+    rig: Rig, child_state: str, wait: dict[str, str], cause: str
+) -> None:
+    """ADR-4686, KONZEPT E-106: red before - the parent read `working` while its child stood still elsewhere."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        await guest_knows(env, CAUSES)
+        remote_ = found.controller.remote
+
+        async def lists(name: str, **more: Any) -> None:
+            state(found, remote_children=[{**listed(child, parent, name), **more}])
+            await remote_.reconcile(found.ops.kit.session_env.desired)
+
+        async def view() -> dict[str, Any]:
+            answer = await found.read(parent, {"session_id": child})
+            assert answer["status"] == "ok", answer
+            assert SCHEMAS.errors("mcp/tools/get_subagent_result.output.json", answer["result"]) == []
+            return dict(answer["result"])
+
+        await events.mark(child, request)
+        await lists(child_state, wait=wait)
+        assert await view() == {"session_id": child, "state": "idle", "instruction_id": request, "cause": cause}
+        assert found.pinged == []  # the turn did not end: nothing wakes the parent
+        # the child goes on
+        await lists("working")
+        assert await view() == {"session_id": child, "state": "working", "instruction_id": request}
+        # the turn ended: its last outputs are still on their way, and the listed wait is none of it any more
+        await events.end(child, request)
+        await lists(child_state, wait=wait)
+        assert (await view())["state"] == "working"
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("child_state", ["idle", "suspended"])
+def test_a_resting_remote_child_without_a_listed_wait_is_unknown_and_never_working(rig: Rig, child_state: str) -> None:
+    """ADR-4686: an older hub sends no `wait`, and a child's older runner reports no refusal the hub could name. A guest
+    that does not know the state reads the hub's one, and neither guest reads `working`."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent, child_state)])
+        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        cause = retries.CAUSE_UNNAMED.format(state=child_state)
+        plain = {"session_id": child, "instruction_id": request}
+        for changes, expected in (
+            ((CAUSES, WAITS), {**plain, "state": "unknown", "cause": cause}),
+            ((CAUSES,), {**plain, "state": child_state, "cause": cause}),
+            ((), {**plain, "state": child_state}),
+        ):
+            await guest_knows(env, *changes)
+            answer = await found.read(parent, {"session_id": child})
+            assert answer["result"] == expected
+            assert SCHEMAS.errors("mcp/tools/get_subagent_result.output.json", answer["result"]) == []
+
+    run(rig, body)
+
+
+def test_a_wait_this_runner_cannot_read_is_none() -> None:
+    for wait in (None, "idle", {}, {"reason": "model_rate_limit"}, {"reason": 1, "since": SINCE}):
+        assert retries.listed_cause(wait) is None
+
+
 def test_a_typed_prompt_is_no_part_of_a_remote_turn_and_an_error_no_retry_helps_ends_it(rig: Rig) -> None:
     """Review 1 of #675 at f960a74 (#787): a prompt a person typed into the pane while the platform waited to continue
     the turn is none of its result (the end mark's `turn_ceiling`, as `results.final` for a local child), and a turn a

@@ -25,8 +25,12 @@ The meaning of each live session is stored with it (`hub.session.meaning`, `chan
 - A test without an attempt the hub placed runs on the device of its session, or joined the run of another operation;
   the runner names in `operation.test_vm` whether that run waits for its VM or its command runs there. A runner that
   names neither leaves the test unknown (`TEST_UNREPORTED`), never waiting and never working.
-- A wait time that has passed counts as no wait for GitHub and for a continued turn (`github_wait_until`,
-  `retry_wait_until`): a runner restarted during such a wait never reports its end. The hold of a session's model
+- An instruction that waits behind a subagent that stands still (`agent_hub.sessions.derive.instruction_waits_sql`) and
+  a session whose access order names no access because none exists are no part (ADR-4686): neither goes on by itself,
+  so the attention record of the resting task names what holds them, never a wait that ends by itself.
+- A wait time that has passed counts as no wait for GitHub, and for a continued turn once `RETRY_STARTS` passed after it
+  (`github_wait_until`, `retry_wait_until`): a runner restarted during such a wait never reports its end. The hold of
+  a session's model
   requests (`wait_until`) goes on past its time: that is when the hub or the runner looks again, and only a report or
   the hub's order ends the hold.
 """
@@ -232,6 +236,12 @@ STOP_REPORT_WAIT = timedelta(seconds=60)
 the `idle` transition first and the wait of the continuation in a later item, maybe of a later push, and its first
 continuation follows 10 seconds after the stop. Until then the task waits for the model provider with this time as its
 end, never for a person."""
+RETRY_STARTS = timedelta(seconds=60)
+"""How long after its named time a continuation still counts as due (ADR-4686): the device hands it over, and the turn
+is reported, within this time, so the wait does not turn into a wait for a person between the named time and the turn.
+After it the device was silent past its bound, and nothing says any more that the turn goes on."""
+ACCESS_UNAVAILABLE = "model_access_unavailable"
+"""The reason of an access order that names no access because none exists (`agent_hub.models.access.UNAVAILABLE`)."""
 
 
 def continuation_expected(
@@ -346,6 +356,8 @@ def parts_sql(task: str) -> str:
     planner read the partial indexes `session_task_live` and `operation_task_running`; the attempt of a test that
     started is read by `run_placement_operation_started`, and one that still waits for its start by
     `run_placement_operation_live`. Both are unique per operation, so an operation stays one row."""
+    from agent_hub.sessions.derive import instruction_waits_sql  # noqa: PLC0415 - that module reads this one
+
     return (
         "(SELECT jsonb_agg(jsonb_build_array(s.id, s.state, s.device_id IS NOT NULL, s.created_at,"
         f" CASE WHEN {_interrupted('s')} THEN s.interrupted_at END, d.offline_since,"
@@ -355,7 +367,10 @@ def parts_sql(task: str) -> str:
         " s.wait_until, s.wait_at, s.wait_until IS NOT NULL AND EXISTS (SELECT 1 FROM hub.urgency_hold u"
         " WHERE u.session_id = s.id AND u.released_at IS NULL),"
         " s.github_wait_until, s.github_wait_at, s.retry_wait_until, s.retry_wait_at,"
-        " (SELECT n.received_at FROM hub.session_transition n WHERE n.session_id = s.id ORDER BY n.seq DESC LIMIT 1)))"
+        " (SELECT n.received_at FROM hub.session_transition n WHERE n.session_id = s.id ORDER BY n.seq DESC LIMIT 1),"
+        # its access order names no access because none exists: it goes on only once a person provides one (ADR-4686)
+        " EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = s.id AND q.kind IS NULL"
+        f" AND q.wait IS NOT NULL AND q.cause ->> 'reason' = '{ACCESS_UNAVAILABLE}')))"
         " FROM hub.session s LEFT JOIN hub.device d ON d.id = s.device_id"
         f" WHERE s.task_id = {task} AND s.state NOT IN ('stopped', 'failed') AND s.state <> 'stopping'"
         " AND d.retired_at IS NULL AND (s.state NOT IN ('idle', 'suspended') OR s.wait_until IS NOT NULL"
@@ -365,7 +380,8 @@ def parts_sql(task: str) -> str:
         " r.github_wait_until, d.offline_since, p.state, v.offline_since, o.test_vm, w.id IS NOT NULL,"
         # one operation has a hold per mailbox or item it asked for: the one that ends last
         f" CASE WHEN o.type IN ({_HELD_LIST}) THEN (SELECT jsonb_build_array(h.asked_at, h.until)"
-        f" FROM hub.vault_send h WHERE {_OPEN_HOLD} ORDER BY h.until DESC LIMIT 1) END))"
+        f" FROM hub.vault_send h WHERE {_OPEN_HOLD} ORDER BY h.until DESC LIMIT 1) END,"
+        f" {instruction_waits_sql('o')}))"
         f" FROM (SELECT id, session_id, type, state, created_at, test_vm FROM hub.operation WHERE task_id = {task}"
         f" AND state IN ('accepted', 'executing') ORDER BY created_at DESC, id DESC LIMIT {OPERATIONS_MAX}) o"
         " JOIN hub.session r ON r.id = o.session_id LEFT JOIN hub.device d ON d.id = r.device_id"
@@ -395,6 +411,8 @@ def _session(row: Sequence[Any], now: datetime) -> tuple[bool, list[Wait]]:
     found = []
     if github_until is not None and github_until > now:
         found.append(Wait(GITHUB_WAIT, github_at or begun, github_until, session))
+    if any(row[15:16]):
+        return False, found  # no access exists for it: nothing of it goes on by itself, so it is no wait (ADR-4686)
     if held:
         cause = URGENCY_HOLD if urgency else QUOTA_WAIT
         return False, [*found, Wait(cause, wait_at or begun, wait_until, session)]
@@ -406,8 +424,11 @@ def _session(row: Sequence[Any], now: datetime) -> tuple[bool, list[Wait]]:
     if meaning == WAIT:
         cause = QUEUED if state == STARTUP[0] and not placed else STARTING
         return False, [*found, Wait(cause, begun if state == RESUMING else created, None, session)]
-    if retry_until is not None and retry_until > now:
-        found.append(Wait(MODEL_RETRY, retry_at or begun, retry_until, session))
+    if retry_until is not None and retry_until + RETRY_STARTS > now:
+        # the turn starts at its time: for `RETRY_STARTS` past it the wait names the end of that bound. It began with
+        # the stop, also when the hub named a later time since (`agent_hub.sessions.model_wake`)
+        until = retry_until if retry_until > now else retry_until + RETRY_STARTS
+        found.append(Wait(MODEL_RETRY, min(retry_at or begun, begun), until, session))
     return False, found
 
 
@@ -422,6 +443,8 @@ def _operation(  # noqa: PLR0911 - one answer per row of the table of ADR-4759 s
     kind = EXECUTING.get(op_type, OPERATION)
     if kind == CHILD:
         return False, None
+    if kind == SUBAGENT and any(row[13:14]):
+        return False, None  # it waits behind a subagent that stands still: what holds that one says why (ADR-4686)
     if attempt == "running":
         if target_offline is None:
             return True, None
