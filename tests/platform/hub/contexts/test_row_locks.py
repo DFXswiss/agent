@@ -78,10 +78,6 @@ SEEN: dict[tuple[str, str], str] = {
     ),
     ("boards/store.py", 'held = _row(connection, board, " FOR UPDATE")'): "board",
     ("boards/store.py", 'stored = {row[0]: row for row in _columns(connection, board, " FOR UPDATE")}'): "board_column",
-    (
-        "credentials/records.py",
-        'connection.execute(f"SELECT 1 FROM {table} WHERE id = %s FOR UPDATE", (owner,))',
-    ): "org",
     # ADR-418: the organization's KAS login and `kas` record (`orgkas.stored(..., lock=True)`); `_STORED`, a constant
     # of its module, reads `hub.credential` alone
     ("credentials/orgkas.py", _SUFFIX): "credential",
@@ -109,8 +105,7 @@ SEEN: dict[tuple[str, str], str] = {
     ("workplan/store.py", 'target = find(connection, to, " FOR UPDATE")'): "sprint",
 }
 """Lock clauses whose table the scan cannot see in their statement - a lock passed to a helper or put after a table
-named at run time (`credentials.records.lock_owner`: `hub.org` or `hub.principal`) - each with the table the helper
-reads; any other clause without a table fails the scan, so a new form is looked at once."""
+named at run time - each with the table the helper reads; any other clause without a table fails the scan, so a new form is looked at once."""
 STRENGTHS: dict[tuple[str, str], str] = {
     ("contexts/watch.py", 'f"SELECT 1 FROM hub.task WHERE id = %s FOR {strength} SKIP LOCKED", (task_id,)'): (
         "`NO KEY UPDATE` or `KEY SHARE` by the flag `write` (`test_the_watch_tries_only_the_weak_locks`)"

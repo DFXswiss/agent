@@ -16,16 +16,20 @@ from __future__ import annotations
 import json
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.credentials import records
 from agent_hub.errors import HubError
 from agent_hub.events import notify, store
 from agent_hub.http import timing
 from agent_hub.models import limits
+from agent_hub.orgs import logs
 from agent_hub.outbox import process, routes
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import new_id
@@ -99,7 +103,7 @@ def test_the_locks_are_taken_in_the_one_order_and_nothing_runs_between_the_heads
     assert runs.last == [True, True]  # without savepoints, then with them for the refused item (#5136)
     heads = runs.at("INSERT INTO hub.scope_head")
     assert runs.all[heads] == store.HEADS_AND_EVENTS
-    organization = max(at for at, text in enumerate(runs.all) if "FOR SHARE" in text)
+    organization = max(at for at, text in enumerate(runs.all) if "FROM hub.org" in text and "FOR KEY SHARE" in text)
     audit = next(at for at, text in enumerate(runs.all) if "pg_advisory_xact_lock" in text)
     # the audit lock before the heads: no push of the workgroup waits behind this one for another scope's writer
     assert organization < audit < heads < runs.at(process.RECEIPTS) < runs.at("INSERT INTO hub.usage_counter")
@@ -357,6 +361,36 @@ def test_a_refused_item_before_a_shared_row_never_waits_for_the_audit_lock_behin
     assert waiting == [False]
     assert held_at == [False, True]  # the second run wrote the row behind the lock
     assert runs.last == [True, True]
+
+
+def test_stored_events_hold_up_a_log_append_but_no_credential_write_of_the_organization(outbox: Outbox) -> None:
+    """A push holds the organization's row (`logs.org_row_shared`, `test_push_start.py`) while it waits for the audit
+    lock. Pushes overlap without a gap on a busy hub, so a claim or write of an organization's login that waited for
+    them waited for minutes. Two of those writes still exclude each other, and so do a push and an append to the
+    organization's log, and such a write and an append."""
+    org, pool = UUID(outbox.desk.org), outbox.hub.pool
+
+    def refused(take: Callable[[Any], object]) -> None:
+        with pool.connection() as other, pytest.raises(psycopg.errors.LockNotAvailable), other.transaction():
+            other.execute("SET LOCAL lock_timeout = '100ms'")
+            take(other)
+
+    with pool.connection() as push, push.transaction():
+        assert logs.org_row_shared(push, org)() is not None
+        refused(lambda other: logs.org_row(other, org, lock=True))
+        with pool.connection() as writer, writer.transaction():
+            writer.execute("SET LOCAL lock_timeout = '2s'")
+            records.lock_owner(writer, org, records.ORG)  # at once
+            refused(lambda other: records.lock_owner(other, org, records.ORG))
+            assert logs.org_row_shared(push, org)() is not None  # and the next event is not held up either
+    with pool.connection() as writer, writer.transaction():
+        records.lock_owner(writer, org, records.ORG)
+        refused(lambda other: logs.org_row(other, org, lock=True))
+        refused(lambda other: logs.org_row(other, org, share=True))
+    with pool.connection() as append, append.transaction():
+        assert logs.org_row(append, org, lock=True) is not None
+        refused(lambda other: logs.org_row_shared(other, org)())
+        refused(lambda other: records.lock_owner(other, org, records.ORG))
 
 
 def test_a_refused_event_waits_for_the_row_of_the_organization_without_the_audit_lock(outbox: Outbox) -> None:

@@ -177,6 +177,8 @@ of 2026-12-23 (ADR-418 and ADR-1892 as amended), its KAS login (`kas`), which on
 `agent_hub.credentials.orgkas` address and no device reads. Each is listed for the rotation of the organization's key
 (`program_records` of `agent_hub.subscriptions.routes.get_org_subscriptions`) and sealed again by it."""
 _PRIMARY = "owner_kind = %s AND is_primary"
+_LOCK_ORG = "SELECT 1 FROM hub.org WHERE id = %s FOR NO KEY UPDATE"
+_LOCK_PRINCIPAL = "SELECT 1 FROM hub.principal WHERE id = %s FOR UPDATE"
 """`_LEGACY` for either kind of owner: the owner's primary record (an organization's only of `ORG_PRIMARY_KINDS`)."""
 
 
@@ -356,9 +358,14 @@ def verify_record(record: object, *, owner: UUID, kind: str, author: Author, epo
 
 
 def lock_owner(connection: Connection, owner: UUID, owner_kind: str = USER) -> None:
-    """Serialise the credential writes of one owner (row lock on the user's principal or on the organization)."""
-    table = "hub.org" if owner_kind == ORG else "hub.principal"
-    connection.execute(f"SELECT 1 FROM {table} WHERE id = %s FOR UPDATE", (owner,))
+    """Serialise the credential writes of one owner (row lock on the user's principal or on the organization).
+
+    The organization's row is locked `FOR NO KEY UPDATE`: every stored event holds it `FOR KEY SHARE` until its commit,
+    also while it waits for the audit lock (`agent_hub.orgs.logs.org_row_shared`), and those holders overlap without a
+    gap on a busy hub, so a lock they exclude was never free and the writer waited for minutes. An append to the
+    organization's log (`FOR UPDATE`), a reader that decides by the log (`FOR SHARE`) and another credential write
+    still exclude this one."""
+    connection.execute(_LOCK_ORG if owner_kind == ORG else _LOCK_PRINCIPAL, (owner,))
 
 
 def _stored(
