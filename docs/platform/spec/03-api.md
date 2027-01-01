@@ -253,7 +253,7 @@ The hub is operated as exactly one process
     A subscription waits by the one rule of the lists `/subscriptions/all?waiting=1` (the caller's own) and `/subscriptions/orgs` (the organizations'): a verified record whose need names a blocker.
     The answer holds counts and the hub's fixed words of cause and blocker only - no name, label, record ID, owner, device or organization ID.
     The protected lists of the subscriptions (`/subscriptions/all?waiting=1` with the own ones, to which the former address `/subscriptions?waiting=1` leads, and `/subscriptions/orgs` with the organization's) show every admin of the organization, with the rights it always had, each case of the count.
-    The job `health.subscription_state` computes it every 60 seconds and keeps it in the process; the request only reads that state (ADR-1191 §4); every answer carries `Cache-Control: no-store`.
+    The job `health.subscription_state` computes it every 60 seconds, and at once after a stored change it depends on (ADR-4753), and keeps it in the process; the request only reads that state (ADR-1191 §4); every answer carries `Cache-Control: no-store`.
     No state younger than 300 seconds: `503 unavailable`.
     The route takes no query parameter.
     Without `AGENT_HUB_HEALTH_SUBSCRIPTION_ORG` and `AGENT_HUB_HEALTH_SUBSCRIPTION_TOKEN_SHA256`: `404 not_found`; only one of them stops the start.
@@ -6066,6 +6066,15 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     From `stale_at` on a reader shows the state as unknown, also an `ok`.
     `labels` names a device by its ID, and `device_name` is that device's name.
     Nothing is evaluated in the request; the agent tool's `platform alerts` prints it.
+- Method and path: `GET /v1/platform/operations?order=<state|kind>&limit=<1..500>` **(new, ADR-4753)**
+  - Auth, right: browser, `platform:admin`; without the right `403 forbidden` before anything of the items is read
+  - Answer: `{as_of, summary, items:[{key, kind, ref, name, state, colour, value, measured_at, stale_at, changed_at}], truncated}`: the items of the operations page as their writers stored them ([08-monitoring.md](08-monitoring.md) §8, read resource `platform.operations`).
+    `order` `state` (default) lists the worst first (red, yellow, grey, green), `kind` by kind and within it the worst first; default limit 500, `truncated` when more items exist.
+    `summary` is `{total, green, yellow, red, grey, measured_at, stale_at}` as the writers keep it, null while there is no item or the kept numbers are older than their `stale_at`.
+    An item whose `stale_at` has passed is served and ordered as grey, and a client turns an item it shows grey at that moment on the hub's clock (`as_of`).
+    `kind` and `state` are open codes: a client shows one it does not know with a neutral word.
+    The frame `platform_operations` (§5) says when to read again; no client asks at an interval.
+    An unknown `order` and a `limit` outside its bounds are `400 request_invalid`.
 
 - `POST /v1/device/github-budgets` (ADR-1914 addendum): a budget item may carry `calls:[{kind, endpoint, outcome, count}]` and `session_calls:[{session, count}]` - at most 400 and 200 in all budgets of the report together, otherwise `400 request_invalid` -, and the answer names `breakdown: true`, after which the executor sends them.
 
@@ -6628,6 +6637,8 @@ A refused client waits the
 - Frame: `platform_alerts`
   - Data: `{evaluated_at, stale_at, changed}`: the hub evaluated the platform's alert rules (ADR-4754, about once a minute), to each platform admin after the commit; it names no rule and no device.
     With `changed` true the client reads `GET /v1/platform/alerts` again; otherwise what it shows holds until the new `stale_at`.
+- Frame: `platform_operations`
+  - Data: `{}` – an item of the operations page appeared, left, changed or was measured again (ADR-4753, §4.17), to the user channel of each person with a live platform role; the client reads `GET /v1/platform/operations` again
 - Frame: `platform_ops_sources`
   - Data: `{}`: an operations source was registered or retired, or results were stored, also unchanged ones, or ended (ADR-4755, §4.11c), to the user channel of each person with a platform role; the page reads the list again
 - Frame: `resync`
@@ -7945,7 +7956,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
       It brings the unfinished check run of the name, one it knows or the record names, up to the report in every phase, so that one ends with the result.
       It asks again, and may forget the creation as after `done`.
 
-    `refused` names the report GitHub just answered with `403` as a check run.
+    `refused` names the report GitHub answered with `403` as a check run.
     The answer is always `status` with `reason` `github_refused`; the next report tries the check run first.
 
     `report` of a decision is what a `create` or a `status` is for, null otherwise.
