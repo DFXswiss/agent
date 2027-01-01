@@ -335,8 +335,8 @@
 - risk: low
 
 ### GB-24  Own creation or adoption of an existing pull request
-- where: `src/agent_runner/github/pulls.py` `_own`, `_earlier_span`, `_open_pull`, `create_pull_request` (244-328)
-- names: `agent_runner.github.pulls:_own`, `agent_runner.github.pulls:_earlier_span`, `agent_runner.github.pulls:_open_pull`, `agent_runner.github.pulls:create_pull_request`, `agent_runner.github.pulls:OWN_SKEW_S`, `agent_runner.github.pulls:EXISTS_TEXT`
+- where: `src/agent_runner/github/pulls.py` `_own`, `_earlier_span`, `_open_pull`, `create_pull_request` (244-328); `src/agent_runner/operations/creations.py` `other`, `settle`
+- names: `agent_runner.github.pulls:_own`, `agent_runner.github.pulls:_earlier_span`, `agent_runner.github.pulls:_open_pull`, `agent_runner.github.pulls:create_pull_request`, `agent_runner.operations.creations:OWN_SKEW_S`, `agent_runner.github.pulls:EXISTS_TEXT`
 - kind: measure-decide, threshold, local-state, fallback
 - decides: whether an open pull request for the same head and base is the session's own creation or `existing` (adopted), and that a `422` "already exists" is answered with the existing one.
 - inputs: GitHub's `created_at` and author, the device's clock (plus or minus 30 s), earlier operations of the session in this device's journal, the attempt number.
@@ -742,7 +742,7 @@
   They should move as a unit with the write path, and `vendor_names.outgoing` must stay in the client that actually sends (the backstop is only as good as the one place every write passes).
 - **Operator account (GB-09 to GB-12, GB-18)** disappears as one step: the operator's identity record replaces the token file, the user list, its audit, `foreign_copy` and `people.operator_account_id`.
   `revoke._operator_token` (GB-34) depends on the same file.
-- **Device clock used for a decision**: `rebase.check` `when` (committer time, GB-32), `pulls._own` `OWN_SKEW_S` (GB-24), `quota.Budget` windows (GB-28, GB-29), `watch._clean_since` and `_lost` (GB-46, GB-47), `snapshot.sweep` (GB-38, harmless).
+- **Device clock used for a decision**: `rebase.check` `when` (committer time, GB-32), `pulls._own` `creations.OWN_SKEW_S` (GB-24), `quota.Budget` windows (GB-28, GB-29), `watch._clean_since` and `_lost` (GB-46, GB-47), `snapshot.sweep` (GB-38, harmless).
 - **Stays on the device after everything moved**: carrying ciphertext with a byte bound, delivering a prompt it was ordered to hand and reporting whether the agent took it, the checks of an untrusted archive where the device still reads one, and its own scratch disk (GB-38).
 - **No item, by the rules of the inventory**: in `quota.py` the size bounds of `ResponseCache` (memory bound), `Flights` (transport mechanic), `Meter` and `endpoint_of` (measuring); in `tarsafe.py` the path, link, sparse and header checks of an untrusted archive (safety interlock);
   `op_prechecks.py` only maps each `github.*` type to its pre-check (the checks themselves are GB-19, GB-20, GB-41, GB-43 and group A); `requests.py` only registers `github.connect` (routing is the hub's, P1/P4); `pull_update.py` sends title, body, labels and draft as given (its result cut is GB-17).

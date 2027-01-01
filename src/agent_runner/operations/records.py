@@ -206,11 +206,11 @@ def references(op_type: str, result: Mapping[str, Any]) -> dict[str, Any]:
     return kept
 
 
-DEVICE_ONLY = ("head_repo_id", "head_repo_id_kept")
+DEVICE_ONLY = ("head_repo_id", "head_repo_id_kept", "undecided_at")
 """The keys of a result only this device's plain `result` column keeps (`contexts.store.pull_of_branch`): GitHub's
-immutable ID of the repository of the head, and whether the response cache gave it (`github.ops.confirmed`). The
-session's answer, the `operation.result` event and the sealed result
-never name them (`stripped`), so no contract, no guest, no hub and no older runner sees a key it does not know. One
+immutable ID of the repository of the head, and whether the response cache gave it (`github.ops.confirmed`); and of a
+pull request found after a lost answer that another session may have opened, its time (`operations.creations`). The
+session's answer, the `operation.result` event and the sealed result never name them (`stripped`), so no contract, no guest, no hub and no older runner sees a key it does not know. One
 rule (Review 2 of #4439): nothing leaves the device without `stripped` - a fresh result in `pipeline._finish`, the
 sealed one in `_sealed`, every `Operation` read from the store in `_row` (also a duplicate's original whose sealed
 result does not open, answered from its plain references), and a central executor's result in
@@ -362,7 +362,10 @@ REFERENCES: dict[str, tuple[str, ...]] = {
     ),
     # `contexts.involvement.head_of`, `contexts.store.head_of_branch`; the repository it moved (`involvement.target`)
     "github.push": ("sha", "fork", "head_repo_id", "head_repo_id_kept"),
-    "github.create_pull_request": ("number", "url", "id", "draft", "existing", "fork", "head_repo_id"),
+    "github.create_pull_request": (
+        *("number", "url", "id", "draft", "existing", "fork"),
+        *("head_repo_id", "undecided_at"),  # `operations.creations`: who opened it is undecided
+    ),
     "github.create_branch": ("branch", "sha", "fork"),  # `watch.MOVED`: a fork's pull request moved into the repo
     "github.bundle": ("head_sha",),
     "github.checkout": ("commit_sha", "repo"),
@@ -377,8 +380,8 @@ REFERENCES: dict[str, tuple[str, ...]] = {
 `workvm.full_suite`, `contexts.store`, `github.watch` with `MOVED`, `ci.area`, ...) or read from the
 plain column in Python (`contexts.involvement`, `reviews.store`): numbers, SHAs, branch and repository names, run IDs,
 flags such as `up_to_date`, a pull request's state `open` or `closed` (#2439), the A38 check's `{run, head}` -
-references, never content. Of `head` only `ref` and `sha` (`references`); `head_repo_id` is `DEVICE_ONLY`. Every
-other type keeps `{}`. A key read in SQL that is not listed here fails
+references, never content. Of `head` only `ref` and `sha` (`references`); `head_repo_id` and `undecided_at` are
+`DEVICE_ONLY`. Every other type keeps `{}`. A key read in SQL that is not listed here fails
 `test_every_result_key_the_runner_reads_in_sql_is_kept_in_plaintext`, one `contexts.involvement` reads
 `test_every_result_key_the_involvement_reads_is_kept_in_plaintext`."""
 

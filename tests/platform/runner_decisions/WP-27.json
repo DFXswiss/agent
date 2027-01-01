@@ -18,12 +18,14 @@
       "RESULT_BUDGET": "GB-17"
     },
     "agent_runner.github.pulls": {
-      "OWN_SKEW_S": "GB-24",
       "REREAD_DELAYS": "GB-23",
       "RESULT_BUDGET": "GB-17"
     },
     "agent_runner.github.snapshot": {
       "SCRATCH_MAX_AGE_S": "RV-06"
+    },
+    "agent_runner.operations.creations": {
+      "OWN_SKEW_S": "GB-24"
     }
   },
   "settings": {}

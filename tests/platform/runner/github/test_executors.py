@@ -35,7 +35,7 @@ from agent_runner.github import (
 from agent_runner.github.client import GitHubError, GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
-from agent_runner.operations import records
+from agent_runner.operations import creations, records
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed, PrecheckRequest
 from agent_runner.operations.settings import DEFAULTS
 from agent_runner.orgs.db import session
@@ -547,7 +547,7 @@ def test_a_pull_request_the_session_opened_before_its_answer_was_lost_is_no_adop
             # another account's pull request, or one opened before the operation, is an adoption
             opened[0] = pull(start + timedelta(seconds=1), author=102)
             assert (await run(ctx(env, params, start, attempt=2)))["existing"] is True
-            opened[0] = pull(start - timedelta(seconds=pulls.OWN_SKEW_S + 5))
+            opened[0] = pull(start - timedelta(seconds=creations.OWN_SKEW_S + 5))
             assert (await run(ctx(env, params, start, attempt=2)))["existing"] is True
             for stamp in ("not a time", "2026-12-06T00:00:00", None):  # no time GitHub vouches for: an adoption
                 opened[0] = {**pull(start + timedelta(seconds=1)), "created_at": stamp}
@@ -584,6 +584,128 @@ def test_a_pull_request_the_session_opened_before_its_answer_was_lost_is_no_adop
     asyncio.run(main())
 
 
+async def kept(
+    env: Env, session_id: str, state: str, result: dict[str, Any] | None, start: datetime, **changes: Any
+) -> str:
+    """The stored operation of `session_id` for `PR_PARAMS`: from `start` for a minute, unless `changes` say else."""
+    ident = uuid7()
+    async with session(env.context.pool) as conn:
+        await records.insert(
+            conn,
+            operation_id=ident,
+            session_id=session_id,
+            task_id=uuid7(),
+            wg_id=uuid7(),
+            org_id=uuid7(),
+            vm_id="vm-00000001",
+            pending_id=uuid7(),
+            op_type="github.create_pull_request",
+            params={**PR_PARAMS, **changes.get("params", {})},
+            requested_at=AT,
+            idempotency_key=None,
+            local_error=None,
+            actor_id=ALICE,
+        )
+        await conn.execute(
+            "UPDATE runner.operation SET state = %s, result = %s, created_at = %s, updated_at = %s WHERE id = %s",
+            (
+                state,
+                None if result is None else Jsonb(result),
+                changes.get("created", start),
+                changes.get("updated", start + timedelta(minutes=1)),
+                ident,
+            ),
+        )
+    return ident
+
+
+async def creators(env: Env) -> list[str]:
+    """The sessions whose stored operation counts as the creation (without `existing`), after `creations.settle`."""
+    async with session(env.context.pool) as conn:
+        await creations.settle(conn, "O/R")
+        cursor = await conn.execute(
+            "SELECT session_id::text FROM runner.operation WHERE state = 'succeeded'"
+            " AND (result->'existing') IS DISTINCT FROM 'true'::jsonb"
+        )
+        return [str(row[0]) for row in await cursor.fetchall()]
+
+
+@pytest.mark.parametrize("found", ["open", "422"])
+def test_a_creation_found_again_while_another_session_runs_keeps_its_creator(store_dsn: str, found: str) -> None:
+    """Review 2 of #4875, merge blocker: session A opens the pull request and loses the answer; while A's second
+    attempt finds it, session B runs for the same head. B then finds it open with its first list (`open`), or gets the
+    `422` of its first attempt (`422`). Red before: both ended as `existing`, so CI had no creator. Now A's find is
+    undecided while B runs and A's creation once B's result excludes B."""
+    opened: list[dict[str, Any]] = []
+    empty: list[bool] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(422, json={"message": "A pull request already exists for o:h."})
+        return httpx.Response(200, json=[] if empty and empty.pop() else list(opened))
+
+    async def main() -> None:
+        async with kit_env(store_dsn, github_url="https://api.mock") as env:
+            env.context.github_options = GitHubOptions(transport=rest_only(handle))
+            env.hub.records[(ALICE, "github")] = make_record(github_body())
+            await env.add_ck()
+            run = EXECUTORS["github.create_pull_request"]
+            start, first, second = datetime.now(UTC), uuid7(), uuid7()
+            opened.append(pull(start + timedelta(seconds=1)))
+            running = await kept(env, second, "executing", None, start)
+            undecided = await run(ctx(env, PR_PARAMS, start, first, attempt=2))
+            assert (undecided["existing"], undecided["undecided_at"]) == (True, opened[0]["created_at"])
+            assert "undecided_at" not in records.stripped(undecided)  # no answer, event or sealed result names it
+            await kept(env, first, "succeeded", undecided, start)
+            assert await creators(env) == []  # B may have opened it: nobody counts yet
+            empty.extend([True] if found == "422" else [])
+            adopted = await run(ctx(env, PR_PARAMS, start, second))
+            assert (adopted["existing"], "undecided_at" in adopted) == (True, False)
+            async with session(env.context.pool) as conn:
+                await conn.execute(
+                    "UPDATE runner.operation SET state = 'succeeded', result = %s WHERE id = %s",
+                    (Jsonb(adopted), running),
+                )
+            assert await creators(env) == [first]
+            # a later retry of B finds A's settled creation: A stays the one creator
+            again = await run(ctx(env, PR_PARAMS, start, second, attempt=2))
+            assert again["existing"] is True
+
+    asyncio.run(main())
+
+
+def test_an_undecided_find_is_no_proof_that_its_session_opened_nothing(store_dsn: str) -> None:
+    """Review 2 of #4875 (security, medium): A opened the pull request, lost the answer and yielded to the running B.
+    B, whose own answer was lost as well, then tried again. Red before: A's `existing` counted as proof that A opened
+    nothing, so B claimed A's creation. Now both stay undecided, whoever asks first, and nobody is the creator."""
+    opened: list[dict[str, Any]] = []
+
+    def handle(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=list(opened))
+
+    async def main() -> None:
+        async with kit_env(store_dsn, github_url="https://api.mock") as env:
+            env.context.github_options = GitHubOptions(transport=rest_only(handle))
+            env.hub.records[(ALICE, "github")] = make_record(github_body())
+            await env.add_ck()
+            run = EXECUTORS["github.create_pull_request"]
+            start, first, second = datetime.now(UTC), uuid7(), uuid7()
+            opened.append(pull(start + timedelta(seconds=1)))
+            running = await kept(env, second, "executing", None, start)
+            await kept(env, first, "succeeded", await run(ctx(env, PR_PARAMS, start, first, attempt=2)), start)
+            claimed = await run(ctx(env, PR_PARAMS, start, second, attempt=2))
+            assert claimed.get("existing") is True
+            assert claimed["undecided_at"] == opened[0]["created_at"]
+            async with session(env.context.pool) as conn:
+                await conn.execute(
+                    "UPDATE runner.operation SET state = 'succeeded', result = %s WHERE id = %s",
+                    (Jsonb(claimed), running),
+                )
+            assert await creators(env) == []
+
+    asyncio.run(main())
+
+
 def test_a_pull_request_another_session_of_the_account_may_have_opened_is_an_adoption(store_dsn: str) -> None:
     """Follow-up of #4598: the same GitHub account does not tell two sessions apart, so a pull request found after a
     lost answer is the session's own creation only while no operation of another session for the same repository, head
@@ -611,34 +733,7 @@ def test_a_pull_request_another_session_of_the_account_may_have_opened_is_an_ado
                 """The one operation of the other session: from `start` for a minute, unless `changes` say else."""
                 async with session(env.context.pool) as conn:
                     await conn.execute("DELETE FROM runner.operation WHERE session_id = %s", (other,))
-                    ident = uuid7()
-                    await records.insert(
-                        conn,
-                        operation_id=ident,
-                        session_id=other,
-                        task_id=uuid7(),
-                        wg_id=uuid7(),
-                        org_id=uuid7(),
-                        vm_id="vm-00000001",
-                        pending_id=uuid7(),
-                        op_type="github.create_pull_request",
-                        params={**PR_PARAMS, **changes.get("params", {})},
-                        requested_at=AT,
-                        idempotency_key=None,
-                        local_error=None,
-                        actor_id=ALICE,
-                    )
-                    await conn.execute(
-                        "UPDATE runner.operation SET state = %s, result = %s, created_at = %s, updated_at = %s"
-                        " WHERE id = %s",
-                        (
-                            state,
-                            None if result is None else Jsonb(result),
-                            changes.get("created", start),
-                            changes.get("updated", start + timedelta(minutes=1)),
-                            ident,
-                        ),
-                    )
+                await kept(env, other, state, result, start, **changes)
 
             async def adopted() -> bool:
                 found = await run(ctx(env, PR_PARAMS, start, mine, attempt=2))
@@ -653,6 +748,10 @@ def test_a_pull_request_another_session_of_the_account_may_have_opened_is_an_ado
             await others("succeeded", {"number": 7, "id": 70})
             assert await adopted()
             await others("succeeded", {"number": 7})
+            assert await adopted()
+            # the other session's own find is undecided: it proves nothing
+            at = opened[0]["created_at"]
+            await others("succeeded", {"number": 7, "id": 70, "existing": True, "undecided_at": at})
             assert await adopted()
             # results that exclude it: found open already, another number, another ID
             excluding: list[dict[str, Any]] = [
