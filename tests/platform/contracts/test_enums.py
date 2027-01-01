@@ -799,6 +799,10 @@ INDEX.json."""
 HUB_LEADS_AUDIT = "workgroup.hub_leads"
 """An admin of the organization set whether the hub leads the pull requests of a workgroup
 (contracts/changes/HUB-LEADS.md); the read comes from INDEX.json."""
+PULL_MERGE_RELEASE_AUDIT = "pr.merge_release"
+TASK_MERGE_RELEASE_AUDIT = "task.merge_release"
+"""ADR-1153, amendment of 2026-12-30 (contracts/changes/MERGE-RELEASES.md): an admin released one pull request or one
+task to merge after Review 1, or took it back; the two reads come from INDEX.json."""
 MERGE_OWNERS_AUDIT = "org.merge_owner"
 """ADR-695, addendum of 2026-12-28 (contracts/changes/ORG-MERGE-OWNERS.md): an admin changed whether the hub merges the
 finished pull requests of a person at once; the read comes from INDEX.json."""
