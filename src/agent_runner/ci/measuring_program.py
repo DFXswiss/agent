@@ -8,13 +8,16 @@ its root:
 
 - `setup`: prepares the VM once, before anything else. When it fails, nothing was measured and the VM counts as lost.
   `$KIND` names the work, here and in every other command: `test`, `time` or `enter`, and `$HEAD` the measured commit.
+- `ready`, which a repository may leave out: says whether the VM itself still works. It runs once after a test run with a
+  bad result, for at most `READY_LIMIT_S`. When it fails, the machine was at fault: the row has no result and the VM
+  counts as lost, as after a failed `setup`. Otherwise the bad result stands.
 - `lists`: for `test-results` and `response-times` the command `run`, which renews the one row named by `$ENTRY`; the
   pattern a line of its output starts with when it carries the result, `line`; and how that line says that the result is
   bad: `fail`, a pattern, or `milliseconds`, a pattern whose group is a duration, when that is above `over`.
 - `enter`, per list: takes those lines from its standard input and writes the list file, `file`, whose lines are CSV
   with the name of the row first. The program reports each line the command changed, as it was and as it is.
 
-A row whose command prints no such line has no result, and nothing is run twice. What the time limit cut is lost.
+A row whose command prints no such line has no result, and no row is run twice. What the time limit cut is lost.
 Between two endpoints the VM times a fixed piece of work of its own; when that took far longer than before, something
 else on the device was at work, and the endpoint's value is left out.
 """
@@ -37,6 +40,8 @@ from typing import Any
 DEFINITION = Path(".agent", "measuring.json")
 RESERVE_S = 60.0
 """What stays of the time limit for the report."""
+READY_LIMIT_S = 30.0
+"""The time `ready` has. It may use the reserve, of which as much is left for the report."""
 DISTURBED = 2.0
 """The own work took this many times its fastest: the value measured beside it is not taken."""
 LINE_MAX = 4096
@@ -102,7 +107,14 @@ def result(part: dict[str, Any], output: str) -> dict[str, Any] | None:
     return None if found is None else {"line": lines[-1], **found}
 
 
-def measured(order: dict[str, Any], lists: dict[str, Any], root: Path, until: float) -> dict[str, Any]:
+def works(ready: str | None, root: Path) -> bool:
+    """Whether the VM itself still works, as the repository's command says; true when it names none."""
+    return ready is None or ran(ready, root, time.monotonic() + READY_LIMIT_S)[0] == 0
+
+
+def measured(
+    order: dict[str, Any], lists: dict[str, Any], root: Path, until: float, ready: str | None
+) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     reason = None
     endpoints = order["kind"] == "time"
@@ -125,6 +137,10 @@ def measured(order: dict[str, Any], lists: dict[str, Any], root: Path, until: fl
             reason = "disturbed"
         elif found is None:
             print(f"no result: {wanted['entry']}: exit {code}", file=sys.stderr, flush=True)
+        elif not endpoints and found["verdict"] == "fail" and not works(ready, root):
+            print(f"not ready after: {wanted['entry']}", file=sys.stderr, flush=True)
+            reason = "setup_failed"  # the machine failed, not the test run; the rows after it never began
+            break
         else:
             rows.append({**wanted, **found})
     return {"outcome": "done" if reason is None else "lost", "reason": reason, "rows": rows}
@@ -171,7 +187,9 @@ def work(order: dict[str, Any], root: Path) -> dict[str, Any]:
         code, _ = ran(definition["setup"], root, until)
         if code != 0:
             return {"outcome": "lost", "reason": "setup_failed", "rows": []}
-        return (entered if order["kind"] == "enter" else measured)(order, definition["lists"], root, until)
+        if order["kind"] == "enter":
+            return entered(order, definition["lists"], root, until)
+        return measured(order, definition["lists"], root, until, definition.get("ready"))
     except (OSError, ValueError, KeyError, TypeError, csv.Error, re.error) as error:
         print(f"{DEFINITION}: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
         return {"outcome": "lost", "reason": "definition_invalid", "rows": []}

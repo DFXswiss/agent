@@ -2651,7 +2651,10 @@ A pass starts the runs first and records the nights afterwards, so a record that
    `.agent/measuring.json` of the commit names the commands that prepare the VM (`setup`) and, per list, renew one row (`run`) and enter the results (`enter`, `file`).
    Every command gets the kind of the VM as `$KIND` and the measured commit as `$HEAD`; a `setup` whose runs compare files with the history fetches that itself, since the download holds none.
    It also names how a line with a result begins (`line`) and what in it says that the result is bad (`fail`, or `milliseconds` above `over`).
-   A row without such a line has no result, and nothing runs twice.
+   A row without such a line has no result, and no row runs twice.
+   It may also name a command `ready`, which the program runs once after a red test run, for at most 30 seconds (`READY_LIMIT_S`).
+   When that fails, the VM was at fault: the row has no result, and the VM is lost with the reason `setup_failed`, as after a failed `setup`; otherwise the red result stands.
+   A program that does not know a key of the file ignores it, and the hub never reads the file.
    Around every endpoint the program times a fixed piece of work of its own.
    When that took more than twice its fastest, something else was at work on the device, and the value is left out as not finished.
 3. **End**: it reports the end once (`POST /v1/device/measuring-jobs/{id}/end`).
