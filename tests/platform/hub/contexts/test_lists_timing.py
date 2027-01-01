@@ -45,6 +45,7 @@ def measure(
     answers, slow = {}, {}
     browser = ops.scene.reader.browser
     for name, path in paths.items():
+        ops.hub.clock.advance(1)  # the hub's clock stands still: only this refills what the calls before took
         figures = timing.Timings()
         monkeypatch.setattr(timing, "TIMINGS", figures)
         took = []

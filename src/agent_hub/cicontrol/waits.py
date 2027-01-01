@@ -48,10 +48,10 @@ _PAGE = (
     " OR (priority, created_at, id) > (%(priority)s::integer, %(asked_at)s::timestamptz, %(before)s::uuid)"
     " ORDER BY priority, created_at, id LIMIT %(count)s"
 )
-"""The way goes from the open heads of the task over their open checks to the placement of each, so it reads the checks of
-this task alone, however long the queue of the hub is. Its own step (`MATERIALIZED`), since the order and the limit would
-else let the planner walk the whole queue (`ci_placement_open`), to its end for a task without a waiting check. A check
-that waits has an open head: the end of a head ends its placements (`store.end_head`)."""
+"""The way goes from the open heads of the task over their open checks to the placement of each, so it reads the checks
+of this task alone, however long the queue of the hub is. Its own step (`MATERIALIZED`), since the order and the limit
+would else let the planner walk the whole queue (`ci_placement_open`), to its end for a task without a waiting check. A
+check that waits has an open head: the end of a head ends its placements (`store.end_head`)."""
 _TASKS = (
     "SELECT DISTINCT org_id, wg_id, task_id FROM hub.ci_head WHERE id IN (SELECT unnest(%(heads)s::uuid[])"
     " UNION ALL SELECT c.head_id FROM hub.ci_placement p JOIN hub.ci_check c ON c.id = p.check_id"
