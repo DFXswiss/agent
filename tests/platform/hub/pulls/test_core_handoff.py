@@ -2739,8 +2739,10 @@ def test_a_push_says_where_its_branch_is_whatever_else_fails(
     """Review 1 of #4995: a hand-off that is rolled back, and a time in which the repository is not listed, lose no
     deletion; the same row is listed again later."""
     listed(writer)
-    gone = gh.push(double(), "refs/heads/work", HEAD, "0" * 40, 1000)
-    there = gh.push(double(), "refs/heads/work", HEAD, NEW_HEAD, 1000)
+
+    def pushed(after: str, at: int) -> dict[str, Any]:
+        payload = gh.push(double(), "refs/heads/work", HEAD, after, 1000)
+        return {**payload, "repository": {**payload["repository"], "pushed_at": at}}
 
     def broken(_hand: handoff.Hand) -> list[Read]:
         raise OverflowError("x")
@@ -2748,16 +2750,16 @@ def test_a_push_says_where_its_branch_is_whatever_else_fails(
     def place() -> tuple[Any, ...] | None:
         return writer.execute("SELECT name, present FROM hub.core_branch_place").fetchone()
 
-    hand(writer, "push", there)
+    hand(writer, "push", pushed(NEW_HEAD, 5000))
     assert place() == ("work", True)
     with monkeypatch.context() as patched:
         patched.setitem(handoff.HANDLERS, "push", broken)
-        assert hand(writer, "push", gone, 2) == []
+        assert hand(writer, "push", pushed("0" * 40, 5100), 2) == []
     assert failures(writer) == [("push", 1)]
     assert place() == ("work", False)
-    hand(writer, "push", there, 3)
+    hand(writer, "push", pushed(NEW_HEAD, 5200), 3)
     writer.execute("UPDATE hub.core_repo SET unlisted_at = %s", (FIXED_NOW,))
-    assert hand(writer, "push", gone, 4) == []
+    assert hand(writer, "push", pushed("0" * 40, 5300), 4) == []
     assert place() == ("work", False)
 
 
@@ -2773,7 +2775,7 @@ def test_a_push_and_a_deletion_of_every_branch_say_whether_it_is_there(writer: C
             payload = {**payload, "repository": {**payload["repository"], "pushed_at": pushed}}
         hand(writer, "push", payload, at=seconds)
 
-    def places() -> dict[str, tuple[bool, int]]:
+    def places() -> dict[str, tuple[bool | None, int]]:
         rows = writer.execute("SELECT name, present, at FROM hub.core_branch_place").fetchall()
         return {name: (present, int((when - FIXED_NOW).total_seconds())) for name, present, when in rows}
 
@@ -2784,10 +2786,39 @@ def test_a_push_and_a_deletion_of_every_branch_say_whether_it_is_there(writer: C
     assert places()["work"] == (False, 3)
     moved("work", NEW_HEAD, 4, 5050)  # a push from before the deletion, delivered after it
     assert places()["work"] == (False, 3)
-    moved("work", NEW_HEAD, 5)  # no time of GitHub: the order of the deliveries
-    assert places()["work"] == (True, 5)
-    moved("work", gone, 6, 5200)
-    assert places()["work"] == (False, 6)
+    moved("work", NEW_HEAD, 5)  # no time of GitHub: nothing says which of the two was later
+    assert places()["work"] == (None, 5)
+    moved("work", NEW_HEAD, 6, 5100)  # nor in the second of the deletion
+    assert places()["work"] == (None, 6)
+    moved("work", gone, 7, 5200)
+    assert places()["work"] == (False, 7)
     hand(writer, "push", gh.push(double(), "refs/tags/v1", HEAD, NEW_HEAD, 1000))
     hand(writer, "push", gh.push(double("Other"), "refs/heads/elsewhere", HEAD, NEW_HEAD, 1000))
     assert set(places()) == {"work", "develop"}
+
+
+@pytest.mark.parametrize("pushed", [5000, None], ids=["in the same second", "without GitHub's time"])
+def test_a_deletion_delivered_late_does_not_erase_a_branch_made_again(writer: Connection, pushed: int | None) -> None:
+    """Review 2 of #4995: the branch was deleted and made again at once, and its deletion is delivered last. Nothing
+    proves the order, so the place is not known; the same twice and the next second are."""
+    listed(writer)
+
+    def moved(before: str, after: str, seconds: int, at: int | None) -> bool | None:
+        payload = gh.push(double(), "refs/heads/work", before, after, 1000)
+        times = {} if at is None else {"pushed_at": at}
+        kept = {name: value for name, value in payload["repository"].items() if name != "pushed_at"}
+        hand(writer, "push", {**payload, "repository": {**kept, **times}}, at=seconds)
+        row = writer.execute("SELECT present FROM hub.core_branch_place").fetchone()
+        assert row is not None
+        found: bool | None = row[0]
+        return found
+
+    gone = "0" * 40
+    assert moved(gone, NEW_HEAD, 1, pushed) is True
+    assert moved(gone, NEW_HEAD, 2, pushed) is True  # a second hook's copy
+    assert moved(HEAD, gone, 3, pushed) is None
+    assert moved(HEAD, gone, 4, pushed) is None
+    if pushed is None:  # a delivery that names a time does not prove the order with one that named none
+        assert moved(HEAD, gone, 5, 5000) is None
+    assert moved(HEAD, gone, 6, 4999) is None
+    assert moved(NEW_HEAD, gone, 7, 5001) is False

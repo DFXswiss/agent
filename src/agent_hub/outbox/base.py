@@ -74,7 +74,14 @@ class EventsFirst(Exception):
 class AuditFirst(Exception):
     """A part without events holds a row other pushes write (`PushContext.took_shared_row`) and would now wait for the
     audit lock, which another transaction holds that may wait for the row. The caller rolls the part back and runs it
-    again with the audit lock before its first item (`process(..., audited=True)`)."""
+    again with the audit lock before its first item (`process(..., audited=True)`), shorter when it holds an item whose
+    own row comes before that lock (`agent_hub.outbox.process.own_rows`)."""
+
+
+class SavepointsFirst(Exception):
+    """A part that runs its items without a savepoint each (`PushContext.bare`) met an item that is refused for its
+    content: what the item wrote before its refusal cannot be undone alone. The caller rolls the part back and runs it
+    again with a savepoint per item (`process(..., bare=False)`), which rejects exactly that item."""
 
 
 class TurnFirst(Exception):
@@ -134,9 +141,14 @@ class PushContext:
     """The push brings the steps of a start before older items of its device (`agent_hub.outbox.ahead`)."""
     audited: bool = False
     """Whether the part surely holds the audit lock: taken before its first item (`agent_hub.outbox.process`, rules 2a
-    and 2c) or without waiting behind a shared row (`behind_shared_row`)."""
+    and 2c) or without waiting, behind a shared row (`behind_shared_row`) or for the audit row of a refused item
+    (`before_refusal`)."""
     shared: bool = False
     """Whether the part may hold a row that pushes of other devices write as well (`took_shared_row`)."""
+    bare: bool = False
+    """Whether the part runs its items without a savepoint each (`agent_hub.outbox.process`, rule 3): a savepoint costs
+    two statements per item while the part holds the audit lock the pushes of all devices wait for, and it is needed
+    only for an item that is refused, which ends such a part (`SavepointsFirst`)."""
     turn: bool = True
     """Whether the part may wait for the audit lock: its push has its turn (`agent_hub.audit.turns`). One without takes
     the lock only without waiting (`before_refusal`)."""

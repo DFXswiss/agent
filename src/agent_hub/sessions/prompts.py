@@ -512,6 +512,41 @@ FOLLOWED_SQL = (
 
 Start = tuple[datetime, str]
 """A start of the routing: the `created_at` and the ID of its main session."""
+UNTAKEN_SCAN = 10
+"""How many of a task's newest prompts `untaken_sql` looks at."""
+
+
+def untaken_sql(before: str | None = None) -> str:
+    """SQL, a boolean over a row `t` of `hub.task`: a prompt of the task waits that no step took yet and that was not
+    withdrawn - with `before`, an SQL expression, one the hub received at or before that time (ADR-4783).
+
+    The rule of `delivery_steps` without its loop: every step takes the next prompt received before it (`STEP_SKEW`), so
+    the prompts still waiting are the most by which the prompts from any one on outnumber the steps since it, and they
+    are the newest ones. Read are the `UNTAKEN_SCAN` newest prompts since the newest start of the routing (module
+    docstring, "Starts"), so what a failed session kept is not counted again. Not seen is a prompt handed out a second
+    time after a device failure (`Main.redeliver`): its successor starts by itself."""
+    uncounted = ", ".join(f"'{reason}'" for reason in UNCOUNTED_TURNS)
+    since = f"p.at - interval '{STEP_SKEW.total_seconds():.0f} seconds'"
+    steps = (
+        "(SELECT count(*) FROM hub.session s CROSS JOIN LATERAL (SELECT 1 FROM hub.session_transition x"
+        f" WHERE x.session_id = s.id AND x.state = 'working' AND x.received_at >= {since}"
+        f" AND NOT COALESCE(x.reason IN ({uncounted}), false) UNION ALL SELECT 1 FROM hub.audit f"
+        f" WHERE f.session_id = s.id AND f.action = 'session.prompt_refused' AND f.at >= {since}) y"
+        " WHERE s.task_id = t.id AND s.depth = 0)"
+    )
+    prompts = (
+        "SELECT e.received_at AS at FROM hub.event e WHERE e.task_id = t.id AND e.kind = 'prompt'"
+        " AND e.scope_id = t.wg_id AND e.received_at >= COALESCE((SELECT r.created_at FROM hub.prompt_route_start r"
+        f" WHERE r.task_id = t.id{STILL_A_START} ORDER BY r.created_at DESC, r.session_id DESC LIMIT 1),"
+        " '-infinity'::timestamptz) AND NOT EXISTS (SELECT 1 FROM hub.prompt_withdrawal w WHERE w.event_id = e.id"
+        f" AND w.withdrawn_at IS NOT NULL) ORDER BY e.received_at DESC LIMIT {UNTAKEN_SCAN}"
+    )
+    old = "" if before is None else f" AND q.at <= {before}"
+    return (
+        f"(SELECT true FROM (SELECT p.at, p.n, max(p.n - {steps}) OVER () AS waiting"
+        f" FROM (SELECT at, row_number() OVER (ORDER BY at DESC) AS n FROM ({prompts}) v) p) q"
+        f" WHERE q.n <= q.waiting{old} LIMIT 1) IS NOT NULL"
+    )
 
 
 def _since(starts: Mapping[str, Start | None]) -> dict[str, datetime | None]:

@@ -392,12 +392,12 @@ INTERNAL = ("repo_id", "read_error", "reader")
 
 
 def pulls_of(
-    connection: Connection, task_id: UUID, org_id: UUID, *, now: datetime, records: bool = False
+    connection: Connection, task_id: UUID, org_id: UUID, *, records: bool = False
 ) -> tuple[list[dict[str, Any]], int]:
-    """The task's pull requests with their stages and reverts (module docstring) as they stand at `now`, and how many
-    there are; `records` is the switch `records_decide` (`review_source.params`)."""
+    """The task's pull requests with their stages and reverts (module docstring), and how many there are; `records` is
+    the switch `records_decide` (`review_source.params`)."""
     prefix = title_prefix(connection, task_id, org_id)
-    params = {"task": task_id, "org": org_id, "prefix": prefix, "limit": LIMIT, **review_source.params(records, now)}
+    params = {"task": task_id, "org": org_id, "prefix": prefix, "limit": LIMIT, **review_source.params(records)}
     found = connection.execute(_PULLS, params).fetchall()
     total = int(found[0][-1]) if found else 0
     pulls = [_pull(row[:-1]) for row in found]
@@ -417,14 +417,14 @@ def pulls_of(
     return answer, total
 
 
-def glance(connection: Connection, task_id: UUID, *, now: datetime, records: bool = False) -> dict[str, Any]:
-    """The glance of a task the caller reads at `now` (module docstring); `records` is the switch `records_decide`."""
+def glance(connection: Connection, task_id: UUID, *, records: bool = False) -> dict[str, Any]:
+    """The glance of a task the caller reads (module docstring); `records` is the switch `records_decide`."""
     task = rows.task_json(connection, task_id)
     assert task is not None
     attention = attention_row_json(connection, task_id)
     word = state_word(task, attention)
     shown, wait = wait_of(word, task, attention)
-    pulls, total = pulls_of(connection, task_id, UUID(str(task["org_id"])), now=now, records=records)
+    pulls, total = pulls_of(connection, task_id, UUID(str(task["org_id"])), records=records)
     return {
         "task": task,
         "attention": attention,
