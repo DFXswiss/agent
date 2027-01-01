@@ -7,7 +7,7 @@ nothing. Both serve its workgroup, host measuring VMs and announced every placem
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -32,6 +32,7 @@ from tests.platform.hub.measuring.test_place import (
     end,
     finish,
     further,
+    host,
     hosting,
     later,
     line,
@@ -575,6 +576,87 @@ def test_a_ci_check_goes_before_an_urgent_renewal(scene: Moves) -> None:
     assert placed(scene) == 0
     scene.desk.execute("UPDATE hub.ci_placement SET cancel = 'closed'")
     assert placed(scene) == 1
+
+
+def test_an_urgent_renewal_has_the_guaranteed_share_beside_a_ci_check_like_every_run(scene: Moves) -> None:
+    """The share, one VM here, is all it gets of a device a check waits for."""
+    one_host(scene)
+    in_all(scene, 2)
+    requested(scene)
+    started(scene, "run")
+    renews(scene, {"soon": 3, "next": 4})
+    assert (placed(scene), placed(scene)) == (1, 0)
+    assert measured(scene).keys() == {"soon"}
+    scene.desk.execute("UPDATE hub.ci_placement SET cancel = 'closed'")
+    assert placed(scene) == 1
+
+
+def test_a_row_whose_device_drops_out_is_placed_next_on_another_one(scene: Moves) -> None:
+    """A VM of 4 cores is all a device gives here, and the test runs wait for both."""
+    in_all(scene, 2)
+    started(scene, "run", expires_at=scene.now() + ALL_THE_TIME)
+    renews(scene, {"first": 3, "second": 4}, cores=4)
+    assert placed(scene) == 1
+    device, job = host(scene)
+    other = scene.room if device is scene.short else scene.short
+    assert start(scene, device, job) is not None
+    later(scene, rules.OFFLINE - timedelta(seconds=1))
+    scene.desk.online(other, ROOM)
+    assert placed(scene) == 0
+    later(scene, timedelta(seconds=1))
+    scene.desk.online(other, ROOM)
+    assert (placed(scene), placed(scene)) == (1, 0)
+    assert measured(scene) == {"first": other.id}
+
+
+def between(monkeypatch: pytest.MonkeyPatch, happens: Callable[[], None]) -> None:
+    """`happens` comes after the next pass has read what waits and before it places a VM."""
+    step, waits = place._step, [happens]
+
+    def late(*args: Any) -> store.Placement | None:
+        if waits:
+            waits.pop()()
+        return step(*args)
+
+    monkeypatch.setattr(place, "_step", late)
+
+
+def test_a_vm_a_pass_beside_it_took_does_not_hide_the_next_one_of_its_run(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two hubs read the same VMs. The second one finds the first VM taken and goes on with the next row that is too old,
+    not with a later one of another run."""
+    in_all(scene, 2)
+    renews(scene, {"first": 3, "second": 4})
+    renews(scene, {"later": 5}, name=SECOND)
+
+    def beside() -> None:
+        with monkeypatch.context() as one:
+            one.setattr(place, "PER_PASS", 1)
+            assert placed(scene) == 1
+
+    between(monkeypatch, beside)
+    assert placed(scene) == 1
+    assert measured(scene).keys() == {"first", "second"}
+
+
+@pytest.mark.parametrize(
+    "change", ["UPDATE hub.core_list_row SET at = %s", "UPDATE hub.measuring_setting SET renew_hours = 12"]
+)
+def test_a_renewal_that_is_not_urgent_any_more_goes_before_no_test_run(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """Somebody renewed its row, or an admin shortened the lead time, after the pass had read what waits. Another run has
+    used the guaranteed share."""
+    one_host(scene)
+    in_all(scene, 2)
+    run_of(scene, *vms(1, 2))
+    assert placed(scene) == 1
+    started(scene, "run")
+    renews(scene, {"soon": 20}, name=SECOND)
+    values = [scene.now()] if "%s" in change else []
+    between(monkeypatch, lambda: scene.desk.execute(change, *values))
+    assert (placed(scene), placed(scene)) == (0, 0)
 
 
 def test_the_results_of_an_urgent_renewal_are_entered_before_test_runs(scene: Moves) -> None:
