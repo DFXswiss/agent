@@ -330,7 +330,7 @@ def facts(
                 unfinished.append(text.Row(entry, out.get((name, entry)) or reasons.get(why, "")))
             continue
         now = lists.row_of(name, becomes)
-        # a duration by the bound, whatever the verdict beside it says; `sound` compared both otherwise
+        # a duration by the maximum of its row, whatever the verdict beside it says; `sound` compared both otherwise
         if rules.good(now):
             good[name] += 1
             continue

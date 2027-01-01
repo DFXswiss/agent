@@ -245,7 +245,7 @@ def test_a_run_ends_with_its_pull_request(scene: Scene) -> None:
 
 
 def test_a_line_of_a_list_with_the_maxima_is_carried_with_them(scene: Scene) -> None:
-    """The maximum and its reason stay as the repository's script wrote them, and judge nothing here."""
+    """The maximum and its reason stay as the repository's script wrote them."""
     header = ENDPOINTS.replace("\n", ",max_ms,max_reason\n")
     fast, slow = '900,"It waits, long."', "500,"
     was = [f"{took('GET /a', OLD, '10.0')},{fast}", f"{took('GET /b', OLD, '20.0')},{slow}"]
