@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-27), on the owner's order of that day that no open pull request may rest; point 3 made exact on 2026-12-28 (DFXswiss/agent#3596, DFXswiss/agent#3607, DFXswiss/agent#3613).
 Amended on 2026-12-30 by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9: no session is started or replaced for a job that stale facts hide (point 8).
+Amended on 2026-12-31 by [ADR-4700](4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md): a subagent no longer keeps the session (point 3), an operation of its own does for at most six hours, and a session whose turn hangs is replaced too.
 It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md): its addendum "No silent stall" (the delivery wait and the wake) and the delivery of the job `hand_back`.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87)
@@ -36,7 +37,8 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
    Another device is one the failover may move the session to: from an organization's own device never a DFX device ([ADR-087](087-device-failure.md) section 3).
    One hour is the bound of [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) for the next prompt to a session that did not react (`REPEAT_AFTER`).
 3. **It stays** while one of these holds:
-   - A subagent of the task runs, or an operation of it is pending.
+   - A subagent of the task runs, or an operation of it is pending, where the hub does not lead the workgroup.
+     Where it leads, only a pending operation of the session itself counts, for at most six hours after the job was offered ([ADR-4700](4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md) point 2).
    - The session holds its prompts on purpose: a credit or budget stop, or a wait for the model quota.
      A stop holds only while the credit or the day's budget is really used up, not by the reason that stays on the session.
    - Its device is below the minimum runner version for less than two hours (`outdated.GRACE`, [ADR-1299](1299-no-work-for-a-device-below-the-minimum-runner-version.md) section 3).
@@ -75,7 +77,7 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
    The hour of point 2 and the waits of points 1 and 6 go on, and the device is still told.
    The session is judged again by the first pass with fresh facts.
 
-Each start writes its audit row with the reason `session_ended`.
+Each start writes its audit row with the reason `session_ended`, or `turn_hung` when it replaces a session whose turn hangs (ADR-4700 point 1).
 Only the first telling writes one, with the reason `undelivered`.
 There is no feature switch of its own: the rule holds for every task in the mode.
 

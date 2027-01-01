@@ -64,6 +64,7 @@ device can therefore neither cause nor avoid a charge.
   conversion is shown anywhere to users.
   Amounts are integers in micro-USD (`bigint`); each booking is rounded once,
   half-even, to a micro-USD.
+  A `runtime` item of several ticks is rounded once per tick and the amounts are added up (section 3).
 - **No price list in force means nothing is charged and nothing is blocked** (the release starts this way).
 
 ### 3. Measuring
@@ -89,8 +90,16 @@ device can therefore neither cause nor avoid a charge.
   still runs (otherwise the end is unknown and the gap is free) and is sent in pieces of at most one hour.
   **Combined items (2026-12-31):** the meter still measures every 5 s, but no longer sends an item per holder and tick, because every other report of the device waited behind them in the outbox.
   What a tick measured is kept in `runner.billing_item` and joins the item before it when only the interval differs: the same VM, bearer, person, capacity, class, booking and number of sessions that share the VM (`billing_item.sharers`), without a gap.
-  The shares of each tick are added up.
-  As the number of sharers is the same all along, the runtime of an item is spread evenly over its interval, and the hub may split it in proportion to time: at the end of a Mac's minimum period and where a price begins.
+  The item keeps every tick it combines: `ticks` holds the length and the bearer's share of each, in milliseconds.
+  The hub charges tick by tick, as if each had come as an item of its own: it divides a tick, never the item, where a price begins and where a Mac's minimum ends, rounds the amount of each tick, and adds the amounts up per price list version.
+  So a combined item costs to the micro-USD what one item per tick costs.
+  An item with sums alone could not: its ticks are not all of one length, and one rounding of the sum is not the sum of the roundings.
+  An item without `ticks` is one tick: that of an older runner, a gap of up to an hour, or one interval alone.
+  The CHF equivalent of a charge, which is shown and never debited, is still rounded once per stored charge, so it may differ by a few micro-CHF from that of separate items.
+  Only a hub of `billing.api` 5 takes `ticks`.
+  Towards an older one the runner combines nothing: it sends one item per tick, as before, and divides what it had already combined into its ticks.
+  A combined item already in the outbox when the hub goes back to an older one is refused there and charged nothing; what it measured follows as new items, one per tick, behind the items already written.
+  Only when the answer with that refusal is lost does nothing follow: the hub then answers `replayed`, as it does for an item it took, and a repeat could charge twice.
   An item is written when it covers 120 s, and at the tick that does not continue it (another person, capacity, booking or number of sharers, a session that let go of the VM, a stopped VM, metering switched off).
   The tick that reaches a full UTC hour is an item of its own, so no combined item spans two hours or two days.
   The first interval of a dedicated Mac is written at once, because it starts a workgroup's booking.
@@ -117,7 +126,7 @@ device can therefore neither cause nor avoid a charge.
   device serves (also after the session moved to another device), so late items of a moved session are not lost.
 - **Version**: a `usage` item is priced by the version in force at its measurement time (`at`, clamped to the receive
   time), a runtime interval by the version in force while it ran.
-  An interval that spans a `valid_from` is split there in proportion to time, and each part is a charge of its own (`hub.charge.part` 0, 2, 4 and so on; the odd parts are the minimum charge of a Mac).
+  A tick that spans a `valid_from` is split there in proportion to time, and each part of the item is a charge of its own (`hub.charge.part` 0, 2, 4 and so on; the odd parts are the minimum charge of a Mac).
   What ran before the first version is free.
   Until 2026-12-31 the version at the end of the interval priced all of it, which was at most 5 s too much; an item covers about 120 s since then.
   Items of an older runner carry no time: their backlog is priced at the receive time.

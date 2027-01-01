@@ -508,7 +508,8 @@ Notes:
 | `INTERVAL_SECONDS`, `RETRY_FIRST`, `RETRY_MAX` | `prflow/cistatus.py` | 15 s, 30 s, 15 min | H-104 (#2915) |
 | `INTERVAL_SECONDS`, `RETRY_FIRST`, `RETRY_MAX`, `SETTLED`, `TRIED_FOR` | `prflow/runchecks.py` | 15 s, 30 s, 15 min, 2 min, 1 h | H-118 (ADR-3794) |
 | `STATUS_SECONDS`, `AGAIN`, `GIVE_UP`, `SELDOM`, `FORGOTTEN` | `cicontrol/jobs.py`, `cicontrol/statuses.py` | 5 s, 60 s, 1 h, 1 h, 15 days | H-121, H-125 (ADR-4550) |
-| `SETTLED`, `PATIENCE`, `TRIED_FOR`, `PAGE` | `cicontrol/checkruns.py` | 2 min, 1 h, 1 h, 100 | H-125 (ADR-4550) |
+| `PATIENCE`, `TRIED_FOR`, `PAGE` | `cicontrol/checkruns.py` | 1 h, 1 h, 100 | H-125 (ADR-4550) |
+| `SETTLED` | `ghmirror/cireports.py` | 2 min, and the mirror proves it: before a creation without an answer goes out again | H-125 (ADR-4550, #4670) |
 | `MERGEABLE_DELAYS` | `pulls/reader.py` | 2, 4, 8, 16, 30 s, then 30 s | Re-read of a pull while `mergeable` is `UNKNOWN` |
 | `TAKE` | `pulls/reader.py` | 100 | Queue keys read per pass |
 | `DEFAULT_MIN_INTERVAL`, `DEFAULT_BOUND` | `pulls/queue.py` | 3.0 s, 10,000 | Minimum gap between two reads of one key; queue size |

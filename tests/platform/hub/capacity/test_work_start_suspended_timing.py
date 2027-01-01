@@ -1,13 +1,13 @@
 """U-HUB-capacity (timing, rule E-87, ADR-1191 sections 2 and 6): the early poll of `POST /v1/device/work-start` for a
 suspended session whose `test.run` waits for a placed work VM (ML-18, `agent_hub.workplace.store.unjudged`).
 
-Such a session is outside `starts.LIVE`, so the poll reads `starts.TEST_RUNNING` before it answers `waiting`; no other
-timing test runs that statement on this path. The estate is the one of `test_work_start_timing.py` (`_seeded`, with
-`OPERATIONS` ended `test.run` operations of the caller's sessions), every device announced `work.placed` and is full, so
-no ticket is placed. Every measured call is the first early poll of a suspended session of its own.
+The state of the session costs the poll no statement: only its end ends the ticket (`starts.over`). The estate is the
+one of `test_work_start_timing.py` (`_seeded`, with `OPERATIONS` ended `test.run` operations of the
+caller's sessions), every device announced `work.placed` and is full, so no ticket is placed. Every measured call is
+the first early poll of a suspended session of its own.
 
 Asserted: each of the `TRIES` calls at the hub (`HubTime`) and every statement the hub recorded for them stay below
-`BOUND`, and `TEST_RUNNING` ran once per call.
+`BOUND`, and none of them asks for a running `test.run`.
 """
 
 from __future__ import annotations
@@ -85,9 +85,9 @@ def test_the_early_poll_of_a_suspended_session_answers_within_100_ms_at_producti
     print(
         f"WORK-START early poll of a suspended session: {max(calls) * 1000:.1f} ms at the hub, every call ms"
         f" {[round(value * 1000, 1) for value in calls]}; slowest statement {slowest.largest * 1000:.1f} ms"
-        f" ({slowest.shape.text!r}); TEST_RUNNING {[round(kept.largest * 1000, 1) for kept in running]} ms"
+        f" ({slowest.shape.text!r})"
     )
     assert len(calls) == TRIES
-    assert sum(kept.count for kept in running) == TRIES, statements
+    assert running == []
     assert max(calls) < BOUND, calls
     assert slowest.largest < BOUND, slowest

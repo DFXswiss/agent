@@ -19,14 +19,17 @@ head no rule lets the hub merge - and `RUNS` while something runs for the pull r
 operation, a review, a merge in the queue, or a result the next step itself waits for (`_AWAITED`): the start of the
 light checks, their results, the hub's judgement of its rows, GitHub's merge state. A session can do nothing about the
 first, and is not disturbed for the second (KONZEPT E-106: a wait is no work). What runs longer than
-`store.REPEAT_AFTER` counts as lost (`began`).
+`store.REPEAT_AFTER` counts as lost (`began`). The merge of a finished head may be held by a condition the row names
+(`hub.core_pull_shown.merge_hold`): one the hub meets by itself (`HUB_HOLDS`) runs as well, and every other one is the
+session's, whose notice names it (`agent_hub.notices.pull`).
 
 **Since when it runs** (`seen`). A check run says when it began. Every other wait is dated by the guard itself: the row
 `hub.core_pull_wait` of the pull request keeps the head, what is awaited there (`awaited`) and when a pass first saw
 exactly that. Only another head or another awaited thing moves that time, and a wait that ended and comes back starts
-anew. Every pass asks for it, also while the task works or its turn just ended. No other time of the hub serves: a push
-to the base moves the newest change of the pull request (`hub.core_pull.changed_at`) and the times of the field `work`
-that come from it, and the task's last turn says nothing of a step that began just now. Since every push to the base
+anew. No pass looks at a closed pull request, so one that was opened again since starts anew as well. Every pass asks
+for it, also while the task works or its turn just ended. No other time of the hub serves: a push to the base
+the newest change of the pull request (`hub.core_pull.changed_at`) and the times of the field `work` that come from it,
+and the task's last turn says nothing of a step that began just now. Since every push to the base
 also sends a finished head back to GitHub's merge state, the end of the work - that state, Ready and the merge by the
 hub - is one wait (`_END`).
 
@@ -44,7 +47,9 @@ somebody else moved, a rebase, and a push that brings nothing but a merge of the
 nothing of the open step. A rebase moves the branch itself, so a push after it is work, and so is a push after a merge
 of the base once the task made more than the one commit of that merge since its head before. The guard gives `MAX_WAKES`
 wakes per state, and `MAX_TOTAL` over all steps since that time, so steps that take turns do not wake the task for ever.
-A notice counts once a session got it; one no device took woke nobody. Then the guard records the order `limit` once,
+A notice counts once a session got it; one no device took woke nobody. Only an order that keeps a step counts, `UNKNOWN`
+where the hub knew none: one without was given before this rule, or for a pull request that was not an own one then, and
+its hourly repeats must not use up the wakes of this rule. Then the guard records the order `limit` once,
 with the step nobody took. While that is the newest order of the pull request, the attention record of the idle task is
 `blocked/pulls_unfinished` (`limited`, `agent_hub.attention.store`), so a person sees it.
 
@@ -53,8 +58,10 @@ no `limit`: the guard records the order `unheard` once per silence, with the tim
 and the attention record is `blocked/pulls_unheard` since that time: whether the agent still works is unknown. The
 silence begins with the latest of the first notice it did not take since it last took one (`untaken_since`, over every
 head: a head somebody else moves does not make the device less silent), the end of the session's own wait and the end of
-its last turn (`turn_ended`). It ends once the session works again or the notice was handed; a device that is silent
-again after such a turn is recorded again. The record shows only an order of the present head.
+its last turn (`turn_ended`). It is recorded only once the notice of the present head was on offer for
+`store.GUARD_AFTER`, so a device that is back takes that one first. It ends once the session works again or the notice
+was handed; a device that is silent again after such a turn is recorded again. The record shows only an order of the
+present head.
 
 This module imports nothing of the guard, since the attention record reads `limited` and `silent`.
 """
@@ -113,12 +120,20 @@ _ORDER = (
 """The open facts in the order in which they are worked on (module docstring)."""
 STEPS = (NO_CHANGE, *_ORDER, MERGE)
 """Every word of `hub.core_pull_order.next_step`: a head without a change, the first open fact, or the merge itself."""
+UNKNOWN = "unknown"
+"""The word an order of an own pull request keeps instead while the hub knows no next step: it names none, and marks an
+order of this rule (module docstring, "How often")."""
+HUB_HOLDS = ("same_commit", "fresh_facts", "assessor", "same_policy", "base_idle")
+"""The conditions of the merge the hub meets by itself (the entries of `agent_hub.mergepolicy.tree.PLACES`): it has yet
+to judge the head, to read or assess it again, or carries out another merge into the base."""
 BEFORE_REVIEW2 = frozenset(STEPS[: STEPS.index(_REVIEW2)])
 """The steps that come before Review 2, so a notice that asks for a new one names them first."""
 _RUNNING = ("running", "ordered", "waiting")
 """The kinds of the field `work` behind which something runs (`agent_hub.coordinator.nextstep.KINDS`)."""
 _AWAITED = (_CHECKS_NONE, _CHECKS_RUNNING, _MERGE_STATE)
 """The steps that are a wait for a result, whatever the field `work` says; the light checks start by themselves."""
+HELD = ("release", MERGE)
+"""The steps at which only the merge is open, so a condition may hold it (`Known.hold`)."""
 _END = frozenset(STEPS[STEPS.index(_MERGE_STATE) :])
 """The steps after the last work on the head, whose waits are one (module docstring, "Since when it runs")."""
 
@@ -148,6 +163,8 @@ class Known:
     """Since when the passes of the guard see no present row of it (`seen`), None while the row is present."""
     again: bool = False
     """The merge refuses the head's Review 2 for its model (`agent_hub.openpulls.store.review2_due`)."""
+    hold: str | None = None
+    """The condition that holds the merge of a finished head (`hub.core_pull_shown.merge_hold`), None without one."""
 
     @property
     def lacks(self) -> frozenset[str]:
@@ -172,13 +189,16 @@ _KNOWN = (
     " WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND c.kind = 'check_run' AND c.status <> 'completed'"
     f" AND NOT (c.status = 'queued' AND starts_with(c.name, '{display.OWN_PREFIX}'))),"
     " s.work -> 'by' ->> 'id', s.changed_at = coalesce(p.changed_at, p.read_at), p.org_id, p.head_sha,"
-    " w.head_sha, w.awaited, w.since, w.outdated_since"
+    " w.head_sha, w.awaited, w.since, w.outdated_since, s.merge_hold ->> 'kind',"
+    " EXISTS (SELECT 1 FROM hub.core_pull_change h WHERE h.repo_id = p.repo_id AND h.number = p.number"
+    " AND h.kind = 'reopened' AND h.at > LEAST(w.since, w.outdated_since))"
     " FROM hub.core_pull_shown s JOIN hub.core_pull p ON p.id = s.pull_id"
     " LEFT JOIN hub.core_pull_facts k ON k.repo_id = p.repo_id AND k.number = p.number AND k.head_sha = p.head_sha"
     " LEFT JOIN hub.core_pull_wait w ON w.pull_id = p.id WHERE s.pull_id = %s"
 )
-"""By the primary keys of the four rows, and the unique key of `hub.core_check` for the check runs of the head
-(`agent_hub.coordinator.store.CHECK_RUNS` says which of them run)."""
+"""By the primary keys of the four rows, the unique key of `hub.core_check` for the check runs of the head
+(`agent_hub.coordinator.store.CHECK_RUNS` says which of them run), and the index `core_pull_change_cycle` for whether
+the pull request was opened again since the kept wait began."""
 _KEEP = (
     "INSERT INTO hub.core_pull_wait (pull_id, org_id, head_sha, awaited, since, outdated_since)"
     " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (pull_id) DO UPDATE SET head_sha = EXCLUDED.head_sha,"
@@ -192,7 +212,7 @@ def seen(connection: Connection, pull_id: UUID, now: datetime) -> Known | None:
     """The stored next step of the pull request with the facts beside it, None without one; and what it waits for, or
     that its row is outdated, dated by the first pass that saw it (module docstring, "Since when it runs"). Only a pass
     that sees something else than the one before writes. An outdated row says nothing of the wait, so the wait keeps its
-    time."""
+    time. What was kept before the pull request was opened again counts no more."""
     row = connection.execute(_KNOWN, (pull_id,)).fetchone()
     if row is None:
         return None
@@ -207,16 +227,19 @@ def seen(connection: Connection, pull_id: UUID, now: datetime) -> Known | None:
         light_red=row[5] is not False,
         running_since=row[6],
         by=row[7],
+        hold=row[15],
     )
     org, head = row[9], str(row[10])
-    before: Kept = (head, None, None, None) if row[11] is None else (row[11], row[12], row[13], row[14])
+    nothing: Kept = (head, None, None, None)
+    stored: Kept = nothing if row[11] is None else (row[11], row[12], row[13], row[14])
+    before = nothing if row[16] is True else stored
     if row[8] is True:
         what = awaited(found)
         same = before[:2] == (head, what)
         kept: Kept = (head, what, None if what is None else before[2] if same else now, None)
     else:
         kept = (*before[:3], before[3] or now)
-    if kept[1:] != before[1:] or (kept[1] is not None and kept[0] != before[0]):
+    if kept[1:] != stored[1:] or (kept[1] is not None and kept[0] != stored[0]):
         connection.execute(_KEEP, (pull_id, org, *kept))
     return replace(found, waited=kept[2] if kept[3] is None else None, outdated=kept[3])
 
@@ -237,7 +260,11 @@ def holder(found: Known | None) -> str | None:
     if found.actor == PERSON or found.kind == "owner":
         return PERSON
     word = step(found)
-    awaited = word in _AWAITED or (word == HEAVY_ROWS and found.rows == "pending")
+    awaited = (
+        word in _AWAITED
+        or (word == HEAVY_ROWS and found.rows == "pending")
+        or (word in HELD and found.hold in HUB_HOLDS)
+    )
     return RUNS if awaited or found.kind in _RUNNING else None
 
 
@@ -289,10 +316,10 @@ def _progress(repo: str, number: str, task: str) -> str:
     )
 
 
-_WOKE = "(o.kind = 'start' OR o.delivered_at IS NOT NULL)"
-"""The order started a turn: a new session, or a notice its session got."""
+_WOKE = "(o.next_step IS NOT NULL AND (o.kind = 'start' OR o.delivered_at IS NOT NULL))"
+"""The order is one of this rule and started a turn: a new session, or a notice its session got."""
 _GIVEN = (
-    f"SELECT count(*) FILTER (WHERE {_WOKE} AND o.next_step IS NOT DISTINCT FROM %(step)s::text),"
+    f"SELECT count(*) FILTER (WHERE {_WOKE} AND o.next_step = %(step)s),"
     f" count(*) FILTER (WHERE {_WOKE}), (array_agg(o.kind ORDER BY o.ordered_at DESC, o.id DESC))[1] = 'limit'"
     " FROM hub.core_pull_order o"
     " WHERE o.repo_id = %(repo)s AND o.number = %(number)s AND o.task_id = %(task)s"
@@ -303,9 +330,10 @@ _GIVEN = (
 """By the index `core_pull_order_head` on repository and number, and `core_pull_task_pull` for the links."""
 
 
-def given(connection: Connection, repo_id: UUID, number: int, task_id: UUID, word: str | None) -> tuple[bool, bool]:
-    """`(used up, limited)`: whether the task got every wake for the open step `word` in the present state or every one
-    for the pull request, and whether the newest order of that state is the `limit` (module docstring)."""
+def given(connection: Connection, repo_id: UUID, number: int, task_id: UUID, word: str) -> tuple[bool, bool]:
+    """`(used up, limited)`: whether the task got every wake for the open step `word` (`UNKNOWN` for none the hub
+    knows) in the present state or every one for the pull request, and whether the newest order of that state is the
+    `limit` (module docstring)."""
     from agent_hub.attention.store import person_input  # noqa: PLC0415 - the attention record reads this module
 
     named = {"repo": repo_id, "number": number, "task": task_id, "step": word}

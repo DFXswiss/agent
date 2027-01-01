@@ -594,6 +594,10 @@ def chunks[T](items: Sequence[T], size: int = BATCH) -> Iterator[Sequence[T]]:
 
 
 NEVER_SEEDED = {
+    "list:task.ci.waiting": (
+        "a check waits for a device only while the hub itself runs the checks of a pull request, and the volume hub"
+        " runs none"
+    ),
     "list:settings.github": (
         "a GitHub account of the member is sealed by a device after a sign-in at GitHub (ADR-078): the member has none"
     ),
@@ -628,6 +632,9 @@ NEVER_SEEDED = {
     ),
     "list:billing.prices": (
         "a price list in force switches the billing of the whole volume hub on, so the data set holds none"
+    ),
+    "list:platform.ops-sources": (
+        "an operations source is an address outside the hub that it probes (ADR-4755), so the volume hub registers none"
     ),
 }
 """Covered ids the data set never contains, with the reason (listed in `web/e2e/volume/gaps.ts` `UNSEEDABLE`)."""
