@@ -2879,6 +2879,7 @@ The backup exports none of them: a restored hub projects its audit again.
     A check run whose App contradicts itself or that names no App's ID, except one that names the slug of the hub's App alone (ADR-3794), has a row of its own: its `workflow` is `app contradicts itself: ` with its GitHub ID, from the webhook route and for GitHub's merge commit from the build, and the CI rollup counts it beside the others of its name.
     Where a later answer proves the App, or takes the proof back, both writers delete the run's row under the other key and store it like a new one, so a run stands in one row; the build touches none written after it began (`DELETE` since migration `20261231023000_core_check_delete`, the row kept by `hub.keep_row()`).
     A run with a row of its own that GitHub's list of the latest runs leaves out keeps it; the build and the reader end it once the mirror holds its end (`agent_hub.pulls.sync.end_apart`), but not where GitHub's answer names it unfinished.
+    Where that end is no pass, the row dates from when the mirror got it, so a read that asked GitHub before still counts it; a pass gets no such time, since it would hide an older failure GitHub names.
     Where that end proves the App, the run moves to the row of a proven run; where it proves a display, the row goes.
     A run GitHub names unfinished after an end the hub knows was opened again: `updated_at` then lies one microsecond after that end, or after its start where that is later, so only a later end counts (`agent_hub.pulls.sync.TICK`).
     Of the start and the end of one run the end is newer, also where its time is the earlier one.
@@ -2894,12 +2895,14 @@ The backup exports none of them: a restored hub projects its audit again.
     Of these only the newer one a delivery wrote after the reader asked supersedes a check of the answer: each older one of its name and workflow, or of its name alone where its own workflow is not known.
     Where its workflow is not known, it supersedes none that a read which asked later still counted beside it, and none at all where a read that asked earlier knew it already (`known_at`): GitHub still named the older one after that, so both have a place.
     The same holds between two runs the answer leaves out, and between one it leaves out and a newer one it names of another or no known workflow: what a read that asked later counted beside each other supersedes one another in no earlier read that is written last.
+    Two runs the answer leaves out that both stood apart until the read took their ends from the mirror count beside each other as well, unless the newer one came after the reader asked.
     A read therefore marks each run it counts with the time it asked (`counted_at`, the newest), also one a delivery brought since.
     It marks each run of its answer, and each it leaves out that had its row when it asked, as known (`known_at`, the first; both migration `20270101163500_core_check_counted_at`).
     A run that stands apart gets neither mark; a delivery about the same run keeps both, and another run that takes the row loses them.
     `read_at` alone says how new the state of a run is, so a run that was counted does not look newer for it.
     Two limits stay until the next read: of two runs of a name without a known workflow only the newer has a row, so an earlier read written last shows the result of that one alone.
     And a run without a known workflow that no read has known, as one that stood apart before, looks new where its row was written after the reader asked, so it supersedes the older one the answer names.
+    That holds too where a read that asked later counted both and a still later one counted the older one again, since `counted_at` keeps the newest time alone.
     A run that stands apart and that the answer leaves out, whose start a delivery wrote after the reader asked and whose end in the mirror proves it as passed, ends but stays apart while neither the hub nor the answer knows its workflow: it counts as passed and supersedes nothing.
     The reader then queues another read of the pull request or branch at once, and the first read that asked after that start gives the run its place.
     An older run of GitHub's list does not take the row of a newer one that was displaced so or just ended by the mirror and did not pass, and in the build of a merge commit of no newer one that failed.

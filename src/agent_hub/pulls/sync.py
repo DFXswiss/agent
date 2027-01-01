@@ -150,7 +150,7 @@ ENDS_APART = (
     "SELECT k.id, k.github_id, g.app_id, g.app_slug, g.name, g.conclusion, g.as_of, k.status = 'completed',"
     " k.read_at > %(now)s, g.suite_id,"
     " COALESCE((SELECT s.workflow FROM hub.core_check s WHERE s.repo_id = k.repo_id AND s.head_sha = k.head_sha"
-    " AND s.kind = 'check_suite' AND s.github_id = g.suite_id ORDER BY s.id LIMIT 1), '')"
+    " AND s.kind = 'check_suite' AND s.github_id = g.suite_id ORDER BY s.id LIMIT 1), ''), g.written_at"
     " FROM hub.core_check k JOIN hub.core_repo r ON r.id = k.repo_id JOIN hub.gh_check_run g"
     " ON g.repository_id = r.github_id AND g.owner = split_part(r.full_name, '/', 1) WHERE r.id = %(repo)s"
     " AND k.head_sha = %(sha)s AND k.kind = 'check_run' AND starts_with(k.workflow, %(apart)s)"
@@ -161,19 +161,21 @@ ENDS_APART = (
 )
 """The unfinished rows of a commit's runs that stand apart and that the mirror holds as ended, but those of the runs
 `besides`, each with what its end says, whether the row had ended, whether it was written after `now`, the suite of the
-run, and the workflow of that suite's row, else ''. For the `reader` also those that ended as passed, which may still
-wait for their place (`end_apart`). An end from before GitHub opened the run again ends nothing: the row's time then
-lies after it (`Ended`). Where the row has no time but the start's, an end that came after the row was written counts,
-whatever its time."""
+run, the workflow of that suite's row, else '', and when the mirror got the end. For the `reader` also those that ended
+as passed, which may still wait for their place (`end_apart`). An end from before GitHub opened the run again ends
+nothing: the row's time then lies after it (`Ended`). Where the row has no time but the start's, an end that came after
+the row was written counts, whatever its time."""
 END_APART = (
     "UPDATE hub.core_check k SET status = 'completed', conclusion = g.conclusion, completed_at = g.at,"
-    " updated_at = GREATEST(k.updated_at, g.at), read_at = GREATEST(k.read_at, %(now)s), name = g.name"
-    " FROM unnest(%(rows)s::uuid[], %(names)s::text[], %(conclusions)s::text[], %(ends)s::timestamptz[])"
-    " g(row, name, conclusion, at) WHERE k.id = g.row"
+    " updated_at = GREATEST(k.updated_at, g.at), read_at = GREATEST(k.read_at, %(now)s, g.came), name = g.name"
+    " FROM unnest(%(rows)s::uuid[], %(names)s::text[], %(conclusions)s::text[], %(ends)s::timestamptz[],"
+    " %(came)s::timestamptz[]) g(row, name, conclusion, at, came) WHERE k.id = g.row"
 )
 """Write the end of each of the `rows` as `ENDS_APART` read it: the proof was judged on that one, and the mirror's own
-writer, which takes no lock of the head, may have stored a later one since. A row takes the name the end gives the run;
-no other row can have that key after `SPARE`, since the workflow is the run's."""
+writer, which takes no lock of the head, may have stored a later one since. The row of a run that did not
+pass dates from when the mirror got the end (`came`), so a read that asked GitHub before that still counts it; that of a
+pass does not, since it would supersede an older failure GitHub names. A row takes the name the end gives the run; no
+other row can have that key after `SPARE`, since the workflow is the run's."""
 SPARE = (
     "DELETE FROM hub.core_check k WHERE k.repo_id = %(repo)s AND k.head_sha = %(sha)s AND k.kind = 'check_run'"
     " AND starts_with(k.workflow, %(apart)s) AND k.github_id <> ALL(%(besides)s::bigint[]) AND EXISTS (SELECT 1"
@@ -270,11 +272,11 @@ def end_apart(
     `agent_hub.pulls.store._beside`)."""
     asked = {"repo": repo_id, "sha": head_sha, "apart": derive.APART, "now": now, "besides": list(besides)}
     ended: dict[int, bool | None] = {run: False for (run,) in connection.execute(SPARE, asked).fetchall()}
-    rows: list[tuple[UUID, str, str, datetime]] = []
+    rows: list[tuple[UUID, str, str, datetime, datetime]] = []
     gone: list[UUID] = []
     proven: list[tuple[UUID, str]] = []
     asked |= {"reader": answered is not None, "passed": list(derive.SUCCESS)}
-    for row_id, run, app_id, slug, name, conclusion, at, done, late, suite, workflow in connection.execute(
+    for row_id, run, app_id, slug, name, conclusion, at, done, late, suite, workflow, came in connection.execute(
         ENDS_APART, asked
     ).fetchall():
         shown = display.shown(app_id, slug, name)
@@ -285,16 +287,15 @@ def end_apart(
         left_out = answered is not None and run not in answered
         waits = left_out and check and late and not place and conclusion in derive.SUCCESS
         ended[run] = None if waits else check
-        rows.append((row_id, name, conclusion, at))
+        rows.append((row_id, name, conclusion, at, now if conclusion in derive.SUCCESS else came))
         if check and not waits:
             proven.append((row_id, place))
         if (check or shown) and not waits:
             gone.append(row_id)
     if rows:
-        ids, names, conclusions, ends = (list(column) for column in zip(*rows, strict=True))
-        connection.execute(
-            END_APART, {"now": now, "rows": ids, "names": names, "conclusions": conclusions, "ends": ends}
-        )
+        ids, names, conclusions, ends, came_at = (list(column) for column in zip(*rows, strict=True))
+        written = {"rows": ids, "names": names, "conclusions": conclusions, "ends": ends, "came": came_at}
+        connection.execute(END_APART, {"now": now} | written)
     for row_id, workflow in proven:
         connection.execute(PROVE, {"id": new_id(now), "row": row_id, "workflow": workflow})
     if gone:

@@ -338,9 +338,10 @@ def _write_checks(
     rows, so another read of the same moment decides alike, and an earlier one that is written last follows what the
     later one counted (`counted_at`, `_beside`), with two limits until the next read: of two runs of a name without a
     workflow only the newer has a row, so the earlier read shows its result alone; and a run without a workflow that no
-    read has known (`known_at`), as one that stood apart, looks new where its row was written after GitHub was asked. A
-    row of an earlier read that the answer leaves out for no such reason counts no more. For the pull request `number`
-    what a heavy check left does not count (`_heavy`)."""
+    read has known (`known_at`), as one that stood apart, looks new where its row was written after GitHub was asked,
+    also where a read counted it beside the older one and a later read counted that one again. A row of an earlier read
+    that the answer leaves out for no such reason counts no more. For the pull request `number` what a heavy check left
+    does not count (`_heavy`)."""
     answered = [check for check in checks if check.kind == "check_run"]
     unfinished = [check.github_id for check in answered if check.status != "completed"]
     names = {check.github_id: check.name for check in answered}
@@ -469,8 +470,10 @@ def _write_checks(
     heavy = _heavy(connection, repo, head_sha, number, [(check.kind, check.name) for check in checks])
     runs = head_rows(connection, repo.id, head_sha) if beside or displaced else []
     # these runs count like checks of the answer, so they supersede none that is left of it
-    standing = _standing([row for row in runs if row.kind == "check_run" and row.github_id in displaced], held, now)
-    known = [row[6] for row, _ in unnamed if row[10] <= now]
+    standing = _standing(
+        [row for row in runs if row.kind == "check_run" and row.github_id in displaced], held, ended, now
+    )
+    known = [row[6] for row in ran if row[6] not in keys.keys() | apart and row[10] <= now]
     _mark_left_out(connection, repo.id, head_sha, now, counted=[row.github_id for row in standing], known=known)
     if not beside and not displaced:
         return changed, *_ci(checks, heavy), False
@@ -486,14 +489,21 @@ def _write_checks(
     )
 
 
-def _standing(rows: Sequence[derive.CheckRow], held: Mapping[int, Any], now: datetime) -> list[derive.CheckRow]:
+def _standing(
+    rows: Sequence[derive.CheckRow], held: Mapping[int, Any], ended: Mapping[int, bool | None], now: datetime
+) -> list[derive.CheckRow]:
     """The displaced `rows` that count: each but one that a newer run of the name among them supersedes, unless a read
-    that asked at `now` or later counted it beside that one (`_beside`, by the stored rows `held`)."""
+    that asked at `now` or later counted it beside that one (`_beside`, by the stored rows `held`), or both stood apart
+    until this read `ended` them: they counted beside each other so far, and nothing says that one is the other's
+    re-run, unless that one came after the read asked."""
+    before = {run for run, row in held.items() if ended.get(run) and row[10] <= now}
     return [
         row
         for row in rows
         if not any(
-            derive.superseded_by(row, other) and not _beside(held[row.github_id], held[other.github_id], now)
+            derive.superseded_by(row, other)
+            and not (ended.get(row.github_id) and other.github_id in before)
+            and not _beside(held[row.github_id], held[other.github_id], now)
             for other in rows
         )
     ]
@@ -537,12 +547,13 @@ def _marks(
 
 
 def _beside(older: Any | None, newer: Any | None, since: datetime) -> bool:
-    """Whether a read that asked at `since` or later counted the run with the stored row `older` although it counted or
-    knew the `newer` one of its name too: both had a place then, so the newer one does not supersede it. The time of the
-    newer one's row does not say it, since that run may have stood apart then. A run without a row is no news."""
+    """Whether a read that asked at `since` or later counted the run with the stored row `older` although it counted the
+    `newer` one of its name too, or knew it: both had a place then, so the newer one does not supersede it. An earlier
+    read that counted the newer one does not say it, since a delivery may have brought that one later; nor does the time
+    of its row, since it may have stood apart then. A run without a row is no news."""
     if older is None or older[11] is None or older[11] < since:
         return False
-    return newer is None or any(at is not None and at <= older[11] for at in (newer[11], newer[12]))
+    return newer is None or bool(newer[11] == older[11] or (newer[12] is not None and newer[12] <= older[11]))
 
 
 def _outrun(
