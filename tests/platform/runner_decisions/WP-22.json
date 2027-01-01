@@ -1,5 +1,5 @@
 {
-  "ceiling": 7,
+  "ceiling": 8,
   "names": {
     "agent_runner.model.retry": {
       "BACKOFF_S": "MQ-37",
@@ -11,6 +11,9 @@
     "agent_runner.model.revocation": {
       "FRESH_S": "MQ-36",
       "WAIT_S": "MQ-36"
+    },
+    "agent_runner.subagents.retries": {
+      "STARTS_S": "SE-67"
     }
   },
   "settings": {}

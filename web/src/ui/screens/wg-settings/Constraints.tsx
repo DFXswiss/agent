@@ -41,10 +41,11 @@ const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
 const commandOf = (wg: string): string => `agent-platform wg settings publish --wg ${wg}`;
 
 /** Failures publishing again cannot repair: a new save by this person, or by their connected agent, does. Merge rules
- *  that are not those of their settings event (`constraints_not_of_event`) are not among them: publishing the ones of
- *  the held settings repairs that. */
+ *  that are not those of their settings event (`constraints_not_of_event`) are among them: this page publishes the
+ *  ones of the settings it holds of that event, and the hub answers the same again. */
 const NEEDS_SAVE: ReadonlySet<string> = new Set([
   'constraints_mismatch',
+  'constraints_not_of_event',
   'not_settings_author',
   'settings_event_unbound',
   'settings_unread',
@@ -79,6 +80,9 @@ export interface Constraints {
   readonly outcome: Outcome;
   readonly place: Place;
   readonly busy: boolean;
+  /** The newest settings here are known to be another person's: the hub takes their merge rules only from that person
+   *  and their connected agent, so this page offers no publication of them. */
+  readonly foreign: boolean;
   readonly read: () => Promise<void>;
   readonly publish: () => Promise<void>;
   /** Runs a save; a signal that arrives meanwhile is read after it. */
@@ -88,8 +92,15 @@ export interface Constraints {
 }
 
 /** The merge rules of `wg` at the hub (module comment); `latest`: the signed order of the newest settings here, null
- *  while they are not loaded yet; `writer`: whether this person may publish merge rules. */
-export function useConstraints(org: string, wg: string, latest: string | null, writer = false): Constraints {
+ *  while they are not loaded yet; `writer`: whether this person may publish merge rules; `foreign`: whether the newest
+ *  settings here are known to be another person's (`Constraints.foreign`). */
+export function useConstraints(
+  org: string,
+  wg: string,
+  latest: string | null,
+  writer = false,
+  foreign = false,
+): Constraints {
   const { app } = useAppEnv();
   const answered = useRef<unknown>(null); // the hub's last answer, compared once the settings are loaded
   const [kept, setKept] = useState<Kept>({ kind: 'loading' });
@@ -190,7 +201,7 @@ export function useConstraints(org: string, wg: string, latest: string | null, w
     await take(own, false); // the form itself says that the settings are saved
   };
 
-  return { wg, kept, outcome, place, busy, read, publish, during, settled };
+  return { wg, kept, outcome, place, busy, foreign, read, publish, during, settled };
 }
 
 export function ConstraintsNotice({
@@ -203,7 +214,7 @@ export function ConstraintsNotice({
   readonly writer: boolean;
 }) {
   const { t, error } = useI18n();
-  const { wg, kept, outcome, place, busy, read, publish } = constraints;
+  const { wg, kept, outcome, place, busy, foreign, read, publish } = constraints;
   if (place !== at) return null;
   const state = kept.kind === 'known' ? kept.state : null;
   if (outcome?.kind === 'published' && state === 'current') {
@@ -231,7 +242,9 @@ export function ConstraintsNotice({
         ? t('wg-settings.constraints.state-unknown')
         : null;
   if (failure === null && warned === null && unread === null) return null;
-  const publishable = writer && (byState ? unpublished : !NEEDS_SAVE.has(failure) && state !== 'disputed');
+  // somebody else's settings are published by a new save of this person alone, as the text beside says
+  const own = writer && !foreign;
+  const publishable = own && (byState ? unpublished : !NEEDS_SAVE.has(failure) && state !== 'disputed');
   return (
     <div
       role="alert"

@@ -350,6 +350,130 @@
                                         "description": "the commits between the two whose pull request the hub does not know",
                                         "type": "integer",
                                         "minimum": 0
+                                      },
+                                      "repair": {
+                                        "description": "the repair the hub orders for the cause (ADR-4983), null until it decided; absent from an older hub",
+                                        "anyOf": [
+                                          {
+                                            "type": "null"
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "state": {
+                                                "description": "waiting: no order, for the reason; rerun: the failed light checks run again; measuring: a measuring run covers the expired rows; ordered: a task has the order; paused: the attempt failed, the next one follows; shared: the repair of another branch covers it; person: a person is needed",
+                                                "type": "string",
+                                                "enum": [
+                                                  "waiting",
+                                                  "rerun",
+                                                  "measuring",
+                                                  "ordered",
+                                                  "paused",
+                                                  "shared",
+                                                  "person"
+                                                ]
+                                              },
+                                              "reason": {
+                                                "description": "why it is in this state; ordered names the reason of the cause, or waits_for_start while its session waits for its start; measuring names run_covers, or waits_for_merge while the results wait in the open pull request of the run",
+                                                "type": "string",
+                                                "pattern": "^[a-z][a-z_]{0,63}$"
+                                              },
+                                              "since": {
+                                                "$ref": "../common.json#/$defs/time"
+                                              },
+                                              "attempt": {
+                                                "description": "the newest attempt, 0 before the first",
+                                                "type": "integer",
+                                                "minimum": 0
+                                              },
+                                              "attempts": {
+                                                "description": "the attempts in all",
+                                                "type": "integer",
+                                                "minimum": 1
+                                              },
+                                              "task": {
+                                                "description": "the task of the newest attempt, of a shared repair that one's",
+                                                "anyOf": [
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "id": {
+                                                        "$ref": "../common.json#/$defs/uuid"
+                                                      },
+                                                      "number": {
+                                                        "anyOf": [
+                                                          {
+                                                            "type": "integer",
+                                                            "minimum": 1
+                                                          },
+                                                          {
+                                                            "type": "null"
+                                                          }
+                                                        ]
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "id",
+                                                      "number"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
+                                                ]
+                                              },
+                                              "run_id": {
+                                                "description": "the measuring run that covers the rows",
+                                                "anyOf": [
+                                                  {
+                                                    "$ref": "../common.json#/$defs/uuid"
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
+                                                ]
+                                              },
+                                              "pull": {
+                                                "description": "the newest pull request of the task since the order, or the one of the measuring run",
+                                                "anyOf": [
+                                                  {
+                                                    "type": "integer",
+                                                    "minimum": 1
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
+                                                ]
+                                              },
+                                              "shares": {
+                                                "description": "the branch whose repair covers it",
+                                                "anyOf": [
+                                                  {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 255
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "state",
+                                              "reason",
+                                              "since",
+                                              "attempt",
+                                              "attempts",
+                                              "task",
+                                              "run_id",
+                                              "pull",
+                                              "shares"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -461,6 +585,34 @@
           "ignored": {
             "type": "integer",
             "minimum": 0
+          },
+          "repair_owner": {
+            "description": "who owns the tasks the hub creates to repair a red branch (ADR-4983, PUT /v1/orgs/{org}/repair-owner), null without the setting; absent from an older hub",
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "owner_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "wg_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "set_at": {
+                    "$ref": "../common.json#/$defs/time"
+                  }
+                },
+                "required": [
+                  "owner_id",
+                  "wg_id",
+                  "set_at"
+                ],
+                "additionalProperties": false
+              }
+            ]
           }
         },
         "required": [

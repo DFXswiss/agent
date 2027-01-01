@@ -1136,6 +1136,10 @@ def test_a_person_shortens_the_conversation(
     assert "result" in screen.ask("turn/start", {"threadId": THREAD, "input": [{"type": "text", "text": "next"}]})
     wait_for(lambda: state_of(window.context) == "idle")
     assert compacted == ([SESSION] if noted else [])
+    # journaled as the first program's hooks do it: only a finished one tells the hub that the conversation fits again
+    hooks = [body for body in records(window.context, "session.hook") if body["event"].endswith("Compact")]
+    events = ["PreCompact", "PostCompact"] if noted else ["PreCompact"]
+    assert hooks == [{"event": event, "decision": "none"} for event in events]
     screen.close()
 
 

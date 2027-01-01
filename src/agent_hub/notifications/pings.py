@@ -22,6 +22,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit.chain import BRIEF_WAIT
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db import kept
@@ -39,9 +40,12 @@ TURN_SECONDS = 90
 """How long that part shows the same pings at least: the first read after that moves it on. A runner stores the pings of
 a state in the last steps of a run (`agent_runner.reconcile.engine`) and reads the next one 30 seconds after the end of
 the run (`PERIOD_S` there, a test compares them), so with runs of up to a minute it applies a page of every turn."""
+KEEP_WAIT_MS = 1
+"""The longest wait of `keep_turn` for a lock, the shortest PostgreSQL knows: 0 would mean no bound."""
 OPEN_SQL = "p.delivered_at IS NULL AND p.attempts IS DISTINCT FROM 0"
 """SQL over `hub.session_ping p`: the device still has to be sent it. A ping the hub only keeps, since the device told
-its working session itself (attempt 0, `agent_hub.notifications.steps`), is not. The condition of both indexes of
+its working session itself (attempt 0, `agent_hub.notifications.steps`), is not; when the hub gives such a ping up, it
+has no attempt instead (NULL, `steps._stop_asking`) and is sent. The condition of both indexes of
 `20270101180100_session_ping_open`, word for word."""
 TURNING_SESSION_SQL = "(CASE WHEN p.delivered_at IS NULL THEN p.session_id END)"
 """SQL over `hub.session_ping p`: the session of an open ping as the index `session_ping_open` holds it, and no other.
@@ -334,14 +338,23 @@ def next_turn(rows: Sequence[Sequence[Any]], now: datetime) -> Turn | None:
 
 
 def keep_turn(connection: Connection, device_id: UUID, turn: Turn) -> None:
-    """Store the turn of the device, unless another read moved it on since this one read it."""
-    connection.execute(
-        "INSERT INTO hub.device_ping_turn AS t (device_id, round_at, turn_ends_at, from_ping, to_ping)"
-        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET round_at = EXCLUDED.round_at,"
-        " turn_ends_at = EXCLUDED.turn_ends_at, from_ping = EXCLUDED.from_ping, to_ping = EXCLUDED.to_ping"
-        " WHERE t.turn_ends_at = %s AND t.to_ping IS NOT DISTINCT FROM %s",
-        (device_id, *turn),
-    )
+    """Store the turn of the device, unless another read moved it on since this one read it, or another writer has the
+    row now: a request never waits for it (ADR-1191). Such a writer is another hub that stores a turn for the same
+    device. When it stores none after all, the next read finds the same to store. The bound holds for a row that is
+    there and for the first one, which another transaction has inserted and not committed yet; it stays for the later
+    locks of the transaction."""
+    try:
+        with connection.transaction():
+            connection.execute(BRIEF_WAIT, (f"{KEEP_WAIT_MS}ms",))
+            connection.execute(
+                "INSERT INTO hub.device_ping_turn AS t (device_id, round_at, turn_ends_at, from_ping, to_ping)"
+                " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET round_at = EXCLUDED.round_at,"
+                " turn_ends_at = EXCLUDED.turn_ends_at, from_ping = EXCLUDED.from_ping, to_ping = EXCLUDED.to_ping"
+                " WHERE t.turn_ends_at = %s AND t.to_ping IS NOT DISTINCT FROM %s",
+                (device_id, *turn),
+            )
+    except psycopg.errors.LockNotAvailable:
+        return
 
 
 def undelivered(connection: Connection, device_id: UUID, now: datetime) -> list[dict[str, Any]]:

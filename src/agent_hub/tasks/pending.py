@@ -49,7 +49,7 @@ False for a session that never worked and for one that ended. The hub's own wake
 
 `unsaved_sql` answers what a close of the task may lose (ADR-4681 section 8): a close stops the sessions, and the device
 then removes their files. It answers the first of these words that holds, NULL when nothing is lost and for a task whose
-main sessions never worked:
+main sessions never worked and never had a terminal:
 
 - `pull_missing`: a session changed a repository without a pull request (`hub.session.draft_missing_since`), and no pull
   request of the task is open or merged;
@@ -58,7 +58,8 @@ main sessions never worked:
   report to this rest);
 - `terminal_open`: a person's terminal is attached to it, maybe with a text not sent yet, or its device joined the
   tunnel of one (`terminal_attaches`) that no report of a rest covers yet (`rest_attaches`), so a report that was on
-  its way when the terminal came closes nothing. Such a session counts also when it never worked;
+  its way when the terminal came closes nothing. A session that had a terminal counts also when it never worked, until a
+  report that covers the terminal says that none is attached and that git holds every file;
 - `files_unsaved`: it holds files or commits git does not hold;
 - `files_unknown` again for a task with a live subagent: it has files of its own, and no device counts them.
 
@@ -297,6 +298,8 @@ def unsaved_sql(task: str) -> str:
         " ps.rest_attaches, ps.terminal_attaches,"
         " (SELECT pw.seq FROM hub.session_transition pw WHERE pw.session_id = ps.id AND pw.state = 'working'"
         f" ORDER BY pw.seq DESC LIMIT 1) AS worked FROM hub.session ps WHERE ps.task_id = {task} AND ps.depth = 0) pu"
-        " WHERE pu.worked IS NOT NULL OR pu.terminal_attaches > COALESCE(pu.rest_attaches, 0)"
+        # one that never worked hides no earlier one: it counts only until its terminal left git holding everything
+        " WHERE pu.worked IS NOT NULL OR (pu.terminal_attaches IS NOT NULL AND (pu.rest_workspace = 'git'"
+        " AND NOT pu.rest_terminal AND pu.rest_attaches >= pu.terminal_attaches) IS NOT TRUE)"
         " ORDER BY pu.created_at DESC, pu.id DESC LIMIT 1)"
     )

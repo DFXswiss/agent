@@ -30,6 +30,7 @@ from agent_hub.health.backup import (
     LAST_RUN_TIMESTAMP,
     LAST_SUCCESS_TIMESTAMP,
     MAX_STATUS_BYTES,
+    MAX_STATUS_OPENS,
     NEXT_DUMP_BYTES,
     NEXT_FULL_BYTES,
     PRUNABLE_BYTES,
@@ -512,7 +513,7 @@ def test_read_status_read_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
         raise OSError("read failed")
 
     # only the module's view of `os` changes, never the process's `os.read`
-    fake_os = SimpleNamespace(open=os.open, fstat=os.fstat, read=failing_read, close=os.close)
+    fake_os = SimpleNamespace(**{**vars(os), "read": failing_read})
     monkeypatch.setattr(backup, "os", fake_os)
     assert read_status(tmp_path) is None
 
@@ -540,10 +541,30 @@ def test_read_status_closes_every_descriptor(tmp_path: Path, monkeypatch: pytest
     def failing_read(_descriptor: int, _size: int) -> bytes:
         raise OSError("read failed")
 
-    fake_os = SimpleNamespace(open=os.open, fstat=os.fstat, read=failing_read, close=os.close)
+    fake_os = SimpleNamespace(**{**vars(os), "read": failing_read})
     monkeypatch.setattr(backup, "os", fake_os)
     for _ in range(20):
         assert read_status(failing) is None
+    assert open_descriptors() == before
+
+
+@pytest.mark.parametrize("replaced", [MAX_STATUS_OPENS - 1, MAX_STATUS_OPENS])
+def test_read_status_of_a_file_replaced_again_and_again(tmp_path: Path, replaced: int) -> None:
+    """A replaced file is read again, each time with one open descriptor; at the bound nothing is read (`unknown`)."""
+    write_status(tmp_path, gauges())
+    before = open_descriptors()
+    seen: list[int] = []
+
+    def opened() -> None:
+        seen.append(open_descriptors() - before)
+        if len(seen) <= replaced:
+            new = tmp_path / "new"
+            new.write_text(status_text(gauges(free=len(seen))), encoding="utf-8")
+            new.replace(tmp_path / STATUS_FILE)
+
+    found = read_status(tmp_path, opened)
+    assert found == (gauges(free=replaced) if replaced < MAX_STATUS_OPENS else None)
+    assert seen == [1] * MAX_STATUS_OPENS
     assert open_descriptors() == before
 
 

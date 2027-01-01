@@ -5,7 +5,9 @@ A session starts and re-runs workflows only on the branch of its own task's pull
 `github.workflow_dispatch` and `github.rerun` (ADR-1259). This area is the way of the user's orchestrators - a local
 agent and the hosted orchestrator, which are the user (ADR-1528, ADR-1750) - and of the user in person, for what no
 task can start: a red light check on develop, staging or main again, and a workflow on the branch of any pull request
-the user may write. No heavy suite starts here, on no branch (ADR-4554).
+the user may write. No heavy suite starts here, on no branch (ADR-4554). The hub itself asks for one thing only: the
+failed jobs of a light run that made a branch red without a result, once per commit and workflow (`store.request_red`,
+ADR-4983).
 
 - `catalog`: the reviewed list of the workflows, their branches and their inputs, and the hard deny beside it.
 - `target`: the one place that decides whether a user may act on a branch or a pull request now.
