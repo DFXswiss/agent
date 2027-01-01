@@ -646,7 +646,7 @@ def _lost(one: _One) -> list[Step]:
 def _together(ones: Sequence[_One]) -> int:
     """The most jobs that ran at the same time: a job runs until the next step or job of its task's pull request."""
     moves: list[tuple[datetime, int]] = []
-    for one, steps in ((one, steps) for one in ones for steps in one.by_task):
+    for one, steps in ((each, steps) for each in ones for steps in each.by_task):
         ordered = [step for step in steps if not step.delivery and step.reason is None]
         for step, after in pairwise((*ordered, None)):
             end = one.end if after is None else after.at
