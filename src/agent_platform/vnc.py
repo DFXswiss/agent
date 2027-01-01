@@ -204,7 +204,7 @@ def _say(line: str) -> None:
     try:
         print(f"agent-platform: {line}", file=sys.stderr, flush=True)
     except (OSError, ValueError):
-        sys.stderr = os.fdopen(os.open(os.devnull, os.O_WRONLY), "w")
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115 - it stays open until the process ends
 
 
 class Late(Exception):
