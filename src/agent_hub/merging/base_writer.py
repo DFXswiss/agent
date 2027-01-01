@@ -5,8 +5,8 @@ makes the merge commit and signs it; the hub has no key and builds no commit.
 
 What the answer says (`Sender`): `202` or `200` is taken. GitHub refuses `422` for a conflict (`REFUSED`) or, as its
 message says (`HEAD_MOVED`), for a head that moved (`MOVED`), `403` and `404` where the App may not write the branch
-(`UNWRITABLE`). A call that provably wrote nothing is sent again (`UNSENT`): it never left the hub (`DfxAppError.unsent`), or GitHub turned it away before it looked at it
-- a rate limit, a refused token (`TURNED_AWAY`) or any other `4xx`. A failure before the call that does not pass by
+(`UNWRITABLE`). A call that provably wrote nothing is sent again (`UNSENT`): it never left the hub
+(`DfxAppError.unsent`), or GitHub turned it away before it looked at it - a rate limit, a refused token (`TURNED_AWAY`) or any other `4xx`. A failure before the call that does not pass by
 itself - a missing permission, a repository out of reach - is `UNWRITABLE`. A timeout, a lost connection, an unreadable
 answer and a `5xx` say nothing: GitHub may have made the merge.
 

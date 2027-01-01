@@ -2009,8 +2009,9 @@ def run_pass(
     """One pass of the executor (module docstring); the number of requests it carried to a new state. First it returns
     every request whose lease ran out (`_EXPIRED`), settles those that wait for the hub's facts (`_settle_waiting`),
     which no write reaches, ends `merged` those with an attempt whose merge the facts prove (`_settle_tried`), and ends
-    the waits for the base that ran out where no claim does (`_settle_overdue`), all also without a writer. Else, without an available writer, it claims nothing and
-    changes nothing more: every other queued request waits as it is (ADR-1660 section 7)."""
+    the waits for the base that ran out where no claim does (`_settle_overdue`), all also without a writer. Else,
+    without an available writer, it claims nothing and changes nothing more: every other queued request waits as it is
+    (ADR-1660 section 7)."""
     found_assessor = policy.current() if assessor is None else assessor
     found_writer = policy.writer() if writer is None else writer
     moved = _expire(pool, clock) + _settle_waiting(pool, clock) + _settle_tried(pool, clock)
