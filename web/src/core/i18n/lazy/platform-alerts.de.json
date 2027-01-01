@@ -56,6 +56,7 @@
   "rule.agent-hub-pulls-read-slow": "Lesezugriffe auf Pull Requests dauern länger als 100 ms",
   "rule.agent-hub-pulls-read-failing": "Einlesen der Pull Requests schlägt wiederholt fehl",
   "rule.agent-hub-pull-facts-late": "Angaben zu einem offenen Pull Request entstehen verspätet",
+  "rule.agent-hub-coordinator-standstill": "Ein vom Hub geführter Pull Request steht still",
   "rule.agent-hub-mirror-projector-late": "Spiegel der GitHub-Daten steht still",
   "rule.agent-hub-mirror-reconciliation-late": "Abgleich eines Repositorys ist verspätet",
   "rule.agent-hub-github-reports-unfolded": "Meldungen zum GitHub-Kontingent warten auf ihre Auswertung",
