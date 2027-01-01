@@ -476,9 +476,11 @@ class Model:
         """One reconciliation, whether it read the pull request in full: it takes the stored rows, writes the listing of
         the branch and then reads. Without a reader `found` only develop's rule orders a read."""
         wanted = self.miscounted()
-        if found is not None and self.ci in ("failure", "pending"):
-            judged = frozenset(row_of(check) for check in self.rows.values())
-            newer = derive.superseding(self.ci, judged)
+        if found is not None:
+            judged: frozenset[derive.CheckRow] = frozenset()  # the statement gives none for another CI
+            if self.ci in ("failure", "pending"):
+                judged = frozenset(row_of(check) for check in self.rows.values())
+            newer = derive.superseding(self.ci, judged) if judged else frozenset()
             pull = found._judged(KEY, stored(ci=self.ci, miscounted=wanted, superseded_by=newer, judged=judged), AT)
             wanted = pull is not None and pull.miscounted
         self.write(self.listed)
@@ -821,6 +823,67 @@ def test_a_run_that_passed_was_opened_again_and_failed_ends_red(first: bool) -> 
         model.remember(found)
         assert model.ci == "failure"
         assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+
+
+@pytest.mark.parametrize("outdated", [1, 2, 4])
+@pytest.mark.parametrize("missing", [0, 1, 2, 3])
+@pytest.mark.parametrize("first", [True, False], ids=["first_page", "second_page"])
+def test_an_outdated_pass_leaves_no_failed_run_green(first: bool, missing: int, outdated: int) -> None:
+    """Review 1 of #5275: re-run 22 passed, was opened again and failed. An answer named its failure and settled it, and
+    the next one named the earlier pass: the CI was stored as green for good, since GitHub's rollup stays red by the
+    heavy check and a green CI ordered no read. Any number of answers before may leave the re-run out."""
+    found = reader.Reader(None)
+    failed = run_of(21, "CI", "failure")
+    passed, last = run_of(22, "CI", "success", ended=1), run_of(22, "CI", "failure", ended=2)
+    try:
+        model = Model([(failed, first)])
+        model.remember(found)
+        model.write([run_of(22, "", "success", ended=1)])
+        for _ in range(missing):
+            model.reconcile(found)
+        model.write([run_of(22, "", "failure", ended=2)])
+        # each answer is read in full, whatever asked for it: a delivery orders reads as well
+        for answer in [last, *[passed] * outdated]:
+            model.answer([(answer, first)])
+            model.read()
+            model.remember(found)
+        assert model.ci == "success", "what the outdated answer gives"
+        assert found.answers[KEY].awaited == {row_of(last)}
+        model.answer([(last, first)])
+        reads, _extra = model.reads(found)
+        if outdated < reader.TRIES:
+            assert (model.ci, reads) == ("failure", 1)
+        else:
+            row = stored(ci="success")
+            pull = found._judged(KEY, row, AT + timedelta(seconds=reader.AGAIN_SECONDS))
+            assert pull is not None and pull.miscounted, "once the newest answer is old"
+            model.read()
+            model.remember(found)
+        assert model.ci == "failure"
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+
+
+def test_a_green_ci_is_read_again_only_for_a_failed_run_an_outdated_answer_took_back() -> None:
+    passed, last = run_of(22, "CI", "success", ended=1), run_of(22, "CI", "failure", ended=2)
+    known = frozenset({row_of(last)})
+    assert reader._taken_back(known, [passed]) == [row_of(last)]
+    assert not reader._taken_back(known, [last])
+    assert not reader._taken_back(known, [run_of(22, "CI", "success", ended=3)]), "a later end"
+    assert not reader._taken_back(known, [run_of(22, "CI", None)]), "opened again"
+    assert not reader._taken_back(known, [run_of(22, "CI", "success")]), "no time to compare"
+    assert not reader._taken_back(known, [run_of(23, "CI", "success", ended=1)]), "another run"
+    found = reader.Reader(None)
+    green = stored(ci="success")
+    try:
+        assert found._judged(KEY, green, AT) is green
+        found._answer(KEY, answer_of(run_of(22, "CI", "success", ended=2)), "success", AT)
+        assert found._judged(KEY, green, AT) is green
+        found.answers[KEY] = replace(found.answers[KEY], awaited=frozenset({row_of(passed)}))
+        assert found._judged(KEY, green, AT) is green, "an awaited pass changes no green CI"
     finally:
         found.loop.close()
 

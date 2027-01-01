@@ -196,7 +196,8 @@ class Answer:
     """GitHub's last answer on a pull request that this reader wrote: the head, its checks and the CI its check runs
     give (none and None before the first one). `awaited` are the stored runs a read was ordered for, until one answer
     settles all of them (`_awaiting`, `_left`), `missed` the answers since the last of them came that left one out or
-    gave another CI than the stored one, `at` when the read of the answer began."""
+    gave another CI than the stored one, `at` when the read of the answer began, `ended` the check runs it lists with
+    the time of their end (`_taken_back`)."""
 
     head: str
     checks: frozenset[derive.CheckState] = frozenset()
@@ -204,6 +205,13 @@ class Answer:
     awaited: frozenset[derive.CheckRow] = frozenset()
     missed: int = 0
     at: datetime | None = None
+    ended: frozenset[derive.CheckRow] = frozenset()
+
+
+def _row(check: Check) -> derive.CheckRow:
+    return derive.CheckRow(
+        check.kind, check.workflow, check.name, check.github_id, check.conclusion, check.completed_at
+    )
 
 
 def _said(check: Check | derive.CheckRow) -> derive.CheckState:
@@ -248,14 +256,24 @@ def _named(run: derive.CheckRow, checks: Collection[Check]) -> derive.CheckRow:
     workflow settles it, and with the result of its last end, the known one or the one listed there (`_ended_last`).
     Where the answer lists a newer run of its workflow and name instead, that one is awaited as listed."""
     for check in sorted(checks, key=lambda check: check.github_id):
-        listed = derive.CheckRow(
-            check.kind, check.workflow, check.name, check.github_id, check.conclusion, check.completed_at
-        )
         if (check.kind, check.github_id) == (run.kind, run.github_id):
-            run = _ended_last(listed, run)
+            run = _ended_last(_row(check), run)
         elif _settles(check, run):
-            run = listed
+            run = _row(check)
     return run
+
+
+def _taken_back(ended: frozenset[derive.CheckRow], checks: Collection[Check]) -> list[derive.CheckRow]:
+    """The runs `ended` of the answer before that an answer with `checks` names with another result of an earlier end:
+    it is outdated, and their later result is to be awaited again, also where the answer before had settled them."""
+    listed = {check.github_id: _row(check) for check in checks if check.kind == "check_run"}
+    return [
+        run
+        for run in ended
+        if (row := listed.get(run.github_id)) is not None
+        and row.conclusion not in (None, run.conclusion)
+        and _ended_last(row, run).conclusion == run.conclusion
+    ]
 
 
 def _left(awaited: frozenset[derive.CheckRow], checks: Collection[Check]) -> frozenset[derive.CheckRow]:
@@ -816,10 +834,15 @@ class Reader:
         the superseding runs (`Stored.superseded_by`) it does until an answer gave this CI and one answer listed all of
         them as stored; an awaited run orders reads also when its row is gone. After `TRIES` answers without one, and
         after the one that settled the last, a read is ordered once the newest answer is `AGAIN_SECONDS` old, so no
-        answer keeps a wrong CI for good."""
-        if stored is None or not stored.judged:
+        answer keeps a wrong CI for good. A green CI is judged only while a run that failed is awaited: an outdated
+        answer named the result of an earlier end (`_taken_back`), and GitHub's rollup, red by the heavy check, does not
+        show it."""
+        if stored is None:
             return stored
         last = self._last(key, stored.head_sha)
+        hidden = stored.ci == "success" and any(run.conclusion in derive.FAILURE for run in last.awaited)
+        if not stored.judged and not hidden:
+            return stored
         rows = [row for row in stored.judged if row.kind == "check_run"]
         runs = [row for row in rows if row.github_id in stored.superseded_by]
         shown = runs or (rows if stored.miscounted else [])
@@ -839,10 +862,14 @@ class Reader:
         elif ci is not None:
             last = self._last(key, pull.head_sha)
             given, _ = derive.rollup(check.conclusion for check in pull.checks if check.kind == "check_run")
-            awaited = _left(last.awaited, pull.checks)
-            missed = last.missed + (bool(awaited) or given != ci)
+            before = _awaiting(last.awaited, _taken_back(last.ended, pull.checks))
+            awaited = _left(before, pull.checks)
+            missed = (last.missed if before == last.awaited else 0) + (bool(awaited) or given != ci)
             checks = frozenset(map(_said, pull.checks))
-            self.answers[key] = Answer(pull.head_sha, checks, given, awaited, missed, began)
+            ended = frozenset(
+                _row(check) for check in pull.checks if check.kind == "check_run" and check.completed_at is not None
+            )
+            self.answers[key] = Answer(pull.head_sha, checks, given, awaited, missed, began, ended)
 
     def _find(self, repo: store.Repo, number: int, found: Found) -> Key:
         """Queue a pull request the reconciliation found, due at once: the pass that found it reads it."""
