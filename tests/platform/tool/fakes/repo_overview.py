@@ -31,6 +31,12 @@
 - `PUT /v1/orgs/{org}/merge-owners` (admins, else `403`): one person on or off; a person `repos(hub).admins` does not
   name is `400 params_invalid` at `/person_id` when named on. As in the hub (`agent_hub.automerge.owners`), an
   unchanged save writes nothing.
+- `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release` (members) and `PUT` (admins, else `403`): the release
+  of one pull request (`repos(hub).released`; ADR-1153, amendment of 2026-12-30). One the test did not name in
+  `repos(hub).releasable` is `404 not_found` to read and `409 conflict` with the reason `not_core` to release; a reason
+  the test stored there refuses the release.
+- `GET /v1/tasks/{task}/merge-release` and `PUT` (admins of the task's organization, else `403`): the release of one
+  task (`repos(hub).released`), which counts for no pull request of the fake.
 """
 
 from __future__ import annotations
@@ -82,6 +88,11 @@ class Repos:
     """The merge owners as `GET /v1/orgs/{org}/merge-owners` answers them."""
     admins: list[str] = field(default_factory=list)
     """The persons the fake takes as admins of the organization for a merge owner."""
+    releasable: dict[str, str | None] = field(default_factory=dict)
+    """`owner/name#number` in lower case -> why the hub refuses its release, None for one an admin may release."""
+    released: dict[str, Json] = field(default_factory=dict)
+    """The stored release of a pull request (`owner/name#number`) or a task (its ID), as `{merge_after, set_by,
+    set_at}`."""
 
 
 def repos(hub: HubFake) -> Repos:
@@ -150,6 +161,50 @@ def install(hub: HubFake) -> None:
     _install_merge_rules(hub, role)
     _install_merge_owners(hub, role)
     _install_release_branches(hub, role)
+    _install_merge_releases(hub, role)
+
+
+def _install_merge_releases(hub: HubFake, role: Callable[[Request, str], str | None]) -> None:
+    """The routes of the release of a pull request or a task (module docstring)."""
+    unset: Json = {"merge_after": "inherit", "set_by": None, "set_at": None}
+
+    def store(key: str, wanted: str, user: str | None) -> None:
+        if wanted != repos(hub).released.get(key, unset)["merge_after"]:
+            at = "2026-12-30T12:00:00.000Z"
+            repos(hub).released[key] = {"merge_after": wanted, "set_by": user, "set_at": at}
+
+    def of_pull(request: Request, body: Any, org: str, **pull: str) -> tuple[int, Any]:
+        repo, number = f"{pull['owner']}/{pull['name']}".lower(), int(pull["number"])
+        key, held = f"{repo}#{number}", role(request, org)
+        if held is None or (request.method == "GET" and key not in repos(hub).releasable):
+            return 404, {"error": "not_found"}
+        if request.method == "PUT":
+            if held != "admin":
+                return 403, {"error": "forbidden"}
+            refused = repos(hub).releasable.get(key, "not_core")
+            if refused is not None and body["merge_after"] == "review1":
+                return 409, {"error": "conflict", "detail": {"reason": refused}}
+            store(key, body["merge_after"], request.user)
+        own = repos(hub).released.get(key, unset)
+        level = "pull" if own["merge_after"] == "review1" else None
+        more = {"task": None, "level": level, "releasable": repos(hub).releasable.get(key) is None}
+        return 200, {"repo": repo, "number": number, "base": "develop", **own, **more}
+
+    def of_task(request: Request, body: Any, task: str) -> tuple[int, Any]:
+        row = hub.tasks.get(task)
+        held = None if row is None else role(request, row["task"]["org_id"])
+        if held is None:
+            return 404, {"error": "not_found"}
+        if request.method == "PUT":
+            if held != "admin":
+                return 403, {"error": "forbidden"}
+            store(task, body["merge_after"], request.user)
+        return 200, {"task_id": task, **repos(hub).released.get(task, unset)}
+
+    pull = r"/v1/orgs/(?P<org>[0-9a-f-]+)/pulls/(?P<owner>[A-Za-z0-9-]+)/(?P<name>[A-Za-z0-9._-]+)/(?P<number>[0-9]+)"
+    for method in ("GET", "PUT"):
+        hub.add_route(method, pull + "/merge-release", of_pull)
+        hub.add_route(method, r"/v1/tasks/(?P<task>[0-9a-f-]+)/merge-release", of_task)
 
 
 def _install_release_branches(hub: HubFake, role: Callable[[Request, str], str | None]) -> None:

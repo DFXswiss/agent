@@ -121,6 +121,9 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/merge-rules": "capped:110",
     # ADR-695, addendum of 2026-12-28: at most `automerge.owners.OWNERS_MAX` persons
     "/v1/orgs/{org}/merge-owners": "capped:100",
+    # ADR-1153, amendment of 2026-12-30: the release of one pull request and of one task to merge after Review 1
+    "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release": ONE,
+    "/v1/tasks/{task}/merge-release": ONE,
     # ADR-3800, amendment of 2026-12-29: at most `workflowruns.releasebranches.NAMES_MAX` names
     "/v1/orgs/{org}/release-branches": "capped:10",
     # ADR-4518: one count per repository of the page, those of the setting and the others the hub reads (the contract)
@@ -168,6 +171,7 @@ BOUNDS: dict[str, str] = {
     # repositories its installation reaches, at most `agent_hub.pulls.tasks.DEVICE_LIST_MAX` (`pulls.tasks.device_list`)
     "/v1/device/core-repos": "capped:1000",
     "/v1/device/core-pulls/{owner}/{name}/{number}": ONE,  # ADR-1417 addendum of 2026-12-21 (`pulls.device_pull`)
+    "/v1/device/core-writer/{owner}/{name}": ONE,  # HOT-33 addendum of 2026-12-31 (`pulls.device_writer`)
     # ADR-2032 S9b and S9c: one pull request; pages of its comments and reviews (`ghmirror.sessionread.PAGE`, 100)
     "/v1/device/github-mirror/{owner}/{name}/pulls/{number}": ONE,
     "/v1/device/github-mirror/{owner}/{name}/issues/{number}/comments": "capped:100",

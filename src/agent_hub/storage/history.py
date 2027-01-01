@@ -407,6 +407,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_merge_rule": (Kept(ORG, ("org_id", "repo", "base")),),
         # whose pull requests the hub merges at once, overwritten or ended by an admin's change (ADR-695)
         "org_merge_owner": (Kept(ORG, ("org_id", "person_id")),),
+        "core_pull_merge_release": (Kept(ORG, ("repo_id", "number")),),
+        "task_merge_release": (Kept(ORG, ("task_id",)),),
         # the org's release branches, overwritten by an admin's change (ADR-3800)
         "org_release_branches": (Kept(ORG, ("org_id",)),),
         # who a pull request waits for, ended by a person (`agent_hub.personwaits`)
@@ -1014,7 +1016,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # it asked the merge executor for (20261224121328_pull_record_pull_merge), as `core_pull_facts` keeps none,
         # nor one of the times of the newest reads that named the kept head (20261229161742_pull_record_pull_head_read),
         # nor the hold the page shows, which its trigger derives from the others, and who can merge
-        # (20261231183000_pull_record_pull_hold)
+        # (20261231183000_pull_record_pull_hold, 20270101014500_pull_record_pull_by_person)
         "pull_record_pull": (
             Kept(
                 ORG,
@@ -1037,6 +1039,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "merge_by",
                     "refused_by",
                     "hold_moved_at",
+                    "by_person",
                 ),
             ),
         ),
@@ -1501,6 +1504,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "what a list shows of an open pull request, replaced when the job coordinator.next_steps works out another"
             " answer (pulls.shown, 20261229140500_pull_figures); derived from tables that keep their own history",
         ),
+        "core_pull_merge_after": (
+            "3c",
+            "by which level Review 2 follows the merge of a core pull request as its page shows it, replaced when the"
+            " job automerge.merge_after, coordinator.next_steps or a changed release works out another answer"
+            " (20261231233800_merge_after_stored); derived from tables that keep their own history",
+        ),
         "core_pull_wait": (
             "3c",
             "what the next step of an open pull request waits for now, replaced when the job openpulls.sweep sees"
@@ -1527,6 +1536,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the figures over the rows of core_pull_shown, replaced in the transaction that changes these"
             " (20261229140500_pull_figures); their course is in core_pull_open_snapshot and core_pull_open_person",
+        ),
+        "core_pull_person_figure": (
+            "3c",
+            "the figures per responsible person over the rows of core_pull_shown and covered_pull_shown, replaced as"
+            " core_pull_figure and removed once nothing is counted (20261231092500_pull_person_figures); their course"
+            " is in core_pull_open_person",
         ),
         "core_pull_open_window": (
             "3c",
@@ -1740,6 +1755,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row, how far the job reports.project read the audit chain (ADR-906 section 7), written by its first"
             " step and moved by its steps, put back to seq 0 with the marker reset_at by agent-hub reports-reset;"
             " derived from hub.audit; not exported, so a restored hub projects again",
+        ),
+        "step_wake_cursor": (
+            "cursor",
+            "one row, up to which transition the job notifications.wake_steps looked for the ends of subagents nobody"
+            " told, only moved forward (20270101012500_step_wake_ends, ADR-4685); not exported, so a restored hub looks"
+            " back an hour",
         ),
         "metric_rollup_cursor": ("seeded", "one row, how far the rollup looked; restore replaces the seeded row"),
         "prompt_steps_by_time": ("seeded", "one row of the migration; restore replaces the seeded row"),

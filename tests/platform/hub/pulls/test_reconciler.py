@@ -21,7 +21,7 @@ import pytest
 from agent_core.record.connection import parse_connection_string
 from agent_hub import github_access
 from agent_hub.db.pool import open_pool, transaction
-from agent_hub.pulls import reader, reconciler, store, told
+from agent_hub.pulls import reader, reconciler, store, told, underway
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.pulls.graphql import PULL_QUERY
 from agent_hub.pulls.queue import DirtyQueue, Key
@@ -29,7 +29,23 @@ from agent_hub.pulls.reconciler import REACH_SECONDS, Reconciler
 from agent_hub.pulls.sync import lock_head
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.pulls.github_double import FakeBranch
-from tests.platform.hub.pulls.test_pull_reader import DOCS_NAME, NAME, ORG, Scene, entries, frames, key, pool, scene
+from tests.platform.hub.pulls.test_pull_reader import (
+    DOCS_NAME,
+    FAIL_21,
+    LEFT,
+    NAME,
+    ORG,
+    Scene,
+    delivered,
+    entries,
+    frames,
+    heavy_facts,
+    key,
+    pool,
+    ran,
+    reads_of_11,
+    scene,
+)
 
 __all__ = ["entries", "frames", "key", "pool", "scene"]  # the neighbours' fixtures
 
@@ -40,9 +56,19 @@ class Two:
     def __init__(self, scene: Scene) -> None:
         self.scene = scene
         scene.reader.reconciles, scene.reader.beside = False, True
-        self.job = Reconciler(scene.reader.app, queue=DirtyQueue(clock=scene.now), beside=True)
-        reconciler._STATE["reconciler"] = self.job
+        self.taken_over()
         reader._state["reader"] = scene.reader
+
+    def taken_over(self) -> None:
+        """Another process runs the job from now on: nothing of the last one's memory is left."""
+        self.job = Reconciler(self.scene.reader.app, queue=DirtyQueue(clock=self.scene.now), beside=True)
+        reconciler._STATE["reconciler"] = self.job
+
+    def taken_back(self, job: Reconciler) -> None:
+        """The process of `job`, which ran it before, takes it again with all it remembers, as its lane begins it."""
+        self.job = reconciler._STATE["reconciler"] = job
+        assert reconciler.JOB.on_duty is not None
+        reconciler.JOB.on_duty()
 
     def both(self) -> None:
         """One second of the two jobs: the reconciliation first, which is the harder order, the reader after it."""
@@ -62,6 +88,7 @@ def two(scene: Scene) -> Iterator[Two]:
         for loop in loops:  # the threads of a test that ran one reader while the other one waited
             loop.run_until_complete(loop.shutdown_default_executor())
         reconciler.reset()
+        scene.reader.under_way.release()
         reader._state["reader"] = None
         told.TOLD.clear()
 
@@ -98,6 +125,34 @@ def test_two_readers_ask_github_as_often_as_the_one_did(scene: Scene, apart: boo
     assert scene.pull(11, "title") == ("Changed with the reconciliation",)
     [marked] = scene.one("SELECT reconciled_at FROM hub.core_repo WHERE full_name = %s", NAME)
     assert marked >= FIXED_NOW + timedelta(seconds=60)
+
+
+def test_a_new_holder_goes_on_where_the_last_reconciliation_stood(two: Two) -> None:
+    """ADR-4716 section 3: the process that takes the job over knows from the database when each repository was
+    reconciled last, so each stays on its minute; one that is overdue is read at once."""
+    scene = two.scene
+    ages: list[float] = []
+
+    def oldest() -> float:
+        rows = [scene.one("SELECT reconciled_at FROM hub.core_repo WHERE full_name = %s", n) for n in (NAME, DOCS_NAME)]
+        return max(float((scene.clock() - row[0]).total_seconds()) for row in rows)
+
+    for _ in range(80):
+        two.both()
+    two.taken_over()
+    count = len(scene.github.queries)
+    two.both()
+    assert "reconcile" not in scene.operations()[count:]  # neither is due yet
+    for _ in range(80):
+        two.both()
+        ages.append(oldest())
+    assert max(ages) <= 65
+    scene.clock.advance(600)  # nobody ran the job
+    two.taken_over()
+    count = len(scene.github.queries)
+    for _ in range(5):
+        two.both()
+    assert scene.operations()[count:].count("reconcile") == 2  # each at once, and not again before its minute
 
 
 def lost(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -314,6 +369,38 @@ def test_an_event_the_reconciliation_answered_meanwhile_is_not_read_again(two: T
     assert scene.operations()[count:] == ["pull", "pull"]
 
 
+@pytest.mark.parametrize("stale", [False, True], ids=["read_by_the_job", "answered_by_the_other_reader"])
+def test_the_job_reads_a_red_ci_that_rests_on_a_superseded_run(two: Two, stale: bool) -> None:
+    """The row differs from GitHub's listing in nothing but the superseded run, so the look before the read
+    (`Reader._answered`) must judge it as the reconciliation did. Where the hub's reader owned the read and GitHub gave
+    it an answer that still names the new run unfinished, the job reads once more in its next reconciliation."""
+    scene, repo = two.scene, two.scene.repo()
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.contexts, pull.rollup = [FAIL_21, LEFT], "FAILURE"
+    for _ in range(4):
+        two.both()
+    delivered(scene, pull.head_sha, 22, "success")
+    heavy_facts(scene, pull.head_sha)
+    passed, count = ran(22, "SUCCESS"), len(scene.github.queries)
+    if stale:
+        pull.contexts = [passed | {"status": "IN_PROGRESS", "conclusion": None, "completedAt": None}, LEFT]
+        name = (f"{repo.id}:11",)
+        assert scene.one(reader.OWN, *name) == (True,)
+        scene.clock.advance(60)
+        reconciler.reconcile(scene.context)
+        assert scene.one(reader.DISOWN, *name) == (True,)
+        scene.queue.enqueue(Key.pull(repo.id, 11), "check")
+        scene.run(1)
+        scene.clock.advance(1)
+        reconciler.reconcile(scene.context)
+        assert (scene.pull(11, "ci"), reads_of_11(scene, count)) == (("pending",), 1)
+    pull.contexts = [passed, LEFT]
+    for _ in range(4):
+        scene.clock.advance(60)
+        reconciler.reconcile(scene.context)
+        assert (scene.pull(11, "ci"), reads_of_11(scene, count)) == (("success",), 1 + stale)
+
+
 def test_only_the_later_of_two_readers_asks_again_for_a_merge_state(two: Two) -> None:
     """GitHub still computes when both have asked: the one that asked last goes on, the other's tries end."""
     scene = two.scene
@@ -430,6 +517,60 @@ def intervals(scene: Scene, second: Callable[[], None]) -> tuple[int, int]:
     return found[0], found[1]
 
 
+@pytest.mark.parametrize("held", [False, True])
+def test_a_process_that_takes_the_job_back_goes_on_where_the_other_one_stood(two: Two, held: bool) -> None:
+    """ADR-4716 section 3: the same process, with its memory, after another one ran the job for some minutes; also where
+    a hold of GitHub ended its last pass. Red before: it went by its own old due times, so it read the list at once and
+    again in the next pass."""
+    scene, first = two.scene, two.job
+    for _ in range(80):
+        two.both()
+    first.was_held = held
+    two.taken_over()
+    for _ in range(150):
+        two.both()
+    [marked] = scene.one("SELECT reconciled_at FROM hub.core_repo WHERE full_name = %s", NAME)
+    due = marked + timedelta(seconds=60)
+    assert due - scene.clock() > timedelta(seconds=5)
+    two.taken_back(first)
+    count = len(scene.github.queries)
+    while scene.clock() < due:
+        two.both()
+    assert lists(scene, count) == 0
+    for _ in range(59):
+        two.both()
+    assert lists(scene, count) == 1
+
+
+def test_a_process_that_takes_the_job_back_after_a_standstill_reads_each_repository_once(two: Two) -> None:
+    """Nobody ran the job meanwhile: everything is overdue. Red before: each was read at once and in the next pass."""
+    scene = two.scene
+    for _ in range(80):
+        two.both()
+    scene.clock.advance(600)
+    two.taken_back(two.job)
+    count = len(scene.github.queries)
+    for _ in range(5):
+        two.both()
+    assert scene.operations()[count:].count("reconcile") == 2
+
+
+@pytest.mark.parametrize("completes", [True, False])
+def test_a_duty_lost_and_taken_every_second_costs_no_request(
+    two: Two, monkeypatch: pytest.MonkeyPatch, completes: bool
+) -> None:
+    """Each of the two repositories is read twice in two minutes, as without a loss, also where no reconciliation comes
+    to its end and the database names none."""
+    scene = two.scene
+    if not completes:
+        monkeypatch.setattr(two.job, "_listed_all", lambda *_args: None)
+    for _ in range(120):
+        two.taken_back(two.job)
+        reconciler.reconcile(scene.context)
+        scene.clock.advance(1)
+    assert (lists(scene, 0), scene.operations().count("reconcile")) == (2, 4)
+
+
 @pytest.mark.parametrize(("event", "asked"), [(False, 1), (True, 2)])
 def test_the_one_reader_asked_once_an_interval_and_once_for_an_event(scene: Scene, event: bool, asked: int) -> None:
     """What the reconciliation cost in the job `pulls.read`, for an unchanged repository of one page: the measure of the
@@ -482,6 +623,274 @@ def test_an_unchanged_repository_costs_no_more_list_requests_than_before(
     assert (job.dropped, job.repeated) == ({}, set())
 
 
+class Slow:
+    """The job's reconciliation is dropped for a later one, of the hub's reader or, with `pool`, of the job of a second
+    process. That one found a pull request no event had brought, and its read of it takes until `read` is set."""
+
+    def __init__(self, two: Two, monkeypatch: pytest.MonkeyPatch, pool: Any) -> None:
+        scene, self.two, self.read, self.runs = two.scene, two, False, True
+        self.repo, self.context, self.reading = scene.repo(), scene.context, scene.reader
+        self.apart = pool is not None
+        if self.apart:
+            self.context = SimpleNamespace(**{**vars(scene.context), "pool": pool})
+            self.reading = Reconciler(scene.reader.app, queue=DirtyQueue(clock=scene.now), beside=True)
+            # it only ends what it began: no reconciliation of its own comes due
+            self.reading.due = dict.fromkeys((self.repo.id, scene.repo(DOCS_NAME).id), float("inf"))
+        read_owned = self.reading._read_owned
+
+        async def slowly(*args: Any) -> bool:
+            return self.read and await read_owned(*args)
+
+        monkeypatch.setattr(self.reading, "_read_owned", slowly)
+        for _ in range(4):
+            two.both()
+        scene.clock.advance(56)
+        change(scene, 12, "Found by the later one", event=False)
+        overtake(two, monkeypatch, self._later)
+        self.count = len(scene.github.queries)
+
+    def _later(self) -> None:
+        self.two.scene.clock.advance(1)
+        self.reading.loop.run_until_complete(self.reading.reconcile(self.context, self.repo))
+
+    def second(self) -> None:
+        """One second of the job, and of the later one's reader while it runs."""
+        scene = self.two.scene
+        reconciler.reconcile(scene.context)
+        scene.clock.advance(0.5)
+        if self.runs:
+            self.reading.turn(self.context)
+        scene.clock.advance(0.5)
+
+    def asked(self, seconds: int = 0) -> int:
+        """The list requests of the repository since the drop, after so many more seconds."""
+        for _ in range(seconds):
+            self.second()
+        return lists(self.two.scene, self.count)
+
+
+@pytest.fixture(params=["one_process", "two_processes"])
+def slow(
+    two: Two, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> Iterator[Slow]:
+    beside = open_pool(parse_connection_string(migrated_db.writer_url), min_size=1, max_size=4)
+    found = Slow(two, monkeypatch, beside if request.param == "two_processes" else None)
+    try:
+        yield found
+    finally:
+        found.reading.under_way.release()
+        found.reading.loop.run_until_complete(found.reading.loop.shutdown_default_executor())
+        beside.close()
+
+
+@pytest.mark.parametrize("marks_after", [35, 90])
+def test_a_slow_reconciliation_is_not_repeated_while_it_is_alive(slow: Slow, marks_after: int) -> None:
+    """The later one is successful and only slow: it completes after `COVERED_SECONDS`, or even after the period. Two
+    list requests in the interval of the drop, its own and the dropped one, and one in the next."""
+    end = slow.two.scene.clock() + timedelta(seconds=marks_after)
+
+    def second() -> None:
+        slow.read = slow.two.scene.clock() >= end
+        slow.second()
+
+    assert intervals(slow.two.scene, second) == (2, 1)
+    assert slow.two.scene.pull(12, "title") == ("Found by the later one",)
+    assert (slow.reading.reconciling, slow.two.job.dropped, slow.two.job.repeated) == ({}, {}, set())
+
+
+def backend(slow: Slow) -> int:
+    """The database's process of the session that holds the later one's locks."""
+    return int(slow.reading.under_way.session.info.backend_pid)
+
+
+@pytest.mark.parametrize("ends", ["held", "crashed", "failed", "refused"])
+def test_a_slow_reconciliation_that_ends_without_its_mark_is_repeated_in_the_next_pass(
+    slow: Slow, monkeypatch: pytest.MonkeyPatch, ends: str
+) -> None:
+    """A hold cleared it, its process is gone with its session, its read failed, or GitHub refused it the repository.
+    Until then it is alive, long after `COVERED_SECONDS`; from then on the next pass asks once."""
+    scene, job, reading, repo = slow.two.scene, slow.two.job, slow.reading, slow.repo
+    assert slow.asked(40) == 2
+    assert (set(job.dropped), reading.under_way.held) == ({repo.id}, {repo.id})
+
+    async def end(*_args: Any) -> bool:
+        if ends == "held":
+            raise reader.Held
+        if ends == "failed":
+            raise GitHubAppError("unavailable", 502)
+        reading.reconciling.pop(repo.id)
+        with transaction(scene.context.pool) as connection:
+            return store.set_read_error(connection, repo, "forbidden", scene.clock())
+
+    if ends == "crashed":
+        assert scene.one("SELECT pg_terminate_backend(%s, 10000)", backend(slow)) == (True,)
+    else:
+        slow.read = True
+        monkeypatch.setattr(reading, "_read_owned" if ends == "held" else "_read", end)
+        reading.turn(slow.context)
+        assert (reading.reconciling, reading.under_way.held, reading.under_way.session) == ({}, set(), None)
+    slow.runs = False
+    assert slow.asked() == 2
+    assert slow.asked(1) == 3
+    assert slow.asked(5) == 3
+    assert (job.dropped, job.repeated) == ({}, set())
+    assert scene.pull(12, "title") == ("Found by the later one",)
+
+
+def test_a_broken_session_stops_no_reader_and_its_locks_are_taken_again(
+    slow: Slow, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The database ended the session that holds the later one's locks, and not its reader: it goes on, says again what
+    it reconciles before the job asks, and completes."""
+    assert slow.asked(10) == 2
+    broken = backend(slow)
+    assert slow.two.scene.one("SELECT pg_terminate_backend(%s, 10000)", broken) == (True,)
+    assert slow.asked(30) == 2
+    assert "the session of the reconciliations under way broke" in caplog.text
+    assert slow.reading.under_way.held == {slow.repo.id}
+    assert backend(slow) != broken
+    slow.read = True
+    assert slow.asked(5) == 2
+    assert (slow.reading.reconciling, slow.two.job.dropped) == ({}, {})
+    assert slow.reading.under_way.session is None
+
+
+def test_a_reader_without_its_lock_reads_and_the_dropped_reconciliation_is_repeated(
+    slow: Slow, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """No connection is free for the later one's locks: it reads and completes all the same. Nobody can tell that it is
+    alive, so the dropped one is repeated after `COVERED_SECONDS`, never left alone."""
+
+    def none_free(*_args: Any, **_kwargs: Any) -> Any:
+        raise psycopg.OperationalError("no connection is free")
+
+    keep, full = slow.reading.under_way.keep, SimpleNamespace(getconn=none_free)
+    monkeypatch.setattr(slow.reading.under_way, "keep", lambda _pool, wanted: keep(full, wanted))
+    assert slow.asked(int(reader.COVERED_SECONDS)) == 2
+    assert slow.asked(2) == 3
+    assert "repositories are read without their locks" in caplog.text
+    slow.read = True
+    assert slow.asked(3) == 3
+    assert slow.reading.reconciling == {}
+    assert slow.two.scene.pull(12, "title") == ("Found by the later one",)
+
+
+def test_a_mark_written_between_the_two_looks_is_seen(two: Two, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The later one completes and gives its lock back after the first look at the row: the second look finds its mark,
+    and GitHub is not asked again."""
+    scene, job, repo = two.scene, two.job, two.scene.repo()
+    two.both()
+    now = scene.clock()
+    job.dropped[repo.id] = reader.Dropped(now, now - timedelta(seconds=reader.COVERED_SECONDS))
+    abandoned = underway.abandoned
+
+    def completes(connection: Any, repo_id: UUID) -> bool:
+        with scene.writer.transaction():
+            store.write_reconciled(scene.writer, repo, now)
+        return abandoned(connection, repo_id)
+
+    monkeypatch.setattr(underway, "abandoned", completes)
+    due = job.due[repo.id]
+    job._judge_dropped(scene.context, now.timestamp())
+    assert (job.dropped, job.repeated, job.due[repo.id]) == ({}, set(), due)
+
+
+def free(scene: Scene, repo: store.Repo) -> bool:
+    with transaction(scene.context.pool) as connection:
+        return underway.abandoned(connection, repo.id)
+
+
+def test_a_repository_is_abandoned_once_no_reader_holds_its_lock(two: Two) -> None:
+    """Two readers reconcile it at once, over one connection each however many repositories they read; the first that
+    ends leaves the other one alive."""
+    scene, repo, docs = two.scene, two.scene.repo(), two.scene.repo(DOCS_NAME)
+    first, second, pool = underway.UnderWay(), underway.UnderWay(), scene.context.pool
+    try:
+        first.keep(pool, {repo.id, docs.id})
+        session = first.session
+        second.keep(pool, {repo.id})
+        assert (free(scene, repo), free(scene, docs)) == (False, False)
+        first.keep(pool, {repo.id})
+        assert first.session is session
+        assert (free(scene, repo), free(scene, docs)) == (False, True)
+        first.release()
+        assert free(scene, repo) is False
+    finally:
+        first.release()
+        second.release()
+    assert (first.session, second.session, free(scene, repo)) == (None, None, True)
+
+
+def test_a_lock_that_is_not_granted_in_time_is_taken_with_the_next_look(
+    two: Two, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A question of another reader stands in the way for longer than `LOCK_TIMEOUT`."""
+    scene, repo, held = two.scene, two.scene.repo(), underway.UnderWay()
+    try:
+        with scene.writer.transaction():
+            assert underway.abandoned(scene.writer, repo.id)
+            held.keep(scene.context.pool, {repo.id})
+            assert (held.held, held.session) == (set(), None)
+        assert "is read without its lock" in caplog.text
+        held.keep(scene.context.pool, {repo.id})
+        assert held.held == {repo.id}
+    finally:
+        held.release()
+
+
+def test_a_lock_that_cannot_be_given_back_ends_with_its_session(two: Two) -> None:
+    """The session does not hold what it should: it is closed, and what is still under way is held by a new one."""
+    scene, repo, docs, held = two.scene, two.scene.repo(), two.scene.repo(DOCS_NAME), underway.UnderWay()
+    pool = scene.context.pool
+    try:
+        held.keep(pool, {repo.id, docs.id})
+        broken = held.session
+        broken.execute("SELECT pg_advisory_unlock_all()")
+        broken.commit()
+        held.keep(pool, {repo.id})
+        assert broken.closed
+        assert held.held == {repo.id}
+        assert free(scene, repo) is False
+    finally:
+        held.release()
+
+
+def test_a_reconciliation_nobody_will_complete_holds_no_lock(two: Two) -> None:
+    """A full queue refused the pull request it found, so this reader never reads it: no other reader waits for it."""
+    scene, reading, repo = two.scene, two.scene.reader, two.scene.repo()
+    for _ in range(4):
+        two.both()
+    reading.queue = DirtyQueue(bound=1, clock=scene.now)
+    reading.queue.enqueue(Key.pull(repo.id, 99), "comment")
+    change(scene, 12, "Refused by the queue", event=False)
+    reading.loop.run_until_complete(reading.reconcile(scene.context, repo))
+    assert reading.reconciling[repo.id].keys == {Key.pull(repo.id, 12)}
+    assert (reading.under_way.held, reading.under_way.session) == (set(), None)
+
+
+def test_a_reader_that_halts_gives_its_locks_back_and_takes_them_again_with_its_next_pass(two: Two) -> None:
+    """The lane of the job halts (`Job.on_halt`), or the hub's own reader reconciles alone from now on."""
+    scene, job, repo = two.scene, two.job, two.scene.repo()
+    for _ in range(4):
+        two.both()
+    for reading in (job, scene.reader):
+        change(scene, 12, f"Found {id(reading)}", event=False)
+        reading.loop.run_until_complete(reading.reconcile(scene.context, repo))
+        assert reading.under_way.held == {repo.id}
+    assert reconciler.JOB.on_halt is reconciler.rest
+    reconciler.rest()
+    assert (job.under_way.held, set(job.reconciling)) == (set(), {repo.id})
+    job._say_under_way(scene.context)
+    assert job.under_way.held == {repo.id}
+    reconciler.reset()
+    assert job.under_way.held == set()
+    reconciler.rest()  # there is none any more
+    reader.set_apart(False)
+    assert (scene.reader.under_way.held, free(scene, repo)) == (set(), True)
+    scene.reader._say_under_way(scene.context)
+    assert scene.reader.under_way.held == set()
+
+
 def test_a_dropped_reconciliation_waits_for_what_the_later_one_found(two: Two, monkeypatch: pytest.MonkeyPatch) -> None:
     """The later one found a difference no event had brought and has not read it yet: it is neither lost nor is the list
     read again for it."""
@@ -506,6 +915,38 @@ def test_a_dropped_reconciliation_waits_for_what_the_later_one_found(two: Two, m
     assert scene.pull(12, "title") == ("Found by the later one",)
     reconciler.reconcile(scene.context)
     assert (lists(scene, count), job.dropped, job.repeated) == (2, {}, set())
+
+
+@pytest.mark.parametrize("completes", [True, False])
+def test_a_new_holder_repeats_a_dropped_reconciliation_only_where_the_later_one_did_not_complete(
+    two: Two, monkeypatch: pytest.MonkeyPatch, completes: bool
+) -> None:
+    """What the last holder remembered of it ended with its process. The mark of the later one says enough: with it the
+    repository is due a period after that one began, without it at once."""
+    scene, repo, reading = two.scene, two.scene.repo(), two.scene.reader
+    for _ in range(4):
+        two.both()
+    scene.clock.advance(56)
+
+    def later() -> None:
+        scene.clock.advance(1)
+        reading.loop.run_until_complete(reading.reconcile(scene.context, repo))
+
+    if not completes:
+        monkeypatch.setattr(reading, "_listed_all", lambda *_args: None)
+    overtake(two, monkeypatch, later)
+    count = len(scene.github.queries)
+    reconciler.reconcile(scene.context)
+    assert (lists(scene, count), set(two.job.dropped)) == (2, {repo.id})
+    two.taken_over()
+    two.both()
+    assert lists(scene, count) == (2 if completes else 3)
+    for _ in range(58):
+        two.both()
+    assert lists(scene, count) == (2 if completes else 3)
+    for _ in range(3):
+        two.both()
+    assert lists(scene, count) == (3 if completes else 4)
 
 
 @pytest.mark.parametrize("drops", [1, 2])

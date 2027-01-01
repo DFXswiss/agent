@@ -1085,6 +1085,19 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "request still merges as before (`agent-platform pr show <pull>` shows its auto-merge), and run the command "
         "again once they are switched on."
     ),
+    ("hub_refused", "merge_release_not_core"): (
+        "Only a pull request of a repository the hub coordinates for the organization takes a release to merge after "
+        "Review 1; nothing was changed. `agent-platform repo overview --org <org_id> --summary` lists these "
+        "repositories."
+    ),
+    ("hub_refused", "merge_release_release_pull"): (
+        "A release pull request always waits for both reviews, so it takes no release to merge after Review 1; "
+        "nothing was changed."
+    ),
+    ("hub_refused", "merge_release_release_base"): (
+        "A pull request into staging or main always waits for both reviews, so it takes no release to merge after "
+        "Review 1; nothing was changed."
+    ),
     ("hub_refused", "ci_start_action_off"): (
         "Starting light checks as a platform action is switched off on this hub, or the hub does not have it yet; "
         "nothing was sent. It is switched per environment by the platform, not by a setting of yours: a person with "

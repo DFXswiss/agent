@@ -55,6 +55,9 @@ READER = {
     "automerge/heads.py": "the heads the platform's writes published (ADR-695, addendum of 2026-12-29): kept for every"
     " listed repository, also an overview-only one, so one that is coordinated later still knows who wrote its"
     " branches; the merge owner's exemption that reads them asks `coordinated` itself (`owners.holds`)",
+    "pulls/device_writer.py": "the company account that writes a repository for a device (HOT-33 points 11 to 16): the"
+    " same in every repository, and what the reader keeps of every listed one, also an overview-only one, says where a"
+    " branch is. It decides no coordination",
 }
 """The modules that take every listed repository on purpose, with their reason."""
 

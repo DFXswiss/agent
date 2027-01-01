@@ -62,6 +62,7 @@ def test_the_causes_are_the_words_of_the_audit() -> None:
 def test_every_kept_pull_request_counts_by_its_cause_while_its_task_is_led(ops: Ops) -> None:
     """The newest pull request of a task and those kept beside it; a named wait counts nothing, and neither does a task
     without a state, one that is closed or one whose mode is off."""
+    lead(ops.desk)
     first, _ = _on(ops)
     second, _ = _on(ops)
     assert _counts(ops) == NONE  # no state yet
@@ -85,6 +86,7 @@ def test_a_failure_counts_once_it_is_shown_and_beside_every_other_cause(ops: Ops
     """Every key of a failure counts once from `failing.LIMIT` on - a pull request, the newest one without a name and
     the whole task -, a silent pull request that also fails counts for both causes, and what is not in its form counts
     nothing and stops no count."""
+    lead(ops.desk)
     task, _ = _on(ops)
     shown = {"count": failing.LIMIT, "error": "KeyError", "since": "2026-12-31T08:00:00.000Z"}
     silent = {"step": "observe", "wait_reason": machine.SILENT}
@@ -100,6 +102,32 @@ def test_a_failure_counts_once_it_is_shown_and_beside_every_other_cause(ops: Ops
     assert _counts(ops) == {**NONE, "step_failed": 1}
     _keep(ops, task, {failing.FAILED: "no object"})
     assert _counts(ops) == NONE
+
+
+def test_the_end_of_the_leading_ends_the_counts_without_a_later_sweep(ops: Ops, tmp_path: Path) -> None:
+    """The mode stays on when the hub stops leading the workgroup, and no sweep has changed the kept states yet: they
+    count nothing any more, neither the newest pull request nor one kept beside it. A failed decision still counts, as
+    for every task in the mode. Red before: the old states kept the alert on."""
+    task, _ = _on(ops)
+    now = _now(ops)
+    shown = {"count": failing.LIMIT, "error": "KeyError", "since": "2026-12-31T08:00:00.000Z"}
+    state = {
+        "step": "observe",
+        "wait_reason": machine.SILENT,
+        "late": machine.SILENT,
+        store.OTHERS: {"invented-org/invented-core#2": {"step": "review_2", "late": machine.LIGHT_MISSING}},
+        failing.FAILED: {failing.SHARED: shown},
+    }
+    _keep(ops, task, state)
+    assert _counts(ops) == {**NONE, "step_failed": 1}  # a workgroup without the setting is not led either
+    lead(ops.desk)
+    every = {"silent": 1, "review_late": 1, "light_late": 1, "step_failed": 1}
+    assert _written(ops, tmp_path, now) == standstill.lines(every)[2:]
+    lead(ops.desk, enabled=False)
+    assert _driver(ops, task) == state
+    assert _written(ops, tmp_path, now) == standstill.lines({"step_failed": 1})[2:]
+    lead(ops.desk)
+    assert _counts(ops) == every
 
 
 def test_a_late_start_reaches_the_textfile_and_leaves_it_with_its_end(ops: Ops, tmp_path: Path) -> None:

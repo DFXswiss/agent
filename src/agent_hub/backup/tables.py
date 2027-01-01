@@ -610,6 +610,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_branch_rule", "org_id IS NULL OR org_id = %(org)s", seeded=True),
     # whose finished pull requests the hub merges at once (ADR-695, addendum of 2026-12-28)
     TableRule("org_merge_owner", "org_id = %(org)s"),
+    TableRule("core_pull_merge_release", "org_id = %(org)s"),
+    TableRule("task_merge_release", "org_id = %(org)s"),
     # the heads the platform's writes published, for the merge owner's exemption (ADR-695, addendum of 2026-12-29);
     # append-only: the writer may select and insert, never update or delete, so the rebuild does not lock it
     TableRule("core_head_write", "org_id = %(org)s", append_only=True),
@@ -985,6 +987,11 @@ EXCLUDED: Mapping[str, str] = {
         " 20261229140500_pull_figures), derived: the restored hub's job coordinator.next_steps works it out"
         " again within seconds"
     ),
+    "core_pull_merge_after": (
+        "by which level Review 2 follows the merge of each core pull request as its page shows it (migration"
+        " 20261231233800_merge_after_stored), derived: the restored hub's job coordinator.next_steps works it out again"
+        " within seconds"
+    ),
     "core_pull_wait": (
         "what the next step of an open pull request waits for and since when the guard sees it (migration"
         " 20261231071500_core_pull_order_limit), derived: the first pass of the restored hub's job openpulls.sweep"
@@ -1007,6 +1014,11 @@ EXCLUDED: Mapping[str, str] = {
     "core_pull_figure": (
         "the figures of the page Pull Requests (migration 20261229140500_pull_figures), derived: the restored hub's job"
         " coordinator.next_steps counts them again within seconds"
+    ),
+    "core_pull_person_figure": (
+        "those figures per responsible person over the workgroups a member reads (migration"
+        " 20261231092500_pull_person_figures), derived: the restored hub's job coordinator.next_steps counts them"
+        " again within seconds"
     ),
     "core_pull_open_slot": (
         "the slots of the chart of open pull requests (migration 20261229140500_pull_figures), derived: the restored"
@@ -1224,6 +1236,11 @@ EXCLUDED: Mapping[str, str] = {
         "the place of the round of the job workflows.moves over every topic (migration 20261223205700_topic_move), a"
         " position of the hub's job: no org's data; no row starts the round at the first topic, so a restored hub"
         " goes round every topic again"
+    ),
+    "step_wake_cursor": (
+        "up to which transition the job notifications.wake_steps looked for the ends of subagents nobody told"
+        " (migration 20270101012500_step_wake_ends), a position of the hub's job: no org's data; without a row the job"
+        " looks back an hour, so a restored hub does"
     ),
     "access_pending": (
         "runtime state: the open model access decisions the hub makes right after the answers of the changes that left"
