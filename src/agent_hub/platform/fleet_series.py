@@ -4,7 +4,7 @@
 (`device_series`) read only the steps the background pass stored (`agent_hub.platform.fleet_steps`,
 `hub.fleet_platform_step`, `hub.fleet_device_step`): nothing is aggregated in a request. A request reads the cursor
 of the pass and at most 360 rows of one step length by their primary key - two or three statements, each within the
-bound of 100 ms for every call (ADR-1191).
+maximum of its call (ADR-1191).
 
 **The window** is that of the capacity charts (`agent_hub.monitoring.capacity.parse_window`, ranges `1h`, `5h`,
 `24h`, `7d`, `30d`, `90d`; a missing or unknown `range` is `400 request_invalid` at `/range`): `[from, to)` in steps

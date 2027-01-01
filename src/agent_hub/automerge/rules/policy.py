@@ -42,6 +42,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from agent_hub.automerge.rules.checks import github_id
 from agent_hub.automerge.rules.read import GitHubRead, is_holding
 from agent_hub.pulls.github_app import GitHubAppError
 
@@ -486,7 +487,7 @@ async def approval_state(read: GitHubRead, repo: str, head: str, policy: Policy)
         ident = run.get("id")
         if run.get("name") != policy.check_name or type(app_id) is not int or app_id != policy.check_app_id:
             continue
-        if type(ident) is not int:
+        if github_id(ident) is None:  # the hub's one rule for an ID: one too large would stand as the newest
             return "failure"
         if newest is None or ident > newest["id"]:
             newest = run

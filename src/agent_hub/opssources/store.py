@@ -30,6 +30,8 @@ from psycopg.types.json import Jsonb
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
+from agent_hub.jobs import wake
+from agent_hub.ops import SOURCES_JOB
 from agent_hub.stream.publish import Audience, publish
 
 HUB_ENV, LIVE_TESTS = "hub_env", "live_tests"
@@ -246,7 +248,13 @@ def readers(connection: Any) -> list[UUID]:
     return [row[0] for row in rows]
 
 
-def announce(users: Iterable[UUID]) -> None:
-    """Tell the open pages of these people to read the list again (after the commit); the frame names nothing."""
+def announce(users: Iterable[UUID] | None) -> None:
+    """Tell the open pages of these people to read the list again (after the commit); the frame names nothing. None says
+    that nothing was stored: nobody is told and no job is woken. The line of a source on the operations page follows
+    from the same rows, so its job is woken with them (ADR-4753), also without anybody to tell: what its timed pass
+    finds first counts as a lost wake (`agent_hub.ops.watch`)."""
+    if users is None:
+        return
     for user in users:
         publish(Audience("user", user), FRAME, {})
+    wake(SOURCES_JOB)

@@ -20,6 +20,9 @@ protected path.
   `--person <user> --repo <owner/name> [--base <branch>] [--until <time>]` an admin sets one (`POST`), with `--end <id>`
   ends one (`POST .../{id}/end`). The hub merges every covered pull request once its conditions hold; a session never
   sets an order and never merges.
+- `pr merge-after --pr <pull> [review1|inherit]` and `task merge-after --task <task> [review1|inherit]`: whether an
+  admin released the pull request, or every pull request of the task, to merge after a clean Review 1; with a value an
+  admin sets it (`agent_platform.mergeafter`, ADR-1153).
 """
 
 from __future__ import annotations
@@ -27,17 +30,19 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from agent_platform import pulls, tasks, weblinks
+from agent_platform import mergeafter, pulls, tasks, weblinks
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org
+from agent_platform.pullstate import Hub
 from agent_runner.crypto.ids import is_uuid7
 
 MODE = "auto_merge"
 RELEASE_KEYS = frozenset({"enabled", "identity_id", "set_by", "set_at"})
+AFTER_HELP = "review1 (release it) or inherit (take it back: the next level decides); without it: shown"
 
 
 def with_auto_merge(modes: list[str] | None, auto_merge: bool) -> list[str] | None:
@@ -213,6 +218,35 @@ def wg_merge_orders(
     return {"wg_id": wg, "orders": [_order(entry) for entry in found], "cut": answer["cut"]}
 
 
+def pr_merge_after(account: Account, ref: str, setting: str | None, org: str | None = None) -> dict[str, Any]:
+    """The release of one pull request, shown or set (`agent_platform.mergeafter`)."""
+    repo, number = pulls.parse_ref(ref)
+    mine = [str(item.get("org_id")) for item in account.me().get("orgs", []) if isinstance(item, dict)]
+    if org is not None:
+        org = uuid_argument(org)
+        mine = [found for found in mine if found == org]
+    if not mine:
+        raise PlatformError("no_org")
+    hub = Hub(account)
+    place = mine[0] if len(mine) == 1 else next((o for o in mine if repo.lower() in hub.repos(o)), mine[0])
+    answer = mergeafter.of_pull(account, place, repo, number, setting)
+    return {"org_id": place, "merge_release": answer, "line": mergeafter.line(answer)}
+
+
+def task_merge_after(account: Account, task: str, setting: str | None) -> dict[str, Any]:
+    """The release of one task, shown or set (`agent_platform.mergeafter`)."""
+    answer = mergeafter.of_task(account, uuid_argument(task), setting)
+    return {"merge_release": answer, "line": mergeafter.task_line(answer)}
+
+
+def _pr_after(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return pr_merge_after(account, args.pr, args.setting, args.org)
+
+
+def _task_after(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return task_merge_after(account, args.task, args.setting)
+
+
 def _orders(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     return wg_merge_orders(
         account, args.wg, person=args.person, repo=args.repo, base=args.base, until=args.until, end=args.end
@@ -252,6 +286,36 @@ def register(tree: Tree) -> None:
     sub.add_argument("--approvals", type=int, help="extra condition: GitHub approvals of the head (0-10)")
     sub.add_argument("--check", action="append", help="extra condition: a check or status that must pass, repeatable")
     sub.add_argument("--quiet-minutes", type=int, help="extra condition: minutes since the last push (0-1440)")
+    sub = tree.command(
+        group,
+        "merge-after",
+        _pr_after,
+        "whether this pull request merges after a clean Review 1 with Review 2 following the merge, and by whose word:"
+        " shown, released (review1) or taken back (inherit) by an admin of the organization; never into staging or"
+        " main",
+        writes=True,
+        example="agent-platform pr merge-after --pr <owner>/<name>#<n> review1",
+        words="merge freigeben freigabe release review 1 ohne review 2 warten einzelner pullrequest admin inherit"
+        " zurücknehmen",
+        then="agent-platform pr show <owner>/<name>#<n>",
+    )
+    sub.add_argument("setting", nargs="?", choices=mergeafter.SETTINGS, help=AFTER_HELP)
+    sub.add_argument("--pr", required=True, help=pulls.PULL_HELP)
+    sub.add_argument("--org", help="the organization (default: the first of yours whose hub keeps the repository)")
+    sub = tree.command(
+        tree.group("task", "tasks (sealed and opened on this computer)"),
+        "merge-after",
+        _task_after,
+        "whether every pull request of the task merges after a clean Review 1 with Review 2 following the merge: shown,"
+        " released (review1) or taken back (inherit) by an admin of the organization",
+        writes=True,
+        example="agent-platform task merge-after --task <task_id> review1",
+        words="merge freigeben freigabe release review 1 ohne review 2 warten aufgabe alle pullrequests admin inherit"
+        " zurücknehmen",
+        then="agent-platform pr list --task <task_id>",
+    )
+    sub.add_argument("setting", nargs="?", choices=mergeafter.SETTINGS, help=AFTER_HELP)
+    sub.add_argument("--task", required=True, help="the task whose pull requests it holds for, now and later")
     group = tree.group("wg", "workgroups")
     sub = tree.command(
         group,

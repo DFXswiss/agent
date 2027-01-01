@@ -1,6 +1,6 @@
 """ADR-1191 for ADR-1316 work package P8, first slice (`agent_hub.tasks.hub_outcomes`, the job
 `contexts.pr_outcomes_compare`): every statement of a pass, and every window's transaction with its commit, stays below
-100 ms at a volume like production's.
+the maximum at a volume like production's.
 
 The volume is that of `test_pr_watch_pull_timing.py` (the core pull requests' timing seed of 50 repositories with 1,000
 pull requests each and about 303,000 task links, the 6,050 watch rows of the workgroup, `reasons_timing.prepare`), with
@@ -29,7 +29,7 @@ import psycopg
 import pytest
 
 from agent_hub.tasks import hub_outcomes
-from tests.platform.hub.automerge.reasons_timing import BOUND_SECONDS, SEEDED, prepare
+from tests.platform.hub.automerge.reasons_timing import BOUND_SECONDS, REPO, SEEDED, prepare
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_watch_pull_timing import JOIN
@@ -106,7 +106,7 @@ def _pass(migrated_db: HubDatabase, now: Any, *, generic: bool, took: dict[str, 
 
 
 @pytest.mark.timing
-def test_every_statement_of_a_compare_pass_stays_below_100_ms(
+def test_every_statement_of_a_compare_pass_stays_below_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -114,7 +114,7 @@ def test_every_statement_of_a_compare_pass_stays_below_100_ms(
 ) -> None:
     prepare(checkpoints, owner, monkeypatch)
     hub, scene = checkpoints.outbox.hub, checkpoints.scene
-    values = {"org": str(scene.org), "wg": str(checkpoints.outbox.desk.wg)}
+    values = {"org": str(scene.org), "wg": str(checkpoints.outbox.desk.wg), "repo": REPO}
     _run(JOIN, owner, values)
     _run(ENDS, owner, values)
     [(watched,)] = owner.execute("SELECT count(*) FROM hub.pr_link_watch").fetchall()

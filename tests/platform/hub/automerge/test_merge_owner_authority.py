@@ -25,11 +25,12 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import heads
+from agent_hub.automerge import asked, heads
 from agent_hub.merging import executor, policy
 from agent_hub.merging.policy import Assessment, Pinned, Written
 from tests.platform.hub.automerge.support import NUMBER, creation
@@ -743,6 +744,39 @@ def test_s4_a_sign_during_the_token_renewal_stops_the_send(checkpoints: Checkpoi
     else:
         assert writer.sent == [], f"the merge was sent after {how} during the token's renewal"
         assert request_row(checkpoints) == ("queued", "owner_changed", False)
+
+
+@pytest.mark.parametrize("found", ["before the write", "right before the send", "in the merge queue"])
+def test_an_old_read_the_executor_finds_first_is_asked_for_at_once(checkpoints: Checkpoints, found: str) -> None:
+    """Review 1 of #4556 (ADR-1153; KONZEPT E-105): where the executor itself finds that the newest kept read of the
+    default branch got too old, the stored answers "by which level Review 2 follows the merge" of that repository are
+    asked for with its commit. Red before: it dropped which repositories it had marked, so they waited for the safety
+    net."""
+    handed(checkpoints)
+    repo = UUID(str(pull_of(checkpoints)[0]))
+
+    def aged(seconds: float = heads.MAX_AGE_S + 1) -> None:
+        asked.ASKED.clear()
+        checkpoints.outbox.hub.clock.advance(seconds)
+
+    if found == "before the write":
+        # the read gets too old within the claim: an assessment longer than it (`LEASE_SECONDS`) would lose the request
+        last = executor.LEASE_SECONDS / 2
+        aged(heads.MAX_AGE_S + 1 - last)
+        run(checkpoints, Owned(during=lambda: aged(last)), Writer())
+    elif found == "right before the send":
+        run(checkpoints, Owned(), Sending(during=aged))
+    else:
+        writer = Writer(answer="enqueued")
+        run(checkpoints, Owned(), writer)
+        aged()
+        run(checkpoints, Owned(), writer)
+        assert len(writer.dequeued) == 1
+    assert request_row(checkpoints) == ("queued", "owner_changed", False)
+    keys = []
+    while (item := asked.ASKED.take()) is not None:
+        keys.append(item[0])
+    assert (asked.REPO, repo) in keys
 
 
 @pytest.mark.parametrize("revoked", [True, False])

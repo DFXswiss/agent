@@ -735,7 +735,9 @@ class StreamService:
         if previous is not None:
             previous.close(POLICY)
         try:
-            if not was_online:
+            if was_online:  # the connection took the place of another one and may name another runner or host
+                await asyncio.to_thread(presence.announce_renewed, device_id)
+            else:
                 await asyncio.to_thread(presence.announce_presence, device_id, True)
             await self._serve(socket, window)
         finally:
@@ -944,9 +946,12 @@ class StreamService:
                 now=arrived,  # a device that reports late is not fresher for it
                 capacity=capacity,
                 states=states,
+                clock=self.context.clock,
             )
             if result.revoked:
                 self._end_relayed(socket.device_id)
+            if result.returned:  # the heartbeat cleared an offline time: the device is announced as after a connect
+                await asyncio.to_thread(presence.announce_presence, socket.device_id, True)
             if result.capacity_changed:
                 await asyncio.to_thread(presence.announce_capacity, socket.device_id)
             return result.current

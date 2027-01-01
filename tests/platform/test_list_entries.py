@@ -60,6 +60,8 @@ class List:
 
     form: Any
     rows = ("a", "b", LONGEST)
+    fixed: tuple[str, ...] = ()
+    """What a row of the file has after the values of the form."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -138,14 +140,15 @@ class Tests(List):
 
 class Times(List):
     form = TIMES
+    fixed = ("500", "")
 
     def first(self) -> None:
-        rows = [times.Row(name, "5.0", at(0)) for name in sorted(self.rows)]
+        rows = [times.Row(name, "5.0", at(0), "", *self.fixed) for name in sorted(self.rows)]
         self.file.write_text(times.text_of(rows), encoding="utf-8")
 
     def renew(self, name: str, minutes: float, *, bad: bool = False) -> None:
         rows = times.held_in(self.file)
-        row = times.Row(name, "150.0" if bad else "7.0", at(minutes), rows[name].ignored_until if bad else "")
+        row = times.Row(name, "650.0" if bad else "7.0", at(minutes), rows[name].ignored_until if bad else "")
         times.save(self.file, list((rows | {name: row}).values()), at(minutes + 1))
 
     def ignore(self, name: str, until: str, minutes: float) -> None:
@@ -512,8 +515,10 @@ def test_an_overrun_holds_its_own_run_alone_however_its_times_are_written(form: 
 def test_a_time_of_the_list_file_in_another_form_is_written_anew(made: List) -> None:
     """The checks read the form with `Z` alone, so the entry that writes it stays, also after another call."""
     content = made.file.read_text(encoding="utf-8")
-    lines = [line + other_form(UNTIL) if line.startswith("a,") else line for line in content.splitlines()]
-    made.file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    [row] = [line for line in content.splitlines() if line.startswith("a,")]
+    cells = row.split(",")
+    cells[len(made.form.never)] = other_form(UNTIL)
+    made.file.write_text(content.replace(row, ",".join(cells)), encoding="utf-8")
     assert made.held()["a"][-1] == other_form(UNTIL)
     made.ignore("a", UNTIL, 10)
     assert made.held()["a"][-1] == UNTIL
@@ -543,8 +548,8 @@ def test_an_overrun_the_list_file_repeats_keeps_its_entry_and_holds_no_newer_fai
     assert made.held()["a"] == ran(30 if not newer else 20, "fail")
 
 
-OVER = "106.2 ms: SELECT 1"
-LONG_OVER = "106.2 ms: SELECT " + ", ".join(f"column_{number}" for number in range(22))
+OVER = "506.2 ms: SELECT 1"
+LONG_OVER = "506.2 ms: SELECT " + ", ".join(f"column_{number}" for number in range(22))
 
 
 @ORDERS
@@ -680,7 +685,7 @@ def test_two_branches_that_set_an_ignored_time_again_merge(made: List, order: tu
 
 def test_a_row_that_came_back_takes_a_later_run_from_the_list_file(made: List) -> None:
     """The measuring run writes its runs into the CSV file, and only that file reaches develop (ADR-3245 point 7)."""
-    form, bad = made.form, {"tests": ran(60, "fail"), "times": ("150.0", ran(60)[0], "")}
+    form, bad = made.form, {"tests": ran(60, "fail"), "times": ("650.0", ran(60)[0], "")}
     kind = "tests" if form is TESTS else "times"
     base = made.held()
     entries.write(form, made.file, base, {name: row for name, row in base.items() if name != "a"}, at(5))
@@ -869,12 +874,13 @@ def test_the_csv_text_of_a_list_keeps_the_columns_no_entry_has() -> None:
 
 
 def test_an_entry_and_a_row_from_before_the_columns_below_the_header_with_them() -> None:
-    """The row is one of the list: its newer run and its ignored time stay, as in a list without the columns."""
+    """The row is one of the list: its newer run and its ignored time stay, as in a list without the columns. Its runs
+    are over the default maximum, which judges a row without one, so none of them takes the ignored time back."""
     header = ",".join((*TIMES.header, *TIMES.fixed)) + "\n"
     newer, until = "2026-12-24T11:00:00.000Z", "2027-01-02T00:00:00Z"
-    entry = {file(120): text(TIMES, **dict.fromkeys("ab", ("150.0", "2026-12-24T09:00:00.000Z", "")))}
-    old = f"a,170.0,{newer},{until}\nb,170.0,2026-12-23T09:00:00.000Z,{until}\nc,0,0\nd,0,0,,500\n"
-    rows = f"c,0,0,,,\na,170.0,{newer},{until},,\nb,150.0,2026-12-24T09:00:00.000Z,{until},,\nd,0,0,,500\n"
+    entry = {file(120): text(TIMES, **dict.fromkeys("ab", ("650.0", "2026-12-24T09:00:00.000Z", "")))}
+    old = f"a,670.0,{newer},{until}\nb,670.0,2026-12-23T09:00:00.000Z,{until}\nc,0,0\nd,0,0,,500\n"
+    rows = f"c,0,0,,,\na,670.0,{newer},{until},,\nb,650.0,2026-12-24T09:00:00.000Z,{until},,\nd,0,0,,500\n"
     assert entries.merged_text(TIMES, header + old, entry) == header + rows  # five fields are none of a row
 
 
@@ -908,7 +914,7 @@ def test_the_list_is_shown_folded_and_given_its_new_rows(tmp_path: Path, capsys:
         assert made.file.read_text(encoding="utf-8") == before
         assert call("--new") == 0
         added = set(made.file.read_text(encoding="utf-8").splitlines()) - set(before.splitlines())
-        assert added == {",".join(("new", *made.form.never))}
+        assert added == {",".join(("new", *made.form.never, *made.fixed))}
         with_new = made.file.read_text(encoding="utf-8")
         earlier = tmp_path / "before.csv"
         earlier.write_text(shown, encoding="utf-8")
@@ -942,7 +948,7 @@ def test_a_log_is_entered_as_one_entry(tmp_path: Path, monkeypatch: pytest.Monke
     line = "2026-12-24T09:00:00.000Z hub.request method=GET route=/a status=200 ms=3.0"
     before = made.file.read_bytes()
     counts = {"a": times.Count("a", 1, 0, at(60))}
-    monkeypatch.setattr(times, "fed", lambda _lines: ({"a": times.Row("a", "3.0", at(60))}, counts, 0))
+    monkeypatch.setattr(times, "fed", lambda _lines, _limits: ({"a": times.Row("a", "3.0", at(60))}, counts, 0))
     assert times.main(["--file", str(made.file)], stdin=io.StringIO(line)) == 0
     assert made.file.read_bytes() == before
     assert [entries.read(TIMES, name, content) for name, content in entries.held(made.file).items()] == [

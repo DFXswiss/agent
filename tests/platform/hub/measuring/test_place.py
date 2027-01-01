@@ -929,7 +929,7 @@ def change(row: tuple[str, str]) -> dict[str, str]:
 
 def test_the_largest_reports_and_orders_fit(scene: Moves) -> None:
     """A run of 2,000 rows, as many per VM as one may have, each with the longest line, measured and entered; a
-    statement over 100 ms fails every hub test."""
+    statement over the maximum fails every hub test."""
     rows = [("response-times", f"GET /v1/{number}") for number in range(2000)]
     batches = [rows[at : at + rules.MAX_ROWS] for at in range(0, len(rows), rules.MAX_ROWS)]
     run_of(scene, *(store.Planned(rules.TIME, 2, 60, tuple(batch)) for batch in batches))

@@ -13,8 +13,7 @@ nobody works on is ordered again is the machine's (`machine.again_at`, ADR-3364;
 1. `running` or `waiting`: the hub merges it now, or has its merge in the queue;
 2. `owner`: only the owner's merge is missing - the hub's decision for exactly this head and state says so (an author
    who is no admin, a rule of `mergepolicy.contract.BY_A_PERSON`), or a finished release pull request goes into `main`;
-   also, after 3 to 5, a head the machine says only a person can go on with (`person_merge`): a finished one (ADR-3371),
-   or one in a fork whose light checks still have no run when the machine's wait for them ends (ADR-1417);
+   also, after 3 to 5, a finished head the machine says only a person can go on with (`person_merge`, ADR-3371);
    none of it of a superseded one (`Pull.superseded`), which waits for its end and for no merge;
 3. `running`: an operation (a test run first), a review, another subagent or the main session of the task works on it;
 4. `ordered`: the hub ordered a job, and either the device has not confirmed it within `DELIVERY_BOUND` yet, or the
@@ -24,8 +23,10 @@ nobody works on is ordered again is the machine's (`machine.again_at`, ADR-3364;
 6. `waiting` for the checks or for GitHub: nothing else is known to happen, nothing of the work is missing, and the
    checks of the head run or GitHub computes its merge state (`Pull.awaits`) - also where the machine does not lead it;
 7. `idle`: none of these holds, so nothing works on it, or its finished head waits for a person
-   (`agent_hub.personwaits`), which holds none of the jobs before (ADR-3398). The step says what is missing. An order
-   or a wait whose time ran out is `idle` as well, never shown as if it still held.
+   (`agent_hub.personwaits`), which holds none of the jobs before (ADR-3398), or only a person can go on with its head
+   in a fork, whose light checks still have no run when the machine's wait for them ends (`person_merge`, ADR-1417).
+   The step says what is missing. An order or a wait whose time ran out is `idle` as well, never shown as if it still
+   held.
 
 A pull request the machine leads whose decision failed several times in a row (`failing`) is `idle` with `step_failed`
 after 1 to 3: its kept state is old, so nothing of it is shown as what happens next. `unknown` then names the class of
@@ -709,7 +710,7 @@ _NOBODY = frozenset(
     }
 )
 """The steps that only say that nothing is known to happen. Every other idle step names what is missing: a job, a
-person, or checks nobody started."""
+person, or at least one required light workflow that still has no run."""
 
 
 def _awaited(pull: Pull, found: Next, now: datetime) -> Next:
@@ -981,10 +982,11 @@ class Task:
 
     def failure(self, key: str, state: Json | None) -> failing.Shown | None:
         """Why the machine's decision of the pull request `key` with the kept `state` fails: its own failure, that of
-        its hand-back, or that of the whole decision of the task (`failing`, `store.failed`)."""
-        own = [name for name, value in self.others.items() if value is state and name.startswith(store.HANDED)]
-        backs = (*own, store.HANDED) if own else ()
-        return failing.shown(self.state.get(failing.FAILED), (key, *backs, failing.SHARED))
+        its hand-back, or that of the whole decision of the task (`failing`, `store.failed`). A `state` kept under a
+        malformed key (`store.pull_of`) fails under that key."""
+        own = [name for name, value in self.others.items() if value is state]
+        backs = (store.HANDED,) if any(name.startswith(store.HANDED) for name in own) else ()
+        return failing.shown(self.state.get(failing.FAILED), (key, *own, *backs, failing.SHARED))
 
     def main(self) -> Session | None:
         """The task's main session while it runs."""

@@ -1,7 +1,8 @@
 """The indexes that keep the invitation lists, the account audit and the history of a merge request with their totals
-within 100 ms (ADR-1191): the migrations `20261226220600_invite_platform_index`, `20261226220601_audit_account_total`,
-`20261226220602_invite_org_kind_index` and `20261226220603_audit_merge_history`; beside those of the first one stand the
-two of `20261230061048_invite_platform_order`, for the previous hub code reads the list from the former ones."""
+within the maximum (ADR-1191): the migrations `20261226220600_invite_platform_index`,
+`20261226220601_audit_account_total`, `20261226220602_invite_org_kind_index` and `20261226220603_audit_merge_history`;
+beside those of the first one stand the two of `20261230061048_invite_platform_order`, for the previous hub code reads
+the list from the former ones."""
 
 from __future__ import annotations
 

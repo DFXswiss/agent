@@ -16,7 +16,7 @@ import type { DeepLinkHit } from '../../src/core/pulls/deeplink';
 import { pullPath } from '../../src/core/records/api';
 import { frames } from '../../src/core/store/slices/repos';
 import { putTasks } from '../../src/core/store/slices/tasks';
-import { FRESH_MS, PullRecords } from '../../src/ui/records/PullRecords';
+import { FRESH_MS, PullRecords, RETRY_MS } from '../../src/ui/records/PullRecords';
 import { PullDeepLinkAllScreen } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
 import {
   AT,
@@ -281,6 +281,8 @@ describe('the records of the head', () => {
       const t = await taskWorld();
       let hold: unknown = null;
       let slow: Promise<unknown> | null = null;
+      let failing = 0;
+      let head = HEAD;
       t.client.on(PULL_ROUTE(t), () => {
         throw new HubError('not_found', 404);
       });
@@ -290,16 +292,22 @@ describe('the records of the head', () => {
         pull: {
           repo: REPO.toLowerCase(),
           number: NUMBER,
-          head_sha: HEAD,
+          head_sha: head,
           task_id: TASK,
           counts: { open_blockers: 0, todos_left: 0 },
           created_at: AT,
           updated_at: AT,
           hold,
         },
-        head_records: [reviewRecord(R1, 1, {})],
+        head_records: head === HEAD ? [reviewRecord(R1, 1, {})] : [],
       });
-      t.client.on(`${PULL_ROUTE(t)}/records`, () => (slow === null ? answer() : slow.then(answer)));
+      t.client.on(`${PULL_ROUTE(t)}/records`, () => {
+        if (failing > 0) {
+          failing -= 1;
+          throw new HubError('internal', 500);
+        }
+        return slow === null ? answer() : slow.then(answer);
+      });
       features(t, { pull_records: true, pull_records_all_repositories: true });
       show(t);
       await screen.findByTestId('records.reviews');
@@ -311,8 +319,91 @@ describe('the records of the head', () => {
       const waits = (promise: Promise<unknown> | null) => {
         slow = promise;
       };
-      return { t, becomes, waits, reads: () => t.client.of(`${PULL_ROUTE(t)}/records`).length };
+      /** The next `count` reads fail. */
+      const fails = (count: number) => {
+        failing = count;
+      };
+      /** The next answers are of another head. */
+      const moves = (sha: string) => {
+        head = sha;
+      };
+      return { t, becomes, waits, fails, moves, reads: () => t.client.of(`${PULL_ROUTE(t)}/records`).length };
     }
+
+    it('offers a new head and keeps the hold of the shown one until it is applied', async () => {
+      const { t, becomes, moves } = await opened();
+      moves('e'.repeat(40));
+      becomes('ready_refused');
+      act(() => frames.pulls(t.store, { org_id: t.org }));
+      expect(await screen.findByTestId('records.fresh', {}, { timeout: 900 })).toBeVisible();
+      // the hold is the other head's: it does not stand beside the records of this one
+      expect(screen.queryByTestId('records.hold')).toBeNull();
+      fireEvent.click(screen.getByTestId('records.fresh.show'));
+      expect(await screen.findByTestId('records.hold')).toHaveAttribute('data-reason', 'ready_refused');
+      expect(screen.queryByTestId('records.fresh')).toBeNull();
+    });
+
+    it('reads a change again within a second when its read failed, without another frame', async () => {
+      const { t, becomes, fails, reads } = await opened();
+      fails(1);
+      becomes('ready_refused');
+      act(() => frames.pulls(t.store, { org_id: t.org }));
+      expect(await screen.findByTestId('records.hold', {}, { timeout: 900 })).toHaveAttribute(
+        'data-reason',
+        'ready_refused',
+      );
+      expect(reads()).toBe(3);
+    });
+
+    it('stops reading a change again after a few failures until the page asks by itself', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const { t, becomes, fails, reads } = await opened();
+        fails(10);
+        becomes('ready_refused');
+        act(() => frames.pulls(t.store, { org_id: t.org }));
+        await act(async () => vi.advanceTimersByTimeAsync(15_000));
+        expect(reads()).toBe(2 + RETRY_MS.length);
+        expect(screen.queryByTestId('records.hold')).toBeNull();
+        fails(0);
+        await act(async () => vi.advanceTimersByTimeAsync(FRESH_MS));
+        expect(await screen.findByTestId('records.hold')).toBeVisible();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each(['hidden', 'answered'])('drops the next try of a failed read once the page is %s', async (by) => {
+      let visibility: DocumentVisibilityState = 'visible';
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const { t, becomes, fails, reads } = await opened();
+        fails(1);
+        becomes('ready_refused');
+        act(() => frames.pulls(t.store, { org_id: t.org }));
+        await act(async () => vi.advanceTimersByTimeAsync(0));
+        expect(reads()).toBe(2);
+        // before the next try is due: the page is hidden, or a newer change has its answer
+        if (by === 'hidden') {
+          visibility = 'hidden';
+          act(() => {
+            document.dispatchEvent(new Event('visibilitychange'));
+          });
+        } else {
+          act(() => frames.pulls(t.store, { org_id: t.org }));
+          await act(async () => vi.advanceTimersByTimeAsync(0));
+          expect(screen.getByTestId('records.hold')).toBeVisible();
+        }
+        const before = reads();
+        await act(async () => vi.advanceTimersByTimeAsync(10_000));
+        expect(before).toBe(by === 'hidden' ? 2 : 3);
+        expect(reads()).toBe(before);
+      } finally {
+        vi.useRealTimers();
+        delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState;
+      }
+    });
 
     it('shows a new and an ended hold with the live frame', async () => {
       const { t, becomes, reads } = await opened();

@@ -55,24 +55,31 @@ def creation_counts(row: LiteralString) -> LiteralString:
     after the replacement, would count for the new one. It never decides whether a row counts against an exemption:
     a row of anybody else always does, whatever pull request it names (`CORE`, `agent_hub.automerge.owners`).
 
-    The mirror's row of the number (`hub.gh_pull`, by its unique key under the repository's GitHub ID) is the present
-    pull request only when GitHub's creation time is the reader's (`hub.core_pull.created_at`): after a replacement a
-    delivery moves the reader's row at once, `hub.core_repo.github_id` only at the next read of the repository, so
-    until then the mirror's row under the old GitHub ID is the old pull request and is not compared. The creation is
-    proven when its `pull_id` is the ID of that mirror's row, never when the two differ. Without one of them - a row of
-    an older device or from before the ID was kept, or no matching mirror yet - it is proven only by what the hub
-    proves itself: the hub received the end of the operation (`at`, the hub's receive time `hub.operation.finished_at`)
-    no earlier than GitHub created the present pull request (`CREATION_SKEW` for the clocks), as no operation creates
-    a pull request that does not exist yet, and the mirror holds no pull request of the row's `pull_id` that GitHub
-    created at another time (by its primary key). Without the pull request's row it is not proven. Every decision
-    reads it again, so a rightful creation the hub cannot compare yet counts once the mirror or the row arrives. Two
-    gaps stay (ADR-695, addendum of 2026-12-31): a creation without an ID or of a pull request the mirror never held
-    is decided by the times, so an end the hub received late, or within `CREATION_SKEW` before GitHub created the
-    replacement, is taken for the creation of the replacement; and an old pull request GitHub created in the same
-    second as the replacement passes the comparison of the times while `hub.core_repo.github_id` is stale, so its ID
-    proves the old creation for the replacement. The reader keeps no immutable ID of the present pull request or of
-    the repository at its read that the mirror's row could be compared with (`hub.core_pull.node_id` is GitHub's node
-    ID, which the mirror does not keep), so closing it needs a new column and a change of the reader."""
+    The mirror's row of the number (`hub.gh_pull`, by its unique key under the repository's GitHub ID) is compared only
+    when GitHub's creation time is the reader's (`hub.core_pull.created_at`): after a replacement a delivery moves the
+    reader's row at once, `hub.core_repo.github_id` only at the next successful read of the repository, so until then
+    the mirror's row under the old GitHub ID is the old pull request and is not compared. The login takes no part in
+    finding that row, so a mirror's row of another login still shows that the IDs differ. The creation is proven by its
+    ID when its `pull_id` is the ID of that mirror's row and the row names the reader's author (`hub.core_pull.author`,
+    case-insensitively, as `owners.AUTHOR` compares it). A known `pull_id` beside a found mirror's row is proven only
+    so: another ID is never proven, whatever login that row names, and neither is the same ID of another login. Only
+    where one of the two IDs is missing - a row of an older device or from before the ID was kept, or no mirror's row
+    of that time yet - is it proven by what the hub proves itself: the hub received the end of the operation (`at`, the
+    hub's receive time `hub.operation.finished_at`) no earlier than GitHub created the present pull request
+    (`CREATION_SKEW` for the clocks), as no operation creates a pull request that does not exist yet, and the mirror
+    holds no pull request of the row's `pull_id` that GitHub created at another time or by another login (by its
+    primary key). Without the pull request's row it is not proven. Every decision reads it again, so a rightful
+    creation the hub cannot compare yet counts once the mirror or the row arrives. Two gaps stay (ADR-695, addendum of
+    2026-12-31): a creation without an ID or of a pull request the mirror never held is decided by the times, so an end
+    the hub received late, or within `CREATION_SKEW` before GitHub created the replacement, is taken for the creation
+    of the replacement; and an old pull request the same login opened in the same second as the replacement passes both
+    comparisons while `hub.core_repo.github_id` is stale, so its ID proves the old creation for the replacement
+    (follow-up of #4777, to-do 206: the logins close it for pull requests of different authors). The next read of the
+    repository ends only that proof by the ID: until a delivery of the replacement is projected no mirror's row of the
+    number is found, so the times decide and still count the old creation of the same login. The reader keeps no
+    immutable ID of the present pull request or of the repository at its read that the mirror's row could be compared
+    with (`hub.core_pull.node_id` is GitHub's node ID, which the mirror does not keep), so closing the rest needs a
+    new column and a change of the reader."""
     return (
         "EXISTS (SELECT 1 FROM hub.core_pull cc JOIN hub.core_repo cr ON cr.id = cc.repo_id LEFT JOIN hub.gh_pull cg"
         " ON cg.repository_id = cr.github_id AND cg.number = cc.number AND cg.owner = lower(split_part(cr.full_name,"
@@ -80,9 +87,9 @@ def creation_counts(row: LiteralString) -> LiteralString:
         + row
         + ".repo_id AND cc.number = "
         + row
-        + ".number AND ("
+        + ".number AND (("
         + row
-        + ".pull_id = cg.id OR (("
+        + ".pull_id = cg.id AND lower(cg.author_login) = lower(cc.author)) OR (("
         + row
         + ".pull_id IS NULL OR cg.id IS NULL) AND "
         + row
@@ -90,7 +97,8 @@ def creation_counts(row: LiteralString) -> LiteralString:
         + CREATION_SKEW
         + " AND NOT EXISTS (SELECT 1 FROM hub.gh_pull og WHERE og.id = "
         + row
-        + ".pull_id AND og.owner = lower(split_part(cr.full_name, '/', 1)) AND og.created_at <> cc.created_at))))"
+        + ".pull_id AND og.owner = lower(split_part(cr.full_name, '/', 1)) AND (og.created_at <> cc.created_at"
+        " OR lower(og.author_login) IS DISTINCT FROM lower(cc.author))))))"
     )
 
 

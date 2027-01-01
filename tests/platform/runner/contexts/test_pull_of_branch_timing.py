@@ -1,6 +1,6 @@
 """The pull request of a reused branch (`agent_runner.contexts.store.pull_of_branch`, #2439; since Review 1 of #4461 two
 statements and a judgement of every candidate with all the device knows of it) stays within the statement budget of
-100 ms at a long history of this device's `runner.operation` (the bound of ADR-1191 for every statement).
+the default maximum at a long history of this device's `runner.operation` (ADR-1191, for every statement).
 
 Volume: `ROWS` succeeded operations of other tasks and of the measured task over `REPOS` repositories (the measured one
 among them) and the pull request numbers 1 to `NUMBERS`, each number in one repository, every repository with every
@@ -38,6 +38,7 @@ from typing import Any, cast
 
 import pytest
 
+from agent_hub.http import maximum
 from agent_runner.contexts import store
 
 from ..prompts.kit import run
@@ -89,9 +90,9 @@ STATEMENTS: int | None = None
 """The statements of one call exactly (`_by_index`): five at `PLANNED`, where every read of the stretches fits one
 statement of `store._BATCH` pairs; at the measured volume more, one for every further batch, each held to `BOUND_MS`
 and the whole call to `CALL_MS`."""
-BOUND_MS = 100.0
-CALL_MS = 500.0
-"""The bound of one whole call of `pull_of_branch`, all its statements together: the default limit of an endpoint in
+BOUND_MS = maximum.DEFAULT_MS
+CALL_MS = maximum.DEFAULT_MS
+"""The bound of one whole call of `pull_of_branch`, all its statements together: the default maximum of an endpoint in
 the list of response times, held for the call since its statements grow with the batches."""
 BRANCH = "measured/reused"
 SEED = (

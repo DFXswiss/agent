@@ -229,6 +229,11 @@ EXEMPT: Mapping[tuple[str, str], str] = {
     ("PUT", "/v1/vault/items/{id}/vm/sessions/{session}"): "a step of the person "
     "(agents.scope.ORCHESTRATOR_EXCEPTIONS)",
     ("POST", "/v1/orgs/{org}/person-acts"): "a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS)",
+    ("PUT", "/v1/tasks/{task}/merge-release"): "an admin's setting of when the hub merges, not work on the task",
+    (
+        "PUT",
+        "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release",
+    ): "an admin's setting of when the hub merges, not work on the pull request",
     ("POST", "/v1/orgs/{org}/person-pulls"): "asks the hub to read a pull request, not an act on it",
     ("PUT", "/v1/vault/items/{id}/vm"): "the release of the user's vault item, not the task",
     ("POST", "/v1/me/orchestration/leads"): "the lead itself, which `store` decides",

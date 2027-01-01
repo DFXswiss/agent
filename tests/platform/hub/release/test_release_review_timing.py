@@ -1,7 +1,8 @@
-"""U-HUB-release (timing, ADR-1821 section 7, ADR-1191): what the GitHub approval of a release adds stays within 100 ms
-on every single call in the hub's process on a real PostgreSQL: the approval that orders the merge and stores the sealed
-review, the repeat of an approval, the page's read with the review's state, the central executor's question whether it
-may write, its answer with the outcome, and the merge executor's read of the review a merge request waits for.
+"""U-HUB-release (timing, ADR-1821 section 7, ADR-1191): what the GitHub approval of a release adds stays within the
+maximum on every single call in the hub's process on a real PostgreSQL: the approval that orders the merge and stores
+the sealed review, the repeat of an approval, the page's read with the review's state, the central executor's question
+whether it may write, its answer with the outcome, and the merge executor's read of the review a merge request waits
+for.
 
 Volume: `ROWS` ended release requests of the scene's workgroup, each with its answered device request and its review,
 and the kept requests of the approving person among them. Each kind of call is measured `CALLS` times after `WARM`; the
@@ -47,7 +48,7 @@ SEEDED = ("hub.release_request", "hub.release_review", "hub.device_request")
 
 
 @pytest.mark.timing
-def test_the_github_approval_of_a_release_stays_below_100_ms(
+def test_the_github_approval_of_a_release_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:

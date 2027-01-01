@@ -24,6 +24,36 @@ def _review(run: int, result: object) -> str | None:
     return f"Review {run} {word}"
 
 
+TODOS_LINE = "the platform's supervision found open to-dos of this task and no open pull request for them."
+"""`LINE` of a wake for open to-dos (ADR-4681)."""
+MAX_NAMED = 20
+"""The to-dos a text names one by one; `task.todo_list` returns every one of them."""
+
+
+def todos_text(todos: Sequence[Mapping[str, Any]]) -> str:
+    """The text of a wake for the open to-dos of a task: each `{id, position, repo, number}`, `repo` and `number` null
+    for one that no review of a pull request opened. Their words are sealed, so the hub cannot name them."""
+    lines = []
+    for todo in todos[:MAX_NAMED]:
+        origin = "" if todo["repo"] is None else f", from a review of {todo['repo']}#{todo['number']}"
+        lines.append(f"- To-do {todo['position']} ({todo['id']}){origin}")
+    if len(todos) > MAX_NAMED:
+        lines.append(f"- and {len(todos) - MAX_NAMED} more")
+    return "\n".join(
+        [
+            "Your last turn ended, and no pull request of this task is open, but these to-dos of it are:",
+            *lines,
+            "Read them with `task.todo_list`. Do the work they name now in a follow-up pull request of this task, and"
+            " mark each one done with `task.todo_done` and that pull request. Keep every limit of your instructions"
+            " (for example draft only, no merge, no deployment).",
+            "Check each one against the present code first: when a merged pull request already settled it, mark it done"
+            " with that pull request instead of writing it again. Never mark one done that is not.",
+            "If something blocks the work, say so in one sentence with the reason and end your turn.",
+            "The platform asks once for this state; if nothing changes, it shows the task to a person.",
+        ]
+    )
+
+
 def text(pulls: Sequence[Mapping[str, Any]]) -> str:
     """The text of a wake for the stored pull requests (`rules.Pull.json`)."""
     lines = []

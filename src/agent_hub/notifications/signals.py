@@ -26,10 +26,9 @@ background thread (the emitter may run on the event loop); a failure there is lo
 Rows are written in their own transaction, frames and hints are published after it committed. `wait` drains the queue
 (tests, shutdown).
 
-The model access decisions (`agent_hub.models.pending`) have two threads of their own (`LANES`): the first decisions of
-subagents (`CHILDREN`), and every decision made again (`DECISIONS`). Many decisions made again hold up neither the start
-of a subagent nor a notification. The work of one lane runs in the order it was queued; two lanes do not wait for each
-other.
+The model access decisions made again (`agent_hub.models.pending`) have a thread of their own (`LANES`, `DECISIONS`), so
+many of them hold up no notification. The first decision of a subagent is on neither thread (#4724). The work of one
+lane runs in the order it was queued; two lanes do not wait for each other.
 """
 
 from __future__ import annotations
@@ -50,11 +49,10 @@ from agent_hub.stream.publish import hint
 
 LOG = logging.getLogger("agent_hub.notifications")
 _context: dict[str, Any] = {}
-NOTIFICATIONS, CHILDREN, DECISIONS = "notifications", "access-children", "access-decisions"
+NOTIFICATIONS, DECISIONS = "notifications", "access-decisions"
 _notifier = ThreadPoolExecutor(max_workers=1, thread_name_prefix=NOTIFICATIONS)
-_children = ThreadPoolExecutor(max_workers=1, thread_name_prefix=CHILDREN)
 _decisions = ThreadPoolExecutor(max_workers=1, thread_name_prefix=DECISIONS)
-LANES: Mapping[str, ThreadPoolExecutor] = {NOTIFICATIONS: _notifier, CHILDREN: _children, DECISIONS: _decisions}
+LANES: Mapping[str, ThreadPoolExecutor] = {NOTIFICATIONS: _notifier, DECISIONS: _decisions}
 """One thread per lane (module docstring), for the life of the process."""
 _pending: list[Future[None]] = []
 Work = Callable[[Any], None]

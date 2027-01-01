@@ -20,7 +20,7 @@ platform saw.
 
 Per person also `by_session` (ADR-103 section 5), only when the request asks for one subscription (`subscription`, the
 answer then holds that entry alone, with `people` over it) or with the filter `session` or `task`: the sessions of every
-person on every subscription together do not fit into 100 ms (ADR-1191), and no client shows them at once. They are the
+person on every subscription together did not fit into 100 ms (ADR-1191), and no client shows them at once. They are the
 sessions that used the subscription in the span, the latest use
 first (then the session ID), at most `BY_SESSION_MAX`, or fewer with the parameter `by_session` (LISTS-SUBSCRIPTIONS;
 `by_session_truncated: true` when more were cut): the session
@@ -879,9 +879,9 @@ def shared_rows(
     connection: Connection, caller: UUID, now: datetime, platform: PlatformState | None, *, brief: bool = False
 ) -> dict[str, Any]:
     """`shared` of `GET /v1/me/subscriptions` (ADR-703; module docstring). The readings, the caller's use per window
-    and the caller's tasks of every subscription are read once for all of them (owner rule 2026-12-12: the page loads
-    within 100 ms, also with hundreds of shared subscriptions); `brief` (`?shared=brief`, SUB-SHARED-BRIEF): the rows
-    without `mine`, `tasks` and `tasks_truncated`, which are then not read."""
+    and the caller's tasks of every subscription are read once for all of them (rule E-87: the page loads
+    within its maximum, also with hundreds of shared subscriptions); `brief` (`?shared=brief`, SUB-SHARED-BRIEF): the
+    rows without `mine`, `tasks` and `tasks_truncated`, which are then not read."""
     return {"shared": _shared_rows(connection, caller, now, usable_by(connection, caller, platform), brief=brief)}
 
 

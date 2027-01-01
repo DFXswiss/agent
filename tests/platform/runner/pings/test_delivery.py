@@ -17,6 +17,7 @@ from agent_runner.pings import hints, journal, op_finished, reconcile, subagent_
 from agent_runner.pings.send import pinger_for, stable_ping_id
 from agent_runner.reconcile.engine import ATTRIBUTE as ENGINE_ATTRIBUTE
 from agent_runner.reconcile.engine import Engine as RealEngine
+from agent_runner.sessions.extensions import state_observers
 from agent_runner.subagents.controller import ping_id as child_ping_id
 from agent_runner.subagents.extensions import FinishedPing
 from agent_runner.subagents.extensions import finished_notifier as subagent_notifier
@@ -29,6 +30,7 @@ from .kit import ENTRY, TASK, TASK_OTHER, WG_OTHER, PKit, ping_id, run
 
 def test_the_area_is_registered() -> None:
     assert registry.journal_handlers()["ping.delivered"] is journal.ping_delivered
+    assert "pings.wake" in [observer.name for observer in state_observers()]
     assert registry.hint_handlers()["ping"] is hints.ping
     assert ("pings", 70) in [(step.name, step.order) for step in registry.reconcile_steps()]
     assert reconcile.STEPS[0].run is reconcile.pings_step

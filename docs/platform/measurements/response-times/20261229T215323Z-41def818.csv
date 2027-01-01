@@ -1,7 +1,0 @@
-41def818,2026-12-29T21:43:42.224Z,8.5,,GET /v1/orgs/{org}/devices
-41def818,2026-12-29T21:52:52.424Z,5.2,,GET /v1/platform/fleet
-41def818,2026-12-29T21:43:05.639Z,4.4,,GET /v1/workgroups/{wg}
-41def818,2026-12-29T21:43:16.600Z,19.0,,GET /v1/workgroups/{wg}/device-candidates
-41def818,2026-12-29T21:44:36.878Z,4.8,,POST /v1/platform/devices/{device}/retire
-41def818,2026-12-29T21:44:06.557Z,30.1,,PUT /v1/platform/devices/{device}/pause
-41def818,2026-12-29T21:44:32.625Z,2.4,,PUT /v1/platform/devices/{device}/vm-class

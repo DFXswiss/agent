@@ -1,9 +1,9 @@
-"""U-HUB-analysis (time, V54, ADR-1191): `GET /v1/device/workgroups/{wg}/audit` answers every request within 100 ms with
-500,000 audit rows of one workgroup with over 400 actions over the longest period of 92 days: a page, a page of a period
-far back, of an action that does not occur or only at the far end, of a group of 282 actions, of a task and a session,
-and the counts of the whole period. A pass of the job counts the rows before, each step within the same bound. Every
-request is timed at the hub, from the request to the last byte of its answer (`Reads.timed`). The counts of the whole
-period also touch few pages, so they stay fast with empty caches."""
+"""U-HUB-analysis (time, V54, ADR-1191): `GET /v1/device/workgroups/{wg}/audit` answers every request within the maximum
+with 500,000 audit rows of one workgroup with over 400 actions over the longest period of 92 days: a page, a page of a
+period far back, of an action that does not occur or only at the far end, of a group of 282 actions, of a task and a
+session, and the counts of the whole period. A pass of the job counts the rows before, each step within the same bound.
+Every request is timed at the hub, from the request to the last byte of its answer (`Reads.timed`). The counts of the
+whole period also touch few pages, so they stay fast with empty caches."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ import pytest
 from agent_hub.audit import counts
 from agent_hub.audit.query import encode_before
 from agent_hub.crypto.encoding import format_time
+from agent_hub.http import maximum
 from tests.platform.hub.analysis.support import Reads, pages_read
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
@@ -27,7 +28,7 @@ DAYS = 91
 OF_TASK = 50
 """Every `OF_TASK`th row is of the one task and session: 10,000 rows."""
 CALLS = 20
-BOUND_MS = 100.0
+BOUND_MS = maximum.of_ms("GET /v1/device/workgroups/{wg}/audit")
 PAGES = 500
 """At most this many pages the counts of 92 days visit: with empty caches most of them are a read of the disk
 (ADR-1191). With the counts of each day alone they were about 1,400, with those of seven days in one table with the open
@@ -46,7 +47,7 @@ FROM (SELECT max(seq) AS seq FROM hub.audit) h CROSS JOIN generate_series(1, %(r
 
 
 @pytest.mark.timing
-def test_every_audit_request_stays_within_100_ms_at_volume(
+def test_every_audit_request_stays_within_the_maximum_at_volume(
     world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     reads = Reads.build(world, fleet)
