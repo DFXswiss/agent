@@ -20,6 +20,7 @@ Amended on 2026-12-31 ([#4804](https://github.com/DFXswiss/agent/pull/4804)): a 
 Amended on 2026-12-31 ([#4819](https://github.com/DFXswiss/agent/pull/4819)): a row an unreadable line of develop holds back, or that left the list there, is named as not finished with this reason; below an unknown header nothing is entered, a CRLF is an ordinary line end, and only another run makes a row newer on develop (points 7 and 8).
 Amended on 2026-12-31 ([#4851](https://github.com/DFXswiss/agent/pull/4851)): the hub also starts a run of the rows that would soon be too old, so no row turns develop red only because time passed ("The renewal between the nights").
 Amended on 2027-01-01 ([#5052](https://github.com/DFXswiss/agent/pull/5052)): the VMs of a renewal whose row is soon too old go before waiting test runs, on one device per repository at a time, and a row whose VM no device takes is named (points 3 and 12, "The renewal between the nights").
+Amended on 2027-01-01 ([#4984](https://github.com/DFXswiss/agent/pull/4984)): a repository can name a command that says after a red test run whether the VM itself still works, and a failure of the VM is no red result (point 6).
 Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): the transaction that writes a standstill also sends its frames, every event counts by its own time, the named reason is that of the run itself, and an error while the hub writes one is shown at the run (point 20).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
@@ -66,6 +67,11 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
 6. A red test run and an endpoint over its maximum are results and are never repeated.
    A VM the platform lost gave no result for its open rows: its job is placed once more for them, and after a second loss they stay as they were and are named as not finished.
    A VM a device refused before it existed ran nothing, so it costs no repetition.
+   A test run can also end red because its VM failed, not the repository (amendment of 2027-01-01, [#4984](https://github.com/DFXswiss/agent/pull/4984)).
+   So `.agent/measuring.json` may name a command `ready`, which the VM runs once after a red test run, for at most 30 seconds.
+   When it fails or takes longer, the row gets no result and the VM counts as lost with the reason `setup_failed`, so the rule above for a lost VM holds, with no count of its own.
+   When it passes, or the repository names none, the red result stands; a green test run and an endpoint are never asked.
+   So a `ready` that always fails, or a test run that breaks its own VM every time, never gives a red row: the row stays as it was and is named as not finished.
 7. A run with at least one result opens a pull request; a run without any, or whose rows are all newer on develop by then or stay out (point 8), fails and opens none.
    The latter has one reason for all of these causes, `nothing_changed`, and the page's sentence for it names each of them.
    It is ready for the person who merges it from the start, and its text comes from a template that names rows and values of the two lists alone.

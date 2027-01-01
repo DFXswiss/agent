@@ -2411,7 +2411,8 @@
    "MAX_ROWS": "answer"
   },
   "src/agent_runner/ci/measuring_program.py": {
-   "LINE_MAX": "size"
+   "LINE_MAX": "size",
+   "READY_LIMIT_S": "time"
   },
   "src/agent_runner/ci/placed.py": {
    "RESULT_MAX": "size",
