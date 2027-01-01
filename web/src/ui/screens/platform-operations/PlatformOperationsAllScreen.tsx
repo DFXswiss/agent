@@ -11,7 +11,7 @@ import { SEARCH_KEY, searchMatches, SORT_KEY } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import { RULE_IDS } from '../../../core/i18n/lazy/platform-alerts';
 import { searchText } from '../../../core/lists/view';
-import { isOld, OPERATIONS_MAX, operationsSearch } from '../../../core/platform/operations';
+import { isOld, numberedText, OPERATIONS_MAX, operationsSearch } from '../../../core/platform/operations';
 import { type ColumnItem, ColumnRow } from '../../calm/ColumnRow';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { asGiven } from '../../calm/orders';
@@ -52,10 +52,13 @@ export function PlatformOperationsAllScreen() {
   const order = useQueryParam(SORT_KEY)[0] === 'state' ? 'state' : 'kind';
   const typed = searchText(useUrlFilters(SEARCHED).values[SEARCH_KEY]!);
   const text = useRested(typed);
-  const search = useMemo(
-    () => (text === '' ? null : operationsSearch(text, RULE_IDS, (key) => searchMatches(t(key), text, locale))),
-    [text, t, locale],
-  );
+  const search = useMemo(() => {
+    if (text === '') return null;
+    const mark = t('platform-operations.numbered', { name: '', number: '' });
+    const found = operationsSearch(text, RULE_IDS, (key) => searchMatches(t(key), text, locale));
+    const numbered = numberedText(text, mark, t('platform-operations.unnamed'));
+    return numbered === text ? found : { ...found, numbered };
+  }, [text, t, locale]);
   const read = useOperations(admin === true, order, OPERATIONS_MAX, search);
   const { answer, now, searches } = read;
   const narrowed = searches && search !== null;

@@ -66,7 +66,7 @@ ACTION = "pr.parity"
 BEGUN = "begun"
 COMPARED = "compared"
 FAILED = "failed"
-RULES = 7
+RULES = 8
 """The number of the rules a day is compared by, higher with every change that can change a result: a day of the last
 `BACK` days with a lower number, or none, is compared again."""
 INTERVAL_SECONDS = 900.0

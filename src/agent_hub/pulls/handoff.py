@@ -19,8 +19,9 @@ push of the base reads no field of the pull request, so its write keeps the mark
 bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.facts`) never take it for a read:
 
 - `pull_request`: number, title (cut to 300 characters), author, draft, labels, state (`merged` when GitHub says it was
-  merged), base and head branch, head SHA, who merged it and GitHub's four times - when the payload's `updated_at` is
-  not older than the stored one. A new head or base makes the merge state not current and the CI of the new head is
+  merged), base and head branch, head SHA, who merged it, GitHub's four times and its two immutable IDs of the pull
+  request (`IDENTITY`, which prove the release of an admin, ADR-1153) - when the payload's `updated_at` is not older
+  than the stored one. A new head or base makes the merge state not current and the CI of the new head is
   computed from `hub.core_check`; a new pull request is inserted with the fields the payload lacks at their defaults
   (the reader fills them). A payload without one of these fields writes nothing. A new pull request or a changed
   title also writes the title's task link (`agent_hub.pulls.tasks.link_title`, ADR-1137 section 6), under the
@@ -115,6 +116,7 @@ from agent_hub.coordinator import light
 from agent_hub.dfx_app import display
 from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import derive, linked, locks, tasks, told
+from agent_hub.pulls.graphql import node_id_in
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.redbranch import heads as red_heads
 from agent_hub.pulls.redbranch import told as red_told
@@ -166,8 +168,14 @@ PULL_COLUMNS = (
     "release",
     "review1_on_head",
     "review2_on_head",
+    "node_id",
+    "github_id",
 )
+IDENTITY = ("node_id", "github_id")
+"""GitHub's two immutable IDs of the pull request, which tell it from another one of its number. They always are those
+of the payload: one of a payload that names none, which GitHub never sends, is null, never the one from before."""
 WRITTEN = (
+    *IDENTITY,
     "title",
     "author",
     "draft",
@@ -237,6 +245,8 @@ NEW_PULL = {
     "review2_head_sha": None,
     "class": None,
     "merge_ready": None,
+    "node_id": None,
+    "github_id": None,
 }
 
 
@@ -365,6 +375,8 @@ def pull_fields(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     found["merged_by"] = _login(pull.get("merged_by"))
     found["merged_at"] = merged_at
     found["closed_at"] = _time(pull.get("closed_at"))
+    found["node_id"] = node_id_in(pull, "node_id")  # the same `IDENTITY` the reader takes from GitHub's answer
+    found["github_id"] = _int(pull.get("id"), GITHUB_ID_MAX)
     return found
 
 
@@ -535,10 +547,12 @@ def _changed_at(connection: Any, repo: Repo, number: int) -> datetime | None:
 
 
 def _only_readied(old: Mapping[str, Any] | None, fields: Mapping[str, Any]) -> bool:
-    """Whether the payload takes the open pull request out of draft and names nothing else anew but GitHub's time."""
+    """Whether the payload takes the open pull request out of draft and names nothing else anew but GitHub's time. An ID
+    (`IDENTITY`) the row did not hold yet is nothing new of the pull request; another one is."""
     if old is None or old["state"] != "open" or old["draft"] is not True or fields["draft"] is not False:
         return False
-    return all(old[name] == value for name, value in fields.items() if name not in ("draft", "updated_at"))
+    learned = {name for name in IDENTITY if old[name] is None}
+    return all(old[name] == value for name, value in fields.items() if name not in {"draft", "updated_at", *learned})
 
 
 def write_pull(
@@ -551,6 +565,7 @@ def write_pull(
     now: datetime,
     count_contained: bool = False,
     readied: list[tuple[datetime, datetime]] | None = None,
+    titled: list[int] | None = None,
     effects: Effects | None = None,
 ) -> bool:
     """The fast path of a `pull_request` payload (module docstring); False when the stored row is newer. A new pull
@@ -559,7 +574,8 @@ def write_pull(
     `task_todos` on) a write that makes a release pull request new or changes its state, base or head, or that links a
     merged pull request to a task by its title, queues the count of the repository's release pull requests at its end
     (`agent_hub.records.contained`). `readied` takes the row's `changed_at` before and after a write that only took the
-    pull request out of draft (`Read.readied`). A pull request of a measuring run that is new or changed its state or
+    pull request out of draft (`Read.readied`), `titled` the number of one whose title the write tied to a task
+    (`Reads.moved`). A pull request of a measuring run that is new or changed its state or
     base stores the rows that need a person anew (`agent_hub.measuring.renewal.moved`); `effects` takes the frame that
     tells it."""
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=fields["title"])
@@ -584,6 +600,8 @@ def write_pull(
         linked = tasks.link_title(
             connection, org_id=repo.org_id, pull=(repo.id, number), title=fields["title"], now=now
         )
+    if titled is not None and linked is not None:
+        titled.append(number)
     if count_contained and contained.moves_count(old, fields, linked=linked is not None):
         contained.queue_repo(connection, repo.id, now)  # after the pull request's row and its links
     if old is None or (old["state"], old["base"]) != (fields["state"], fields["base"]):
@@ -863,7 +881,8 @@ class Hand:
     """One delivery handed to one listed repository: the transaction, the repository, the event, its payload, its
     `seq`, the hub's time and the switch `task_todos` (`write_pull`, `count_contained`); `unread` takes the pull
     requests that changed without a read of GitHub (`Reads.unread`), `branches` the repository when a listed branch did
-    (`Reads.branches`), `effects` the live frames of the hand-off."""
+    (`Reads.branches`), `titled` the pull requests whose title tied them to a task (`write_pull`), `effects` the live
+    frames of the hand-off."""
 
     connection: Any
     repo: Repo
@@ -874,6 +893,7 @@ class Hand:
     count_contained: bool = False
     unread: list[told.Key] = field(default_factory=list)
     branches: list[UUID] = field(default_factory=list)
+    titled: list[int] = field(default_factory=list)
     effects: Effects | None = None
 
 
@@ -896,6 +916,7 @@ def _pull_request(hand: Hand) -> list[Read]:
             now=hand.now,
             count_contained=hand.count_contained,
             readied=readied,
+            titled=hand.titled,
             effects=hand.effects,
         )
     closed = fields is not None and hand.payload.get("action") == "closed"
@@ -1151,14 +1172,15 @@ def hand_off(
     effects: Effects | None = None,
     unread: list[told.Key] | None = None,
     branches: list[UUID] | None = None,
+    titled: list[int] | None = None,
 ) -> list[Read]:
     """Write what the delivery `seq` of `event` carries for every listed core repository it names, and for a
     `pull_request` the state of the linked pull request of any repository (`linked.from_delivery`), in the caller's
     transaction; the reads to queue after the commit (module docstring). `count_contained` as of `write_pull`.
     `effects` takes the `pr_watch` frame of every linked pull request's link whose cause of a failed read the delivery
     cleared (`linked.cause_frames`) and the frame of the rows of measuring runs that need a person (`write_pull`), sent
-    after the commit; `unread` the pull requests of `Reads.unread` and `branches` the repositories of
-    `Reads.branches`."""
+    after the commit; `unread` the pull requests of `Reads.unread`, `branches` the repositories of `Reads.branches` and
+    `titled` the pull requests the delivery's title tied to a task, whatever its action (`write_pull`)."""
     handler = HANDLERS.get(event)
     full_name = repo_of(payload)
     if handler is None or full_name is None:
@@ -1166,8 +1188,10 @@ def hand_off(
     reads: list[Read] = []
     alone: list[told.Key] = [] if unread is None else unread
     moved: list[UUID] = [] if branches is None else branches
+    tied: list[int] = [] if titled is None else titled
     for repo in listed_repos(connection, full_name):
-        reads.extend(handler(Hand(connection, repo, event, payload, seq, now, count_contained, alone, moved, effects)))
+        hand = Hand(connection, repo, event, payload, seq, now, count_contained, alone, moved, tied, effects)
+        reads.extend(handler(hand))
     if event == "pull_request":
         # the state of a linked pull request of any repository the installation reaches (ADR-1316 D-2), written only for
         # the organizations whose installation reaches it (the delivery's); after the listed repository's pull request,
@@ -1187,7 +1211,8 @@ class Reads(list[Read]):
     `agent_hub.pulls.redbranch`) and the core repositories the delivery is a sign against (`doubted`, `signs`);
     `enqueue` sends and announces them after the commit, with the reads. `moved`: the delivery opened, closed or
     reopened a pull request (`MOVING`), listed or named by a link alone, or gave it a title that names a task
-    (`_titled`), so the stored states of its links are worked out again at once."""
+    (`_titled`), or any delivery tied one to a task by a title the hub had missed (`write_pull`), so the stored states
+    of its links are worked out again at once."""
 
     def __init__(
         self,
@@ -1227,6 +1252,7 @@ def hand_off_safely(
             frames = Effects()
             unread: list[told.Key] = []
             branches: list[UUID] = []
+            titled: list[int] = []
             reads = hand_off(
                 connection,
                 event,
@@ -1237,8 +1263,10 @@ def hand_off_safely(
                 effects=frames,
                 unread=unread,
                 branches=branches,
+                titled=titled,
             )
-        moved = event == "pull_request" and (payload.get("action") in MOVING or _titled(payload))
+        named = event == "pull_request" and (payload.get("action") in MOVING or _titled(payload))
+        moved = named or bool(titled)
         return Reads(reads, frames, unread, branches, doubted, moved=moved)
     except Exception as exc:  # whatever fails, the delivery is stored all the same
         LOG.warning(

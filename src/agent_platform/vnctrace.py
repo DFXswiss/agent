@@ -13,8 +13,8 @@ update could be on its way, or could have changed them after a message of its ow
 stream tells which, and a wrong guess would read the picture's bytes as types and lengths.
 The last line, `from` `tool`, names why the connection ended here (`local` of the result).
 
-The file is made only when the option asks for it, readable by its user alone. A line that cannot be written is left
-out: the diagnosis never ends the connection it watches.
+The file is made only when the option asks for it, each time a new one, readable by its user alone. A line that cannot
+be written is left out: the diagnosis never ends the connection it watches.
 """
 
 from __future__ import annotations
@@ -23,7 +23,9 @@ import asyncio
 import contextlib
 import json
 import os
+import stat
 import struct
+import tempfile
 import time
 from collections.abc import Callable, Generator
 
@@ -247,15 +249,46 @@ class TracedWriter:
         await self.writer.drain()
 
 
-def create(path: str) -> int:
-    """The trace's file, created or replaced, for its user alone, also one that was there with wider rights;
-    `output_unwritable` when it cannot be."""
+def _replaceable(path: str) -> bool:
+    """Whether an earlier file stands at `path`, False for nothing; `OSError` for a link, a folder or a device, and for
+    a file its user may not write."""
     try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        found = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(found.st_mode):
+        raise FileExistsError(path)
+    os.close(os.open(path, os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK))  # changes nothing in the file
+    return True
+
+
+def _discard(descriptor: int, name: str) -> None:
+    """Close the new file and remove its `name`, unless another program's file stands there by now (the system has no
+    call that looks and removes in one step). Only a failure leads here, and that is what the caller reports: a name
+    the system does not let go stays as an empty file."""
+    with contextlib.suppress(OSError):
+        if os.path.samestat(os.lstat(name), os.fstat(descriptor)):
+            os.unlink(name)
+    with contextlib.suppress(OSError):
+        os.close(descriptor)
+
+
+def create(path: str) -> int:
+    """The trace's file, always a new one of the mode 0600; `output_unwritable` when it cannot be made. An earlier file
+    is replaced in one step and only when its user may write it (`_replaceable`), and stays as it was when that fails;
+    what another program puts in its place after that look is replaced with it. Where nothing stood, the name is taken
+    only while it is free: whatever appeared there meanwhile stays."""
+    try:
+        if _replaceable(path):
+            descriptor, name = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".vnc-trace-")
+        else:
+            descriptor, name = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), path  # follows no link
         try:
-            os.fchmod(descriptor, 0o600)  # the mode above holds only for a file that is new
-        except OSError:
-            os.close(descriptor)
+            os.fchmod(descriptor, 0o600)  # whatever the umask took away
+            if name != path:
+                os.replace(name, path)
+        except BaseException:
+            _discard(descriptor, name)
             raise
         return descriptor
     except OSError:
