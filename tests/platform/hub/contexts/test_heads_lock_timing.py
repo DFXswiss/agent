@@ -54,6 +54,7 @@ from agent_hub.crypto import context
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import open_pool, transaction
 from agent_hub.http import limits as http_limits
+from agent_hub.http import maximum
 from agent_hub.operations import limits
 from agent_hub.pulls import handoff, moves, reader, store, tasks
 from agent_hub.pulls.graphql import Branch, Check, Page, Pull
@@ -70,8 +71,8 @@ from tests.platform.hub.pulls.routes.support import Seed
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler_hold import unwaited
 
-BOUND_MS = 500.0
-"""The maximum of an endpoint without a written higher one, and of every statement under it."""
+BOUND_MS = maximum.DEFAULT_MS
+"""The maximum of the routes of this test, none of which has a written higher one, and of every statement under them."""
 ROUNDS = 5
 OPEN, ENDED, CHECKS, LINKS = 1_000, 5_000, 100, 50
 NAME = "example-org/core"

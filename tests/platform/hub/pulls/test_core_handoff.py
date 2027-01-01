@@ -2226,8 +2226,7 @@ def test_the_chain_of_a_branch_starts_anew_with_every_push_that_does_not_follow_
 def test_every_delivered_push_of_a_listed_branch_counts_whatever_it_changed(writer: Connection) -> None:
     """Follow-up of #4838: `delivered_pushes` counts each push the hand-off takes for a listed branch, also one that
     leaves the kept head and the chain as they were - the plain push forward to the kept head again after a push forced
-    back to an ancestor that was never delivered - so a read of the branches that began before it sees the move
-    (`store.write_branch`). A check of the branch counts nothing."""
+    back to an ancestor that was never delivered. A check of the branch counts nothing."""
     listed(writer)
 
     def delivered() -> Any:

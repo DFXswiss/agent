@@ -308,7 +308,7 @@ Point 1 of the third amendment is replaced, its point 2 is extended; the rest st
    - **A late page takes no move back.**
      The reconciliation notes the number before its first page too.
      Where a listed branch moved since and the page names another head than the row or none, the page may be the one of before: the row keeps its head, the branch is read again, its lists of that page are not kept and the reconciliation is not marked (`store.BranchWritten.older`, #4838).
-     The number replaces the comparison of the branch's head, last push and chain that #4838 made for this, because it also tells a branch that two reads moved away and back.
+     The number replaces the comparison of the branch's head, last push, chain and count of delivered pushes that #4838 and its follow-up made for this, because it also tells a branch that two reads moved away and back.
    - **A reopened or retargeted pull request.**
      A push outdates the open pull requests into the branch alone, so nothing marked the state of one that was closed or stood on another base.
      A reopen therefore makes the merge state not current, as a new head or base does, and an answer `UNKNOWN` keeps the last state current only for a pull request that was open on the same base before.
@@ -326,11 +326,10 @@ Point 1 of the third amendment is replaced, its point 2 is extended; the rest st
    All take that of the IDs now, and the pass writes its signs and its states in two transactions, since two ordered statements in one are not ordered together.
 4. **The waits behind these holds are measured work.**
    A route that takes the claim lock waits for the end of a push, a reconciliation or a read, so its time contains the length of that hold.
-   The test of it judged the maximum of an endpoint, 500 ms, but ran only in a measuring run, which fails every statement over the 100 ms of `timing.BUDGET_SECONDS`; a wait for a lock is one, so the test could never end green.
-   Neither bound changes, and no statement is taken out of the count.
+   The test of it judged the maximum of an endpoint, 500 ms, but ran only in a measuring run, which then failed every statement over a flat 100 ms; a wait for a lock is one, so the test could never end green.
+   Since then every endpoint has its own maximum and a statement that of its request (`agent_hub.http.maximum`), so both judge these waits by the same 500 ms, and no statement is taken out of the count.
    The figures are the row `WORK core_heads.routes_beside_holders` of the response times now, like the other reads beside a held lock, and that list judges them.
-   The test runs in every run and prints each figure with whether it is within 500 ms; it fails for that maximum in a measuring run alone (ADR-3753).
-   - The row stays a known excess with an end date, since that list judges every row by 100 ms and a wait for a hold is longer.
+   The test runs in every run and prints each figure with whether it is within the maximum; it fails for it in a measuring run alone (ADR-3753).
 5. **A hold writes each row once and the checks of a head in one statement (new).**
    The routes of point 4 exceeded 500 ms at the volume of the test, 1,000 open pull requests, about three times the most the hub's own repository had.
    The hold was the cause: a moved base wrote each of its open pull requests twice, first the merge state and then the time of the change, and each write runs the triggers and the history of the table.

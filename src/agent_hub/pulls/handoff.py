@@ -994,8 +994,9 @@ reader also moves without a push.
 
 Every push it takes counts in `delivered_pushes` (hub migration `20270101074000_core_branch_delivered_pushes`), also one
 that leaves the chain as it is: after a missed push forced back to an ancestor, the plain push forward to the kept head
-again changes neither `pushed_sha` nor `head_sha`, and a read of the branches that GitHub answered with the ancestor in
-between must still see that the branch moved since it asked (`store.write_branch`, follow-up of #4838)."""
+again changes neither `pushed_sha` nor `head_sha` (follow-up of #4838). No read compares the count: what tells one that
+the branch moved since it asked GitHub is the number of its newest move, which such a push raises as well
+(`agent_hub.pulls.moves`, `store.write_branch`)."""
 
 
 def signs(connection: Any, event: str, payload: Mapping[str, Any], now: datetime) -> tuple[UUID, ...]:

@@ -643,9 +643,9 @@ def test_a_push_forward_to_the_kept_head_again_refuses_an_answer_that_names_the_
     """Follow-up of #4838 (MEDIUM): the kept head and the head of the newest delivered push are `D_SHA`. A push forced
     back to `ANCESTOR` is never delivered, a reconciliation reads `ANCESTOR`, and the plain push from it to `D_SHA`
     again is handed over before the answer is written. That push leaves the kept head and the chain of the pushes as
-    they were; only the count of the delivered pushes (`delivered_pushes`) shows that the branch moved since GitHub
-    was asked, so the answer writes nothing and the branch is read again. Red without the count: the row took
-    `ANCESTOR`."""
+    they were; the number of the branch's newest move (`agent_hub.pulls.moves`) shows that it moved since GitHub was
+    asked, so the answer writes nothing and the branch is read again. Red with a comparison of the head and the chain
+    alone: the row took `ANCESTOR`."""
     scene.run()
     repo, branches = scene.repo(), scene.github.repos[NAME].branches
     with scene.writer.transaction():  # a delivered push left the kept head
@@ -672,10 +672,10 @@ def test_a_branch_listed_again_and_pushed_while_github_was_asked_refuses_the_old
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Follow-up of #4838 (MEDIUM): `develop` is unlisted after the reconciliation took the listed branches and before
-    it read what the hub knows of them (`store.tips`), then listed again and pushed while GitHub answers with the head
-    before the push. The missing entry of `tips` is no snapshot that agrees: the branch counts as moved, so the answer
-    writes nothing and the branch is read again. Red with a missing entry that disabled the comparison: the row took
-    `D_SHA` over the pushed head."""
+    it noted the newest move of the repository (`moves.newest`), then listed again and pushed while GitHub answers with
+    the head before the push. The number counts the moves of every branch, listed or not: this one moved, so the answer
+    writes nothing and the branch is read again. Red with a snapshot of the listed branches that lacked this one and so
+    disabled the comparison: the row took `D_SHA` over the pushed head."""
     scene.run()
     repo = scene.repo()
     assert "develop" in repo.branches
