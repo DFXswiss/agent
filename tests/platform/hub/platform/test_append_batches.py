@@ -127,8 +127,9 @@ def test_an_enrollment_verified_before_is_not_verified_again(
     accepted(plat, certified(plat, known), certified(plat, unknown))
     assert checked == [unknown.device_id]
     wrong = {"pointers": ["/entries/0"]}
-    signatures = [{name: known.request[name]} for name in ("enroll_sig", "inv_sig")]
-    for changed in [{"os": "linux"}, *signatures]:
+    signatures: list[Body] = [{name: known.request[name]} for name in ("enroll_sig", "inv_sig")]
+    changes: list[Body] = [{"os": "linux"}, *signatures]
+    for changed in changes:
         checked.clear()
         assert refused(plat, {**certified(plat, other), **changed}) == (400, "log_accept", wrong)
         assert checked == [other.device_id]
