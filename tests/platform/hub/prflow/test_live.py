@@ -165,6 +165,26 @@ def test_the_agent_writer_refuses_preexisting_retry_intents(kind: str) -> None:
                 writer.write(write)
 
 
+def test_a_recovery_needs_facts_that_prove_what_it_was_planned_on() -> None:
+    """One recorded before the intent kept that time needs the time of its record; no other write asks for a proof."""
+    at, second = datetime.fromisoformat("2026-12-31T10:00:00.123456+00:00"), timedelta(seconds=1)
+    recorded = at + timedelta(minutes=5)
+    marks = {"records": "true", plan.NO_RUN: "true"}
+
+    def proves(until: datetime | None, detail: dict[str, str], kind: str = "ci_recover") -> bool:
+        row = (ORG, ORG, 7, HEAD, kind, "k", detail, recorded)
+        return live._proves(dataclasses.replace(ALLOWING, proven_at=until), row)
+
+    for needed, detail in ((at, {**marks, plan.PROVEN: at.isoformat()}), (recorded, marks)):
+        found = [proves(until, detail) for until in (None, needed - second, needed, needed + second)]
+        assert found == [False, False, True, True]
+    assert proves(None, {"records": "true"})
+    assert proves(None, {"records": "true", "reason": plan.TIME_LIMIT})
+    further = {"records": "true", "reason": plan.TIME_LIMIT, plan.PROVEN: at.isoformat()}
+    assert [proves(until, further) for until in (None, at - second, at)] == [False, False, True]
+    assert proves(None, {"records": "true"}, "ci_dispatch")
+
+
 @pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover", "ci_rerun"])
 def test_no_workflow_of_a_repository_whose_light_checks_the_platform_runs_is_started(kind: str) -> None:
     """DFXswiss/backend (`light.PLATFORM`): its light checks are the CI controller's own, and no runner takes its
@@ -749,6 +769,12 @@ def test_only_a_light_run_its_time_limit_ended_after_a_clean_review_1_is_started
     assert not live._time_limited(dataclasses.replace(LIMITED, light_timed_out=False))
     assert not live._time_limited(dataclasses.replace(LIMITED, review1="defects"))
     assert not live._time_limited(dataclasses.replace(LIMITED, light="pending"))
+    # the further one of a head (`plan.PROVEN`) also needs that no lost workflow was started once more yet
+    first = live._restart_check({"reason": plan.TIME_LIMIT})
+    further = live._restart_check({"reason": plan.TIME_LIMIT, plan.PROVEN: "2026-12-31T10:00:00+00:00"})
+    assert (first(LIMITED), further(LIMITED)) == (True, False)
+    assert further(dataclasses.replace(LIMITED, light_first_loss=True))
+    assert not further(dataclasses.replace(LIMITED, light_first_loss=True, light_timed_out=False))
 
 
 @pytest.mark.parametrize(

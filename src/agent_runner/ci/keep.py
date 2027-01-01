@@ -11,8 +11,9 @@ by the task and the check's ID, so the task's wipe removes it. `record` writes i
 - a check that ended keeps its end, written before its VM goes, so no result is lost with the process;
 - a check on another device (`agent_runner.ci.placed`) keeps its placement at the hub, which the next runner follows.
 
-The short-lived download link of a head is never kept: `check_of` marks a check that was handed to the hub with an empty
-one (`HANDED`), and the area asks the hub for a placement that was not known yet (`Area._asked_again`).
+The short-lived download link of a head or of its merge base is never kept: `check_of` marks a check that was
+handed to the hub with an empty one (`HANDED`), and the area asks the hub for a placement that was not known yet
+(`Area._asked_again`).
 
 The areas of the runner share the files. Of several records of one run, one VM or one placement (`holds`), also of
 different queues, only one is taken up (`rank`, `Area.take_up`)."""

@@ -7,17 +7,18 @@ measured time."""
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
 import psycopg
 import pytest
 
-from agent_hub.cicontrol import waits
+from agent_hub.cicontrol import store, waits
 from agent_hub.contexts import ci_runs, took_part, who
 from agent_hub.crypto.encoding import format_time
 from agent_hub.http import limits, maximum, timing
-from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.conftest import HubDatabase, uuid7
 from tests.platform.hub.contexts import lists_volume as volume
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.contexts.test_pr_involvement import (  # the fixtures by name, as pytest finds them here
@@ -45,6 +46,7 @@ def measure(
     answers, slow = {}, {}
     browser = ops.scene.reader.browser
     for name, path in paths.items():
+        ops.hub.clock.advance(1)  # the hub's clock stands still: only this refills what the calls before took
         figures = timing.Timings()
         monkeypatch.setattr(timing, "TIMINGS", figures)
         took = []
@@ -169,6 +171,17 @@ def test_every_page_of_the_ci_runs_of_a_task_stays_below_the_maximum(
     oldest = ops.scene.reader.browser.get(base, params=turned, extensions=NOT_CONTRACT).json()
     largest = f"{base}?limit={ci_runs.PAGE_MAX}&events={ci_runs.EVENTS_MAX}"
     waiting = f"{base}?limit=1&events=1"
+    [(deep,)] = owner.execute(
+        "SELECT p.id::text FROM hub.ci_placement p JOIN hub.ci_check c ON c.id = p.check_id"
+        " JOIN hub.ci_head h ON h.id = c.head_id WHERE h.task_id = %s ORDER BY p.priority, p.created_at, p.id"
+        " OFFSET %s LIMIT 1",
+        (source, volume.WAITING_OWN * volume.WAITING_CHECKS - waits.WAITING_PAGE - 1),
+    ).fetchall()
+    # a task without a waiting check beside the whole queue of the others; first, since the newest answer is the one the
+    # response-time list gets (`scripts/measure_response_time.py`), and that has to be a page with waiting checks
+    [(other,)] = owner.execute("SELECT id::text FROM hub.task WHERE id <> %s ORDER BY id LIMIT 1", (source,)).fetchall()
+    none = measure(ops, monkeypatch, {"no check waits": f"/v1/tasks/{other}/ci-runs?limit=1&events=1"}, "ci-runs")
+    assert none["no check waits"]["waiting"] == []
     found = measure(
         ops,
         monkeypatch,
@@ -178,18 +191,100 @@ def test_every_page_of_the_ci_runs_of_a_task_stays_below_the_maximum(
             "the next page": f"{largest}&before={first['next_before']}",
             "the checks that wait": waiting,
             "the next checks that wait": f"{waiting}&waiting_before={first['waiting_next_before']}",
+            "the last checks that wait": f"{waiting}&waiting_before={deep}",
             "the checks of a run that wait": f"{waiting}&waiting_run={first['waiting'][0]['run']}",
             "the oldest first": f"{largest}&sort=oldest",
             "the next page, the oldest first": f"{largest}&sort=oldest&before={oldest['next_before']}",
         },
         "ci-runs",
     )
-    for answer in found.values():
+    for name, answer in found.items():
         assert len(answer["waiting"]) == waits.WAITING_PAGE
-        assert answer["waiting_next_before"] is not None
+        assert (answer["waiting_next_before"] is None) == (name == "the last checks that wait"), name
         assert {len(item["devices"]) for item in answer["waiting"]} == {volume.WAITING_DEVICES}
         assert answer["total"] == ci_runs.RUNS_COUNTED + 1
         assert all(run["events_total"] == volume.EVENTS_PER_RUN for run in answer["runs"])
     assert found["the next page"]["runs"][0]["run"] < first["runs"][-1]["run"]
     assert found["the oldest first"]["runs"][0]["run"] < found["the next page"]["runs"][-1]["run"]
     assert found["the next page, the oldest first"]["runs"][0]["run"] > oldest["runs"][-1]["run"]
+    wg, run, size = ops.scene.wg, first["waiting"][0]["run"], waits.WAITING_PAGE
+    assert waiting_read(owner, waits._FIRST, task=other, wg=wg) == 0  # never the queue of the whole hub
+    assert waiting_read(owner, waits._FIRST, task=source, wg=wg) == size + 1
+    assert waiting_read(owner, waits._NEXT, task=source, wg=wg, before=deep) == size
+    of_run = explained(owner, waits._RUN_FIRST, task=source, wg=wg, run=run)
+    assert "ci_placement_check" in of_run, of_run
+    assert "Seq Scan on ci_" not in of_run, of_run
+    # one task bears the whole queue: the most checks a page can be picked from
+    with migrated_db.admin() as admin, admin.transaction():
+        volume.ci_waits_of_one(admin, source)
+    quiet(migrated_db, "hub.ci_head", "hub.ci_check", "hub.ci_placement")
+    whole = volume.WAITING_HEADS * volume.WAITING_CHECKS
+    queue = owner.execute("SELECT id::text FROM hub.ci_placement ORDER BY priority, created_at, id").fetchall()
+    assert len(queue) == whole
+    last = queue[whole - waits.WAITING_PAGE - 1][0]
+    alone = measure(
+        ops,
+        monkeypatch,
+        {
+            "the last of a whole queue": f"{waiting}&waiting_before={last}",
+            "the first of a whole queue": waiting,
+        },
+        "ci-runs",
+    )
+    assert alone["the first of a whole queue"]["waiting_next_before"] == queue[waits.WAITING_PAGE - 1][0]
+    assert alone["the last of a whole queue"]["waiting_next_before"] is None
+    assert [len(answer["waiting"]) for answer in alone.values()] == [waits.WAITING_PAGE] * 2
+    # each page reads its own rows alone, the first one, one in the middle and the last one
+    assert waiting_read(owner, waits._FIRST, task=source, wg=wg) == size + 1
+    assert waiting_read(owner, waits._NEXT, task=source, wg=wg, before=queue[whole // 2][0]) == size + 1
+    assert waiting_read(owner, waits._NEXT, task=source, wg=wg, before=last) == size
+
+
+@pytest.mark.timing
+def test_a_check_comes_into_a_long_queue_within_the_maximum(
+    ops: Ops,  # noqa: F811
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+) -> None:
+    """The insert of the job `cicontrol.plan` with the trigger that keeps the task, beside the whole queue."""
+    source, session = ops.session()
+    now = ops.hub.clock()
+    with migrated_db.admin() as admin, admin.transaction():
+        volume.ci_waits(admin, source, now)
+    added = owner.execute(
+        "INSERT INTO hub.ci_check (id, head_id, org_id, name, place, command, cwd, cpus, timeout_seconds, n, attempt,"
+        f" held, state, not_before, created_at) SELECT {volume.V7}, h.id, h.org_id, 'added-' || k, 0, 'make check',"
+        " '.', 1, 600, 1, 1, false, 'queued', %s, %s FROM (SELECT id, org_id FROM hub.ci_head WHERE task_id = %s"
+        " ORDER BY id LIMIT 1) h, generate_series(1, %s::integer) k RETURNING id",
+        (now, now, source, CALLS),
+    ).fetchall()
+    quiet(migrated_db, "hub.ci_head", "hub.ci_check", "hub.ci_placement")
+    took = []
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as writer:
+        for (check,) in added:
+            values = (uuid7(now), check, session, ops.scene.wg, 1, 2, now)
+            started = time.perf_counter()
+            writer.execute(store.QUEUE, values)
+            took.append((time.perf_counter() - started) * 1000)
+    print(f"ms a check comes into the queue: max {max(took):.1f}, median {sorted(took)[CALLS // 2]:.1f}")
+    assert max(took) < BOUND_MS
+    kept = "SELECT count(*), count(*) FILTER (WHERE task_id = %s) FROM hub.ci_placement WHERE check_id = ANY(%s)"
+    assert owner.execute(kept, (source, [check for (check,) in added])).fetchone() == (CALLS, CALLS)
+
+
+def explained(owner: psycopg.Connection[Any], statement: str, **given: Any) -> str:
+    """How PostgreSQL ran this statement of the waiting checks."""
+    given["count"] = waits.WAITING_PAGE + 1
+    if "before" in given:
+        given["priority"], given["asked_at"] = owner.execute(waits._PLACE, given).fetchall()[0]
+    return "\n".join(str(row[0]) for row in owner.execute(f"EXPLAIN (ANALYZE) {statement}", given).fetchall())
+
+
+def waiting_read(owner: psycopg.Connection[Any], statement: str, **given: Any) -> int:
+    """The waiting checks the page read from the index of its task, and that it dropped none of them."""
+    plan = explained(owner, statement, **given)
+    read = re.search(r"ci_placement_waiting on ci_placement p .*actual .*rows=(\d+)", plan)
+    assert read is not None, plan
+    assert "Rows Removed by Filter" not in plan, plan
+    assert "Seq Scan on ci_" not in plan, plan
+    return int(read[1])

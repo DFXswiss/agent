@@ -81,7 +81,8 @@ as long as they name a required one that has none (`live._ran`): with one of two
 other starts. A run that was only skipped is none. The start is judged and its workflows are chosen on the same kept
 facts: when a build changed them in between, it waits as `deferred` for the next pass (`live._chosen`), because the
 workflow it was judged missing may have its run by then, and facts that name none missing would send every one again.
-The second start after a time limit leaves none out, but waits the same way: another run may have begun by then.
+The second start after a time limit leaves out the workflows that passed on the head or still run (`live._kept_going`)
+and waits the same way: another run may have begun by then.
 
 The light workflows of a repository are those `light.LIGHT` names (DFXswiss/agent and DFXswiss/app, as the gate and
 `prflow.live` dispatch them), else those of the `lifecycle.light_workflows` of its trusted `.github/pr-guard.json`,
@@ -355,7 +356,8 @@ def _deciding(row: Sequence[Any]) -> Assessor:
     (`start.StartAssessor`). The second start after a time limit (`live.restarts`) is decided on fresh facts alone:
     kept ones name a run that was seen `pending`, which would spend the start as `stale` without sending it, and those
     of an earlier head name it `missing`. So is the recovery of a start that brought no run (`live.without_run`): one of
-    two workflows may have a run. Without fresh facts it waits for a later pass."""
+    two workflows may have a run. Without fresh facts it waits for a later pass, and so does that recovery while they
+    prove less than those it was planned on (`live._proves`)."""
     fresh = live.restarts(str(row[4]), row[6]) or live.without_run(str(row[4]), row[6])
     return FactsAssessor(records=True) if fresh else StartAssessor()
 

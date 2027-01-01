@@ -85,7 +85,7 @@ def _shown(ops: Ops, repo: str) -> dict[str, Any]:
     [(ident,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s AND number = %s", repo, NUMBER)
     now = _now(ops)
     with ops.hub.pool.connection() as connection:
-        found = nextstep.read(connection, shown.facts(connection, [ident], records=True, now=now), now)
+        found = nextstep.read(connection, shown.facts(connection, [ident], records=True), now)
     return found[ident].work
 
 
@@ -287,7 +287,7 @@ def test_the_pause_counts_once_from_the_time_the_head_came() -> None:
     given = step(led(unfit=True), came, 16 * MINUTE)
     assert (order_of(given).reason, given.arrived) == (machine.MIGRATIONS, NOW)
     # the migrations fit again before a session got the job
-    back = step(led(), given, 17 * MINUTE)
+    back = step(led(unfit=False), given, 17 * MINUTE)
     assert (order_of(back).kind, back.since, back.arrived) == ("review_1", NOW + 17 * MINUTE, NOW)
 
 

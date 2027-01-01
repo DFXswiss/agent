@@ -278,7 +278,8 @@ def _tell(context: Any, orgs: list[UUID]) -> None:
         BEHIND.clear()
         BEHIND.update({**dict.fromkeys(failed, False), **dict.fromkeys(held, True)})
     try:
-        frames.send([org for org in orgs if org in told or org not in failed])
+        # what the page counts changed, so its chart over time follows by the same event (ADR-1516 section 17)
+        frames.counted([org for org in orgs if org in told or org not in failed])
     except Exception as error:
         LOG.warning("webhooks.relay frame of a repository delivery failed (%s)", type(error).__name__)
 
@@ -353,11 +354,13 @@ def drain(
     limit: int = PASS_LIMIT,
     clock: Callable[[], datetime] | None = None,
     handed: list[int] | None = None,
+    busy: list[bool] | None = None,
 ) -> int:
     """One pass of the relay (module docstring): the deliveries it handed on. The echo of the hub's own writes takes the
     switch `github_write_echo` at the pass's start, each relayed step after its commit and its reads, and the pass's
     end, in memory, without a statement and guarded (`_echo`, `agent_hub.github_echo`, ADR-2032 S1b). `handed` takes
-    the `seq` of each delivery the pass handed on, also of a pass a later step failed (`run_job`)."""
+    the `seq` of each delivery the pass handed on, also of a pass a later step failed (`run_job`); `busy` takes an
+    entry when the pass ended because another relay was at work (`BUSY`), so it left a delivery it did not judge."""
     now_of = clock or context.clock
     _echo("switch", lambda: github_echo.ECHO.switch(context.config.features.enabled(GITHUB_WRITE_ECHO)))
     _page_switch(context)
@@ -373,6 +376,8 @@ def drain(
                 position = step.position
                 break
             if step is BUSY:
+                if busy is not None:
+                    busy.append(True)
                 break
             relayed += 1
             if handed is not None:
@@ -417,11 +422,14 @@ def run_job(context: Any) -> None:
     # a pass that fails leaves its delivery to the next pass: what began this one holds for that one too
     WATCH.owed = not timed
     handed: list[int] = []
+    busy: list[bool] = []
     try:
-        full = drain(context, handed=handed) >= PASS_LIMIT
+        full = drain(context, handed=handed, busy=busy) >= PASS_LIMIT
     finally:  # also of a pass a later step failed: its earlier deliveries are handed on
         WATCH.late = handed if timed else []
-    WATCH.owed = False
+    # another relay held the delivery this pass was begun for: when that one rolls back, a later pass hands it on,
+    # and what began this pass holds for that one, as after a failure
+    WATCH.owed = bool(busy) and not timed
     if full or any(BEHIND.values()):
         WATCH.begun += 1
         WATCH.own = True
@@ -449,10 +457,11 @@ class _Watch:
     own: bool = False
     """Whether the job itself began the pass that comes next."""
     owed: bool = False
-    """Whether the pass before failed and was no timed one: an announcement, the job itself or the start of the process
-    began it, and the delivery it did not hand on was announced all the same. The pass that hands it on, whenever the
-    timer begins it, is no timed one either; it stays so over every pass that fails again. A timed pass that fails
-    leaves the next one timed."""
+    """Whether the pass before failed, or ended because another relay was at work (`BUSY`), and was no timed one: an
+    announcement, the job itself or the start of the process began it, and the delivery it did not hand on was
+    announced all the same. The pass that hands it on, whenever the timer begins it, is no timed one either; it stays
+    so over every pass that fails or finds the other relay at work again. A timed pass that fails or ends so leaves the
+    next one timed."""
     seen: int = 0
     """The announcements before the newest pass began: one that came while that pass ran counts for it and for the
     next one too, since the pass may have read before the delivery was committed."""

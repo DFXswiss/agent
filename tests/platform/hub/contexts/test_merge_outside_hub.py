@@ -230,6 +230,141 @@ def test_a_head_without_any_check_is_never_asked_and_keeps_no_checks(ops: Ops) -
     assert merged(ops) == {}
 
 
+class Answers:
+    """The reader's client (`GitHubApp.graphql`), answering `data`."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self.data = data
+
+    async def graphql(self, _query: str, _variables: dict[str, Any]) -> SimpleNamespace:
+        return SimpleNamespace(data=self.data)
+
+
+def reads(ops: Ops, checks: str | None, *, switches: Any = ON, **pull: Any) -> None:
+    """The next read of the hub as a pass of the reader makes it: GitHub names `checks` at the head (None: no check),
+    with `pull` of the pull request changed. No build."""
+    ops.hub.clock.advance(2 * outside_read.QUIET_SECONDS)
+    rollup = None if checks is None else {"state": checks}
+    named = {"isDraft": False, "baseRefName": BASE, "headRefName": "feature/outside", "isCrossRepository": False}
+    commits = {"nodes": [{"commit": {"oid": HEAD, "statusCheckRollup": rollup}}]}
+    data = {
+        "repository": {
+            "guard": None,
+            "defaultBranchRef": {"name": BASE},
+            "pullRequest": {**ANSWER["repository"]["pullRequest"], **named, "commits": commits, **pull},
+        }
+    }
+    call = outside_read.read_due(
+        context(ops, switches),
+        Answers(data),
+        Installation(ops.desk.org),
+        outside_read.Budget(),
+        after=outside_merge.unchecked,
+    )
+    assert asyncio.run(call) == int(switches is not HUB_OFF)
+
+
+def test_the_read_says_that_a_finished_head_without_any_check_is_not_merged(
+    ops: Ops, builder: list[Any], frames_sent: list[str]
+) -> None:
+    """Review 2 of #4766: only green checks start a build, so without one nothing ever named the reason. No build is
+    seeded here: the read alone holds the head, once, tells the open page and asks nothing."""
+    kept(ops)
+    reads(ops, None)
+    assert shown(ops) == ("no_checks", "hub")
+    assert frames_sent == [str(ops.desk.org)]
+    assert build(ops) == 0
+    assert merged(ops) == {}
+    reads(ops, None)
+    assert (shown(ops), frames_sent) == (("no_checks", "hub"), [str(ops.desk.org)])
+    assert holds_audited(ops) == [("no_checks", "hub")]
+    assert asked(ops) == []
+
+
+@pytest.mark.parametrize("checks", ["PENDING", "FAILURE", "SUCCESS"])
+def test_the_hold_without_checks_ends_with_the_read_that_finds_one(ops: Ops, builder: list[Any], checks: str) -> None:
+    kept(ops)
+    reads(ops, None)
+    reads(ops, checks)
+    assert shown(ops) is None
+    assert builds(ops) == [(None, None, None, False)]
+    assert merged(ops) == {}  # nothing is asked without a build
+    reads(ops, "SUCCESS")
+    assert build(ops) == 1
+    assert merged(ops) == {"asked": 1}
+
+
+@pytest.mark.parametrize(
+    ("change", "who"),
+    [
+        ({"isCrossRepository": True}, "person"),
+        ({"baseRefName": "main"}, "person"),
+        ({"baseRefName": "feature/other"}, "person"),
+        ({"headRefName": "staging"}, "person"),
+        ({"headRefName": "feature/other"}, "hub"),
+    ],
+    ids=["fork", "release-base", "other-base", "path", "feature"],
+)
+def test_who_merges_a_head_without_checks_comes_from_the_read(ops: Ops, change: dict[str, Any], who: str) -> None:
+    kept(ops)
+    reads(ops, None, **change)
+    assert shown(ops) == ("no_checks", who)
+
+
+def test_an_off_leaves_a_head_without_checks_to_a_person(ops: Ops) -> None:
+    kept(ops)
+    set_to(ops, created_link(ops), "off")
+    reads(ops, None)
+    assert shown(ops) == ("no_checks", "person")
+    person_sets(ops, created_link(ops), "inherit")
+    assert shown(ops) == ("no_checks", "hub")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"isDraft": True}, {"mergeable": "CONFLICTING"}, {"state": "CLOSED"}, {"baseRefName": "a b"}],
+    ids=["draft", "conflict", "closed", "unread-base"],
+)
+def test_a_head_that_lacks_more_than_a_check_is_not_held_for_it(ops: Ops, change: dict[str, Any]) -> None:
+    kept(ops)
+    reads(ops, None, **change)
+    assert builds(ops) == [(None, None, None, False)]
+    reads(ops, None)
+    assert shown(ops) == ("no_checks", "hub")
+    reads(ops, None, **change)
+    assert shown(ops) is None
+
+
+def test_a_head_without_checks_waits_for_its_reviews_first(ops: Ops) -> None:
+    kept(ops, review2=False)
+    reads(ops, None)
+    assert shown(ops) is None
+
+
+def test_a_mergeability_github_still_computes_ends_no_hold(ops: Ops) -> None:
+    """Else each such read would end the hold and the next one audit it again."""
+    kept(ops)
+    for mergeable in ("MERGEABLE", "UNKNOWN", "MERGEABLE"):
+        reads(ops, None, mergeable=mergeable)
+        assert shown(ops) == ("no_checks", "hub")
+    assert holds_audited(ops) == [("no_checks", "hub")]
+
+
+def test_a_retargeted_head_without_checks_keeps_its_hold_at_the_new_base(ops: Ops) -> None:
+    kept(ops)
+    reads(ops, None)
+    reads(ops, None, baseRefName="main")
+    assert shown(ops) == ("no_checks", "person")
+    assert builds(ops) == [(HEAD, "main", "held:no_checks", True)]
+
+
+@pytest.mark.parametrize("switches", [HUB_OFF, EXECUTOR_OFF], ids=["hub-off", "executor-off"])
+def test_with_a_switch_off_no_read_holds_a_head_without_checks(ops: Ops, switches: Any) -> None:
+    kept(ops)
+    reads(ops, None, switches=switches)
+    assert builds(ops) == [(None, None, None, False)]
+
+
 @pytest.mark.parametrize(
     ("facts", "review2", "base", "reason"),
     [
@@ -753,6 +888,81 @@ def test_a_tie_by_the_watch_row_of_a_link_counts_like_one_by_its_involvement(ops
             NUMBER,
         )
     assert merged(ops) == {"opt_out" if watched else "asked": 1}
+
+
+@pytest.mark.parametrize("number", [NUMBER, OTHER])
+def test_a_lone_link_tied_only_by_its_watch_row_shows_the_off_of_its_pull_request(ops: Ops, number: int) -> None:
+    """Review 2 of #4999: no name, no mark and no involvement row of its own, only the watch row and its task say which
+    pull request the link is, so it showed `inherit` while the `off` of the named link held the merge."""
+    ready(ops)
+    stranger, _session = ops.session()
+    other, lone = (another_link(ops, stranger, number=None) for _ in range(2))
+    repo = tied(ops, other, stranger, REPO.lower(), number)
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at, repo_id, number)"
+        " VALUES (%s, %s, %s, 'clean', now(), now(), %s, %s)",
+        *lone,
+        repo,
+        number,
+    )
+    set_to(ops, created_link(ops), "off")
+    with ops.hub.pool.connection() as connection:
+        shows = automerge.links(connection, [lone])[lone].setting
+    assert shows == ("off" if number == NUMBER else "inherit")
+    assert merged(ops) == {"opt_out": 1}
+
+
+def watch_tied(ops: Ops, key: tuple[str, int, str], task: str, number: int) -> None:
+    """Only the watch row of the link `key` of `task` and the task's work say that it is the pull request `number` of
+    `REPO`, which the organization listed once; another link of the task did that work."""
+    repo = tied(ops, another_link(ops, task, number=None, wg=key[0]), task, REPO.lower(), number)
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at, repo_id, number)"
+        " VALUES (%s, %s, %s, 'clean', now(), now(), %s, %s)",
+        *key,
+        repo,
+        number,
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "number", "outcome"), [(OTHER, NUMBER, "opt_out"), (NUMBER, OTHER, "asked")], ids=["this-one", "another"]
+)
+def test_an_off_holds_the_pull_request_the_watch_row_of_its_link_names_whatever_its_name_says(
+    ops: Ops, name: int, number: int, outcome: str
+) -> None:
+    """Review 2 of #5264: the tie by a watch row goes before the name, as one by an involvement row does. The `off` was
+    lost for the pull request the link is tied to, and held the one it is only named as."""
+    ready(ops)
+    stranger, _session = ops.session()
+    own = created_link(ops)
+    wrong = another_link(ops, stranger, number=name, wg=own[0])
+    watch_tied(ops, wrong, stranger, number)
+    set_to(ops, wrong, "off")
+    with ops.hub.pool.connection() as connection:
+        shows = automerge.links(connection, [own])[own].setting
+    assert shows == ("off" if outcome == "opt_out" else "inherit")
+    assert merged(ops) == {outcome: 1}
+    if outcome == "opt_out":
+        outside_follow.settle(ops.hub.pool, UUID(str(ops.desk.org)))
+        assert shown(ops) == ("opt_out", "person")  # `requests.RELEASE` finds the same `off`
+    person_sets(ops, own, "inherit")
+    assert setting_of(ops, wrong) == ("inherit" if outcome == "opt_out" else "off")
+    assert merged(ops) == ({"asked": 1} if outcome == "opt_out" else {})
+
+
+def test_a_persons_inherit_reaches_the_pull_request_the_watch_row_names_and_not_the_one_of_the_name(ops: Ops) -> None:
+    """Review 2 of #5264: the word for a link named as one pull request and tied to another took back the `off` of a
+    third link of the name, and left the one of the pull request the link is."""
+    ready(ops)
+    stranger, _session = ops.session()
+    own = created_link(ops)
+    wrong, beside = (another_link(ops, stranger, number=OTHER) for _ in range(2))
+    watch_tied(ops, wrong, stranger, NUMBER)
+    for key in (own, beside):
+        set_to(ops, key, "off")
+    person_sets(ops, wrong, "inherit")
+    assert [setting_of(ops, key) for key in (own, beside)] == ["inherit", "off"]
 
 
 def test_an_off_marked_same_with_a_link_tied_to_another_pull_request_holds_nothing_here(ops: Ops) -> None:

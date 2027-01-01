@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 
 from agent_hub.sessions import rows as hub_rows
-from agent_platform import sessions, tasks, terminal, window
+from agent_platform import diagnose, sessions, tasks, terminal, window
 from agent_platform.account import Account
 from agent_platform.commands import Context
 from agent_platform.errors import PlatformError
@@ -687,11 +687,15 @@ def test_a_tmux_client_that_failed_in_the_vm_connects_again(tmp_path: Path, monk
     assert window.FAILED in mac.text()  # said as what it is, not as a broken connection
 
 
+@pytest.mark.parametrize(
+    ("failure", "said"), [("no_terminal", window.NO_TERMINAL), ("flow_unavailable", window.HUB_BEHIND)]
+)
 def test_a_refused_attach_reads_the_task_again_and_attaches_to_its_next_session(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, said: str
 ) -> None:
-    """The device refuses the old session (`no_terminal`, its pane ended) while the hub still lists it: the window
-    reads the task again and attaches to the next main session instead of asking for the old one for ever."""
+    """The device refuses the old session (`no_terminal`, its pane ended) while the hub still lists it, or every one
+    while the hub is of an older release (`flow_unavailable`, ADR-4681 section 8): the window says why, reads the task
+    again and attaches to the next main session instead of asking for the old one for ever."""
     task = uuid7()
     old = answer_of(task, "working")
     new = answer_of(task, "working")
@@ -705,7 +709,7 @@ def test_a_refused_attach_reads_the_task_again_and_attaches_to_its_next_session(
             raise found
         return dict(found)
 
-    refused = PlatformError("device_request_failed", failure="no_terminal")
+    refused = PlatformError("device_request_failed", failure=failure)
     person = Person([], [refused, refused, 0])
     person.install(monkeypatch)
     monkeypatch.setattr(tasks, "task_answer", answer)
@@ -713,7 +717,7 @@ def test_a_refused_attach_reads_the_task_again_and_attaches_to_its_next_session(
     local = mac.make()
     local.attach = person.attach
     assert window.window_open(signed_in_stub(), local, task)["opened"] == "attached"
-    assert window.NO_TERMINAL.format(task=task) in mac.text()  # said in words, not as an error code
+    assert said.format(task=task) in mac.text()  # said in words, not as an error code
     assert "refused it: device_request_failed" not in mac.text()
     assert [session for session, _slot, _target, _ssh in person.attached] == [
         "0193a000-0000-7000-8000-0000000000e1",
@@ -1361,6 +1365,25 @@ def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: Us
          "The task waits for a decision of a person (github_connection); the browser shows which."),
         ({"state": "idle"}, {"task_id": task, "category": "blocked", "reason": "operation_refused"},
          "The task is stuck (operation_refused): somebody must push it; the browser shows what."),
+        ({"state": "idle"}, {"task_id": task, "category": "blocked", "reason": "model_retry", "hub_next": "continues"},
+         "The model provider refused the session's last request; the session waits, and the platform continues its turn"
+         " by itself."),
+        ({"state": "idle"}, {"task_id": task, "category": "blocked", "reason": "model_retry", "hub_next": "unknown"},
+         diagnose.REASONS["task_unknown"]),
+        ({"state": "pending", "state_reason": "github_wait", "state_at": "2026-12-02T10:00:00.000Z"},
+         {"task_id": task, "category": "pending", "reason": "github_wait", "hub_next": "continues"},
+         "Nothing of the task works now: it waits (github_wait) since 2026-12-02T10:00:00.000Z and goes on by itself."),
+        ({"state": "pending"},
+         {"task_id": task, "category": "pending", "reason": "github_wait", "hub_next": "unknown"},
+         "Nothing of the task works now: it waits (github_wait) since 2026-12-02T10:00:00.000Z. Whether it goes on is"
+         " unknown: the computer it depends on does not answer, or the hub has not derived the next step yet."),
+        # a resting task may go on by itself, and what nobody knows is said as such (ADR-4783)
+        ({"state": "idle"}, {"task_id": task, "category": "done", "reason": "idle", "hub_next": "continues"},
+         diagnose.REASONS["task_continues"]),
+        ({"state": "idle"}, {"task_id": task, "category": "done", "reason": "idle", "hub_next": "unknown"},
+         diagnose.REASONS["task_unknown"]),
+        ({"state": "working"}, {"task_id": task, "category": "working", "reason": "operation", "hub_next": "works"},
+         "The session works."),
         ({"state": "idle"}, {"task_id": task, "category": "blocked", "reason": "wake_pending"},
          "A step the session waited for has ended; the platform is waking the session, which goes on by itself."),
         ({"state": "idle"}, {"task_id": task, "category": "blocked", "reason": "wake_unknown"},

@@ -13,9 +13,11 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.attention import jobs, read, store
 from agent_hub.crypto.ids import uuid7
+from agent_hub.sessions import work
 from agent_hub.tasks import completion, delivered
 from tests.platform.hub import statement_budget
 from tests.platform.hub.attention.support import Situation
@@ -69,14 +71,17 @@ SELECT {V7}, t.id, t.org_id, t.wg_id, t.owner_id, 0,
 FROM hub.task t WHERE t.org_id = %(org)s AND t.wg_id = ANY(%(wgs)s::uuid[])
 """.replace("{V7}", V7)
 _CHILDREN = """
-INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at, ended_at)
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, meaning, created_at,
+  ended_at)
 SELECT {V7}, p.task_id, p.org_id, p.wg_id, p.owner_id, p.id, p.depth + 1,
   CASE WHEN t.state = 'working' AND c = 1 THEN 'working' WHEN t.state = 'working' THEN 'idle' ELSE 'stopped' END,
+  CASE WHEN t.state = 'working' AND c = 1 THEN %(works)s::jsonb END,
   p.created_at + c * interval '1 millisecond',
   CASE WHEN t.state <> 'working' THEN p.created_at + c * interval '1 millisecond' END
 FROM hub.session p JOIN hub.task t ON t.id = p.task_id CROSS JOIN generate_series(1, %(count)s) c
 WHERE p.org_id = %(org)s AND p.wg_id = ANY(%(wgs)s::uuid[]) AND p.depth = %(depth)s
 """.replace("{V7}", V7)
+"""A subagent in a turn has the meaning the hub stores with it (`%(works)s`, ADR-4759): the counter reads that one."""
 _TURNS = """
 INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)
 SELECT s.id, n, CASE n WHEN 1 THEN 'working' ELSE 'idle' END, s.created_at + n * interval '10 milliseconds',
@@ -88,7 +93,7 @@ WHERE s.org_id = %(org)s AND s.wg_id = ANY(%(wgs)s::uuid[]) AND s.depth = 0 AND 
 _PROOFS = """
 UPDATE hub.session s SET checked_turn_seq = CASE WHEN k.found NOT IN ('end_unchecked', 'ended_early') THEN 2 END,
   rest_seq = CASE WHEN k.found <> 'files_unknown' THEN 2 END, rest_terminal = false, rest_at = s.created_at,
-  rest_workspace = CASE k.found WHEN 'files_unsaved' THEN 'git_unsaved' ELSE 'git' END
+  rest_attaches = 0, rest_workspace = CASE k.found WHEN 'files_unsaved' THEN 'git_unsaved' ELSE 'git' END
 FROM unnest(%(tasks)s::uuid[], %(found)s::text[]) AS k(task_id, found) WHERE s.task_id = k.task_id AND s.depth = 0
 """
 """What the device reported of the rest of each rested task (ADR-4681 sections 7 and 8)."""
@@ -154,6 +159,7 @@ def _estate(situation: Situation) -> Estate:
             "now": situation.hub.clock() - timedelta(seconds=1),
             "last": TASKS - 1,
             "states": list(STATES),
+            "works": Jsonb(work.meaning(work.WORK)),
         }
         connection.execute(_TASKS, values)
         connection.execute(_MAIN, values)

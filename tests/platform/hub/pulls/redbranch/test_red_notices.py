@@ -5,21 +5,28 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import timedelta
+from itertools import count
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 
+from agent_core.record.connection import parse_connection_string
+from agent_hub import redrepair
+from agent_hub.db.pool import open_pool
 from agent_hub.notifications import rules
 from agent_hub.pulls import sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.notification_kinds import BRANCH_GREEN, BRANCH_RED, KINDS
 from agent_hub.pulls.redbranch import jobs as red_jobs
-from agent_hub.pulls.redbranch import notices, told
+from agent_hub.pulls.redbranch import notices, store, told
 from agent_hub.stream.publish import MemoryPublisher, set_publisher
-from tests.platform.hub.pulls.redbranch.support import MAX_AGE, World
+from tests.platform.hub.conftest import FIXED_NOW, HubDatabase, contracts_registry, uuid7
+from tests.platform.hub.pulls.redbranch.support import MAX_AGE, START, World
 from tests.platform.hub.pulls.test_core_handoff import ORG
 
 OTHER_ORG = UUID("01a274bd-0000-7000-8000-0000000000bb")
@@ -79,13 +86,14 @@ def agent_of(world: World, user: UUID) -> UUID:
     return found
 
 
-def responsible(world: World, number: int, owner: UUID) -> None:
-    """A task of `owner` is responsible for the pull request `number`, which the hub knows already."""
+def responsible(world: World, number: int, owner: UUID, assignee: UUID | None = None) -> None:
+    """A task of `owner`, given to `assignee`, is responsible for the pull request `number`, which the hub knows
+    already."""
     task, now = uuid4(), world.clock()
     world.writer.execute(
-        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
-        " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s)",
-        (task, ORG, uuid4(), owner, now, now, now),
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, assignee_id, state, created_at, state_at, last_activity_at)"
+        " VALUES (%s, %s, %s, %s, %s, 'idle', %s, %s, %s)",
+        (task, ORG, uuid4(), owner, assignee, now, now, now),
     )
     world.writer.execute("UPDATE hub.core_pull SET responsible_task = %s WHERE number = %s", (task, number))
 
@@ -349,6 +357,20 @@ def test_only_active_people_of_the_organization_are_told(world: World) -> None:
     assert [heard(world, person) for person in (*others, gone, stranger)] == [[]] * 6
 
 
+@pytest.mark.parametrize("agent", [False, True])
+def test_the_assignee_of_the_task_is_told_instead_of_its_owner(world: World, *, agent: bool) -> None:
+    admin, owner, assignee = member(world, "admin"), member(world), member(world)
+    world.green("a")
+    world.push("b", "a", pull=11)
+    responsible(world, 11, owner, agent_of(world, assignee) if agent else assignee)
+    world.check("b", types="failure")
+    assert world.step(60)
+    repaired(world, "c", "b")
+    assert told_to(world) == told_to(world, "green") == {admin, assignee}
+    phase = [(BRANCH_RED, "code", "develop"), (BRANCH_GREEN, "code", "develop")]
+    assert [heard(world, person) for person in (admin, assignee, owner)] == [phase, phase, []]
+
+
 def test_a_person_who_switched_the_preference_off_is_not_told(world: World) -> None:
     admin, quiet, leaving, later = (member(world, "admin") for _ in range(4))
     switch(world, quiet, False)
@@ -394,6 +416,85 @@ def test_an_announced_repository_is_told_at_once_between_two_sweeps(
     assert states(world) == [("red", "sent", 1)]
 
 
+def test_a_notice_goes_out_although_the_pass_fails_behind_its_phase(
+    world: World, context: Any, frames: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The figure `blocked` is stored behind the verdicts; its failing holds back no notice of a committed phase, nor
+    the wake of the job that orders the repairs (ADR-4983)."""
+
+    def fails(_connection: Any, _repos: Any) -> Any:
+        raise RuntimeError("invented")
+
+    admin = member(world, "admin")
+    world.green("a")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("b", "a")
+    world.check("b", types="failure")
+    world.clock.advance(1)
+    told.announce([world.repo])
+    monkeypatch.setattr(store, "unsettled", fails)
+    redrepair.taken()  # what was announced before
+    with pytest.raises(RuntimeError, match="invented"):
+        passes.run(context)
+    assert sent(frames) == [(BRANCH_RED, admin)]
+    assert states(world) == [("red", "sent", 1)]
+    assert redrepair.taken()
+
+
+def test_a_notice_goes_out_while_another_transaction_holds_the_repository(
+    world: World, context: Any, frames: MemoryPublisher, owner: psycopg.Connection[Any]
+) -> None:
+    """Red on the old state: the pass waited for the lock before it sent the notice of a committed phase."""
+    admin = member(world, "admin")
+    world.green("a")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("b", "a")
+    world.check("b", types="failure")
+    world.clock.advance(1)
+    told.announce([world.repo])
+    with ThreadPoolExecutor(max_workers=1) as threads, owner.transaction():
+        owner.execute("SELECT 1 FROM hub.core_repo WHERE id = %s FOR NO KEY UPDATE", (world.repo,))
+        threads.submit(passes.run, context).result(20)
+        assert (states(world), sent(frames)) == ([("red", "sent", 1)], [(BRANCH_RED, admin)])
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_slow_pass_sends_the_notice_it_wrote(
+    world: World,
+    context: Any,
+    frames: MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    fails: bool,
+) -> None:
+    """Five seconds after it wrote the notice, also where its last phase fails: it is the writer, so it neither leaves
+    the notice to another pass nor names it as left behind."""
+    unsettled = store.unsettled
+
+    def slow(connection: Any, repos: Any) -> Any:
+        world.clock.advance(5)
+        if fails:
+            raise RuntimeError("invented")
+        return unsettled(connection, repos)
+
+    admin = member(world, "admin")
+    world.green("a")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("b", "a")
+    world.check("b", types="failure")
+    world.clock.advance(1)
+    told.announce([world.repo])
+    monkeypatch.setattr(store, "unsettled", slow)
+    with pytest.raises(RuntimeError, match="invented") if fails else nullcontext():
+        passes.run(context)
+    assert (states(world), sent(frames)) == ([("red", "sent", 1)], [(BRANCH_RED, admin)])
+    assert "notice found by the sweep" not in caplog.text
+
+
 def test_a_notice_whose_sending_raises_is_tried_again(
     world: World,
     context: Any,
@@ -401,14 +502,15 @@ def test_a_notice_whose_sending_raises_is_tried_again(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    def raising(_rows: Sequence[Any], _pool: Any) -> bool:
+    def raising(_rows: Sequence[Any], _held: Any) -> bool:
         raise RuntimeError("invented")
 
     admin = member(world, "admin")
     world.green("a")
     broken(world, "b", "a")
+    world.clock.advance(10)
     with monkeypatch.context() as failing:
-        failing.setattr(rules, "publish_rows", raising)
+        failing.setattr(rules, "publish_rows_on", raising)
         red_jobs.Passes().run(context)
     assert (states(world), sent(frames)) == ([("red", "open", 1)], [])
     assert "notice not sent" in caplog.text
@@ -423,6 +525,7 @@ def test_a_green_notice_waits_until_the_red_one_is_sent_or_given_up(
     context: Any,
     frames: MemoryPublisher,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
     *,
     failures: int,
     state: str,
@@ -432,13 +535,13 @@ def test_a_green_notice_waits_until_the_red_one_is_sent_or_given_up(
     world.green("a")
     broken(world, "b", "a")
     repaired(world, "c", "b")
-    publish, asked = rules.publish_rows, list[str]()
+    publish, asked = rules.publish_rows_on, list[str]()
 
-    def first_failing(rows: Sequence[Any], pool: Any) -> bool:
+    def first_failing(rows: Sequence[Any], held: Any) -> bool:
         asked.append(rows[0].kind)
-        return len(asked) > failures and publish(rows, pool)
+        return len(asked) > failures and publish(rows, held)
 
-    monkeypatch.setattr(rules, "publish_rows", first_failing)
+    monkeypatch.setattr(rules, "publish_rows_on", first_failing)
     for attempt in range(1, attempts):
         red_jobs.Passes().run(context)
         assert states(world) == [("red", "open", attempt), ("green", "open", 0)]
@@ -447,12 +550,40 @@ def test_a_green_notice_waits_until_the_red_one_is_sent_or_given_up(
     assert asked == [BRANCH_RED] * attempts + [BRANCH_GREEN]
     assert states(world) == [("red", state, attempts), ("green", "sent", 1)]
     assert sent(frames)[-1] == (BRANCH_GREEN, admin)
+    assert caplog.text.count("notice found by the sweep") == 1  # the red one; the green one only waited for it
 
 
-def test_the_notices_of_a_branch_that_flapped_unsent_go_out_in_their_order(
-    world: World, context: Any, frames: MemoryPublisher
+def test_a_young_green_notice_goes_out_right_behind_the_red_one_it_waited_for(
+    world: World,
+    context: Any,
+    frames: MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
+    """Its writer could not send it, because the red one was still open: the pass that ends that one sends both."""
     admin = member(world, "admin")
+    world.green("a")
+    with notices.collecting() as own:
+        broken(world, "b", "a")
+    with monkeypatch.context() as failing:
+        failing.setattr(rules, "publish_rows_on", lambda _rows, _held: False)
+        notices.deliver(context.pool, world.clock, own)
+    repaired(world, "c", "b")
+    notices.deliver(context.pool, lambda: world.clock() + timedelta(seconds=5))
+    assert states(world) == [("red", "sent", 2), ("green", "sent", 1)]
+    assert sent(frames) == [(BRANCH_RED, admin), (BRANCH_GREEN, admin)]
+    assert "notice found by the sweep" not in caplog.text
+
+
+@pytest.mark.parametrize("backwards", [False, True])
+def test_the_notices_of_a_branch_that_flapped_unsent_go_out_in_their_order(
+    world: World, context: Any, frames: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, *, backwards: bool
+) -> None:
+    """Also where the ID of the later phase is the smaller one, as within one millisecond or with a clock set back."""
+    admin = member(world, "admin")
+    if backwards:
+        made = count(1)
+        monkeypatch.setattr(store, "new_id", lambda _now: str(uuid7(START - next(made) * MINUTE)))
     world.green("a")
     broken(world, "b", "a")
     repaired(world, "c", "b")
@@ -481,12 +612,151 @@ def test_a_notice_another_job_holds_is_left_to_it(world: World, context: Any, fr
     admin = member(world, "admin")
     world.green("a")
     broken(world, "b", "a")
+    world.clock.advance(10)
     with world.writer.transaction():
         world.writer.execute("SELECT 1 FROM hub.core_branch_notice FOR UPDATE")
-        notices.deliver(context.pool, world.clock())
+        notices.deliver(context.pool, world.clock)
         assert sent(frames) == []
-    notices.deliver(context.pool, world.clock())
+    notices.deliver(context.pool, world.clock)
     assert sent(frames) == [(BRANCH_RED, admin)]
+
+
+def test_a_hub_held_up_while_it_sends_keeps_the_notice(
+    world: World, context: Any, frames: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A minute after the try began another hub sweeps: the notice is still locked, so it goes out once."""
+    admin = member(world, "admin")
+    world.green("a")
+    broken(world, "b", "a")
+    world.clock.advance(10)
+    publish, seen = rules.publish_rows_on, list[list[tuple[str, UUID]]]()
+
+    def held_up(rows: Sequence[Any], held: Any) -> bool:
+        if not seen:
+            seen.append([])
+            world.clock.advance(60)
+            notices.deliver(context.pool, world.clock)
+            seen.append(sent(frames))
+        return publish(rows, held)
+
+    monkeypatch.setattr(rules, "publish_rows_on", held_up)
+    notices.deliver(context.pool, world.clock)
+    assert seen == [[], []]
+    assert (states(world), sent(frames)) == ([("red", "sent", 1)], [(BRANCH_RED, admin)])
+
+
+@pytest.mark.parametrize(("others", "state"), [(1, "open"), (4, "failed")])
+def test_a_try_taken_over_neither_sends_nor_overwrites_the_end(
+    world: World,
+    context: Any,
+    frames: MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    others: int,
+    state: str,
+) -> None:
+    """A hub stops between counting its try and sending, and another one tries or gives the notice up meanwhile."""
+    member(world, "admin")
+    world.green("a")
+    broken(world, "b", "a")
+    world.clock.advance(10)
+    mine = notices._taken(context.pool, world.clock(), (), ())
+    assert mine is not None
+    with monkeypatch.context() as failing:
+        failing.setattr(rules, "publish_rows_on", lambda _rows, _held: False)
+        for _ in range(others):
+            world.clock.advance(60)
+            notices.deliver(context.pool, world.clock)
+    assert states(world) == [("red", state, 1 + others)]
+    assert not notices._try(context.pool, mine, world.clock)
+    assert (states(world), sent(frames)) == ([("red", state, 1 + others)], [])
+    assert caplog.text.count("try taken over") == 1
+
+
+def test_a_notice_nobody_tried_is_left_to_its_writer_first(
+    world: World, context: Any, frames: MemoryPublisher, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The pass of another hub leaves it for ten seconds; a later one sends it and names the missed notice."""
+    admin = member(world, "admin")
+    world.green("a")
+    broken(world, "b", "a")
+    for seconds in (0, 9):  # also one written while this pass ran
+        world.clock.advance(seconds)
+        notices.deliver(context.pool, world.clock)
+        assert (states(world), sent(frames)) == ([("red", "open", 0)], [])
+    world.clock.advance(1)
+    notices.deliver(context.pool, world.clock)
+    assert (states(world), sent(frames)) == ([("red", "sent", 1)], [(BRANCH_RED, admin)])
+    assert caplog.text.count("notice found by the sweep") == 1
+
+
+@pytest.mark.parametrize("took", [1, 45])
+def test_the_pass_that_wrote_a_notice_sends_it_without_a_warning(
+    world: World, context: Any, frames: MemoryPublisher, caplog: pytest.LogCaptureFixture, took: int
+) -> None:
+    admin = member(world, "admin")
+    world.green("a")
+    with notices.collecting() as own:
+        broken(world, "b", "a")
+    world.clock.advance(took)
+    notices.deliver(context.pool, world.clock, own)
+    assert sent(frames) == [(BRANCH_RED, admin)]
+    assert "notice found by the sweep" not in caplog.text
+
+
+@pytest.mark.parametrize("counted", [False, True])
+def test_one_notice_is_taken_at_a_time_whatever_the_plan(
+    world: World, context: Any, owner: psycopg.Connection[Any], *, counted: bool
+) -> None:
+    """Also with statistics of one row, for which the planner joins by running the choice anew for each row."""
+    member(world, "admin")
+    for number, (branch, good, bad) in enumerate((("develop", "a", "b"), ("staging", "c", "d"), ("main", "e", "f"))):
+        world.branch = branch
+        world.green(good)
+        broken(world, bad, good)
+        if counted and number == 0:
+            owner.execute("ANALYZE hub.core_branch_notice, hub.core_branch_red")
+    now = world.clock.advance(10)
+    for taken in range(1, 4):
+        assert notices._taken(context.pool, now, (), ()) is not None
+        assert sorted(attempts for _, _, attempts in states(world)) == [0] * (3 - taken) + [1] * taken
+    assert notices._taken(context.pool, now, (), ()) is None
+
+
+def test_an_end_that_cannot_be_written_holds_up_its_own_branch_alone(
+    world: World,
+    context: Any,
+    frames: MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    admin = member(world, "admin")
+    world.green("a")
+    broken(world, "b", "a")
+    world.writer.execute("UPDATE hub.core_branch_notice SET attempts = 4, tried_at = %s", (world.clock(),))
+    world.branch = "main"
+    world.green("1")
+    broken(world, "2", "1")
+    world.clock.advance(10)
+    publish, waiting = rules.publish_rows_on, list[Any]()
+
+    def first_failing(rows: Sequence[Any], held: Any) -> bool:
+        if rows[0].ref.endswith(":develop"):
+            waiting.append(states(world)[1])
+            return False
+        return publish(rows, held)
+
+    def unwritten(*_: Any, **__: Any) -> None:
+        raise RuntimeError("invented")
+
+    monkeypatch.setattr(rules, "publish_rows_on", first_failing)
+    monkeypatch.setattr(notices, "_audit", unwritten)
+    notices.deliver(context.pool, world.clock)
+    assert waiting == [("red", "open", 0)]  # no try of the other branch is counted before its turn
+    assert states(world) == [("red", "open", 5), ("red", "sent", 1)]
+    assert sent(frames) == [(BRANCH_RED, admin)]
+    assert caplog.text.count("end of a try not written") == 1
 
 
 def test_a_phase_over_before_its_notice_was_sent_sends_both_in_order(
@@ -512,13 +782,14 @@ def test_a_notice_that_cannot_be_sent_ends_after_five_tries(
     admin = member(world, "admin")
     world.green("a")
     broken(world, "b", "a")
+    world.clock.advance(10)
     tries: list[int] = []
 
-    def failing(rows: Sequence[Any], _pool: Any) -> bool:
+    def failing(rows: Sequence[Any], _held: Any) -> bool:
         tries.append(len(rows))
         return False
 
-    monkeypatch.setattr(rules, "publish_rows", failing)
+    monkeypatch.setattr(rules, "publish_rows_on", failing)
     passes = red_jobs.Passes()
     for attempt in range(1, 8):
         passes.run(context)
@@ -544,9 +815,121 @@ def test_a_process_that_ended_in_the_last_try_leaves_no_open_notice(
     assert (states(world), sent(frames)) == ([("red", "failed", 6)], [])
 
 
+@pytest.mark.parametrize("theirs_first", [False, True])
+def test_a_pass_sends_its_own_notice_and_leaves_the_one_another_hub_wrote_meanwhile(
+    world: World, context: Any, frames: MemoryPublisher, caplog: pytest.LogCaptureFixture, *, theirs_first: bool
+) -> None:
+    """Both are written at the same moment, so their times do not say whose they are."""
+    member(world, "admin")
+    pushes = {"develop": ("a", "b"), "main": ("1", "2")}
+    for branch, (good, bad) in pushes.items():
+        world.branch = branch
+        world.green(good)
+        world.push(bad, good)
+        world.check(bad, types="failure")
+    world.clock.advance(60)
+    written: dict[str, set[notices.Key]] = {}
+    for branch in ("main", "develop") if theirs_first else ("develop", "main"):
+        world.branch = branch
+        with notices.collecting() as written[branch]:
+            assert world.step()
+    assert [len(own) for own in written.values()] == [1, 1]
+    for branch, done in (("develop", 1), ("main", 2)):
+        notices.deliver(context.pool, world.clock, written[branch])
+        assert len(sent(frames)) == done
+    assert "notice found by the sweep" not in caplog.text
+
+
+def test_a_notice_another_hub_has_just_set_free_is_left_to_that_hub(
+    world: World, context: Any, frames: MemoryPublisher, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The green one was written a minute ago and only waited: the hub that ended the red one sends it next. Only when
+    that hub stopped in between another one does, ten seconds after the red one ended."""
+    admin = member(world, "admin")
+    world.green("a")
+    with notices.collecting() as own:
+        broken(world, "b", "a")
+    red = notices._taken(context.pool, world.clock(), own, ())
+    assert red is not None
+    repaired(world, "c", "b")
+    world.clock.advance(60)
+    assert notices._try(context.pool, red, world.clock)
+    for seconds in (0, 9):
+        world.clock.advance(seconds)
+        notices.deliver(context.pool, world.clock)
+        assert states(world) == [("red", "sent", 1), ("green", "open", 0)]
+    assert "notice found by the sweep" not in caplog.text
+    world.clock.advance(1)
+    notices.deliver(context.pool, world.clock)
+    assert sent(frames) == [(BRANCH_RED, admin), (BRANCH_GREEN, admin)]
+    assert caplog.text.count("notice found by the sweep") == 1
+
+
+def test_a_try_has_its_own_time_however_long_the_one_before_it_took(
+    world: World,
+    context: Any,
+    frames: MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The first notice takes 31 s, and another hub looks between the second one's claim and its lock."""
+    admin = member(world, "admin")
+    with notices.collecting() as own:
+        for branch, good, bad in (("develop", "a", "b"), ("main", "1", "2")):
+            world.branch = branch
+            world.green(good)
+            broken(world, bad, good)
+    trying, tries = notices._try, list[str]()
+
+    def slow(pool: Any, notice: notices.Open, clock: Any) -> bool:
+        tries.append(notice.ref.rsplit(":", 1)[1])
+        if tries == ["develop"]:
+            world.clock.advance(31)
+        else:
+            notices.deliver(pool, clock)
+        return trying(pool, notice, clock)
+
+    monkeypatch.setattr(notices, "_try", slow)
+    notices.deliver(context.pool, world.clock, own)
+    assert tries == ["develop", "main"]
+    assert (states(world), sent(frames)) == ([("red", "sent", 1)] * 2, [(BRANCH_RED, admin)] * 2)
+    assert "try taken over" not in caplog.text
+
+
+def test_a_pool_of_one_connection_is_enough_to_send(
+    world: World, migrated_db: HubDatabase, frames: MemoryPublisher
+) -> None:
+    """The unread count is read on the connection that holds the notice."""
+    admin = member(world, "admin")
+    world.green("a")
+    with notices.collecting() as own:
+        broken(world, "b", "a")
+    with open_pool(parse_connection_string(migrated_db.writer_url), min_size=1, max_size=1) as single:
+        single.timeout = 1.0
+        notices.deliver(single, world.clock, own)
+    assert (states(world), sent(frames)) == ([("red", "sent", 1)], [(BRANCH_RED, admin)])
+
+
+def test_a_count_the_database_refuses_leaves_the_end_of_the_last_try_to_be_written(
+    world: World, context: Any, frames: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(connection: Any, _rows: Any) -> Any:
+        return connection.execute("SELECT 1 / 0")
+
+    member(world, "admin")
+    world.green("a")
+    broken(world, "b", "a")
+    world.writer.execute("UPDATE hub.core_branch_notice SET attempts = 4, tried_at = %s", (world.clock(),))
+    world.clock.advance(60)
+    monkeypatch.setattr(rules, "_counted", refused)
+    notices.deliver(context.pool, world.clock)
+    assert (states(world), sent(frames)) == ([("red", "failed", 5)], [])
+
+
 # --- the reference ---
 
 
+@pytest.mark.parametrize("named", [BRANCH_RED, BRANCH_GREEN])
 @pytest.mark.parametrize(
     "changed",
     [
@@ -562,9 +945,11 @@ def test_a_process_that_ended_in_the_last_try_leaves_no_open_notice(
         {"branch": "a:b"},
     ],
 )
-def test_a_reference_of_another_form_has_no_detail_and_opens_the_organization(changed: dict[str, str]) -> None:
+def test_a_reference_of_another_form_has_no_detail_and_opens_the_organization(
+    changed: dict[str, str], named: str
+) -> None:
     parts = {"red": ORG, "causes": "code,rows", "repo": "invented-org/core", "branch": "release/1.2"}
-    kind = KINDS[BRANCH_RED]
+    kind = KINDS[named]
     assert kind.target is not None
     good = ":".join(parts.values())
     assert kind.detail(good) == {**parts, "causes": ["code", "rows"]}
@@ -572,3 +957,11 @@ def test_a_reference_of_another_form_has_no_detail_and_opens_the_organization(ch
     other = ":".join((parts | changed).values())
     assert kind.detail(other) is None
     assert kind.target(ORG, other) == {"kind": "org", "org": ORG}
+    for ref, answered in ((good, good), (other, None)):
+        row = rules.Notification(uuid7(), uuid7(), named, UUID(ORG), None, None, ref, FIXED_NOW, None)
+        assert row.to_json()["ref"] == answered
+        contracts = contracts_registry()
+        contracts.validate(
+            "api/notifications-list.response.json", {"notifications": [row.to_json()], "next_before": None}
+        )
+        contracts.validate("ws/sse/frame.json", {"event": "notification", "data": row.frame()})

@@ -835,6 +835,9 @@ a later report still opens an obligation."""
 _PENDING = f"{_UNREAD} AND NOT {_HUB_CLEAN}"
 """A merged link that keeps its task open until its review facts arrive (`waits_for_facts`). `_FIX` reads `_UNREAD`
 alone: whether the link's time may be the hub's own has nothing to do with its reviews."""
+FACTS_PENDING = _PENDING
+"""`_PENDING` for a read that chooses its links itself (`agent_hub.tasks.completion.closes_sql`): over a row `l` with
+the columns `wg_id`, `epoch`, `tag`, `task_id`, `session_id` and `outcome` of `hub.pr_link`."""
 _WAITING = f"SELECT DISTINCT l.task_id FROM hub.pr_link l WHERE l.task_id = ANY(%s) AND {_PENDING}"
 
 

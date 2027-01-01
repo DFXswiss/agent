@@ -184,6 +184,42 @@ def test_a_pull_request_whose_decision_fails_keeps_its_turn_for_a_while(
     assert _queue(ops, task) == ([FIRST, THIRD], [SECOND])
 
 
+@pytest.mark.parametrize("got", [False, True], ids=["waits", "delivered"])
+def test_a_pull_request_opened_again_during_the_pass_keeps_its_turn(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, got: bool
+) -> None:
+    """It is closed when the pass reads the open pull requests and open again when it reads the states of the others
+    (`store._closed`), so it keeps its job and no decision of it reaches the queue. Red on the old state: the next one
+    got a job for its heavy runs beside it."""
+    task, session, repo, now = _green(ops, near=FIRST)
+    assert _queue(ops, task)[0] == [FIRST]
+    if got:
+        [job] = _jobs(ops)
+        assert _post(ops, job["id"], session).status_code == 200
+        _turn(ops, session)
+        _session(ops, session, "idle")
+    kept = _states(ops, task)[FIRST]["order"]
+    _head(ops, FIRST, state="closed")
+    plain = store._states_of
+
+    def reopened(*args: Any) -> dict[str, str]:
+        _head(ops, FIRST, state="open")
+        return plain(*args)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "_states_of", reopened)
+        _pass(ops, repo, now + MINUTE)
+    states = _states(ops, task)
+    assert states[FIRST]["order"] == kept
+    assert _queue(ops, task)[0] == [FIRST]
+    assert all(states[number]["order"] is None for number in (SECOND, THIRD))
+    # closed for good it has no job any more, and the turn goes on
+    _head(ops, FIRST, state="closed")
+    _pass(ops, repo, now + 2 * MINUTE)
+    assert len(_queue(ops, task)[0]) == 1
+    assert FIRST not in _queue(ops, task)[0]
+
+
 def test_a_state_given_up_keeps_its_rounds_and_its_place_in_time() -> None:
     waits = machine.queued(machine.State(), step(led(**ROWS), machine.State()), 1, NOW)
     kept = replace(waits, rounds=2, total=12, heavy_rested=1, base_used=60, arrived=NOW).json(NOW)

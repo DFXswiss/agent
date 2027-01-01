@@ -73,7 +73,8 @@ to save: it holds no VM); `impossible` with the reason (`export_refused:not_foun
 route -, `export_refused:size_exceeded`) for a refusal that stays as long as the guest stays - the session is not made
 due again until it worked again; `dropped` for everything else (the session or its VM is gone, the attempts ran out,
 another refusal), which a later request may still end. A refusal for the conversation alone names whether git holds the
-workspace (`WORKSPACE_CAUSES`), which is kept as the answer of this rest (`contexts.rest`).
+workspace (`WORKSPACE_CAUSES`), which is kept as the answer of this rest (`contexts.rest`). In both paths `git` is that
+answer only when the file modes were compared as well as the contents (`Checkpointer._trees`).
 
 **Upload** (`upload`, `upload_round`, its own loop in the daemon task so a long upload never delays an export):
 `PUT /v1/device/contexts/{object}/chunks/{i}` from the first chunk the hub has not confirmed, then `POST .../commit`;
@@ -365,14 +366,16 @@ class Checkpointer:
             raise _Stop("vm_not_running", wait=True)
         # the hub's rule of what the checkpoint leaves out: to the guest with the order, else applied by `strip`
         ordered, applied = await self._exclude(vm.id)
-        tips, body, counted = await self._trees(sid, vm.id, ordered)
+        tips, body, counted, modes = await self._trees(sid, vm.id, ordered)
         # sealed with the task's key (`sealfile`, ADR-776 section 2b)
         scratch = await bulkio.run(bulkio.make_scratch, env.scratch, session.task_id, "ctx-")
         try:
             tar = scratch / "context.tar"
             # the session folder's key: an ended session's folder is locked after a restart of its VM (ADR-776 4)
             folder_key = await folders.folder_key(env.db, session)
-            if not await self._export_with(due, vm, tar, folder_key, body=body, repos=len(tips), exclude=ordered):
+            if not await self._export_with(
+                due, vm, tar, folder_key, body=body, repos=len(tips), exclude=ordered, modes=modes
+            ):
                 counted = False
             limits = archive.limits_for(env.transcript_bytes, env.workspace_bytes)
             try:
@@ -390,7 +393,13 @@ class Checkpointer:
             if found.content_sha256 == due.archive_sha256 and same is not None:
                 async with env.sessions.transaction() as conn:
                     await store.taken(
-                        conn, sid, due_seq=due.due_seq, sha256=found.content_sha256, workspace=same, at=env.now()
+                        conn,
+                        sid,
+                        due_seq=due.due_seq,
+                        sha256=found.content_sha256,
+                        workspace=same,
+                        at=env.now(),
+                        modes=modes,
                     )
                 env.line(f"checkpoint_identical session_id={sid}")
                 return None
@@ -422,6 +431,7 @@ class Checkpointer:
                     workspace=state,
                     at=env.now(),
                     references=[_reference(tip).json() for tip in tips],
+                    modes=modes,
                 )
         finally:
             await bulkio.run(bulkio.remove_scratch, scratch)
@@ -446,7 +456,7 @@ class Checkpointer:
 
     async def _trees(
         self, sid: str, vm_id: str, exclude: Mapping[str, Any] | None = None
-    ) -> tuple[list[gittree.Tip], bytes | None, bool]:
+    ) -> tuple[list[gittree.Tip], bytes | None, bool, bool]:
         """The session's repositories (`gittree.tips`, their trees left packed), for a guest with
         `CONTEXT-NO-WORKSPACE` the body of the export request with the trees it counts the unsaved files against (None
         for an older guest: `strip` counts them), and whether the unsaved files are counted at all. The body is built
@@ -458,7 +468,10 @@ class Checkpointer:
         also for an older guest: `strip` then counts nothing). The other cause of no trees, the export asked again
         without them after a `413 size_exceeded` of the request with them, is `_export_with`'s; every cause, also a
         runner before `CONTEXT-NO-WORKSPACE`, is listed in 05-runner.md section 3.6. `exclude`: the hub's rule for a
-        guest that applies it (`_exclude`), carried in the body."""
+        guest that applies it (`_exclude`), carried in the body. Last, whether the file modes of every repository are
+        compared too (ADR-4681 section 8): the guest has `CONTEXT-TREE-MODES` and the runner knows the executable files
+        of each (`gittree.Tip.executable`); a session without a repository has none to compare. Only then is `git` an
+        answer for the session's rest (`store.taken`, `_export`): a changed execute bit would stay unnoticed else."""
         env = self.env
         async with env.sessions.transaction() as conn:
             tips = await gittree.tips(conn, sid, decoded=False)
@@ -466,13 +479,16 @@ class Checkpointer:
                 tips = await self._readopt(conn, sid)
             await gittree.touch(conn, sid, tips)  # the rows this checkpoint names outlive `gittree.prune`
             counts = await guest_features.current_guest(conn, vm_id, guest_features.NO_WORKSPACE)
+            compares = await guest_features.current_guest(conn, vm_id, guest_features.TREE_MODES)
+        executable = {tip.base.dir: packed for tip in tips if (packed := tip.executable) is not None}
+        modes = not tips or (compares and len(executable) == len(tips))
         if not all(tip.known for tip in tips):
             # a commit whose tree the runner could not learn (`gittree.record_unknown`): nothing can be counted
             # against it, and counting its files as changed would name pushed work as lost
             env.line(f"checkpoint_uncounted session_id={sid} repos={len(tips)} reason=unknown")
-            return tips, None, False
+            return tips, None, False, modes
         if not counts:
-            return tips, None, True
+            return tips, None, True, modes
         body = await offload.export_body(
             [(tip.base.dir, tip.packed, gitobj.object_format((tip.head or tip.base).commit)) for tip in tips],
             workspace_max_bytes=env.workspace_bytes,
@@ -480,15 +496,16 @@ class Checkpointer:
             dirs_max=TREE_DIRS_MAX,
             files_max=TREE_FILES_MAX,
             exclude=exclude,
+            executable=executable if compares else None,
         )
         if body is None:
             env.line(f"checkpoint_uncounted session_id={sid} repos={len(tips)} reason=count")
-            return tips, None, False
+            return tips, None, False, modes
         if len(body) > TREE_REQUEST_BYTES:
             # long paths: the request would pass the guest's body limit and be refused `size_exceeded`
             env.line(f"checkpoint_uncounted session_id={sid} repos={len(tips)} reason=size")
-            return tips, None, False
-        return tips, body, True
+            return tips, None, False, modes
+        return tips, body, True, modes
 
     async def _readopt(self, conn: Any, sid: str) -> list[gittree.Tip]:
         """A session without `runner.git_tree` rows whose newest checkpoint named repositories (they should never be
@@ -557,13 +574,14 @@ class Checkpointer:
         body: bytes | None,
         repos: int,
         exclude: Mapping[str, Any] | None = None,
+        modes: bool = False,
     ) -> bool:
         """`_export` with the request `body` that carries the trees; False when the guest refused that request as too
         large and the export was asked again without them (`_TreesRefused`): never `impossible` for the trees - the
         checkpoint is taken without a count (`git_unsaved`). `exclude`: the hub's rule for a guest that applies it
-        (`_exclude`; in `body` when there is one)."""
+        (`_exclude`; in `body` when there is one). `modes`: `_export`."""
         try:
-            await self._export(due, vm, tar, folder_key, body, exclude=exclude)
+            await self._export(due, vm, tar, folder_key, body, exclude=exclude, modes=modes)
         except _TreesRefused:
             self.env.line(f"checkpoint_uncounted session_id={due.session_id} repos={repos} reason=refused")
             await self._export(due, vm, tar, folder_key, None, exclude=exclude)
@@ -579,11 +597,14 @@ class Checkpointer:
         body: bytes | None = None,
         *,
         exclude: Mapping[str, Any] | None = None,
+        modes: bool = False,
     ) -> None:
         """Stream the guest's archive of the session into `tar` (with the session folder's key, `folder_key`, and, for
         a guest with `CONTEXT-NO-WORKSPACE`, the request `body` with the repositories' trees, sent as these bytes);
         `_Stop` when the guest refuses or fails. `exclude` (a guest with `CHECKPOINT-EXCLUDE`, `_exclude`): the hub's
-        rule of what the checkpoint leaves out, sent with a request without `body` (a `body` carries it itself)."""
+        rule of what the checkpoint leaves out, sent with a request without `body` (a `body` carries it itself).
+        `modes` (`_trees`) False: a refusal that calls the workspace clean proves only its contents, so it is no answer
+        for the rest (ADR-4681 section 8)."""
         env = self.env
         extra: dict[str, Any] = {"exclude": exclude} if body is None else {"body": body}
         try:
@@ -606,7 +627,8 @@ class Checkpointer:
             if refused.error in RETRY_REFUSALS:
                 raise _Stop(why, postpone=True) from None
             first = await self._first(due)
-            raise _ended(refused.error, why, nothing=NOTHING_REFUSALS, first=first, workspace=workspace) from None
+            answer = workspace if modes or workspace != "git" else None
+            raise _ended(refused.error, why, nothing=NOTHING_REFUSALS, first=first, workspace=answer) from None
         except GuestError as failed:
             raise _Stop(f"export_failed error={failed.code}", postpone=True) from None
 

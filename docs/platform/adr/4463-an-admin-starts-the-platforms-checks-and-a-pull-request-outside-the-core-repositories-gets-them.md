@@ -39,7 +39,10 @@ The hub does not know which repositories a controller serves.
 2. The start is given in the workgroup that bears the checks.
    That is the one whose session created the pull request, as the creating device named it (`hub.pr_link_pull`, `hub.pr_involvement`).
    A name a member gave by hand proves no creation.
-   Where the hub knows no creation it is the workgroup of the row's task, so one always exists.
+   Where the hub knows no creation it takes the workgroup of the row's task, so a member always has one to name.
+   That is a guess: the controller may charge the run to another workgroup, and then neither a start there nor one in the guessed workgroup would run.
+   So while no creation is known, an admin of the organization gives the start in the workgroup they name, and the controller compares it like every start there.
+   A session's operation never does, and a known creation decides for an admin as for everybody.
 3. The device reads such a start in a list of its own (`poll_only`) with its workgroup.
    The controller compares it with the one that bears the head's run and ends another one `other_workgroup`, whoever gave the start.
    The hub only believes to know the bearing workgroup there, so an admin's start is compared like a member's.
@@ -104,6 +107,7 @@ The hub does not know which repositories a controller serves.
       What remains is under "Limits".
       The controller counts that back from the moment it asked, by its monotonic clock, which gives the earliest moment the start can have been given.
       It takes the age as 0.2 % longer (`CLOCK_DRIFT`): each of the two clocks may be slewed by 0.05 % while it is set right, in opposite directions, and the rest is margin.
+      The 0.05 % is no fact of every time service but a requirement the [runbook of the hub](../runbooks/hub-operation.md) makes of hub and device; `chronyd` keeps it only with `maxslewrate 500`.
       Only a start given after the last list without the head, or after the controller's own first poll, stands.
       No wall clock of the device counts; an answer that took long and a device that slept make a start older, never younger.
       A start without an age is over.
@@ -139,6 +143,7 @@ The hub does not know which repositories a controller serves.
     The poll fetches the code when a check of a followed head is queued and the head has none, and it goes when every check ended.
     The download link is asked for only when the check goes to another device with room and nothing else holds it.
     A check ordered for another workgroup than the one that bears the run looks for no room and asks for no link.
+    While no other check of the head waits, its code is not fetched either; the start that releases the check fetches it.
     One that a release alone lets start gets the link after the release was spent, and a link GitHub does not give returns the release.
     The hub's operation causes no call, none is made ahead, and nothing is kept for a start that may come.
     Under the literal words of E-93 this transfer on a device is part of the same open deviation, for every start alike.
@@ -417,6 +422,15 @@ Every unreviewed check then waits for its Review 1, and an order still pending i
 This controller reads what the previous one wrote as live in the same way: revoked.
 A controller from before `outside` compares no workgroup of a start marked `by_admin`, so this hub marks no start outside that way.
 A hub from before `outside` does not say it, so this controller compares the workgroup of every such start.
+The ledger of a controller from before `outside` may hold such a start without its workgroup.
+The hub's list places it anew: it takes the workgroup the list names and is judged for it, also where `taken` was asked already.
+Only one the hub says is of a core repository goes on without a workgroup, and the ledger says so from then on (`core`).
+One whose `taken` the hub confirmed and no longer lists starts nothing, because the answer names no workgroup; a new start runs the check.
+That also ends an admin's start of a core repository that waited for this answer across the upgrade.
+An order such a start had already given waits in the older ledger without a workgroup as well.
+This controller marks what it writes of such orders (`scoped`) and drops an order of an entry without the mark unless `bearers` names its workgroup (`ci.order_unproven`).
+A check the older controller had queued for such an order already comes back with its head; `bearers` then names nobody for it (`NOBODY`), so it waits like a check ordered for another workgroup until a new start orders it, and a check that runs is left alone.
+A check the older controller had already queued for such an order is not cancelled: the ledger does not say which queued run came from it.
 An admin's start in a listed repository may then be refused `other_workgroup` until the hub is deployed.
 A hub from before `age_ms` does not say the age of a start, and a runner from before it does not relay it.
 This controller then ends every start past the review rule `pull_request_left`.
@@ -483,6 +497,10 @@ It writes `hub.ci_start` and `hub.audit` alone, and no job that reads GitHub pic
 - The hub may refuse `taken` because its records do not show the head just then; the start is revoked, and the admin gives it again.
 - A released check whose answer was lost runs to its end unobserved when the pull request closes meanwhile, as on `develop`.
 - A head pushed past the platform is `not_the_head` until the hub's next read, also for an admin; the step is to ask again some minutes later.
+  Outside the core repositories that read may take half an hour for a quiet pull request, and it never comes where the GitHub App cannot read the repository.
+  There a session of the pull request's task or of an admin's task reads the pull request and records its Review 1 of that head; the refusal names that step.
+  The record makes it the head the hub keeps only under the conditions of ADR-4405: the session's read began at least five minutes after the newest registration of a push, and the hub still takes a record of that review.
+  Without such a record an admin's start past the review rule has no way at that head.
 - An `unserved` start is only known after a controller's poll; with no controller in the workgroup at all the start expires after an hour.
 - While the review comments decide (`records_decide` off), the hub knows no Review 1 outside the core repositories: a member's start there is `review1_missing`.
 - A release pull request no task leads is `no_task` for an ordinary start; its ended checks run again with `--rerun`.

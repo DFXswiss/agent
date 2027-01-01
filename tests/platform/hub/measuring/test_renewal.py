@@ -30,7 +30,7 @@ from agent_hub.stream import publish as publish_frames
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.measuring.test_night import begun
 from tests.platform.hub.measuring.test_publish import ran, took
-from tests.platform.hub.measuring.test_routes import CORE, REFUSED, listed, row, seed, setting, start, stop
+from tests.platform.hub.measuring.test_routes import BLOB, CORE, REFUSED, listed, row, seed, setting, start, stop
 from tests.platform.hub.pulls.routes.support import SHA_A, Seed
 
 __all__ = ["seed"]
@@ -73,6 +73,13 @@ def told(desk: Desk, sent: publish_frames.MemoryPublisher) -> int:
     assert all(item.data == {"org_id": desk.scene.org, "measuring": True} for item in found)
     sent.clear()
     return len(found)
+
+
+def taken_over(seed: Seed) -> None:
+    """The hub reads every list as its head has it now: the one of before, or the one a push changed."""
+    for seen in (BLOB, "f" * 40):
+        given = {"mark": lists.mark(seen), "seen": seen}
+        seed.run("UPDATE hub.core_list SET blob_sha = %(mark)s WHERE seen_sha = %(seen)s", given)
 
 
 def broken(connection: store.Connection, *_given: Any) -> None:
@@ -361,7 +368,7 @@ def test_the_night_takes_over_from_a_renewal_without_costing_a_try(
     seed.run("UPDATE hub.core_list SET seen_sha = repeat('f', 40) WHERE list = 'test-results'", {})
     assert begun(desk, LATE) == 0  # the night's own run could not be planned
     assert [run[3] for run in runs(desk)] == ["measuring"]
-    seed.run("UPDATE hub.core_list SET seen_sha = blob_sha", {})
+    seed.run("UPDATE hub.core_list SET seen_sha = %(blob)s", {"blob": BLOB})
     with monkeypatch.context() as patched:
         patched.setattr(night, "append_audit", broken)
         assert begun(desk, LATE) == 0  # neither the end of the renewal nor the night without its audit row
@@ -844,7 +851,7 @@ def test_lists_that_stay_unread_name_the_rows_no_run_can_renew(desk: Desk, seed:
     begins = RED - LEAD
     assert waiting(desk, begins + plan.LISTS_WITHIN - timedelta(seconds=1)) == []
     assert waiting(desk, begins + plan.LISTS_WITHIN) == [(ROW, 0, plan.LISTS_NOT_READ, None)]
-    seed.run("UPDATE hub.core_list SET blob_sha = seen_sha", {})
+    taken_over(seed)
     assert waiting(desk, begins + plan.LISTS_WITHIN) == []
 
 
@@ -876,7 +883,7 @@ def test_the_heads_the_reader_follows_name_and_take_off_such_rows(
         assert follows(False) == 0  # nothing changed and no row waits for a list: nothing is looked at
     assert follows(True) == 1
     assert shown(desk) == [(ROW, plan.LISTS_NOT_READ, None)]
-    seed.run("UPDATE hub.core_list SET blob_sha = seen_sha", {})
+    taken_over(seed)
     assert follows(False) == 1
     assert shown(desk) == []
 
@@ -1188,7 +1195,7 @@ def test_a_run_that_cannot_start_costs_no_try(desk: Desk, seed: Seed, core: str)
     seed.run("UPDATE hub.core_list SET seen_sha = repeat('f', 40) WHERE list = 'test-results'", {})
     assert renewed(desk) == 0
     assert runs(desk) == []
-    seed.run("UPDATE hub.core_list SET blob_sha = seen_sha", {})
+    taken_over(seed)
     assert renewed(desk) == 1
 
 

@@ -2829,7 +2829,7 @@ class Seeder:
             )
 
     def platform_invites(self, count: int) -> None:
-        """Open platform invitations at the list cap (one platform-log append)."""
+        """Open platform invitations at the list cap, appended to the platform log in batches of 500."""
         expires = format_time(now() + EXPIRES)
         bodies = []
         for _ in range(count):
@@ -2924,7 +2924,10 @@ class Seeder:
         """Marks the core repository of `core_pulls` read and reconciled now, as the reader of ADR-1137 does about once
         a minute: the lane runs no GitHub reader, and a read older than `overview.STALE_SECONDS` (also one of a cached
         data set) is no current count, so its page of open pull requests (ADR-1516 section 5) would list no row. Both
-        columns are bump columns of the row's history trigger: no version is kept."""
+        columns are bump columns of the row's history trigger: no version is kept.
+
+        Its past counts as read too, as the job `pulls.lives` leaves it, which asks GitHub: all of its pull requests are
+        the hub's own rows, so the chart of the open pull requests over time is complete (ADR-1516 section 17)."""
         org = self.org
         if org is None:
             return
@@ -2934,6 +2937,14 @@ class Seeder:
                 "UPDATE hub.core_repo SET read_at = %s, reconciled_at = %s"
                 " WHERE org_id = %s AND full_name = 'dfxswiss/agent' AND unlisted_at IS NULL",
                 (at, at, org.id),
+            )
+            connection.execute(
+                "INSERT INTO hub.pull_life_repo (repo_id, org_id, read_at, due_at, counted_at)"
+                " SELECT r.id, r.org_id, %s, %s, %s FROM hub.core_repo r WHERE r.org_id = %s"
+                " AND r.full_name = 'dfxswiss/agent' AND r.unlisted_at IS NULL"
+                " ON CONFLICT (repo_id) DO UPDATE SET read_at = EXCLUDED.read_at, due_at = EXCLUDED.due_at,"
+                " counted_at = EXCLUDED.counted_at",
+                (at, at + timedelta(days=1), at, org.id),
             )
 
     def serve_round(self, read: float | None) -> float | None:

@@ -1,6 +1,7 @@
 # WORKFLOW-RUNS – The hub starts and re-runs permitted workflows for a user's orchestrators
 
 Additive contract changes (ADR-027 section 3) of the start and re-run of permitted GitHub workflows by the hub for a user.
+Since [ADR-4983](../../docs/platform/adr/4983-the-hub-orders-the-repair-of-a-red-branch.md) the hub stores one re-run of its own for a red branch here too, with `actor_id` null.
 The user in person, a local agent of the user and the user's hosted orchestrator ask alike, with the user's rights ([ADR-1750](../../docs/platform/adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)); the agent of a task's session is refused and keeps `github.workflow_dispatch` and `github.rerun` ([ADR-1259](../../docs/platform/adr/1259-sessions-start-allowed-workflows.md)).
 The hub checks a request on its own facts, stores it and answers at once; its job `workflowruns.send` sends it to GitHub outside the request and at most once.
 There is no switch.

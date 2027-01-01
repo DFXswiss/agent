@@ -655,7 +655,7 @@ def test_the_signal_of_a_record_queues_the_pull_request_and_nothing_more(monkeyp
     pull_signals.on_recorded(pull_signals.RECORDED, {"repo_id": repo, "number": 7})  # coalesced into one read
     assert waiting.take() == [Item(Key.pull(repo, 7), frozenset({"review"}))]
     assert named == [(repo, 7)] * 2
-    assert dict(pull_signals.SUBSCRIBERS) == {pull_signals.RECORDED: [pull_signals.on_recorded]}
+    assert pull_signals.SUBSCRIBERS[pull_signals.RECORDED] == [pull_signals.on_recorded]
 
 
 @pytest.mark.parametrize("switches", [None, IN_ADDITION], ids=["records-decide-on", "records-decide-off"])

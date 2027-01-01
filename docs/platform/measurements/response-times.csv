@@ -1237,6 +1237,8 @@ PUT /v1/orgs/{org}/release-branches,0,0,,500,
 
 GET /v1/orgs/{org}/release-reviews,3.3,2026-12-27T04:50:51.568Z,,500,
 
+PUT /v1/orgs/{org}/repair-owner,0,0,,500,
+
 GET /v1/orgs/{org}/repairs/{owner}/{name},3.1,2026-12-25T14:54:40.206Z,,500,
 
 GET /v1/orgs/{org}/repo-overview,3.1,2026-12-26T11:02:53.913Z,,500,
@@ -1785,6 +1787,10 @@ WORK coordinator.carry_due,0,0,,500,
 
 WORK coordinator.next_steps,0,0,,500,
 
+WORK coordinator.next_steps_page,0,0,,500,
+
+WORK coordinator.saved_settings,0,0,,500,
+
 WORK coordinator.scope_due,0,0,,500,
 
 WORK coordinator.standstill,0,0,,500,
@@ -1824,6 +1830,8 @@ WORK merge_owners.answer,0,0,,500,
 WORK merge_owners.attention_follows,0,0,,500,
 
 WORK merge_owners.decide_row,0,0,,500,
+
+WORK merge_owners.deep_proofs,0,0,,500,
 
 WORK merge_owners.default_pushed,0,0,,500,
 
@@ -1871,6 +1879,14 @@ WORK merge_releases.store,0,0,,500,
 
 WORK merge_releases.unlinked_reviewed,0,0,,500,
 
+WORK models.refused_logins,0,0,,500,
+
+WORK models.unserved_child,0,0,,500,
+
+WORK notices.held_page,0,0,,500,
+
+WORK operations.child_waits,0,0,,500,
+
 WORK ops.alerts,0,0,,500,
 
 WORK ops.collect,0,0,,500,
@@ -1883,6 +1899,10 @@ WORK outcomes.of_former,0,0,,500,
 
 WORK outside_hold.follow,0,0,,500,
 
+WORK outside_hold.opt_out_build_due,0,0,,500,
+
+WORK outside_hold.opt_out_row,0,0,,500,
+
 WORK outside_hold.ready,0,0,,500,
 
 WORK outside_hold.review,0,0,,500,
@@ -1894,6 +1914,10 @@ WORK overview_sync.pass_beside_pass,0,0,,500,
 WORK pr_outcomes.page_at_volume,0,0,,500,
 
 WORK pr_outcomes.statement_at_volume,0,0,,500,
+
+WORK pulls.course,0,0,,500,
+
+WORK pulls.lives,0,0,,500,
 
 WORK pulls.open_history,0,0,,500,
 
@@ -1912,6 +1936,8 @@ WORK run_placements.beside_audit_lock,0,0,,500,
 WORK step_wake.attention,0,0,,500,
 
 WORK step_wake.missed,0,0,,500,
+
+WORK store.executed,0,0,,500,
 
 WORK subscriptions.overview,0,0,,500,
 

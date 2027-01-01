@@ -71,7 +71,17 @@ def hub(monkeypatch: pytest.MonkeyPatch) -> Hub:
     monkeypatch.setattr(delivery, "bound", Bound().read)  # no continuation bound in the runner's store
     monkeypatch.setattr(delivery, "taken", untaken)  # no prompt accepted before in the runner's store
     monkeypatch.setattr(delivery, "pending", unheld)  # and none registered that waits for its session
+    monkeypatch.setattr(delivery, "unreported", told)  # no report open in the runner's store
+    monkeypatch.setattr(delivery, "cleared", clear)
     return found
+
+
+async def told(_context: Any) -> list[delivery.Notice]:
+    return []
+
+
+async def clear(_context: Any, _notice: delivery.Notice) -> None:
+    return None
 
 
 async def untaken(_context: Any, _notice: delivery.Notice) -> tuple[str, ...]:
@@ -123,7 +133,7 @@ def handed(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     calls: list[Any] = []
 
     async def deliver(
-        context: Any, session_id: str, prompt_id: str, text: str, *, line: str, cause: str, sending: Any = None
+        context: Any, session_id: str, prompt_id: str, text: str, *, line: str, cause: str, **_kept: Any
     ) -> bool:
         calls.append((session_id, prompt_id, text, line, cause))
         return bool(calls[-1] and RESULTS.pop(0))

@@ -102,6 +102,9 @@ The App was used only where a session named it as `github_identity`.
     A branch of a listed core repository is there after its last delivered push and gone after its deletion (`hub.core_branch_place`).
     A write of a task counts only until such a deletion, so a name that is used again in a fork alone is not taken for the repository's.
     The device names the event of the task's last write of the branch (`wrote`), so the hub compares its time with the deletion too.
+    Both are compared with GitHub's time of the deletion, so one delivered late takes no later write away.
+    GitHub names that time in whole seconds.
+    When a push and a deletion of the same second arrive, or one without a time, nothing proves which was later: the place is unknown until the next push, and only a write since then counts.
     After a push that GitHub lists and the hub never stored the place is unknown, because that push may have made or deleted the branch.
     Deletions delivered before migration `20270101060000_core_branch_place` are not known.
     Another account's pull request comes from another fork and decides nothing, also one the task took over.
@@ -133,6 +136,7 @@ The App was used only where a session named it as `github_identity`.
     The account that writes a branch is a GitHub App of the task's organization, enabled for the session's workgroup, in every repository, coordinated or not.
     It is the platform's own App, where its installation reaches the repository as the hub keeps it.
     The hub keeps no installation of another App or of another organization (E-93), so it does not name such a record by itself: the operation is refused and the session names that account as `github_identity`.
+    The device takes an account only with `installed` true: a hub of before could name an App whose installation it had not verified, and such an answer is refused like `unread`.
     The App's identity is read and checked once, when the hub starts.
     The device decides nothing here (E-76) and reads nothing at GitHub for it: neither an installation nor a branch.
     Two earlier forms of the same day had the device look at GitHub for an account, an installation or the branch, and go to the fork for a hub of before the route; they broke both rules and are replaced by this one.

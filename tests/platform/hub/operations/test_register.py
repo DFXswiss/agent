@@ -498,6 +498,10 @@ CORE_PULL_TABLES = (
     # a push was built on contained in the default branch of a listed core repository (`repo_id` references
     # `hub.core_repo`, `org_id` set), with the number of the pull request whose walk asked, SHAs and times only
     "core_default_answer",
+    # ADR-1516 section 13, CONTRIBUTING E-105 (migration `20270101172000_core_repo_worked`): when a pass last worked out
+    # every open pull request of a listed core repository (`repo_id` references `hub.core_repo`, `org_id` set), a time
+    # only
+    "core_repo_worked",
 )
 """The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-ups."""
 BOUND_BY_PULL = frozenset(
@@ -591,8 +595,17 @@ CORE_SETTINGS = {
         "database_notice",
     ),
     # ADR-1153, amendment of 2026-12-30 (migration `20261230231200_merge_release`): one pull request an admin released
-    # to merge after Review 1, by its number, with who set it and when; no state of the pull request itself
-    "core_pull_merge_release": ("repo_id", "number", "org_id", "released", "set_by", "set_at"),
+    # to merge after Review 1, by its number, with who set it and when, and which pull request it was given to
+    # (migration `20270101234500_merge_release_identity`); no state of the pull request itself
+    "core_pull_merge_release": (
+        "repo_id",
+        "number",
+        "org_id",
+        "released",
+        "set_by",
+        "set_at",
+        "pull_node_id",
+    ),
     # ADR-4679 (migration `20261231070500_core_branch_red`): what the check names of a repository mean for the judge of
     # the red branches, one row per organization and repository and one for every organization; it names no pull request
     "core_branch_rule": (
@@ -723,14 +736,18 @@ CORE_COUNTS: dict[str, tuple[str, ...]] = {
 """The `hub.core_*` tables of hub-wide counts, no pull request table: each with exactly these columns and no foreign
 key, so it names no organization, no repository and no pull request."""
 CORE_BRANCHES = {
-    "core_branch_head": "core_branch",
-    "core_branch_red": "core_branch",
-    "core_branch_red_cause": "core_branch_red",
-    "core_branch_notice": "core_branch_red",
+    "core_branch_head": ("core_branch",),
+    "core_branch_red": ("core_branch",),
+    "core_branch_red_cause": ("core_branch_red",),
+    "core_branch_notice": ("core_branch_red",),
+    "core_branch_repair": ("core_branch_red_cause", "core_repo", "measuring_run"),
+    "core_branch_repair_order": ("core_branch_repair", "task"),
+    "core_branch_repair_owner": ("core_repo",),
 }
-"""The `hub.core_*` tables of the red branches (ADR-4679, migration `20261231070500_core_branch_red`; their notices:
-ADR-4979, `20270101040000_core_branch_notice`) with the one table
-each references: no pull request table. A cause names the numbers of the pull requests merged between two commits."""
+"""The `hub.core_*` tables of the red branches (ADR-4679, migration `20261231070500_core_branch_red`), of their notices
+(ADR-4979, `20270101040000_core_branch_notice`) and of their repairs (ADR-4983, `20270101035000_core_branch_repair`)
+with the tables each references: no pull request table. A cause names the numbers of the pull requests merged between
+two commits."""
 CORE_LISTS = ("core_list", "core_list_row", "core_skip", "core_skip_read")
 """The `hub.core_*` tables of the lists of test runs and response times (ADR-2784, migration
 `20261226090000_core_lists`) and of the tests the code skips (ADR-3234, `20261227094500_core_skips`): no pull request
@@ -775,18 +792,19 @@ def test_no_pull_request_table(ops: Ops) -> None:
     the organization settings of `CORE_SETTINGS` (ADR-1516) and the hub-wide counts of `CORE_COUNTS` (ADR-2939) carry
     the prefix, each with exactly its columns and no reference, so no pull request state. Of the outcome comparison of
     ADR-1316 P8, `pr_link_outcome_compare` keys its rows by a link's opaque tag, `pr_link_outcome_compare_day` by day
-    and kind and `pr_link_outcome_compare_cycle` by the job's name. ADR-1316 D-2 (ADR-014
-    amendment of 2026-12-22) names one link table of any repository, `pr_link_pull`, with exactly its repository and
-    number in the clear (`NAMED_PULLS`). Everywhere else ADR-014 still holds, with two declared
-    exceptions: `pr_link_pull` and the GitHub mirror of ADR-2032 (`ADR_2032_MIRROR_DEVIATION`), which keeps plaintext
-    pull request data while the owner's decision O-2 of ADR-2032 is open. The records of
-    docs/platform/pull-request-records.md (`pull_record`, `pull_finding`, and `task_todo_item`
-    outside the name filter) keep clear facts of a pull request of a listed core repository (`CORE_REPO_REFERRERS`),
-    and from the concept's last step also of a pull request outside them, by its row of `pull_record_pull`. ADR-3819
-    names one more table, `person_pull`: a pull request of any repository a person named for an act of their own, with
-    the facts of one read. ADR-4518 names two more, `covered_pull` and `covered_pull_shown`: the display state of the
-    pull requests of every other repository of an owner whose webhook posts to the hub. Beside these there is no
-    other pull request table, and the other link tables hold no plaintext pull request data."""
+    and kind and `pr_link_outcome_compare_cycle` by the job's name. ADR-1316 D-2 (ADR-014 amendment of 2026-12-22) names
+    one link table of any repository, `pr_link_pull`, with exactly its repository and number in the clear
+    (`NAMED_PULLS`). Everywhere else ADR-014 still holds, with two declared exceptions: `pr_link_pull` and the GitHub
+    mirror of ADR-2032 (`ADR_2032_MIRROR_DEVIATION`), which keeps plaintext pull request data while the owner's decision
+    O-2 of ADR-2032 is open. The records of docs/platform/pull-request-records.md (`pull_record`, `pull_finding`, and
+    `task_todo_item` outside the name filter) keep clear facts of a pull request of a listed core repository
+    (`CORE_REPO_REFERRERS`), and from the concept's last step also of a pull request outside them, by its row of
+    `pull_record_pull`. ADR-3819 names one more table, `person_pull`: a pull request of any repository a person named
+    for an act of their own, with the facts of one read. ADR-4518 names two more, `covered_pull` and
+    `covered_pull_shown`: the display state of the pull requests of every other repository of an owner whose webhook
+    posts to the hub. ADR-1516 section 17 names `pull_life` and `pull_life_repo`, when the pull requests of both kinds
+    of repositories were open, and `pull_course` and `pull_course_line`, the counts of them over time. Beside these
+    there is no other pull request table, and the other link tables hold no plaintext pull request data."""
     tables = ops.desk.rows(
         HUB_RELATIONS + " AND (c.relname LIKE '%%pull%%' OR c.relname LIKE 'pr\\_%%' OR c.relname LIKE '%%\\_pr')"
         " AND c.relname NOT LIKE 'core\\_%%'"
@@ -861,6 +879,12 @@ def test_no_pull_request_table(ops: Ops) -> None:
         # organization and by its row of `hub.covered_repo`, and what the list shows of it
         ("covered_pull",),
         ("covered_pull_shown",),
+        # when each pull request of the counted repositories was open, and the course counted from it (ADR-1516 section
+        # 17, migration `20261231104300_pull_course`): repository, number, times and the task's ID, no title or name
+        ("pull_course",),
+        ("pull_course_line",),
+        ("pull_life",),
+        ("pull_life_repo",),
     ]
     # the declared deviation of the GitHub mirror (`ADR_2032_MIRROR_DEVIATION`), compared exactly with the rest
     assert sorted(tables) == sorted([*allowed, *((name,) for name in ADR_2032_MIRROR_DEVIATION)])
@@ -870,12 +894,12 @@ def test_no_pull_request_table(ops: Ops) -> None:
     core = ops.desk.rows(HUB_RELATIONS + " AND c.relname LIKE 'core\\_%%'")
     every = sorted((*CORE_PULL_TABLES, *CORE_SETTINGS, *CORE_RECORDS, *CORE_LISTS, *CORE_BRANCHES))
     assert sorted(name for (name,) in core) == sorted((*every, *CORE_COUNTS))
-    for table, target in CORE_BRANCHES.items():
+    for table, targets in CORE_BRANCHES.items():
         assert ops.desk.rows(
             "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.confrelid"
-            " WHERE c.contype = 'f' AND c.conrelid = %s::regclass",
+            " WHERE c.contype = 'f' AND c.conrelid = %s::regclass ORDER BY r.relname",
             f"hub.{table}",
-        ) == [(target,)], table
+        ) == [(target,) for target in targets], table
     listed = ops.desk.rows(
         "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.confrelid"
         " WHERE c.contype = 'f' AND c.conrelid = 'hub.core_list_row'::regclass"
@@ -925,6 +949,7 @@ def test_no_pull_request_table(ops: Ops) -> None:
         | set(CORE_REPO_REFERRERS)
         | set(LINK_PULLS)
         | {"core_list", "core_skip_read"}
+        | {table for table, targets in CORE_BRANCHES.items() if "core_repo" in targets}
     )
     by_pull = ops.desk.rows(
         "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid"

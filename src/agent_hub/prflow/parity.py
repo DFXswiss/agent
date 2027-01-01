@@ -61,12 +61,17 @@ and since when (`_views`). `PLANNED` says of every kind and status whether the p
   needs a dispatched run of its own in the time of the intent, all within `LEFT_WITHIN` of the first one. A start the
   hub repeats after an answer that may pass (`refused:again`) sends only the workflows that lack one, so the runs since
   the claim of the first of those attempts count, but for a start marked `records` (`_since`), which leaves out every
-  workflow that had a run of the head before it (`_ran`). A run whose event the mirror does not keep may be such a run
-  or not, as may one without a kept begin: it proves no agreement and no difference (`event_not_kept`), and only a
-  light workflow without any run says that the start did not follow whole.
-- `ci_rerun`: a red light check; once per head. It asks for a second attempt of every light run that was red at its
-  first one, each by the ID of the run, and judges each on its own: what a late attempt of one leaves open says nothing
-  of another that surely has none. Which ones it could select is decided when it was sent (`_selected`).
+  workflow that had a run of the head before it, the second one after a time limit every one that had passed or still
+  ran (`_ran`).
+  A run whose event the mirror does not keep may be such a run or not, as may one without a kept begin: it proves no
+  agreement and no difference (`event_not_kept`), and only a light workflow without any run says that the start did not
+  follow whole.
+- `ci_rerun`: a red light check; once per head. It asks for a second attempt of each light run that was red at its first
+  one and that the intent names (`plan.RERUNS`), each by the ID of the run, and judges each on its own: what a late
+  attempt of one leaves open says nothing of another that surely has none. Another red run, such as the failure of an
+  older head or one a person cancelled, is not asked for; an attempt of it that followed belongs to the re-run, since
+  the hub also takes one the triage named only at the claim. An intent from before the IDs were kept asks for every red
+  run. Which ones it could select is decided when it was sent (`_selected`).
 - `ci_cancel`: the pull request left the head, or was closed at it, with a branch of its own; on every route, once per
   departure. The light runs that went then, by their IDs, ended `cancelled` before the pull request returned to the
   head. One started later is none of them, nor a dispatched run, since the hub never cancels one (`run_starter`): the
@@ -148,7 +153,8 @@ A re-run the hub does not send itself is the coordinator's order as well, so one
 - `ci_dispatch`: since the clean Review 1 without a light run until the first one; `ci_recover` waits `CI_WAIT_SECONDS`
   after it.
 - `ci_rerun`: since the red light check until the next light run. A red job makes the check red while its run still
-  goes; the hub's re-run then waits for the first attempts still going and takes each that ended red (`runs.going`).
+  goes; the hub's re-run then waits for the first attempts still going (`runs.going`) and takes each that ended red and
+  that the triage names then.
 - `ci_cancel`: since the pull request left the head, or ended at it, until it is back; no wait.
 - `ready`, `merge_request`: since the last thing the planner's status waited for (`LIFTS`) until the draft change or the
   merge; no wait. `draft_hold`: since the held pull request left draft until it is back in it. The planner plans it
@@ -186,7 +192,7 @@ from agent_hub.coordinator import machine
 
 from . import parity_waits
 from .parity_waits import Drive
-from .plan import HEAVY_ROWS, NO_CHANGE, PENDING, RERUN_WAIT_SECONDS, TIME_LIMIT
+from .plan import HEAVY_ROWS, NO_CHANGE, PENDING, RERUN_WAIT_SECONDS, RERUNS, TIME_LIMIT
 from .runs import CLOCKS as CLAIM_CLOCKS
 from .runs import RED
 
@@ -1814,13 +1820,38 @@ def _undated_starts(history: History, runs: Iterable[Run]) -> list[Case]:
 
 def _ran(runs: Iterable[Run], intent: Intent, since: datetime) -> tuple[set[str], set[str]]:
     """The light workflows with a run of the head from before `since`, which a start marked `records` leaves out
-    (`live._ran`), and those with one that may be from before; none for any other start, nor for the second one after a
-    time limit, which sends every workflow."""
-    if intent.detail.get("records") != "true" or _reason(intent) is not None:
+    (`live._ran`), and those with one that may be from before; none for any other start. The second one after a time
+    limit leaves out only those that had passed or still ran (`_kept_going`)."""
+    if intent.detail.get("records") != "true":
         return set(), set()
     known = [run for run in runs if run.head == intent.head]
+    if _reason(intent) is not None:
+        files = {run.file for run in known}
+        said = {file: _kept_going([run for run in known if run.file == file], since) for file in files}
+        return {file for file in files if said[file]}, {file for file in files if said[file] is None}
     left = {run.file for run in known if run.made.by < since}
     return left, {run.file for run in known if run.made.known is None} - left
+
+
+def _kept_going(runs: Iterable[Run], since: datetime) -> bool | None:
+    """The newest of the `runs` of one workflow on a head that was not skipped had succeeded before `since` or still ran
+    then (`live._kept_going`); None where the kept rows do not tell: which run was the newest, whether there was one, or
+    whether a further attempt of a red one had begun by then. One that still ran although a job of it was lost is sent
+    again; no row says so, but such a start has its run, so it is whole either way."""
+    there = [run for run in runs if run.conclusion != "skipped" and run.made.until(since) is not False]
+    tries = list(_tries(there).values())
+    sure = [own[0].id for own in tries if own[0].made.by < since]
+    last = _last(tries, sure)
+    said: set[bool] = set() if sure or not tries else {False}
+    for own in tries:
+        if own[0].id in last:
+            over = [run for run in own if run.status == "completed" and run.ended < since]
+            later = own[len(over) :]
+            said |= {over[-1].conclusion == "success"} if over else set()
+            said |= {True} if later else set()
+            # an attempt nobody kept lies before the next one, and may have ended red by then
+            said |= {False} if later and later[0].attempt > (over[-1].attempt if over else 0) + 1 else set()
+    return None if len(said) > 1 else said == {True}
 
 
 def _start(history: History, intent: Intent, files: Set[str], *, maybe: bool, whole: bool) -> tuple[str, str]:
@@ -2080,9 +2111,13 @@ def _selected(intent: Intent, runs: Sequence[Run], left: datetime | None, again:
     it waits while one still goes (`runs.going`). Any other path is asked for each that had begun when the planner
     recorded the step, also one that ended red later, as long as the pull request was at the head (until `left`). Of
     one the clocks put right after that time nobody knows it: it counts only where it followed (`again`) or where no
-    other one is there."""
+    other one is there. Where the intent names its runs (`plan.RERUNS`), any other counts only where it followed: the
+    hub leaves it alone unless the triage named it by the claim, which no row keeps."""
     before = {run.id for run in runs if run.attempt > 1 and run.ended < intent.sent - CLOCKS}
     red = [run for run in runs if run.attempt == 1 and run.conclusion in RED and run.id not in before]
+    if RERUNS in intent.detail:
+        named = {int(ident) for ident in intent.detail[RERUNS].split(",") if ident}
+        red = [run for run in red if run.id in named or run.id in again]
     if intent.claimed is None:
         red = [run for run in red if left is None or run.ended < left or run.ended <= intent.sent + CLOCKS]
     times = [(run, run.made.by if intent.claimed is None else run.ended) for run in red]
