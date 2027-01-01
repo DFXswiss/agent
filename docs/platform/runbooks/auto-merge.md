@@ -439,7 +439,12 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Remedy: an admin adds the repository to the organization's coordinated repositories; otherwise a person merges it
 - Shown: `constraints_unjudged`
   - Meaning: every condition holds, but the executor cannot pass the workgroup's own merge constraints (ADR-1316 D-7): no kept constraints for the newest settings event, disputed ones, or constraints that ask for passed verdicts or separate duties
-  - Remedy: a person with `wg:write` saves the workgroup's settings again so the hub keeps them (or resolves the dispute); constraints the executor never passes leave the merge to a person
+  - Cause: the link's `detail`, the `state` of `GET /v1/workgroups/{wg}/merge-constraints` and the notification `workgroup.merge_constraints` to the organization's admins name it: `stale` or `unpublished` (nothing published for the newest settings), `disputed` (two publications differ); without a `detail` the settings themselves leave the merge to a person
+  - Remedy for `stale` and `unpublished`: the person who saved the settings, or their connected agent, runs `agent-platform wg settings publish --wg <wg_id>` or publishes them on the workgroup's settings page
+  - Remedy for `disputed`, and for `stale` when that person is not there: a person with `wg:write` saves the workgroup's settings again
+  - The hub then takes the waiting merges up again by itself, and with them every merge a person ordered that was refused only for this since the constraints stopped being current; nobody orders it again
+  - One is left refused when its head or base moved, the pull request closed, another rule refused it as well, or a newer request of the pull request exists: order that merge again
+  - The admins are told once per settings event, 60 seconds after a save whose publication did not come, also when no merge waits
 - Shown: `merging` for a round or longer
   - Meaning: the hub's executor holds the request (queued, running, or in a base's merge queue), or a device still holds an attempt an older hub ordered before WP-29a whose outcome it has not reported
   - Remedy: nothing to do; the executor's end or the device's report settles it; an attempt a device holds without an outcome is settled from the pull request with the merge account, so it stays `merging` only while the merge account cannot read the pull request (step 1)
