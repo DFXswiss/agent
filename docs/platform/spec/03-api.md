@@ -2803,6 +2803,7 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   **A late report ends no start (2026-12-30):** the watchdog counts these times from two more facts than the hub's clock.
   An operation the session requested since its state began proves that the start or the resume has ended, so the time counts from the newest such operation (`watchdog.worked_since`; not for `stopping`).
   The time in `requested` and `vm_ready`, and of a state such an operation moved, counts later by what the reports of the session's device run behind: the hub's time less the device's time of the newest transition the device reported for one of its open sessions (`watchdog.report_lag`), none up to 10 s, 30 min at most, and only from a report received within the last 20 min.
+  A step of a start that came ahead of the outbox (§6.1, `session_transition.ahead`) says nothing of that delay and is left out.
   So a start that really hangs on a device whose reports are late is placed again or ended at most 30 min later than its maximum, and a device that reports nothing is judged by the hub's clock alone.
   The same delay moves the 5 min a prompt may wait undelivered for an `idle` or `suspended` main session (`watchdog.lost_prompt`), because the report of `working` that shows the delivery is a transition of the device as well.
   **The heartbeat counts before late reports (2026-12-31):** the state the device's last heartbeat frame that named the session gave (`device_presence.reported_states`, `watchdog.judged`) does not pass the device's outbox.
@@ -6585,6 +6586,7 @@ The end of a standstill does not wait for that job: the hub judges it on its not
     `reason` is `no_task`, `run_under_way`, `not_read`, `lists_not_read`, `lists_moved`, `start_failed` or `no_pass` (ADR-2852 point 2)
     `given_up:{total, rows:[{repo, alias, list, entry, due_at, tries, reason, number}]}` are the rows of develop within the lead time, or too old already, that need a person, as the hub stored them: how many, and ten per page, the first that is too old first; `due_at` is when the row is too old;
     `reason` `to_merge` with `tries` 0: the new result waits in the open pull request `number`, to be merged by `due_at`; `lists_refused` and `lists_not_read`: no run can start, because the hub refused a list of develop or has not read them for 15 minutes since the row was due, `number` null;
+    `not_placed`: the run of the row is under way, but no device took its VM for an hour; the hub goes on trying, `tries` counts this run, `number` null;
     for every other row the hub starts no further run, and `number` is null unless the pull request with its last result is still open;
     `given_from` is the `next_given_from` of the page before, a place in the stored rows (1 to 999999, any other value `400 request_invalid`); `next_given_from` is null on the last page;
     `reason` is else why the last run did not renew it: `no_room`, `too_late`, `not_finished`, `not_entered`, `not_merged`, `pull_closed`, `not_taken`, `stopped`, or the reason of the run or of its VM (ADR-2852, "The renewal between the nights")
@@ -6754,6 +6756,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     `overflowed_sessions` (ADR-064 §1a, main sessions only, whatever is offered or refused): the task's sessions that failed `context_overflow`, none of whose checkpoints the runner restores, cached ones included;
     `context.family` (ADR-791): the provider family of the checkpoint's conversation, so the runner starts a new conversation (`model_family_changed`) when the restoring session is bound to the other family; `restore_reports: true`: this hub reads `restored_object` of a failed `session_transition` (outbox object below), and a runner sends that field only to a hub that sends this one;
     `transition_resets: true`: this hub takes null for `agent_version` and `model_id` of a `session_transition`, and a runner sends null only to a hub that sends this one;
+    `starts_ahead: true`: this hub takes the steps of a start before the older items of the device's outbox (`ahead` of `POST /v1/device/outbox`, ADR-048), and a runner sends them ahead only to a hub that sends this one;
     `prompt_queue` (KOR-46, §4.6.4): pending prompts of this device's sessions received from the author's agent and those whose withdrawal is requested - its presence tells the runner that the hub takes `triggered_by` and `session.prompt_withdrawn`;
     ADR-081 (KOR-50): `sessions[]` also carry `fallback:{own_to_dfx,operator_to_platform}` (the owner's settings) and `model_consent` (the task's consent); `dfx_keys` only for the elected issuer, `dfx_key_held` only for an org device (one per organization it serves);
     a runner sends the items and fields of ADR-081 only to a hub whose state carries `model_fallback.api >= 1` and the cause `renewed` of `session.model_switched` (HOT-26) only with `model_fallback.api >= 2` and the cause `github_quota` of `session_wait` (HOT-52) only with `model_fallback.api >= 3` and its cause `model_retry` (FIX-02 amendment 2026-12-11) only with `model_fallback.api >= 4`;
@@ -6882,7 +6885,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     `GET /v1/device/state` carries `platform_join?:[{org_id,platform_seq,log_head}]` (up to 50 organizations with platform access in which the device was never a principal, or that it joined by itself and is no longer assigned to, and whose active devices announced `log.platform_join` and `log.org_assign`; only for a platform device that announced `log.platform_join`, left out while empty)
 - Endpoint: `POST /v1/device/outbox`
   - Right: device (+ item rights)
-  - Request → Response: `{items:[{origin_seq,item_kind,body}],needs?}` (≤ 500 items, ≤ 4 MiB; pushes paced per device by a token bucket of one push per 100 ms with a reserve of 10 pushes, beyond it `429 rate_limited` with `Retry-After: 1`, ADR-048) → `{acked_through,results:[{origin_seq,status:"ok"|"replayed"|"rejected"|"reseal",error?,state?}]}` (`state`:
+  - Request → Response: `{items:[{origin_seq,item_kind,body}],needs?,ahead?}` (`ahead`: the steps of one start before the older items, below;
+    ≤ 500 items, ≤ 4 MiB; pushes paced per device by a token bucket of one push per 100 ms with a reserve of 10 pushes, beyond it `429 rate_limited` with `Retry-After: 1`, ADR-048) → `{acked_through,results:[{origin_seq,status:"ok"|"replayed"|"rejected"|"reseal",error?,state?}]}` (`state`:
     the hub's session state of a refused `session_transition`, HOT-44)
   - `needs` (`["ticks"]`, optional): what the hub must take to read the items (contracts/changes/ADR-062-needs-of-a-push.md).
     A hub that does not know the field or a name in it refuses the push with `400 request_invalid` and stores nothing.
@@ -8317,6 +8321,11 @@ except that an item never stored before may be resent with new bytes after `rese
 An `event` item whose only
 failure is E6 (`epoch_stale`) gets `status:"reseal"`; processing of the batch stops there (`acked_through` =
 previous item) and the runner re-seals it with the current epoch.
+One push stands beside that order (`ahead: true`, `agent_hub.outbox.ahead`, [ADR-048](../adr/048-outbox-push-pacing-start-to-start.md)): the steps `vm_assigning` and `vm_ready` of one session's start, each at most once, ascending and without `resync` (else `400 request_invalid`), sent before older items of the device, in whose outbox they stay as well.
+The hub takes them in one transaction by the rules of `session_transition`, moves no stream position, writes no receipt and asks for no missing item; `acked_through` is the position as it stands.
+A step the hub has already - the same session, state, device time and device - changes nothing: once the session has gone on it is `replayed`, whether it comes with the outbox or ahead again; while the session still stands in that state it is `ok`.
+`replayed` says nothing of the session's present state, which the runner reads from `GET /v1/device/state`.
+A step the state machine refuses names the hub's state as in the outbox; its audit row comes with the item of the outbox.
 An `event` item of kind `workvm.run` or `workvm.state` from an older runner is acknowledged (`ok`) and gets its receipt, but the hub stores no event and writes no audit row for it (rule 3a of `agent_hub.outbox.process`, [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
 The hub stores a batch in consecutive parts, in request order, each complete in one transaction: its events, its other items, their receipts and the stream position (`agent_hub.outbox.process`, rule 2, ADR-1191).
 Events share a part with `operation_transition`, `session_transition`, `child_prompt` and `audit` items (at most 16 of these together), `metrics`, `job_memory`, `runtime` items except those of a dedicated Mac, and `usage` items that book neither a charge nor a cost of a device's key.

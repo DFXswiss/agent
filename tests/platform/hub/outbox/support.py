@@ -95,12 +95,14 @@ class Outbox:
     def now(self, seconds: float = 0) -> str:
         return format_time(self.hub.clock() + timedelta(seconds=seconds))
 
-    def push(self, *items: Json, device: Actor | None = None, pace: bool = True, **options: Any) -> httpx.Response:
+    def push(
+        self, *items: Json, device: Actor | None = None, pace: bool = True, ahead: bool = False, **options: Any
+    ) -> httpx.Response:
+        """`ahead`: the steps of a start before the older items of the device (`agent_hub.outbox.ahead`)."""
         if pace:
             self.hub.clock.advance(0.3)
-        return self.fleet.client(device or self.device).post(
-            "/v1/device/outbox", json={"items": list(items)}, **options
-        )
+        body: Json = {"items": list(items), "ahead": True} if ahead else {"items": list(items)}
+        return self.fleet.client(device or self.device).post("/v1/device/outbox", json=body, **options)
 
     def ok(self, *items: Json, device: Actor | None = None) -> Json:
         """A push that must succeed; its body."""

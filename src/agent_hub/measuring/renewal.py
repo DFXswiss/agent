@@ -16,13 +16,18 @@
   job that measured the row and began within the lead time of its present expiry, but for one the night took over
   (`rules.NIGHT_BEGAN`). So a new result begins a new count, and no counter can be lost or drift. After the last one, or
   when a person stopped one, the hub starts no further run for that row.
-- Three kinds of rows need a person (`waiting`): those given up, with the reason of the last run; those whose new result
-  waits in an open pull request for its merge, whichever run measured them, as the hub merges none (point 16); and those
-  that are due while the hub does not hold the lists of develop, because it refused one or could not read them.
+- A VM of such a run is urgent while it renews a row within the lead time (`urgent`): the hub places it before every
+  other measuring VM, the one whose row is too old first before the others, and on one device per repository before the
+  test runs that wait (`agent_hub.measuring.place`). The night has none.
+- Four kinds of rows need a person (`waiting`): those given up, with the reason of the last run; those whose new result
+  waits in an open pull request for its merge, whichever run measured them, as the hub merges none (point 16); those
+  that are due while the hub does not hold the lists of develop, because it refused one or could not read them; and
+  those whose renewal is under way while no device took its VM for `PATIENT`.
 - `keep` stores these rows as the page shows them (`hub.measuring_setting.given_up`), so that a request only reads them
   (E-101): in the transaction that ends a run, reads or refuses a list of develop, follows its head, moves such a pull
-  request, changes the list of repositories or the lead time. The job keeps only what the passing of time changes, and
-  logs what an event should have stored since the hub last looked (`given_up_at`, E-105).
+  request, changes the list of repositories or the lead time, and right after the placement of a VM such a row waited
+  for (`placed`). The job keeps only what the passing of time changes, and logs what an event should have stored since
+  the hub last looked (`given_up_at`, E-105).
 - A change of these rows sends the browsers of the organization one content-free frame `pulls` with `measuring` after
   the commit, by which the open pages read them again.
 - One pass looks at a repository in one transaction, which holds the lock of its starts (`store.lock`) before it reads
@@ -66,6 +71,8 @@ however slow the devices are, and then the merge."""
 TAKEN_OVER = timedelta(hours=1)
 """How long a merged pull request counts as the renewal of its rows, and one the hub did not read yet as open: by then
 the central synchronizer has read the new lists and the pull request."""
+PATIENT = timedelta(hours=1)
+"""How long the VM of a renewal waits for a device before its rows are named: a wait for the VMs before it is normal."""
 SHOWN = 10
 """The rows on one page, the first that is too old first. Every one is stored: each is a row of a list of develop, of
 which the hub takes `lists.MAX_ROWS` at most."""
@@ -110,6 +117,23 @@ _TRIED = (
 )
 """The rows this job had runs for within the lead time of their present expiry, with how many and what became of the
 last one. A run that took a row along before (`TOGETHER`) is none of them, nor one from before a newer result."""
+_URGENT = (
+    f"SELECT coalesce(r.enter_job_id, r.job_id) AS job_id, min({_ENDS}) AS due_at FROM hub.measuring_run m"
+    " JOIN hub.measuring_setting s ON s.org_id = m.org_id JOIN hub.measuring_row r ON r.run_id = m.id"
+    " JOIN hub.core_list_row l ON l.repo_id = m.repo_id AND l.list = r.list AND l.entry = r.entry"
+    f" AND {_SOUND} AND {_ENDS} <= %(now)s + make_interval(hours => s.renew_hours)"
+    " WHERE m.ended_at IS NULL AND m.night IS NULL AND m.started_by IS NULL GROUP BY 1"
+)
+"""The VMs of the renewals under way that have a row within the lead time, and when the first of these is too old. A row
+that only came along (`TOGETHER`) makes none urgent, nor does one somebody renewed meanwhile."""
+_UNPLACED = (
+    "SELECT r.list, r.entry FROM hub.measuring_run m JOIN hub.measuring_row r ON r.run_id = m.id"
+    " JOIN hub.measuring_job j ON j.id = coalesce(r.enter_job_id, r.job_id)"
+    " WHERE m.id = %(run)s AND m.night IS NULL AND m.started_by IS NULL AND j.waits_since <= %(since)s"
+    " AND (j.state = 'waiting' OR j.reason = ANY(%(ended)s))"
+)
+"""The rows of a renewal under way whose VM waited since then without a device, also one the hub ended for it: until the
+run ends with the reason of that VM, the row is named as before."""
 _SHOWN = (
     "SELECT (given_up->>'total')::int, jsonb_path_query_array(given_up, '$.rows[$begin to $end]',"
     " jsonb_build_object('begin', %(begin)s::int, 'end', %(end)s::int))"
@@ -126,6 +150,11 @@ _NAMES_LISTS = (
     " jsonb_build_object('unread', %s::text, 'refused', %s::text))"
 )
 """Whether a stored row waits for lists the hub does not hold."""
+_NAMES_UNPLACED = (
+    "SELECT 1 FROM hub.measuring_setting WHERE org_id = %s AND jsonb_path_exists(given_up,"
+    " '$.rows[*].reason ? (@ == $unplaced)', jsonb_build_object('unplaced', %s::text))"
+)
+"""Whether a stored row waits for a device that takes its VM."""
 
 
 @dataclass(frozen=True)
@@ -179,6 +208,11 @@ def _asked(now: datetime) -> dict[str, Any]:
     return {"now": now, "age": owner.MAX_AGE, "ahead": owner.IGNORE_AHEAD, "maximum": maximum.DEFAULT_MS}
 
 
+def urgent(now: datetime) -> tuple[str, dict[str, Any]]:
+    """The statement that names the urgent VMs (`_URGENT`), with its values, as `store.waiting` takes it."""
+    return _URGENT, _asked(now)
+
+
 def _due(
     connection: store.Connection, repo_id: UUID, until: datetime, now: datetime, *, repaired: bool
 ) -> dict[publish.Entry, datetime]:
@@ -197,10 +231,20 @@ def tried(
     return {one.row: one for one in found}
 
 
+def _unplaced(connection: store.Connection, run_id: UUID | None, now: datetime) -> set[publish.Entry]:
+    """The rows the renewal under way `run_id` cannot measure or enter yet, because no device took the VM for
+    `PATIENT`; none without a run and of any other one."""
+    if run_id is None:
+        return set()
+    asked = {"run": run_id, "since": now - PATIENT, "ended": [rules.NO_DEVICE, rules.TOO_LATE]}
+    return {(name, entry) for name, entry in connection.execute(_UNPLACED, asked).fetchall()}
+
+
 def waiting(connection: store.Connection, org_id: UUID, lead: timedelta, now: datetime) -> list[dict[str, Any]]:
     """The rows within the lead time that need a person, as the page shows them, the first that is too old first: those
-    whose new result waits for its merge, with the pull request, those the hub starts no further run for, and those it
-    cannot start one for, because it does not hold the lists of develop (`_unread`)."""
+    whose new result waits for its merge, with the pull request, those the hub starts no further run for, those it
+    cannot start one for, because it does not hold the lists of develop (`_unread`), and those whose run waits for a
+    device (`_unplaced`)."""
     found: list[dict[str, Any]] = []
     fresh = now - owner.MAX_AGE
     for repo in plan.repositories(connection, org_id):
@@ -216,8 +260,9 @@ def waiting(connection: store.Connection, org_id: UUID, lead: timedelta, now: da
             if one.spent and one.ended_at is not None and row not in held:
                 rows[row] = (one.due_at, one.tries, one.reason, one.number if one.pull == "open" else None)
         reason, unread = _unread(connection, org_id, repo, lead, now)
-        for row in (unread & due.keys()) - held.keys() - rows.keys():
-            rows[row] = (due[row], counted[row].tries if row in counted else 0, reason, None)
+        for named, why in ((unread, reason), (_unplaced(connection, repo.running, now), rules.NOT_PLACED)):
+            for row in (named & due.keys()) - held.keys() - rows.keys():
+                rows[row] = (due[row], counted[row].tries if row in counted else 0, why, None)
         for (name, entry), (due_at, tries, why, number) in rows.items():
             said = {"list": name, "entry": entry, "due_at": format_time(due_at), "tries": tries, "reason": why}
             found.append({**repo.named, **said, "number": number})
@@ -227,11 +272,12 @@ def waiting(connection: store.Connection, org_id: UUID, lead: timedelta, now: da
 def _missed(kept: Sequence[Any], rows: Sequence[Any], earlier: Sequence[Any]) -> int:
     """How many rows changed since they were stored for another reason than the time: what is known now already gave
     another answer when the hub last looked (`earlier`) than the one stored, however long ago that was. A row whose
-    lists are not read begins with the time alone (`plan.LISTS_WITHIN`), so it is none of them."""
+    lists are not read begins with the time alone (`plan.LISTS_WITHIN`), as does one whose VM no device took
+    (`PATIENT`), so neither is one of them."""
     before, after, then = (
         {(row["repo"], row["alias"], row["list"], row["entry"]): row for row in some} for some in (kept, rows, earlier)
     )
-    begun = {row for row, said in after.items() if said["reason"] == plan.LISTS_NOT_READ}
+    begun = {row for row, said in after.items() if said["reason"] in (plan.LISTS_NOT_READ, rules.NOT_PLACED)}
     changed = [row for row in (before.keys() | after.keys()) - begun if before.get(row) != after.get(row)]
     return sum(then.get(row) != before.get(row) for row in changed)
 
@@ -304,6 +350,15 @@ def seen(connection: store.Connection, org_id: UUID, now: datetime, *, changed: 
     stored row waits for lists, which the hub may hold by now."""
     named = (_NAMES_LISTS, (org_id, plan.LISTS_NOT_READ, plan.LISTS_REFUSED))
     keep(connection, org_id, now, effects=effects, only=None if changed else named)
+
+
+def placed(pool: Any, org_id: UUID, now: datetime) -> None:
+    """A device took an urgent VM: `keep` when a stored row waited for one. In a transaction of its own after the one
+    of the placement, which holds the placement lock and the audit lock."""
+    effects = Effects()
+    with transaction(pool) as connection:
+        keep(connection, org_id, now, effects=effects, only=(_NAMES_UNPLACED, (org_id, rules.NOT_PLACED)))
+    effects.flush()
 
 
 def shown(connection: store.Connection, org_id: UUID, begin: int = 0) -> tuple[dict[str, Any], int | None]:
