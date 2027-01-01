@@ -77,7 +77,7 @@ def creation_counts(row: LiteralString) -> LiteralString:
     (follow-up of #4777, to-do 206: the logins close it for pull requests of different authors). The next read of the
     repository ends only that proof by the ID: until a delivery of the replacement is projected no mirror's row of the
     number is found, so the times decide and still count the old creation of the same login. The reader
-    keeps GitHub's immutable ID of the present pull request since migration `20270101181500_merge_release_identity`
+    keeps GitHub's immutable ID of the present pull request since migration `20270101234500_merge_release_identity`
     (`hub.core_pull.github_id`); only the release of a task compares it (`mergerules.TASK_RELEASE`, ADR-1153), this
     proof does not yet."""
     return (

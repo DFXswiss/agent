@@ -1,4 +1,4 @@
--- 20270101181500_merge_release_identity: a release holds only for the pull request it was given to, by GitHub's immutable IDs, so another one of the same number never inherits it (ADR-1153)
+-- 20270101234500_merge_release_identity: a release holds only for the pull request it was given to, by GitHub's immutable IDs, so another one of the same number never inherits it (ADR-1153)
 -- requires: 20261230231200_merge_release
 --
 -- The hub keeps one row of `hub.core_repo` per name and one of `hub.core_pull` per number: when a repository is replaced

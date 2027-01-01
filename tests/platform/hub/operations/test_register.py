@@ -596,7 +596,7 @@ CORE_SETTINGS = {
     ),
     # ADR-1153, amendment of 2026-12-30 (migration `20261230231200_merge_release`): one pull request an admin released
     # to merge after Review 1, by its number, with who set it and when, and which pull request it was given to
-    # (migration `20270101181500_merge_release_identity`); no state of the pull request itself
+    # (migration `20270101234500_merge_release_identity`); no state of the pull request itself
     "core_pull_merge_release": (
         "repo_id",
         "number",

@@ -321,7 +321,7 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
   A release never passes to it: every gate waits for Review 2 again, and the page shows no release.
   - Only GitHub's immutable IDs prove it, never a time or an author: a replacement can have the same author and the same second, and the end of an operation can arrive late.
     A missing ID on either side releases nothing.
-  - The release of one pull request keeps the node ID of the one it was given to (migration `20270101181500_merge_release_identity`, `mergerules.released_to`) and holds only while the present one has that ID.
+  - The release of one pull request keeps the node ID of the one it was given to (migration `20270101234500_merge_release_identity`, `mergerules.released_to`) and holds only while the present one has that ID.
     While the hub holds no node ID of the pull request the write refuses the release with `409 conflict` and the reason `pull_unread`, since a row without it would never hold; the next delivery or read brings the ID.
     Taking back is never refused for it.
     A row without an ID, from before that migration, releases nothing until an admin releases again; production held none.

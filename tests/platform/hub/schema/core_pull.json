@@ -113,7 +113,7 @@
       "what the hub's merge decision holds, and what the pages show of it: the hold, whether it is ready, the class",
       "(KONZEPT E-101, migration 20261231145500_core_pull_merge_state)",
       "GitHub's ID of the pull request, which the release of a task compares with the one its operation named",
-      "(ADR-1153, migration 20270101181500_merge_release_identity)"
+      "(ADR-1153, migration 20270101234500_merge_release_identity)"
     ],
     "defaults": [
       "docs/platform/pull-request-records.md: 0 for every existing row; the previous hub code names its columns",

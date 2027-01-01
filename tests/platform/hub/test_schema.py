@@ -173,7 +173,7 @@ NOT_PULL_REQUEST_NAMES = frozenset(
         # person named themselves (`person_pull` above)
         "person_act_pull",
         # the pull request a merge release was given to, in `hub.core_pull_merge_release`: GitHub's node ID as
-        # `hub.core_pull` keeps it in the clear (ADR-1137, ADR-1153, migration 20270101181500_merge_release_identity)
+        # `hub.core_pull` keeps it in the clear (ADR-1137, ADR-1153, migration 20270101234500_merge_release_identity)
         "pull_node_id",
     }
 )
