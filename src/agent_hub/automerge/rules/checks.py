@@ -10,7 +10,7 @@ workflow run `{path, status, conclusion, order, suite}` (`order` = `(created_at,
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -408,6 +408,25 @@ def add_failure(facts: dict[str, Any]) -> None:
     `UNREAD` any more. Every later source of a failure goes through here (the hub's own, no copy)."""
     facts["checks"], facts["red_checks"] = "failure", True
     facts.pop(UNREAD, None)
+
+
+REFUSED = "guard_refused"
+"""The kept fact, only ever `True` and only beside `UNREAD`, that the gate's verdict is red for a reason of its own
+(`rules.policy.refuses_itself`), which what did not read cannot change: the task is told `guard`, not `UNREAD`."""
+
+
+def add_proven(facts: dict[str, Any], proven: Collection[str]) -> None:
+    """Write what the rules of the gate proved (`proven`: `rules.policy.REFUSED`, `rules.gate.LIGHT_FAILED`) into the
+    `facts` of a head with `UNREAD`, for what its task is told alone: a light check that failed makes the head
+    `WORKFLOW_RED` and no longer `UNREAD`, a refusal of the gate's own is `REFUSED`. Without `UNREAD` every list read
+    and says the same itself (the hub's own, no copy)."""
+    if facts.get(UNREAD) is not True:
+        return
+    if "guard" in proven:
+        facts[REFUSED] = True
+    if "checks" in proven:
+        facts[WORKFLOW_RED] = True
+        del facts[UNREAD]
 
 
 def workflow_red(

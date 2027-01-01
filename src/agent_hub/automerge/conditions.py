@@ -351,6 +351,9 @@ class Facts:
     """Checks or workflow runs did not read, and nothing that did is a failure (`rules.checks.UNREAD`): asked only by
     what the task is told (`store._told`, `store._blind`), by no condition; false in the facts of a build that does not
     name it."""
+    guard_refused: bool = False
+    """Beside `checks_unread`, the gate's verdict is red for a reason of its own (`rules.checks.REFUSED`): asked only by
+    what the task is told (`store._blind`), by no condition; false where nobody knows why the verdict is red."""
     conflict: bool = False
     """The reader's row shows a conflict with the base (`reads.Read.conflict`): shown only, as the reason `CONFLICT` of
     a held draft (`draft_reason`), and asked by no decision - a draft's `mergeable` is never true, conflict or not."""

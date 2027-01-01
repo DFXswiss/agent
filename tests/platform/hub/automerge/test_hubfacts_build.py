@@ -174,7 +174,7 @@ class Rules:
                 raise ValueError("does not load")
             return SimpleNamespace(release_rule_bases=lambda: frozenset({"staging"}))
 
-        async def guard_of(read: Any, repo: str, head: str, base_ref: str) -> tuple[str, str]:
+        async def guard_of(read: Any, repo: str, head: str, base_ref: str, *, proven: set[str]) -> tuple[str, str]:
             return "success", "approval"
 
         async def state(read: Any, repo: str, base_ref: str, statuses: Any, files: Any, *, proven: Any) -> str:
@@ -193,7 +193,7 @@ class Rules:
                 return rules.gate_lets
             return rules.gate
 
-        async def light_passes(*_: Any, named: bool) -> bool:
+        async def light_passes(*_: Any, named: bool, proven: set[str]) -> bool:
             rules.named.append(named)
             return rules.light
 

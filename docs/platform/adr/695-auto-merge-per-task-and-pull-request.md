@@ -652,7 +652,11 @@ Then the hub orders the merge at once, with the head and the method in the attem
    This gives at most one notice more per head than without it.
    Like every notice it is handed to an idle session as a prompt and starts a turn of the model.
    A runner that did not announce `notice.checks_unread` has no text for it and is told `checks` or `guard`, and a failure found later once more.
-   A failure that did read is told at once as what it is: a check of the head or of the merge commit alone, a failed judgement of the database change notice, or a row the pull request may not ignore.
+   A failure that did read is told at once as what it is: a check of the head or of the merge commit alone, also while the statuses of that commit did not read, a light check of the head that failed while the runs of the merge commit did not read, a failed judgement of the database change notice, or a row the pull request may not ignore.
+   The gate's verdict stays `guard` where its own text names a reason no check explains (`guard_refused`): a head several open pull requests share, a conflict, changed CI workflows, or a base or source the policy does not allow.
+   The hub's mirror of the check runs does not hold that text, and a verdict it answers is told as `checks_unread`.
+   These proofs are for the notice alone: an incomplete list counts as unread for the merge, the facts key and every kept result.
+   Own check runs of the platform whose newer green status may not have read are no proof.
    A check that ended skipped or neutral counts there as well, unless it is not required and the lifecycle ignores workflows whose runs did not read: nobody knows then whether it is one of them.
    A failed read of the gate, of its verdict, of the migrations or of an ignored row sets no `checks_unread` and is told like a failure.
    A skipped check of a workflow the base deleted may count as failed while the workflow runs did not read.

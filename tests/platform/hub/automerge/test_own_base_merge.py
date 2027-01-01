@@ -9,6 +9,8 @@ that its merge was refused."""
 
 from __future__ import annotations
 
+import asyncio
+import json
 from collections.abc import Iterator
 from typing import Any
 
@@ -16,12 +18,14 @@ import pytest
 
 from agent_hub.automerge import hubdecide, hubfacts, ignores, store
 from agent_hub.automerge.reads import READ_REASONS
-from agent_hub.automerge.rules import checks, database_notice
+from agent_hub.automerge.rules import checks, database_notice, gate
+from agent_hub.automerge.rules import policy as approval
 from agent_hub.coordinator import light as platform_light
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import CHECKS_UNREAD
 from agent_hub.merging import policy
 from agent_hub.pulls.github_app import GitHubAppError
+from agent_runner.github import approval_gate
 from tests.platform.hub.automerge import test_hubfacts_backend as backend
 from tests.platform.hub.automerge.support import hub_key
 from tests.platform.hub.automerge.test_decision import (
@@ -41,7 +45,7 @@ from tests.platform.hub.automerge.test_heavyrows import LIGHT, RUNS, STATUSES, b
 from tests.platform.hub.automerge.test_heavyrows import running as head_of
 from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, hub_rows, requests, state_of
 from tests.platform.hub.automerge.test_hubdecide_again import end, handed, reported, untold
-from tests.platform.hub.automerge.test_hubfacts_build import CONFIG, MERGE, REPO, Rules, rules, run_
+from tests.platform.hub.automerge.test_hubfacts_build import CONFIG, MERGE, NUMBER, REPO, Rules, rules, run_
 from tests.platform.hub.automerge.test_hubfacts_build import HEAD as BUILT
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_links import TAG
@@ -261,7 +265,7 @@ REQUIRED_ONLY = {
     "required_checks": {".github/workflows/check.yml": ["check"]},
 }
 MERGED = f"/repos/{REPO}/commits/{MERGE}/check-runs"
-TOLD_BY = ("red_checks", "light_missing", checks.RUNNING, checks.WORKFLOW_RED, checks.UNREAD)
+TOLD_BY = ("red_checks", "light_missing", checks.RUNNING, checks.WORKFLOW_RED, checks.UNREAD, checks.REFUSED)
 """The facts of the checks the tell asks besides `checks`."""
 
 
@@ -470,18 +474,22 @@ def test_the_status_of_the_rows_is_a_failure_only_where_no_runs_verdict_is_owed(
     assert (seen["checks"], seen["red_checks"], seen.get(checks.UNREAD, False)) == ("failure", True, asked)
 
 
+def without_job(conclusion: str = "failure") -> Any:
+    """GitHub's answers for a head whose required workflow ended with `conclusion` and without a red job (#5308)."""
+    read = passed()
+    read.answers[RUNS]["workflow_runs"][0]["conclusion"] = conclusion
+    return read
+
+
 @pytest.mark.usefixtures("rules")
-def test_a_failed_workflow_is_not_lost_while_the_runs_of_the_merge_commit_do_not_read(checkpoints: Checkpoints) -> None:
-    """A required workflow of the head failed without a red job (#5308). Red on the old state (#5397): without the runs
-    of the merge commit nobody judged it, and the task was told nothing."""
+@pytest.mark.parametrize("conclusion", ["failure", "success"])
+def test_a_failed_workflow_is_told_while_the_runs_of_the_merge_commit_do_not_read(
+    checkpoints: Checkpoints, conclusion: str
+) -> None:
+    """Red on the old state (#5397): without the runs of the merge commit those of the head were dropped as well, so
+    the task was told that nobody knows. A workflow that passed proves no failure, and the head stays unread."""
     moved(checkpoints, handed(checkpoints))
-
-    def answers() -> Any:
-        read = passed()
-        read.answers[RUNS]["workflow_runs"][0]["conclusion"] = "failure"
-        return read
-
-    lost = answers()
+    lost = without_job(conclusion)
     items = lost.items
 
     async def half(path: str, *, params: Any = None, **named: Any) -> Any:
@@ -490,25 +498,118 @@ def test_a_failed_workflow_is_not_lost_while_the_runs_of_the_merge_commit_do_not
         return await items(path, params=params, **named)
 
     lost.items = half
+    red = conclusion == "failure"
     seen, tells = shows(checkpoints, lost, running=True)
-    assert (seen[checks.UNREAD], tells) == (True, [told(checks.UNREAD), None])
-    seen, tells = shows(checkpoints, answers(), running=True)
-    assert (checks.UNREAD in seen, tells) == (False, [told("checks"), None])
+    # the merge, its key and every other judge take the runs as unread all the same
+    assert (seen["checks"], seen[hubfacts.LIGHT_UNREAD], seen["light_missing"]) == ("failure", True, False)
+    assert (seen[checks.WORKFLOW_RED], checks.UNREAD in seen) == (red, not red)
+    assert tells == [told("checks" if red else checks.UNREAD), None]
+    _, tells = shows(checkpoints, without_job(), running=True)
+    assert tells == [None if red else told("checks"), None]
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "success"])
+def test_the_light_check_rule_names_a_failed_workflow_beside_an_unread_list(
+    checkpoints: Checkpoints, rules: Rules, monkeypatch: pytest.MonkeyPatch, conclusion: str
+) -> None:
+    """Without the checks of the merge commit the build asks for no workflow runs, but the light-check rule reads those
+    of the head. Red on the old state (#5397): its yes or no lost that a workflow failed."""
+    modules = rules.modules()
+    modules["gate"].light_passes = gate.light_passes
+    monkeypatch.setattr(hubfacts, "_rules", lambda: modules)
+    moved(checkpoints, handed(checkpoints))
+    read = half_read(MERGED, run_("check"))
+    read.answers[RUNS]["workflow_runs"][0]["conclusion"] = conclusion
+    lifecycle = {"enabled": True, "auto_ready": False, "required_workflows": [PATH], "ignored_workflows": []}
+    trusted = {"schema": "pr-guard/v1", "a38": {"enforce": [], "exclude": [], "default": "enforce"}}
+    read.files[".github/pr-guard.json"] = json.dumps({**trusted, "lifecycle": lifecycle})
+    assert asyncio.run(gate.light_passes(read, REPO, NUMBER, BUILT)) is (conclusion == "success")
+    seen, tells = shows(checkpoints, read, running=False)
+    red = conclusion == "failure"
+    assert (seen["checks"], checks.UNREAD in seen) == ("failure", not red)
+    assert tells == [told("checks" if red else checks.UNREAD), None]
 
 
 @pytest.mark.usefixtures("rules")
-def test_a_failed_check_is_not_lost_while_the_statuses_of_its_commit_do_not_read(checkpoints: Checkpoints) -> None:
+@pytest.mark.parametrize("cut", [False, True], ids=["502", "cut"])
+@pytest.mark.parametrize("lost", [BUILT, MERGE], ids=["head", "merge commit"])
+@pytest.mark.parametrize("conclusion", ["failure", "success"])
+def test_a_failed_check_is_told_while_the_statuses_of_its_commit_do_not_read(
+    checkpoints: Checkpoints, *, conclusion: str, lost: str, cut: bool
+) -> None:
     """Red on the old state (#5397): a commit's checks and statuses read together or not at all, so the red check that
-    did read was dropped with the statuses and the task was told nothing."""
+    did read was dropped with the statuses."""
     moved(checkpoints, handed(checkpoints))
-    red = passed(run_("lint", "failure", ident=13))
-    statuses = red.answers[STATUSES]
-    red.answers[STATUSES] = GitHubAppError("unavailable", 502)
-    seen, tells = shows(checkpoints, red, running=False)
-    assert (seen[checks.UNREAD], tells) == (True, [told(checks.UNREAD), None])
-    red.answers[STATUSES] = statuses
-    seen, tells = shows(checkpoints, red, running=True)
-    assert (checks.UNREAD in seen, tells) == (False, [told("checks"), None])
+    read, status = passed(), f"/repos/{REPO}/commits/{lost}/status"
+    whole = read.answers[status]
+    read.answers[f"/repos/{REPO}/commits/{lost}/check-runs"] = {
+        "check_runs": [run_("check"), run_("lint", conclusion, ident=13)]
+    }
+    read.answers[status] = {**whole, "total_count": 300} if cut else GitHubAppError("unavailable", 502)
+    red = conclusion == "failure"
+    seen, tells = shows(checkpoints, read, running=False)
+    assert (seen["checks"], seen["red_checks"], checks.UNREAD in seen) == ("failure", True, not red)
+    assert tells == [told("checks" if red else checks.UNREAD), None]
+    if red:
+        read.answers[status] = whole
+        assert shows(checkpoints, read, running=lost == MERGE)[1] == [None, None]
+
+
+@pytest.mark.parametrize(
+    ("repo", "app", "name", "kept"),
+    [
+        (backend.JUDGED, "dfx", "agent/checks", False),  # a newer green status may have replaced it
+        (backend.JUDGED, "actions", "lint", True),
+        (REPO, "dfx", "agent/checks", True),
+        (REPO, "dfx", "agent/migrations", False),
+    ],
+)
+def test_only_what_no_status_can_replace_is_known_without_the_statuses(
+    repo: str, app: str, name: str, *, kept: bool
+) -> None:
+    own = {checks.OWN: True} if app == "dfx" else {}
+    run = {"id": 1, "name": name, "status": "completed", "conclusion": "failure", "suite": 1, **own}
+    assert hubfacts._still_known(repo, [run, {**run, "id": 2, checks.DISPLAY: True}]) == ([run] if kept else [])
+
+
+@pytest.mark.parametrize(
+    ("reasons", "reason"),
+    [
+        ((approval_gate.SHARED,), "guard"),
+        ((approval_gate.SHARED, approval_gate.RUNNING), "guard"),
+        ((approval_gate.RUNNING,), checks.UNREAD),
+        ((approval_gate.TRUNCATED,), checks.UNREAD),
+        ((f"{approval_gate.UNREADABLE}: unavailable",), checks.UNREAD),
+        (None, checks.UNREAD),  # the mirror of the check runs names no text of the verdict: nobody knows why it is red
+    ],
+    ids=["shared", "shared, running", "running", "cut", "unreadable", "no text"],
+)
+def test_a_refusal_of_the_gates_own_is_told_beside_an_unread_list(
+    checkpoints: Checkpoints,
+    rules: Rules,
+    monkeypatch: pytest.MonkeyPatch,
+    reasons: tuple[str, ...] | None,
+    reason: str,
+) -> None:
+    """From the gate's check run to the session, while the checks of the merge commit do not read. Red on the old state
+    (#5397): the refusal was told as if nobody knew it."""
+    a38 = approval.SHIPPED["a38"]
+    served = {name: [*a38[name], REPO] for name in ("inline", "guard_removed")}
+    monkeypatch.setattr(approval, "SHIPPED", {**approval.SHIPPED, "a38": {**a38, **served}})
+    modules = rules.modules()
+    modules["policy"].guard_of = approval.guard_of
+    monkeypatch.setattr(hubfacts, "_rules", lambda: modules)
+    moved(checkpoints, handed(checkpoints))
+    verdict = {**run_("agent/approval", "failure", ident=14), "app": {"id": approval.SHIPPED["check_app_id"]}}
+    if reasons is not None:
+        title, text = approval_gate.summary(approval_gate.Decision(False, reasons, False, None), BUILT)
+        verdict["output"] = {"title": title, "summary": text}
+    read = half_read(MERGED, run_("check"), verdict)
+    seen = built(read, asked=False)
+    assert (seen["guard"], seen["guard_source"], seen[checks.UNREAD]) == ("failure", "approval", True)
+    assert seen.get(checks.REFUSED, False) is (reason == "guard")
+    guard = {name: seen[name] for name in ("guard", "guard_source")}
+    assert tells_held(checkpoints, seen, running=False, **guard) == [told(reason), None]
 
 
 BLIND = {checks.WORKFLOW_RED: False, checks.UNREAD: True}
@@ -519,6 +620,7 @@ TURNS: dict[str, dict[str, Any]] = {
     "red": {**HELD["checks"], "red_checks": True},
     # the gate refuses the head for a reason of its own, for example one several open pull requests share
     "red guard": {"guard": "failure", "guard_source": "approval"},
+    "refused guard": {**HELD["guard"], **BLIND, checks.REFUSED: True},
     "migrations": {"migrations": "failure"},
 }
 """What a build finds of one head, by a name."""
@@ -535,6 +637,8 @@ TURNS: dict[str, dict[str, Any]] = {
         (["unread", "unread guard"], ["checks_unread", None], "checks_unread"),
         (["unread guard", "red guard", "unread guard"], ["checks_unread", "guard", None], "guard"),
         (["red guard", "unread"], ["guard", None], "guard"),
+        (["unread guard", "refused guard", "red guard"], ["checks_unread", "guard", None], "guard"),
+        (["refused guard", "unread", "red"], ["guard", None, "checks"], "checks"),
         # the key names the last reason alone: another one in between does not bring the unread notice back
         (["unread", "migrations", "unread"], ["checks_unread", "migrations", None], "migrations_checks_unread"),
         (["red", "migrations", "unread"], ["checks", "migrations", None], "migrations_checks_unread"),

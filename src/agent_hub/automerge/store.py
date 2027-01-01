@@ -88,8 +88,9 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   skipped or neutral (`workflow_red`, which `red_checks` does not count). While the lists of checks or the workflow
   runs did not read and nothing that did is a failure (the fact `checks_unread`), `checks` or the gate's verdict is told
   as the reason `UNREAD` instead, which says that nobody knows whether a check is red: once per head for both, never
-  after `checks` or `guard` was told for it, and under a key of its own, so a failure found later is still told. The
-  link goes on showing `checks` or `guard`. An outcome names the head of its attempt, a waiting reason the head of the
+  after `checks` or `guard` was told for it, and under a key of its own, so a failure found later is still told. A
+  verdict of the gate that names a reason of its own stays `guard` also then (the fact `guard_refused`). The link
+  goes on showing `checks` or `guard`. An outcome names the head of its attempt, a waiting reason the head of the
   report's facts. The device hands the notice to the link's live session; the hub never sees its text. A closed task is
   told nothing. A reason of `FILE_HOLDS` is told only to a device that announced `hold.files`; until then it is not
   marked told. A device that did not announce `notice.checks_unread` is told `checks` or `guard` for `UNREAD`, under the
@@ -1285,9 +1286,18 @@ def _gated(reason: str | None, facts: Facts) -> bool:
 
 def _blind(reason: str | None, facts: Facts) -> bool:
     """Whether the task is told `UNREAD` in place of `reason`: checks or workflow runs did not read and nothing that did
-    is a failure, so nobody knows whether a check is red. The gate's verdict may be red for a reason of its own then
-    (a head several pull requests share), which is told as `guard` once everything reads."""
+    is a failure, so nobody knows whether a check is red. A verdict of the gate that is red for a reason of its own (a
+    head several pull requests share) stays `guard` (`guard_refused`); where nobody knows why it is red, it is told as
+    `guard` once everything reads."""
+    if reason == "guard" and facts.guard_refused is True:
+        return False
     return _gated(reason, facts) and facts.checks_unread is True
+
+
+def _only_running(reason: str | None, facts: Facts) -> bool:
+    """`reason` holds the head only until its running checks end: everything read and nothing ended red."""
+    running = _gated(reason, facts) and facts.checks_running is True
+    return running and facts.workflow_red is False and facts.checks_unread is not True
 
 
 def _told(reason: str | None, facts: Facts | None, given: Conditions | None = None) -> bool:
@@ -1306,9 +1316,7 @@ def _told(reason: str | None, facts: Facts | None, given: Conditions | None = No
     if reason not in TOLD or not finished_reviews(facts, given):
         return False
     found = cast(Facts, facts)
-    waits = found.checks_running is True and found.workflow_red is False and found.checks_unread is not True
-    only_running = _gated(reason, found) and waits
-    if found.red_checks is False and (found.light_missing is True or only_running):
+    if found.red_checks is False and (found.light_missing is True or _only_running(reason, found)):
         return False
     states = {"checks": found.checks, "guard": found.guard, "migrations": found.migrations}
     return reason not in states or states[reason] == "failure"

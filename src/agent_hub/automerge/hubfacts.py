@@ -1687,14 +1687,29 @@ def _rows_beside(path: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]
     return _runs_in(runs or []), [] if combined is None else _statuses_in(combined)
 
 
+def _still_known(repo: str, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Of the check `runs` of a commit whose statuses did not read, those the statuses cannot change: every one but the
+    App's own ones `_counting` may leave aside for a newer green status and `_platform_lists` for the aggregate. No
+    list: only a failure among them says something (`_part_red`)."""
+    platform = platform_light.platform_runs(repo)
+    return [
+        run
+        for run in checks.judged(runs)
+        if not (run.get(checks.OWN) and (run["name"] == MIGRATIONS or (platform and _reported(run["name"]))))
+    ]
+
+
 async def check_lists(
-    read: Any, repo: str, sha: str, cut: set[str] | None = None
+    read: Any, repo: str, sha: str, cut: set[str] | None = None, *, known: list[dict[str, Any]] | None = None
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
     """The check runs (with their check suite) and statuses of a commit as `merge.checks_of(suites=True)` reads them,
     with the hub's own rows beside them after a loss (`_rows_beside`); None when they read only in part or not at all
     (`automerge._lists`). Of the check runs a CI controller of the platform reports the newest of each name alone
-    (`_newest_reported`). A cut list of check runs (`Cut`) is noted in `cut` where the caller asks for it."""
+    (`_newest_reported`). A cut list of check runs (`Cut`) is noted in `cut` where the caller asks for it. `known` gets
+    the check runs that read while the statuses did not (`_still_known`), for the notice to the task alone: the lists
+    are None all the same."""
     path = f"/repos/{repo}/commits/{sha}"
+    runs: list[dict[str, Any]] = []
     try:
         found = await read.items(f"{path}/check-runs", key="check_runs", max_pages=CHECK_PAGES)
         if cut is not None and isinstance(found, Cut):
@@ -1705,10 +1720,14 @@ async def check_lists(
         own = _rows_beside(path)
     except GitHubAppError as error:
         _swallow(error)
+        if known is not None:
+            known += _still_known(repo, runs)
         return None
     total = combined.get("total_count")
     unseen = isinstance(total, int) and not isinstance(total, bool) and total > len(statuses)
     if len(runs) > CHECK_PAGES * PAGE or len(statuses) > CHECK_PAGES * PAGE or unseen:
+        if known is not None:
+            known += _still_known(repo, runs)
         return None
     runs = [*runs, *(run for run in own[0] if run not in runs)]
     if platform_light.platform_runs(repo):
@@ -2625,20 +2644,26 @@ def _notice_failed(facts: dict[str, Any], notice: database_notice.Judged) -> Non
 
 
 async def _runs_of(
-    read: Any, repo: str, number: int, shas: tuple[str, ...], cut: set[str], *, alone: bool
-) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None, list[dict[str, Any]]]:
+    read: Any, repo: str, number: int, shas: tuple[str, ...], cut: set[str], *, alone: bool,
+    known: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None, list[dict[str, Any]]]:  # fmt: skip
     """The workflow runs of the head, the first of `shas`, those of all of them, and the runs of all of them GitHub
     links only to other pull requests (`_commit_runs`, which notes a cut list in `cut`); None, None and none when one
     does not read, and for no `shas`, a build that needs none of them. The rows of the heavy runs belong to the head
     alone, so a run of the merge commit owes no verdict on them. `alone`: only a skipped check run needs them
-    (`_only_here`)."""
+    (`_only_here`). `known` gets the runs of the head that read while those of the merge commit did not, for the notice
+    to the task alone."""
     if not shas:
         return None, None, []
+    listed: list[tuple[list[dict[str, Any]], list[dict[str, Any]]]] = []
     try:
         with _only_here(alone):
-            listed = [await _commit_runs(read, repo, sha, number, cut) for sha in shas]
+            for sha in shas:
+                found = await _commit_runs(read, repo, sha, number, cut)
+                listed.append(found)
     except GitHubAppError as error:
         _swallow(error)
+        known += listed[0][0] if listed else []
         return None, None, []
     return listed[0][0], [run for own, _ in listed for run in own], [run for _, others in listed for run in others]
 
@@ -2685,12 +2710,15 @@ async def _check_facts(
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
     merge_sha = pull.get("merge_commit_sha")
     other = merge_sha if isinstance(merge_sha, str) and SHA_RE.fullmatch(merge_sha) else head
-    cut: set[str] = set()  # the lists of check runs and workflow runs GitHub named more entries of than it gave (`Cut`)
-    listed = await check_lists(read, repo, head, cut)
+    # `cut`: the lists of check runs and workflow runs GitHub named more entries of than it gave (`Cut`); the other two:
+    # the check runs of a commit and the workflow runs of the head that read while the rest of their list did not
+    cut, known, known_runs = set[str](), list[dict[str, Any]](), list[dict[str, Any]]()
+    listed = await check_lists(read, repo, head, cut, known=known)
     heavy = await _heavy(read, repo, tip, pull, listed)
     own_lists = _without_hub_status(listed)
     head_lists, aggregate = await _platform_lists(read, repo, head, definition, own_lists, heavy=heavy)
-    merge_lists = ([], []) if other == head else _without_hub_status(await check_lists(read, repo, other, cut))
+    merged = ([], []) if other == head else await check_lists(read, repo, other, cut, known=known)
+    merge_lists = _without_hub_status(merged)
     both = (
         None
         if head_lists is None or merge_lists is None
@@ -2728,7 +2756,7 @@ async def _check_facts(
         ignored_names = set(_obj(config.get("lifecycle")).get("ignored_workflows", []))
         named = bool(workflows or ignored_names or owes)
         own_runs, runs, others = await _runs_of(
-            read, repo, number, shas if named or _skips(both[0]) else (), cut, alone=not named
+            read, repo, number, shas if named or _skips(both[0]) else (), cut, alone=not named, known=known_runs
         )
         workflows, names = _lifecycle_judged(
             notice, (workflows, names), runs, config=config, base_ref=base_ref, pull=pull
@@ -2754,7 +2782,9 @@ async def _check_facts(
         alone = {
             **checks.light_alone(*both, verdicts, left.ignored, required, leave_out=verdicts | {MIGRATIONS}, rows=rows),
             **checks.running(workflows, runs, *both, verdicts=verdicts | {MIGRATIONS}, ignored=left.ignored),
-            **checks.workflow_red(workflows, names, runs, both[0], verdicts=verdicts, ignored=left.ignored),
+            **checks.workflow_red(
+                workflows, names, known_runs if runs is None else runs, both[0], verdicts=verdicts, ignored=left.ignored
+            ),
         }
         details = check_details.with_passed(
             {
@@ -2765,12 +2795,13 @@ async def _check_facts(
             own_runs,
             both[0],
         )
-    # what did read is red, also where the lists of the head or of the merge commit alone did; a failure found after
-    # this takes `checks.UNREAD` away again (`checks.add_failure`)
+    # what did read is red, also where the lists of the head or of the merge commit alone did, or the check runs of one
+    # without its statuses (`known`); a failure found after this takes `checks.UNREAD` away again
+    # (`checks.add_failure`, `checks.add_proven`)
     red = (
         any(
             _part_red(lists, config, base_ref, pull, verdicts=verdicts, owes=owes)
-            for lists in (head_lists, merge_lists)
+            for lists in (head_lists, merge_lists, (known, []))
             if lists is not None
         )
         if both is None
@@ -3012,7 +3043,7 @@ def _head_release(pull: Mapping[str, Any], repo: str) -> bool:
 
 async def _gate_holds(
     rules: Mapping[str, Any], read: Any, repo: str, number: int, head: str, *, facts: dict[str, Any],
-    judged: bool = False,
+    judged: bool = False, proven: set[str],
 ) -> None:  # fmt: skip
     """`checks` - and `checks` of the fact `triage` where the build wrote it - are `failure` where auto-merge's gate
     rules hold the head (`build`), also while a check of it runs: `checks.RUNNING` tells such a head from one nothing
@@ -3020,7 +3051,8 @@ async def _gate_holds(
     already, so that fact and `triage`, which both leave them out, follow the light-check rule alone. The light-check
     rule gets the workflow of the control check the hub judges (`database_notice.CHECK`) only where the merge rule
     selects it for the repository (`judged`, `mergerules.noticing`), so a rule of another form (a test's) is asked as
-    before."""
+    before. `proven` holds what the guard's reading proved (`rules.policy.guard_of`) and gets what the light-check rule
+    does; where checks did not read, both decide what the task is told (`checks.add_proven`) and nothing else."""
     login = MERGE_GATE.get(repo.lower())
     if login is None:
         # a repository the hub does not gate (`MERGE_GATE`): the gate holds nothing, as on a device without `merge_gate`
@@ -3030,7 +3062,10 @@ async def _gate_holds(
         passes = await rules["gate"].gate_passes(read, repo, number, head, gated=True, login=login)
     # the light-check rule holds the merge as `github.merge` would
     path: dict[str, str] = {"judged": database_notice.CHECK.path} if judged else {}
-    light = await rules["gate"].light_passes(read, repo, number, head, named=repo.lower() in NAMED_LIGHT, **path)
+    light = await rules["gate"].light_passes(
+        read, repo, number, head, named=repo.lower() in NAMED_LIGHT, proven=proven, **path
+    )
+    checks.add_proven(facts, proven)
     alone = facts.get(checks.LIGHT_ALONE)
     if not (passes and light):
         facts["checks"] = "failure"
@@ -3518,8 +3553,9 @@ async def build(
     # the guard's reader counts a Review 2 of any model while the policy does not load (`rules.guard._model`): the
     # Ready rule then refuses `review_unreadable`, as develop's device rule did (WP-29b, Review 2 of #1939)
     facts[REVIEW2_MODEL_READ] = model_read
-    facts["guard"], guard_source = await rules["policy"].guard_of(read, repo, head, base_ref)
-    verdicts = rules["policy"].own_verdicts(base_ref)
+    # `proven`: what the rules of the gate prove beside lists that did not read, for the notice alone (`_gate_holds`)
+    verdicts, proven = rules["policy"].own_verdicts(base_ref), set[str]()
+    facts["guard"], guard_source = await rules["policy"].guard_of(read, repo, head, base_ref, proven=proven)
     # the definition of the aggregate at the tip of the base branch, as the controller stamps it: not at `base.sha`,
     # which does not follow the branch, and never by the base's name (ADR-3826)
     tip, definition = await _at_tip(read, repo, base_ref)
@@ -3532,7 +3568,7 @@ async def build(
     )  # fmt: skip
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
     facts.update(found)
-    await _gate_holds(rules, read, repo, number, head, facts=facts, judged=bool(noticing))
+    await _gate_holds(rules, read, repo, number, head, facts=facts, judged=bool(noticing), proven=proven)
     # only named for a fallback, `finding_classes`, `records_decide` or a known tip of the base, so a guard of another
     # form (a test's) is asked as before; the review rules bind as the base has them now, not at `base.sha` (#4601)
     guarded = await rules["guard"].guarded(
@@ -5718,6 +5754,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
         checks.RUNNING,
         checks.WORKFLOW_RED,
         checks.UNREAD,
+        checks.REFUSED,
         GITHUB_MERGE,
         holds.AFTER_PULLS,
         mergerules.KEY,
@@ -5773,5 +5810,6 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
             "checks_running": found.facts.get(checks.RUNNING) is True,  # the tell's alone, so no part of the key
             "workflow_red": found.facts.get(checks.WORKFLOW_RED),  # the tell's alone, so no part of the key
             "checks_unread": found.facts.get(checks.UNREAD) is True,  # the tell's alone, so no part of the key
+            "guard_refused": found.facts.get(checks.REFUSED) is True,  # the tell's alone, so no part of the key
         }
     )
