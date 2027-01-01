@@ -13,7 +13,7 @@
       "pattern": "^[a-z][a-z0-9_]{0,31}$"
     },
     "reason": {
-      "description": "ADR-1417: only from the hub's driver of the mode coordinator - while the hub keeps no pull request of the task, or while it waits in checks for facts it may decide on, auto-merge's reason of a link without facts (ADR-1316 P5, agent_hub.automerge.reads); for a job, undelivered (not confirmed within the delivery bound) or session_ended (the hub started a main session for it); for a wait without a job, checks_pending, checks_held, light_missing, fork_head (the same for a branch in a fork, whose light checks the hub never starts), auto_fix, conflict_list, rerun_pending, turn_open, no_change_yet (observe: the head adds nothing to its base) or merge_unknown (no review while GitHub's merge state of the head is not current and the hub holds no answer to order it on, for at most a bound) or review_running (no first job of a review run while a subagent of the task started since the step began still runs, or a review the session started itself since the newest push, for at most a bound); only while the hub leads every pull request of the task's workgroup (its setting hub-leads, addendum The hub leads every pull request): quick_running, work_running, fix_running, other_job, person_asked, person_wait, ready_pending, merge_pending, change_unread, carry_pending, review2_unread, person_merge (a finished pull request only a person makes ready or merges, or in checks the head of a fork of which at least one required light workflow still has no run after 15 minutes) and earlier_open (a finished one that waits for an earlier open pull request; both ADR-3371) - the named reason of a wait - and silent, the error of a wait that has had no named reason for two minutes, and review_late and light_late, the errors of a head whose review job or whose light checks after its clean Review 1 have not started within the delivery bound (addendum A review needs no fresh read), and step_failed, the hub's decision of the pull request, or of the whole task, that failed three times in a row, with the class of the error (error; addendum One failing pull request stops no other); in step handed_back the reason of a hand-back, one of auto-merge's reasons or not_named (the hub cannot name the pull request; addendum The hand-back)",
+      "description": "ADR-1417: only from the hub's driver of the mode coordinator - while the hub keeps no pull request of the task, or while it waits in checks for facts it may decide on, auto-merge's reason of a link without facts (ADR-1316 P5, agent_hub.automerge.reads); for a job, undelivered (not confirmed within the delivery bound) or session_ended (the hub started a main session for it); for a wait without a job, checks_pending, checks_held, light_missing, fork_head (the same for a branch in a fork, whose light checks the hub never starts), auto_fix, conflict_list, rerun_pending, turn_open, no_change_yet (observe: the head adds nothing to its base) or merge_unknown (no review while GitHub's merge state of the head is not current and the hub holds no answer to order it on, for at most a bound) or review_running (no first job of a review run while a subagent of the task started since the step began still runs, or a review the session started itself since the newest push, for at most a bound); only while the hub leads every pull request of the task's workgroup (its setting hub-leads, addendum The hub leads every pull request): quick_running, work_running, fix_running, other_job, person_asked, person_wait, ready_pending, merge_pending, change_unread, carry_pending, review2_unread, person_merge (a finished pull request only a person makes ready or merges, or in checks the head of a fork of which at least one required light workflow still has no run after 15 minutes), earlier_open (a finished one that waits for an earlier open pull request; both ADR-3371), heavy_queue (another pull request of the task has the job for the rows of its heavy runs) and base_red (every red check of the head is red at the tip of its base as well; both ADR-3486, amended) - the named reason of a wait - and silent, the error of a wait that has had no named reason for two minutes, and review_late and light_late, the errors of a head whose review job or whose light checks after its clean Review 1 have not started within the delivery bound (addendum A review needs no fresh read), and since ADR-4700 session_asked (a session has the job to get the pull request out of a stop; rows before it name it person_asked) and review_waits_device (the review has no device yet), and with job and head parked (the job waits for the end of the session's turn), turn_hung (the hub replaced the session, whose turn showed no sign of work, for the job) and what keeps the hub from replacing a session that does not take the job: session_busy (an operation of its own has not ended), session_paused (a model quota, a credit or a budget), session_updating, session_offline and no_device (no device can take the next session); rounds_pause, the growing wait before the next Review 1 of a pull request with many rounds, and many_rounds and job_again, a pull request that does not converge and a job that came again at least three times without a result, each with its count (ADR-4718), and step_failed, the hub's decision of the pull request, or of the whole task, that failed three times in a row, with the class of the error (error; addendum One failing pull request stops no other); in step handed_back the reason of a hand-back, one of auto-merge's reasons or not_named (the hub cannot name the pull request; addendum The hand-back)",
       "type": "string",
       "enum": [
         "read_throttled",
@@ -49,8 +49,22 @@
         "silent",
         "person_merge",
         "earlier_open",
+        "heavy_queue",
+        "base_red",
         "review_late",
         "light_late",
+        "session_asked",
+        "review_waits_device",
+        "parked",
+        "turn_hung",
+        "session_busy",
+        "session_paused",
+        "session_updating",
+        "session_offline",
+        "no_device",
+        "rounds_pause",
+        "many_rounds",
+        "job_again",
         "step_failed"
       ]
     },
@@ -123,6 +137,11 @@
       "enum": [
         true
       ]
+    },
+    "count": {
+      "description": "ADR-4718: only with reason many_rounds - the rounds of the pull request over all its heads - or job_again - how often the job of the head came again; a row of its own each time it grows",
+      "type": "integer",
+      "minimum": 1
     }
   },
   "required": [

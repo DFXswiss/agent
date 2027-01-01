@@ -290,6 +290,8 @@ score:
     more prompts wait longer than 10 seconds for their delivery, measured by the hub from its own rows
     (`agent_hub.scheduler.delivery`; `03-api.md` §4.6.2 point 9), is not a candidate of a new session while a device
     that passed the points before has fewer than three; when every such device has three or more, all stay candidates.
+    Since 2027-01-01 a device whose reports reach the hub more than 5 minutes late counts as delayed too: its starts
+    wait without a waiting prompt, so the count of the prompts alone missed devices that were 1 to 2 hours behind.
     For a move, a child, a placed test run and a placed work VM it comes after every other device instead, since their
     room is tested after the order.
 
