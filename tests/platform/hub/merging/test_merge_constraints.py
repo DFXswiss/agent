@@ -28,9 +28,8 @@ from agent_hub.automerge.rules import checks
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db import migrate
 from agent_hub.db.migrate import run_migrate
-from agent_hub.mergepolicy import constraints, engine
+from agent_hub.mergepolicy import constraints, engine, routes
 from agent_hub.mergepolicy import kept as keptstate
-from agent_hub.mergepolicy import routes
 from agent_hub.merging.policy import Pinned
 from agent_hub.pulls import leftovers
 from agent_hub.stream.publish import MemoryPublisher, set_publisher
