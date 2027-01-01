@@ -153,6 +153,7 @@ What existed before this decision:
   - It is looked at again at most once a minute (at once after a cancel), never ahead of a request of its base that does not wait there; a look reads first whether GitHub merged it (`merged`), then runs every check but the assessment.
   - While they hold and GitHub still holds it in the queue, it goes back unchanged and unaudited; when GitHub dropped it unmerged (its queue check failed), it is assessed and written again.
   - When a check fails - a cancel, a freeze, lost authority, a moved head, a new policy version - the writer first takes it out of the merge queue (`dequeuePullRequest`), and the request is settled only once GitHub no longer holds it there and has not merged it; while that is not known it stays enqueued.
+    A look that found the pull request no longer open is settled by the hub's facts instead, as a request that may hide a merge (below).
     A freeze therefore still claims the enqueued requests of its organization, only to take them out.
   - A cancel of an enqueued request marks it `cancel_requested` instead of ending it at once.
 - A refusal of GitHub first reads whether an earlier unclear write of the request merged it, then ends the request `merged` or `refused` with `github_refused`.
@@ -180,6 +181,8 @@ What existed before this decision:
   Auto-merge counts such an end as unclear against the head (`automerge.store._against_head`) and orders the open head again, so `MAX_REFUSALS` bounds its requests; a merge the facts show later leaves the pull request closed, and nothing is ordered for it.
   Amended after Review 2 of #4332 at ac68ad7f: one rule decides every end of a request that may hide a merge (`executor._conclude`, `executor._unsettled_end`).
   A request may hide a merge when it has an attempt (an unclear answer, a lease that ran out, an enqueue GitHub dropped), already waits with `merge_unconfirmed`, or GitHub's queue no longer held an enqueue whose answer was unclear.
+  So does a first enqueue, without an attempt, whose look finds the pull request no longer open (`not_open`, `executor.MERGED_BY_QUEUE`) while GitHub's read does not show the merge yet: its queue may have merged it, and GitHub's reads lag behind (Review 1 of #4418, to-do 1).
+  A cancel of such a request keeps the rule of note 18.
   Every refusal of such a request is decided by this table, whichever check names it: a check right before the write (also `not_open` after the synchronizer recorded its own merge), the release's review, the scope (`not_found`) or GitHub.
   The wait counts from `unconfirmed_at` (hub migration `20261229183000_merge_request_unconfirmed_at`), set once when the wait begins and never moved by a claim, a lease that runs out or a restart of the hub.
 
