@@ -20,7 +20,7 @@
 // - assign a device to a workgroup: one batch `device_assign` (platform devices with `platform_seq`, only with platform
 //   access, ADR-026) + the wraps of the current `WK` and `OK` the user holds for the device (built by `buildBatch`,
 //   ADR-007; the transition rule of ADR-058 withholds a `WK` the user reads only as admin, catch-up delivers it), then the
-//   wrap of the user's own `CK` (`wrapCredentialKey`, best effort like the first-task flow);
+//   wrap of the user's own `CK` (`wrapCredentialKey`, named to the person where it fails);
 // - platform candidates (`GET /v1/workgroups/{wg}/device-candidates`) are offered only when the verified platform log
 //   certifies them with the listed keys (compiled root key);
 // - assign a device to the whole organization (ADR-075 section 5): one batch `device_assign_org` (platform devices
@@ -653,22 +653,20 @@ export async function assignDevice(
 ): Promise<Submitted> {
   const actor = actorOf(context.store, org);
   const platform = verifiedPlatform(context.store);
-  let kem: string;
   let platformSeq: number | null = null;
   if (target.kind === 'platform') {
     if (!hasPlatformAccess(actor.log.state, platform)) refuse('platform_access_denied');
     const cert = platform?.certification(target.platformSeq) ?? null;
     if (cert === null || cert.device !== target.device || !platform!.valid(target.platformSeq)) refuse('log_rights');
-    kem = cert.kem;
     platformSeq = target.platformSeq;
-  } else {
-    kem = actor.log.state.member(target.device)?.kem ?? refuse('not_found');
+  } else if (actor.log.state.member(target.device) === null) {
+    refuse('not_found');
   }
   const plan =
     wg === WHOLE_ORG ? assignOrgPlan(target.device, platformSeq) : assignPlan(target.device, wg, platformSeq);
   const submitted = await submitBatch(context, org, plan, progress);
   if (submitted.built !== null) {
-    await wrapCredentialKey(context, { userId: actor.userId, identity: actor.identity }, { id: target.device, kem });
+    await wrapCredentialKey(context, { userId: actor.userId, identity: actor.identity }, target.device);
   }
   return submitted;
 }

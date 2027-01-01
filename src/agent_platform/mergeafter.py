@@ -12,15 +12,16 @@ hub merges after a clean Review 1 and Review 2 follows the merge. The hub decide
   reason (`REASONS`).
 - `pr show` prints the pull request's answer as `merge_release` with the one line of `line`, which names the level that
   decides, the person and the time, also after the merge: a release stands until it is taken back. A read that fails is
-  `merge_release_error` and never fails the command; a hub from before the routes, and a pull request it does not keep,
-  answer null.
+  `merge_release_error`, stands in `not_read` (`agent_platform.refusals`) and never fails the command; a hub from
+  before the routes, and a pull request it does not keep, answer null.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
+from agent_platform import refusals
 from agent_platform.account import Account, unverified
 from agent_platform.errors import PlatformError
 from agent_platform.hub import segment
@@ -104,20 +105,31 @@ def refused(error: PlatformError) -> PlatformError:
     return error
 
 
-def of_pull(account: Account, org: str, repo: str, number: int, setting: str | None = None) -> dict[str, Any]:
-    """The hub's answer for one pull request, after setting `setting` when it is given."""
+def _target(org: str, repo: str, number: int) -> str:
     owner, name = repo.lower().split("/", 1)
-    target = f"/v1/orgs/{segment(org)}/pulls/{segment(owner)}/{segment(name)}/{number}/merge-release"
-    if setting is None:
-        answer = account.call("GET", target)
-    else:
-        try:
-            answer = account.call("PUT", target, {"merge_after": setting})
-        except PlatformError as error:
-            raise refused(error) from None
+    return f"/v1/orgs/{segment(org)}/pulls/{segment(owner)}/{segment(name)}/{number}/merge-release"
+
+
+def _pull_answer(answer: Any) -> dict[str, Any]:
     if not valid_pull(answer):
         raise unverified("response_invalid")
-    return answer
+    return cast(dict[str, Any], answer)
+
+
+def read_pull(account: Account, org: str, repo: str, number: int) -> dict[str, Any]:
+    """The hub's answer for one pull request; it only reads."""
+    return _pull_answer(account.call("GET", _target(org, repo, number)))
+
+
+def of_pull(account: Account, org: str, repo: str, number: int, setting: str | None = None) -> dict[str, Any]:
+    """The hub's answer for one pull request, after setting `setting` when it is given."""
+    if setting is None:
+        return read_pull(account, org, repo, number)
+    try:
+        answer = account.call("PUT", _target(org, repo, number), {"merge_after": setting})
+    except PlatformError as error:
+        raise refused(error) from None
+    return _pull_answer(answer)
 
 
 def of_task(account: Account, task: str, setting: str | None = None) -> dict[str, Any]:
@@ -137,8 +149,10 @@ def shown(account: Account, keeper: Callable[[], str | None], repo: str, number:
     failed: str | None = None
     try:
         org = keeper()
-        found = None if org is None else of_pull(account, org, repo, number)
+        found = None if org is None else read_pull(account, org, repo, number)
     except PlatformError as error:
         named = error.fields.get("hub_error")
-        failed = None if named == "not_found" else str(named or error.fields.get("reason") or error.code)
+        if named != "not_found":
+            failed = str(named or error.fields.get("reason") or error.code)
+            refusals.not_read("merge_release", error)
     return {"merge_release": found, "merge_release_line": line(found), "merge_release_error": failed}

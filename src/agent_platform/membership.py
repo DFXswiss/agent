@@ -29,7 +29,7 @@ import argparse
 from collections.abc import Callable, Sequence
 from typing import Any, cast
 
-from agent_platform import credkey
+from agent_platform import credkey, refusals
 from agent_platform.account import Account, unverified
 from agent_platform.batch import Built, build_batch
 from agent_platform.commands import Context, Tree
@@ -127,11 +127,13 @@ def outcome(org: str, built: Built | None) -> dict[str, Any]:
     return {"org_id": org, "changed": True, "seq": built.log.head.seq, "rotated": rotated}
 
 
-def follow_up(work: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-    """A follow-up of a change: its result, or the refusal as `{error, ...fields}` (the change itself stands)."""
+def follow_up(step: str, work: Callable[[], dict[str, Any]], **where: object) -> dict[str, Any]:
+    """A follow-up of a change: its result, or the refusal as `{error, ...fields}`. The change itself stands, and the
+    follow-up is part of its effect: a refused one is named in `refused` as `step` (`agent_platform.refusals`)."""
     try:
         return work()
     except PlatformError as error:
+        refusals.refuse(step, error, **where)
         return {"error": error.code, **error.fields}
 
 
@@ -182,7 +184,7 @@ def owed_planner(platform: PlatformState | None, marked: dict[Scope, int] | None
 
 def rotate_pending(account: Account, org: str) -> dict[str, Any]:
     """Up to `MAX_PENDING_BATCHES` owed batches of `org`: the scopes rotated and the devices unassigned."""
-    platform = account.platform() if account.platform_root else None
+    platform = platform_for(account, account.org_log(org).state, []) if account.platform_root else None
     planner = owed_planner(platform, flagged(account, org))
     scopes: list[dict[str, object]] = []
     devices: set[str] = set()
@@ -207,9 +209,9 @@ def changed(account: Account, org: str, built: Built | None, *, credentials: boo
     result = outcome(org, built)
     if built is None:
         return result
-    result["pending_rotation"] = follow_up(lambda: rotate_pending(account, org))
+    result["pending_rotation"] = follow_up("pending_rotation", lambda: rotate_pending(account, org), org_id=org)
     if credentials:
-        result["credentials"] = follow_up(lambda: credkey.rotate_if_owed(account))
+        result["credentials"] = follow_up("credentials", lambda: credkey.rotate_if_owed(account))
     return result
 
 
@@ -378,7 +380,7 @@ def org_leave(account: Account, org: str) -> dict[str, Any]:
     built = submit(account, org, leave_plan)
     result = outcome(org, built)
     if built is not None:
-        result["credentials"] = follow_up(lambda: credkey.rotate_if_owed(account, former=[built.log]))
+        result["credentials"] = follow_up("credentials", lambda: credkey.rotate_if_owed(account, former=[built.log]))
     return result
 
 
@@ -386,7 +388,7 @@ def org_rotate(account: Account, org: str) -> dict[str, Any]:
     """The pending-rotation job now; after a sent batch the credential-key check (a device may have lost access)."""
     result = {"org_id": org, **rotate_pending(account, org)}
     if result["batches"]:
-        result["credentials"] = follow_up(lambda: credkey.rotate_if_owed(account))
+        result["credentials"] = follow_up("credentials", lambda: credkey.rotate_if_owed(account))
     return result
 
 
