@@ -4522,6 +4522,8 @@ wipe never changes the identity (legacy rule).
 `runner.workvm` has the columns `remote_placement` uuid, `remote_target` uuid, `remote_ticket` text and `remote_key` bytea (ML-18, runner migration `20261226224858_workvm_placed`), all NULL for a VM of this device.
 A row of a work VM the hub placed on another device names the placement, the target and the ticket, holds the placement's call key sealed with the storage key (purpose `work_call_key`) until it is `deleted`, and has no `slot` (CHECK: exactly the rows without a slot name a placement; 13-work-vm.md §8).
 `runner.workvm_placement_end` (`placement` uuid PK, `reason` text, `given_up_at`; ML-18, runner migration `20261227132219_workvm_placement_end`) keeps the end of a placement that has no such row until the hub took it, also over a restart; the row goes then.
+`runner.workvm_unheard` ((`workvm_id` text → `runner.workvm` ON DELETE CASCADE, `kind` text CHECK in (`volume`,`resume`)) PK, `message` text, `failed_at` timestamptz, all NOT NULL; runner migration `20261231221100_workvm_unheard`) keeps the failure of a work VM its session did not get for the next call within 120 s, also over a restart (13-work-vm.md §8).
+The message is the platform's own sentence with the VM and its device, no content of a session.
 
 `runner.workvm` also has the scope `login` (KOR-73, migration 0039, ADR-100 §3): the browser sandbox of one subscription login, `session_id` = the login request, task, organization and workgroup the nil UUID, teardown reason `login_ended`; it counts for no limit and is not billed.
 

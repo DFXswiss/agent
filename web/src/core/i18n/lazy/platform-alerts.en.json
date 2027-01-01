@@ -56,6 +56,7 @@
   "rule.agent-hub-pulls-read-slow": "Agent hub reads of the core pull requests slower than 100 ms",
   "rule.agent-hub-pulls-read-failing": "Agent hub's pull reader keeps failing",
   "rule.agent-hub-pull-facts-late": "Agent hub builds the facts of an open head late",
+  "rule.agent-hub-coordinator-standstill": "A pull request the agent hub leads stands still",
   "rule.agent-hub-mirror-projector-late": "Agent hub's webhook mirror stands still",
   "rule.agent-hub-mirror-reconciliation-late": "Agent hub reconciles a repository late",
   "rule.agent-hub-github-reports-unfolded": "Agent hub's GitHub budget reports wait for their fold",

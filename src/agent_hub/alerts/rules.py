@@ -162,6 +162,7 @@ MIRROR_REBUILD = "agent_hub_github_mirror_rebuild"
 MIRROR_DUTY = "agent_hub_mirror_duty"
 RECONCILED_AGE = "agent_hub_github_reconciled_age_seconds"
 REPORT_AGE = "agent_hub_github_budget_report_age_seconds"
+STANDSTILL = "agent_hub_coordinator_standstill"
 SPLIT = frozenset({READ_FAILURES, GAPS_CLOSED, REDELIVERIES})
 """The counters the hub and the mirror process (ADR-4716) each keep a part of: a rule needs both parts."""
 WANTED = frozenset(
@@ -199,6 +200,7 @@ WANTED = frozenset(
         SILENT,
         OPEN_CALL,
         STATEMENT_INFO,
+        STANDSTILL,
     }
 )
 """The sample names of `agent_hub.prom` the rules read."""
@@ -531,6 +533,15 @@ RULES = (
         120,
         0,
         _latest(FACTS_WAIT),
+    ),
+    _hub(
+        "coordinator-standstill",
+        "A pull request the agent hub leads stands still",
+        "warning",
+        "gt",
+        0,
+        5 * MINUTE,
+        _latest(STANDSTILL, ("cause",)),
     ),
     _hub(
         "mirror-projector-late",
