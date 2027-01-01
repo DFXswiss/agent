@@ -365,11 +365,11 @@ What existed before this decision:
   With `unclear` or `read_failed` auto-merge counts that end nowhere, so it ordered the head again although it was cancelled.
   Note 20: new with the follow-up of #5144.
   Before, such a look counted an attempt: a request a freeze put back then read GitHub at its next claim, and one whose head had moved kept its pull request for the ten minutes of a proof that could not come, so the new head was refused `duplicate`.
+  The wait is written in the transaction that ends the request's stay in the queue, and nothing is read at GitHub between the writer's answer and that transaction, so neither a failed read nor a stop of the hub loses it.
   Note 21: new with the follow-up of #5209 (`executor._head_moved`).
   A request is created only for the head the hub's row names, GitHub keeps the head of a merged pull request and refuses a write pinned to another one, so a row with another head shows that the pinned one was not merged and never will be.
   Before, only an entry gone from the merge queue without an earlier attempt ended so; every other request held the new head back for up to ten minutes.
   A row outside the core repositories ends no doubt this way, since its head may be a push a session registered.
-  The wait is written in the transaction that ends the request's stay in the queue, and nothing is read at GitHub between the writer's answer and that transaction, so neither a failed read nor a stop of the hub loses it.
 
   Properties that hold for every order of these events:
 
