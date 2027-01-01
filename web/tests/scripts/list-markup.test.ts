@@ -638,6 +638,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the points of the merge as the segments of one bar and the entries of one level of the tree (each at most ten, ' +
       'the bound of workgroup-merge-conditions.response.json)',
   },
+  'src/ui/task-tabs/ci/Waits.tsx': {
+    count: 1,
+    reason:
+      'the devices of one waiting check as one line per reason (the closed list WAIT_REASONS of core/ci/waits.ts); the ' +
+      'waiting checks themselves are an OverviewList',
+  },
   // milestones (ADR-1049 section 9)
   'src/ui/records/PullRecords.tsx': {
     count: 3,

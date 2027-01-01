@@ -466,6 +466,7 @@ SPEC_ATTENTION = {
         # an open pull request of an idle task (contracts/changes/PULL-LACKS.md)
         " pull_late_silent pull_late_change_unread pull_late_merge_unknown pull_late_carry_pending"
         " pull_late_light_missing pull_late_review2_unread"
+        " pull_many_rounds pull_job_again"  # ADR-4718
         " pull_draft pull_conflict pull_checks_red pull_review_defects pull_review_missing"
         " pull_checks_missing pull_checks_running pull_person pull_held pull_undecided pull_unread pull_hub_merge",
     ),

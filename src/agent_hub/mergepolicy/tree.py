@@ -686,15 +686,15 @@ DRIVER_WAITS = (
     "checks_pending", "checks_held", "light_missing", "fork_head", "auto_fix", "conflict_list", "rerun_pending",
     "turn_open", "no_change_yet", "merge_unknown", "review_running", "quick_running", "work_running", "fix_running",
     "other_job", "person_asked", "person_wait", "ready_pending", "merge_pending", "change_unread", "carry_pending",
-    "review2_unread", "silent", "person_merge", "earlier_open", "not_read_yet", "read_failed", "read_throttled",
+    "review2_unread", "silent", "person_merge", "earlier_open", "heavy_queue", "base_red", "session_asked",
+    "review_waits_device", "rounds_pause", "not_read_yet", "read_failed", "read_throttled",
 )  # fmt: skip
 """The reasons of its waits (`machine.WAITS`) and of a read the hub could not make (`automerge.reads`)."""
 DRIVER_LATE = ("carry_pending", "change_unread", "light_missing", "merge_unknown", "review2_unread", "silent")
 """The causes of a late start (`machine.LATE_CAUSES`)."""
-DRIVER_PERSON = frozenset(
-    {"driver_job_ask", "driver_waits_person_asked", "driver_waits_person_wait", "driver_waits_person_merge"}
-)
-"""What only a person ends."""
+DRIVER_PERSON = frozenset({"driver_waits_person_asked", "driver_waits_person_wait", "driver_waits_person_merge"})
+"""What only a person ends. The job `ask` is none of it: a session gets it and looks for another way out (ADR-4700
+point 7)."""
 
 FOUND: frozenset[str] = frozenset(
     {
