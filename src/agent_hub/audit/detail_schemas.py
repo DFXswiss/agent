@@ -4726,6 +4726,37 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["from_access", "to_access", "from_model", "to_model", "cause", "until"],
     },
+    "session.model_wake": {
+        "properties": {
+            "wake_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "step": [{"type": "string", "enum": ["planned", "delivered", "exhausted"]}],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "model_rate_limit",
+                        "model_overloaded",
+                        "model_server_error",
+                        "model_authentication_failed",
+                    ],
+                }
+            ],
+            "attempt": [{"type": "integer", "minimum": 1, "maximum": 2147483647}, {"type": "null"}],
+            "due_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                },
+                {"type": "null"},
+            ],
+        },
+        "required": ["wake_id", "step", "reason", "attempt", "due_at"],
+    },
     "session.moved_target": {
         "properties": {
             "case_id": [

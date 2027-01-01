@@ -1330,6 +1330,18 @@ class AppGitHub:
             if place.open
         ]
 
+    def owed_end(self, repository: Repository, sha: str, context: str) -> Awaitable[None] | None:
+        """Bring the check run of a name to its last report, where that one is an end already; None where it is none.
+        The commit status, if any, says it since that report."""
+        key = (repository.key, sha, context)
+        place = self.runs.places.get(key)
+        if place is None or place.word is None or place.word.state == "pending":
+            return None
+        return self._show_end(repository, key, place, place.word)
+
+    async def _show_end(self, repository: Repository, key: Key, place: Place, word: Word) -> None:
+        await self._show(repository, key, place, word)
+
     def forget_run(self, repository: Repository, sha: str, context: str) -> None:
         """GitHub refuses the end of a check run for good, as on a commit it no longer has: ask no more."""
         self.runs.places.pop((repository.key, sha, context), None)
