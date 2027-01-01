@@ -286,6 +286,25 @@ def test_the_task_follows_its_device_by_the_signal_of_the_change(situation: Situ
     assert operation_jobs.settle_lagging(context) == 0
 
 
+def test_a_resting_task_whose_operation_runs_on_a_silent_device_says_unknown(situation: Situation, bound: None) -> None:
+    """ADR-4783: nobody hears the end of the operation, so the hub promises neither that nothing follows nor that it
+    does; the signal of the device alone says so and takes it back."""
+    task, _operation = _resting_with_operation(situation)
+    device, silent = situation.scene.device.id, situation.hub.clock()
+    stored = "SELECT hub_next, stands_since FROM hub.task_attention WHERE task_id = %s"
+    assert situation.desk.rows(stored, task) == [("works", None)]
+    situation.desk.execute("UPDATE hub.device SET offline_since = %s WHERE id = %s", silent, device)
+    situation.hub.clock.advance(5)
+    presence.announce_presence(device, False)
+    notification_signals.wait()
+    assert situation.kind(task) == ("unknown", "device_silent")
+    assert situation.desk.rows(stored, task) == [("unknown", silent)]
+    situation.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", device)
+    presence.announce_presence(device, True)
+    notification_signals.wait()
+    assert situation.desk.rows(stored, task) == [("works", None)]
+
+
 def test_the_comparison_logs_and_corrects_a_task_the_event_path_lost(
     situation: Situation, caplog: pytest.LogCaptureFixture
 ) -> None:

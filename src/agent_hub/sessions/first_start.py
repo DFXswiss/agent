@@ -30,7 +30,7 @@ Every find is a defect of the path that should have started the child, so each w
 and the path: `first_start.recovered` once it is started, `first_start.held` when a lock was not free and
 `first_start.failed` with the class of the error. Before it starts them, each pass measures how long the oldest of them,
 and the oldest main session the scheduler's worker has not judged, was without a decision, for the alarm
-(`agent_hub.sessions.start_figures`).
+(`agent_hub.sessions.start_figures`). A child it started is named with the wait it had then.
 """
 
 from __future__ import annotations
@@ -72,8 +72,10 @@ MISSING_SQL = (
     " AND COALESCE(s.placed_at, s.created_at) <= %s"
     " AND NOT EXISTS (SELECT 1 FROM hub.session_access a WHERE a.session_id = s.id) ORDER BY 2, 1"
 )
-"""The placed children without an order, oldest first. A placed child has no VM until its runner names one, so the
-partial indexes `session_vm_awaited` and `session_vm_pending`, which hold only sessions without a VM, serve it."""
+"""The placed children without a VM and without an order, oldest first. A child has no VM until its runner names one, so
+the partial indexes `session_vm_awaited` and `session_vm_pending`, which hold only sessions without a VM, serve it. Only
+a child that joins the VM of its parent has it from its registration (`agent_hub.operations.children.create_child`);
+this read leaves it out, since it would otherwise go through every live session of the hub."""
 
 
 class Refusals:
@@ -147,5 +149,6 @@ def _start(context: Any, child: UUID, path: str, since: datetime) -> bool:
         )
         return False
     if started:
+        start_figures.STATE.decided(start_figures.ORDER, since, now)
         LOG.warning("first_start.recovered session=%s age_seconds=%.1f path=%s", child, age, path)
     return started

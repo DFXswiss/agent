@@ -82,6 +82,8 @@ export function TaskCardList({
       failed={paging.failed}
       onLoadMore={paging.loadMore}
       renderWindow={(shown) => <CardTable {...table} items={shown} most={shown.length} capped />}
+      // by its heads
+      reorders
     />
   );
 }

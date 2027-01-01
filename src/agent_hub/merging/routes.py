@@ -42,10 +42,12 @@ from agent_hub.errors import HubError
 from agent_hub.features import HUB_PR_ORCHESTRATION, MERGE_REQUESTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.jobs import wake
 from agent_hub.merging import conditions, freeze, grants, managers, pages, requests
 from agent_hub.merging.models import FreezeRequest, GrantRequest, ManagerRequest, MergeRequestBody
 from agent_hub.modes.choice import session_agent
 from agent_hub.prflow import view
+from agent_hub.pulls.review_source import HOLD_JOB
 from agent_hub.pulls.routes import NAME_RE, NUMBER_MAX, NUMBER_RE, OWNER_RE
 from agent_hub.workgroups.routes import path_id
 
@@ -265,6 +267,7 @@ def _put_freeze(context: HubContext, principal: Principal, org: UUID, body: Free
         )
     if not body.frozen:
         hubdecide.again(every=True)  # after the commit: the links the freeze held are decided again at once
+    wake(HOLD_JOB)  # every page names the freeze, or no longer, without waiting for the job's interval
     return answer
 
 

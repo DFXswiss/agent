@@ -156,7 +156,7 @@ cat "$out/figures"
 for text in "$out"/*.txt; do
   grep -q '^  scale:' "$text" || continue
   echo "== $text"
-  grep -E '^(verdict|broken limits|error)|^  (scale|published|last_fix|longest|never|merged without|waits without|waits for ended|nobody does|doubled|light checks too early|Review 2 too early|wrong job|disturbance|write outside|mixed|network|refused|logged|unknown|failed|not observed|decision fails|route over|a pass|statement over)' \
+  grep -E '^(verdict|broken limits|error)|^  (scale|published|last_fix|longest|never|merged without|waits without|waits for ended|nobody does|doubled|light checks too early|Review 2 too early|wrong job|forbidden re-run|disturbance|write outside|mixed|network|refused|logged|unknown|failed|not observed|decision fails|route over|a pass|statement over)' \
     "$text" | cut -c1-260 | head -24
 done
 echo "== judgement"

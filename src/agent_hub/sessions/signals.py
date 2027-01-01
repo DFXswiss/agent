@@ -6,7 +6,9 @@
   operation of the task is written then. So the states of the tasks with a part on the device follow now
   (`agent_hub.sessions.taskstate.settle_all`), with their `task` frames and attention records, and no reader waits for
   an interval. The same holds for a task whose session on the device is being woken for the end of a step (ADR-4685):
-  its record says whether that device can be asked at all (`blocked/wake_pending` or `blocked/wake_unknown`).
+  its record says whether that device can be asked at all (`blocked/wake_pending` or `blocked/wake_unknown`). Then the
+  records follow that depend on the device while no part of the task does: a waiting prompt or a due continuation of a
+  resting session there (`agent_hub.attention.signals.follow_device`, ADR-4783).
 - `run.placement` (`task_id`; `agent_hub.runplace.routes`, `agent_hub.runplace.jobs`, `agent_hub.capacity.starts`): an
   attempt of a test of the task was placed, began the test or ended. The writers of an attempt never take the audit
   lock a task state needs, so the state follows here.
@@ -38,6 +40,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub import signals
+from agent_hub.attention import signals as records
 from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.notifications import signals as worker
 from agent_hub.sessions.effects import Effects
@@ -116,7 +119,12 @@ def on_device(_name: str, ids: Mapping[str, Any]) -> None:
     """`device.presence` and `device.retired`: the task states that depend on the device follow, one pending piece of
     work per device (module docstring)."""
     device = UUID(str(ids["device_id"]))
-    _queue(device, lambda context: follow_device(context, device))
+
+    def follow(context: Any) -> None:
+        follow_device(context, device)
+        records.follow_device(context, device)
+
+    _queue(device, follow)
 
 
 def on_placement(_name: str, ids: Mapping[str, Any]) -> None:

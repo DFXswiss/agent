@@ -403,7 +403,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - each repository a link to its open pull requests, and a link to the pull request pages of the workgroups; a dash where the hub holds no count; one read at a time, live and every 20 s while visible
     - the filter "Responsible person" (default "All") of the calm filter bar on both pages, the choice in the address (`?person=`), its counts the hub's for that person (ADR-1516 section 6)
   - Chart, only while `pulls_one_page` is off: the open pull requests over time at the top of the landing page, below the heading (ADR-1516 section 8), the page's one exception to the calm pages (C6, C14; ADR-796 section 10); it follows the filter "Responsible person" through the address
-    - where the points begin to count another number of repositories (`coverage` of the hub's answer), the slot says "{n} repositories from here" in the tooltip and the data table, and one sentence beside the chart names the newest such slot; no earlier point is changed (`OpenPullHistory.tsx`)
+    - every point counts the repositories that count now (ADR-1516 section 17), as on the overview below (`OpenPullHistory.tsx`)
   - Overview: while the feature `pulls_one_page` is on, `/o/:org/pulls` is an overview of figures without a single pull request instead (ADR-1516 section 15, `OnePullsPage.tsx`)
     - every figure is one value the hub stored and the link to the list it counts, with the page's workgroup, person and age; the page computes none, and "–" stands for one the hub does not hold and leads to its list as well, which says what is missing there
     - the list pages: `/o/:org/pulls/open` for every open pull request (`?kind=feature` or `?kind=release` for one kind), `/o/:org/pulls/repos` for the repositories, and `/o/:org/w/:wg/pulls/all`, `/people` and `/obligations` for the workgroup's linked ones, its persons and its merged ones
@@ -412,7 +412,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - the filter "Responsible person" also offers the pull requests without a responsible person (`?person=none`) and those of a workgroup the user does not read (`?person=hidden`), on this page and on the lists of the counted repositories
     - total: one figure of the set filter directly below the filters, whose label names the person and the age
     - main chart: one bar per responsible person with the number at the bar, the largest first (`people` of `open-counts`, `PersonBars.tsx`); the bars add up to the total, and a bar is the link to the list of exactly its pull requests, with the filter set to its person
-    - the course over time stands on no part of this page until its past counts what the filter says
+    - the course over time stands below the bars and lower than they are (ADR-1516 section 17, `OpenPullHistory.tsx`): every point counts what the total counts, for the set person and age, and the last point is the total; its period (24 hours, 7 or 30 days, `?history=`) is its own choice
+    - with a person chosen one sentence beside it says that each pull request counts for the person responsible for it today, also in the past; while the hub counts the past anew the page says so and draws no line
     - workgroup: the tabs stand at the linked ones, which alone depend on a workgroup; a person counts over every workgroup the user reads
     - unknown workgroup: for a `wg` of the address that the organization's log does not show as one the user reads, also a malformed one, no request names it, and the page says that the workgroup was not found and falls back to no other
     - the counted repositories are those of the setting, the core repositories and every other repository of a GitHub owner with an active webhook into the hub (ADR-4518), and each further one with an open pull request the platform created, for those pull requests alone (ADR-4675)
@@ -1146,6 +1147,7 @@ It has the ranges 1 h, 5 h, 24 h, 7 d, 30 d and 90 d, its accessible name is "Ti
 Where the header leaves 24rem it is the segmented control (`home.period.<range>`), its ranges in one row with 8 px at their sides and from 27rem with 12 px.
 A window of 1280 px has that room beside a short organization name while the bar shows no credit; with the credit it depends on the width of its words, and a large balance in English and already a small one in German leave less (ADR-4707 decision 4).
 With less room, also because of a long organization name, it is one button with the chosen range (`home.period.open`) that opens the same ranges one below the other (`home.period.menu`).
+That button is visibly 44 px high below `md` and 36 px from there, and its hit area is at least 44 px high and 44 px wide at every width (§12.1, ADR-4707 decision 3).
 There the arrow keys choose as in the segmented control; Enter, Space or a click on a range and Escape close the menu with the focus back on the button.
 A second click on the button closes it too, and so does a press or a focus outside of it; the menu of the organization switcher closes in the same way, so one of the two is open at a time.
 The end of the loading of the page leaves an open menu and the focus in it alone.
@@ -1197,6 +1199,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The page shows one list only, the tasks, which reads on while scrolling (§12.3c C3): everything else that waits is a link to its own page.
   The list is every task of the situation in this organization: a search over the titles of the loaded entries (sealed, so the browser searches them; `#q=`), the order (the hub's or by title, `?sort=title`) and the shared windowed list (`attention.list`, §12.4) that loads the hub's next page while scrolling.
   While the order by title is chosen, the page reads every further page by itself; until the last one is read, also after a failed one, the entries stand in the hub's order and the page says so (`attention.reading`, §12.3c C4).
+  Opened again, the page starts over with its first page, also while a further page of the earlier visit still loads, whose answer is dropped; "Try again" repeats the read that failed.
   An entry is one line: the title once, as the link to the task, the card's one state, and since when as a relative time or a duration (never milliseconds, C7).
   Its detail is closed until it is asked for; its control reads "Next step" when the entry has one, else "Details".
   The detail holds the other columns of a task row (the agent's handle – its name only when a person gave it one, the automatic name is the title again –, the working modes, the ticket fields, workgroup, owner, last activity), the exact time, the pull requests with "Fix conflicts", the next step and the agent tree.
@@ -1879,6 +1882,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   `end_unchecked` (category `blocked`, the same section) says that nobody knows whether the work is finished, because the end of the agent's last turn was not checked.
   `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` and `files_unknown` (category `blocked`, sections 2 and 8) say why the hub leaves a task open whose close may lose something, and what ends that.
   `pulls_unheard` (category `blocked`, ADR-1517 section 10) says that the computer of the agent takes no notice of the hub, so nobody knows whether the agent still works; the page shows it as "Unknown" with the beginning of the silence, never as failed, and it offers nothing but the link to its task.
+  A failed task whose record carries `pulls_unfinished` (ADR-1517 section 10) shows after its reason, as a second one, that the platform's reminders for its open pull request are used up.
   `wake_undelivered` (category `blocked`, ADR-4685) says that a step the task waited for ended and that the platform could not wake its agent for it; it too offers nothing but the link to its task.
   `wake_pending` and `wake_unknown` (category `blocked`, ADR-4685) say that such a step ended and the platform is still waking the agent; `wake_unknown` that the agent's computer is not reachable, so whether the agent works is unknown.
   Both have the state word "Paused", count as `open_paused`, continue by themselves and send no notification.
@@ -1987,6 +1991,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   the browser searches the loaded rows; `#q=`), the order (the user first and the others by name, or the people with
   the most open main agents first, `?sort=agents`) and the shared windowed list (`home.people`, §12.4).
   Both orders are the browser's and hold for every person, so the page reads the hub's pages one after the other by itself; until the last one is read, also after a failed one, the rows stand in the hub's order and the page says so (`home.people.reading`, §12.3c C4).
+  Opened again, the page reads every page it holds again and replaces them at once, so a whole list keeps its order meanwhile.
   Opening a row lists the person's first ten open main agents (`GET /v1/orgs/{org}/main-agents?owner=&limit=10`), and
   with more "Show all {n}" (`agents.overview.show-all`, the hub's number of the row) leads to their list page
   `/o/:org/people/:person` (§12.3c C3; list `home.people.agents`, paged by 50 while scrolling, with a search over the titles and the order by title, `?sort=title`, which reads the whole list); each agent shows: name and handle, title, workgroup, the card's one state (§4.0), the GitHub identity
@@ -3343,6 +3348,8 @@ The task list links here
 - Phone: one column, long values wrap; the tab never scrolls sideways at 375 px.
 - From 1100 px of content the tab has the two columns of the DFX Work design (§12.3a), one column below, the cards right after the head and the tabs: on the left the card "About this task" (the fields panel) and the card "Activity" (the facts of the task); on the right the card "Agent", the card "Labels" and the milestones.
 - The card "Agent" holds the task's main agent with "Rename" (§4.0a, without its handle: the number is the head's), the hub's state line of §4.0 (`task.state`), where its main session runs and the agent combination (ADR-1027) with the card of a session that waits for or failed with `combination_unavailable`;
+  below the state line, for an open task no agent works on, the record's `since` (`task.details.agent.since`: the beginning of the reason it names), since when nothing of it has run where that is earlier (`task.details.agent.stands`, the record's `stands_since`) and what the hub does next (`task.details.agent.next`, `hub_next`, ADR-4783);
+  while `hub_next` is `unknown` (a silent device) that second line says since when no work is known and that it is unknown whether anything runs, never "Nothing has run" and never "Running for";
   the model, the handling, the main session as a link with its short ID, its state and the subagents at work, the monitor, the GitHub account (ADR-078), the rights profile (ADR-094) and the working modes (ADR-098, quiet rows, no chips), each a part of the one card with its title and its own actions.
   What the GitHub account means (a company account, a private organization) stands behind the (i) of its title, never in a sentence below it; why an analysis task keeps its profile is a state and stands below it.
 - The card "Labels" shows the first ten of the task's labels with their count ("No labels yet." without one); with more, "Show all", without a number since the labels are sealed, leads to the list page `/o/:org/t/:task/labels` (`LabelsScreen.tsx`, the windowed list `task.labels`) with a search over the names;
@@ -4046,6 +4053,7 @@ It also reads it every 20 s while it is visible, since the hub sends no frame fo
 The page itself reads that first page alone; its list page also reads an older page again that shows a run under way.
 A run shows its repository, its state, who or what started it, the counts of its VMs and values as the hub has them, why it failed and the link to its pull request.
 A run that stands still also says since when nothing moved it, when the hub noticed, and why, in the tone of a warning (`stands`, ADR-2852 point 20).
+While the hub cannot record that, the run says so with since when, in the same tone, and shows the code of the error on demand (`stands_failed`).
 The hub reads the reason that one time, so its sentence is in the past tense and stands behind that time.
 A reason without a sentence of its own says so and shows its code on demand.
 The line of the setting shows the task, the share of memory that stays free and how many VMs with how many cores run at the same time, on one device and in all; an admin changes them in its dialog, which offers the defaults first and refuses a number outside its range.
@@ -4679,6 +4687,7 @@ A run of the hub between the nights says that it renews values soon too old, and
 - Bell with unread badge: the hub's count (rule E-58) – `unread_notifications` of `GET /v1/me`, then the `unread` of
   each SSE `notification` frame and of the answer of `POST /v1/notifications/read`, the latest of them; the client
   counts nothing itself.
+  A frame whose notification has `read_at` marks the known row read and closes its toast.
 - Center (`/notifications`): newest first, content-free texts built client-side from kind, the hub's `detail` (the
   hub splits the reference once, 03-api.md §4.9; the client reads no `ref`) and decrypted target names
   ("New whiteboard entry in workgroup X", "Task Y is waiting for you", "Task Y failed", "Z accepted the invitation",
@@ -5050,7 +5059,7 @@ The page
 Create (code generated client-side, `POST /v1/platform/invites` with `invite_id` and the validity in hours; the hub sets the expiry by its own clock), show link/code once,
 list open/used/revoked/expired, newest first: the page shows the ten newest with the hub's total, "Show all {n}" leads to `/platform/invites/all`, which reads further pages while scrolling (§7.1); revoke.
 The list page has the orders newest and oldest first and a search by the ID, both the hub's (§12.3c C4).
-It renders at most 100 rows, since an invitation row is heavy (`INVITES_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"): 200 rows measured 6 001 elements, over the page budget of 6 000 (KOR-35).
+Its window holds at most 100 rows (§12.4), since an invitation row is heavy (`INVITES_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"): 200 rows measured 6 001 elements, over the page budget of 6 000 (KOR-35).
 
 ### 7.5 Org switcher
 
@@ -5350,7 +5359,8 @@ The hub sends no alert, and the page says so behind its "(i)".
 - The order is the hub's: firing critical, firing warning, pending, no data, in order; the reader can also order by the newest change or by name, search, and filter by state (`?state=`).
 - The tones: firing critical is bad, firing warning and pending are a warning, "In order" is good, "No data" is neutral.
 - The time of the evaluation stands once above the list: that of the oldest row, because one pass evaluates all rules and the rule about the connections is also judged between two of them.
-- From the evaluation's `stale_at` on every state is shown as not known, in the neutral tone, with the last one it had; the page needs no answer of the hub for that.
+- From the `stale_at` of its row on a state is shown as not known, in the neutral tone, with the last one it had; the page needs no answer of the hub for that.
+  The evaluation as a whole counts as out of date with the oldest row, so the fresh state of a device stays readable beside rules that were not evaluated yet.
 - The frame `platform_alerts` reports every evaluation: the page reads the list again when it names a change, and otherwise only moves the time of the evaluation.
   It asks for nothing by an interval ([E-105](../KONZEPT.md#e-105)).
 - When the list cannot be read, the page shows no row and says why.
@@ -5364,6 +5374,9 @@ It reads `GET /v1/platform/ops-sources` when it opens, on each frame `platform_o
 The hub sends that frame for every result it stores, also an unchanged one, so the new `measured_at` and `stale_at` arrive by the event.
 From the moment `stale_at` passes a result is grey and "Out of date", whatever colour the hub stored; a timer in the browser redraws it then and makes no request.
 The value of a backup is the age of the last good one, with the exact time on demand (§12.3c C7), counted in the browser from the stored time.
+The single tests a run of the live tests named are rows of the same list, directly below their result: the failed ones always, the passed ones once the button of the result asks for them.
+Such a row has the group and the name of the test, its state and how long it took; once the result is out of date the row is grey like it.
+An environment without a log store has no row for the log access.
 A retired source is not on the page; `agent-platform platform source list` names it.
 Without a source the page says so.
 It has no form: a visible sentence says that sources are registered and retired with a command of the agent tool and links the guide (§12.3c C11, [hub-operation.md](../runbooks/hub-operation.md#27-the-operations-sources-adr-4755) section 2.7).
@@ -5376,6 +5389,8 @@ The page shows at a glance what works and what does not: one row per item the hu
   They show a dash while the hub holds no current count, and the page never counts itself.
 - **The ten worst items** follow, red first, and "Show all {n}" leads to the full list `/platform/operations/all` (`FullListPage`, list `platform-operations`).
   The full list stands by kind, or with the worst first (`?sort=`); both orders are the hub's.
+  It has a search, which the hub makes among all its items (`POST /v1/platform/operations/search`): by name, and by the kinds, states and alert rules whose words on the page hold the text.
+  An older hub does not know it; the page then shows the whole list and offers no search.
   The hub answers at most 500 items; beyond them the page says that it shows the first 500 of all items, with the hub's number of them while that is current.
 - **A row** names the item, its kind, its state in words, its colour as a badge with a word, and the age of the value.
   A colour never stands alone.
@@ -8182,7 +8197,7 @@ A **list page** is a sub-page whose single purpose is one list.
   - Criterion: The height of a landing page, `document.documentElement.scrollHeight` right after the page is ready and with nothing expanded, is at most 1385 px on the desktop size (1.5 screens) and at most 2532 px on the phone size (3 screens).
     Exception by the owner's decision of 2026-12-11: "My subscriptions" (`/subscriptions`) may be higher, its two charts stand one below the other in the full width (ADR-796 §8 point 6).
     The start page `/o/:org` may be higher for the same two charts (ADR-1189 §11).
-    While the feature `pulls_one_page` is on, `/o/:org/pulls` may be higher on the desktop, because it holds the chart, the figures of the setting's repositories and those of the linked pull requests: up to 1 430 px with the card of the reasons of an unknown state, 1 157 px without it (ADR-1516 section 15); on the phone it keeps the bound.
+    While the feature `pulls_one_page` is on, `/o/:org/pulls` may be higher on the desktop, because it holds the bars, the course over time, the figures of the setting's repositories and those of the linked pull requests: 1 742 px (ADR-1516 sections 15 to 17); on the phone it keeps the bound.
     The platform overview `/platform/fleet` and the cost overview `/o/:org/costs` may be higher on the desktop, because their charts stand one below the other in the full width (ADR-3757 point 9, 2026-12-28).
 - #: C3
   - Criterion: A list on a page that shows anything else as well has at most 10 items (the direct items of `ul`, `ol`, `tbody`, `[role=list]`, `[role=rowgroup]` inside `main`), and no more than these are loaded from the Agent API.
@@ -8238,7 +8253,7 @@ A **list page** is a sub-page whose single purpose is one list.
     Deep links keep working (`?tab=`, `?show=`, `?situation=`, `?login=`), and an address that names a disclosure opens it.
     Exception: on "My subscriptions" (`/subscriptions`) the two charts are the page's main content and stand open; the list is a page of its own (§4.0 "My subscriptions", ADR-796 §2 C6 and §13).
     The same exception holds for the chart "Net free over time" on the start page of net free while the feature `start_net_free` is on (§4.0, ADR-1189 §1), and for both charts of the subscriptions and the chart of the section "GitHub quota" below them on the start page whatever that feature (ADR-1189 §11).
-    It holds as well, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" at the top of the open pull request overview (ADR-796 §10, ADR-1516 §8).
+    It holds as well, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" at the top of the open pull request overview, and on the one page below its bars (ADR-796 §10, ADR-1516 §8 and §17).
     It holds as well, by the owner's order of 2026-12-26, for the charts "Capacity over time" of the platform overview (`/platform/fleet`): open at load, closable, `?charts=` keeps the choice; the charts on the page of one device stay closed by default (§7.6, ADR-3035).
 - #: C7
   - Criterion: Time for people never shows milliseconds.
@@ -8329,9 +8344,13 @@ of at most `maxRows` rows is rendered (chat 150, tables 200, heavy rows fewer), 
 anchored after a move away from it.
 A row a person works in stays in the document when the window leaves it or never held it (`kept`), at the window's edge and with its own position, so no read takes it away: the full lists of "Manage subscriptions" keep the rows with an open form.
 The window keeps its bound meanwhile: the rows in the document are at most the window and the kept ones.
+A focused row the window left stays beside it in the same way until the focus leaves it.
+The window grows past `maxRows` only where a move would drop a row in the visible part or within one height of it, and only while the end it moves to, or the focus that came there, is as near.
+So a page that arrives after the reader went back drops no such row: where the move would, nothing moves, and its rows come when they return.
 On a list page the window moves by itself while scrolling: near either end of the window the next rows are shown and the
 rows at the other end are dropped, so the number of rows in the document stays bounded.
 In a capped table the rows at the edges of its frame stand for the ends, also after the table was ordered anew or a row that was kept for its focus is gone.
+While a table stands in an order of its own (the heads of the task list), a full window does not grow: each time the reader comes to an end it moves on by one page, and the rows that come and go stand anywhere in that order, also in view.
 When the window reaches the loaded end and the hub has more, the list reads the hub's next page by its cursor, one page
 at a time and only while the person scrolls on, never all pages in a loop.
 The hub does the filter, the order or the grouping wherever it can.

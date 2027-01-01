@@ -68,7 +68,7 @@ def test_every_read_of_the_continuations_stays_below_100_ms(
         situation,
         {
             "due": (model_wake._DUE, {"now": now, "since": now - model_wake.HINTED}, 1),
-            "listed": (notices._LISTED, {"device": device, "now": now, "limit": 200}, STOPPED),
+            "listed": (notices._LISTED, {"device": device, "now": now, "limit": 200, **notices._FIRST}, STOPPED),
         },
     )
     with transaction(situation.hub.pool) as connection:

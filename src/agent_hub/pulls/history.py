@@ -1,4 +1,6 @@
-"""The history of the open pull requests of an organization's overview setting: the chart of the Pull Requests page.
+"""The snapshots of the open pull requests of an organization's overview setting: the former chart of the Pull Requests
+page. The present page draws `agent_hub.pulls.course` (`form=3`, ADR-1516 section 17); a page from before it, open
+during the deployment, still reads the points described here.
 
 The owner's order of 2026-12-19: the page shows how many pull requests were open at each time - an absolute stock,
 never creations, merges, throughput or net changes - over exactly the repositories and the pull requests that

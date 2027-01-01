@@ -763,10 +763,12 @@ def read_head(
     conclusion: str = "success",
     also: tuple[graphql.Check, ...] = (),
     named: tuple[graphql.Check, ...] | None = None,
+    now: datetime = FIXED_NOW,
 ) -> None:
-    """The reader writes the head as a pull request or as a listed branch: run `ident` of the workflow `CI` ended with
-    `conclusion` (at `ended_at`), or 41 runs since `open_since`. As GitHub's list does, it names no other run of the
-    name in that workflow; `also` are its other checks. `named` are all of its checks instead."""
+    """The reader, which asked at `now`, writes the head as a pull request or as a listed branch: run `ident` of the
+    workflow `CI` ended with `conclusion` (at `ended_at`), or 41 runs since `open_since`. As GitHub's list does, it
+    names no other run of the name in that workflow; `also` are its other checks. `named` are all of its checks
+    instead."""
     kept = pull_store.Repo(repo, UUID(ORG), "invented-org/core", None, "develop", None, "ok", None, None, ("develop",))
     run = graphql.Check("check_run", "build", "CI", "completed", conclusion, ident, None, ended_at)
     if open_since is not None:
@@ -776,7 +778,7 @@ def read_head(
         branch = graphql.Branch("develop", HEAD, None, answer)
         with connection.transaction():
             pull_store.lock_branches(connection, kept, (branch,))
-            pull_store.write_branch(connection, kept, branch, FIXED_NOW)
+            pull_store.write_branch(connection, kept, branch, now)
         return
     pull = graphql.Pull(
         number=12,
@@ -804,7 +806,7 @@ def read_head(
         checks_cursor=None,
     )
     with connection.transaction():
-        pull_store.write_pull(connection, kept, pull, pull_store.Context(), cause="read", now=FIXED_NOW)
+        pull_store.write_pull(connection, kept, pull, pull_store.Context(), cause="read", now=now)
 
 
 def test_a_start_that_comes_after_the_reader_reopens_no_ended_run(writer: Connection) -> None:
@@ -1258,12 +1260,103 @@ def test_a_late_start_of_a_pass_the_mirror_proves_hides_no_failure_github_names(
     repo = branch_too(writer)
     deliver(writer, 2, 41, None, TORN, at=1100, later=1, name=name)
     mirrored_end(writer, "success", VENDOR)
+    # Review 1 of #4928: nor does it in another read that asked at the same time, as for two branches at one commit
     for _ in range(2):
         read_head(writer, repo, kind, ident=40, conclusion="failure")
-        assert stored_ci(writer, kind)[0] == "failure"  # type: ignore[index]
+        assert stored_ci(writer, kind) == ("failure", {"failure": 1, "pending": 1})
+        assert sync.head_ci(writer, repo, HEAD)[0] == "failure"
         assert ("CI", "build", "completed", "failure", 40) in [item[2:] for item in checks(writer)]
+    # the next read asks GitHub after that delivery, and it ends the run
+    writer.execute("UPDATE hub.core_check SET read_at = %s", (FIXED_NOW,))
+    read_head(writer, repo, kind, ident=40, conclusion="failure")
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
+    assert ("", "build", "completed", "success", 41) in [item[2:] for item in checks(writer)]
+
+
+@pytest.mark.parametrize(("first", "last"), [("pull", "branch"), ("branch", "pull")])
+def test_an_earlier_read_that_is_written_last_hides_no_failure(writer: Connection, first: str, last: str) -> None:
+    """Review 1 of #4974: a read that asked after the start of run 41 ended it beside the failed 40; then one that had
+    asked before the start found 41 written after it asked, and its pull request or branch turned green."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, None, TORN, at=1100, later=1)
+    mirrored_end(writer, "success", VENDOR)
+    both = ("failure", {"failure": 1, "success": 1})
+    read_head(writer, repo, first, ident=40, conclusion="failure", now=FIXED_NOW + timedelta(seconds=5))
+    assert stored_ci(writer, first) == both
+    read_head(writer, repo, last, ident=40, conclusion="failure")
+    assert (stored_ci(writer, first), stored_ci(writer, last)) == (both, both)
+
+
+@pytest.mark.parametrize("other", ["success", "failure"])
+@pytest.mark.parametrize("workflow", ["Nightly", ""])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_passed_rerun_supersedes_its_own_failure_beside_an_older_run_of_the_name(
+    writer: Connection, kind: str, workflow: str, other: str
+) -> None:
+    """Review 1 of #4974: the re-run 41 passed after GitHub was asked, and the answer names the failed 39 of `CI` and 38
+    of the name in another workflow or in none. 38 kept 41 from superseding 39 as well; only 38 itself counts."""
+    repo = branch_too(writer)
+    older = graphql.Check("check_run", "build", workflow, "completed", other, 38, None, None)
+    failed = graphql.Check("check_run", "build", "CI", "completed", "failure", 39, None, None)
+    if workflow:
+        # a read that asked after the re-run is written first
+        passed = graphql.Check("check_run", "build", "CI", "completed", "success", 41, None, None)
+        first = "branch" if kind == "pull" else "pull"
+        read_head(writer, repo, first, named=(older, passed), now=FIXED_NOW + timedelta(seconds=5))
+    else:
+        stored_check(writer, repo, ("CI", "Vendor", "success", 500), kind="check_suite")
+        rerun = CheckRun(41, "build", HEAD, "completed", "success")
+        hand(writer, "check_run", gh.check_run(double(), rerun, "completed", 1300, [12], suite_id=500), 2, 1)
+    read_head(writer, repo, kind, named=(older, failed))
+    both = ("success", {"success": 2}) if other == "success" else ("failure", {"failure": 1, "success": 1})
+    assert stored_ci(writer, kind) == both
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_late_start_of_a_failure_the_mirror_proves_counts_at_once(writer: Connection, kind: str) -> None:
+    """The other side: no read waits for a run that failed."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, None, TORN, at=1100, later=1)
+    mirrored_end(writer, "failure", VENDOR)
+    for _ in range(2):
+        read_head(writer, repo, kind, ident=40)
+        assert stored_ci(writer, kind) == ("failure", {"failure": 1})
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_late_start_of_a_pass_that_github_names_supersedes_the_failure_before_it(
+    writer: Connection, kind: str
+) -> None:
+    """Review 1 of #4974: GitHub's answer names run 41 of `CI` as passed, so its workflow is known and no read waits for
+    it. It stayed apart for good, and the failed 40 of `CI` before it kept the head red."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("CI", "build", "failure", 40))
+    deliver(writer, 2, 41, None, TORN, at=1100, later=1)
+    mirrored_end(writer, "success", VENDOR)
+    for _ in range(2):
+        read_head(writer, repo, kind, ended_at=at(1300))
+        assert stored_ci(writer, kind) == ("success", {"success": 1}) == sync.head_ci(writer, repo, HEAD)
+        assert [item[2:] for item in checks(writer)] == [("CI", "build", "completed", "success", 41)]
         # the next read asks GitHub after that delivery
         writer.execute("UPDATE hub.core_check SET read_at = %s", (FIXED_NOW,))
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_later_pass_hides_no_failure_without_a_workflow_that_has_its_name_since(
+    writer: Connection, kind: str
+) -> None:
+    """Review 1 of #4928: GitHub names the failed 40 as `lint` and without a workflow; then a delivery called it
+    `build`, as run 41 of `CI` is called, which began apart and passed by the mirror."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("CI", "Vendor", "success", 500), kind="check_suite")
+    deliver(writer, 2, 40, "failure", VENDOR, at=1050, later=1)
+    deliver(writer, 3, 41, None, TORN, at=1100, later=1)
+    mirrored_end(writer, "success", VENDOR)
+    writer.execute("UPDATE hub.gh_check_run SET suite_id = 500")
+    failed = graphql.Check("check_run", "lint", "", "completed", "failure", 40, None, at(1040))
+    for _ in range(2):
+        read_head(writer, repo, kind, named=(failed,))
+        assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
 
 
 @pytest.mark.parametrize(("workflow", "ci"), [("CI", "success"), ("", "failure"), ("Nightly", "failure")])
@@ -1279,9 +1372,10 @@ def test_a_late_start_of_a_pass_the_mirror_proves_supersedes_only_its_own_workfl
     mirrored_end(writer, "success", VENDOR)
     writer.execute("UPDATE hub.gh_check_run SET suite_id = 500")
     failed = graphql.Check("check_run", "build", workflow, "completed", "failure", 40, None, None)
-    read_head(writer, repo, kind, named=(failed,))
-    assert stored_ci(writer, kind)[0] == ci  # type: ignore[index]
-    assert ("CI", "build", "completed", "success", 41) in [item[2:] for item in checks(writer)]
+    for _ in range(2):
+        read_head(writer, repo, kind, named=(failed,))
+        assert stored_ci(writer, kind)[0] == ci  # type: ignore[index]
+        assert ("CI", "build", "completed", "success", 41) in [item[2:] for item in checks(writer)]
 
 
 @pytest.mark.parametrize("kind", ["pull", "branch"])
@@ -2403,3 +2497,94 @@ def test_enqueue_puts_the_reads_into_the_queue(monkeypatch: pytest.MonkeyPatch) 
         (Key.pull(repo, 1), frozenset({"check"})),
         (Key.repo(repo), frozenset({"issues"})),
     ]
+
+
+def test_a_push_says_where_its_branch_is_whatever_else_fails(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4995: a hand-off that is rolled back, and a time in which the repository is not listed, lose no
+    deletion; the same row is listed again later."""
+    listed(writer)
+
+    def pushed(after: str, at: int) -> dict[str, Any]:
+        payload = gh.push(double(), "refs/heads/work", HEAD, after, 1000)
+        return {**payload, "repository": {**payload["repository"], "pushed_at": at}}
+
+    def broken(_hand: handoff.Hand) -> list[Read]:
+        raise OverflowError("x")
+
+    def place() -> tuple[Any, ...] | None:
+        return writer.execute("SELECT name, present FROM hub.core_branch_place").fetchone()
+
+    hand(writer, "push", pushed(NEW_HEAD, 5000))
+    assert place() == ("work", True)
+    with monkeypatch.context() as patched:
+        patched.setitem(handoff.HANDLERS, "push", broken)
+        assert hand(writer, "push", pushed("0" * 40, 5100), 2) == []
+    assert failures(writer) == [("push", 1)]
+    assert place() == ("work", False)
+    hand(writer, "push", pushed(NEW_HEAD, 5200), 3)
+    writer.execute("UPDATE hub.core_repo SET unlisted_at = %s", (FIXED_NOW,))
+    assert hand(writer, "push", pushed("0" * 40, 5300), 4) == []
+    assert place() == ("work", False)
+
+
+def test_a_push_and_a_deletion_of_every_branch_say_whether_it_is_there(writer: Connection) -> None:
+    """`hub.core_branch_place` (HOT-33 addendum of 2026-12-31): also of a branch that is not listed, in the order GitHub
+    made the pushes in, whatever order they are delivered in."""
+    listed(writer)
+    gone = "0" * 40
+
+    def moved(name: str, after: str, seconds: int, pushed: int | None = None) -> None:
+        payload = gh.push(double(), f"refs/heads/{name}", HEAD, after, 1000)
+        if pushed is not None:
+            payload = {**payload, "repository": {**payload["repository"], "pushed_at": pushed}}
+        hand(writer, "push", payload, at=seconds)
+
+    def places() -> dict[str, tuple[bool | None, int]]:
+        rows = writer.execute("SELECT name, present, at FROM hub.core_branch_place").fetchall()
+        return {name: (present, int((when - FIXED_NOW).total_seconds())) for name, present, when in rows}
+
+    moved("work", NEW_HEAD, 1, 5000)
+    moved("develop", DEVELOP_NEXT, 2)
+    assert places() == {"work": (True, 1), "develop": (True, 2)}
+    moved("work", gone, 3, 5100)
+    assert places()["work"] == (False, 3)
+    moved("work", NEW_HEAD, 4, 5050)  # a push from before the deletion, delivered after it
+    assert places()["work"] == (False, 3)
+    moved("work", NEW_HEAD, 5)  # no time of GitHub: nothing says which of the two was later
+    assert places()["work"] == (None, 5)
+    moved("work", NEW_HEAD, 6, 5100)  # nor in the second of the deletion
+    assert places()["work"] == (None, 6)
+    moved("work", gone, 7, 5200)
+    assert places()["work"] == (False, 7)
+    hand(writer, "push", gh.push(double(), "refs/tags/v1", HEAD, NEW_HEAD, 1000))
+    hand(writer, "push", gh.push(double("Other"), "refs/heads/elsewhere", HEAD, NEW_HEAD, 1000))
+    assert set(places()) == {"work", "develop"}
+
+
+@pytest.mark.parametrize("pushed", [5000, None], ids=["in the same second", "without GitHub's time"])
+def test_a_deletion_delivered_late_does_not_erase_a_branch_made_again(writer: Connection, pushed: int | None) -> None:
+    """Review 2 of #4995: the branch was deleted and made again at once, and its deletion is delivered last. Nothing
+    proves the order, so the place is not known; the same twice and the next second are."""
+    listed(writer)
+
+    def moved(before: str, after: str, seconds: int, at: int | None) -> bool | None:
+        payload = gh.push(double(), "refs/heads/work", before, after, 1000)
+        times = {} if at is None else {"pushed_at": at}
+        kept = {name: value for name, value in payload["repository"].items() if name != "pushed_at"}
+        hand(writer, "push", {**payload, "repository": {**kept, **times}}, at=seconds)
+        row = writer.execute("SELECT present FROM hub.core_branch_place").fetchone()
+        assert row is not None
+        found: bool | None = row[0]
+        return found
+
+    gone = "0" * 40
+    assert moved(gone, NEW_HEAD, 1, pushed) is True
+    assert moved(gone, NEW_HEAD, 2, pushed) is True  # a second hook's copy
+    assert moved(HEAD, gone, 3, pushed) is None
+    assert moved(HEAD, gone, 4, pushed) is None
+    if pushed is None:  # a delivery that names a time does not prove the order with one that named none
+        assert moved(HEAD, gone, 5, 5000) is None
+    assert moved(HEAD, gone, 6, 4999) is None
+    assert moved(NEW_HEAD, gone, 7, 5001) is False

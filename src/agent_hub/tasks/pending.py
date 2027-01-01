@@ -277,7 +277,8 @@ def _late_child_sql(now: str) -> str:
 
 def unsaved_sql(task: str) -> str:
     """SQL, a word or NULL: what a close of the task may lose (module docstring, `unsaved_sql`). Every lookup is by the
-    task or the session and reads one row; the report of the device is on the session's row."""
+    task or the session and reads one row, the one of a link that is not closed by the partial index
+    `pr_link_task_kept`; the report of the device is on the session's row."""
     return (
         f"(SELECT CASE WHEN (SELECT true FROM hub.session pd WHERE pd.task_id = {task}"
         " AND pd.draft_missing_since IS NOT NULL LIMIT 1) IS NOT NULL AND (SELECT true FROM hub.pr_link pk"

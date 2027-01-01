@@ -1,0 +1,7 @@
+{
+  "summary": "The guest takes the runner's attempt of a prompt's registration also without turn, keeps the one of the newest registration the row took, names it in that row's prompt_accepted and prompt_refused, and answers a registration with an older attempt 409 state_conflict, so the runner tells the refusal of an earlier registration of a prompt with jobs from one of the newest (pull request #4786).",
+  "parts": [
+    "contracts/guest/session-prompts.request.json",
+    "contracts/guest/journal/record.json"
+  ]
+}

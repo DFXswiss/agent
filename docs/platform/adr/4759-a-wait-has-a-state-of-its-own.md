@@ -234,7 +234,7 @@ The first passes after the release bring the stored tasks to the new states, and
 - The runner version rises with a raise of the kind `rule`; the hub's minimum runner version does not rise.
 - The migration `20261231131318_task_waits` only widens checks and adds a column with a default, so the previous hub version runs on the new schema.
 - The migrations `20261231161500_session_meaning` and `20261231180000_operation_test_vm` each add a column without a value, so the previous hub version runs on them too.
-- The migration `20270101113000_session_unsettled` adds the partial index of the live sessions that may be more than at rest; it changes no row.
+- The migration `20270101161500_session_unsettled` adds the partial index of the live sessions that may be more than at rest; it changes no row.
 - The migration `20261231131418_task_active` replaces the partial index `task_working` by `task_active`, which holds every task that works, waits or is unknown.
 
 ## Consumers
