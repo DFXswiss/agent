@@ -54,8 +54,9 @@ the one merge executor carries it out.
    of the build do), and it is audited `pr.merge_held` with the same: once while a rebuild finds the same hold of the
    head again (`_judge`, against the hold the row has when the build is kept, `PREVIOUS`), and at most once per build
    for one the job itself meets (`_ask`). A pull request whose queue another work holds (the executor, a person's
-   cancel) is asked again by the next pass (`BUSY`): the ask waits 20 ms at most and keeps nothing. While a build of its head waits without a hold, the read counts the row busy
-   (`outside_read._BUSY`), so a retarget is read within a minute.
+   cancel) is asked again by the next pass (`BUSY`): the ask waits 20 ms at most and keeps nothing. While a build of its
+   head waits without a hold, the read counts the row busy (`outside_read._BUSY`), so a retarget is read within a
+   minute.
 4. **The executor** claims, revalidates and writes the request as any other: its pull request's facts are the row
    (`requests.OUTSIDE_PULL`, whose base is the build's only while the hub's newest read names the same base, so a
    retarget after the request is refused `base_mismatch` on revalidation), its assessment is `assessed` (the executor's
