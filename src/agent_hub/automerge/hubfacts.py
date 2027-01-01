@@ -298,6 +298,7 @@ from agent_hub.features import FINDING_CLASSES, HUB_PR_ORCHESTRATION
 from agent_hub.ghmirror import ci as mirror_checks
 from agent_hub.jobs import wake
 from agent_hub.mergepolicy import inputs as merge_inputs
+from agent_hub.openpulls import noted as guard_noted
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls import core_repos, derive, leftovers
 from agent_hub.pulls import metrics as pull_metrics
@@ -3822,12 +3823,18 @@ call of the same pass read it a second time."""
 _RETRYING = f"({_FAILED} AND f.built_at >= %(retry)s)"
 """The last build failed less than `FAILED_RETRY_S` ago and nothing changed since (`_FAILED`): not due
 (`_DUE_BODY`)."""
+_NAMED = f"{_RELEASE} OR {_CANDIDATE} OR {_COORDINATED} OR {_REQUESTED} OR {_MEASURED}"
+"""Something other than a review record makes the facts of the pull request due (module docstring, "Due")."""
+BUILT_FOR = f"({_NAMED} OR (%(records)s AND {_RECORDED}))"
+"""Whether the hub builds facts of the open pull request `p` of a core repository at all, as `_DUE_SET` asks it, with
+its kept facts `f` and its repository `r`; `records` is the switch `records_decide` (`review_columns.records`). The
+guard of open pull requests waits only for facts that come (`agent_hub.openpulls.jobs`)."""
 _DUE_SET = (
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
     " AND r.read_error IS NULL"
-    f" AND ({_RELEASE} OR {_CANDIDATE} OR {_COORDINATED} OR {_REQUESTED} OR {_MEASURED} OR {_RECORDED})"
+    f" AND ({_NAMED} OR {_RECORDED})"
     " AND (f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha"
     f" OR f.source_read_at < p.changed_at OR {_AGED})"
 )
@@ -4433,9 +4440,14 @@ def _step(job: _Job, *, repaired: bool) -> None:
     were kept and decided: the job `coordinator.step` takes it, no build waits for it, and the sweep comes only once a
     minute (`agent_hub.coordinator.noted`, ADR-3487). `repaired`: the build repeated one that left them missing and has
     them now; the change itself is no news any more then (`Due.changed`), but the step after the first build did not
-    know its facts."""
-    if job.pull.coordinated and (job.pull.changed or repaired):
-        noted.note_pull((job.pull.repo_id, job.pull.number))
+    know its facts. The guard of open pull requests waits for the facts of every pull request, whatever the mode of its
+    task (`agent_hub.openpulls.noted`)."""
+    if not (job.pull.changed or repaired):
+        return
+    key = (job.pull.repo_id, job.pull.number)
+    if job.pull.coordinated:
+        noted.note_pull(key)
+    guard_noted.note_pulls([key])
 
 
 def _note_uncomputed(state: _Pass, key: tuple[UUID, int], built: Built | None) -> None:
