@@ -446,7 +446,8 @@ class Reader:
             # the reviews of their heads that only took the base branch in (ADR-2930), before what reads the reviews; no
             # condition of it is the switch of the hub's own Ready and merge there
             await review_carry.judge_outside(context, self._outside(context), self.scope)
-            await outside_read.read_due(context, self._outside(context), self.scope)
+            # each read also says of a finished head without any check why the hub does not merge it
+            await outside_read.read_due(context, self._outside(context), self.scope, after=outside_merge.unchecked)
             # and the facts of auto-merge of those ready for the hub's merge (`agent_hub.records.outside_merge`)
             await outside_merge.build_due(context, self._outside(context), self.scope)
         except Held:
