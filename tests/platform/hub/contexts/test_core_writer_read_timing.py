@@ -1,6 +1,7 @@
 """ADR-1191: `GET /v1/device/core-writer/{owner}/{name}` answers every single call within 100 ms in the hub's process,
-and every database statement of it stays within 100 ms, on a real PostgreSQL (`agent_hub.pulls.device_writer`). No
-volume is seeded (owner's decision of 2026-12-23): every lookup of the statement finds one row.
+and every database statement of it stays within 100 ms, on a real PostgreSQL (`agent_hub.pulls.device_writer`), at a
+volume above production's (`filled`, ADR-1191 section 6): every index the statement uses has many rows to pass over, and
+the open pull requests, which it reads one by one, are many.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack (`Timer`); every statement of the route is taken from the hub's own figures (`agent_hub.http.timing.TIMINGS`, a
@@ -22,10 +23,59 @@ from tests.platform.hub.contexts.test_core_pull_task import (  # the fixtures by
     fresh_budget,  # noqa: F401
     ops,  # noqa: F401
 )
-from tests.platform.hub.contexts.test_core_writer_read import LOGIN, core, path, pulled, record, wrote
+from tests.platform.hub.contexts.test_core_writer_read import (
+    LOGIN,
+    OTHER_APP,
+    REPO,
+    core,
+    covered,
+    path,
+    pulled,
+    reach,
+    record,
+    wrote,
+)
 from tests.platform.hub.operations.support import Ops
 
 CALLS, WARM = 200, 20
+PULLS, OPEN = 5_000, 200
+"""The pull requests of the core repository, and how many of them are open."""
+COVERED_PULLS, COVERED_OPEN = 10_000, 500
+"""The same of a repository outside the core ones."""
+WRITES, APPS, REPOS = 50_000, 20, 500
+"""The writes of branches the hub keeps, the further Apps of the workgroup, and what the installation reaches."""
+OUTSIDE = "someone-else/tool"
+_PULLS = """
+INSERT INTO hub.{table} SELECT (jsonb_populate_record(p, jsonb_build_object('id', gen_random_uuid(), 'number', 100 + i,
+  'head', 'branch-' || i, 'author', 'person-' || i %% 40, 'state', CASE WHEN i <= %s THEN 'open' ELSE 'closed' END,
+  'closed_at', CASE WHEN i <= %s THEN NULL ELSE now() END))).*
+FROM hub.{table} p, generate_series(1, %s) i WHERE p.repo_id = %s AND p.number = 7
+"""
+_FACTS = """
+INSERT INTO hub.core_pull_facts SELECT (jsonb_populate_record(f, jsonb_build_object('number', 100 + i))).*
+FROM hub.core_pull_facts f, generate_series(1, %s) i WHERE f.repo_id = %s AND f.number = 7
+"""
+_WRITES = """
+INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, at)
+SELECT gen_random_uuid(), w.org_id, w.task_id, w.repo_id, 'branch-' || i %% 5000, w.head_sha, w.at
+FROM hub.core_head_write w, generate_series(1, %s) i WHERE w.repo_id = %s
+"""
+
+
+def filled(ops: Ops, repo_id: str, outside: str) -> None:  # noqa: F811
+    """A volume above production's in every table the statement reads, with the statistics PostgreSQL keeps of it."""
+    for table, open_, every, found in (
+        ("core_pull", OPEN, PULLS, repo_id),
+        ("covered_pull", COVERED_OPEN, COVERED_PULLS, outside),
+    ):
+        ops.desk.execute(_PULLS.format(table=table), open_, open_, every, found)
+    ops.desk.execute(_FACTS, PULLS, repo_id)
+    ops.desk.execute(_WRITES, WRITES, repo_id)
+    for index in range(APPS):
+        record(ops, app=OTHER_APP + index, slug=f"other-app-{index}")
+    reach(ops, *(f"someone-else/repo-{index}" for index in range(REPOS)), OUTSIDE, REPO.lower())
+    for table in ("core_pull", "covered_pull", "core_pull_facts", "core_head_write", "installation_reach"):
+        ops.desk.execute(f"ANALYZE hub.{table}")
 
 
 @pytest.mark.timing
@@ -41,12 +91,18 @@ def test_the_account_that_writes_and_each_statement_stay_below_100_ms(
     pulled(ops, repo_id, fork=True, author=LOGIN)
     task, session = ops.session()
     wrote(ops, repo_id, task)
+    filled(ops, repo_id, covered(ops, author=LOGIN))
     figures_now = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures_now)
     timer = Timer(ops.hub.app.middleware_stack)
     monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
     client = ops.fleet.client(ops.device)
-    asked = [path(session, act="pull", branch="feature"), path(session, act="change", number=7)]
+    asked = [
+        path(session, act="pull", branch="feature"),
+        path(session, act="change", number=7),
+        path(session, OUTSIDE, branch="feature", login="another"),
+        path(session, OUTSIDE, act="change", number=7),
+    ]
 
     def call(target: str) -> float:
         before = len(timer.seen)
@@ -57,9 +113,9 @@ def test_the_account_that_writes_and_each_statement_stay_below_100_ms(
         return timer.seen[-1]
 
     for index in range(WARM):
-        call(asked[index % 2])
+        call(asked[index % len(asked)])
     gc.collect()
-    durations = [call(asked[index % 2]) for index in range(CALLS)]
+    durations = [call(asked[index % len(asked)]) for index in range(CALLS)]
     print("ms max/p99/median", [round(value, 1) for value in figures(durations)])
     statements = [item for item in figures_now.snapshot().statements if "core-writer" in item.owner]
     assert statements, [item.owner for item in figures_now.snapshot().statements]

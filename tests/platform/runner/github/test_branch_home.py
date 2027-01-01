@@ -65,6 +65,8 @@ class WriterHub:
     """The hub keeps that the App's installation reaches the repository."""
     pulled: bool = False
     """The hub keeps an open pull request of the acting account with the branch, not where it comes from."""
+    operations: list[dict[str, Any]] | None = field(default_factory=list)
+    """The task's operations as the hub registered them, None where it cannot answer (`results.branch_fork`)."""
 
     def install(self) -> WriterHub:
         original = self.hub.route
@@ -73,6 +75,10 @@ class WriterHub:
             split = urlsplit(target)
             if (method, split.path) == ("GET", CORE_WRITER):
                 return self.answer(dict(parse_qsl(split.query)))
+            if (method, split.path) == ("GET", f"/v1/device/tasks/{TASK}"):
+                if self.operations is None:
+                    return 503, {"error": "unavailable"}
+                return 200, {"task": {"task_id": TASK}, "sessions": [], "operations": self.operations}
             answer: tuple[int, dict[str, Any]] = original(method, target, body)
             return answer
 
@@ -341,6 +347,32 @@ def test_an_account_chosen_for_the_task_is_not_replaced_and_the_refusal_names_th
         assert "fork" not in ok(named, BRANCH_TYPE)
         assert WORK in refs(github, REPO)
         assert len(hub.asked) == 1  # an App that writes the repository asks nothing
+
+    run10(store_dsn, github, tmp_path, body, token=TOKEN)
+
+
+@pytest.mark.parametrize("missing", ["the hub's answer", "the result of a push"])
+def test_a_branch_whose_place_cannot_be_read_is_written_nowhere(
+    store_dsn: str, start_github: Any, tmp_path: Path, missing: str
+) -> None:
+    """The session moved here from another device that wrote the branch: without that device's result nobody knows
+    whether the branch is in the fork. Where an account writes the repository the operation is refused and names the
+    way out; where none does, the place changes nothing."""
+    github = start_github(world=forked_world())
+    advance(github, REPO, "work", {"later.txt": "later\n"})
+    push = {"id": RECORD, "type": PUSH_TYPE, "state": "succeeded", "error_code": None, "result_event_id": RECORD}
+
+    async def body(r: R10) -> None:
+        _kit, company, sid, hub = await started(r)
+        hub.operations = None if missing == "the hub's answer" else [push]
+        op = await committed(r, sid, "changed\n")
+        assert (refused(op), message(op)) == ("upstream_error", branch_home.UNPLACED.format(identity=company))
+        assert hub.asked == [{"act": "branch", "branch": "work"}]
+        assert writes(github) == []
+        named = {"repo": REPO, "branch": "work", "message": "Change.", "github_identity": company}
+        assert "fork" not in ok(await r.run(sid, COMMIT_TYPE, named), COMMIT_TYPE)
+        hub.writer = None
+        assert ok(await r.run(sid, PULL_TYPE, PULL), PULL_TYPE)
 
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
 

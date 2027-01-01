@@ -90,7 +90,9 @@ The App was used only where a session named it as `github_identity`.
     A chosen identity is never replaced: the operation is `repo_read_only` and names the writing identity, except for the pull request of a branch of the repository, which GitHub lets the chosen account open.
 12. **A branch that is in the fork already stays there.**
     A pushed commit goes where the task made it, and a branch the task's own operations moved in the fork last gets its next commits and its pull request there.
-    The device tells the hub where they wrote it last; where the session moved, this comes from the signed results of the other device.
+    The device tells the hub where they wrote it last, on whichever device that was: where the session moved, also back to an earlier device, the later of its own rows and the signed results of the other device counts.
+    When the hub does not name those operations, or a later result cannot be read, the place is unknown.
+    Where the hub names an account that writes the repository, the operation is then refused as `upstream_error` and names that account for `github_identity`; where it names none, the fork is the only way and nothing is refused.
     After such a move only the pushes count, because the result of a new branch does not name its repository.
     The head of an open pull request from a fork stays there too when the acting account opened it and no task wrote a branch of that name in the repository.
     When that pull request is the task's own, only a later write of the task itself counts: a branch the task made again in the repository goes on there, also while its old pull request from the fork is open.
@@ -123,7 +125,7 @@ The App was used only where a session named it as `github_identity`.
     The account that writes a branch is a GitHub App of the task's organization, enabled for the session's workgroup, in every repository, coordinated or not.
     First comes the platform's own App where its installation reaches the repository, as the hub keeps it.
     The hub keeps no installation of another App or of another organization (E-93), so it names those records one after the other, in the order of their IDs, and says so (`installed` false).
-    The device then looks with exactly the named App whether it may write the repository, the look every write with an App needs, and passes one that may not.
+    The device then asks GitHub with exactly the named App for the installation of this repository and passes an App that has none there or may not write what the operation writes; an installation the record lists for the owner proves neither.
     The device decides nothing here (E-76): the hub names the accounts and their order.
     The look for a head nobody knows (point 12) is the read `fork.pull_route` always made to open a pull request, with the repository before the fork.
     The first form of points 11, 12 and 15 of the same day had the device look for an account, for the branch's tips and for the author at GitHub; it broke both rules and is replaced by this one.

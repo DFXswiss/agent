@@ -379,48 +379,75 @@ async def own_commits(
         return await task_commits(conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested)
 
 
+class Unread(Exception):
+    """What the task did on another device could not be read: the hub did not name its operations, or a result it named
+    could not be fetched or opened. Never the same as an operation that is not there."""
+
+
+async def _elsewhere(context: Any, pool: Any, task_id: str, types: Sequence[str]) -> list[records.Attested]:
+    """The task's succeeded operations of `types` on another device as the hub registered them, in the order they ended
+    (their result events are UUIDv7); `Unread` when the hub does not name them."""
+    every = await device_api.task_operations(context, task_id, types)
+    if every is None:
+        raise Unread
+    async with store_session(pool) as conn:
+        here = await records.ran_here(conn, [item.operation_id for item in every])
+    return sorted((item for item in every if item.operation_id not in here), key=lambda item: item.result_event_id)
+
+
 async def commit_result(
-    context: Any, pool: Any, task_id: str, sha: str, *, wg_id: str, storage_key: bytes
+    context: Any, pool: Any, task_id: str, sha: str, *, wg_id: str, storage_key: bytes, whole: bool = False
 ) -> dict[str, Any] | None:
     """The result of the task's `github.commit` that created `sha`, on whichever device it ran: this device's row
     first, else the attested signed result of another device, read as `own_commits` reads it (`_attested_results`).
-    None for a commit of another type (`github.rebase`) and when the hub does not answer."""
+    None for a commit of another type (`github.rebase`) and when the hub does not answer; with `whole`, a history that
+    could not be read whole and does not name the commit is `Unread`."""
     async with store_session(pool) as conn:
         found = await records.commit_result(conn, task_id, sha)
     if found is not None:
         return found
     types = ("github.commit",)
-    attested = await device_api.succeeded_operations(context, task_id, types)
+    if whole:
+        attested = await _elsewhere(context, pool, task_id, types)
+    else:
+        attested = await device_api.succeeded_operations(context, task_id, types)
     await fetch_named(context, pool, wg_id, {item.operation_id: item.result_event_id for item in attested})
     async with store_session(pool) as conn:
         remote = await _attested_results(
             conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested, types=types
         )
-    return next((result for _type, result in reversed(remote) if result["commit_sha"] == sha), None)
+    made = next((result for _type, result in reversed(remote) if result["commit_sha"] == sha), None)
+    if made is None and whole and len(remote) < len(attested):
+        raise Unread
+    return made
 
 
 async def branch_fork(
     context: Any, pool: Any, task_id: str, repo: str, branch: str, *, wg_id: str, storage_key: bytes
 ) -> bool | None:
     """The task's newest write of `branch` was made in a fork of `repo`: a fact for the hub, which decides where the
-    branch goes on (`github.branch_home`). This device's rows first (`records.branch_fork`), else the attested signed
-    results of the pushes on another device (`_attested_results`). Those name the branch and where it was pushed, not
-    the repository: the one whose name, without its owner, is that of `repo` counts, as a fork keeps it. None without
-    any, and when the hub does not answer."""
+    branch goes on (`github.branch_home`). The newest counts on whichever device it ran: a session that came back to a
+    device finds its older rows here (`records.branch_fork`), so the pushes on another device that ended later are read
+    first, newest first, each from its attested signed result (`_attested_results`). Those name the branch and where it
+    was pushed, not the repository: the one whose name, without its owner, is that of `repo` counts, as a fork keeps
+    it. None without any write; `Unread` when the hub does not name them or a later one could not be read before the
+    newest write of the branch was found."""
     async with store_session(pool) as conn:
         found = await records.branch_fork(conn, task_id, repo, branch)
-    if found is not None:
-        return found
-    types = (PUSH_TYPE,)
-    attested = await device_api.succeeded_operations(context, task_id, types)
-    await fetch_named(context, pool, wg_id, {item.operation_id: item.result_event_id for item in attested})
-    async with store_session(pool) as conn:
-        remote = await _attested_results(
-            conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested, types=types
-        )
-    name = repo.partition("/")[2].lower()
-    for _type, result in reversed(remote):
+    since = "" if found is None else found[1]
+    types, name = (PUSH_TYPE,), repo.partition("/")[2].lower()
+    for item in reversed(await _elsewhere(context, pool, task_id, types)):
+        if item.result_event_id < since:
+            break
+        await fetch_named(context, pool, wg_id, {item.operation_id: item.result_event_id})
+        async with store_session(pool) as conn:
+            read = await _attested_results(
+                conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=[item], types=types
+            )
+        if not read:
+            raise Unread
+        result = read[0][1]
         match = _PUSH_URL_RE.match(str(result["url"]))
         if result["branch"] == branch and match is not None and match.group(1).lower() == name:
             return "fork" in result
-    return None
+    return None if found is None else found[0]

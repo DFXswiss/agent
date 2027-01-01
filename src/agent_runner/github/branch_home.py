@@ -15,7 +15,8 @@ every write with an App needs; if not, it asks again and names the record as `pa
   of a pull request and to accounts that write the repository.
 
 With the request go the device's facts: whether the task's own operations wrote the branch last, or made the commit to
-push, in a fork or in the repository (`_place`; the signed results of another device count where the session moved),
+push, in a fork or in the repository (`_place`; the newest counts on whichever device of a moved session it ran, and one
+that cannot be read refuses the operation visibly where the hub names an account, `UNPLACED`),
 whether the acting identity was chosen (`identity.Resolved.chosen`), the login of the acting account, and the record the
 task opened a pull request with here (`records.pull_opener`), which counts until the hub keeps that pull request.
 
@@ -66,6 +67,13 @@ LOGIN_RE = re.compile(r"[A-Za-z0-9_-]{1,100}")
 UNREACHABLE = "The platform could not reach the hub for the account that writes the repository; try again."
 REFUSED = "The hub refused to name the account that writes the repository ({code}); nothing was written."
 BROKEN = "The hub named the account that writes the repository with something that is not its contract."
+UNPLACED = (
+    "The platform could not read where the task wrote this branch on another device, the repository or a fork; nothing"
+    " was written. Try again, or name the account that writes the repository with the parameter github_identity"
+    " ({identity}) when the branch belongs there."
+)
+"""`writes_here`: an account writes the repository, and a result of another device that names the branch's place is
+missing. Without such an account the place changes nothing, so nothing is refused."""
 
 
 async def writes_here(
@@ -82,17 +90,23 @@ async def writes_here(
     push moves it to."""
     if fork.app_writes_itself(client) or fork.may_push(answer):
         return
-    facts = {"act": "pull" if request.operation.type == PULL_TYPE else "branch"}
+    facts, unread = {"act": "pull" if request.operation.type == PULL_TYPE else "branch"}, False
     if branch is not None:
         facts["branch"] = branch
-        place = await _place(request, repo, branch, commit)
-        if place is not None:
-            facts[place] = "1"
+        try:
+            place = await _place(request, repo, branch, commit)
+        except results.Unread:
+            unread = True
+        else:
+            if place is not None:
+                facts[place] = "1"
         if client.login is not None and LOGIN_RE.fullmatch(client.login):
             facts["login"] = client.login
     writer, reason = await _named(request, repo, facts)
     if reason == UNKNOWN and await gitdata.tip(client, repo, str(branch)) is not None:
         writer, _reason = await _named(request, repo, {**facts, HERE: "1"})
+    if writer is not None and unread:
+        raise CheckFailed("upstream_error", message=UNPLACED.format(identity=writer.identity))
     if writer is not None:
         raise identity.WriterNeeded(fork.read_only(client, repo, "branch_here", rights=fork.rights(answer)), writer)
 
@@ -127,14 +141,14 @@ def _changes(request: PrecheckRequest, answer: dict[str, Any]) -> bool:
 async def _place(request: PrecheckRequest, repo: str, branch: str, commit: str | None) -> str | None:
     """Where the task's operations made the commit to push (`results.commit_result`), or, without such a commit, wrote
     the branch last (`results.branch_fork`), on whichever device they ran: `FORK`, `HERE` for the repository, None for a
-    branch they did not write."""
+    branch they did not write. `results.Unread` when the operations of another device could not be read."""
     context, task = request.context, request.session.task_id
     kept: dict[str, Any] = {
         "wg_id": request.session.wg_id,
         "storage_key": cast(SyncRuntime, runtime(context)).storage_key,
     }
     if commit is not None:
-        made = await results.commit_result(context, context.pool, task, commit, **kept)
+        made = await results.commit_result(context, context.pool, task, commit, whole=True, **kept)
         if made is not None:
             return HERE if made.get("fork") is None else FORK
     forked = await results.branch_fork(context, context.pool, task, repo, branch, **kept)
