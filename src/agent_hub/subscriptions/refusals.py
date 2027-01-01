@@ -7,8 +7,9 @@ for the owner of a subscription record, newest first (`at`, then the limit's ID)
 round (`agent_hub.events.views`), `PAGE` limits at a time with `next_cursor`:
 
 - the access keys of the record (`store.access_keys`): the record's ID for a further subscription, `own:<owner>` for the
-  primary record (`limits.own_key`; ADR-818 section 6), and for an organization's primary subscription of the second
-  program its ID and the family's key of the organization (ADR-1882);
+  primary record (`limits.own_key`; ADR-818 section 6), and for a primary subscription of the second program, an
+  organization's (ADR-1882) or a person's own, its ID and the family's key of the owner; a limit that is kept under both
+  is named once (`_ONCE`);
 - per limit its `kind` (`blocked`, `exhausted`, `deferred`, `refused_model`, `runner_refused`), `at`, `until`, the
   `model` of a `refused_model`, the `reason` (the runner's reason of a `runner_refused`, `retry_after` of a mark from a
   provider's wait), the record version it was made for (`identity`; a limit of the primary record names none), and the
@@ -59,16 +60,26 @@ UNTIL, VERSION, READING, OTHER_VERSION = "until", "version", "reading", "other_v
 `other_version`: the limit was made for a version the record does not hold, so it does not hold."""
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
+_ONCE = (
+    "(k.key = %(own)s::text OR NOT EXISTS (SELECT 1 FROM hub.access_limit o WHERE o.access_key = %(own)s::text"
+    " AND o.at = a.at AND o.kind = a.kind AND o.created_at = a.created_at"
+    " AND o.session_id IS NOT DISTINCT FROM a.session_id))"
+)
+"""SQL over a limit `a` under the access key `k.key` of a record: it is no limit that is kept once more under `own`, the
+last of the record's keys (`access_keys`). A person's record that became the primary one again left its limits under its
+ID, and the hub kept those that still count under the owner's key as well (`limits.carry_back`), with the same session
+and times: the history names each once, under the key the record is limited under now."""
 _WALK = (
     "SELECT l.id, l.kind, l.at, l.until, l.ended_at, l.ended_by, l.model, l.reason, l.identity,"
     " l.session_id, l.device_id, o.status, s.task_id, s.wg_id, s.org_id, l.access_key"
     " FROM (SELECT x.* FROM unnest(%(keys)s::text[]) AS k(key) CROSS JOIN LATERAL (SELECT * FROM hub.access_limit a"
     " WHERE a.access_key = k.key AND (%(at)s::timestamptz IS NULL"
-    " OR (a.at, a.id) {side} (%(at)s::timestamptz, %(id)s::uuid))"
-    " ORDER BY a.at {way}, a.id {way} LIMIT %(limit)s) x"
+    " OR (a.at, a.id) {side} (%(at)s::timestamptz, %(id)s::uuid)) AND "
+    + _ONCE
+    + " ORDER BY a.at {way}, a.id {way} LIMIT %(limit)s) x"
     " ORDER BY x.at {way}, x.id {way} LIMIT %(limit)s) l"
     " LEFT JOIN LATERAL (SELECT x.status FROM hub.access_observation x WHERE l.kind <> 'runner_refused'"
-    " AND x.session_id = l.session_id AND x.access_key = l.access_key AND x.at = l.at"
+    " AND x.session_id = l.session_id AND x.access_key = ANY(%(keys)s::text[]) AND x.at = l.at"
     " AND x.received_at = l.created_at AND x.status <> 'success'"
     " ORDER BY (x.effect = l.kind) DESC, x.id LIMIT 1) o ON true"
     " LEFT JOIN hub.session s ON s.id = l.session_id"
@@ -77,14 +88,16 @@ _WALK = (
 _NEWEST_SQL = _WALK.format(side="<", way="DESC")
 _OLDEST_SQL = _WALK.format(side=">", way="ASC")
 """The limits of a record's access keys, newest or oldest first, after the cursor `(at, id)` (none: from the first): at
-most one page of each key by its index, then the page of them all. `ended_by` is the
-column of `20261214163844_access_limit_ended_by`, which the hub's own writers (`limits.read`, `limits.worked`, and
+most one page of each key by its index, each limit once (`_ONCE`), then the page of them all. The observation of a limit
+may be kept under another key of the record than the limit itself (`_ONCE`). `ended_by` is the column of
+`20261214163844_access_limit_ended_by`, which the hub's own writers (`limits.read`, `limits.worked`, and
 `limits.renewed_marks` for an `exhausted` mark of the primary record a new version ended) set."""
 _TOTAL = (
-    "SELECT count(*) FROM (SELECT 1 FROM unnest(%s::text[]) AS k(key) JOIN hub.access_limit a ON a.access_key = k.key"
-    " LIMIT %s) AS c"
+    "SELECT count(*) FROM (SELECT 1 FROM unnest(%(keys)s::text[]) AS k(key)"
+    " JOIN hub.access_limit a ON a.access_key = k.key WHERE " + _ONCE + " LIMIT %(most)s) AS c"
 )
-"""The number of a record's limits, from the index `access_limit_key` and at most the bound (`TOTAL_MAX` + 1)."""
+"""The number of a record's limits, each once (`_ONCE`), from the index `access_limit_key` and at most the bound
+(`TOTAL_MAX` + 1)."""
 
 
 @dataclass(frozen=True)
@@ -221,8 +234,10 @@ def answer(
     `asked`. `size`: the `limit` of the request; the answer then also names `total`, every limit of the record whatever
     the cursor, which the caller reads in the same snapshot as the page (`agent_hub.db.snapshot`)."""
     limit = PAGE if size is None else size
+    keys = access_keys(identity)
     values = {
-        "keys": access_keys(identity),
+        "keys": keys,
+        "own": keys[-1],
         "at": None if cursor is None else cursor.at,
         "id": None if cursor is None else cursor.id,
         "limit": limit + 1,
@@ -239,7 +254,7 @@ def answer(
     last = page[-1] if len(rows) > limit else None
     total = {}
     if size is not None:
-        counted = connection.execute(_TOTAL, (access_keys(identity), TOTAL_MAX + 1)).fetchone()
+        counted = connection.execute(_TOTAL, {"keys": keys, "own": keys[-1], "most": TOTAL_MAX + 1}).fetchone()
         assert counted is not None  # an aggregate always answers one row
         total = {"total": int(counted[0])}
     return {
