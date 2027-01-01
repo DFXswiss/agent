@@ -4,6 +4,7 @@
 -- requires: 20261215213012_core_pull_facts
 -- requires: 20261217195912_pull_overview
 -- requires: 20261218170000_merge_requests
+-- requires: 20261223213000_pull_record_pull
 -- requires: 20261230231200_merge_release
 --
 -- All pending migrations run in one transaction, which keeps every lock to its end.
@@ -11,8 +12,8 @@
 -- running hub reads in the same statements: each could wait for the other until PostgreSQL aborts one of them, and
 -- every new reader of `core_pull` queues behind the waiting change. So the tables of the migrations of this release are
 -- locked here together, each as strongly as these need it: `device_request` for the migration of #5285,
--- `core_pull_overview` for the one of #5365, and for the triggers of the one of #5234 the six tables that take the
--- weaker lock.
+-- `core_pull_overview` for the one of #5365 and `merge_request` for the one of #5402. The tables with the weaker lock
+-- get the triggers of 20270101203000_release_total and, `pull_record_pull`, the index of #5393.
 --
 -- It tries all of them without waiting and, when a request holds one, gives back what it has and tries again; the run
 -- fails after 60 seconds and changes nothing. The weaker lock before it is awaited, because PostgreSQL ends an
@@ -25,14 +26,16 @@ DO $$
 DECLARE
   last_try timestamptz := clock_timestamp() + interval '60 seconds';
 BEGIN
-  LOCK TABLE hub.core_pull_merge_release, hub.core_pull, hub.core_pull_overview, hub.device_request, hub.org_member,
-    hub.wg, hub.wg_access, hub.merge_grant, hub.core_repo, hub.core_pull_facts
+  LOCK TABLE hub.core_pull_merge_release, hub.core_pull, hub.core_pull_overview, hub.device_request, hub.merge_request,
+    hub.org_member, hub.wg, hub.wg_access, hub.merge_grant, hub.core_repo, hub.core_pull_facts, hub.pull_record_pull
     IN SHARE UPDATE EXCLUSIVE MODE;
   LOOP
     BEGIN
-      LOCK TABLE hub.core_pull_merge_release, hub.core_pull, hub.core_pull_overview, hub.device_request
+      LOCK TABLE hub.core_pull_merge_release, hub.core_pull, hub.core_pull_overview, hub.device_request,
+        hub.merge_request
         IN ACCESS EXCLUSIVE MODE NOWAIT;
-      LOCK TABLE hub.org_member, hub.wg, hub.wg_access, hub.merge_grant, hub.core_repo, hub.core_pull_facts
+      LOCK TABLE hub.org_member, hub.wg, hub.wg_access, hub.merge_grant, hub.core_repo, hub.core_pull_facts,
+        hub.pull_record_pull
         IN SHARE ROW EXCLUSIVE MODE NOWAIT;
       EXIT;
     EXCEPTION WHEN lock_not_available THEN

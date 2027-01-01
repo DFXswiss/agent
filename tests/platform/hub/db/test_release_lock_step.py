@@ -23,6 +23,8 @@ PENDING = frozenset(
         "release_tables_lock_order",
         "browser_operate",
         "release_total",
+        "pull_record_pull_no_checks_held",
+        "merge_request_written_at",
         "pull_overview_unsettled",
         "merge_release_identity",
     }
