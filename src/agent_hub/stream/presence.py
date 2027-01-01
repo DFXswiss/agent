@@ -62,10 +62,9 @@ Every change of the online state or of the capacity is announced after the commi
 scheduler (HUB-09) subscribes in `scheduler/signals.py` to re-run placement. A heartbeat whose measurement gives the
 device a fresh load score again (it had none, or one older than `LOAD_FRESH_SECONDS` when the heartbeat is recorded)
 announces `device.capacity` as well, also when the capacity did not change: the device became eligible by it. A
-heartbeat that clears an offline time its connect had left (a connect through a hub process of an older release) announces no `device.presence`: the online
-state of the device did not change by it, and a heartbeat alone moves no task (ADR-4581, section 1). The
-hub never queues hints for offline
-devices (they reconcile on connect).
+heartbeat that clears an offline time its connect had left (a connect through a hub process of an older release)
+announces no `device.presence`: the online state of the device did not change by it, and a heartbeat alone moves no
+task (ADR-4581, section 1). The hub never queues hints for offline devices (they reconcile on connect).
 """
 
 from __future__ import annotations
