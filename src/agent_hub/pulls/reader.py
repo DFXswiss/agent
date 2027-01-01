@@ -31,7 +31,8 @@ pass at a time. A pass:
    (`store.Stored.unmodelled`, once per pull request after migration `20261221172108_core_review_model`), whose runs
    were counted under another Review 2 model than the policy names for its base now (`store.Stored.review2_model`),
    whose red or pending CI rests on runs that newer ones supersede, until one answer of GitHub lists all of these as
-   stored, after three answers without that only once the last one is ten minutes old (`Reader._judged`),
+   stored, after three answers without that only once the last one is ten minutes old, and so a head with a green CI
+   while a known failure is awaited, or with two results of a run whose ends have no order (`Reader._judged`),
    and every one the hub holds open that GitHub no longer lists, into the dirty queue (`queue.QUEUE`, reason
    `reconcile`);
 3. reads the repositories again (a reconciliation may have written a default branch) and then what the dirty queue
@@ -158,7 +159,8 @@ TRIES = 3
 """The answers that may leave out a superseding run before each reconciliation stops asking for it alone; from then on
 one is asked every `AGAIN_SECONDS` (`Reader._judged`)."""
 AGAIN_SECONDS = 600.0
-"""How old GitHub's last answer may grow while the stored CI rests on superseded runs alone (`Reader._judged`)."""
+"""How old GitHub's last answer may grow while the stored CI rests on superseded runs alone, a known result is
+awaited or two results of a run have no order (`Reader._judged`)."""
 OWN = "SELECT pg_try_advisory_lock(hashtextextended('core_pull_read:' || %s::text, 0))"
 DISOWN = "SELECT pg_advisory_unlock(hashtextextended('core_pull_read:' || %s::text, 0))"
 """The ownership of the read of one pull request beside another reader (`Reader._owned`): a session lock on a
@@ -196,9 +198,9 @@ class Answer:
     """GitHub's last answer on a pull request that this reader wrote: the head, its checks and the CI its check runs
     give (none and None before the first one). `awaited` are the stored runs a read was ordered for, until one answer
     settles all of them (`_awaiting`, `_left`), `missed` the answers since the last of them came that left one out or
-    gave another CI than the stored one, `at` when the read of the answer began, `ended` the check runs it lists with
-    a result (`_taken_back`), `unordered` whether a run of the head was seen with two results whose ends have no order
-    (`_unordered`)."""
+    gave another CI than the stored one, `at` when the read of the answer began, `ended` every check run of the
+    head with its latest known result (`_known`), `unordered` whether a run of the head was seen with two results whose
+    ends have no order (`_unordered`)."""
 
     head: str
     checks: frozenset[derive.CheckState] = frozenset()
@@ -266,10 +268,18 @@ def _named(run: derive.CheckRow, checks: Collection[Check]) -> derive.CheckRow:
     return run
 
 
+def _known(before: Collection[derive.CheckRow], rows: Collection[derive.CheckRow]) -> frozenset[derive.CheckRow]:
+    """The runs of `before` and `rows` that have a result, each with that of its latest end (`_ended_last`). A run keeps
+    it while an answer names an earlier end with the same result, lists the run as unfinished or does not list it."""
+    known = {run.github_id: run for run in before}
+    for row in rows:
+        known[row.github_id] = _ended_last(row, known.get(row.github_id, row))
+    return frozenset(run for run in known.values() if run.conclusion is not None)
+
+
 def _taken_back(ended: frozenset[derive.CheckRow], checks: Collection[Check]) -> list[derive.CheckRow]:
-    """The runs `ended` of the answer before that an answer with `checks` names with another result of no later end
-    (`_ended_last`): it may be outdated, and the result before is to be awaited again, also where that answer had
-    settled them."""
+    """The known runs `ended` that an answer with `checks` names with another result of no later end (`_ended_last`): it
+    may be outdated, and the known result is to be awaited again, also where an answer had settled it."""
     listed = {check.github_id: _row(check) for check in checks if check.kind == "check_run"}
     return [
         run
@@ -293,11 +303,21 @@ def _unordered(known: Collection[derive.CheckRow], rows: Collection[derive.Check
     )
 
 
+def _news(awaited: Collection[derive.CheckRow], before: Collection[derive.CheckRow]) -> bool:
+    """Whether a run or a result is awaited that was not `before`: only then the answers without it count from the start
+    (`TRIES`). The result awaited of a run changes only to one of a later end, so this ends."""
+    return not {_said(run) for run in awaited} <= {_said(run) for run in before}
+
+
+def _settled(awaited: Collection[derive.CheckRow], checks: Collection[Check]) -> bool:
+    return all(any(_settles(check, run) for check in checks) for run in awaited)
+
+
 def _left(awaited: frozenset[derive.CheckRow], checks: Collection[Check]) -> frozenset[derive.CheckRow]:
     """The `awaited` runs to wait for after an answer that lists `checks`: none once it settles all of them, else every
     one, also those it settles. Of two outdated answers each may list another run as unfinished, and the later one
     takes back what the earlier one settled. Each is awaited as the answer names it (`_named`)."""
-    if all(any(_settles(check, run) for check in checks) for run in awaited):
+    if _settled(awaited, checks):
         return frozenset()
     return _awaiting(frozenset(), [_named(run, checks) for run in awaited])
 
@@ -868,7 +888,8 @@ class Reader:
         shown = runs or (rows if stored.miscounted else [])
         awaited = _awaiting(last.awaited, [row for row in shown if _said(row) not in last.checks])
         if awaited != last.awaited:
-            last = self.answers[key] = replace(last, awaited=awaited, missed=0)
+            missed = 0 if _news(awaited, last.awaited) else last.missed
+            last = self.answers[key] = replace(last, awaited=awaited, missed=missed)
         open_run = bool(awaited) or (bool(runs) and last.ci != stored.ci)
         old = last.at is not None and now - last.at >= timedelta(seconds=AGAIN_SECONDS)
         ordered = (open_run and last.missed < TRIES) or (old and (open_run or bool(runs) or last.unordered))
@@ -882,14 +903,16 @@ class Reader:
         elif ci is not None:
             last = self._last(key, pull.head_sha)
             given, _ = derive.rollup(check.conclusion for check in pull.checks if check.kind == "check_run")
-            back = _taken_back(last.ended, pull.checks)
-            awaited = _left(_awaiting(last.awaited, back), pull.checks)
-            missed = (0 if back else last.missed) + (bool(awaited) or given != ci)
+            rows = [_row(check) for check in pull.checks if check.kind == "check_run"]
+            known = _known(last.ended, last.awaited)
+            awaited = _left(_awaiting(last.awaited, _taken_back(known, pull.checks)), pull.checks)
+            news = _news(awaited, last.awaited)
+            # an answer that first names the result now awaited did not leave it out
+            left_out = bool(awaited) and not (news and _settled(awaited, pull.checks))
+            missed = (0 if news else last.missed) + (left_out or given != ci)
             checks = frozenset(map(_said, pull.checks))
-            ended = frozenset(
-                _row(check) for check in pull.checks if check.kind == "check_run" and check.conclusion is not None
-            )
-            unordered = last.unordered or _unordered(last.awaited | last.ended, ended)
+            ended = _known(known, rows)
+            unordered = last.unordered or _unordered(last.awaited | last.ended, rows)
             self.answers[key] = Answer(pull.head_sha, checks, given, awaited, missed, began, ended, unordered)
 
     def _find(self, repo: store.Repo, number: int, found: Found) -> Key:

@@ -869,6 +869,117 @@ def test_a_settled_result_whose_end_had_no_order_is_read_again_after_ten_minutes
         found.loop.close()
 
 
+def two_runs(*said: tuple[str, int]) -> list[Listed]:
+    """The re-runs 22 (`test`) and 24 (`lint`) on the second page, each with its result and the minute of its end."""
+    return [
+        (run_of(22 + 2 * at, "CI", result, name, ended=ended), False)
+        for at, (name, (result, ended)) in enumerate(zip(("test", "lint"), said, strict=True))
+    ]
+
+
+def test_an_earlier_end_with_the_same_result_replaces_no_known_end() -> None:
+    """Review 2 of #5296: the second answer named the failure of 22 with an earlier end, which replaced the known one,
+    so the pass of the third answer seemed to be later, and the CI stayed green for good."""
+    found = reader.Reader(None)
+    right = two_runs(("failure", 3), ("success", 3))
+    try:
+        model = Model(right)
+        model.remember(found)
+        outdated = two_runs(("failure", 1), ("failure", 2)), two_runs(("success", 2), ("success", 3))
+        for answer in outdated:
+            model.answer(answer)
+            model.read()
+            model.remember(found)
+        assert model.ci == "success"
+        model.answer(right)
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("failure", 1)
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+
+
+def test_the_ci_becomes_right_after_every_three_answers_of_which_one_was_right() -> None:
+    """Two re-runs on the second page ended three times each, with every result. Once an answer named the last ends,
+    whichever outdated answers came before or after it, the CI becomes the one they give, after `AGAIN_SECONDS` at the
+    latest."""
+    found = reader.Reader(None)
+    ends = list(product(range(3), repeat=2))
+    wrong, played = [], 0
+    try:
+        for results in product(product(("failure", "success"), repeat=3), repeat=2):
+            said = {at: two_runs(*((results[run][end], end + 1) for run, end in enumerate(at))) for at in ends}
+            for sequence in product(ends, repeat=3):
+                if (2, 2) not in sequence:
+                    continue
+                found.answers.clear()
+                model = Model(said[sequence[0]])
+                model.remember(found)
+                for at in sequence[1:]:
+                    model.answer(said[at])
+                    model.read()
+                    model.remember(found)
+                model.answer(said[2, 2])
+                model.reads(found)
+                model.reconcile(found, reader.AGAIN_SECONDS)
+                played += 1
+                if model.ci != model.given():
+                    wrong.append((results, sequence, model.ci))
+    finally:
+        found.loop.close()
+    assert not wrong, (len(wrong), wrong[:5])
+    assert played == 64 * (9**3 - 8**3)
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["first_page", "second_page"])
+def test_answers_that_alternate_order_no_read_without_end(first: bool) -> None:
+    """Review 2 of #5296: each of two answers in turn names the failure of one re-run and the earlier pass of the other.
+    Every one of them took a known failure back and began the count anew, so every reconciliation read for ever."""
+    found = reader.Reader(None)
+    said = [two_runs(("failure", 2), ("success", 1)), two_runs(("success", 1), ("failure", 2))]
+    answers = [[(run, first) for run, _first in answer] for answer in said]
+    try:
+        model = Model(answers[0])
+        model.remember(found)
+        model.answer(answers[1])
+        model.read()
+        model.remember(found)
+        ordered = []
+        for turn in range(12):
+            model.answer(answers[turn % 2])
+            ordered.append(model.reconcile(found))
+        assert ordered == [True] * reader.TRIES + [False] * (12 - reader.TRIES)
+        assert {run.conclusion for run in found.answers[KEY].awaited} == {"failure"}
+        assert len(found.answers[KEY].awaited) == 2
+        assert model.reconcile(found, reader.AGAIN_SECONDS)
+        assert not model.reconcile(found)
+    finally:
+        found.loop.close()
+
+
+@pytest.mark.parametrize("between", ["unfinished", "missing"])
+def test_a_known_result_lasts_across_an_answer_without_it(between: str) -> None:
+    """Review 1 of #5296: 22 failed, the next answer listed it as unfinished or not at all, and the one after named its
+    earlier pass: the CI stayed green for good."""
+    found = reader.Reader(None)
+    last = run_of(22, "CI", "failure", ended=2)
+    other = run_of(24, "CI", "success", "lint", ended=1)
+    gap = [run_of(22, "CI", None), other] if between == "unfinished" else [other]
+    try:
+        model = Model([(last, False), (other, False)])
+        model.remember(found)
+        for runs in (gap, [run_of(22, "CI", "success", ended=1), other]):
+            model.answer([(run, False) for run in runs])
+            model.read()
+            model.remember(found)
+        assert model.ci == "success"
+        model.answer([(last, False), (other, False)])
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("failure", 1)
+    finally:
+        found.loop.close()
+
+
 def test_a_stored_row_without_an_order_is_read_again_after_ten_minutes() -> None:
     """The stored row names the failure at the time the awaited pass ended, and no answer has named it."""
     found = reader.Reader(None)
