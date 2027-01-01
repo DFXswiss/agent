@@ -208,8 +208,9 @@ def run(lane: ModuleType, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         return scene
 
     def started(*args: Any, **options: Any) -> Served:
-        seen.hubs.append(Served(*args, **options))
-        return seen.hubs[-1]
+        hub = Served(*args, **options)
+        seen.hubs.append(hub)
+        return hub
 
     def wait_for(holds: Any, hub: Served, *_rest: Any) -> None:
         assert hub is seen.hubs[-1]
