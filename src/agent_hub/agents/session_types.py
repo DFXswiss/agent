@@ -21,6 +21,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.db import kept
 from agent_hub.db.arrays import uuid_array
 from agent_hub.profiles.model import ORCHESTRATOR
 
@@ -42,5 +43,9 @@ def types(connection: Connection, tasks: Sequence[UUID | str]) -> dict[str, str]
     docstring), by its ID; no entry for every other task, and no read without tasks."""
     if not tasks:
         return {}
-    rows = connection.execute(TYPES_SQL, (ORCHESTRATOR, uuid_array(tasks), ORCHESTRATOR)).fetchall()
-    return {str(row[0]): str(row[1]) for row in rows}
+    return {str(row[0]): str(row[1]) for row in kept.rows(connection, types_read(tasks))}
+
+
+def types_read(tasks: Sequence[UUID | str]) -> kept.Read:
+    """The read of `types`."""
+    return kept.Read(TYPES_SQL, (ORCHESTRATOR, uuid_array(tasks), ORCHESTRATOR))

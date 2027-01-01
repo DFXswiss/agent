@@ -22,7 +22,8 @@ oldest first, each at most once.
    `sender.WAITING` (GitHub's answer no longer decides on the repository, nothing was sent), that transaction gives the
    claim back instead (`RELEASE`): the request is `queued` again and waits as in step 2, without an audit row.
 
-Every end is audited with the user and the agent that asked.
+Every end is audited with the user and the agent that asked; of the hub's own re-run of a red branch (ADR-4983), which
+has neither, with the hub.
 """
 
 from __future__ import annotations

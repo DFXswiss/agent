@@ -36,7 +36,6 @@ from agent_runner.login.mailcode import newest_code
 from agent_runner.login.relay import LoginOptions
 from agent_runner.quota.reader import QuotaOptions
 from agent_runner.requests.service import RequestService, service_for
-from agent_runner.store.migrate import migrate
 
 from ..credentials.kit import ALICE, Env, ck, kit_env, make_record, seal_request
 from ..settle import settle as settle_tasks
@@ -113,9 +112,8 @@ Json = dict[str, Any]
 
 
 @pytest.fixture
-def store_dsn(runner_dsn: str) -> str:
-    assert migrate(runner_dsn).status == "applied"
-    return runner_dsn
+def store_dsn(migrated_dsn: str) -> str:
+    return migrated_dsn
 
 
 @pytest.fixture(scope="session")

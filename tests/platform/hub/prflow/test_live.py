@@ -180,6 +180,8 @@ def test_a_recovery_needs_facts_that_prove_what_it_was_planned_on() -> None:
         assert found == [False, False, True, True]
     assert proves(None, {"records": "true"})
     assert proves(None, {"records": "true", "reason": plan.TIME_LIMIT})
+    further = {"records": "true", "reason": plan.TIME_LIMIT, plan.PROVEN: at.isoformat()}
+    assert [proves(until, further) for until in (None, at - second, at)] == [False, False, True]
     assert proves(None, {"records": "true"}, "ci_dispatch")
 
 
@@ -767,6 +769,12 @@ def test_only_a_light_run_its_time_limit_ended_after_a_clean_review_1_is_started
     assert not live._time_limited(dataclasses.replace(LIMITED, light_timed_out=False))
     assert not live._time_limited(dataclasses.replace(LIMITED, review1="defects"))
     assert not live._time_limited(dataclasses.replace(LIMITED, light="pending"))
+    # the further one of a head (`plan.PROVEN`) also needs that no lost workflow was started once more yet
+    first = live._restart_check({"reason": plan.TIME_LIMIT})
+    further = live._restart_check({"reason": plan.TIME_LIMIT, plan.PROVEN: "2026-12-31T10:00:00+00:00"})
+    assert (first(LIMITED), further(LIMITED)) == (True, False)
+    assert further(dataclasses.replace(LIMITED, light_first_loss=True))
+    assert not further(dataclasses.replace(LIMITED, light_first_loss=True, light_timed_out=False))
 
 
 @pytest.mark.parametrize(

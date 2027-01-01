@@ -156,6 +156,27 @@ def test_an_end_that_cannot_be_noted_breaks_nothing(checkpoints: Checkpoints, mo
     assert state(checkpoints, ident)[0] == "merged"
 
 
+def test_the_hubs_request_that_gives_way_to_a_person_is_noted(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: the hub's request ended `superseded` and nothing noted it. A note that cannot be made never refuses
+    the person's request."""
+    notes = noted.Noted()
+    monkeypatch.setattr(noted, "NOTED", notes)
+    engine, writer = Engine(), checkpoints.scene.writer
+    assert grant(checkpoints, writer.id)[0] == 200
+    first = automatic(checkpoints, 67, engine)
+    assert ask(checkpoints, writer, 67)[0] == 200
+    assert state(checkpoints, first)[:2] == ("cancelled", "superseded")
+    assert notes.take()[0] == [(UUID(repo_id(checkpoints)), 67)]
+    second = automatic(checkpoints, 68, engine)
+    monkeypatch.setattr(requests, "_ENDED_PULL", "SELECT 1 / 0 WHERE %s IS NOT NULL")
+    status, body = ask(checkpoints, writer, 68)
+    assert (status, body["state"]) == (200, "queued")
+    assert state(checkpoints, second)[:2] == ("cancelled", "superseded")
+    assert notes.take()[0] == []
+
+
 def test_without_a_writer_nothing_is_claimed(checkpoints: Checkpoints) -> None:
     """The shipped state (ADR-1660 section 7): no write credential, so every request waits queued as it is."""
     ident = queued(checkpoints, 32)
@@ -1135,6 +1156,34 @@ def test_a_push_during_the_wait_for_the_hubs_facts_ends_the_request_at_once(
     assert (status, body.get("state")) == (200, "queued"), body
 
 
+@pytest.mark.parametrize("cancelled", [False, True], ids=["kept", "cancelled"])
+def test_a_late_delivery_of_an_earlier_push_ends_no_waiting_request(checkpoints: Checkpoints, cancelled: bool) -> None:
+    """Review 2 of #5251: two pushes carry the same GitHub time, and the delivery of the first one comes last, so the
+    hub's row names the head before the pinned one while the request waits. GitHub merged the pinned head, and the
+    facts show it a moment later: the request waits until then and ends `merged`. Red before: that row ended it
+    `refused` with `stale_head`, after a cancel `cancelled`."""
+    engine, writer = Engine(), Gone()
+    ident = enqueued(checkpoints, 100, engine, writer)
+    desk, clock = checkpoints.outbox.desk, checkpoints.outbox.hub.clock
+    engine.version_now = "policy-v2"  # a check stops it, and its entry is gone
+    run(checkpoints, engine, writer)
+    if cancelled:
+        path = f"{requests_path(checkpoints)}/{ident}/cancel"
+        assert error(checkpoints.scene.writer.browser.post(path, json={}))[0] == 200
+    # both pushes came before the request, which the hub's clock times (the scene's row carries the database's time)
+    [(pushed, pinned)] = desk.rows("SELECT created_at, head_sha FROM hub.merge_request WHERE id = %s", ident)
+    set_pull(checkpoints, 100, head_sha="d" * 40, updated_at=pushed)
+    clock.advance(executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 0, None)
+    set_pull(checkpoints, 100, head_sha=pinned, updated_at=pushed)
+    merged_in_facts(checkpoints, 100)
+    clock.advance(executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("merged", None, 0, "c" * 40)
+    assert (len(writer.calls), writer.late) == (1, [])  # the enqueue alone
+
+
 def test_the_head_of_a_row_outside_the_core_repositories_ends_no_doubt() -> None:
     """Follow-up of #5209: the head of such a row may be a push a session registered, not one the hub read at GitHub.
     It says nothing of the pinned head, so no statement runs (there is no connection here) and the request waits for
@@ -1584,6 +1633,52 @@ def test_a_restart_during_an_outage_keeps_the_reason_a_request_ends_with(checkpo
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident)[:3] == ("failed", reason, executor.MAX_ATTEMPTS)
     assert len(writer.calls) == written
+
+
+@pytest.mark.parametrize("reason", sorted(requests.PASSING_ENDS))
+def test_a_stopped_worker_keeps_the_reason_a_request_waited_with(checkpoints: Checkpoints, reason: str) -> None:
+    """The hub stops twice while it runs a request GitHub gave no answer to. Red before: `lease_expired` took the place
+    of the reason, and the request ended `attempts_exhausted`, which counts against the head."""
+    clock = checkpoints.outbox.hub.clock
+    engine, writer = Engine(), Writer(answer="unclear")
+    ident = queued(checkpoints, 101, engine)
+    run(checkpoints, engine, writer)
+    attempts = 1
+    if reason == executor.READ_FAILED:
+        _fails(writer, "http_502")
+        clock.advance(executor.RECHECK_SECONDS + 1)
+        run(checkpoints, engine, writer)
+        attempts = 2
+    assert state(checkpoints, ident)[:3] == ("queued", reason, attempts)
+    for stopped in range(attempts + 1, executor.MAX_ATTEMPTS + 1):
+        running(checkpoints, ident, timedelta(seconds=-1))
+        assert run(checkpoints, engine, writer) == 1  # only taken back: it waits longer with every attempt
+        assert state(checkpoints, ident)[:3] == ("queued", reason, stopped)
+    audited = [row[3] for row in audit_rows(checkpoints.outbox.desk, requests.AUDIT)]
+    expired = [row["reason"] for row in audited if row["event"] == "lease_expired"]
+    assert expired == [reason] * (executor.MAX_ATTEMPTS - attempts)
+    writer.merged_at = lambda request: None  # type: ignore[method-assign]
+    clock.advance(4 * executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:3] == ("failed", reason, executor.MAX_ATTEMPTS)
+    assert len(writer.calls) == 1
+
+
+def test_a_stopped_worker_leaves_no_other_reason_behind(checkpoints: Checkpoints) -> None:
+    """What the request waited for before its claim is over, and what the worker met nobody recorded; a cancel that
+    marked it while it ran stops it, whatever it waited with."""
+    desk, engine = checkpoints.outbox.desk, Engine()
+    ident = queued(checkpoints, 102, engine)
+    for reason, cancelled, left in (
+        (executor.UNWRITTEN, False, "lease_expired"),
+        (executor.UNCLEAR, True, executor.MERGE_UNCONFIRMED),
+    ):
+        desk.execute(
+            "UPDATE hub.merge_request SET reason = %s, cancel_requested = %s WHERE id = %s", reason, cancelled, ident
+        )
+        running(checkpoints, ident, timedelta(seconds=-1))
+        run(checkpoints, engine, Writer(on=False))
+        assert state(checkpoints, ident)[:2] == ("queued", left)
 
 
 def test_an_unknown_scope_names_the_writer_where_no_missing_answer_came_before(checkpoints: Checkpoints) -> None:

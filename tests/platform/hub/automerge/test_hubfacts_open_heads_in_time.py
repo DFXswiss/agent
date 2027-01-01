@@ -664,10 +664,13 @@ def test_a_head_that_only_now_became_due_is_not_late_for_its_old_change(
 ) -> None:
     """Reviews 1 and 2 of #2576: a pull request without any build whose change is an hour old - it only now became due,
     by a new task link, a merge request or a review record - waits since the reader first found it, not since its old
-    change: neither the measure nor its build calls it late."""
+    change: neither the measure nor its build calls it late. The hub's clock moves on by that hour, since the database
+    never moves the time of a change back."""
     never = support.NUMBER + FINISHED_OPEN
-    replay.change(never, replay.scene.desk.hub.clock() - timedelta(hours=1))
-    replay.changes.pop(never)
+    clock = replay.scene.desk.hub.clock
+    clock.advance(3600)
+    [(changed,)] = replay.scene.desk.rows("SELECT changed_at FROM hub.core_pull WHERE number = %s", never)
+    assert clock() - changed == timedelta(hours=1)
     before = _value(metrics.FACTS.lines(), metrics.FACTS_LATE)
     with caplog.at_level(logging.ERROR, logger="agent_hub.automerge"):
         replay.run()
@@ -724,7 +727,18 @@ def test_a_change_with_old_facts_waits_only_since_its_pull_request_became_due(sc
     """Review 2 of #2617: a pull request with kept facts whose change is an hour old - its repository could not be read,
     or no task named it - waits since it became due, by the measurement and by the build, not since the old change. A
     change after the last measurement counts from the change itself."""
-    now = _an_hour_after_the_change(scene)
+    clock = scene.desk.hub.clock
+    # the scene writes the row at the database's own time, and no write takes `changed_at` back before it
+    [(seeded,)] = scene.desk.rows("SELECT max(GREATEST(read_at, changed_at)) FROM hub.core_pull")
+    clock.advance(max(0.0, (seeded - clock()).total_seconds()) + 3660)
+    now = clock()
+    _row(scene, support.NUMBER, draft=False, ci="success", mergeable="clean")
+    scene.desk.execute(
+        "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND number = %s",
+        now - timedelta(hours=1),
+        str(scene.repo.id),
+        support.NUMBER,
+    )
     _kept(scene, support.NUMBER, built=now - timedelta(minutes=1), changed=True)
 
     def look(seconds: float) -> tuple[int, float, bool]:

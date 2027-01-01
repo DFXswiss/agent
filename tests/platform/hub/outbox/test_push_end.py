@@ -233,9 +233,13 @@ def test_one_refused_value_among_many_items_rejects_its_item_alone(outbox: Outbo
     assert outbox.rejected_audit() == [{"origin_seq": bad, "item_kind": "usage", "code": "request_invalid"}]
 
 
-def test_a_push_that_ends_before_the_refused_item_is_continued_by_the_next_one(outbox: Outbox, sent: Sent) -> None:
+def test_a_push_that_ends_before_the_refused_item_is_continued_by_the_next_one(
+    outbox: Outbox, sent: Sent, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The refused item is the last but one of forty: the four parts of the first push store 20, 10, 5 and 2 items. The
-    runner pushes the rest from the acknowledged item on; nothing is lost, and nothing counts twice."""
+    runner pushes the rest from the acknowledged item on; nothing is lost, and nothing counts twice. Parts of `usage`
+    items alone are quiet, and eight of them would store all forty, so here they count among the four."""
+    monkeypatch.setattr(routes, "QUIET_PARTS", 0)
     good, full = _full(outbox)
     last, bad = 42, 41
     items = [outbox.usage(seq, full, requests=6) if seq == bad else outbox.usage(seq, good)

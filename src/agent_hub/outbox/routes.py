@@ -8,9 +8,10 @@ may arrive while the first request is processed or after later pushes (the devic
 of a push this process still runs waits for its end without a connection, `agent_hub.outbox.copies`). The push
 runs in a worker thread in consecutive parts of one transaction each (`agent_hub.outbox.process`, rule 2): one part
 as a rule, more where an item that may wait for a lock meets an event, so that no append of the workgroup waits for the
-push's items. A failure of the first part fails the push; one of a later part is logged and ends the push at the part
-before, whose items are stored and acknowledged. How many parts a push stored and whether it ended at the limit with
-items left is counted in memory (`agent_hub.outbox.parts`). After the last commit its frames, hints and
+push's items. At most `PARTS` of them hold an event or took the audit lock, and at most `QUIET_PARTS` quiet ones run
+beside these (`_Run`). A failure of the first part fails the push; one of a later part is logged and ends the push at
+the part before, whose items are stored and acknowledged. How many parts a push stored and whether it ended at the
+limit with items left is counted in memory (`agent_hub.outbox.parts`). After the last commit its frames, hints and
 signals go out through `agent_hub.stream.publish` and `agent_hub.signals`, also in a worker thread (subscribers may do
 I/O); then the work an item left for after the commit runs, each call on a connection of its own (`Outcome.follow`). A
 part that PostgreSQL aborts as a deadlock victim (the global audit lock meets row locks of other writers,
@@ -43,12 +44,12 @@ from agent_hub.http.context import Context
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.notifications.rules import publish_rows_async
 from agent_hub.outbox import ahead, parts
-from agent_hub.outbox.base import AuditFirst, EventsFirst, SavepointsFirst, TurnFirst
+from agent_hub.outbox.base import AuditFirst, EventsFirst, PartsSpent, SavepointsFirst, TurnFirst
 from agent_hub.outbox.bodies import OutboxRequest, RawItem
 from agent_hub.outbox.chains import chains
 from agent_hub.outbox.copies import announced, run_push
 from agent_hub.outbox.pacing import pacer_of
-from agent_hub.outbox.process import PARTS, Outcome, RowsRefused, process
+from agent_hub.outbox.process import PARTS, QUIET_PARTS, Outcome, RowsRefused, loud, process
 
 LOG = logging.getLogger("agent_hub.outbox")
 router = HubRouter()
@@ -77,13 +78,16 @@ class _Run:
     with what its runs found (`part`), and the parts before, which are stored, keep their results and effects."""
 
     device: UUID
-    items: int
+    items: Sequence[RawItem]
     attempt: Callable[..., Outcome]
     turn: bool
     """Whether the call has a turn, so a part may wait for the audit lock (rule 2d)."""
     part: _Part = field(default_factory=_Part)
     outcome: Outcome | None = None
     ran: int = 0
+    """The parts so far that spend the push's `PARTS`: every part but the quiet ones counted in `quiet`."""
+    quiet: int = 0
+    """The quiet parts so far (`Outcome.quiet`) that spend none of them, at most `QUIET_PARTS`."""
     stored: int = 0
 
     def __call__(self) -> Outcome:
@@ -93,17 +97,42 @@ class _Run:
             self.turn = self.part.audited = True  # the audit lock before the first item of the part
             raise
 
+    def _counted(self, part: Outcome) -> None:
+        """Count a part that ran: a quiet one spends none of the `PARTS` while the push has `QUIET_PARTS` left."""
+        if part.quiet and self.quiet < QUIET_PARTS:
+            self.quiet += 1
+        else:
+            self.ran += 1
+
+    def _room(self, outcome: Outcome) -> bool:
+        """Whether the push may run its next part: while it has one of its `PARTS` left, and after them while it has
+        a quiet part left and the part's first item does not say that it is none (`loud`; what the part holds behind
+        that item `process` judges, `spent`)."""
+        if self.ran < PARTS:
+            return True
+        following = outcome.following
+        return self.quiet < QUIET_PARTS and following is not None and not loud(self.items[following])
+
     def _parts(self) -> Outcome:
         outcome = self.outcome
         if outcome is None:
-            outcome = self.outcome = self._part(None)
-            resends = [result.status for result in outcome.results] == ["replayed"] * self.items
-            self.ran, self.stored = 1, int(outcome.stores or resends)  # a push of nothing but resends is one part
-        while outcome.following is not None and self.ran < PARTS:
+            outcome = self.outcome = self._part(None, spent=False)
+            resends = [result.status for result in outcome.results] == ["replayed"] * len(self.items)
+            self.stored = int(outcome.stores or resends)  # a push of nothing but resends is one part
+            self._counted(outcome)
+        limited = False
+        while outcome.following is not None:
+            spent = self.ran >= PARTS
+            if not self._room(outcome):
+                limited = True
+                break
             try:
-                following = self._part(outcome)
+                following = self._part(outcome, spent=spent)
             except TurnFirst:
                 raise
+            except PartsSpent:  # not quiet after all: rolled back, and the push ends at its limit
+                limited = True
+                break
             except Exception as error:
                 # the parts before are committed and acknowledged: the runner pushes the rest, whose first part this
                 # one is then, and gets its failure as the answer; the class and codes only, no value of an item
@@ -116,16 +145,18 @@ class _Run:
                 )
                 break
             outcome.join(following)
-            self.ran += 1
+            self._counted(following)
             self.stored += following.stores
         if self.stored:
-            parts.PUSHES.ended(self.stored, left=outcome.following is not None)
+            parts.PUSHES.ended(self.stored, limited=limited)
         return outcome
 
-    def _part(self, before: Outcome | None) -> Outcome:
+    def _part(self, before: Outcome | None, *, spent: bool) -> Outcome:
         """The next part of the push, run again at most once as a deadlock's victim, once with its events apart and once
         with the audit lock first, and with half of its new items each time the database refuses their common rows. It
-        runs its items without a savepoint each until one of them is refused, then once more with them."""
+        runs its items without a savepoint each until one of them is refused, then once more with them. With `spent`
+        the push has run its `PARTS`: the part is stored only if it is quiet, and is `PartsSpent` otherwise, which
+        it raises where it would take the audit lock (`PushContext.spent`), so never `AuditFirst` or `TurnFirst`."""
         part = self.part
         while True:
             try:
@@ -137,6 +168,7 @@ class _Run:
                     turn=self.turn,
                     limit=part.limit,
                     refused=part.refused,
+                    spent=spent,
                 )
             except SavepointsFirst:  # the same items again, each in its savepoint: the refused one is rejected alone
                 part.guarded = True
@@ -179,6 +211,7 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
         turn: bool,
         limit: int | None,
         refused: tuple[int, ...],
+        spent: bool,
     ) -> Outcome:
         with context.pool.connection() as connection, connection.transaction():
             return process(
@@ -198,9 +231,10 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
                 refused=refused,
                 before=before,
                 clock=context.clock,
+                spent=spent,
             )
 
-    run = _Run(device, len(body.items), attempt, turn=announced(body.items))
+    run = _Run(device, body.items, attempt, turn=announced(body.items))
     # a request that is cancelled leaves the transaction running: what follows its commit goes out all the same
     return await turns.kept(_answered(context, run_push(device, body.items, run)))
 
