@@ -308,6 +308,33 @@ def test_a_refused_file_whose_name_stays_is_closed(tmp_path: Path, monkeypatch: 
         os.fstat(made[0])
 
 
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_a_file_that_takes_the_free_temporary_name_stays(
+    interrupted: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The replacement gives the temporary name free, and another program uses it at once."""
+    path = tmp_path / "trace"
+    path.write_text("older", encoding="utf-8")
+    replace = os.replace
+    names: list[Path] = []
+
+    def taken(source: str, target: str) -> None:
+        replace(source, target)
+        names.append(Path(source))
+        names[0].write_text("another's", encoding="utf-8")
+        if interrupted:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "replace", taken)
+    if interrupted:
+        with pytest.raises(KeyboardInterrupt):
+            create(str(path))
+    else:
+        os.close(create(str(path)))
+    assert names[0].read_text(encoding="utf-8") == "another's"
+    assert path.read_bytes() == b""
+
+
 def test_a_refused_file_takes_no_other_programs_file_along(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Another program replaced the new file before its mode could not be set."""
     path, other = tmp_path / "trace", tmp_path / "other"

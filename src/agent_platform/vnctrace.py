@@ -263,8 +263,9 @@ def _replaceable(path: str) -> bool:
 
 
 def _discard(descriptor: int, name: str) -> None:
-    """Close the new file and remove its `name`, unless another program's file stands there by now. A name the system
-    does not let go stays, as an empty file: the refusal that led here is the one the caller reports."""
+    """Close the new file and remove its `name`, unless another program's file stands there by now (the system has no
+    call that looks and removes in one step). Only a failure leads here, and that is what the caller reports: a name
+    the system does not let go stays as an empty file."""
     with contextlib.suppress(OSError):
         if os.path.samestat(os.lstat(name), os.fstat(descriptor)):
             os.unlink(name)
