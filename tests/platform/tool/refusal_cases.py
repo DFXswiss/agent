@@ -410,6 +410,7 @@ READS: dict[str, Case] = {
     "confirmations list": "",
     "platform fleet": "",
     "platform alerts": "",
+    "platform operations": "",
     "platform source list": "",
     "platform fleet-series": "--range 24h --device {unknown}",
     "github webhook list": "",
