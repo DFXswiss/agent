@@ -550,10 +550,12 @@ def listed(tool: Tool, hub: HubFake, account: User) -> str:
         (conflict("not_settings_author"), "not_settings_author", PUBLISH),
         (conflict("settings_stale"), "settings_stale", PUBLISH),
         (conflict("constraints_mismatch"), "constraints_mismatch", SAVE_AGAIN),
+        (conflict("constraints_not_of_event"), "constraints_not_of_event", PUBLISH),
+        (conflict("settings_event_unbound"), "settings_event_unbound", SAVE_AGAIN),
         ((404, {"error": "not_found"}), "not_found", PUBLISH),
         ((409, {"error": "conflict", "detail": {"reason": "A text, no code"}}), "conflict", PUBLISH),
     ],
-    ids=["not-author", "stale", "mismatch", "no-route", "no-code"],
+    ids=["not-author", "stale", "mismatch", "not-of-event", "unbound", "no-route", "no-code"],
 )
 def test_a_refused_publication_fails_every_command_that_saves(
     tool: Tool,
@@ -572,6 +574,27 @@ def test_a_refused_publication_fails_every_command_that_saves(
     assert (code, failed["ok"], failed["error"], failed["reason"]) == (1, False, "constraints_unpublished", reason)
     assert step in failed["next"]
     assert "merges nothing for this workgroup" in " ".join(failed["next"].split())
+    if ("constraints_unpublished", reason) in NEXT_FOR_REASON:
+        # the repair a refusal of the hub names is one the person's connected agent does as well, and the text says so
+        assert "connected agent with full access" in failed["next"]
+        assert "alike" in failed["next"]
+    text = " ".join(failed["next"].split())
+    if reason == "settings_stale":
+        # the hub takes a publication only from whoever made the save: the text names the step of everybody else too
+        assert "The person who made the newest save, or their connected agent with full access, runs" in text
+        assert "Everybody else with write access to the workgroup" in text
+        assert SAVE_AGAIN in text
+    elif reason == "not_settings_author":
+        # the author's publication is refused too for a save that names no constraints: the text names the fresh save
+        assert "unless the hub answers that with `settings_event_unbound`" in text
+        assert "only a fresh save, yours or theirs, publishes any" in text
+    elif reason == "constraints_not_of_event":
+        # the same command sends the same constraints again, so the text names what changes the answer
+        assert "update `agent-platform` first" in text
+        assert SAVE_AGAIN in text
+    elif ("constraints_unpublished", reason) not in NEXT_FOR_REASON:
+        assert "When the save is somebody else's, save the settings once more as your own instead" in text
+        assert SAVE_AGAIN in text
     # the settings event is stored, once, and the failure names it; the hub's decision is not asked for again
     stored = settings_events(hub, listed)
     assert len(stored) == before + 1

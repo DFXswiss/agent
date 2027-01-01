@@ -23,7 +23,7 @@ from tests.platform.hub.contexts.test_hub_booking import context_of, ended
 from tests.platform.hub.contexts.test_hub_outcomes import task_of
 from tests.platform.hub.contexts.test_pr_outcomes import item, report
 from tests.platform.hub.contexts.test_pr_watch_pull import HEAD, NUMBER, CoreOrg, bound, core_org
-from tests.platform.hub.contexts.test_pulls_done import settle
+from tests.platform.hub.contexts.test_pulls_done import next_step, settle
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
@@ -73,6 +73,7 @@ def test_the_job_closes_a_task_whose_merges_the_hub_read_as_clean(checkpoints: C
     """01a2c659: the turn ended long after the last merge, and no device report followed."""
     task, session, _repo = _booked(checkpoints, core_org)
     settle(checkpoints, task, session)
+    assert next_step(checkpoints, task) == "continues"  # ADR-4783: the record knows the same as the job
     assert jobs.pulls_done(context_of(checkpoints)) == 1
     assert _state(checkpoints, task) == ("closed", "system")
     [close] = audit_rows(checkpoints.outbox.desk, "task.close")
@@ -144,8 +145,47 @@ def test_anything_but_clean_reviews_waits_for_the_device_as_before(
         desk.execute(f"UPDATE hub.core_pull SET {UNCLEAR[case]} WHERE number = %s", NUMBER)
     assert _waits(checkpoints, task)
     settle(checkpoints, task, session)
+    assert next_step(checkpoints, task) != "continues"  # no close is promised that the job does not make
     assert jobs.pulls_done(context_of(checkpoints)) == 0
     assert _state(checkpoints, task)[0] == "idle"
+
+
+def _kept_facts(checkpoints: Checkpoints, facts: str, head: str | None = None) -> None:
+    """The kept facts of the pull request, built at `head` (None: at its own head)."""
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT repo_id, number, org_id, coalesce(%s, head_sha), base, %s::jsonb, true, now(), now()"
+        " FROM hub.core_pull WHERE number = %s ON CONFLICT (repo_id, number) DO UPDATE"
+        " SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts",
+        head,
+        facts,
+        NUMBER,
+    )
+
+
+def test_a_merge_of_result_rows_alone_waits_for_no_review_facts(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
+    """A pull request whose whole change is result rows of test runs gets no review (CONTRIBUTING.md, "A merge never
+    waives Review 2 or any fix"): the merge the hub booked waits for no device's review facts once the kept facts of
+    exactly the merged head say so, and the job closes its task. Without the fact, with the facts of another head, or
+    with a review that names a defect, it waits as before.
+
+    Red on the old state: the link waited for reviews that nobody gives."""
+    task, session, _repo = _booked(checkpoints, core_org)
+    desk = checkpoints.outbox.desk
+    none = "review1_count = 0, review1_result = NULL, review1_on_head = false, " + UNCLEAR["review_2_missing"]
+    desk.execute(f"UPDATE hub.core_pull SET {none} WHERE number = %s", NUMBER)
+    assert _waits(checkpoints, task)
+    for facts, head in (("{}", None), ('{"rows_only": true}', "e" * 40), ('{"rows_only": "true"}', None)):
+        _kept_facts(checkpoints, facts, head)
+        assert _waits(checkpoints, task), (facts, head)
+    _kept_facts(checkpoints, '{"rows_only": true}')
+    assert not _waits(checkpoints, task)
+    desk.execute(f"UPDATE hub.core_pull SET {UNCLEAR['review_2_with_defects']} WHERE number = %s", NUMBER)
+    assert _waits(checkpoints, task)
+    desk.execute(f"UPDATE hub.core_pull SET {none} WHERE number = %s", NUMBER)
+    settle(checkpoints, task, session)
+    assert jobs.pulls_done(context_of(checkpoints)) == 1
+    assert _state(checkpoints, task) == ("closed", "system")
 
 
 @pytest.mark.parametrize("case", ["operation", "model_provider", "quota", "device_offline"])

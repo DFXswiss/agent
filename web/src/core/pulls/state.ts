@@ -106,10 +106,22 @@ export function storedTotal({ total, ids, nextCursor }: LinkList): number | null
   return total > ids.length || (total === ids.length && nextCursor === null) ? total : null;
 }
 
+/** The number of the read that wrote each link of a store last (`listPage` with `read`). */
+const writers = new WeakMap<Store, Map<string, number>>();
+
 /** A page of a list: the links enter `links`; the first page replaces the IDs and the hub's figures (`counts` and
  *  `stalePeople`, each absent from an older hub), a further one appends and keeps them. A link whose kept state changed
  *  supersedes the device answer of its pull request (`supersede`). Each row stands as the hub answered it, also over a
- *  frame `pr_watch` that arrived meanwhile: the frame `pr_links` follows every commit that stores something else. */
+ *  frame `pr_watch` that arrived meanwhile: the frame `pr_links` follows every commit that stores something else a list
+ *  or a figure says. The one exception is a newer time of the same facts (`checked_at`, `told_at` and `text` of the
+ *  watch, `since` of `untold`, and the times, the points left and GitHub's message of its `read`), for which the hub
+ *  sends none (contracts/changes/PULLS-LINKS-FRAME.md): the row keeps the time it was read with until its next read.
+ *
+ *  Lists share their rows, and each list keeps only its own newest read (`core/pulls/links.ts` `beginRead`). `read` is
+ *  the number of the read the page is from, counted over all lists of the store in the order the reads began: a row
+ *  that a read which began later wrote is left as it is, so a slow read of one list never puts an older answer of the
+ *  hub over the row a later read of another list brought. The list still takes the IDs of its own page. What the hub
+ *  stored after the later read began is followed by a frame `pr_links` and read again. */
 export function listPage(
   store: Store,
   key: string,
@@ -117,15 +129,25 @@ export function listPage(
   nextCursor: string | null,
   first: boolean,
   figures: ListFigures = NO_FIGURES,
+  read?: number,
 ): void {
+  let wrote = writers.get(store);
+  if (wrote === undefined) {
+    wrote = new Map();
+    writers.set(store, wrote);
+  }
+  const written = wrote;
   store.update('pulls', (state) => {
     const known = linkList(state, key);
     const links = { ...state.links };
     let status = state.status;
     for (const item of items) {
       const id = idOf(item);
+      // a read that began later answered this row already: its answer is the newer word of the hub
+      if (read !== undefined && links[id] !== undefined && (written.get(id) ?? 0) > read) continue;
       status = supersede(status, links[id], item);
       links[id] = item;
+      if (read !== undefined) written.set(id, read);
     }
     const before = first ? [] : known.ids;
     const ids = [...new Set([...before, ...items.map(idOf)])];

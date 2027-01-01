@@ -13,20 +13,24 @@ leaves (`begin`) and ended once its answer is known (`end`):
 | `unknown` | an operation from before the table: its session claims nothing by it, another's find stays undecided |
 
 A row is kept as it is when the operation goes on: an operation that finds or opens another pull request later says
-nothing about what its earlier `POST` opened, and an operation without a row sent none.
+nothing about what its earlier `POST` opened, and an operation without a row sent none. A row `sent` without an end
+(`ended_at`: the daemon stopped, or the store did not take the end) says only that a `POST` left, not that its answer
+was lost: for a find of another session it may have opened the pull request, for its own session it proves nothing.
 
 `judge` answers for a pull request of the account: the session's own where a lost `POST` of its own covers GitHub's
-`created_at` and no `POST` of another session may have opened it; undecided while one may, named by the IDs of its rows.
+`created_at` and no `POST` of another session may have opened it, whatever base that one named (the base of an open pull
+request can be changed); undecided while one may, named by the IDs of its rows.
 The result of such a find says `existing`, as for a pull request somebody else opened, and this device's plain `result`
 column alone keeps `undecided_by`, those IDs (`records.DEVICE_ONLY`). The list is complete at the find: a `POST` sent
 later cannot have opened a pull request that was open already.
 
 `settle` decides it once each row named is `refused` or `opened`: the find becomes its session's creation when every one
-of them opened nothing or another pull request, and an adoption for good when one of them opened it. Every reader then
+of them opened nothing or another pull request, and an adoption for good when one of them opened it or the session has
+its creation already (of several finds of one pull request by one session only the first becomes it). Every reader then
 sees the creation: `ci.area.Area.pull`, the link (`contexts.prlinks`) and the involvement (`contexts.involvement`); what
 these two registered as adopted before is due again. It runs when an operation ends (`decided`), before each round of
-the two and before each question of the CI controller. Where both sessions lost an answer nothing tells who opened it:
-nobody is its creator.
+the two and before each question of the CI controller, and whichever of them decided starts both rounds (`told`). Where
+both sessions lost an answer nothing tells who opened it: nobody is its creator.
 """
 
 from __future__ import annotations
@@ -45,9 +49,9 @@ GitHub and of this device differ, and GitHub keeps whole seconds. Not `sync.hint
 which the runner logs `clock_skew` against the hub and goes on working, so a working device may well be further off; a
 bound too tight here turns a creation into an adoption."""
 SENT_SPAN_S = 180.0
-"""How long a `POST` whose end was not recorded (the daemon stopped) counts for its own session: above the client's
-timeouts of one request (30 s each for connecting, sending and reading, `github.client.TIMEOUT_S`). For another session
-it counts until its operation ended."""
+"""How long a `POST` whose end was not kept and whose operation is gone counts for a find of another session: above the
+client's timeouts of one request (30 s each for connecting, sending and reading, `github.client.TIMEOUT_S`). While its
+operation is there it counts until that ended."""
 _SKEW = f"make_interval(secs => {OWN_SKEW_S})"
 _SPAN = f"p.sent_at + make_interval(secs => {SENT_SPAN_S})"
 _OPENED = "%(opened_at)s::timestamptz"
@@ -62,16 +66,17 @@ CREATED = (
 """The session has the creation of this pull request already (the index `operation_pull_created`)."""
 POSTS = (
     "SELECT p.id::text, p.session_id = %(session_id)s::uuid AS own, p.outcome, p.pull_id,"
-    f" COALESCE(p.ended_at, LEAST(CASE WHEN o.state = 'executing' THEN now() ELSE o.updated_at END, {_SPAN}))"
-    f" >= {_OPENED} - {_SKEW} AS own_span,"
+    f" COALESCE(p.base = %(base)s AND p.ended_at >= {_OPENED} - {_SKEW}, false) AS own_span,"
     " COALESCE(p.ended_at, CASE WHEN o.state = 'executing' THEN 'infinity'::timestamptz ELSE o.updated_at END,"
     f" {_SPAN}) >= {_OPENED} - {_SKEW} AS other_span"
     " FROM runner.creation_post p LEFT JOIN runner.operation o ON o.id = p.operation_id"
-    " WHERE p.repo = %(repo)s AND p.head = %(head)s AND p.base = %(base)s AND p.outcome <> 'refused'"
+    " WHERE p.repo = %(repo)s AND p.head = %(head)s AND p.outcome <> 'refused'"
     f" AND p.sent_at <= {_OPENED} + {_SKEW} ORDER BY p.sent_at, p.id"
 )
-"""The rows that may have opened the pull request by its branches and GitHub's time (the index `creation_post_branch`),
-and whether the end of each reaches that time: for its own session (`own_span`) and for another (`other_span`)."""
+"""The rows that may have opened the pull request by its head and GitHub's time (the index `creation_post_branch`), and
+whether the end of each reaches that time: for its own session (`own_span`, only an end that was kept and only with the
+base the session asks for) and for another (`other_span`, also without a kept end and with whatever base: the base of
+an open pull request can be changed)."""
 
 
 def label(repo: str, head: str) -> str:
@@ -119,21 +124,37 @@ async def judge(conn: AsyncConnection[Any], found: dict[str, Any]) -> bool | lis
     return others or True
 
 
+_WAITS = (
+    " FROM runner.operation WHERE type = 'github.create_pull_request' AND state = 'succeeded'"
+    " AND result ? 'undecided_by'"
+    " AND (%(repo)s::text IS NULL OR lower(params->>'repo') = lower(%(repo)s::text))"
+)
+LOCK = f"SELECT id{_WAITS} ORDER BY id FOR UPDATE"
+"""The undecided finds, locked before `SETTLE` reads them: what another caller decided meanwhile is then seen."""
 SETTLE = (
-    "WITH undecided AS (SELECT id, result->'undecided_by' AS posts, result->'id' AS pull_id FROM runner.operation"
-    " WHERE type = 'github.create_pull_request' AND state = 'succeeded' AND result ? 'undecided_by'"
-    " AND (%(repo)s::text IS NULL OR lower(params->>'repo') = lower(%(repo)s::text)) ORDER BY id FOR UPDATE),"
+    "WITH undecided AS (SELECT id, session_id, lower(params->>'repo') AS repo, result->>'number' AS number,"
+    f" result->'undecided_by' AS posts, result->'id' AS pull_id{_WAITS}),"
     " judged AS (SELECT u.id, COALESCE(bool_or(p.outcome = 'opened' AND to_jsonb(p.pull_id) = u.pull_id), false) AS"
     " taken, bool_and(COALESCE(p.outcome IN ('refused', 'opened'), false)) AS final FROM undecided u"
     " CROSS JOIN LATERAL jsonb_array_elements_text(u.posts) AS b(id)"
     " LEFT JOIN LATERAL (SELECT c.operation_id, c.outcome, c.pull_id FROM runner.creation_post c"
-    " WHERE c.id = b.id::uuid LIMIT 1) p ON true GROUP BY u.id)"
-    " UPDATE runner.operation t SET result = CASE WHEN j.taken THEN t.result - 'undecided_by'"
-    " ELSE t.result - 'existing' - 'undecided_by' END FROM judged j WHERE t.id = j.id AND (j.taken OR j.final)"
-    " RETURNING t.id::text, j.taken"
+    " WHERE c.id = b.id::uuid LIMIT 1) p ON true GROUP BY u.id),"
+    " ready AS (SELECT u.*, j.taken, row_number() OVER (PARTITION BY u.session_id, u.repo, u.number, u.pull_id"
+    " ORDER BY u.id) AS place FROM judged j JOIN undecided u ON u.id = j.id WHERE j.taken OR j.final),"
+    " decided AS (SELECT r.id, r.taken OR r.place > 1 OR EXISTS (SELECT 1 FROM runner.operation c"
+    " WHERE c.type = 'github.create_pull_request' AND c.state = 'succeeded' AND lower(c.params->>'repo') = r.repo"
+    " AND c.result->>'number' = r.number AND c.session_id = r.session_id"
+    " AND (c.result->'existing') IS DISTINCT FROM 'true'::jsonb"
+    " AND (jsonb_typeof(c.result->'id') IS DISTINCT FROM 'number' OR c.result->'id' = r.pull_id)) AS adopted"
+    " FROM ready r)"
+    " UPDATE runner.operation t SET result = CASE WHEN d.adopted THEN t.result - 'undecided_by'"
+    " ELSE t.result - 'existing' - 'undecided_by' END FROM decided d WHERE t.id = d.id"
+    " RETURNING t.id::text, d.adopted"
 )
 """The undecided finds whose every named row is decided (module docstring). A row that is gone, or whose answer was
-lost, decides nothing. Each row is read by its key (the `LIMIT` keeps the planner from joining the whole table)."""
+lost, decides nothing. Each row is read by its key (the `LIMIT` keeps the planner from joining the whole table). Of
+several finds of one pull request by one session the first alone becomes its creation, and none where the session has it
+already, as `judge` answers for a later find (`CREATED`)."""
 AGAIN = tuple(
     f"UPDATE runner.{table} SET state = 'pending', next_at = NULL, updated_at = now()"
     " WHERE operation_id = ANY(%s::uuid[]) AND state IN ('pending', 'done')"
@@ -147,6 +168,8 @@ async def settle(conn: AsyncConnection[Any], repo: str | None = None) -> int:
     their session's creation. `updated_at` stays: it is the end of the operation. The rows are locked in the order of
     their IDs, so two callers never wait for each other."""
     async with conn.transaction():
+        if not await (await conn.execute(LOCK, {"repo": repo})).fetchall():
+            return 0
         rows = await (await conn.execute(SETTLE, {"repo": repo})).fetchall()
         created = [str(row[0]) for row in rows if not row[1]]
         if created:
@@ -157,10 +180,9 @@ async def settle(conn: AsyncConnection[Any], repo: str | None = None) -> int:
 
 async def decided(context: Any, repo: str) -> None:
     """An operation or a `POST` of `repo` ended: decide what waited for it and start the rounds that tell the hub at
-    once (`contexts.env.ContextEnv.involved` and `wake`), never at their next poll. A failure is logged: the rounds
-    decide it again, and the operation's own end stands."""
-    from agent_runner.contexts import env as contexts  # noqa: PLC0415 - the area's rounds import this module
-    from agent_runner.orgs.db import session  # noqa: PLC0415
+    once (`told`), never at their next poll. A failure is logged: the rounds decide it again, and the operation's own
+    end stands."""
+    from agent_runner.orgs.db import session  # noqa: PLC0415 - the area's rounds import this module
 
     try:
         async with session(context.pool) as conn:
@@ -168,8 +190,17 @@ async def decided(context: Any, repo: str) -> None:
     except Exception as error:
         context.log.write(f"runner.operations creations_settle_failed error={type(error).__name__}\n")
         return
+    told(context, links=created > 0)
+
+
+def told(context: Any, *, links: bool = True) -> None:
+    """Start the rounds of the involvement and, with `links`, of the links at once
+    (`contexts.env.ContextEnv.involved` and `wake`). Whoever settled a find calls it after the commit: another caller of
+    `settle` then finds nothing to decide and wakes nobody."""
+    from agent_runner.contexts import env as contexts  # noqa: PLC0415 - the area's rounds import this module
+
     env = contexts.existing(context)
     if env is not None:
         env.involved.set()
-        if created:
+        if links:
             env.wake.set()

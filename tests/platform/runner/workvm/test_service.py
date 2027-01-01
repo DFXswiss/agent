@@ -35,7 +35,6 @@ from agent_runner.metrics.probes import Tools
 from agent_runner.metrics.vm import top_argv
 from agent_runner.runplace import wiring
 from agent_runner.sessions import moving
-from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
 from agent_runner.vm import capacity
 from agent_runner.vm import records as vm_records
@@ -1457,10 +1456,8 @@ def test_the_ssh_forwarding_audits_through_the_outbox_and_starts_its_relay_in_th
 
 
 @pytest.fixture
-def store_dsn(runner_dsn: str) -> str:
-    result = migrate(runner_dsn)
-    assert result.status == "applied"
-    return runner_dsn
+def store_dsn(migrated_dsn: str) -> str:
+    return migrated_dsn
 
 
 AT = datetime(2026, 11, 23, 10, 0, tzinfo=UTC)

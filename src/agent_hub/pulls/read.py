@@ -9,14 +9,15 @@ background stores these three in the row (`agent_hub.evaluation.hold`), and ever
 there: no statement here reads the hub's merge decision to say what holds a pull request.
 
 - `summary`: per listed repository of the organization its facts, its reader state with its details, its listed
-  branches with their CI, `blocked` (a red `develop` or `staging`, ADR-1035 section 6: by the hub's verdict on the
-  branch, by its CI only while there is none) and the counts of its open pull requests: `open` (the counted ones),
+  branches with their CI, `blocked` (a red `develop` or `staging`, ADR-1035 section 6: as the job of the verdicts
+  stored it, `redbranch.store.block`) and the counts of its open pull requests: `open` (the counted ones),
   `draft`, `conflict`, `red`, `merge_ready`, `superseded` among the counted ones by class, `release` (the open release
   pull requests, never counted) and `open_issues`; the totals over the repositories and the number of blocked
   repositories. With a `Choice` (contracts/changes/LISTS-REPOSITORIES.md) the
   repositories are filtered, ordered and cut; the totals stay those of every listed repository. Each branch has the
   stored verdict of the hub in `light`: green or red, since when and why (`agent_hub.pulls.redbranch`, ADR-4679), read
-  in a second statement.
+  in a second statement. Each cause there has its `repair`, and a repository its `repair_owner`
+  (`agent_hub.redrepair.read`, ADR-4983), one more statement each.
 - `pulls`: the pull requests of the listed repositories with every stored field of section 4 and their task, filtered
   (`Filter`), at most `PULLS_MAX` per page, newest repository row and number first; `next` names the last one for the
   next page (`after`); `limit` makes a page shorter, and the first page can count the pull requests of the filter
@@ -61,6 +62,7 @@ from agent_hub.errors import HubError
 from agent_hub.pulls import overview, owner, review_source, tasks
 from agent_hub.pulls.ignores import IGNORED, NOT_IGNORED
 from agent_hub.pulls.redbranch.store import Light, lights, shown
+from agent_hub.redrepair import read as redrepair
 
 PULLS_MAX = 1000
 CHANGES_MAX = 1000
@@ -80,9 +82,6 @@ CLASSES = ("release", "superseded", "draft", "conflict", "red", "merge_ready", "
 COUNTS = ("open", "draft", "conflict", "red", "merge_ready", "superseded", "release")
 COUNTED_AS = ("open", *owner.PULL_STATES)
 """The counts of the overview page of a GitHub owner whose pull requests `counted_as` lists."""
-BLOCKING = ("develop", "staging")
-"""The branches whose red state makes a repository `blocked` (ADR-1035 section 6): a note for people, no merge waits for
-it."""
 NO_JIT: LiteralString = overview.NO_JIT
 """Run before the statement of `summary` and of `pulls`, in the route's transaction (`agent_hub.pulls.routes._read`,
 `SET LOCAL` ends with it): the planner's estimate of the tests of the review columns (then up to four probes
@@ -189,8 +188,8 @@ one side only."""
 
 SUMMARY: LiteralString = (
     "WITH listed AS MATERIALIZED (SELECT r.id, r.full_name, r.alias, r.github_id, r.private, r.default_branch,"
-    " r.listed_at, r.read_at, r.read_error, r.open_issues, r.reader, r.reconcile_seconds, r.reader_reset_at"
-    " FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.coordinated),"
+    " r.listed_at, r.read_at, r.read_error, r.open_issues, r.reader, r.reconcile_seconds, r.reader_reset_at,"
+    " r.blocked FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.coordinated),"
     " x AS (SELECT p.repo_id, "
     + COUNT_COLUMNS
     + ", count(*) FILTER (WHERE "
@@ -202,7 +201,7 @@ SUMMARY: LiteralString = (
     " r.read_error, r.open_issues, r.reader, r.reconcile_seconds, r.reader_reset_at,"
     " c.open - coalesce(x.open, 0), c.draft - coalesce(x.draft, 0), c.conflict - coalesce(x.conflict, 0),"
     " c.red - coalesce(x.red, 0), m.merge_ready - coalesce(x.merge_ready, 0), c.superseded - coalesce(x.superseded, 0),"
-    " c.release - coalesce(x.release, 0), b.branches, coalesce(x.ignored, 0)"
+    " c.release - coalesce(x.release, 0), b.branches, coalesce(x.ignored, 0), r.blocked"
     " FROM listed r LEFT JOIN x ON x.repo_id = r.id CROSS JOIN LATERAL (SELECT "
     + COUNT_COLUMNS
     + " FROM hub.core_pull p"
@@ -472,16 +471,13 @@ def _pull(row: Sequence[Any], ci_counts: Any) -> dict[str, Any]:
     }
 
 
-def _branch(item: Mapping[str, Any], light: Light | None, *, evidence: bool = False) -> dict[str, Any]:
-    """A branch of the summary; `light` is the hub's last verdict on it, null until there is one (ADR-4679)."""
-    verdict = None if light is None else shown(light, whole=evidence)
+def _branch(
+    item: Mapping[str, Any], light: Light | None, repairs: Mapping[UUID, Any], *, evidence: bool = False
+) -> dict[str, Any]:
+    """A branch of the summary; `light` is the hub's last verdict on it, null until there is one (ADR-4679), each of its
+    causes with its repair (ADR-4983)."""
+    verdict = None if light is None else shown(light, repairs, whole=evidence)
     return {**item, "read_at": _json_time(item["read_at"]), "light": verdict}
-
-
-def _red(branch: Mapping[str, Any]) -> bool:
-    """Whether a branch of the summary is red: by the hub's verdict, by its CI only while there is none."""
-    light = branch["light"]
-    return bool(branch["ci"] == "failure" if light is None else light["state"] == "red")
 
 
 def summary(connection: Any, org: UUID, user: UUID, *, choice: Choice | None = None) -> dict[str, Any]:
@@ -490,11 +486,12 @@ def summary(connection: Any, org: UUID, user: UUID, *, choice: Choice | None = N
     connection.execute(NO_JIT)
     rows = connection.execute(SUMMARY, {"org": org, "user": user}, prepare=PREPARE).fetchall()
     verdicts = {(light.repo_id, light.branch): light for light in lights(connection, org)}
+    repairs, repairers = redrepair.repairs(connection, org), redrepair.owners(connection, org)
     evidence = choice is not None and choice.evidence
     repos: list[dict[str, Any]] = []
     totals = dict.fromkeys((*COUNTS, "open_issues"), 0)
     for row in rows:
-        branches = [_branch(item, verdicts.get((row[0], item["name"])), evidence=evidence) for item in row[20]]
+        branches = [_branch(item, verdicts.get((row[0], item["name"])), repairs, evidence=evidence) for item in row[20]]
         counts: dict[str, Any] = {name: int(value) for name, value in zip(COUNTS, row[13:20], strict=True)}
         counts["open_issues"] = row[9]
         for name, value in counts.items():
@@ -512,9 +509,10 @@ def summary(connection: Any, org: UUID, user: UUID, *, choice: Choice | None = N
                 "read_error": row[8],
                 "reader": {"state": row[10], "reconcile_seconds": row[11], "reset_at": _time(row[12])},
                 "branches": branches,
-                "blocked": any(item["name"] in BLOCKING and _red(item) for item in branches),
+                "blocked": row[22],
                 "counts": counts,
                 "ignored": int(row[21]),
+                "repair_owner": repairers.get(row[0]),
             }
         )
     blocked = [repo for repo in repos if repo["blocked"]]

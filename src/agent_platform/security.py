@@ -40,9 +40,10 @@
   `GET /v1/platform/fleet/{device}/series` send them to a platform admin (ADR-3035).
 - `platform alerts`: every alert rule of the platform with its state, as `GET /v1/platform/alerts` sends them to a
   platform admin (ADR-4754); a state whose evaluation no longer counts (`stale`) is `unknown`.
-- `platform operations [--order]`: the state of every item the hub knows, as `GET /v1/platform/operations` sends it to a
-  platform admin (ADR-4753): the number of items per colour, and per item its kind, name, state, colour and the time it
-  was measured at; an item whose measurement is too old comes grey from the hub.
+- `platform operations [--order] [--search]`: the state of every item the hub knows, as `GET /v1/platform/operations`
+  sends it to a platform admin (ADR-4753): the number of items per colour, and per item its kind, name, state, colour
+  and the time it was measured at; an item whose measurement is too old comes grey from the hub. With `--search` only
+  the items that fit the text, which the hub chooses among all it holds (`POST /v1/platform/operations/search`).
 - `security`: what the security page shows: the hash of the delivered `build-manifest.json`, its version and commit,
   whether its root key fingerprint is the pinned platform root key's, and the pinned hub key.
 """
@@ -52,6 +53,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import time
 import uuid
 from typing import Any
@@ -444,11 +446,35 @@ OPERATIONS_ORDERS = ("state", "kind")
 """The orders of the items (`agent_hub.ops.store.ORDERS`): the worst first, or by kind."""
 
 
-def platform_operations(account: Account, order: str) -> dict[str, Any]:
-    """The state of every item the hub knows (`GET /v1/platform/operations`, 08-monitoring.md section 8): the hub
-    answers platform admins only (`forbidden`). The items as they came, with the hub's clock (`as_of`), its numbers per
-    colour (`summary`, null while it holds none that are current) and `truncated` where it has more."""
-    answer = account.call("GET", f"/v1/platform/operations?order={order}")
+SEARCH_MAX = 128
+CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+RULE = re.compile(r"[a-z][a-z0-9-]{0,127}")
+"""What the hub takes as the code of a kind or a state, and as that of an alert rule (`agent_hub.ops.routes`)."""
+
+
+def _operations_found(account: Account, order: str, text: str) -> dict[str, Any]:
+    """The search of the hub (`POST /v1/platform/operations/search`): among all its items, so also one beyond those it
+    lists, with the text in the body. This command prints the codes of the kinds, the states and the alert rules, so a
+    text that is such a code finds the items of that code too. The hub has a word of its own for the `ok` of the alert
+    rules, for the page calls it something else (`agent_hub.ops.store.QUIET`); here it is an `ok` like the others."""
+    if not text.strip() or len(text) > SEARCH_MAX or not text.isprintable():
+        raise PlatformError("invalid_argument")
+    codes = [text] if CODE.fullmatch(text) else []
+    rules = [text] if RULE.fullmatch(text) else []
+    states = [*codes, "quiet"] if text == "ok" else codes
+    body = {"q": text, "order": order, "kinds": codes, "states": states, "rules": rules}
+    return account.call("POST", "/v1/platform/operations/search", body)
+
+
+def platform_operations(account: Account, order: str, search: str | None = None) -> dict[str, Any]:
+    """The state of every item the hub knows (`GET /v1/platform/operations`, 08-monitoring.md section 8), or with
+    `search` of those that fit it: the hub answers platform admins only (`forbidden`). The items as they came, with the
+    hub's clock (`as_of`), its numbers per colour over all items (`summary`, null while it holds none that are current)
+    and `truncated` where it has more."""
+    if search is None:
+        answer = account.call("GET", f"/v1/platform/operations?order={order}")
+    else:
+        answer = _operations_found(account, order, search)
     summary, as_of = answer.get("summary"), answer.get("as_of")
     if not isinstance(as_of, str) or not TIME.fullmatch(as_of) or not isinstance(summary, dict | None):
         raise unverified("response_invalid")
@@ -578,7 +604,7 @@ def _platform_fleet_series(account: Account, args: Any, context: Context) -> dic
 
 
 def _platform_operations(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return platform_operations(account, args.order)
+    return platform_operations(account, args.order, args.search)
 
 
 def _platform_alerts(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -788,11 +814,14 @@ def register(tree: Tree) -> None:
         _platform_operations,
         "the state of every item in operation: devices, hub, database, data volume, backup, log access, operations"
         " sources, firing alerts (platform admins)",
-        example="agent-platform platform operations [--order kind]",
+        example="agent-platform platform operations [--order kind] [--search <text>]",
         words="betrieb betriebsübersicht zustand störung ampel operations dashboard status health backup",
         trim="first",
     )
     sub.add_argument("--order", choices=OPERATIONS_ORDERS, default="state", help="the worst first, or by kind")
+    sub.add_argument(
+        "--search", help="only the items whose name, number, device, alert label, kind, state or alert rule fits"
+    )
     tree.command(
         group,
         "alerts",

@@ -110,7 +110,7 @@ function useActs(org: string, pull: PullRef) {
   const changes = usePullChanges(org);
   const absent = useRef(false);
   const asked = useRef<number | null>(null);
-  // the reads started, and the one shown (as in `ReleaseReviews.tsx`): an older answer that arrives late never replaces a
+  // the reads started, and the one shown (as in `release/useRelease.ts`): an older answer that arrives late never replaces a
   // newer one, and a new frame never takes away the answer that is on its way
   const newest = useRef(0);
   const shown = useRef(0);

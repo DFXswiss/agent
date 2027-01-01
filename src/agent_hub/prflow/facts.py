@@ -32,7 +32,8 @@ The mapping:
   A head of which no required workflow ever ran is missing its light checks even beside a red fact (`_never_ran`): that
   fact is none of them, it still holds Ready and the merge, and it never ends a start as `stale`.
 - `light_timed_out`: a failed light state that only the time limit of its jobs, or a proven failure of a runner or of
-  GitHub, ended (`time_limited`).
+  GitHub, ended (`time_limited`). `light_first_loss`: none of the workflows it ended was started once more yet
+  (`automerge.check_details.FIRST_LOSS`); facts that do not name it say no.
 - `light_rerunnable`: the fact `triage` (`coordinator.checks.triage`, ADR-1467) names runs to re-run (`rerun`), so every
   red check is a run no person cancelled, no gate held and whose annotations read. Facts without a triage prove nothing
   of that and allow no re-run, nor do facts with an entry out of form (`_named`). `light_reruns`: the IDs of those of
@@ -93,7 +94,16 @@ from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.automerge import conditions, holds, hubfacts, ignores, review_columns, selfmerge, visual_carry
+from agent_hub.automerge import (
+    check_details,
+    conditions,
+    holds,
+    hubfacts,
+    ignores,
+    review_columns,
+    selfmerge,
+    visual_carry,
+)
 from agent_hub.automerge.rules import checks, policy
 from agent_hub.automerge.rules.draft_hold import hold_for
 from agent_hub.automerge.rules.guard_copy import _utc
@@ -450,4 +460,5 @@ class FactsAssessor:
         if _never_ran(usable.facts, pull, kept):
             return replace(found, light="missing")
         limited = time_limited(connection, pull.repo_id, found.head_sha, pull.view.base, kept)
-        return replace(found, light_timed_out=bool(limited))
+        first = bool(limited) and check_details.first_loss(kept)
+        return replace(found, light_timed_out=bool(limited), light_first_loss=first)

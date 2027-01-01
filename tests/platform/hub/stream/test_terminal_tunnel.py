@@ -21,7 +21,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.requests import store
 from agent_hub.terminal import routes
 from agent_hub.vnc import relay
-from agent_runner.terminal.requests import ATTACH_HEADER
+from agent_runner.terminal.requests import ATTACH_HEADER, HELD_HEADER
 from tests.platform.hub.conftest import HubHarness, SigningKey, contracts_registry
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.operations.test_release_records import BASE, START
@@ -199,6 +199,12 @@ def _attaches(hub: HubHarness, session: str) -> int | None:
     return None if row[0] is None else int(row[0])
 
 
+def _held(end: ClientConnection) -> str | None:
+    """The terminal the hub says it holds the task for, in its answer to the device's join."""
+    assert end.response is not None
+    return end.response.headers.get(HELD_HEADER)
+
+
 def test_the_hub_keeps_the_terminal_before_it_pairs_anybody(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
     """ADR-4681 section 8: the person waits in the tunnel; once both ends are paired the number is stored."""
     writer = desk.scene.writer
@@ -208,6 +214,7 @@ def test_the_hub_keeps_the_terminal_before_it_pairs_anybody(hub: HubHarness, liv
     path = f"/v1/device/terminal/{request_id}"
     assert _attaches(hub, session) is None
     device_end = _connect(live, _device(desk), path, {ATTACH_HEADER: f"{session}:5"})
+    assert _held(device_end) == "5"  # the device learns that it is stored, and starts nothing without that
     for end in (client_end, device_end):
         assert json.loads(end.recv(timeout=10))["session"] == session
         assert _attaches(hub, session) == 5
@@ -215,8 +222,10 @@ def test_the_hub_keeps_the_terminal_before_it_pairs_anybody(hub: HubHarness, liv
     with pytest.raises(ConnectionClosed):
         device_end.recv(timeout=10)
     assert _attaches(hub, session) == 5  # only a report of the session at rest ends it
-    for extra in ({ATTACH_HEADER: f"{session}:4"}, None):  # an earlier one joins later; an older runner names none
-        _connect(live, _device(desk), f"/v1/device/terminal/{_request(desk, writer, session)}", extra)
+    # an earlier one joins later; an older runner names none
+    for extra, held in (({ATTACH_HEADER: f"{session}:4"}, "4"), (None, None)):
+        joined = _connect(live, _device(desk), f"/v1/device/terminal/{_request(desk, writer, session)}", extra)
+        assert _held(joined) == held
         assert _attaches(hub, session) == 5
 
 

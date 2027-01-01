@@ -18,7 +18,9 @@ reader pass's `outside_read.DUE` and `outside_read.WRITE`, the writer's `outside
 and the statements of the hub's merge
 (#2558, every `MERGE_EVERY`-th open row ready for it, half of them with a build): the reader pass's
 `outside_merge.BUILD_DUE` and `outside_merge.KEEP`, those of a head without any check after its read
-(`outside_merge.UNCHECKED`, `BARE` and `CHECKED`), the job's `outside_merge.CANDIDATES`, `outside_merge.HELD`,
+and of the first check a delivery names there (`outside_merge.UNCHECKED`, `FINISHED_LATER`, `BARE`, `CHECKED` and
+`APPEARED`, `outside_checks.NAMED`) beside about a thousand heads held for that, the job's
+`outside_merge.CANDIDATES`, `outside_merge.HELD`,
 `outside_merge.ROW`, `outside_merge.HOLD` and `outside_merge.ASKED`, and the executor's `requests.OUTSIDE_PULL`; and
 `outside_merge.BUILD_DUE` and `outside_merge.ROW` again while every pull request ready for the merge is one of a person
 whose pull requests the hub merges at once (`owners.OUTSIDE`, `owners.NAMED_SINCE`, #3829), most held for a person;
@@ -37,9 +39,10 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, cast
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -53,6 +56,7 @@ from agent_hub.operations import limits
 from agent_hub.prflow import live
 from agent_hub.records import (
     outside,
+    outside_checks,
     outside_follow,
     outside_hold,
     outside_light,
@@ -411,6 +415,16 @@ REQUEST_SEED = (
 """Half of those builds asked a day ago, each with its request that still waits (`outside_merge.LIVE`)."""
 
 
+UNCHECKED_SEED = (
+    "UPDATE hub.pull_record_pull SET facts = facts || jsonb_build_object('draft', false, 'head_sha', head_sha,"
+    " 'checks', 'none', 'base_ref', 'develop'), merge_head = head_sha, merge_base = 'develop',"
+    " merge_facts = '{}'::jsonb, merge_failure = 'held:no_checks', merge_built_at = %(now)s, merge_by = 'hub'"
+    f" WHERE org_id = %(org)s AND state = 'open' AND number %% {MERGE_EVERY} = 1"
+)
+"""About a thousand finished pull requests held for a head without a check, which stay in both ranges of
+`outside_merge.FINISHED_LATER` for good."""
+
+
 @pytest.mark.timing
 def test_the_hubs_merge_outside_the_core_repositories_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
@@ -423,6 +437,7 @@ def test_the_hubs_merge_outside_the_core_repositories_stays_below_the_maximum(
     owner.execute(MERGE_SEED, {"org": ops.desk.org, "now": now - timedelta(minutes=1)})
     for statement in REQUEST_SEED:
         owner.execute(statement, {"org": ops.desk.org, "wg": ops.desk.wg, "now": now})
+    assert owner.execute(UNCHECKED_SEED, {"org": ops.desk.org, "now": now}).rowcount > 900
     seeded = (*SEEDED, "hub.merge_request")
     owner.execute("ANALYZE " + ", ".join(seeded))
     quiet(migrated_db, *seeded)
@@ -476,20 +491,37 @@ def _merge_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         took.setdefault("asked", []).append(ms)
         _orgs, ms = _timed(partial(outside_hold.moved, connection))
         took.setdefault("hold moved", []).append(ms)
-        found, ms = _timed(partial(connection.execute, outside_merge.UNCHECKED, (row[0],)))
-        assert found.fetchone() == (None,)
-        took.setdefault("unchecked", []).append(ms)
-        connection.execute(
-            "UPDATE hub.pull_record_pull SET merge_asked = NULL, facts = facts || %s WHERE id = %s",
-            (Jsonb({"checks": "none", "base_ref": "develop"}), row[0]),
-        )
-        found, ms = _timed(partial(connection.execute, outside_merge.UNCHECKED, (row[0],)))
-        assert found.fetchone() == ("hold",)
-        took.setdefault("unchecked, to hold", []).append(ms)
-        _cursor, ms = _timed(partial(connection.execute, outside_merge.BARE, {"id": row[0], "now": now}))
-        took.setdefault("bare", []).append(ms)
-        _cursor, ms = _timed(partial(connection.execute, outside_merge.CHECKED, (row[0],)))
-        took.setdefault("checked", []).append(ms)
+        _unchecked(connection, row, now, took)
+
+
+def _unchecked(connection: Any, row: Any, now: datetime, took: dict[str, list[float]]) -> None:
+    """The statements of the hold of a head without any check, after its read and after a record that finished it."""
+    found, ms = _timed(partial(connection.execute, outside_merge.UNCHECKED, (row[0],)))
+    assert found.fetchone() == (None,)
+    took.setdefault("unchecked", []).append(ms)
+    connection.execute(
+        "UPDATE hub.pull_record_pull SET merge_asked = NULL, facts = facts || %s WHERE id = %s",
+        (Jsonb({"checks": "none", "base_ref": "develop"}), row[0]),
+    )
+    found, ms = _timed(partial(connection.execute, outside_merge.UNCHECKED, (row[0],)))
+    assert found.fetchone() == ("hold",)
+    took.setdefault("unchecked, to hold", []).append(ms)
+    later = {"org": row[1], "after": UUID(int=0), "limit": outside_merge.LIMIT}
+    found, ms = _timed(partial(connection.execute, outside_merge.FINISHED_LATER, later))
+    assert [one for one, _later in found.fetchall()] == [row[0]]
+    took.setdefault("finished later", []).append(ms)
+    names = partial(outside_checks.named, connection, [row[1]], str(row[3]), str(row[5]))
+    told_rows, ms = _timed(names)
+    assert told_rows == [(row[0], row[5])]
+    took.setdefault("first check named", []).append(ms)
+    _cursor, ms = _timed(partial(connection.execute, outside_merge.BARE, {"id": row[0], "now": now}))
+    took.setdefault("bare", []).append(ms)
+    _cursor, ms = _timed(partial(connection.execute, outside_merge.CHECKED, (row[0],)))
+    took.setdefault("checked", []).append(ms)
+    appeared = {"id": row[0], "head": row[5], "now": now}
+    written, ms = _timed(partial(connection.execute, outside_merge.APPEARED, appeared))
+    assert written.rowcount == 1
+    took.setdefault("first check written", []).append(ms)
 
 
 OWNER_EVERY = 4

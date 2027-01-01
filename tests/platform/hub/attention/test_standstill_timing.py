@@ -1,9 +1,10 @@
 """U-HUB-attention (timing, ADR-1191 sections 2 and 6): the statements the count of the standstills added (ADR-4783)
 answer within `BOUND` in every single run and read no table that grows with the platform's history by a sequential scan:
-the search and the confirmation of `agent_hub.attention.standstill`, its look for records without a next step, the
-searches of `attention.recheck` and `attention.waits`, the searches of the records that follow a device or an
-organization (`agent_hub.attention.signals`) with every live session of the scene on that device, and the attention
-inputs of idle tasks, which now ask whether a prompt waits and whether the hub is about to book the task.
+a page of the search and the confirmation of `agent_hub.attention.standstill`, a page of its look for records without a
+next step, the two looks for a `task.idle` still to be told (`agent_hub.notifications.rules`), the searches of
+`attention.recheck` and `attention.waits`, the searches of the records that follow a device or an organization
+(`agent_hub.attention.signals`) with every live session of the scene on that device, and the attention inputs of idle
+tasks, which now ask whether a prompt waits and whether the hub is about to book the task.
 
 The scene (`seed`) has `TASKS` tasks with their sessions, prompts, turns and pull requests. One in ten is open and
 stands still for an hour; `COUNTED` of these have an open to-do. The others have no open work, so the search looks at
@@ -25,9 +26,10 @@ import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
-from agent_hub.attention import jobs, standstill, store
+from agent_hub.attention import jobs, pulls, standstill, store
 from agent_hub.attention import signals as attention_signals
 from agent_hub.attention.derive import BEFORE_4759
+from agent_hub.notifications import rules
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.quiet import quiet
@@ -138,8 +140,10 @@ def seed(admin: psycopg.Connection[Any], now: datetime) -> None:
 def statements(connection: psycopg.Connection[Any], now: datetime) -> dict[str, tuple[str, Any]]:
     """The measured statements with their parameters."""
     before = now - standstill.STANDSTILL_AFTER
-    counting = {"before": before}
-    found = [row[0] for row in connection.execute(standstill._FOUND, counting).fetchall()]
+    counting = {**standstill.FIRST, "before": before, "page": standstill.PAGE}
+    # every page of the search, as the job reads them
+    found = [task for page in standstill._Pages(connection, standstill._FOUND, before=before) for task in page]
+    assert len(found) == COUNTED
     idle = [
         row[0]
         for row in connection.execute(
@@ -155,10 +159,17 @@ def statements(connection: psycopg.Connection[Any], now: datetime) -> dict[str, 
         "told": list(jobs.TOLD),
     }
     [(device, org)] = connection.execute("SELECT id, owner_org FROM hub.device").fetchall()
+    person, turn = store.person_input("%(task)s"), {"task": idle[0], "after": rules.IDLE_AFTER}
     return {
         "standstill search": (standstill._FOUND, counting),
         "standstill confirmation": (standstill._CONFIRMED, {**counting, "task": found[0]}),
-        "records without a next step": (standstill._UNDERIVED, None),
+        "records without a next step": (standstill._UNDERIVED, counting),
+        "task.idle of the newest turn": (rules._IDLE_AT.format(person=person), turn),
+        "task.idle a wait held back": (rules._UNTOLD_AT.format(person=person), turn),
+        "stored reasons of a batch": (
+            "SELECT task_id, reason FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])",
+            (idle,),
+        ),
         "recheck search": (jobs._RECHECK, recheck),
         "waits whose time passed": (attention_signals.TIMES_PASSED, timed),
         "next time of a wait": (attention_signals.NEXT_TIME, timed),
@@ -185,6 +196,14 @@ def _run(connection: psycopg.Connection[Any], query: str, params: Any) -> list[A
     return connection.execute(query, params).fetchall()
 
 
+def _run_inputs(connection: psycopg.Connection[Any], query: str, params: Any) -> list[Any]:
+    """`_run` of the attention inputs as `store.read_inputs_all` runs them: in one transaction, after the setting that
+    turns the JIT compilation off for that transaction alone (`pulls.NO_JIT`)."""
+    with connection.transaction():
+        connection.execute(pulls.NO_JIT)
+        return _run(connection, query, params)
+
+
 @pytest.fixture
 def standing(migrated_db: HubDatabase) -> datetime:
     """`seed` before the test's call as marked fixture setup, then its vacuum, analyze and checkpoint (`quiet`)."""
@@ -201,11 +220,13 @@ def test_the_statements_of_the_standstill_stay_within_their_bound(hub_pool: Pool
     with hub_pool.connection() as connection:
         connection.autocommit = True
         measured = statements(connection, standing + timedelta(seconds=1))
-        assert len(_run(connection, *measured["standstill search"])) == COUNTED
+        # one statement looks at a page of the standing records, however many there are
+        assert len(_run(connection, *measured["standstill search"])) == standstill.PAGE
         assert len(_run(connection, *measured["standstill confirmation"])) == 1
         for name, (query, params) in measured.items():
-            plan = "\n".join(str(row[0]) for row in _run(connection, f"EXPLAIN {query}", params))
+            run = _run_inputs if name.startswith("inputs of ") else _run
+            plan = "\n".join(str(row[0]) for row in run(connection, f"EXPLAIN {query}", params))
             assert not [scan for scan in SCANNED if scan in f"{plan} "], f"{name}\n{plan}"
-            figures[name] = slowest(partial(_run, connection, query, params))
+            figures[name] = slowest(partial(run, connection, query, params))
     print("\n".join(f"ADR-1191 {name}: {seconds * 1000:.2f} ms" for name, seconds in figures.items()))
     assert all(seconds < BOUND for seconds in figures.values()), figures

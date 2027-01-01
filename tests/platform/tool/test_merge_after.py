@@ -66,11 +66,13 @@ def test_a_task_is_shown_released_and_taken_back(tool: Tool, hub: HubFake, org: 
     code, shown = tool.run("task", "merge-after", "--task", task, "review1")
     assert code == 0, shown
     assert shown["merge_release"] == {"task_id": task, "merge_after": "review1", "set_by": account.id, "set_at": AT}
-    assert shown["line"].startswith(f"Merge after Review 1: every pull request of the task, released by {account.id}")
+    assert shown["line"].startswith(
+        f"Merge after Review 1: every pull request the task created, released by {account.id}"
+    )
     assert tool.run("task", "merge-after", "--task", task, "inherit")[1]["line"] == unset
 
 
-@pytest.mark.parametrize("reason", ["not_core", "release_pull", "release_base"])
+@pytest.mark.parametrize("reason", ["not_core", "release_pull", "release_base", "pull_unread"])
 def test_a_refusal_of_the_hub_names_its_reason_and_what_to_do(tool: Tool, hub: HubFake, org: str, reason: str) -> None:
     repos(hub).releasable = {} if reason == "not_core" else {KEY: reason}
     code, shown = tool.run("pr", "merge-after", "--pr", PULL, "review1")

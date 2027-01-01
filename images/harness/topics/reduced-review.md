@@ -10,6 +10,7 @@ review.
   without such a merge.
   It compares a new head within seconds, and the page of the pull request names the carried review; such a head needs
   only its green checks, so order no review of it.
+- A pull request of DFXswiss/agent that changes nothing but result rows of test runs needs no review, full or reduced.
 - It does so too when the merge conflicted in nothing but Markdown and CSV files: resolve these and edit nothing else.
   Take the rows of the lists of test runs and response times by the repository's script (`--resolve`).
 - The hub carries nothing over when a commit of the branch's own changes any other file, Markdown included, or when any

@@ -302,8 +302,10 @@ def test_the_hold_without_checks_ends_with_the_read_that_finds_one(ops: Ops, bui
         ({"baseRefName": "feature/other"}, "person"),
         ({"headRefName": "staging"}, "person"),
         ({"headRefName": "feature/other"}, "hub"),
+        ({"headRefName": "fix/#12+a@b"}, "hub"),
+        ({"headRefName": "fix/#12+a@b", "isCrossRepository": True}, "person"),
     ],
-    ids=["fork", "release-base", "other-base", "path", "feature"],
+    ids=["fork", "release-base", "other-base", "path", "feature", "own-branch-out-of-form", "fork-out-of-form"],
 )
 def test_who_merges_a_head_without_checks_comes_from_the_read(ops: Ops, change: dict[str, Any], who: str) -> None:
     kept(ops)
@@ -348,6 +350,19 @@ def test_a_mergeability_github_still_computes_ends_no_hold(ops: Ops) -> None:
         reads(ops, None, mergeable=mergeable)
         assert shown(ops) == ("no_checks", "hub")
     assert holds_audited(ops) == [("no_checks", "hub")]
+
+
+@pytest.mark.parametrize(
+    ("checks", "change"), [("PENDING", {}), ("SUCCESS", {}), ("FAILURE", {}), (None, {"isDraft": True})]
+)
+def test_a_check_or_a_draft_ends_the_hold_while_github_computes_the_mergeability(
+    ops: Ops, checks: str | None, change: dict[str, Any]
+) -> None:
+    """Review 1 of #5207: the end waited for a known mergeability, so the page named `no_checks` beside a check."""
+    kept(ops)
+    reads(ops, None)
+    reads(ops, checks, mergeable="UNKNOWN", **change)
+    assert shown(ops) is None
 
 
 def test_a_retargeted_head_without_checks_keeps_its_hold_at_the_new_base(ops: Ops) -> None:
@@ -910,6 +925,59 @@ def test_a_lone_link_tied_only_by_its_watch_row_shows_the_off_of_its_pull_reques
         shows = automerge.links(connection, [lone])[lone].setting
     assert shows == ("off" if number == NUMBER else "inherit")
     assert merged(ops) == {"opt_out": 1}
+
+
+def watch_tied(ops: Ops, key: tuple[str, int, str], task: str, number: int) -> None:
+    """Only the watch row of the link `key` of `task` and the task's work say that it is the pull request `number` of
+    `REPO`, which the organization listed once; another link of the task did that work."""
+    repo = tied(ops, another_link(ops, task, number=None, wg=key[0]), task, REPO.lower(), number)
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at, repo_id, number)"
+        " VALUES (%s, %s, %s, 'clean', now(), now(), %s, %s)",
+        *key,
+        repo,
+        number,
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "number", "outcome"), [(OTHER, NUMBER, "opt_out"), (NUMBER, OTHER, "asked")], ids=["this-one", "another"]
+)
+def test_an_off_holds_the_pull_request_the_watch_row_of_its_link_names_whatever_its_name_says(
+    ops: Ops, name: int, number: int, outcome: str
+) -> None:
+    """Review 2 of #5264: the tie by a watch row goes before the name, as one by an involvement row does. The `off` was
+    lost for the pull request the link is tied to, and held the one it is only named as."""
+    ready(ops)
+    stranger, _session = ops.session()
+    own = created_link(ops)
+    wrong = another_link(ops, stranger, number=name, wg=own[0])
+    watch_tied(ops, wrong, stranger, number)
+    set_to(ops, wrong, "off")
+    with ops.hub.pool.connection() as connection:
+        shows = automerge.links(connection, [own])[own].setting
+    assert shows == ("off" if outcome == "opt_out" else "inherit")
+    assert merged(ops) == {outcome: 1}
+    if outcome == "opt_out":
+        outside_follow.settle(ops.hub.pool, UUID(str(ops.desk.org)))
+        assert shown(ops) == ("opt_out", "person")  # `requests.RELEASE` finds the same `off`
+    person_sets(ops, own, "inherit")
+    assert setting_of(ops, wrong) == ("inherit" if outcome == "opt_out" else "off")
+    assert merged(ops) == ({"asked": 1} if outcome == "opt_out" else {})
+
+
+def test_a_persons_inherit_reaches_the_pull_request_the_watch_row_names_and_not_the_one_of_the_name(ops: Ops) -> None:
+    """Review 2 of #5264: the word for a link named as one pull request and tied to another took back the `off` of a
+    third link of the name, and left the one of the pull request the link is."""
+    ready(ops)
+    stranger, _session = ops.session()
+    own = created_link(ops)
+    wrong, beside = (another_link(ops, stranger, number=OTHER) for _ in range(2))
+    watch_tied(ops, wrong, stranger, NUMBER)
+    for key in (own, beside):
+        set_to(ops, key, "off")
+    person_sets(ops, wrong, "inherit")
+    assert [setting_of(ops, key) for key in (own, beside)] == ["inherit", "off"]
 
 
 def test_an_off_marked_same_with_a_link_tied_to_another_pull_request_holds_nothing_here(ops: Ops) -> None:

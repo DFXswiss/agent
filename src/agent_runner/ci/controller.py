@@ -1317,6 +1317,9 @@ def runs_again(check: Check, orders: set[str] | frozenset[str]) -> bool:
 
 START_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 """A hub's start ID, a UUIDv7 (`agent_runner.ci.starts.START_ID`)."""
+NOBODY = "00000000-0000-7000-8000-000000000000"
+"""The workgroup of `Controller.bearers` for a check whose order named none where it had to
+(`Controller._bear_nobody`): the form of a workgroup's ID, which the ledger reads, and the ID of none."""
 START_ENDS = ("taken", UNKNOWN_CHECK, OTHER_WORKGROUP, NOT_FROM_SESSION, PULL_LEFT)
 """What the controller asks the hub to end a start with (`StartIntent.end`)."""
 
@@ -2520,8 +2523,23 @@ class Controller:
                         del self.pending[key]
                 if unproven:
                     kept.orders -= unproven
+                    self._bear_nobody(key, kept.sha, unproven)
                     self.log(f"ci.order_unproven number={key[1]} checks={len(unproven)}")
             self.poll_only[key] = kept
+
+    def _bear_nobody(self, key: tuple[str, int], sha: str, names: set[str]) -> None:
+        """The checks of orders the ledger of an older controller kept without a workgroup (`_load_marks`) are borne by
+        nobody (`NOBODY`): one that controller had queued already comes back with its head (`_resume`) and would start
+        for whichever workgroup bears the run now. It waits like a check ordered for another workgroup
+        (`_borne_by_another`) until a new order of it names who asks (`_bear`); a running check is left alone. The
+        ledger keeps it with `bearers`. An order a later one without a workgroup lifted (None) stays lifted."""
+        known, named = self.bearers.get(key, (sha, {}))
+        if known != sha:
+            return
+        named = dict(named)
+        for name in sorted(names):
+            named.setdefault(name.removeprefix(AGAIN), NOBODY)
+        self.bearers[key] = (sha, named)
 
     def _load_starts(self, starts: object) -> None:
         """The hub's starts whose end the hub had not confirmed when the last start stopped (`_starts`): their end is
@@ -3995,7 +4013,7 @@ class Controller:
         elif isinstance(wg, str) and START_ID.fullmatch(wg) is not None:
             known.wg = wg
             if known.end == "taken":
-                known.end, known.served = None, ()
+                known.end = None  # `served` stays: a check that began for it is not ordered a second time
         else:
             del self.start_intents[ident]
 
@@ -5366,7 +5384,11 @@ class Controller:
         which its wait then names."""
         if not run.ordered or not self._bearer_changed(head, run.check):
             return False
-        self._wait(run, WAIT_OWNER, "it was started for another workgroup than the one that bears the run now")
+        _sha, named = self.bearers.get((head.repository.key, head.number), ("", {}))
+        if NOBODY in (named.get(run.check.name), named.get(ALL_LIGHT)):
+            self._wait(run, WAIT_OWNER, "its start named no workgroup: start the check again")
+        else:
+            self._wait(run, WAIT_OWNER, "it was started for another workgroup than the one that bears the run now")
         return True
 
     def _began(self, head: Head, run: Run, answer: Mapping[str, Any]) -> None:

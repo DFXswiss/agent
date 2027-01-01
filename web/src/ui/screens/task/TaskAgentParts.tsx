@@ -13,6 +13,7 @@ import { taskAction } from '../../../core/tasks/details';
 import { formatDuration } from '../../../core/monitoring/units';
 import { runtimeRuns, runtimeSeconds } from '../../../core/sessions/runtime';
 import { sessionVm } from '../../../core/tasks/placement';
+import { Info, InfoRow } from '../../calm/Info';
 import { TaskCombination } from '../../combination/TaskCombination';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
@@ -62,11 +63,12 @@ export function useTaskRuntime(row: TaskRow): string | null {
 /** How often the time a task has stood still is shown anew. */
 const STAND_TICK_MS = 60_000;
 
-/** Why an open task no agent works on stands still, beside its state line (ADR-4783): since when it waits this way (a
- *  wait begins with its own reason; a task that needs a person, when it first did), since when nothing of it has worked
- *  at all where that is another time, and what the hub does next - all as the hub stored them. A task that only waits is
- *  never said to run, and one of which nobody knows whether something runs (a silent device) is never said to stand: the
- *  page says since when no work is known. A reason this page has no words for is named as unknown, never left out. */
+/** Why an open task no agent works on stands still, beside its state line (ADR-4783): since when it waits this way
+ *  (the beginning of the reason the record names, also of one a person has to act on after another one), since when
+ *  nothing of it has worked at all where that is another time, and what the hub does next - all as the hub stored them.
+ *  A task that only waits is never said to run, and one of which nobody knows whether something runs (a silent device)
+ *  is never said to stand: the page says since when no work is known. A reason this page has no words for is named as
+ *  unknown, never left out. */
 function TaskStandstill({ record, now }: { readonly record: AttentionRow; readonly now: number }) {
   const { t, locale } = useI18n();
   const next = record.hub_next;
@@ -77,7 +79,7 @@ function TaskStandstill({ record, now }: { readonly record: AttentionRow; readon
   const runs = record.since_kind === 'working'; // the words of this line would say that it runs
   const silent = stands ?? record.since; // since when nobody knows of any work
   return (
-    <span className="flex flex-col text-sm text-gray-600">
+    <div className="flex flex-col text-sm text-gray-600">
       {!known && <span data-testid="task.details.agent.reason-unknown">{t('attention.reason.unknown')}</span>}
       {(!runs || (stands === null && !unknown)) && (
         <AgentSince attention={record} now={now} testId="task.details.agent.since" />
@@ -92,10 +94,20 @@ function TaskStandstill({ record, now }: { readonly record: AttentionRow; readon
           {t('attention.stands', { duration: durationLabel(locale, now - parseTime(stands)) })}
         </span>
       )}
-      <span data-testid="task.details.agent.next" data-next={next}>
-        {t(`attention.next.${next}`)}
-      </span>
-    </span>
+      <InfoRow
+        info={
+          next === 'nothing' && (
+            <Info topic={t('attention.next.nothing')} testId="task.details.agent.next.info">
+              {t('attention.next.nothing.info')}
+            </Info>
+          )
+        }
+      >
+        <span data-testid="task.details.agent.next" data-next={next}>
+          {t(`attention.next.${next}`)}
+        </span>
+      </InfoRow>
+    </div>
   );
 }
 

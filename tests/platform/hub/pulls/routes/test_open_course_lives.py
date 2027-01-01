@@ -6,6 +6,7 @@ the core reader keeps, and each case of `merged` and of GitHub's events."""
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -14,10 +15,10 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub import github_access
-from agent_hub.pulls import lives
+from agent_hub.pulls import frames, lives
 from agent_hub.pulls.covered import reader as covered_reader
 from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer
-from agent_hub.pulls.graphql import AnswerInvalid, lives_repository, parse_lives
+from agent_hub.pulls.graphql import AnswerInvalid, lives_repository, parse_lives, with_older
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.course_support import CORE, COVERED, Past, Story, tell
 from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
@@ -78,6 +79,51 @@ def test_a_read_takes_every_page_of_the_window_and_nothing_older(story: Story) -
     assert story.read() == 2
 
 
+def often(story: Story, *, first: float, step: float) -> Past:
+    """A pull request closed and reopened 130 times from `first` hours before the story on."""
+    opened = tuple(first - step * index for index in range(131))
+    return story.add(CORE, opened, tuple(at - step / 2 for at in opened[:-1]))
+
+
+def stored(story: Story, past: Past) -> tuple[tuple[datetime, ...], tuple[datetime, ...]]:
+    kept = "SELECT opened, closed FROM hub.pull_life WHERE repo_id = %s AND number = %s"
+    [(opened, closed)] = story.desk.fleet.rows(kept, story.repos[past.repo], past.number)
+    return tuple(opened), tuple(closed)
+
+
+def test_every_event_of_the_window_is_read_however_many_there_are(story: Story) -> None:
+    past = often(story, first=700, step=5)
+    assert story.read() == 2
+    assert stored(story, past) == (past.opened, past.closed)
+    # 260 events: the newest 100 with the list, the others in two requests
+    assert [asked["number"] for operation, asked in story.github.queries if operation == "life"] == [past.number] * 2
+
+
+def test_events_before_the_window_are_not_asked_for(story: Story) -> None:
+    past = often(story, first=2000, step=14)
+    assert story.read() == 2
+    assert [operation for operation, _asked in story.github.queries if operation == "life"] == []
+    since = story.start - lives.WINDOW
+    opened, closed = stored(story, past)
+    assert [time for time in opened if time >= since] == [time for time in past.opened if time >= since]
+    assert [time for time in closed if time >= since] == [time for time in past.closed if time >= since]
+
+
+def test_the_budget_and_the_end_hold_for_the_events_as_well(story: Story, monkeypatch: pytest.MonkeyPatch) -> None:
+    often(story, first=700, step=5)
+    story.github.repos[COVERED].pulls.clear()
+    left = iter((True,))
+    with monkeypatch.context() as patch:
+        patch.setattr(covered_reader.Budget, "admits", lambda *_asked: next(left, False))
+        assert story.read() == 0
+    assert state(story, CORE) == (False, 0, None)
+    monkeypatch.setattr(lives, "PAGES_MAX", 1)
+    assert story.read() == 1
+    assert state(story, CORE)[2] == "invalid_answer"
+    with pytest.raises(AnswerInvalid):
+        with_older(parse_lives(answer())[0][0], GraphQLAnswer({"repository": {"pullRequest": None}}, ()))
+
+
 def test_a_repository_without_a_pull_request_is_read_with_one_request(story: Story) -> None:
     story.github.repos[CORE].pulls.clear()
     story.github.repos[COVERED].pulls.clear()
@@ -99,6 +145,104 @@ def test_a_failed_read_is_kept_and_tried_again_and_holds_no_other(
     story.later(retry)
     assert story.read() == 1
     assert state(story, CORE)[0::2] == (True, None)
+
+
+def overtaken(
+    story: Story, monkeypatch: pytest.MonkeyPatch, meanwhile: Callable[[lives.Reader], Awaitable[None]], ends: Any
+) -> None:
+    """The next read of the core repository has its answer, `meanwhile` happens with the reader of another hub, which
+    asks later, and only then the first one ends: with its answer, or with `ends`. The other repository is not due."""
+    later = {"at": story.desk.hub.clock() + lives.AGAIN, "repo": story.repos[COVERED]}
+    story.seed.run("UPDATE hub.pull_life_repo SET due_at = %(at)s WHERE repo_id = %(repo)s", later)
+    ask, other = story.reader._page, lives.Reader(story.app, story.scope)
+
+    async def page(*asked: Any) -> Any:
+        answered = await ask(*asked)
+        story.reader.__dict__.pop("_page")  # the first page alone
+        story.desk.hub.clock.advance(5)
+        await meanwhile(other)
+        if ends is not None:
+            raise ends
+        return answered
+
+    monkeypatch.setitem(story.reader.__dict__, "_page", page)
+
+
+@pytest.mark.parametrize(
+    "ends", [None, covered_reader.Refused("forbidden"), GitHubAppError("throttled")], ids=["answer", "failure", "hold"]
+)
+def test_a_read_that_ends_after_one_that_asked_later_changes_nothing(
+    story: Story, monkeypatch: pytest.MonkeyPatch, ends: Any
+) -> None:
+    """Two hubs of a deployment: the older answer, failure or hold neither replaces the newer answer nor tells it."""
+    since = story.start - lives.WINDOW  # the older answer names it, as open
+    past = next(past for past in story.pasts if past.repo == CORE and past.is_open and past.updated > since)
+    told: list[Any] = []
+    found: list[Any] = []
+    rows = "SELECT * FROM hub.pull_life_repo ORDER BY repo_id"
+
+    async def meanwhile(other: lives.Reader) -> None:
+        after = story.change(past, opened=False)
+        assert await other.run(story.context) == 1
+        assert stored(story, after) == (after.opened, after.closed)
+        assert len(told) == 1
+        found[:] = after, story.desk.fleet.rows(rows)
+
+    monkeypatch.setattr(frames, "tell", lambda *asked: told.append(asked))
+    monkeypatch.setattr(frames, "send", told.append)
+    overtaken(story, monkeypatch, meanwhile, ends)
+    assert story.read() == 0
+    after, kept = found
+    assert stored(story, after) == (after.opened, after.closed)
+    assert story.desk.fleet.rows(rows) == kept
+    assert len(told) == 1
+
+
+def test_an_answer_after_a_failure_that_asked_later_is_kept_and_so_is_the_failure(
+    story: Story, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def meanwhile(other: lives.Reader) -> None:
+        story.github.errors[CORE] = "FORBIDDEN"
+        assert await other.run(story.context) == 0
+        story.github.errors.clear()
+
+    overtaken(story, monkeypatch, meanwhile, None)
+    assert story.read() == 1
+    assert state(story, CORE) == (True, lives.RETRY.total_seconds(), "forbidden")
+    assert numbers(story, CORE) != set()
+    story.later(lives.RETRY.total_seconds())
+    assert story.read() == 1
+    assert state(story, CORE) == (True, lives.AGAIN.total_seconds(), None)
+
+
+@pytest.mark.parametrize(
+    "ends",
+    [covered_reader.Refused("not_installed"), GitHubAppError("throttled")],
+    ids=["failure", "hold"],
+)
+def test_a_failure_or_a_hold_after_a_failure_that_asked_later_changes_nothing(
+    story: Story, monkeypatch: pytest.MonkeyPatch, ends: Exception
+) -> None:
+    """The reason and the next try stay those of the newest try, and the pages are told of it once."""
+    told: list[Any] = []
+    kept: list[Any] = []
+    rows = "SELECT * FROM hub.pull_life_repo ORDER BY repo_id"
+
+    async def meanwhile(other: lives.Reader) -> None:
+        story.github.errors[CORE] = "FORBIDDEN"
+        assert await other.run(story.context) == 0
+        kept[:] = story.desk.fleet.rows(rows)
+
+    monkeypatch.setattr(frames, "send", told.append)
+    overtaken(story, monkeypatch, meanwhile, ends)
+    assert story.read() == 0
+    assert state(story, CORE) == (False, lives.RETRY.total_seconds(), "forbidden")
+    assert (story.desk.fleet.rows(rows), len(told)) == (kept, 1)
+    # a later try that fails replaces it
+    story.github.errors[CORE] = "NOT_FOUND"
+    story.later(lives.RETRY.total_seconds())
+    assert story.read() == 0
+    assert (state(story, CORE)[2], len(told)) == ("not_installed", 2)
 
 
 def test_an_answer_without_an_end_is_refused(story: Story, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -224,6 +368,12 @@ def test_the_job_makes_one_reader_once_there_is_a_client(story: Story, monkeypat
 
 KNOWN = lives.Times(at(-50), (at(-50),), ())
 ENDED = lives.Times(at(-50), (at(-50),), (at(-20),))
+AGAIN = lives.Times(at(-50), (at(-50), at(-5)), (at(-20),))
+AT_ONCE = lives.Times(at(-50), (at(-50), at(-20)), (at(-20),))
+"""Closed and reopened within one second."""
+ENDED_NOW = lives.Times(at(-50), (at(-50),), (at(0),))
+"""Closed in the second GitHub was asked in."""
+AT_ONCE_NOW = lives.Times(at(-50), (at(-50), at(0)), (at(0),))
 
 
 @pytest.mark.parametrize(
@@ -247,8 +397,24 @@ ENDED = lives.Times(at(-50), (at(-50),), (at(-20),))
         # one the platform created was known with the time of its registration, and GitHub names the earlier creation
         (KNOWN, (at(-60), at(1), None), ((at(-60),), ()), False),
         (ENDED, (at(-60), at(-20), at(-20)), ((at(-60),), ENDED.closed), False),
+        # reopened as GitHub says: the row still names the end before it, hears of it, and ends it
+        (AGAIN, (at(-50), at(-20), at(-20)), (AGAIN.opened, AGAIN.closed), False),
+        (AGAIN, (at(-50), at(1), None), (AGAIN.opened, AGAIN.closed), False),
+        (AGAIN, (at(-50), at(1), at(1)), (AGAIN.opened, (at(-20), at(1))), False),
         # the row is older than GitHub's answer: it had not heard of the end yet
         (ENDED, (at(-50), at(-30), None), (ENDED.opened, ENDED.closed), False),
+        # closed and reopened within one second, GitHub first: the row still names the end, and then hears of the other
+        (AT_ONCE, (at(-50), at(-20), at(-20)), (AT_ONCE.opened, AT_ONCE.closed), False),
+        (AT_ONCE, (at(-50), at(-20), None), (AT_ONCE.opened, AT_ONCE.closed), False),
+        # the same, the row first: GitHub was asked in that second, and is asked again
+        (ENDED_NOW, (at(-50), at(0), None), (AT_ONCE_NOW.opened, AT_ONCE_NOW.closed), True),
+        (AT_ONCE_NOW, (at(-50), at(0), at(0)), (AT_ONCE_NOW.opened, AT_ONCE_NOW.closed), True),
+        # asked later GitHub knows more: the row had not heard of the end in the second of its last change
+        (ENDED, (at(-50), at(-20), None), (ENDED.opened, ENDED.closed), False),
+        # an event in the second of the read may be missing in the answer
+        (None, (at(-900), at(0), None), ((at(0),), ()), True),
+        (None, (at(0), at(0), None), ((at(0),), ()), False),
+        (ENDED, (at(-50), at(0), at(0)), (ENDED.opened, ENDED.closed), True),
     ],
 )
 def test_the_times_with_what_the_row_says(
@@ -258,6 +424,33 @@ def test_the_times_with_what_the_row_says(
     merged, asks = lives.merged(times, lives.Kept(created, updated, ended, None), NOON)
     assert ((merged.opened, merged.closed), asks) == (found, again)
     assert merged.created_at == created
+
+
+@pytest.mark.parametrize(
+    ("times", "kept", "found"),
+    [
+        (None, (at(-900), at(0), None), ((at(-900),), ())),
+        (None, (at(-900), at(0), at(0)), ((at(-900),), (at(0),))),
+        (KNOWN, (at(-50), at(0), None), (KNOWN.opened, ())),
+        (KNOWN, (at(-60), at(0), at(0)), ((at(-60),), (at(0),))),
+        (ENDED, (at(-50), at(-20), at(-20)), (ENDED.opened, ENDED.closed)),
+        (ENDED, (at(-50), at(-5), None), (AGAIN.opened, AGAIN.closed)),
+        # ended and reopened within one second, with a count of the course between, and ended once more in it
+        (ENDED, (at(-50), at(-20), None), (AT_ONCE.opened, AT_ONCE.closed)),
+        (AT_ONCE, (at(-50), at(-20), None), (AT_ONCE.opened, AT_ONCE.closed)),
+        (AT_ONCE, (at(-50), at(-20), at(-20)), (AT_ONCE.opened, (at(-20), at(-20)))),
+        # the times GitHub named while the repository counted as a whole, before the row heard of the last one
+        (ENDED, (at(-50), at(-30), None), (AT_ONCE.opened, AT_ONCE.closed)),
+        (AGAIN, (at(-50), at(-20), at(-20)), (AGAIN.opened, (at(-20), at(-5)))),
+    ],
+)
+def test_without_github_a_pull_request_is_open_exactly_when_its_row_is(
+    times: lives.Times | None, kept: tuple[datetime, datetime, datetime | None], found: Any
+) -> None:
+    created, updated, ended = kept
+    merged, asks = lives.merged(times, lives.Kept(created, updated, ended, None), None)
+    assert (merged, asks) == (lives.Times(created, *found), False)
+    assert (merged.ended_at is None) == (ended is None)
 
 
 # --- GitHub's answer
@@ -271,7 +464,10 @@ def answer(*events: tuple[str, float], state: str = "OPEN", closed: float | None
         "createdAt": at(-50).isoformat(),
         "updatedAt": at(0).isoformat(),
         "closedAt": None if closed is None else at(closed).isoformat(),
-        "timelineItems": {"nodes": [{"__typename": kind, "createdAt": at(when).isoformat()} for kind, when in events]},
+        "timelineItems": {
+            "pageInfo": {"hasPreviousPage": False, "startCursor": None},
+            "nodes": [{"__typename": kind, "createdAt": at(when).isoformat()} for kind, when in events],
+        },
     }
     info = {"hasNextPage": more, "endCursor": "next" if more else None}
     data = {"repository": {"databaseId": 4242, "pullRequests": {"pageInfo": info, "nodes": [node]}}}
@@ -300,7 +496,7 @@ CLOSED, MERGED, REOPENED = "ClosedEvent", "MergedEvent", "ReopenedEvent"
 def test_the_times_of_githubs_events(events: Any, present: str, closed: float | None, times: Any) -> None:
     [life], cursor = parse_lives(answer(*events, state=present, closed=closed))
     opened, ended = times
-    assert (life.opened, life.closed) == (tuple(map(at, opened)), tuple(map(at, ended)))
+    assert life.spans == (tuple(map(at, opened)), tuple(map(at, ended)))
     assert (life.number, life.title, life.created_at, life.updated_at, cursor) == (
         *(7, "Add the export", at(-50), at(0)),
         None,
