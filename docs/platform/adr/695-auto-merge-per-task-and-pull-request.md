@@ -643,6 +643,7 @@ Then the hub orders the merge at once, with the head and the method in the attem
    The answer tells the task (`tell`): `merged` at its head, each refusal with its code, `stopped` after three refusals, and the reason that holds a head whose reviews are clean (a red check, the gate's red verdict, the migration status, a conflict, a review requesting changes, the text, the merge criteria, a protected path, no merge method).
    While a check of the head still runs and none failed (`checks_running`, `red_checks` false), the gate holds the head, so `checks` and the gate's verdict are `failure` although nothing is red: neither is told then.
    A check that fails is told at once, also while others run, and a head still held when nothing runs any more is told as well.
+   A required workflow that ended without success counts as failed also without a failed check run (`required_red`), and so do runs of required workflows or left-out checks the hub could not read; facts of an older build that do not say so are told.
    The device writes that notice and hands it to the link's live session as a notice of the platform; this builds the notice that §10 point 8 listed as open.
 8. **Ready.**
    A finished pull request often stays a draft (#1195), and a draft is never merged, so its task was never told either.
@@ -1370,6 +1371,7 @@ What comes before `draft` in section 3 (`not_admin`, `not_eligible`, `waits_for`
   A wake names a workgroup and no decision, so a loss in a workgroup that another change announces in that time is not logged, nor is a finding of a process that ends before it logged it; the pages are told in both cases.
   A reason that changes without a decision, such as by a new head or the switch, is no loss (`agent_hub.contexts.linkstates`, "What the event path lost").
 - The hub's own pass writes one audit row per head and reason, also when the reason comes back or the hub restarts: the row of the link keeps the reasons named so far (`noted`), so no decision reads the audit ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 6).
+  The mark `own_base_merge` in `noted` keeps that the head's last attempt ended with the hub's own base merge ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md)) until the next order or a new head.
   A device's report writes another row for a reason the head named before when it follows a refused or outdated attempt or a failed read of the head (`_repeats`): the audit then shows that the wait began again.
   A reason without facts of the head is audited whenever it or its detail changed, as before.
   A wait for the workgroup's constraints (`constraints_unjudged`) counts with its cause: the hub's own pass stores the cause and its repair as a report does, and another cause has a row of its own.

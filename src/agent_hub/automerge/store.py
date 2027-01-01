@@ -84,9 +84,10 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   it stays, for example a pending check that fails) - never while a required light workflow has no run on the
   head and no check but the verdicts on A38 failed (`light_missing`, `red_checks`: the hub has the light checks started
   or waits for them), nor `checks` or the gate's verdict while a check still runs and none failed
-  (`checks_running`: the gate holds the head until they end). An outcome names the head of its attempt, a waiting
-  reason the head of the report's facts. The device hands the notice to the link's live session; the hub never sees
-  its text. A closed task is told nothing. A reason of `FILE_HOLDS` is told only to a device that announced
+  (`checks_running`: the gate holds the head until they end). A required workflow that ended without success is a
+  failure for both, also without a failed check run (`required_red`). An outcome names the head of its attempt, a
+  waiting reason the head of the report's facts. The device hands the notice to the link's live session; the hub
+  never sees its text. A closed task is told nothing. A reason of `FILE_HOLDS` is told only to a device that announced
   `hold.files`; until then it is not marked told.
 - **Outcome pending** (`Link.outcome_pending`, `OUTCOME_PENDING`): the hub ordered an attempt (`merging`) whose outcome
   it has not taken: one the executor carries out (`Link.handed`), or one a hub before WP-29a ordered a device to carry
@@ -448,7 +449,8 @@ class State:
     `reads.READ_REASONS` in it marks that the hub's pass named a hold in its place meanwhile: no report tells or audits
     it a second time.
     `OUTDATED` in it marks that the pass named a reason in place of an order taken back, or the other way round, so the
-    next decision rests on what the last one left (`_taken_back`); its place says with which reason (`_marked`)."""
+    next decision rests on what the last one left (`_taken_back`); its place says with which reason (`_marked`).
+    `OWN_BASE_MERGE` in it marks that the last attempt of this head ended with the hub's own base merge (`_outcome`)."""
 
     def values(self) -> tuple[Any, ...]:
         return (
@@ -977,7 +979,8 @@ def _outcome(decision: Decision, outcome: Outcome, *, ordered: bool = False) -> 
     and then the link starts afresh as `set_link` starts it (`waiting`, no refusals, no facts of an attempt): the
     person's setting applies to the same report's facts. After the hub's own merge of the base (`Outcome.base_taken`)
     the facts of the attempt stay in both cases: a report may still hold the facts of the old head it read before the
-    new one came, and another order of them would end as a refusal of a head nobody refused (`_refused_on`)."""
+    new one came, and another order of them would end as a refusal of a head nobody refused (`_refused_on`). The mark
+    `OWN_BASE_MERGE` keeps that outcome over every reason shown in between (`_ended_as`)."""
     state = decision.state
     if outcome.outcome == MERGED:
         return _merged(decision, outcome, ordered=ordered)
@@ -998,12 +1001,16 @@ def _outcome(decision: Decision, outcome: Outcome, *, ordered: bool = False) -> 
             told_key=state.told_key,
             ordered=state.ordered,
             untold=state.untold,
+            noted=[OWN_BASE_MERGE] if outcome.base_taken else None,
         )
         return False
     if outcome.outcome == "refused" or outcome.code == UNCLEAR:
         return _against_head(decision, state, outcome)
     # outdated: the same facts may be ordered again, unless the hub itself moved the head
-    decision.state = replace(state, state=WAITING, reason="outdated", attempt=None, facts_key=facts_key, method=None)
+    noted = _with(state.noted or [], OWN_BASE_MERGE) if outcome.base_taken else state.noted
+    decision.state = replace(
+        state, state=WAITING, reason="outdated", attempt=None, facts_key=facts_key, method=None, noted=noted
+    )
     decision.events.append(("outdated", outcome.id, "outdated", None))
     return False
 
@@ -1013,6 +1020,10 @@ OUTDATED = "outdated"
 """The reason of an attempt the hub took back or that ended without a word on the head. In `State.noted` it is the mark
 of `name_wait` that the shown reason says something else about an order taken back than the last decision did
 (`_taken_back`); every decision drops it."""
+OWN_BASE_MERGE = "own_base_merge"
+"""The mark in `State.noted` that the last attempt of the head ended with the hub's own base merge (`_outcome`), so the
+link shows `outdated` and no refusal while only the facts of that attempt are there (`_ended_as`). It stays while
+reports without facts show another reason; the next order and a new head drop it."""
 RESUMED = frozenset({*READ_REASONS, REFUSED, OUTDATED})
 """The reasons after which a report names a wait once more, although the head named it before (`_repeats`): the hub
 could not read the head, or an attempt ended, in between."""
@@ -1110,8 +1121,11 @@ def _refused_on(state: State, facts: Facts) -> bool:
 
 def _ended_as(before: State) -> str:
     """The reason a link shows that orders nothing on the facts of its last attempt (`_refused_on`): `refused`, and
-    `outdated` while it waits for the head the hub's own merge of the base made (`_outcome`), which nobody refused. An
-    `outdated` the hub's own pass named says nothing of the attempt (`_marked`)."""
+    `outdated` while it waits for the head the hub's own merge of the base made (`_outcome`), which nobody refused: by
+    the mark `OWN_BASE_MERGE`, or by the shown reason in a row of a hub before that mark. An `outdated` the hub's own
+    pass named says nothing of the attempt (`_marked`)."""
+    if OWN_BASE_MERGE in (before.noted or ()):
+        return OUTDATED
     return OUTDATED if before.reason == OUTDATED and not _marked(before) else REFUSED
 
 
@@ -1208,7 +1222,15 @@ def _facts(
     # every condition holds, `merge_method` among them: GitHub allows the method on the base
     method = method_of(facts)
     decision.state = replace(
-        state, state=MERGING, reason=None, facts_key=facts.facts_key, attempt=attempt, method=method, ordered=attempt
+        state,
+        state=MERGING,
+        reason=None,
+        facts_key=facts.facts_key,
+        attempt=attempt,
+        method=method,
+        ordered=attempt,
+        # the outcome of the attempt before says nothing of this one
+        noted=[key for key in state.noted or () if key != OWN_BASE_MERGE] or None,
     )
     decision.ordered = decision.state
     decision.events.append(("ordered", attempt, None, None))
@@ -1231,14 +1253,18 @@ def _told(reason: str | None, facts: Facts | None, given: Conditions | None = No
     run on the head and no check failed but the verdicts on A38 (`red_checks` false): the hub has the light checks
     started (`dispatch_wanted`) or waits for them, and the gate's verdict or the checks are red only for the missing
     runs, which nobody has to act on. The same while a check still runs (`checks_running`): until it ends, the gate
-    holds the head, which makes `checks` and its own verdict (`guard` of the source `approval`) `failure`. A state that
+    holds the head, which makes `checks` and its own verdict (`guard` of the source `approval`) `failure`. Neither holds
+    once a required workflow ended without success or could not be read (`required_red`), which `red_checks` does not
+    see; facts of an older build that name a running check and not that fact are told. A state that
     is only waited for is never told: `checks`, `guard` and `migrations` only when they are `failure`."""
     if reason not in TOLD or not finished_reviews(facts, given):
         return False
     found = cast(Facts, facts)
     gated = reason == "checks" or (reason == "guard" and found.guard_source == "approval")
-    if found.red_checks is False and (found.light_missing is True or (gated and found.checks_running is True)):
-        return False
+    if found.red_checks is False and found.required_red is not True:
+        only_running = gated and found.checks_running is True and found.required_red is False
+        if found.light_missing is True or only_running:
+            return False
     states = {"checks": found.checks, "guard": found.guard, "migrations": found.migrations}
     return reason not in states or states[reason] == "failure"
 
@@ -1483,7 +1509,9 @@ _BASE_TAKEN = (
     " AND t.request_id = m.id AND t.state = 'sent' AND t.sent_at IS NOT NULL) ELSE false END"
 )
 """Whether the request `m` ended because the hub itself merged the base into its head (`merging.basetake`): the call
-for exactly this request and head was sent, and GitHub did not refuse it. Asked only of a request that ended
+for exactly this request and head was sent, and no refusal of GitHub is known. A call whose answer was lost stays
+`sent`, since GitHub may have carried it out: a person's push after it counts as the hub's base merge too, and the new
+head is decided as every other. Asked only of a request that ended
 `stale_head` (`CASE`): three probes by key, the repository by its name, the pull request by its number and the calls of
 the head by `base_take_once`. A call that was never released for the send (no `sent_at`) moved no head."""
 _EXECUTED_MANY = (

@@ -324,6 +324,7 @@ def same(found: World) -> None:
         hubfacts.MIGRATIONS_SHOWN,  # what a page shows, for no decision
         checks.ROWS,
         checks.RUNNING,
+        checks.REQUIRED_RED,  # the tell's alone, for no decision
         checks.LIFECYCLE_OPEN,
         checks.IGNORED,
         hubfacts.GITHUB_MERGE,

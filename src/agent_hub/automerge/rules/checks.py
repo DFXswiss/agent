@@ -351,8 +351,8 @@ def rows_state(facts: Mapping[str, Any]) -> str:
 RUNNING = "checks_running"
 """The kept fact that a check of the head has no result yet (`running`); absent otherwise. A gate that holds the head
 until its checks are green turns `checks` into `failure` already while they run (`hubfacts._gate_holds`), so only this
-fact tells such a head from one that nothing will turn green (`agent_hub.coordinator.store.wait_of`,
-`agent_hub.automerge.store._told`)."""
+fact tells such a head from one that nothing will turn green (`agent_hub.coordinator.store.wait_of`, and with
+`REQUIRED_RED` `agent_hub.automerge.store._told`)."""
 
 
 def checks_with_rows(state: str, rows: str) -> str:
@@ -387,6 +387,33 @@ def running(
         status_state(status) == "pending" for status in without_rows(statuses) if status["context"] not in verdicts
     )
     return {RUNNING: True} if open_workflows or open_runs or open_statuses else {}
+
+
+REQUIRED_RED = "required_red"
+"""The kept fact whether the required workflows hold the head for good although no single check failed
+(`required_red`). `red_checks` reads the check runs and the statuses alone, so it is false for a workflow that ended
+without success and left no failed check run. Named when true, and as false beside `RUNNING`, where its absence would
+say that an older build did not ask; absent otherwise."""
+
+
+def required_red(
+    workflows: tuple[str, ...],
+    workflow_runs: list[dict[str, Any]] | None,
+    found: Mapping[str, Any],
+    *,
+    ignored: frozenset[int] | None,
+) -> dict[str, Any]:
+    """The fact `REQUIRED_RED` (the hub's own, no copy) beside `found`, the fact `RUNNING` or nothing: a required
+    workflow has completed without success (`workflows_state`: cancelled, timed out, not started by GitHub and so on),
+    or what would say so did not read, the runs of the required workflows or the suites that are left out (`ignored`
+    None). A run that was only skipped checked nothing and is no failure, as `light_missing` says it."""
+    worked = [run for run in workflow_runs or () if not skipped(run)]
+    red = (
+        ignored is None
+        or (bool(workflows) and workflow_runs is None)
+        or any(workflows_state((path,), worked) == "failure" for path in workflows)
+    )
+    return {REQUIRED_RED: red} if red or RUNNING in found else {}
 
 
 LIFECYCLE_OPEN = "lifecycle_open"

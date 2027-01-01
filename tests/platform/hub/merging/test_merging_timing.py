@@ -432,6 +432,52 @@ and 2,000 merged ones of the same base, and 2,000 operations of the task that wo
 still writing."""
 WAITS_SEEDED = {basetake.OCCUPIED: 80, basetake.UNKNOWN: 160, basetake.NOT_SENT: 80, basetake.LOST: 80}
 """The waits for the base of `JOB_VOLUME` by the reason they end with."""
+MOVED = 100
+"""The links of the largest report (`ITEMS_MAX`), each with an ended request whose head the hub's base merge moved."""
+MOVED_TAG = "lpad(n::text, 42, 'S') || 'A'"
+MOVED_ATTEMPT = "md5('moved-' || n)::uuid"
+MOVED_VOLUME = f"""
+INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)
+SELECT c.wg_id, 1, {MOVED_TAG}, c.id, {V7}, %(now)s
+  FROM (SELECT k.id, k.wg_id FROM hub.core_pull_task t JOIN hub.core_repo r ON r.id = t.repo_id
+  JOIN hub.task k ON k.id = t.task_id
+  WHERE r.org_id = %(org)s AND r.full_name = 'dfxswiss/agent' AND t.number = 500 LIMIT 1) c,
+  generate_series(1, 20000) n;
+INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, head_key, facts_key, attempt, ordered, handed, method,
+  refusals, updated_at)
+SELECT %(wg)s, 1, {MOVED_TAG}, 'merging', repeat('A', 43), repeat('A', 43), {MOVED_ATTEMPT}, {MOVED_ATTEMPT},
+  {MOVED_ATTEMPT}, 'merge', 0, %(now)s FROM generate_series(1, {MOVED}) n;
+INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, refusals, updated_at)
+SELECT %(wg)s, 1, {MOVED_TAG}, 'waiting', 'checks', 0, %(now)s FROM generate_series({MOVED} + 1, 20000) n;
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, policy_version,
+  idempotency_key, state, reason, created_at, updated_at, ended_at)
+SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/agent', 600 + n, 'develop', repeat('b', 40), 'hub', 'auto_merge', 'v1',
+  'auto-' || {MOVED_ATTEMPT}::text, 'refused', 'stale_head', %(now)s, %(now)s, %(now)s
+  FROM generate_series(1, {MOVED}) n;
+INSERT INTO hub.base_take (id, org_id, pull_id, request_id, repo, number, base, head_sha, base_tip, merge_base, common,
+  own, round, state, taken_at, held_until, sent_at)
+SELECT {V7}, %(org)s, p.id, m.id, m.repo, m.number, 'develop', m.head_sha, repeat('d', 40), repeat('e', 40),
+  ARRAY['src/a.py'], ARRAY['src/a.py'], 1, 'sent', %(now)s::timestamptz - interval '2 hours',
+  %(now)s::timestamptz - interval '90 minutes', %(now)s::timestamptz - interval '2 hours'
+  FROM hub.merge_request m JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo
+  JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = m.number
+  WHERE m.org_id = %(org)s AND m.repo = 'dfxswiss/agent' AND m.reason = 'stale_head';
+INSERT INTO hub.base_take (id, org_id, pull_id, request_id, repo, number, base, head_sha, base_tip, merge_base, common,
+  own, round, state, taken_at, held_until, sent_at)
+SELECT {V7}, %(org)s, p.id, {V7}, 'dfxswiss/agent', p.number, 'develop', lpad(to_hex(n), 40, '0'), repeat('d', 40),
+  repeat('e', 40), ARRAY['src/a.py'], ARRAY['src/a.py'], 1, 'sent', %(now)s::timestamptz - interval '1 day',
+  %(now)s::timestamptz - interval '23 hours', %(now)s::timestamptz - interval '1 day'
+  FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id, generate_series(1, 20) n
+  WHERE r.org_id = %(org)s AND r.full_name = 'dfxswiss/agent' AND p.number > 500;
+ANALYZE hub.pr_link;
+ANALYZE hub.auto_merge_state;
+ANALYZE hub.merge_request;
+ANALYZE hub.base_take
+"""
+"""On top of `JOB_VOLUME`: 20,000 links with their state, the first `MOVED` with a handed attempt whose request ended
+`stale_head` after the hub's own base merge (pull requests 601 to 700), the longest path of
+`automerge.store._BASE_TAKEN`, and 10,000 older base merges of other heads, 20 of each of the pull requests 501 to
+1000."""
 MEASURED_REQUEST = "01a28a0c-0000-7000-8000-0000000005aa"
 RUNNING_REQUEST = "01a28f29-0000-7000-8000-0000000005ab"
 """A running request (its claim ID is its own ID): the executor's refusal with every blocker is measured on it
@@ -501,6 +547,37 @@ def _base_waits_found(connection: psycopg.Connection[Any], ran_out: datetime, ke
     assert state[7] is not None, state  # the newest merge into the base
 
 
+def _moved_reads(pool: Any, owner: psycopg.Connection[Any], wg: Any) -> dict[str, list[float]]:
+    """Auto-merge's two reads of the executor's requests over `MOVED_VOLUME` (ADR-1660 section 3): every link of a
+    report of `MOVED` links in one statement, and a single attempt, each where the requests ended `stale_head` and the
+    hub's own base merge explains it, and the report also without a state. In the setting the report's transaction
+    has, which reads its links first (`store.links`, `store.NO_JIT`)."""
+    found = owner.execute(
+        "SELECT tag, attempt FROM hub.auto_merge_state WHERE wg_id = %s AND state = 'merging' ORDER BY tag", (wg,)
+    ).fetchall()
+    assert len(found) == MOVED
+    asked = {"wgs": [wg] * MOVED, "epochs": [1] * MOVED, "tags": [row[0] for row in found]}
+    unknown = {**asked, "tags": [f"{index:02d}" + "M" * 41 for index in range(MOVED)]}
+    reads: dict[str, tuple[str, Any, int]] = {
+        "automerge.store._EXECUTED_MANY": (automerge_store._EXECUTED_MANY, unknown, 0),
+        "automerge.store._EXECUTED_MANY (100 ended stale_head)": (automerge_store._EXECUTED_MANY, asked, MOVED),
+        "automerge.store._EXECUTED (ended stale_head)": (automerge_store._EXECUTED, (wg, f"auto-{found[0][1]}"), 1),
+    }
+    measured: dict[str, list[float]] = {}
+    with pool.connection() as connection, connection.transaction():
+        connection.execute(automerge_store.NO_JIT, (True,))
+        for name, (statement, params, count) in reads.items():
+            durations: list[float] = []
+            for _ in range(JOB_CALLS):
+                started = time.perf_counter()
+                rows = connection.execute(statement, params).fetchall()
+                durations.append(time.perf_counter() - started)
+                assert [tuple(row[-4:]) for row in rows] == [("refused", "stale_head", False, True)] * count
+            measured[name] = durations
+            print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
+    return measured
+
+
 @pytest.mark.timing
 def test_every_statement_of_the_executors_job_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -508,8 +585,8 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
     """ADR-1191 section 6 for the job `merging.execute` (outside every request, held to the same bound): the expired
     leases, the bases of a pass, the next request of a base under its lock and the assessor's read (ADR-1688); and the
     statements auto-merge's hand-over adds to the device report `POST /v1/device/pr-watch` (ADR-1660 section 3): the
-    executor's request of an attempt, alone and for every link of a report, the two stops, the lock timeout's two
-    statements, the freeze and the live
+    executor's request of an attempt, alone and for every link of a report, also where each of them ended after the
+    hub's own base merge (`_moved_reads`), the two stops, the lock timeout's two statements, the freeze and the live
     requests on the report's pull requests, both once per report and organization (`Link.handed` is read with
     the link's state, the repository and base of the link's pull request with its kept facts, no statement of their
     own), each of `JOB_CALLS` calls below the maximum on the volume of `VOLUME` and `JOB_VOLUME`; and the assessor's
@@ -521,9 +598,10 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
     values["running"] = RUNNING_REQUEST
     values["expired"] = EXPIRED_REQUEST
     values["waiting"] = WAITING_REQUEST
-    for statement in JOB_VOLUME.split(";"):
+    for statement in (*JOB_VOLUME.split(";"), *MOVED_VOLUME.split(";")):
         owner.execute(statement, values if "%(" in statement else None)
-    filled = ("hub.core_pull_facts", "hub.core_check", "hub.gh_pull", "hub.pull_record_pull")
+    filled = ("hub.core_pull_facts", "hub.core_check", "hub.gh_pull", "hub.pull_record_pull", "hub.pr_link",
+              "hub.auto_merge_state")  # fmt: skip
     quiet(migrated_db, *SEEDED, *filled, "hub.core_branch", "hub.base_take", "hub.operation")
     now = hub.clock()
     ran_out = now - timedelta(seconds=basetake.HELD_SECONDS)
@@ -650,17 +728,8 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
             ("refused", "assessment_failed", BLOCKERS, now, now, RUNNING_REQUEST, RUNNING_REQUEST),
         ),
         # the device report's read of auto-merge's hand-over (ADR-1660 section 3): the executor's request of an
-        # attempt by its key
+        # attempt by its key; the same for every link of a report at once (`prefetch`) is measured by `_moved_reads`
         "automerge.store._EXECUTED": (automerge_store._EXECUTED, (scene_.wg, "auto-" + str(uuid7()))),
-        # the same for every link of a report of `ITEMS_MAX` links at once (`prefetch`)
-        "automerge.store._EXECUTED_MANY": (
-            automerge_store._EXECUTED_MANY,
-            {
-                "wgs": [scene_.wg] * 100,
-                "epochs": [1] * 100,
-                "tags": [f"{index:02d}" + "M" * 41 for index in range(100)],
-            },
-        ),
         # the report's stops of a handed attempt (`_stopped`) and the hand-over's lock timeout (`_hand_over`)
         "automerge.store._STOP_QUEUED": (automerge_store._STOP_QUEUED, stop),
         "automerge.store._STOP_LIVE": (automerge_store._STOP_LIVE, stop),
@@ -698,6 +767,7 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
             measured[name] = durations
             print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     measured.update(_decided_reads(hub.pool, owner, org, scene_.admin.id))
+    measured.update(_moved_reads(hub.pool, owner, scene_.wg))
     with hub.pool.connection() as connection:  # the measured read found the request it is measured on
         assert connection.execute(merge_engine._ROW, (MEASURED_REQUEST,)).fetchone() is not None
         # the reader's row (open in `VOLUME`) was found with the mirror's commit, outside the core the merged row

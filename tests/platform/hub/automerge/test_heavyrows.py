@@ -24,6 +24,7 @@ from agent_hub.operations import readying
 from agent_hub.prflow import facts as prflow_facts
 from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform import dispatch_status
+from tests.platform.hub.automerge import test_decision as decisions
 from tests.platform.hub.automerge.test_hubfacts_build import (
     CONFIG,
     HEAD,
@@ -37,6 +38,7 @@ from tests.platform.hub.automerge.test_hubfacts_build import (
     run_,
     world,
 )
+from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.coordinator import test_machine as machines
 
 __all__ = ["rules"]
@@ -890,3 +892,73 @@ def test_what_runs() -> None:
     quiet = [{"context": "v", "state": "pending"}, {"context": checks.HEAVY_ROWS, "state": "pending"}]
     assert not found(workflows=[done], statuses=quiet)
     assert checks.running(("w",), None, [], [], verdicts=frozenset(), ignored=None) == {}
+
+
+def test_what_ended_red_without_a_failed_check() -> None:
+    def found(runs: Any, *, paths: tuple[str, ...] = ("w",), going: bool = True, unread: bool = False) -> Any:
+        ignored = None if unread else frozenset[int]()
+        named = checks.required_red(paths, runs, {checks.RUNNING: True} if going else {}, ignored=ignored)
+        return named.get(checks.REQUIRED_RED)
+
+    def ended(conclusion: str | None, number: int = 1) -> dict[str, Any]:
+        status = "in_progress" if conclusion is None else "completed"
+        return {"path": "w", "status": status, "conclusion": conclusion, "order": ("2026-12-15T10:00:00Z", number)}
+
+    for conclusion in ("failure", "cancelled", "timed_out", "startup_failure", "action_required"):
+        assert (found([ended(conclusion)]), found([ended(conclusion)], going=False)) == (True, True), conclusion
+        assert found([ended(conclusion), ended("success", 2)]) is False  # a newer run replaced it
+        assert found([ended(conclusion), ended(None, 2)]) is False
+        assert found([ended(conclusion), ended("skipped", 2)]) is True
+    for runs in ([], [ended(None)], [ended("success")], [ended("skipped")]):
+        assert (found(runs), found(runs, going=False)) == (False, None), runs  # named only beside a running check
+    assert (found(None), found(None, going=False)) == (True, True)  # the runs did not read
+    assert (found(None, paths=()), found(None, paths=(), unread=True)) == (False, True)
+
+
+def beside_a_running_check(conclusion: str | None) -> dict[str, Any]:
+    """The facts the real build gives of the checks of a head whose required workflow ended with `conclusion` (None: it
+    runs) and left no failed check run, while another check runs."""
+    read = running("in_progress" if conclusion is None else "completed")
+    read.answers[RUNS]["workflow_runs"][0]["conclusion"] = conclusion
+    read.answers[LIGHT] = {"check_runs": [run_("other", cast(Any, None), status="in_progress", ident=12)]}
+    found = built(read, asked=False)
+    assert (found["checks"], found["red_checks"], found[checks.RUNNING]) == ("failure", False, True)
+    named = ("checks", "red_checks", "light_missing", checks.RUNNING, checks.REQUIRED_RED)
+    return {name: found[name] for name in named if name in found}
+
+
+@pytest.mark.usefixtures("light_rule")
+@pytest.mark.parametrize("conclusion", ["cancelled", "timed_out", "startup_failure"])
+def test_a_required_workflow_that_ended_red_is_told_once_while_another_check_runs(
+    checkpoints: Checkpoints, conclusion: str
+) -> None:
+    """Red on the old state (#5203): no check run failed, so the task was told nothing while the other check ran."""
+    decisions.ready(checkpoints)
+    found = decisions.facts(**beside_a_running_check(conclusion))
+    first, again = (decisions.full(checkpoints, decisions.merge_item(found))[0] for _ in range(2))
+    assert (first["state"], first["reason"]) == ("waiting", "checks")
+    assert first["tell"] == {"event": "waiting", "reason": "checks", "code": None, "head_key": decisions.HEAD}
+    assert again["tell"] is None
+
+
+@pytest.mark.usefixtures("light_rule")
+def test_checks_that_only_run_are_not_told(checkpoints: Checkpoints) -> None:
+    """The same head while its required workflow runs as well: the gate holds it, and nothing is red."""
+    decisions.ready(checkpoints)
+    found = decisions.facts(**beside_a_running_check(None))
+    for _ in range(2):
+        [answer] = decisions.full(checkpoints, decisions.merge_item(found))
+        assert (answer["state"], answer["reason"], answer["tell"]) == ("waiting", "checks", None)
+
+
+@pytest.mark.usefixtures("rules")
+def test_what_ended_red_is_no_part_of_the_facts_key() -> None:
+    """Attempts are ordered by the key, so the same facts stay the same attempt whether or not the build names it."""
+    facts = built(world(), asked=False)
+    assert checks.REQUIRED_RED not in facts
+    found = [
+        hubfacts.facts_of(hubfacts.Kept(UUID(int=1), NUMBER, HEAD, {**facts, **more}, True, ()), Conditions())
+        for more in ({}, {checks.REQUIRED_RED: False}, {checks.REQUIRED_RED: True})
+    ]
+    assert [one.required_red for one in found] == [None, False, True]
+    assert len({one.facts_key for one in found}) == 1

@@ -14,11 +14,12 @@ once for all of them (`jobs._granted`). It compares with nothing the job saw bef
 passes is detected or needed. The run clears the facts key of exactly the states that wait with the key of their own
 last attempt (`State.ordered`) whose request the executor refused with `workflows_permission_missing` before that
 verification of its account, in a repository of that account - whatever reason a report shows meanwhile (a check that
-runs, an unread report): a waiting state keeps a facts key only after a refusal (`store._against_head`), and any facts
-of the same head would otherwise put it back to `refused` for good (`store._facts`). It is the effect an `outdated`
-attempt has (`store._outcome`): the next decision of the link orders again on the facts it has then. A link still
-`merging` on such a request (the hub's decision has not taken the refusal over yet) is reported (`Run.transit`); the
-next pass finds it waiting. Nothing else is touched: no other refusal, no attempt that is open or handed over (its
+runs, an unread report): a waiting state keeps a facts key only after a refusal (`store._against_head`) or after the
+hub's own base merge (`store._outcome`, whose request ended `stale_head` and so never matches here), and after a refusal
+any facts of the same head would otherwise put it back to `refused` for good (`store._facts`). It is the effect an
+`outdated` attempt has (`store._outcome`): the next decision of the link orders again on the facts it has then. A link
+still `merging` on such a request (the hub's decision has not taken the refusal over yet) is reported (`Run.transit`);
+the next pass finds it waiting. Nothing else is touched: no other refusal, no attempt that is open or handed over (its
 request stays in the queue), no stopped link, no facts key of any other state, no request a person made (origin `api`)
 and no request of the merge coordinator (origin `coordinator`).
 The states wait so only where the hub watches the grant (`merging.policy.grant_watched`: the executor writes through

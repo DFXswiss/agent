@@ -343,6 +343,10 @@ class Facts:
     checks_running: bool = False
     """A check of the head has no result yet (`rules.checks.RUNNING`): asked only by whether the task is told of a
     reason (`store._told`), by no condition; false in the facts of a build that does not name it."""
+    required_red: bool | None = None
+    """A required workflow ended without success, or what says so did not read (`rules.checks.REQUIRED_RED`): asked
+    only beside `checks_running` and `light_missing` by whether the task is told (`store._told`), by no condition; None
+    where the build does not name it."""
     conflict: bool = False
     """The reader's row shows a conflict with the base (`reads.Read.conflict`): shown only, as the reason `CONFLICT` of
     a held draft (`draft_reason`), and asked by no decision - a draft's `mergeable` is never true, conflict or not."""

@@ -641,8 +641,9 @@ def test_the_shown_reason_changes_no_decision() -> None:
             assert (shown == "draft") is ready_wanted(facts, given, NOW, first), facts
             assert shown == "draft" or shown in DRAFT_NAMED, facts
             assert _decisions(facts, given) == _decisions(replace(facts, light_open=not facts.light_open), given)
-            running = replace(facts, checks_running=True)  # only the tell reads it (`store._told`)
-            assert (_decisions(running, given), draft_reason(running, given, NOW)) == (_decisions(facts, given), shown)
+            for red in (None, False, True):  # only the tell reads these two (`store._told`)
+                told = replace(facts, checks_running=True, required_red=red)
+                assert (_decisions(told, given), draft_reason(told, given, NOW)) == (_decisions(facts, given), shown)
             unread = replace(facts, rows_unread=True)
             assert _decisions(facts, given) == _decisions(unread, given)
             unread_shown = draft_reason(unread, given, NOW)

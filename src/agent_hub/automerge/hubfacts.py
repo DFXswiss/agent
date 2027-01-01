@@ -2659,8 +2659,9 @@ async def _check_facts(
     state of the rows of the heavy runs, by the run that judged them where the head owes that (`heavyrows`,
     `verified_rows` the organization's setting), `checks.LIGHT_ALONE` while it is not green,
     `leftovers.KEY`, the heavy checks of the base, where there are any (`_heavy`),
-    and `checks.RUNNING` while a check has no result; with `triage` (module docstring, "Triage") also `triage`, the
-    view of the red checks the coordinator and the planner decide on
+    `checks.RUNNING` while a check has no result and `checks.REQUIRED_RED`, whether a required workflow ended without
+    success or what says so did not read, when it is so or a check runs; with `triage` (module docstring, "Triage")
+    also `triage`, the view of the red checks the coordinator and the planner decide on
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
     merge_sha = pull.get("merge_commit_sha")
     other = merge_sha if isinstance(merge_sha, str) and SHA_RE.fullmatch(merge_sha) else head
@@ -2730,9 +2731,11 @@ async def _check_facts(
         if left.ignored is not None:
             checks_fact = checks.checks_with(checks.ran_state(*both, verdicts | {MIGRATIONS}, left.ignored), required)
             checks_fact = checks.checks_with_rows(checks_fact, rows)
+        going = checks.running(workflows, runs, *both, verdicts=verdicts | {MIGRATIONS}, ignored=left.ignored)
         alone = {
             **checks.light_alone(*both, verdicts, left.ignored, required, leave_out=verdicts | {MIGRATIONS}, rows=rows),
-            **checks.running(workflows, runs, *both, verdicts=verdicts | {MIGRATIONS}, ignored=left.ignored),
+            **going,
+            **checks.required_red(workflows, runs, going, ignored=left.ignored),
         }
         details = check_details.with_passed(
             {
@@ -2982,11 +2985,11 @@ async def _gate_holds(
 ) -> None:  # fmt: skip
     """`checks` - and `checks` of the fact `triage` where the build wrote it - are `failure` where auto-merge's gate
     rules hold the head (`build`), also while a check of it runs: `checks.RUNNING` tells such a head from one nothing
-    turns green. While the rows of the heavy runs are not green (`checks.LIGHT_ALONE`), the gate is red for them
-    already, so that fact and `triage`, which both leave them out, follow the light-check rule alone. The light-check
-    rule gets the workflow of the control check the hub judges (`database_notice.CHECK`) only where the merge rule
-    selects it for the repository (`judged`, `mergerules.noticing`), so a rule of another form (a test's) is asked as
-    before."""
+    turns green, unless a required workflow ended red beside it (`checks.REQUIRED_RED`). While the rows of the heavy
+    runs are not green (`checks.LIGHT_ALONE`), the gate is red for them already, so that fact and `triage`, which both
+    leave them out, follow the light-check rule alone. The light-check rule gets the workflow of the control
+    check the hub judges (`database_notice.CHECK`) only where the merge rule selects it for the repository (`judged`,
+    `mergerules.noticing`), so a rule of another form (a test's) is asked as before."""
     login = MERGE_GATE.get(repo.lower())
     if login is None:
         # a repository the hub does not gate (`MERGE_GATE`): the gate holds nothing, as on a device without `merge_gate`
@@ -5682,6 +5685,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
         checks.LIGHT_ALONE,
         checks.ROWS,
         checks.RUNNING,
+        checks.REQUIRED_RED,
         GITHUB_MERGE,
         holds.AFTER_PULLS,
         mergerules.KEY,
@@ -5735,5 +5739,6 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
             "rows_unread": rows == "pending",  # shown only, so no part of the key
             "light_open": light_open(found.facts),  # shown only, so no part of the key
             "checks_running": found.facts.get(checks.RUNNING) is True,  # the tell's alone, so no part of the key
+            "required_red": found.facts.get(checks.REQUIRED_RED),  # the tell's alone as well
         }
     )

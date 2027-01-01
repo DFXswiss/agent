@@ -503,7 +503,9 @@ What existed before this decision:
 - **No model turn**: the new head ends the old request `stale_head`, which tells nobody, and the guard of open pull requests leaves the pull request alone meanwhile ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 11).
   For auto-merge that end is no refusal where the hub sent its call for exactly this request and head (the row `sent` with `sent_at`; `automerge.store._BASE_TAKEN`): the attempt is `outdated`, no refusal is counted, and the new head is decided as every other.
   The old head is not ordered again, also by a report that read its facts before the new head came.
-  Every other `stale_head`, for example after a person's push or a call GitHub refused, still refuses the head and tells the task.
+  That end stays kept with the link (the mark `own_base_merge` in `noted`), so a report without facts in between never turns it into a refusal.
+  A call whose answer was lost stays `sent`, since GitHub may have carried it out, so a person's push after it counts as the hub's base merge as well.
+  Every other `stale_head`, for example after a person's push without such a call or after a call GitHub refused, still refuses the head and tells the task.
 - **Audit**: each base merge is a row `pr.merge_request` with its reason, the head, the base tip and its count (`head_sha`, `base_tip`, `base_round`).
 
   | Reason | The request | What the hub does |

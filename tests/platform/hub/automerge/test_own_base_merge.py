@@ -157,7 +157,8 @@ HELD: dict[str, dict[str, Any]] = {
 def running(checkpoints: Checkpoints, reason: str) -> dict[str, Any]:
     """The head of the hub's own base merge while its light checks run: shown, and told by no report. Its facts."""
     moved(checkpoints, handed(checkpoints))
-    found = facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, checks_running=True, **HELD[reason])
+    going = {"checks_running": True, "required_red": False}
+    found = facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, **going, **HELD[reason])
     finished(checkpoints, found)
     assert hub_pass(checkpoints) == 0
     for _ in range(2):
@@ -183,7 +184,7 @@ def test_a_check_that_fails_while_others_run_is_told_once(checkpoints: Checkpoin
 def test_a_head_still_held_when_nothing_runs_any_more_is_told_once(checkpoints: Checkpoints, reason: str) -> None:
     """The facts differ in the running check alone, which is no part of the facts key."""
     found = running(checkpoints, reason)
-    del found["checks_running"]
+    del found["checks_running"], found["required_red"]
     finished(checkpoints, found)
     assert [reported(checkpoints)["tell"] for _ in range(2)] == [told(reason), None]
 
@@ -216,6 +217,53 @@ def test_the_old_head_is_not_ordered_again_while_its_facts_are_still_there(
     hubdecide.WAITING.clear()
     assert hub_pass(checkpoints) == 1
     assert requests(checkpoints) == 2
+
+
+def without_facts(checkpoints: Checkpoints) -> Any:
+    """The `auto_merge` answer of a report while the hub's facts of the head are too old to decide on."""
+    checkpoints.outbox.desk.execute("UPDATE hub.core_pull_facts SET built_at = built_at - interval '1 day'")
+    return reported(checkpoints)
+
+
+@pytest.mark.parametrize("restarted", [False, True], ids=["as it is", "after a person's setting"])
+def test_a_report_without_facts_in_between_makes_no_refusal_of_the_hubs_own_base_merge(
+    checkpoints: Checkpoints, *, restarted: bool
+) -> None:
+    """Red on the old state (#5203): the report without facts replaced the shown `outdated`, and once the old facts were
+    back the link showed `refused` although nobody refused the head. By the hub's pass and by a report."""
+    moved(checkpoints, handed(checkpoints))
+    checkpoints.outbox.desk.execute("UPDATE hub.auto_merge_state SET restarted = %s WHERE tag = %s", restarted, TAG)
+    assert hub_pass(checkpoints) == 0
+    assert state_of(checkpoints)[:2] == ("waiting", "outdated")
+    for by_the_pass in (False, True):
+        between = without_facts(checkpoints)
+        assert between["state"] == "waiting"
+        assert between["reason"] not in ("outdated", "refused")
+        finished(checkpoints, facts())
+        if by_the_pass:
+            hubdecide.WAITING.clear()
+            assert hub_pass(checkpoints) == 0
+        else:
+            full(checkpoints, merge_item(facts()))
+        assert state_of(checkpoints)[:3] == ("waiting", "outdated", False)
+    assert (requests(checkpoints), counted(checkpoints)) == (1, 0)
+    assert "refused" not in [name for name, *_rest in events(checkpoints)]
+
+
+def test_a_refusal_after_the_hubs_own_base_merge_is_one(checkpoints: Checkpoints) -> None:
+    """New facts of the same head order it again; a refusal of that attempt is shown as one, also after a report
+    without facts: the outcome of the attempt before says nothing of it."""
+    moved(checkpoints, handed(checkpoints))
+    assert hub_pass(checkpoints) == 0
+    finished(checkpoints, facts(facts_key=OTHER_FACTS))
+    hubdecide.WAITING.clear()
+    assert hub_pass(checkpoints) == 1
+    end(checkpoints, live(checkpoints), "refused", "github_refused")
+    hubdecide.WAITING.clear()
+    assert hub_pass(checkpoints) == 0
+    without_facts(checkpoints)
+    full(checkpoints, merge_item(facts(facts_key=OTHER_FACTS)))
+    assert (state_of(checkpoints)[:2], counted(checkpoints)) == (("waiting", "refused"), 1)
 
 
 @pytest.mark.parametrize(

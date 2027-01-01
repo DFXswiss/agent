@@ -2046,6 +2046,13 @@ def test_the_report_of_an_older_device_is_taken_and_held(checkpoints: Checkpoint
         ({"guard": "failure", "guard_source": "status", "checks_running": True}, "guard"),
         ({"migrations": "failure", "checks_running": True}, "migrations"),
         ({"mergeable": False, "checks_running": True}, "not_mergeable"),
+        # the facts of an older build name a running check and not whether a required workflow ended red
+        ({"checks": "failure", "checks_running": True}, "checks"),
+        ({"checks": "failure", "checks_running": True, "required_red": True}, "checks"),
+        (
+            {"guard": "failure", "guard_source": "approval", "checks_running": True, "required_red": True},
+            "guard",
+        ),
     ],
 )
 def test_a_finished_head_that_cannot_be_merged_is_told_once(
@@ -2074,6 +2081,9 @@ def test_a_finished_head_that_cannot_be_merged_is_told_once(
         {"review2": "missing", "checks": "failure"},  # not finished: the reviews are not clean
         {"review1": "missing", "mergeable": False},
         {"draft": True, "draft_hold": "held"},  # a person holds the draft: nothing is ordered or told
+        {"checks": "failure", "checks_running": True, "required_red": False},  # the gate holds the head meanwhile
+        {"guard": "failure", "guard_source": "approval", "checks_running": True, "required_red": False},
+        {"checks": "failure", "light_missing": True},  # the hub has the light checks started
     ],
 )
 def test_what_is_not_told(checkpoints: Checkpoints, changes: dict[str, Any]) -> None:
