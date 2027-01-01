@@ -580,12 +580,15 @@ The mirror's TLS key is the one deliberate exception to "no secret on disk", bec
 - That only root can write the directory, and how the key is made, is built by the companion change of the infrastructure repository.
 - It is not backed up and never copied: a rebuild of the VM makes a new key and gets a new certificate.
   The rebuild does not revoke the old certificate.
-- Whoever holds the key and can pose as the mirror in the local network receives the runners' bearer tickets until the certificate ends, each good at the real mirror for the one repository it names and for at most 300 s.
+- Whoever holds the key and can pose as the mirror in the local network receives the runners' bearer tickets until the certificate ends, each good at the real mirror for the one repository it names and for at most 330 s (next paragraph).
   Contents cannot be forged that way: the runner takes only objects that have the IDs it asked for.
   After a theft have the old certificate revoked where it was issued, and remove `AGENT_HUB_GIT_MIRROR_ORIGIN` until the mirror has a new name or the old certificate has ended, because the runner does not ask whether a certificate was revoked.
 
 Rollback: remove `AGENT_HUB_GIT_MIRROR_ORIGIN` and restart the hub.
-Tickets already given end within 300 seconds.
+From then on the hub gives no ticket and sends no signal.
+A ticket already given is taken by the mirror for up to 330 seconds after it was given: the hub signs a read ticket for 300 seconds (`FETCH_S` of `agent_hub.gitmirror.ticket`), and the mirror takes one until 30 seconds after its end, its allowance for a difference between the two clocks (`SKEW_SECONDS` of `agent_gitmirror.ticket`).
+So wait 330 seconds after the restart before you count on no device reading from the mirror; a read that began before goes on to its end.
+The mirror's service itself runs on and keeps fetching from GitHub until it is stopped.
 
 How to read whether it works:
 
