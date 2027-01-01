@@ -359,7 +359,7 @@ class _Meaning:
             number = max(named)[0] if named else self._own_at(step)
             if step.head:
                 self.own = (step.at, number)
-        meant =[key for key in self.numbers.get(number, ()) if key[1] <= step.at]
+        meant = [key for key in self.numbers.get(number, ()) if key[1] <= step.at]
         if len(meant) > 1 and step.head:
             of_head = [key for key in meant if key in named] or [key for key in meant if key in self.outside]
             return of_head or meant

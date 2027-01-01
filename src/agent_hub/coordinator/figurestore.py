@@ -196,8 +196,9 @@ _CHECKS = (
     "SELECT k.name, k.conclusion, COALESCE(k.started_at, k.updated_at), COALESCE(k.completed_at, CASE WHEN k.status ="
     " 'completed' THEN COALESCE(k.updated_at, k.started_at) END), CASE WHEN k.workflow <> '' THEN k.workflow"
     f" WHEN k.kind = 'status' THEN {_NO_WORKFLOW} ELSE COALESCE((SELECT {_WORKFLOW} FROM hub.gh_check_run c"
-    " WHERE c.id = k.github_id AND c.owner = %s), '') END, k.github_id, k.kind, k.id FROM hub.core_check k WHERE k.repo_id = %s"
-    " AND k.head_sha = %s AND (k.kind = 'check_run' OR (k.kind = 'status' AND k.name <> ALL(%s))) LIMIT %s"
+    " WHERE c.id = k.github_id AND c.owner = %s), '') END, k.github_id, k.kind, k.id FROM hub.core_check k"
+    " WHERE k.repo_id = %s AND k.head_sha = %s AND (k.kind = 'check_run' OR (k.kind = 'status' AND k.name <> ALL(%s)))"
+    " LIMIT %s"
 )
 """The check runs and the commit statuses of a head without the hub's own (`HUB_STATUSES`). A status has no time of its
 completion: its last update is it. A run the hub learned of by a delivery may name no workflow: the mirror tells it,
