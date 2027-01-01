@@ -214,7 +214,10 @@ The App stays the organization's, and the provider goes on serving one organizat
   The provider asks the record again before each of them, and a refusal, a failure, any other write of the client or the finished text ends the authorization.
   It asks for the repository of the token's key and refuses a client that names another one by then, and the record names no refresh of a run that ended 72 hours ago or more.
   Amended on 2026-12-31 (#4689): when a client begins to finish a refresh, refused or not, it loses every ID GitHub gave it before, the commit it made among them.
-  So afterwards the same client can neither move the branch nor write a text, until it starts anew with its reads and a new commit.
+  So afterwards the same client can neither move the branch nor write a text, until it reads anew.
+  The two come back apart (corrected on 2026-12-31, #4828): the text needs one new read of the list of the open pull requests, which names the open pull request of the branch again, and no new commit; the read of that single pull request gives nothing back.
+  The branch needs the heads read anew, a new tree and a new commit that GitHub verified, so a commit from before the recovery never reaches it.
+  Amended on 2027-01-01 (#4828): when GitHub answers one of the two writes with `401`, the provider asks the record once more after it has the new token, and repeats the write only when the refresh is still pending.
   For every operation the key of the token alone says which repository a client reaches, on each request and when the token is renewed; the name a client carries decides nothing.
 
 ### 4. Protected ref updates

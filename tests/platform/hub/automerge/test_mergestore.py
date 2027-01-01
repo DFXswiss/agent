@@ -272,6 +272,8 @@ def test_a_repository_that_becomes_a_core_repository_shows_with_the_list(
     result = sync.sync_repos(context)
     assert result is not None
     assert result.turned == (OTHER,)
+    assert [str(org) for org in told] == [str(desk.org)]  # its branch is listed
+    told.clear()
     page.run()
     assert (page.shown(), [str(org) for org in told]) == (("org", True), [str(desk.org)])
     sync.sync_repos(context)

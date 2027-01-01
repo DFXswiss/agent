@@ -165,6 +165,9 @@ NOT_PULL_REQUEST_NAMES = frozenset(
         "pulls",
         # the count of the heads there whose pull request the hub does not know, beside those numbers: it names none
         "pulls_unnamed",
+        # how many those numbers are, kept beside them: it names none (migration
+        # 20270101073000_core_branch_stored_figures)
+        "pulls_total",
         # the index of the acts of a person on GitHub by their pull request, of a listed core repository, whose pull
         # requests the hub keeps in the clear (ADR-1137, ADR-3726, migration 20261228123000_person_acts), or of one the
         # person named themselves (`person_pull` above)
@@ -281,6 +284,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("community_reader_member",),
             ("community_reader_posted",),
             ("community_reader_removed",),
+            # how many pull requests are in question for a red branch and how many checks are red on it (KONZEPT E-101,
+            # migration 20270101073000_core_branch_stored_figures)
+            ("core_branch_red_cause_pulls_total",),
+            ("core_branch_red_checks_total",),
             # the writes of the heads of a branch back to its creation (ADR-695 addendum of 2026-12-29, migration
             # 20261229120000_owner_head_writes)
             # the current line of a default branch (migration 20261229214500_core_default_head_confirmed)
@@ -858,6 +865,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "release_own_conditions_total",
         "core_pull_decision_blockers_total",  # migration 20261229125830_decision_blockers_total
         "core_pull_overview_size",  # migration 20261231082400_pull_overview_size
+        "core_branch_red_checks_total",  # migration 20270101073000_core_branch_stored_figures
+        "core_branch_red_cause_pulls_total",
         "core_pull_merge_state",  # migration 20261231145500_core_pull_merge_state
         "renewal_handover_proof",  # migration 20261229090300_renewal_proof
         "core_head_chain",  # migration 20261229120000_owner_head_writes

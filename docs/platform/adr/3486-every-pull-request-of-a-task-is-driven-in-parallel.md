@@ -148,12 +148,15 @@ How these waits stand to the bounds of the turns and of the rounds is decided in
   The runner cannot tell a lost prompt from an acceptance it could not read for that long because the link to the guest was down, so the session can then get the job twice.
   An older runner reports the prompt's `id` alone then, and its further jobs are handed again.
   The wait ends to the second: the fetch sleeps no longer than to the end of the first such wait (`agent_runner.notices.delivery._pause`).
+  The wait starts anew once the prompt goes to the guest again, also when storing the guest's answer fails afterwards.
   A session that begins to rest while a job waits wakes the fetch, so a rest shorter than the tick is not missed.
   The rest counted so far changes only with a committed transaction of the journal (`agent_runner.sessions.consume.VmJournal.after_commit`).
   The jobs are found by the job and not by the session (index `platform_prompt_jobs`), so a session with a long history costs no more.
 - A refusal belongs to one registration (guest change `COORDINATOR-ATTEMPT`, added on 2027-01-01).
   The runner can read the refusal of an earlier registration after it registered the same prompt again; counted for the prompt, it released jobs the guest holds, and a second prompt brought them twice.
   Each registration therefore carries an attempt that the guest names in its refusal, and only the refusal of the newest one releases the jobs.
+  While a repeated registration waits for its answer, the refusal of the one before it is kept; when the guest does not take the repeated one, that refusal counts again and the jobs are handed at once.
+  It is kept in the runner's memory (`agent_runner.credentials.acting.RETRIES`): after a restart in that moment, or when two answers in a row were lost, the 15 minutes of rest hand the jobs.
   A guest without the change names none: after a second registration no refusal releases the jobs, so they wait for the acceptance or for the 15 minutes of rest.
   The place in the guest's journal is no substitute for the attempt, because the guest can refuse the earlier registration between the runner's look at the journal and the new registration.
 - The same prompt can be registered again with another list, when the answer to its first registration was lost.
