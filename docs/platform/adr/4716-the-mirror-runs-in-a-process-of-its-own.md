@@ -100,7 +100,17 @@ Each part that lived in the memory of one process, and its form between two:
   What each writes of the repository, its branches and its lists is ordered by the time its read began (`hub.core_repo.read_at`): under the lock of the repository's row, a first page whose read began before that of the stored one writes nothing, and that reconciliation ends there without a mark, because the later one covers it (`store.superseded`).
   The later one can still fail or be held after its first page, so the lane looks in each following pass how it ended (`store.covered`).
   Complete, it has read everything the dropped one would have, and GitHub is not asked again.
-  When a read of the repository failed since, or nothing is known after 30 seconds (a process that ended, a hold), the lane reconciles the repository again at once.
+  When a read of the repository failed since or GitHub refused the repository, the lane reconciles it again at once.
+  When the row says neither, the later one is slow or was given up, and no time tells the two apart: its mark comes only after every pull request it found is written.
+  So each reader holds a lock of every repository it reconciles (`agent_hub.pulls.underway`): a session advisory lock, shared, since two readers may reconcile one repository at once.
+  It takes the lock before it asks GitHub, and after each reconciliation and each pass it holds exactly those it still has to finish, so a hold, a failure or a full queue leaves none behind.
+  The locks go when its lane halts, and with the session when its process ends.
+  From 30 seconds after the drop on the lane asks in each pass for the same lock exclusively.
+  Not granted, somebody still reconciles the repository, and the dropped one waits, however long that takes.
+  Granted, nobody does: the lane looks at the row once more, since a mark is written before its lock is given back, and reconciles again at once if there is still none.
+  The 30 seconds decide nothing by themselves; they give a reader that could not take its lock, or one of an older release, time to complete.
+  A reader that gets no connection or no lock in time, or whose session broke, reads on without it and takes it again after that reconciliation or pass; until then it can look given up, which costs one request and never leaves a repository unread.
+  A process that stands still without ending keeps its locks; the lane's own next reconciliation, due one period after the dropped one, asks for no lock and bounds that wait.
   A repeat that is dropped as well waits its period, so two readers never drive each other.
   The read errors and the recorded failures follow the same rule, each by the start of its own read: a failure after the first page of the same reconciliation is recorded.
   Nothing waits for the other reader, only for the row during its short write.
@@ -109,6 +119,7 @@ Each part that lived in the memory of one process, and its form between two:
 - **The repositories an installation reaches** come from `hub.installation_reach`, which the hub keeps, so the second process does not list them again.
 - **The changed pull requests** (`pulls.told`, and with it the wake of `pulls.ready`) and the request to decide again (`heads.decide_again`) go over PostgreSQL's `NOTIFY` on the channel `hub_mirror` (`agent_hub.mirror.link`), so an event the reconciliation finds still begins a build at once.
   The hub's interval stays the safety net for a lost notification, and after each connect the hub looks at everything once.
+- **The pull requests whose stored merge level an event may have changed** (`agent_hub.automerge.asked`, [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md)) go over the same channel, so the job `automerge.merge_after` of the hub stores them at once.
 - **The one more read of a repository** whose lost delivery GitHub cannot give any more, or nobody may judge ([ADR-2032](2032-webhook-deliveries-replace-github-reads.md)), is asked for by the ledger's comparison and done by the hub's reader, whose queue lives in the hub's memory.
   The mirror process sends it over the same channel (`pulls.queue.read_repository`); the hub that runs the lanes itself queues it directly, so it is read once in either case.
   A gap whose message could not be sent is not noted as read; a lost message leaves the repository to its regular reconciliation.
@@ -122,8 +133,8 @@ Each part that lived in the memory of one process, and its form between two:
 Of two readers that want the same pull request one asks.
 An unchanged repository whose list has one page costs one list request per interval, as before.
 Where two reconciliations of it overlap, each has sent its own, two in that interval: as many as the one reader sent before when an event asked for the page beside the interval, or when a restarted hub read every repository anew.
-The dropped one is not repeated when the later one completed.
-Only where the later one failed or did not complete is the list read one more time.
+The dropped one is not repeated when the later one completed, nor while it is still under way, also when it completes after more than 30 seconds.
+Only where the later one failed, was refused or was given up is the list read one more time, and where its lock could not be held.
 Apart from that, moving the reconciliation sends no other request than before.
 A second process adds these, stated so that nobody has to find them:
 
@@ -140,12 +151,13 @@ The exchanged guards bound the sum: both processes pause at the same reading.
 
 **The connections.**
 
-- The hub: 10 for devices, 10 general, 1 of the live bus, 1 of the duty and at most 7 of the lanes, 29.
-  The reader's ownership of a read takes one of the general ones while it reads.
-- The mirror process: at most 7 of the lanes (a job each, the ownership of a read and the messages) and 1 of the duty, 8, and 16 while two of them run during a release.
+- The hub: 10 for devices, 10 general, 1 of the live bus, 1 of the duty and at most 8 of the lanes, 30.
+  The reader's ownership of a read takes one of the general ones while it reads, and the locks of its reconciliations one more while one that an event asked for is under way.
+  The general pool does not grow for it: at its limit the reader waits 1 second for that connection and then reads without the lock.
+- The mirror process: at most 8 of the lanes (a job each, the ownership of a read, the locks of the reconciliations under way and the messages) and 1 of the duty, 9, and 18 while two of them run during a release.
 - The relay process of #4674: none.
 
-That is at most 45 of the 97 the database gives (`max_connections` 100, 3 reserved).
+That is at most 48 of the 97 the database gives (`max_connections` 100, 3 reserved).
 While a mirror process runs the lanes, the hub's lane pool rests at one connection.
 
 ## 5. The fold catches up
@@ -272,6 +284,7 @@ The order avoids that.
 
 - More threads or a larger pool in the hub: the interpreter runs one of them at a time, and a thread that waits for a lock would fill them as before.
 - The whole pull reader in the new process: the builds and the event's reads share the queue the webhook route fills in memory, and the merge decision reads their state in the hub.
+- A time after which a reconciliation counts as given up, or a sign of life in the repository's row with such a time: a slow read looks like an ended one, and the repeat costs the quota a request.
 - A setting that says which process runs the jobs: a wrong value would leave them undone or done twice, and the locks say it without one.
 - A lease in a table: it has to be renewed in time by the very process whose lateness is the problem, and after a crash the work waits until it runs out.
 - The other jobs in the new process as well: they write the audit chain and decide, and their waits would move with them.

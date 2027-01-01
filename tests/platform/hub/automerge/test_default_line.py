@@ -237,7 +237,7 @@ class Hub:
         [(name,)] = self.desk.rows("SELECT full_name FROM hub.core_repo WHERE id = %s", self.repo)
         with storing(self.desk.hub.pool) as connection:
             keys = {"org": self.desk.org, "repo": str(name), "number": NUMBER}
-            return owners.holds(connection, **keys, now=self.now())
+            return owners.holds(connection, **keys, now=self.now(), marked=[])
 
     def old_hub(self, branch: str, plain: bool, sha: str | None) -> None:
         """The hub of before kept a delivery of its default branch in `hub.core_default_head`: in doubt (no line) unless
@@ -1664,7 +1664,7 @@ def test_r2_the_hubs_ready_sees_the_age_of_the_newest_kept_read(checkpoints: Che
     assert hub.proves()
     hub.at(heads.MAX_AGE_S + 1)
     with storing(hub.desk.hub.pool) as connection:
-        prflow_ready._by_admin(connection, (None, hub.repo, NUMBER), hub.now())
+        prflow_ready._by_admin(connection, (None, hub.repo, NUMBER), hub.now(), [])
     assert hub.doubt() is not None, "the hub's Ready set no sign on a read older than the greatest age"
     assert not hub.proves(), "the hub's Ready decided on a read older than the greatest age"
 
