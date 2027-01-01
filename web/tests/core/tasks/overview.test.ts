@@ -70,12 +70,10 @@ describe('readable workgroups', () => {
 });
 
 describe('inHubOrder', () => {
-  it('puts entries back into the order of the hub, a task in two groups twice', async () => {
+  it('names the tasks shown in the order of the hub, whatever order they are shown in', async () => {
     const t = await taskWorld();
     const merged = ['c', 'a', 'b'].map((id) => row(t, id, t.wg, 0));
-    const entries = ['1 a', '1 b', '2 a', '2 c'];
-    expect(inHubOrder(entries, merged, (entry) => entry.slice(2))).toEqual(['2 c', '1 a', '2 a', '1 b']);
-    expect(entries[0]).toBe('1 a');
+    expect(inHubOrder([merged[2]!, merged[0]!], merged)).toEqual(['c', 'b']);
   });
 });
 

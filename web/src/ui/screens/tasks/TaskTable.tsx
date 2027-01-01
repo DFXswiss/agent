@@ -52,6 +52,7 @@ import { type SearchScan, useSearchScan } from './scan';
 import {
   arranged,
   entryKey,
+  entryTask,
   groupEntries,
   type GroupEntry,
   type GroupProps,
@@ -331,7 +332,8 @@ function GroupedRows({
       <WindowedList
         listId={listId}
         items={entries}
-        sent={inHubOrder(entries, merged, ({ row }) => taskKey(row))}
+        sent={inHubOrder(rows, merged)}
+        idOf={entryTask}
         loaded={items.length}
         // the rows of the filters: the hub names no number of them (KONZEPT E-101)
         uncounted
@@ -684,7 +686,7 @@ export function TaskTable({
           <TaskBoard
             listId={listId}
             items={items}
-            sent={inHubOrder(items, view.merged, taskKey)}
+            sent={inHubOrder(rows, view.merged)}
             paging={paging}
             {...(boardCounts !== undefined && { counts: boardCounts })}
             {...(inDialog && { onSelect: setDialogTask })}
@@ -699,7 +701,7 @@ export function TaskTable({
           <TaskCardList
             listId={listId}
             items={items}
-            sent={inHubOrder(items, view.merged, taskKey)}
+            sent={inHubOrder(rows, view.merged)}
             page={PAGE_SIZE}
             maxRows={LIST_MAX_ROWS}
             paging={paging}
@@ -741,15 +743,15 @@ interface BoardFacts {
 export function TaskBoard({
   listId,
   items,
-  sent = items,
+  sent = items.map(taskKey),
   paging,
   counts,
   onSelect,
 }: BoardFacts & {
   readonly listId: ListId;
   readonly items: readonly TaskItemData[];
-  /** The items in the hub's order, where they stand in another one (a query the browser sorts). */
-  readonly sent?: readonly TaskItemData[];
+  /** The tasks of the items in the hub's order, where they stand in another one (a query the browser sorts). */
+  readonly sent?: readonly string[];
   readonly paging: ListPaging;
 }) {
   const { t } = useI18n();

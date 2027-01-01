@@ -327,14 +327,16 @@ describe('a capped table that brings rows while its frame is scrolled', () => {
       const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false, failed: false, order, ...size };
       const live = { id: 'live' };
       // as the hub sends them: a live row first, the rows of the page last
-      const sent = [live, ...rows(before), ...rows(after.filter((number) => !before.includes(number)))];
-      const list = render(capped(rows(before), { ...paging, sent }));
+      const sent = [live, ...rows(before), ...rows(after.filter((number) => !before.includes(number)))].map(key);
+      const list = render(capped(rows(before), { ...paging, sent: rows(before).map(key) }));
       // the frame is scrolled to its top, and the end below it is in view
       place.end = 50;
       act(() => screen.getByTestId('list.older').focus());
       expect(paging.onLoadMore).toHaveBeenCalledTimes(1);
       // a row that comes in while the page is read is no answer
-      list.rerender(capped([live, ...rows(before)], { ...paging, sent, loading: true }));
+      list.rerender(
+        capped([live, ...rows(before)], { ...paging, sent: [live, ...rows(before)].map(key), loading: true }),
+      );
       expect(screen.getByTestId('list.older')).toHaveFocus();
       list.rerender(capped([live, ...rows(after)], { ...paging, sent, hasMore }));
       expect(document.activeElement).toHaveTextContent(first);

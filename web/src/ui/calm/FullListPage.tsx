@@ -383,6 +383,7 @@ function Listed<T>(
     );
     return sort === undefined ? found : [...found].sort(sort.compare);
   }, [reading, items, text, held, query, locale, matches, values, sort]);
+  const there = new Set(shown);
   const count = (value: number) => formatNumber(value, locale);
   // while the hub has a further page, or entries are left out, the loaded items are not the whole list: the page states
   // no number of them
@@ -454,7 +455,10 @@ function Listed<T>(
           <WindowedList<T>
             listId={props.listId}
             items={shown}
-            {...(sort !== undefined && { sent: items })}
+            {...(sort !== undefined && {
+              order: sort.id,
+              sent: items.filter((item) => there.has(item)).map(props.getKey),
+            })}
             getKey={props.getKey}
             Row={props.Row}
             {...(props.same !== undefined && { same: props.same })}

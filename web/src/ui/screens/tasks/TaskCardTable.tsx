@@ -55,15 +55,15 @@ export const TaskCardTable = (props: TaskCardTableProps) => <CardTable {...props
 export function TaskCardList({
   listId,
   items,
-  sent = items,
+  sent = items.map(taskKey),
   page,
   maxRows,
   paging,
   ...table
 }: Omit<TaskCardTableProps, 'capped' | 'empty' | 'testId'> & {
   readonly listId: ListId;
-  /** The items in the hub's order, where they stand in another one (a query the browser sorts). */
-  readonly sent?: readonly TaskItemData[];
+  /** The tasks of the items in the hub's order, where they stand in another one (a query the browser sorts). */
+  readonly sent?: readonly string[];
   readonly page: number;
   readonly maxRows: number;
   readonly paging: ListPaging;

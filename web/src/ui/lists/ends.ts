@@ -73,12 +73,17 @@ export interface Hold {
   readonly place: (row: Element) => number | undefined;
 }
 
-/** The row that keeps its place on the screen when the rows change. */
-export interface Anchor {
+/** A row and its place on the screen. */
+export interface Line {
   readonly row: HTMLElement;
   readonly key: string;
   /** Its top edge now, or its place where it is held. */
   readonly top: number;
+}
+
+/** The row that keeps its place on the screen when the rows change, and the ones in view below it that stay, too. */
+export interface Anchor extends Line {
+  readonly next: readonly Line[];
 }
 
 /** What the reader sees of a list, for the window after a change of the rows (`holdWindow`) and for the scroll offset that
@@ -133,7 +138,10 @@ export class Eye {
     const held = this.held && rowHeldOn(viewOf(rows, view.top, view.bottom), this.held.row.dataset.key!, now)?.key;
     const found =
       lines.find(({ key }) => key === held) ?? lines.find(({ place }) => place.bottom > view.top) ?? lines.at(-1);
-    return found && { row: found.row, key: found.key, top: this.held?.place(found.row) ?? found.place.top };
+    if (found === undefined) return undefined;
+    const line = ({ row, key, place }: typeof found): Line => ({ row, key, top: this.held?.place(row) ?? place.top });
+    const next = lines.slice(lines.indexOf(found) + 1).filter((one) => seen.includes(one));
+    return { ...line(found), next: next.map(line) };
   }
 
   reading(newest: NewestAt): Reading {

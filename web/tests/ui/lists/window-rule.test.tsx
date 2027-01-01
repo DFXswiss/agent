@@ -130,7 +130,7 @@ function world(order: Order, loaded = LOADED) {
       <WindowedList<Item>
         listId="tasks.overview"
         items={sorted(order, items)}
-        {...(order !== 'hub' && { sent: items })}
+        {...(order !== 'hub' && { sent: items.map(key) })}
         {...(['ascending', 'descending'].includes(order) && { order })}
         getKey={key}
         newest="start"
@@ -461,9 +461,15 @@ describe('a chat, whose older lines come in below the header that stands at its 
 describe('a board of several columns', () => {
   // the cards of each column below each other, the columns beside each other and the first one longer than the second
   const COLUMNS = 2;
-  const columnOf = (id: string) => Number(id.split('-')[1]);
-  const placed = (row: HTMLElement) =>
-    [...row.parentElement!.children].indexOf(row) * ROW - frame().scrollTop + columnOf(row.dataset.key!) * 15;
+  /** The cards that stand in the other column now. */
+  let turned: readonly string[] = [];
+  const columnOf = (id: string) => Number(id.split('-')[1]) ^ Number(turned.includes(id));
+  /** Where a card stands: before the document changes still in its old column. */
+  const placed = (row: HTMLElement) => {
+    const column = row.parentElement!;
+    const aside = [...column.parentElement!.children].indexOf(column) * 15;
+    return [...column.children].indexOf(row) * ROW - frame().scrollTop + aside;
+  };
   const board = (items: readonly Item[]) => (
     <I18nProvider value={createI18n('en')}>
       <WindowedList<Item>
@@ -488,17 +494,44 @@ describe('a board of several columns', () => {
   const cards = Array.from({ length: 40 }, (_, at): Item => ({ id: `c${at}-${at % COLUMNS}`, rank: 0 }));
   const row = (id: string) => rows().find((one) => one.dataset.key === id)!;
 
-  it.each([0, 1])('holds the topmost card in view when cards come in above it in column %i', (column) => {
+  /** The board scrolled down, and its cards in view from the topmost one on. */
+  const scrolled = () => {
+    turned = [];
     const measure = vi.mocked(Element.prototype.getBoundingClientRect).getMockImplementation()!;
     vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
       const at = this as HTMLElement;
-      return at.dataset.key === undefined ? measure.call(this) : box(placed(at), ROW);
+      if (at.dataset.key === undefined) return measure.call(this);
+      // an element that left the document has no place
+      return at.isConnected ? box(placed(at), ROW) : box(0, 0);
     });
     const list = render(board(cards));
     // the second column stands 15 px lower: its card at the top edge begins higher on the screen than the first one's
     frame().scrollTop = 4 * ROW + 10;
     const inSight = rows().filter((one) => placed(one) + ROW > 0 && placed(one) < VIEW);
-    const top = inSight.sort((a, b) => placed(a) - placed(b))[0]!.dataset.key!;
+    return { list, inSight: inSight.sort((a, b) => placed(a) - placed(b)) };
+  };
+
+  it('holds the next card in view when the topmost one changes its column, and none when none stays', () => {
+    const live = [0, 1].map((column): Item => ({ id: `n-${column}`, rank: 0 }));
+    const change = [...cards.slice(0, 2), ...live, ...cards.slice(2)];
+    const { list, inSight } = scrolled();
+    const [top, next] = inSight.map((one) => one.dataset.key!);
+    const place = placed(row(next!));
+    turned = [top!];
+    list.rerender(board(change));
+    expect(row(next!)).toBe(inSight[1]);
+    expect(placed(row(next!))).toBe(place);
+    list.unmount();
+    const other = scrolled();
+    const scroll = frame().scrollTop;
+    turned = other.inSight.map((one) => one.dataset.key!);
+    other.list.rerender(board(change));
+    expect(frame().scrollTop).toBe(scroll);
+  });
+
+  it.each([0, 1])('holds the topmost card in view when cards come in above it in column %i', (column) => {
+    const { list, inSight } = scrolled();
+    const top = inSight[0]!.dataset.key!;
     expect(top).toBe('c7-1');
     const place = placed(row(top));
     const live = Array.from({ length: 2 }, (_, at): Item => ({ id: `n${at}-${column}`, rank: 0 }));
@@ -590,6 +623,53 @@ describe('the focus that waits at the end', () => {
       expect(document.activeElement).toHaveTextContent('page0');
       cleanup();
     }
+  });
+
+  it('takes no known task that comes into a further group for the answer, and goes to the task of the page', () => {
+    interface Entry {
+      readonly group: string;
+      readonly task: string;
+    }
+    const entries = (...names: readonly string[]) =>
+      names.map((name): Entry => ({ group: name.split('|')[0]!, task: name.split('|')[1]! }));
+    const loadMore = vi.fn();
+    const list = (shown: readonly Entry[], sent: readonly string[], loading = false) => (
+      <I18nProvider value={createI18n('en')}>
+        <WindowedList<Entry>
+          listId="tasks.overview"
+          items={shown}
+          sent={sent}
+          idOf={({ task }) => task}
+          loaded={sent.length}
+          getKey={({ group, task }) => `${group}|${task}`}
+          newest="start"
+          page={PAGE}
+          maxRows={MOST}
+          testId="list"
+          hasMore
+          loading={loading}
+          failed={false}
+          onLoadMore={loadMore}
+          renderWindow={(window) => (
+            <div data-frame="">{window.map(({ group, task }) => button({ id: `${group}|${task}`, rank: 0 }))}</div>
+          )}
+        />
+      </I18nProvider>
+    );
+    // the group of Z is collapsed: the list knows the task and shows no row of it
+    const view = render(list(entries('A|X', 'C|Y'), ['Y', 'X', 'Z']));
+    const stop = () => screen.getByTestId('list.older');
+    act(() => stop().focus());
+    expect(loadMore).toHaveBeenCalledTimes(1);
+    view.rerender(list(entries('A|X', 'C|Y'), ['Y', 'X', 'Z'], true));
+    // X comes into group B, and Z out of its collapsed one; the page brings nothing to show
+    view.rerender(list(entries('A|X', 'B|X', 'B|Z', 'C|Y'), ['Y', 'X', 'Z']));
+    expect(stop()).toHaveFocus();
+    expect(loadMore).toHaveBeenCalledTimes(2);
+    view.rerender(list(entries('A|X', 'B|X', 'B|Z', 'C|Y'), ['Y', 'X', 'Z'], true));
+    // X comes into one more group while the page brings P
+    view.rerender(list(entries('A|X', 'B|X', 'B|Z', 'B2|X', 'C|Y', 'D|P'), ['Y', 'X', 'Z', 'P']));
+    expect(document.activeElement).toHaveTextContent('D|P');
   });
 
   it('scrolls no reader who is away when the end goes', async () => {

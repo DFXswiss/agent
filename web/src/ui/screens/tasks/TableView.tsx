@@ -133,6 +133,7 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import {
   arranged,
   entryKey,
+  entryTask,
   groupEntries,
   type GroupEntry,
   type GroupProps,
@@ -1542,7 +1543,9 @@ export function TableView(props: TableViewProps) {
       <WindowedList
         listId="tasks.overview"
         items={entries}
-        sent={inHubOrder(entries, view.merged, ({ row }) => row.task_id)}
+        {...(sort !== null && { order: `${sort.column} ${sort.direction}` })}
+        sent={inHubOrder(filtered, view.merged)}
+        idOf={entryTask}
         loaded={view.merged.length}
         // the rows of the filters: the hub names no number of them (KONZEPT E-101)
         uncounted
