@@ -1189,6 +1189,7 @@ def test_links_fetched_for_a_former_merge_base_are_not_kept(scene: Scene, monkey
 
     scene.review()
     jobs.plan(scene.context)
+    assert rounds.run(scene.context) == 2
     assert scene.bases() == 1
     with monkeypatch.context() as patch:
         patch.setattr(jobs.Fetched, "links", started)
