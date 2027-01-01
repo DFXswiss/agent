@@ -90,9 +90,7 @@ def test_an_early_push_runs_beside_a_push_on_its_way(harness: Harness) -> None:
     run(body)
 
 
-@pytest.mark.parametrize(
-    ("hub_state", "outcome"), [("failed", "failed"), ("stopping", "stopping"), (None, WITHDRAWN)]
-)
+@pytest.mark.parametrize(("hub_state", "outcome"), [("failed", "failed"), ("stopping", "stopping"), (None, WITHDRAWN)])
 def test_a_session_the_hub_withdrew_meanwhile_is_not_confirmed(
     harness: Harness, hub_state: str | None, outcome: str
 ) -> None:

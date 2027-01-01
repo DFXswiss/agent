@@ -263,21 +263,26 @@ class FakeHub:
         results: list[dict[str, Any]] = []
         for item in items:
             self.check(f"outbox/{item['item_kind']}.json", item["body"])
-            result = {"origin_seq": item["origin_seq"], "status": "ok"}
-            error = self.reject(item)
-            if canonical(item["body"]) in self.taken:
-                result["status"] = "replayed"
-            elif error is not None:
-                result.update(status="rejected", error=error)
-                state = self.hub_state(item)
-                if state is not None:
-                    result["state"] = state
-            else:
+            result = self.judged(item)
+            if result["status"] == "ok":
                 self.taken.add(canonical(item["body"]))
             results.append(result)
         answer = {"acked_through": self.last, "results": results}
         self.check("api/device-outbox.response.json", answer)
         return 200, answer
+
+    def judged(self, item: dict[str, Any]) -> dict[str, Any]:
+        """The result of a new item; `replayed` for a step that came ahead of the queue before."""
+        result = {"origin_seq": item["origin_seq"], "status": "ok"}
+        error = self.reject(item)
+        if canonical(item["body"]) in self.taken:
+            result["status"] = "replayed"
+        elif error is not None:
+            result.update(status="rejected", error=error)
+            state = self.hub_state(item)
+            if state is not None:
+                result["state"] = state
+        return result
 
     def outbox(self, body: Any) -> tuple[int, dict[str, Any]]:
         self.check("api/device-outbox.request.json", body)
@@ -308,17 +313,7 @@ class FakeHub:
                 if header["epoch"] != current:
                     results.append({"origin_seq": seq, "status": "reseal"})
                     break
-            error = self.reject(item)
-            if canonical(item["body"]) in self.taken:
-                results.append({"origin_seq": seq, "status": "replayed"})  # it came ahead of the queue
-            elif error is None:
-                results.append({"origin_seq": seq, "status": "ok"})
-            else:
-                result = {"origin_seq": seq, "status": "rejected", "error": error}
-                state = self.hub_state(item)
-                if state is not None:
-                    result["state"] = state
-                results.append(result)
+            results.append(self.judged(item))
             staged[seq] = raw
             last = seq
         self.stored.update(staged)

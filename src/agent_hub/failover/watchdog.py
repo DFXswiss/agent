@@ -313,7 +313,8 @@ def _lag_sql(device: str) -> str:
     return (
         "SELECT t.received_at - t.at FROM hub.session s CROSS JOIN LATERAL (SELECT r.at, r.received_at"
         " FROM hub.session_transition r WHERE r.session_id = s.id AND r.reported_by = s.device_id"
-        f" AND NOT r.ahead ORDER BY r.seq DESC LIMIT 1) t WHERE s.device_id = {device} AND s.state NOT IN ('stopped', 'failed')"
+        " AND NOT r.ahead ORDER BY r.seq DESC LIMIT 1) t"
+        f" WHERE s.device_id = {device} AND s.state NOT IN ('stopped', 'failed')"
         " AND t.received_at > %s ORDER BY t.received_at DESC LIMIT 1"
     )
 

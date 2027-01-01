@@ -63,8 +63,9 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    acknowledges the item as `rejected` with the error code (`request_invalid` when the refusal is no `HubError`; a
    `session_transition` the state machine refused also names the hub's state of the session, `state`, and is logged
    with both states, HOT-44); the sequence continues. The step of a start the hub took before, ahead of the queue
-   (`agent_hub.outbox.ahead`), is acknowledged `replayed` with its receipt and changes nothing. A single item's content never fails the whole push; a failure
-   of the hub's own state (any other exception, also a plain `ValueError`) always does.
+   (`agent_hub.outbox.ahead`), is acknowledged `replayed` with its receipt and changes nothing. A single item's
+   content never fails the whole push; a failure of the hub's own state (any other exception, also a plain
+   `ValueError`) always does.
 3a. **Kinds that are no longer kept.** A new `event` item of a kind of `UNLOGGED_KINDS` (work VMs are not logged,
    ADR-3022) is acknowledged `ok` with its receipt and leaves nothing else: it is neither checked nor stored, no
    handler runs, no scope head is taken for it and it ends no part. A runner from before that rule still sends such
