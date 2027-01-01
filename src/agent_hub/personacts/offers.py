@@ -8,7 +8,7 @@ Every `INTERVAL_SECONDS` it works out, for every kind of person at once (`rights
 - **Of a release** (`keep_release`, `hub.release_own`): the person's own act on a release pull request
   (`release.offer`), for each workgroup with a live deploy target. Every open one, one that changed within `RECENT` or
   whose release text in the workgroup expired within it or is still valid, one whose stored offer names
-  `request_ordered`, and those without an answer yet.
+  `request_ordered` or `facts_missing`, and those without an answer yet.
 
 The requests only select the stored answer of the asking person's kind (`store.of_page`, `release.offered`), and only
 while it is one for the present head: the checks of a head say nothing about the next one. They decide
@@ -92,8 +92,14 @@ _ORDERED_KEPT: LiteralString = "o.offer -> 'refusals' ->> 'granted' = 'request_o
 """The stored offer names `request_ordered` (`release.offer`): a refusal that ends for certain, once every text that
 ordered the rollout expired (`release._ORDERED`), so the release stays due until the job worked that out. The row of
 `hub.release_own` by its primary key, which `_RELEASE` joins already."""
+_MISSING_KEPT: LiteralString = "o.offer -> 'refusals' ->> 'granted' = 'facts_missing'"
+"""The stored offer names `facts_missing` (`release.merged_as`: GitHub merged the release, but the mirror of its
+deliveries names no merge commit of the head yet): the delivery that names it changes no row `LIVE` reads otherwise,
+so the release stays due until the job worked it out with that commit (follow-up of #4837, point 7). The same row of
+`hub.release_own`."""
 LIVE: LiteralString = (
-    f"{_RELEASE} AND (p.state = 'open' OR p.updated_at >= %(recent)s OR {_TEXT_RECENT} OR {_ORDERED_KEPT})"
+    f"{_RELEASE} AND (p.state = 'open' OR p.updated_at >= %(recent)s OR {_TEXT_RECENT} OR {_ORDERED_KEPT}"
+    f" OR {_MISSING_KEPT})"
     " ORDER BY p.state = 'open' DESC, p.number DESC, w.wg_id"
 )
 """The releases an answer may still change for, in every workgroup: never cut, or the ones behind the cut would
@@ -101,7 +107,9 @@ never get theirs. Before, a merged release left them two days after GitHub's row
 ordered its rollout was still valid, and its page named `request_ordered` for ever after that text expired. And an
 offer kept as `request_ordered` whose texts all expired more than `RECENT` ago - stored before that change, or while
 the job stood still that long - was in neither `LIVE` nor `UNANSWERED` and stayed for ever (`_ORDERED_KEPT`, follow-up
-of #4614 and #4730, point 2)."""
+of #4614 and #4730, point 2), and so did one kept as `facts_missing` whose merge commit the mirror named only after
+that (`_MISSING_KEPT`, follow-up of #4837, point 7). A release whose merge commit the mirror never names stays here;
+each such release costs one offer worked out per pass."""
 UNANSWERED: LiteralString = (
     f"{_RELEASE} AND p.state <> 'open' AND p.updated_at < %(recent)s AND NOT {_TEXT_RECENT} AND o.wg_id IS NULL"
     " ORDER BY p.number DESC, w.wg_id LIMIT %(limit)s"

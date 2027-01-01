@@ -50,6 +50,13 @@
       "description": "contracts/changes/LISTS-REPOSITORIES.md: at most this many repositories, 1 to 50, with repos_total, reader and blocked_repos in the answer",
       "type": "string",
       "pattern": "^([1-9]|[1-4][0-9]|50)$"
+    },
+    "evidence": {
+      "description": "contracts/changes/ADR-4679.md: the verdict on a red branch (light) with every stored check, row and pull request instead of the first 10 of each",
+      "type": "string",
+      "enum": [
+        "all"
+      ]
     }
   },
   "required": [],
