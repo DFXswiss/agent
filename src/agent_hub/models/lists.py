@@ -20,15 +20,16 @@ wakes the job; its pass begins at once, and a burst of wakes is one pass every `
   the own record that keeps nothing there, and one of the person's record for the central relay, names the person
   (`listnames.SIGNAL`, `on_changed`; `agent_hub.model_credentials.routes`);
 - an entry of an organization's log (a member, a device, a workgroup, a grant): the signal `access.candidate_rows`
-  names the organization (`on_moved`), which also stands for the rows its members have in a private organization
-  (`NAMED`);
+  names the organization (`on_moved`), which also stands for every row of its members, in whatever organization, and
+  for the organizations that show a record of it or of them (`NAMED`);
 - a reading of a quota, what a subscription needs, a limit the hub makes or ends from what a session's gateway
   observed, an answered request that ends a block: the outbox handler names the access key
   (`agent_hub.models.outbox`), and the rows that read that key are computed (`access_keys`);
 - a device that goes online or offline, connects anew with other features or another runner, is certified,
-  decertified, paused or retired, and a DFX key that is issued or revoked: the signals of the device (`on_device`) and
-  the key's writers name the device or the organization, and the rows of the organizations the device is or was a
-  member of are computed - for a platform device every row;
+  decertified, paused or retired or gets a key wrap, and a DFX key that is issued or revoked: the signals of the
+  device (`on_device`) and the key's writers name the device or the organization, and the rows of the organizations
+  the device is or was a member of are computed, with the rows their members have in a private organization - for a
+  platform device every row;
 - a time the row names has passed (`due_at`: the earliest release of a used-up quota or end of a deferral among its
   `until`, and the day a model is retired): the pass asks its loop for its next pass at the earliest such time of all
   rows (`agent_hub.jobs.next_pass`, one wait of the loop, no polling), so the state that follows is computed at that
@@ -232,9 +233,11 @@ def on_personal(_name: str, _ids: Mapping[str, Any]) -> None:
 
 def on_device(_name: str, ids: Mapping[str, Any]) -> None:
     """A signal of a device (`device.presence`, `device.renewed`, `device.certified`, `device.decertified`,
-    `device.pause`, `device.retired`): whether DFX access is there for an organization, and which subscriptions its
-    devices open, depends on its presence, its state and what its runner announced with its connection (the features
-    and the version), so the rows of the device's organizations are computed again now. A platform device stands for
+    `device.pause`, `device.retired`, `wraps.stored`): whether DFX access is there for an organization, and which
+    subscriptions its devices open, depends on its presence, its state, what its runner announced with its connection
+    (the features and the version) and the keys wrapped for it (`opening.places` reads whose records it can open, and
+    a platform device gets its wraps in a later request than the entry of the log that admits it), so the rows of the
+    device's organizations are computed again now. A platform device stands for
     every row (`Named._due`)."""
     device = ids.get("device_id", ids.get("device"))
     if device is not None:

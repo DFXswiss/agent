@@ -18,7 +18,9 @@ compute the lists the change concerns again at once (`agent_hub.models.lists.on_
 do the signals of a device, whose presence, state and announcement decide whether DFX access is there for its
 organizations and which subscriptions they open (`DEVICE_SIGNALS`, `lists.on_device`): `device.presence`,
 `device.renewed` (a new connection of a device that is still online, which may announce other features or another
-runner version), `device.certified`, `device.decertified`, `device.pause` and `device.retired`.
+runner version), `device.certified`, `device.decertified`, `device.pause`, `device.retired` and `wraps.stored` (a key
+wrap stored for the device: with the key of an organization's records the device opens its subscriptions, which
+decides whether a person's own login of the same account gives way there, `agent_hub.subscriptions.opening.places`).
 """
 
 from __future__ import annotations
@@ -37,8 +39,10 @@ DEVICE_SIGNALS = (
     "device.decertified",
     "device.pause",
     "device.retired",
+    "wraps.stored",
 )
-"""The signals of a device after which the stored model lists of its organizations are computed again."""
+"""The signals of a device after which the stored model lists of its organizations are computed again. The last one
+is `agent_hub.device.wraps.WRAPS_SIGNAL`: a key wrap stored for the device."""
 
 SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {
     pending.SIGNAL: [pending.on_pending, model_wake.on_access, lists.on_personal],

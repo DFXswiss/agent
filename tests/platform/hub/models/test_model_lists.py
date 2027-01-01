@@ -20,6 +20,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.device.wraps import WRAPS_SIGNAL
 from agent_hub.jobs import Job, JobRunner
 from agent_hub.jobs.runner import no_offsets
 from agent_hub.models import choice, jobs, limits, listnames, lists, outbox
@@ -582,6 +583,7 @@ DEVICE_SIGNALS = (
     "device.decertified",
     "device.pause",
     "device.retired",
+    "wraps.stored",
 )
 
 
@@ -630,6 +632,8 @@ def test_the_signals_of_the_models_area_and_of_a_device_wake_the_jobs(monkeypatc
     # a device that goes online or offline, connects anew with another runner, and every change of its state
     assert signals.DEVICE_SIGNALS == DEVICE_SIGNALS
     assert {presence.PRESENCE_SIGNAL, presence.RENEWED_SIGNAL} <= set(DEVICE_SIGNALS)
+    # a key wrap stored for a device: with the key of an organization's records it opens their subscriptions
+    assert WRAPS_SIGNAL in signals.DEVICE_SIGNALS
     woken.clear()
     for name in DEVICE_SIGNALS:
         assert signals.SUBSCRIBERS[name] == [lists.on_device]
@@ -761,6 +765,25 @@ def test_a_named_device_stands_for_the_organizations_it_is_or_was_a_member_of(ke
     keys.hub.clock.advance(1)
     lists.on_device("device.renewed", {"device_id": keys.device.id})
     assert _pass(keys, job) == len(theirs)
+
+
+def test_a_key_wrap_stored_for_a_device_names_the_rows_of_its_organizations(keys: Keys) -> None:
+    """Whether a device opens an organization's subscription decides whether a person's own login of the same account
+    gives way there (`opening.places`), and a device opens it only with the key wrapped for it. The routes that store
+    a wrap send `wraps.stored` after their commit; its subscribers of the models area name the device, so the rows of
+    its organizations are computed - also for a platform device, whose wraps arrive after the entry that admits it."""
+    from agent_hub.models import signals  # noqa: PLC0415 - the subscribers of the area
+
+    _settled(keys)
+    job = lists.Named()
+    member = "SELECT org_id FROM hub.org_member WHERE principal_id = %s"
+    orgs = {org for (org,) in keys.rows(member, keys.device.id)}
+    theirs = _concerned(keys, *orgs, by_device=True)
+    assert theirs
+    for subscriber in signals.SUBSCRIBERS.get(WRAPS_SIGNAL, ()):  # what `signals.emit` calls after the commit
+        subscriber(WRAPS_SIGNAL, {"device_id": UUID(keys.device.id)})
+    assert _pass(keys, job) == len(theirs)
+    assert _computed_now(keys) == theirs
 
 
 def test_a_named_platform_device_stands_for_every_row(keys: Keys) -> None:
@@ -961,6 +984,11 @@ def test_a_named_record_stands_for_every_key_of_that_record(keys: Keys) -> None:
     assert keys.rows(kept, str(record)) == []  # no row keeps the ID of the primary record
     with keys.hub.pool.connection() as connection:
         assert store.keys_of(connection, [record, UUID(new_id())]) == {own}
+    # one row of the owner keeps no own key, as a row whose own login gives way to an organization's subscription:
+    # the owner of the keys read for the record stands for it
+    org, user = mine[0]
+    keys.execute("UPDATE hub.org_model_list SET access_keys = '[]' WHERE org_id = %s AND user_id = %s", org, user)
+    assert mine[0] not in [(org, user) for org, user in keys.rows(kept, own)]
     job = lists.Named()
     listnames.named(keys=[new_id()])  # the ID of no record
     assert _pass(keys, job) == 0
