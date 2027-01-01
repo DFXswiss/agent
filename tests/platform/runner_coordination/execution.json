@@ -158,7 +158,7 @@
       "/v1/device/measuring-jobs": "execution:CI"
     },
     "agent_runner.ci.reports": {
-      "/v1/device/github-mirror/{}/ci-reports?head_sha={}": "execution:CI"
+      "/v1/device/github-mirror/{}/ci-reports": "execution:CI"
     },
     "agent_runner.ci.starts": {
       "/v1/device/ci-starts": "execution:CI",

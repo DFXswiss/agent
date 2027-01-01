@@ -74,7 +74,8 @@ CROSS JOIN LATERAL (SELECT ({CLASSES})[1 + n %% 7] AS class) c WHERE r.org_id = 
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at)
 SELECT p.repo_id, p.number, p.org_id, p.head_sha, 'develop',
-  jsonb_build_object('migrations', 'success', 'migration_files', true), true, %(now)s, %(now)s
+  jsonb_build_object('migrations', 'success', 'migration_files', true, 'migrations_shown', 'passed'), true, %(now)s,
+  %(now)s
 FROM hub.core_pull p WHERE p.org_id = %(org)s;
 INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id, read_at)
 SELECT {V7}, %(org)s, r.id, repeat('b', 40), 'check_run', 'ci', 'check-' || k, 'completed', 'success', k, %(now)s

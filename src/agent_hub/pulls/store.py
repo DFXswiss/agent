@@ -299,9 +299,10 @@ def _write_checks(
     (`rollup`): one that stands apart; such a newer run, which supersedes the older ones of the answer; one whose end
     this read took from the mirror and that is a proven check; and one whose place in GitHub's list - it holds one run
     of a name and workflow - a newer run has taken that takes no run's row: such a display, one that stands apart, or
-    one that has another name since. The last two supersede none that GitHub names. A row of an earlier
-    read that the answer leaves out for no such reason counts no more. For the pull request `number` what a heavy check
-    left does not count (`_heavy`)."""
+    one that has another name since. The last two supersede none that GitHub names, but for the first of them where
+    its row was written after GitHub was asked and is of the same workflow (`later`). A row of an earlier read that the
+    answer leaves out for no such reason counts no more. For the pull request `number` what a heavy check left does not
+    count (`_heavy`)."""
     answered = [check for check in checks if check.kind == "check_run"]
     unfinished = [check.github_id for check in answered if check.status != "completed"]
     ended = end_apart(connection, repo.id, head_sha, now, besides=unfinished)
@@ -352,8 +353,14 @@ def _write_checks(
         )
     ]
     # the runs a delivery wrote after GitHub was asked: no older run of the answer takes their row, and none without a
-    # row gets one beside it, which nothing would end once the later run loses its proof
-    later = {row[6] for row, _ in unnamed if row[10] > now}
+    # row gets one beside it, which nothing would end once the later run loses its proof. One whose end this read took
+    # from the mirror is one of them only where its workflow is known (its suite's row) and is that of each run of the
+    # answer in whose place it may stand
+    later = {
+        row[6]
+        for row, places in unnamed
+        if row[10] > now and (not ended.get(row[6]) or (row[2] and all(check.workflow == row[2] for check in places)))
+    }
     past = {
         check.github_id
         for row, places in unnamed
@@ -458,8 +465,9 @@ def _newest(
     where that one is newer (`_overtakes`), which then names the run as well. The times alone say nothing about an
     earlier row: GitHub may name an end before the start, or open a run again. Where the answer names a run unfinished
     that had ended before GitHub was asked - by a row, or by the mirror (`again`, `sync.Ended`) -, its time lies just
-    after that end, and after its start where that is later, so the old end is no news any more. `read_at` never goes
-    back, so another read that asked before the delivery takes nothing back either."""
+    after that end, and after its start where that is later (the answer's where the row holds none), so the old end is
+    no news any more. `read_at` never goes back, so another read that asked before the delivery takes nothing back
+    either."""
     at, open_again = check.completed_at or check.started_at, check.status != "completed"
     if again is not None:
         at = again if at is None else max(at + TICK, again)
@@ -470,7 +478,7 @@ def _newest(
             continue
         if written <= now:
             if open_again and status == "completed":
-                kept = max(kept, started or kept) + TICK
+                kept = max(kept, started or check.started_at or kept) + TICK
         elif _overtakes(check, at, status, started, kept):
             state = {"status": status, "conclusion": conclusion, "started_at": started, "completed_at": completed}
             check = replace(check, name=name, **state)
