@@ -1173,9 +1173,9 @@ def test_a_new_session_of_a_left_pull_request_needs_a_step_of_a_session(ops: Ops
 
 
 @pytest.mark.parametrize("reader", ["a resting session", "an ended session", "a closed task"])
-def test_the_word_that_the_hub_left_waits_for_no_base_merge_but_a_new_session_does(ops: Ops, reader: str) -> None:
-    """While the hub takes the base in (ADR-1517 section 11) the session that believes that the hub leads is told all
-    the same, and nothing starts for a task without one (section 12) until the hub does nothing more by itself."""
+def test_the_first_order_after_the_hub_left_waits_for_no_base_merge(ops: Ops, reader: str) -> None:
+    """While the hub takes the base in (ADR-1517 section 11) nothing is ordered, but the first order after the hub
+    stopped leading is given all the same (section 12): the notice, or the start for a task without a session."""
     scene = _idle(ops)
     _shown(ops, scene, "draft")
     at = scene.ended + LATER
@@ -1190,10 +1190,8 @@ def test_the_word_that_the_hub_left_waits_for_no_base_merge_but_a_new_session_do
     if reader == "a resting session":
         assert _sweep(ops, at) == {"notice": 1}
         assert pull.LEFT_BY_HUB in _delivered(ops, scene.session, at)["text"]
-        return
-    assert _sweep(ops, at) == {"left": 1}
-    ops.desk.execute("UPDATE hub.merge_request SET reason = 'base_unconfirmed'")
-    assert _sweep(ops, at) == {"start": 1}
+    else:
+        assert _sweep(ops, at) == {"start": 1}
 
 
 SILENCES = "SELECT silent_since FROM hub.core_pull_order WHERE kind = 'unheard' ORDER BY ordered_at"

@@ -234,7 +234,7 @@ Nobody saw that these wakes changed nothing.
   Nor does it wait for an outdated next step, since the switch-off itself changes that step; its notice then names none.
 - The start of a new session, of a closed task or one whose session ended, only comes without the hour of section 6.
   A new session never believed that the hub leads, so section 10 holds for it as for every start: none while only a person has the next step, while something runs, while the stored step is outdated for a moment, or beyond the limit.
-  Section 11 holds for it as well: none while the hub takes the base in.
+  The base merge of section 11 does not hold it back either.
   Once a session has the next step, the start follows without the hour.
 - **No silence while the hub leads**: an order that waits while the hub leads the pull request is not listed, so no device can take it.
   The silence of section 10 therefore begins at the earliest at the end of that lead: when the mode of the task, or of another task the hub drove the pull request for, went off, or that task was closed (`openpulls.store._lead_ended`).

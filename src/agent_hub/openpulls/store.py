@@ -42,8 +42,8 @@ Rules 1, 3 and 4 hold for an open and a closed task alike.
    new one, or its merge request waits for its turn to (`agent_hub.merging.basetake.leads`, ADR-1660 section 4). So a
    pull request that is only behind costs no turn of a session. The rule ends when the place of the base merge ends, a
    check of the new head fails or the hub's reason says that it does nothing more. A head with a refused row is told as
-   before ("Refused rows"), since nothing merges it, and so is a resting session whose pull request the hub stopped
-   leading ("Left by the hub"). It is read after rules 1 to 5, before "The next step".
+   before ("Refused rows"), since nothing merges it, and so is a task whose pull request the hub stopped leading ("Left
+   by the hub"). It is read after rules 1 to 5, before "The next step".
 
 Otherwise the hub orders (`hub.core_pull_order`), per pull request, head and session at most once per `REPEAT_AFTER`
 ("Again" below; `gave_up`, `waits` and `no_task` once per head, the unique index `core_pull_order_once`):
@@ -179,10 +179,9 @@ mode, of a turn, of the last operation, of another task that drove the pull requ
 for because of it (`owed`, `jobs.owed`), within a second. An order that was no order while the hub drove for another
 task is still undelivered then, so its device is told of it again. For an own pull request the notice to a resting
 session is given like one of a refused row: beyond "The next step" and "The limit", and it counts. It does not wait for
-an outdated stored step either (the switch-off itself changes that step); its notice then names none. Nor does the
-notice to a resting session of any pull request wait for rule 6. A new session never believed that the hub leads, so its
-start is only due without the hour: rule 6, "The next step", an outdated one too, and "The limit" hold for it as for
-every start. "Waiting" and "Stopped" hold first.
+an outdated stored step either (the switch-off itself changes that step); its notice then names none. A new session
+never believed that the hub leads, so its start is only due without the hour: "The next step", an outdated one too, and
+"The limit" hold for it as for every start. No first order waits for rule 6. "Waiting" and "Stopped" hold first.
 
 **Locks.** The row `hub.core_pull_wait` of an own pull request, which only the guard writes (`wakes.seen`), comes before
 every lock below and is held until the transaction ends. It names the pull request without a foreign key, so writing it
@@ -1139,21 +1138,15 @@ def step(
     # the supervision's wake of the head named no refused row ("Refused rows"), nor that the hub stopped leading
     if guarded is not None and not _owes(connection, pull, task, newest):
         return guarded
-    # rule 6: the hub takes the base in, or waits for its turn to; what a resting session must be told comes first
+    # rule 6: the hub takes the base in, or waits for its turn to; what the task must be told all the same comes first
     based = not pull.refused and basetake.leads(
         connection, org=pull.org_id, repo=pull.repo, number=pull.number, pull=pull.pull_id, now=now
     )
     return (
         Step("left", why="base")
-        if based and (_resting(task, newest) is None or not _left_by_hub(connection, pull))
+        if based and not _left_by_hub(connection, pull)
         else _ordered_step(connection, pull, task, newest, now, online_seconds=online_seconds, effects=effects)
     )
-
-
-def _resting(task: TaskRow, newest: tuple[Any, ...] | None) -> tuple[Any, ...] | None:
-    """The newest main session of an open task while its turn has ended, which a notice reaches; None where only a new
-    session could go on."""
-    return newest if task.state != CLOSED and newest is not None and newest[1] in TURN_ENDED else None
 
 
 def _ordered_step(
@@ -1173,7 +1166,7 @@ def _ordered_step(
     model while the head stays so."""
     if pull.own and _stopped(connection, task, newest):
         return Step("left", why="stopped")
-    resting = _resting(task, newest)
+    resting = newest if task.state != CLOSED and newest is not None and newest[1] in TURN_ENDED else None
     if _unread(pull, now) and (resting is None or not _left_by_hub(connection, pull)):
         return Step("left", why="outdated")
     model = review2_due(connection, pull)
