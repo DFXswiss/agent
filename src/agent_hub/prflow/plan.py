@@ -89,7 +89,7 @@ them:
   re-run (`Assessment.light_red_after_rerun`), `RERUN_WAIT_SECONDS` after the re-run was carried out
   (`Done.rerun_at`), or at once for a red run that may not be re-run. A run still going is `failed` as soon as one of
   its jobs is red; the re-run is then planned once that run has ended (`Assessment.light_rerun_waits`), and carried out
-  once every light run has (`runs.going`).
+  once every light run has (`runs.going`). It keeps the IDs of the runs the triage named (`RERUNS`).
   Review 2 waits for green light checks, as today. Once they are green and only the check of the rows of the heavy
   runs is not (`Assessment.heavy_rows_open`, ADR-3478), `fix_checks` with the attempt `HEAVY_ROWS` follows at once and
   without a re-run, never Review 2 or Ready: the session runs the heavy tests, and their rows make a new head. The same
@@ -233,6 +233,12 @@ only once the facts prove a light workflow without a run after the start (`Asses
 PROVEN = "proven_at"
 """The detail of the same `ci_recover`: the time until which the facts it was planned on prove that
 (`Assessment.proven_at`, ISO 8601). It is sent only on facts that prove at least as much (`live._proves`)."""
+RERUNS = "runs"
+"""The detail of a `ci_rerun`: GitHub's IDs of the runs the triage of the head named when it was planned
+(`Assessment.light_reruns`), with `,` between them. Only the parity comparison reads it (`parity._selected`): the write
+takes what the triage names at its claim (`live._allowed`)."""
+RERUNS_LIMIT = 40
+"""The most IDs `RERUNS` keeps: the column takes 1024 octets. A re-run of more keeps none, never a part of them."""
 TRY = "try"
 """The detail with the number of an attempt after the first (`_standing`), from which the next one counts on once the
 hub no longer reads the first (`Done.tried`)."""
@@ -735,7 +741,10 @@ def _red(view: View, assessment: Assessment, done: Done, now: datetime, want: _W
         return
     if rerun not in done.keys:
         if not assessment.light_rerun_waits:
-            want("ci_rerun" if assessment.light_rerunnable else "fix_checks")
+            if assessment.light_rerunnable:
+                want("ci_rerun", **_named(assessment.light_reruns))
+            else:
+                want("fix_checks")
         return
     open_ = assessment.light_rerunnable or assessment.light_rerun_waits
     if done.rerun_at is None and open_:
@@ -743,6 +752,11 @@ def _red(view: View, assessment: Assessment, done: Done, now: datetime, want: _W
     waited = done.rerun_at is not None and now - done.rerun_at >= timedelta(seconds=RERUN_WAIT_SECONDS)
     if assessment.light_red_after_rerun or waited or not open_:
         want("fix_checks")
+
+
+def _named(reruns: tuple[int, ...]) -> dict[str, str]:
+    """The detail `RERUNS` of a re-run of the runs `reruns`; none without one, or for more than `RERUNS_LIMIT`."""
+    return {RERUNS: ",".join(map(str, reruns))} if 0 < len(reruns) <= RERUNS_LIMIT else {}
 
 
 def _restarted(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> bool:

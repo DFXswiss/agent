@@ -559,6 +559,9 @@ Since #3542 it also lists since when, until when and after which wait the planne
     Where none is missing and only some are proven, the case is not judged, whether or not the pull request left the head within the hour.
     It agrees only where the rows prove that at least one run that followed is the pull request's own (#3633).
     The runs it asks for are those it could select when it was sent: the hub takes those that had ended red by its claim, any other path those that had begun by the record (`parity._selected`).
+    Since #4916 a `ci_rerun` keeps the IDs of the runs the triage named when it was planned (detail `runs`, `plan.RERUNS`), and only those are asked for.
+    Another red run, such as the failure of an older head, counts only where an attempt of it followed, since the hub also takes one the triage named only at the claim.
+    Before, the comparison asked for every red run, although the hub re-runs only the named ones since #4882; a re-run recorded without IDs is still judged so.
   - An attempt that followed one of the same run still going when a cancel was sent began later, so its end answers no such cancel (#3633).
   - The hub's own Ready or hold and the planner's record are one case only in the same stay and with nothing undone between them.
     A write that ended without being carried out stands only for a record from before its claim (#3633) that could still run then (#3690): what the planner recorded after it is a step of its own, and one whose hour had passed is a step nobody carried out.
@@ -583,7 +586,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
     The two holds are kept apart (#3633): the end of a wait for a person ends `waits_for` alone, and `earlier_open` ends with the last of the named pull requests, never while one of them is open.
   - A fix of red checks waits for `RERUN_WAIT_SECONDS` after every recorded retry, also when the retry is red again already, since no assessor reports `light_red_after_rerun`.
     A fix for missing rows of the heavy runs (`heavy_test_rows`) is a second step of the same kind, without a retry and a wait: neither one answers an intent of the other.
-  - A re-run is recorded as soon as one job is red, while other light runs may still go; it asks for each of those that ends red as well (`runs.going`).
+  - A re-run is recorded as soon as one job is red, while other light runs may still go (`runs.going`); one of those that ends red belongs to it where an attempt of it followed (changed by #4916: before, it was always asked for).
   - A state the planner sees right after statuses `assessment_pending` may have begun since the first of them, so a job given meanwhile can be the one it orders then.
     So may the state of a red check whose run GitHub ended only after the planner's status had named it: the status says since when it was red.
   - A status `assessment_pending` decides nothing but the cancel, which needs no assessment; no status of the head by then is `planner_silent`.

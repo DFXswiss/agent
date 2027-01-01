@@ -3,6 +3,7 @@ and 5; `agent_hub.prflow.plan`, `agent_hub.prflow.routes`), without a database."
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
@@ -190,6 +191,22 @@ def test_the_platform_runs_the_light_checks_only_of_the_listed_repositories() ->
     assert light.platform_runs("DFXswiss/Backend")
     assert not light.platform_runs("DFXswiss/agent")  # its light workflows run on GitHub's runners
     assert not light.platform_runs(REPO)
+
+
+def test_a_re_run_keeps_the_runs_its_triage_names() -> None:
+    """All of them or none, within the octets the column of the detail takes; the key does not depend on them."""
+
+    def rerun(*named: int) -> planner.Intent:
+        red = assessment(light="failed", light_rerunnable=True, light_reruns=named)
+        [found] = [i for i in plan(view(), red, FULL, Done(), now=NOW, budget=9).intents if i.kind == "ci_rerun"]
+        return found
+
+    assert rerun().detail == {}
+    assert rerun(41, 42).detail == {planner.RERUNS: "41,42"}
+    assert rerun(41).key == rerun(41, 42).key
+    largest = [2**63 - 1] * planner.RERUNS_LIMIT
+    assert len(json.dumps({**rerun(*largest).detail, planner.TRY: "1000"})) <= 1024  # the check of `detail`
+    assert rerun(*largest, 1).detail == {}
 
 
 def test_a_lost_dispatch_is_recovered_once_after_the_wait() -> None:

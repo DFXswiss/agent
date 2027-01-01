@@ -21,7 +21,8 @@ write:
 A run belongs to the pull request when it names exactly this number, or names none and comes from the pull request's own
 branch while no other open pull request has that branch. A run that names another pull request, or this one among
 others, is left alone. `own` and `cancellable` say so of one run; the parity comparison asks them as well
-(`parity_store`), so it never expects what the hub does not write.
+(`parity_store`). Which runs the triage names they do not say: for a re-run the comparison takes that from the intent
+(`plan.RERUNS`, `parity._selected`), so it expects no run the hub leaves alone.
 
 **An approval fails closed.** The pull request must be open at exactly the write's head and branch (`head_moved`) and
 base (`base_moved`), come from a named fork (`no_head_repo`) and be the only open one of that fork's branch

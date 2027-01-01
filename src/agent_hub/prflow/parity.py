@@ -65,9 +65,12 @@ and since when (`_views`). `PLANNED` says of every kind and status whether the p
   A run whose event the mirror does not keep may be such a run or not, as may one without a kept begin: it proves no
   agreement and no difference (`event_not_kept`), and only a light workflow without any run says that the start did not
   follow whole.
-- `ci_rerun`: a red light check; once per head. It asks for a second attempt of every light run that was red at its
-  first one, each by the ID of the run, and judges each on its own: what a late attempt of one leaves open says nothing
-  of another that surely has none. Which ones it could select is decided when it was sent (`_selected`).
+- `ci_rerun`: a red light check; once per head. It asks for a second attempt of each light run that was red at its first
+  one and that the intent names (`plan.RERUNS`), each by the ID of the run, and judges each on its own: what a late
+  attempt of one leaves open says nothing of another that surely has none. Another red run, such as the failure of an
+  older head or one a person cancelled, is not asked for; an attempt of it that followed belongs to the re-run, since
+  the hub also takes one the triage named only at the claim. An intent from before the IDs were kept asks for every red
+  run. Which ones it could select is decided when it was sent (`_selected`).
 - `ci_cancel`: the pull request left the head, or was closed at it, with a branch of its own; on every route, once per
   departure. The light runs that went then, by their IDs, ended `cancelled` before the pull request returned to the
   head. One started later is none of them, nor a dispatched run, since the hub never cancels one (`run_starter`): the
@@ -149,7 +152,8 @@ A re-run the hub does not send itself is the coordinator's order as well, so one
 - `ci_dispatch`: since the clean Review 1 without a light run until the first one; `ci_recover` waits `CI_WAIT_SECONDS`
   after it.
 - `ci_rerun`: since the red light check until the next light run. A red job makes the check red while its run still
-  goes; the hub's re-run then waits for the first attempts still going and takes each that ended red (`runs.going`).
+  goes; the hub's re-run then waits for the first attempts still going (`runs.going`) and takes each that ended red and
+  that the triage names then.
 - `ci_cancel`: since the pull request left the head, or ended at it, until it is back; no wait.
 - `ready`, `merge_request`: since the last thing the planner's status waited for (`LIFTS`) until the draft change or the
   merge; no wait. `draft_hold`: since the held pull request left draft until it is back in it. The planner plans it
@@ -187,7 +191,7 @@ from agent_hub.coordinator import machine
 
 from . import parity_waits
 from .parity_waits import Drive
-from .plan import HEAVY_ROWS, NO_CHANGE, PENDING, RERUN_WAIT_SECONDS, TIME_LIMIT
+from .plan import HEAVY_ROWS, NO_CHANGE, PENDING, RERUN_WAIT_SECONDS, RERUNS, TIME_LIMIT
 from .runs import CLOCKS as CLAIM_CLOCKS
 from .runs import RED
 
@@ -2101,9 +2105,13 @@ def _selected(intent: Intent, runs: Sequence[Run], left: datetime | None, again:
     it waits while one still goes (`runs.going`). Any other path is asked for each that had begun when the planner
     recorded the step, also one that ended red later, as long as the pull request was at the head (until `left`). Of
     one the clocks put right after that time nobody knows it: it counts only where it followed (`again`) or where no
-    other one is there."""
+    other one is there. Where the intent names its runs (`plan.RERUNS`), any other counts only where it followed: the
+    hub leaves it alone unless the triage named it by the claim, which no row keeps."""
     before = {run.id for run in runs if run.attempt > 1 and run.ended < intent.sent - CLOCKS}
     red = [run for run in runs if run.attempt == 1 and run.conclusion in RED and run.id not in before]
+    if RERUNS in intent.detail:
+        named = {int(ident) for ident in intent.detail[RERUNS].split(",")}
+        red = [run for run in red if run.id in named or run.id in again]
     if intent.claimed is None:
         red = [run for run in red if left is None or run.ended < left or run.ended <= intent.sent + CLOCKS]
     times = [(run, run.made.by if intent.claimed is None else run.ended) for run in red]

@@ -1516,6 +1516,32 @@ def test_a_re_run_asks_for_every_red_run_of_the_pull_request_alone(
 
 
 @pytest.mark.parametrize(
+    ("named", "again", "expected"),
+    [
+        ("1", (5, None), ("agree", "matched")),  # red before: the other one was asked for as well
+        ("1", (5, 5), ("agree", "matched")),  # the triage named the other one only at the claim
+        ("1", (None, 5), ("unexplained", "partly_followed")),
+        ("1", (None, None), ("unexplained", "nothing_followed")),
+        ("1,2", (5, None), ("unexplained", "partly_followed")),
+        ("1,2", (5, 5), ("agree", "matched")),
+        (None, (5, None), ("unexplained", "partly_followed")),  # recorded before the IDs were kept
+    ],
+)
+@pytest.mark.parametrize("ended", [-10, 3])
+def test_a_re_run_asks_only_for_the_runs_its_intent_names(
+    ended: float, named: str | None, again: tuple[float | None, ...], expected: tuple[str, str]
+) -> None:
+    """Two red runs of the head, the second one also red only after the record; the triage may have named one alone,
+    since the other is the failure of an older head (`runs.rerun`)."""
+    runs = [_run(1, ONE, -90, -10, "failure"), _run(2, TWO, -90, ended, "failure")]
+    runs += [_run(n + 1, (ONE, TWO)[n], -90, at, attempt=2) for n, at in enumerate(again) if at is not None]
+    detail = {} if named is None else {plan.RERUNS: named}
+    asked: Rows = {"intents": (Intent("ci_rerun", A, AT, "shadow", detail),)}
+    history = _history("ci_rerun", asked, {**CLEAN, "runs": tuple(runs)}, state={})
+    assert _judged("ci_rerun", history) == [expected]
+
+
+@pytest.mark.parametrize(
     ("made", "closed", "linked", "own"),
     [
         (-60, None, (), None),  # made two hours after the run had ended
