@@ -56,10 +56,10 @@ Status: Accepted (2026-11-22)
     - `audit_count*`, `audit_piece_window`, `audit_prefix_count`, `audit_read_wait` → **audit**: counts of audit rows and rows waiting for their place in the chain.
     - `row_history` → **audit**: the former values of rows the hub overwrites or deletes (E-66); it holds nothing its tables did not hold.
     - `access_candidate*`, `access_pending`, `session_combination`, `task_combination`, `model_name`, `wg_agent_default`, `org_task_handling`, `task_count`, `task_count_*`, `session_open_*`, `report_*`, `task_todo_item`, `urgency_*` → **tasks**: choices and counts derived from tasks and sessions.
-    - `task_supervision`, `early_stop_event`, `moved_target_event`, `review2_fallback`, `child_jobs`, `child_prompt`, `model_retry_due` → **tasks**: events and marks of a task's sessions.
+    - `task_supervision`, `early_stop_event`, `moved_target_event`, `review2_fallback`, `child_jobs`, `child_prompt`, `model_retry_due`, `model_wake` → **tasks**: events and marks of a task's sessions.
     - `central_build*`, `central_secret`, `build_rule`, `relay_*`, `run_relay_*`, `run_placement`, `work_placement`, `work_start`, `workvm_assignment`, `test_vm`, `vm_image*`, `guest_link`, `host_*`, `launcher_*`, `mac_booking*`, `browser_live`, `browser_watch`, `request_binding`, `request_picture` → **operations**: orders to devices and executors with their states.
     - `operation_count`, `operation_count_delta` → **operations**: counts of operations.
-    - `github_budget_*`, `github_call_hour`, `github_limit_change`, `github_quota_wait`, `github_task_hour`, `hub_start`, `fleet_answer`, `device_vm_queue`, `device_decision*`, `fleet_work_mark`, `metric_latest`, `session_figure*`, `task_figure`, `subscription_overview`, `subscription_usage_hour*`, `alert_state`, `alert_input` → **metrics**.
+    - `github_budget_*`, `github_call_hour`, `github_limit_change`, `github_quota_wait`, `github_task_hour`, `hub_start`, `hub_wait`, `fleet_answer`, `device_vm_queue`, `device_decision*`, `fleet_work_mark`, `metric_latest`, `ops_item`, `session_figure*`, `task_figure`, `subscription_overview`, `subscription_usage_hour*`, `alert_state`, `alert_input` → **metrics**.
     - `cost_*`, `charge_cover`, `credit_origin`, `referral*`, `subscription_tier_*`, `unheld_cost_hour` → **billing**.
     - `org_unique_name`, `org_current_name`, `org_access_totals`, `list_total`, `list_total_due` → **logs**: the public name an admin chose for the links of the organization (ADR-2813), and totals.
     - `push_key`, `push_subscription` → **notifications**: the hub's push key and the address of a browser's push service (ADR-456).
@@ -77,13 +77,13 @@ Status: Accepted (2026-11-22)
     - `ci_wait` → **cichecks**: per controller's device, workgroup and VM size, when the hub last had no device with room for a CI check (ADR-2852).
     - `ci_creation` → **cichecks**: per check run creation of a device's CI controller without an answer, the repository, the commit, the name of the check run and how often the hub lets it be sent (ADR-4550).
     - `ci_controller`, `ci_head`, `ci_check`, `ci_report` → **cichecks**: the heads the hub checks, the runs of their checks and the check runs that report them on GitHub, with the commands of the base branch and GitHub's short-lived download link (ADR-1316 P11).
-    - The other `core_*`, `merge_*`, `auto_merge_*`, `pr_link_auto_merge`, `pull_record`, `pull_record_comparison`, `pull_finding`, `pull_person_wait`, `review_claim`, `ci_start`, `workflow_run_request`, `workflow_run_outside`, `wg_merge_constraints` → **corepulls**.
+    - The other `core_*`, `merge_*`, `auto_merge_*`, `pr_link_auto_merge`, `pull_record`, `pull_record_comparison`, `pull_finding`, `pull_person_wait`, `review_claim`, `ci_start`, `workflow_run_request`, `workflow_run_outside`, `wg_merge_constraints`, `wg_merge_constraints_state` → **corepulls**.
     - `pull_record_pull` → **outsidepulls**: the pull requests outside the core repositories, which the hub keeps in the clear by the last step of [the pull request records](../pull-request-records.md); section 7 has no row of its own for them yet.
       A row of `pull_record`, `pull_finding` or `pull_person_wait` may name one of them by its ID.
     - `context_start_failure` → **contexts**: checkpoints whose restored start failed.
     - `pr_link_state`, `pr_link_figure`, `pr_link_task_total` → **contexts**: the stored state, age class and person of each linked pull request, the figures of a workgroup's links and the number of links of a task's list (contracts/changes/PULLS-LINK-STATES.md).
     - `pr_link_outcome_booking`, `pr_link_outcome_compare`, `pr_link_outcome_compare_cycle`, `pr_link_outcome_compare_day`, `pr_link_outcome_report_day` → **contexts**: the outcome of the pull requests a session is linked to, as the hub books it and compares it (ADR-1316).
-    - `measuring_setting` → **measuring**: per organization, the task that pays for the measuring VMs and the share of a device's VM memory they leave free (ADR-2852).
+    - `measuring_setting` → **measuring**: per organization, the task that pays for the measuring VMs and the share of a device's VM memory they leave free, and the names of the test runs and endpoints that need a person before they are too old, with the reason and the pull request (ADR-2852).
     - `measuring_night` → **measuring**: per measured repository and night, whether it passed without a measuring run and the reason (ADR-2852).
     - `gh_*` → **webhooks**: the mirror the hub derives from the deliveries it keeps in the clear (ADR-2032).
     - `ops_source`, `ops_report` → **opssources**: the registered hub environments and live tests with the newest result of each (ADR-4755).

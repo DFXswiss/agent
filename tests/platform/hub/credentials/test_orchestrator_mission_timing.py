@@ -1,5 +1,5 @@
 """U-HUB-credentials (timing, rule E-87, ADR-1191 sections 2 and 6): every call the mission of a user's orchestrators
-makes answers within 100 ms for each single call, and so does every statement of them.
+makes answers within the maximum for each single call, and so does every statement of them.
 
 The volume: an audit of `ROWS` rows, in which every `VERSION_EVERY`th is one more version of the measured state and five
 times as many are versions of the user's other records (an orchestrator writes its state on every pass, and no audit
@@ -123,7 +123,7 @@ def _rotation(desk: Desk, epoch: int) -> Json:
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_calls_of_the_mission_answer_within_100_ms(
+def test_the_calls_of_the_mission_answer_within_the_maximum(
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, state: str
 ) -> None:
     writer, other = desk.scene.writer, desk.scene.admin

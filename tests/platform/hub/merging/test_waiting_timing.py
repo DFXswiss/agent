@@ -1,6 +1,6 @@
 """U-HUB-merging (timing, ADR-1191 section 6, ADR-1660 section 4): the statements with which every pass of the job
 `merging.execute` settles the requests that wait for the hub's facts (`executor._settle_waiting`) and takes back the
-leases that ran out (`executor._EXPIRED`) stay below 100 ms on every call over a backlog of 300,000 ordinary queued
+leases that ran out (`executor._EXPIRED`) stay below the maximum on every call over a backlog of 300,000 ordinary queued
 requests, and read only the waiting ones (Review 2 of #4445 at 3f45d4e5, finding 1: the pass of the stopped requests
 grouped the whole ordinary backlog before its limit, on every pass, also when nothing was stopped).
 
@@ -11,7 +11,8 @@ of the 200,000, every other one stopped by a cancel; 20 running requests whose l
 cancel; 20 queued requests with an attempt (`executor.TRIED`, follow-up of #4452). The plan of each
 statement of `_settle_waiting` must use the partial index `merge_request_waiting` and never read `hub.merge_request`
 whole (`Seq Scan`), so its cost follows the number of waiting requests and not the backlog; each of `CALLS` calls of
-every statement stays below 100 ms (ADR-1191 section 1), the 99th percentile and the median printed only as an aid."""
+every statement stays below the maximum (ADR-1191 section 1), the 99th percentile and the median printed only as an
+aid."""
 
 from __future__ import annotations
 
@@ -81,7 +82,7 @@ def _plan(connection: psycopg.Connection[Any], sql: str, params: Any) -> list[di
 
 
 @pytest.mark.timing
-def test_the_waiting_requests_are_settled_by_their_index_below_100_ms_over_a_large_backlog(
+def test_the_waiting_requests_are_settled_by_their_index_below_the_maximum_over_a_large_backlog(
     owner: psycopg.Connection[Any], writer: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     for statement in VOLUME.split(";"):

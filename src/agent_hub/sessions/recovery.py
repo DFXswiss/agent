@@ -91,9 +91,9 @@ from agent_hub.contexts.start_failures import CONTEXT_OVERFLOW
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.scheduler import health, settings
-from agent_hub.scheduler.core import NoPlacement
+from agent_hub.scheduler.core import NoPlacement, after_answer
 from agent_hub.sessions import failover, model_kinds, prompts, rechoice, rows
-from agent_hub.sessions.derive import RESTS, STOPPING, WORKING, moded_sql
+from agent_hub.sessions.derive import CUT_REASONS, OPEN_OPERATIONS, RESTS, STOPPING, WORKING, moded_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import Continues, create_main_session
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit
@@ -130,10 +130,6 @@ here: what a person or the organization decides or must change (`prompt_refused`
 the organization's skill source, ADR-433 section 5; `model_not_allowed`: a new session is needed for another model,
 ADR-791), what has its own next attempt
 (`capacity_exhausted`, `device_failed`) and `oom` (the work of the session itself)."""
-CUT_REASONS = frozenset({"device_restart", "vm_lost"})
-"""Reasons with which the runner ends a running turn because the session's VM stopped or vanished under it
-(`working` -> `idle` -> `suspended`, `agent_runner.sessions.service.vms_stopped` and `vm_lost`): the turn did not end,
-the platform cut it off."""
 MAX_ATTEMPTS = 3
 """Automatic attempts in a row before the task counts as stuck (module docstring)."""
 BACKOFF_SECONDS = (30, 120, 600)
@@ -388,8 +384,6 @@ _BEFORE_FAILED = (
 """SQL: whether the session is a main session that failed `RESTS` with no continuation of a model error due, and
 whether the transition before its failure was `idle` or a `suspended` of `CUT_REASONS` (`rests`)."""
 
-OPEN_OPERATIONS = ("received", "accepted", "executing")
-"""Operation states that are not final (`hub.operation.state`)."""
 _OPEN_BELOW = (
     "WITH RECURSIVE tree (id) AS (SELECT %(session)s::uuid UNION ALL"
     " SELECT c.id FROM hub.session c JOIN tree ON c.parent_session_id = tree.id),"
@@ -570,13 +564,17 @@ def planned(
     return Plan(str(cause), number, tuple(again), routed.pending, carried, held)  # one of `CAUSES` (`_applies`)
 
 
-def hurry(connection: Connection, session_id: UUID) -> None:
-    """A person wrote in the task while its automatic attempt waits for its time: it waits no longer (the next run of
-    `agent_hub.scheduler.reschedule` places it). Any other waiting session is left as it is."""
-    connection.execute(
-        "UPDATE hub.session SET not_before = NULL WHERE id = %s AND recovery_of IS NOT NULL AND device_id IS NULL",
+def hurry(connection: Connection, session_id: UUID, wg_id: UUID, effects: Effects) -> None:
+    """A person wrote in the task while its automatic attempt waits for its time: it waits no longer, and the
+    scheduler's worker places it right after the answer (`agent_hub.scheduler.core.after_answer`, #4724), not the job's
+    next run. Any other waiting session is left as it is, and so is an attempt whose wait ended already."""
+    ended = connection.execute(
+        "UPDATE hub.session SET not_before = NULL WHERE id = %s AND recovery_of IS NOT NULL AND device_id IS NULL"
+        " AND not_before IS NOT NULL",
         (session_id,),
     )
+    if ended.rowcount:
+        after_answer(effects, wg_id)
 
 
 def _starter(connection: Connection, session_id: UUID) -> UUID | None:
@@ -597,9 +595,10 @@ def start(
 ) -> UUID:
     """Create the attempt after the failure of `failed` is stored (module docstring); its ID. It waits unplaced until
     its time; the scheduler places it then (`agent_hub.scheduler.reschedule`). `wait` False: its time is now (a prompt
-    a person waits for was never delivered, `agent_hub.failover.watchdog`). After a start without a model access the hub
-    chooses the program of a task that never worked again (`agent_hub.sessions.rechoice`), but not when only the device
-    kept it from its access: another one is tried for the same program first."""
+    a person waits for was never delivered, `agent_hub.failover.watchdog`), and the scheduler's worker places it right
+    after the caller's commit (`agent_hub.scheduler.core.after_answer`, #4724). After a start without a model access
+    the hub chooses the program of a task that never worked again (`agent_hub.sessions.rechoice`), but not when only the
+    device kept it from its access: another one is tried for the same program first."""
     takes = (*plan.again, *plan.pending)
     if plan.again:
         connection.execute(
@@ -654,4 +653,6 @@ def start(
         target=("session", session_id),
     )
     effects.org_frame(task.org_id, "session", rows.session_frame(connection, session_id))
+    if not wait:
+        after_answer(effects, task.wg_id)
     return session_id

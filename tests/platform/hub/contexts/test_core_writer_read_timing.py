@@ -1,5 +1,5 @@
-"""ADR-1191: `GET /v1/device/core-writer/{owner}/{name}` answers every single call within 100 ms in the hub's process,
-and every database statement of it stays within 100 ms, on a real PostgreSQL (`agent_hub.pulls.device_writer`), at a
+"""ADR-1191: `GET /v1/device/core-writer/{owner}/{name}` answers every single call within the maximum in the hub's
+process, and every database statement of it stays within it, on a real PostgreSQL (`agent_hub.pulls.device_writer`), at a
 volume above production's (`filled`, ADR-1191 section 6): every index the statement uses has many rows to pass over, and
 the open pull requests, which it reads one by one, are many.
 

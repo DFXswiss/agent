@@ -157,6 +157,18 @@ def without_vm_room(answer: Mapping[str, Any]) -> dict[str, Any]:
     return dict(answer)
 
 
+SUBAGENT_WAITING = "subagent_waits"
+"""The reason of `waiting` of a `subagent.instruct` whose subagent stands still (contracts/changes/ADR-4686.md)."""
+
+
+def without_subagent_waits(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer for a guest before `SUBAGENT_WAITS`: without a `waiting` of the reason it does not know."""
+    waiting = answer.get("waiting")
+    if isinstance(waiting, Mapping) and waiting.get("reason") == SUBAGENT_WAITING:
+        return without_waiting(answer)
+    return dict(answer)
+
+
 SUBAGENT_START = "subagent_start"
 """The reason of `waiting` of a `subagent.request` whose child does not run yet
 (contracts/changes/SUBAGENT-START-WAITING.md)."""
@@ -293,6 +305,7 @@ async def answer_for(
     `FORKS`,
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
     `WAITING`, `without_vm_room` before `VM_ROOM_WAITING`, `without_subagent_start` before `SUBAGENT_START_WAITING`,
+    `without_subagent_waits` before `SUBAGENT_WAITS`,
     `without_push_before` before `PUSH_BEFORE`,
     `without_sha256` before `SHA256`,
     `without_in_use` before `RELEASE_IN_USE`, `without_lifetime` before `RUN_LIFETIME`,
@@ -340,6 +353,7 @@ def older_forms(
         (WAITING, without_waiting),
         (VM_ROOM_WAITING, without_vm_room),
         (SUBAGENT_START_WAITING, without_subagent_start),
+        (SUBAGENT_WAITS, without_subagent_waits),
         (VERIFICATION, without_verification),
         (PUSH_BEFORE, without_push_before),
         (PUSH_BASE, without_push_base),
@@ -394,6 +408,9 @@ VM_ROOM_WAITING = Change("VM-ROOM-WAITING")
 """The guest change that knows the reason `vm_room` of that `waiting` (`VM_ROOM`)."""
 SUBAGENT_START_WAITING = Change("SUBAGENT-START-WAITING")
 """The guest change that knows the reason `subagent_start` of that `waiting` (`SUBAGENT_START`)."""
+SUBAGENT_WAITS = Change("ADR-4686")
+"""The guest change that knows the reason `subagent_waits` of that `waiting` (`SUBAGENT_WAITING`) and the state
+`unknown` of a running answer of `get_subagent_result` (`subagents.retries.rests_elsewhere`)."""
 END_TURN = Change("CHECKPOINT-CAUSE")
 """The guest change that knows the control action `end_turn` and names the cause of a failed export
 (`contexts.checkpoint`)."""

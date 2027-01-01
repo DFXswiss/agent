@@ -1,7 +1,7 @@
 """U-HUB-release (timing, ADR-1821 section 9, ADR-1191): both routes of the release approvals answer every call within
-100 ms in the hub's process on a real PostgreSQL, and so does the executor's check (`gate.check_merge`), which reads
-the hub's own records only: the trusted configuration from memory (`release.trust`) and the mailbox of #1827 by its
-primary keys.
+the maximum in the hub's process on a real PostgreSQL, and so does the executor's check (`gate.check_merge`), which
+reads the hub's own records only: the trusted configuration from memory (`release.trust`) and the mailbox of #1827 by
+its primary keys.
 
 Volume: `REQUESTS` release requests of other workgroups and of other pull requests of the scene's workgroup, each with
 two approvals, `FACTS` kept facts of other organizations and `KEYS` sign-in and as many dedicated approval passkeys of
@@ -186,7 +186,7 @@ def _judge(measured: dict[str, list[float]]) -> None:
 
 @pytest.mark.timing
 @pytest.mark.usefixtures("two_keys")
-def test_every_route_and_the_executor_check_stay_below_100_ms(
+def test_every_route_and_the_executor_check_stay_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     writer, device, timer = _volume(checkpoints, owner, migrated_db, monkeypatch)
@@ -274,7 +274,7 @@ def test_every_route_and_the_executor_check_stay_below_100_ms(
 @pytest.mark.timing
 @WALKS
 @pytest.mark.parametrize("private", [False, True], ids=["organization", "private-organization"])
-def test_the_canarys_model_access_stays_below_100_ms(
+def test_the_canarys_model_access_stays_below_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -319,7 +319,7 @@ ANALYZE hub.core_check, hub.core_pull, hub.release_overview
 
 
 @pytest.mark.timing
-def test_the_overview_and_an_exception_stay_below_100_ms(
+def test_the_overview_and_an_exception_stay_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1821 section 12: the page's read with 200 titles, 300 checks of the head (49 red and the red release
@@ -425,7 +425,7 @@ def _rid(release: str) -> str:
 
 
 @pytest.mark.timing
-def test_the_one_approval_that_stores_and_orders_stays_below_100_ms(
+def test_the_one_approval_that_stores_and_orders_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The live threshold: one call with the person's sign-in passkey stores the request and its approval and creates

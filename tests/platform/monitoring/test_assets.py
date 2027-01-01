@@ -19,7 +19,7 @@ from agent_monitoring import rules as agent_rules
 
 from agent_hub.coordinator import standstill
 from agent_hub.health import restarts
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_runner import threads
 from agent_runner.metrics import textfile
 from agent_runner.quota.need import Need
@@ -184,7 +184,7 @@ SPEC_RULES = {
     "agent-runner-agent-start-timeout": "0m",  # HOT-42
     "agent-runner-admission-wait": "0m",  # Release 44
     "agent-hub-database-per-task": "30m",  # HOT-37
-    "agent-hub-pulls-read-slow": "10m",  # ADR-1137 section 7: the p95 of a read route above 100 ms
+    "agent-hub-pulls-read-slow": "10m",  # ADR-1137 section 7: the p95 of a read route above the default maximum
     "agent-hub-pulls-read-failing": "15m",  # ADR-1316 P5: more than 5 failed reads of the pull reader in 15 minutes
     "agent-hub-pull-facts-late": "0m",  # follow-up of #2576: the reader measures the wait itself, one is enough
     "agent-hub-coordinator-standstill": "5m",  # ADR-1417: the hub counts 2 and 15 minutes itself; passes may repair it
@@ -219,6 +219,8 @@ SPEC_RULES = {
     "agent-runner-hub-unreachable": "0m",  # c92f3ca0: the runner counts the seconds itself
     "agent-hub-device-start-failing": "0m",  # E-78 point 6: the hub counts the window itself
     "agent-hub-device-prompts-late": "2m",  # 2026-12-26: a delayed runner on a free machine
+    "agent-hub-start-undecided": "0m",  # #4724: the hub names the worst of the last 4 minutes itself
+    "agent-hub-access-queue-still": "0m",  # #4724: the hub counts the seconds itself
     "agent-hub-device-operations-waiting": "5m",  # 2026-12-31: operations over 2 minutes without a reported start
     "agent-hub-restarts-unclean": "0m",  # task 01a29f27: the hub counts the 24 hours of its starts itself
     "agent-hub-github-budget-low": "0m",  # ADR-1051: the hub's view across the executors
@@ -228,9 +230,8 @@ SPEC_RULES = {
     "agent-hub-github-app-events-missing": "0m",  # ADR-1051: the App's own word, read hourly
     "agent-hub-github-hook-silent": "0m",  # ADR-1051: the hub counts the 30 minutes itself
     "agent-hub-github-handoff-failed": "0m",  # ADR-1137: one failed hand-off within 15 minutes is enough
-    "agent-hub-request-over-budget": "0m",  # ADR-1191 section 7: one request over 100 ms is enough
-    "agent-hub-open-call-over-budget": "0m",  # ADR-1191 section 7: open is not exempt, the open calls apart
-    "agent-hub-statement-over-budget": "0m",  # ADR-1191 section 7: one statement over 100 ms is enough
+    "agent-hub-request-over-budget": "0m",  # ADR-1191 section 7: one request over its maximum is enough
+    "agent-hub-statement-over-budget": "0m",  # ADR-1191 section 7: one statement over its maximum is enough
 }
 
 
@@ -350,10 +351,10 @@ def test_dashboard_files_are_canonical_json() -> None:
     )
 
 
-def test_the_hub_dashboard_shows_what_broke_the_bound() -> None:
-    """ADR-1191 section 7: the operator's view of the routes and statements over 100 ms, on the metrics the hub writes;
-    the other calls and the open calls in two tables, as the two request alarms split them, and the statements of
-    requests apart from those of the other work, which are only shown."""
+def test_the_hub_dashboard_shows_what_broke_its_maximum() -> None:
+    """ADR-1191 section 7: the operator's view of the routes and statements over their maximum, on the metrics the hub
+    writes, which name the maximum too; the statements of requests apart from those of the other work, which are only
+    shown."""
     data = assets.dashboard("agent-platform-hub")
     written = "\n".join(timing.prom_lines(timing.Timings().snapshot()))
     names = set(re.findall(r"^# TYPE (\S+) ", written, re.MULTILINE))
@@ -367,20 +368,19 @@ def test_the_hub_dashboard_shows_what_broke_the_bound() -> None:
     def exprs(title: str) -> list[str]:
         return [target["expr"] for target in panels[title]["targets"]]
 
-    routes = exprs("Routes over 100 ms (alarmed)")
-    open_calls = exprs("Open calls of ADR-1191 section 5 over 100 ms (alarmed apart)")
-    assert all("unless on (method, route) agent_hub_request_open_call" in expr for expr in routes)
-    assert all("and on (method, route) agent_hub_request_open_call" in expr for expr in open_calls)
-    assert timing.BUDGET_SECONDS == 0.1
-    for found in (routes, open_calls):
-        assert all("[$__range])) > 0.1 " in expr for expr in found)
-        assert any("histogram_quantile(0.5," in expr for expr in found)
-        assert any("histogram_quantile(0.95," in expr for expr in found)
+    routes = exprs("Routes over their maximum (alarmed)")
+    over = "> max by (method, route, kind) (max_over_time(agent_hub_request_limit_seconds{"
+    assert all(over in expr for expr in routes)
+    assert any("histogram_quantile(0.5," in expr for expr in routes)
+    assert any("histogram_quantile(0.95," in expr for expr in routes)
     owner = '"(GET|HEAD|POST|PUT|DELETE|OTHER) .+"'
-    requests = exprs("Statements of requests over 100 ms (alarmed)")
-    work = exprs("Statements of jobs and other work over 100 ms (shown, not alarmed)")
+    requests = exprs("Statements of requests over their maximum (alarmed)")
+    work = exprs("Statements of jobs and other work over the default maximum (shown, not alarmed)")
     assert all(f"owner=~{owner}" in expr and "group_left (sql)" in expr for expr in requests)
     assert all(f"owner!~{owner}" in expr and "group_left (sql)" in expr for expr in work)
+    limit = "> max by (owner, statement) (max_over_time(agent_hub_statement_limit_seconds{"
+    assert all(limit in expr for expr in (*requests, *work))
+    assert len(panels) == 3
     statement_rule = rules(alert_doc())["agent-hub-statement-over-budget"]["data"][0]["model"]["expr"]
     assert f"owner=~{owner}" in statement_rule  # the dashboard and the alarm split the owners the same way
 
@@ -539,11 +539,11 @@ def test_the_task_wipe_rule_fires_on_a_failed_wipe_of_the_last_two_hours() -> No
 HUB_METRIC_RE = re.compile(r"\bagent_hub_[a-z_]+\b")
 
 
-def test_the_alarms_of_the_100_ms_rule_read_what_the_hub_writes() -> None:
-    """ADR-1191 section 7: one alarm per route and one per statement shape and owner, at the hub's own bound, on the
-    metrics `agent_hub.http.timing` writes; the open calls alarm too, apart, by the hub's own list (open is not exempt:
-    the two request rules split the routes, none is left out); only the statements of a request alarm; the count each
-    shows (D) is checked by a promtool expression test."""
+def test_the_alarms_of_the_maximum_rule_read_what_the_hub_writes() -> None:
+    """ADR-1191 section 7: one alarm per route and one per statement shape and owner, on the metrics
+    `agent_hub.http.timing` writes; the maximum is the one the hub writes beside the duration, so no rule holds a number
+    of its own and no route is exempt; only the statements of a request alarm; the count each shows (D) is checked by a
+    promtool expression test."""
     found = rules(alert_doc())
     written = "\n".join(timing.prom_lines(timing.Timings().snapshot()))
     names = set(re.findall(r"^# TYPE (\S+) ", written, re.MULTILINE))
@@ -552,26 +552,23 @@ def test_the_alarms_of_the_100_ms_rule_read_what_the_hub_writes() -> None:
     cases = [case for test in test_doc["tests"] for case in test.get("promql_expr_test", [])]
     expression_tests = {" ".join(case["expr"].split()) for case in cases}
     owner = re.compile("(GET|HEAD|POST|PUT|DELETE|OTHER) .+")
-    for uid in ("agent-hub-request-over-budget", "agent-hub-open-call-over-budget", "agent-hub-statement-over-budget"):
+    for uid, limit in (
+        ("agent-hub-request-over-budget", "agent_hub_request_limit_seconds"),
+        ("agent-hub-statement-over-budget", "agent_hub_statement_limit_seconds"),
+    ):
         data = {item["refId"]: item for item in found[uid]["data"]}
         assert set(data) == {"A", "B", "C", "D", "E"}
         evaluator = data["C"]["model"]["conditions"][0]["evaluator"]
-        assert evaluator == {"type": "gt", "params": [timing.BUDGET_SECONDS]}
+        assert evaluator == {"type": "gt", "params": [0]}
+        assert f"(max_over_time({limit}[15m]))" in data["A"]["model"]["expr"]
         for ref in ("A", "D"):
             assert set(HUB_METRIC_RE.findall(data[ref]["model"]["expr"])) <= names, (uid, ref)
         assert agent_rules.shown(found[uid]) in expression_tests, uid
         if uid == "agent-hub-statement-over-budget":
             assert f'owner=~"{owner.pattern}"' in data["A"]["model"]["expr"]
 
-    def expr(uid: str) -> str:
-        return " ".join(found[uid]["data"][0]["model"]["expr"].split())
-
-    # the same condition, split by the open-call list into two rules: every route falls into exactly one
-    split = " on (server, method, route) agent_hub_request_open_call"
-    assert expr("agent-hub-request-over-budget").replace(f"unless{split}", f"and{split}") == expr(
-        "agent-hub-open-call-over-budget"
-    )
-    assert expr("agent-hub-request-over-budget").endswith(f"unless{split}")
+    slow_read = found["agent-hub-pulls-read-slow"]["data"][2]["model"]["conditions"][0]["evaluator"]
+    assert slow_read == {"type": "gt", "params": [maximum.DEFAULT_SECONDS]}
     # the owners that are requests match, the other work of the hub does not (ADR-1191 section 3)
     request = timing.Owner("POST", "/v1/tasks")
     assert owner.fullmatch(request.name)
@@ -652,7 +649,8 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-task-wipe-failed",
         "agent-hub-device-start-failing",
         "agent-hub-device-prompts-late",
-        "agent-hub-device-operations-waiting",
+        "agent-hub-start-undecided",
+        "agent-hub-access-queue-still",
         "agent-hub-restarts-unclean",
         "agent-hub-github-budget-low",
         "agent-hub-github-quota-wait",
@@ -661,7 +659,6 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-hub-github-hook-silent",
         "agent-hub-github-handoff-failed",
         "agent-hub-request-over-budget",
-        "agent-hub-open-call-over-budget",
         "agent-hub-statement-over-budget",
         "agent-hub-pull-facts-late",
     }

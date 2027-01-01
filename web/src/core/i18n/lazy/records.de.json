@@ -30,7 +30,7 @@
   "decision.blocker.assessment_unavailable": "das Mergen durch den Hub ist ausgeschaltet",
   "decision.blocker.assessment_failed": "der Hub konnte diesen Stand nicht beurteilen",
   "decision.blocker.decision_contradictory": "der Entscheid des Hubs widerspricht sich und gilt darum nicht",
-  "decision.blocker.merge_criteria": "die Merge-Kriterien der Workgroup sind nicht erfüllt, oder der Hub prüft sie noch nicht",
+  "decision.blocker.merge_criteria": "die Merge-Kriterien der Workgroup sind nicht erfüllt, oder der Hub prüft sie noch nicht oder hat keine aktuelle, unstrittige Kopie davon: Veröffentliche sie auf der Einstellungsseite der Workgroup oder mit agent-platform wg settings publish erneut, und sind sie strittig, speichere die Einstellungen neu",
   "decision.blocker.release_head": "dieser Branch ist nicht für einen Release in den Ziel-Branch freigegeben, oder der Hub konnte die Freigaberegeln nicht lesen",
   "decision.blocker.release_reviews": "für den Release braucht es Reviews dieses Stands ohne Mängel, oder der Hub hat für den Ziel-Branch keine Freigaberegel",
   "decision.blocker.release_gate": "das Release-Gate oder ein dafür verlangter Check ist nicht grün, oder der Hub konnte das nicht lesen",

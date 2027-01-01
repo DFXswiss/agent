@@ -47,7 +47,7 @@ Trigger arguments of `hub.keep_row()` (each a comma-separated list, empty for no
    its new user); a row without any owner is kept as `none`, which no export selects (it belongs to no org and may
    carry a network address or another org's IDs: KONZEPT part D, E-66 (f));
 2. the key columns (`row_history.row_key`);
-3. the excluded columns (secrets): never written;
+3. the excluded columns (secrets, and what the hub derives from other kept rows): never written;
 4. the watched columns: an update writes a row only when one of them changed (empty: every column);
 5. the digested columns: written as `<column>_sha256`, the hex SHA-256 of the UTF-8 text, instead of the value;
 6. optional (migration `20261212095639_row_history_bumps`, task 01a2699c): the bump columns, a time the writer sets
@@ -407,6 +407,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_merge_rule": (Kept(ORG, ("org_id", "repo", "base")),),
         # whose pull requests the hub merges at once, overwritten or ended by an admin's change (ADR-695)
         "org_merge_owner": (Kept(ORG, ("org_id", "person_id")),),
+        "core_pull_merge_release": (Kept(ORG, ("repo_id", "number")),),
+        "task_merge_release": (Kept(ORG, ("task_id",)),),
         # the org's release branches, overwritten by an admin's change (ADR-3800)
         "org_release_branches": (Kept(ORG, ("org_id",)),),
         # who a pull request waits for, ended by a person (`agent_hub.personwaits`)
@@ -905,8 +907,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "measuring_row": (Kept(ORG, ("run_id", "list", "entry")),),
         # 20261227073000_measuring_sources: a link opens a private repository for some minutes, so it is never kept
         "measuring_source": (Kept(ORG, ("job_id", "placement"), excluded=("links",)),),
-        # 20261226190000_measuring_placements: the setting is overwritten by an admin's next change
-        "measuring_setting": (Kept(ORG, ("org_id",)),),
+        # 20261226190000_measuring_placements: the setting is overwritten by an admin's next change; the rows the hub
+        # stores beside it for the pages (20261231184500_measuring_renewal) follow from tables with a history of their
+        # own, and each change would copy the whole list
+        "measuring_setting": (Kept(ORG, ("org_id",), excluded=("given_up", "given_up_at")),),
         # 20261230102058_measuring_nights: a night is opened, gets what its passes found and is closed
         "measuring_night": (Kept(ORG, ("id",)),),
         # the notes of tasks about a pull request (ADR-2925, 20261226153000_pull_note): only their delivery to the
@@ -1017,7 +1021,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # it asked the merge executor for (20261224121328_pull_record_pull_merge), as `core_pull_facts` keeps none,
         # nor one of the times of the newest reads that named the kept head (20261229161742_pull_record_pull_head_read),
         # nor the hold the page shows, which its trigger derives from the others, and who can merge
-        # (20261231183000_pull_record_pull_hold)
+        # (20261231183000_pull_record_pull_hold, 20270101014500_pull_record_pull_by_person)
         "pull_record_pull": (
             Kept(
                 ORG,
@@ -1040,6 +1044,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "merge_by",
                     "refused_by",
                     "hold_moved_at",
+                    "by_person",
                 ),
             ),
         ),
@@ -1226,6 +1231,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "an open decision per occasion, subject and trigger, made open again by the next change and closed by its"
             " decision; the decisions are in session_access and the audit chain (models.pending, migration"
             " 20261218193348_access_pending)",
+        ),
+        "hub_wait": (
+            "3c",
+            "a measurement of the running process: which lock or queue its own work waited for, and which work held it;"
+            " a ring that overwrites its oldest row, as the log of the process does (agent_hub.db.lockwatch, migration"
+            " 20261231143000_hub_wait)",
         ),
         "access_candidate": (
             "3c",
@@ -1439,6 +1450,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the totals of the device lists and of a workgroup's outdated VMs, counted from device, org_member,"
             " wg_device and vm by the job workgroups.list_totals (20261229204500_list_totals)",
         ),
+        "wg_merge_constraints_state": (
+            "3c",
+            "what the kept merge constraints of a workgroup are worth now, written by the triggers of event and"
+            " wg_merge_constraints from the two (20261231214800_merge_constraints_state); what the admins were told is"
+            " in notification, what was taken up again in merge_request",
+        ),
         "list_total_due": (
             "3c",
             "the marks of the totals a change moved, removed by the job workgroups.list_totals with its count; the"
@@ -1498,6 +1515,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "what a list shows of an open pull request, replaced when the job coordinator.next_steps works out another"
             " answer (pulls.shown, 20261229140500_pull_figures); derived from tables that keep their own history",
         ),
+        "core_pull_merge_after": (
+            "3c",
+            "by which level Review 2 follows the merge of a core pull request as its page shows it, replaced when the"
+            " job automerge.merge_after, coordinator.next_steps or a changed release works out another answer"
+            " (20261231233800_merge_after_stored); derived from tables that keep their own history",
+        ),
         "core_pull_wait": (
             "3c",
             "what the next step of an open pull request waits for now, replaced when the job openpulls.sweep sees"
@@ -1524,6 +1547,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the figures over the rows of core_pull_shown, replaced in the transaction that changes these"
             " (20261229140500_pull_figures); their course is in core_pull_open_snapshot and core_pull_open_person",
+        ),
+        "core_pull_person_figure": (
+            "3c",
+            "the figures per responsible person over the rows of core_pull_shown and covered_pull_shown, replaced as"
+            " core_pull_figure and removed once nothing is counted (20261231092500_pull_person_figures); their course"
+            " is in core_pull_open_person",
         ),
         "core_pull_open_window": (
             "3c",
@@ -2064,6 +2093,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the identity with the smallest current share of a GitHub quota left and the free share of all of them,"
             " computed anew from the kept words by the job github_budgets.quota (20261227150750_github_quota_shares,"
             " 20261228161000_github_quota_free)",
+        ),
+        "ops_item": (
+            "3c",
+            "the state of each item of the operations page, found anew by its writer from what the hub knows elsewhere;"
+            " what only the row held, whether the log store answers the hub, is in the audit on each change"
+            " (ops.log_access); the row of an item that is gone is removed (20261231113500_ops_item)",
         ),
         "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
         "github_budget_hour": (

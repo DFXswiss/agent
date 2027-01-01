@@ -1375,7 +1375,7 @@
               "type": "null"
             }
           ],
-          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a model rate limit, an overload or a server error ended) continues by itself; for a github_wait record (HOT-52: an operation waits for the GitHub account's quota) the time the operation is checked again, when it goes on by itself or is held again (ADR-1051 addendum of 2026-12-21) (null: unknown); absent for every other reason and from an older hub"
+          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a refusal of the model provider ended) continues by itself; for a github_wait record (HOT-52: an operation waits for the GitHub account's quota) the time the operation is checked again, when it goes on by itself or is held again (ADR-1051 addendum of 2026-12-21) (null: unknown); absent for every other reason and from an older hub"
         },
         "agent_state": {
           "type": "string",
@@ -2856,11 +2856,17 @@
         "task.agent_offer",
         "automation.notice",
         "deploy.attention",
-        "measuring.standstill"
+        "measuring.standstill",
+        "workgroup.merge_constraints"
       ]
     },
     "notification_ref": {
       "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^(stale|disputed):(0|[1-9][0-9]{0,15})$",
+          "description": "workgroup.merge_constraints (ADR-1316 D-7): <cause>:<scope_seq of the newest settings event>, the hub keeps no current merge constraints of the workgroup wg_id"
+        },
         {
           "type": "string",
           "pattern": "^deploy:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[0-9a-f]{64}$",
@@ -2963,6 +2969,28 @@
           },
           "required": [
             "run"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "workgroup.merge_constraints (ADR-1316 D-7): why the hub cannot merge for the workgroup wg_id - stale (the newest settings event has no published constraints: publish them) or disputed (publications of one event differ: save the settings again) - and the scope_seq of that settings event",
+          "properties": {
+            "cause": {
+              "type": "string",
+              "enum": [
+                "stale",
+                "disputed"
+              ]
+            },
+            "scope_seq": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "cause",
+            "scope_seq"
           ],
           "additionalProperties": false
         },
@@ -7742,11 +7770,11 @@
         },
         "open_stuck": {
           "$ref": "../common.json#/$defs/count",
-          "description": "open tasks that are stuck: somebody must push them (category blocked except quota_wait and urgency_hold)"
+          "description": "open tasks that are stuck: somebody must push them (category blocked except quota_wait, urgency_hold and model_retry)"
         },
         "open_paused": {
           "$ref": "../common.json#/$defs/count",
-          "description": "open tasks waiting for model quota that continue by themselves (blocked/quota_wait; ADR-1148: blocked/urgency_hold, held while the free subscription quota of their organization is below the threshold of their urgency; ADR-4685: blocked/wake_pending and blocked/wake_unknown, whose agent the hub is waking for the end of a step)"
+          "description": "open tasks that wait and continue by themselves (blocked/quota_wait: model quota; blocked/model_retry: the next try after a refusal of the model provider, ADR-4686; ADR-1148: blocked/urgency_hold, held while the free subscription quota of their organization is below the threshold of their urgency; ADR-4685: blocked/wake_pending and blocked/wake_unknown, whose agent the hub is waking for the end of a step)"
         },
         "open_pull": {
           "$ref": "../common.json#/$defs/count",
@@ -8609,7 +8637,7 @@
     },
     "auto_merge_read_detail": {
       "type": "object",
-      "description": "ADR-1316 P5 (agent_hub.automerge.reads): what the hub knows about a reason without facts of the head - source (hub: its own reader of the core repositories; device: the watching device's read of the facts, only on a link's state a hub before the hub-built facts of ADR-1316 P5 decided - kept (E-66) and served as stored until the hub decides the link again; a hub that builds the facts never writes it), GitHub's code of the failed read (the App client's code, or not_configured, not_installed, forbidden, alias_unmapped), its HTTP status and GitHub's own message (printable characters, at most 200), the time of the failed read (at), the points of the reader's budget remaining then and the time it reads again (reset_at), and for not_read_yet the period of the reader's reconciliation; only flags, codes, counts, times and GitHub's message, never a name, path or text of a repository",
+      "description": "with the reason constraints_unjudged (ADR-1316 D-7, agent_hub.mergepolicy.kept) only code and message: the cause - stale, disputed or unpublished - and one sentence of the hub that names it and the step that repairs it. Else ADR-1316 P5 (agent_hub.automerge.reads): what the hub knows about a reason without facts of the head - source (hub: its own reader of the core repositories; device: the watching device's read of the facts, only on a link's state a hub before the hub-built facts of ADR-1316 P5 decided - kept (E-66) and served as stored until the hub decides the link again; a hub that builds the facts never writes it), GitHub's code of the failed read (the App client's code, or not_configured, not_installed, forbidden, alias_unmapped), its HTTP status and GitHub's own message (printable characters, at most 200), the time of the failed read (at), the points of the reader's budget remaining then and the time it reads again (reset_at), and for not_read_yet the period of the reader's reconciliation; only flags, codes, counts, times and GitHub's message, never a name, path or text of a repository",
       "properties": {
         "source": {
           "type": "string",
@@ -8800,7 +8828,7 @@
           ]
         },
         "detail": {
-          "description": "ADR-1316 P5: what the hub knows about a reason without facts of the head (auto_merge_read_detail); absent with every other reason, so a client that knows no detail still reads those links (contracts/changes/ADR-695.md, rollout of the addendum of 2026-12-15)",
+          "description": "ADR-1316 P5: what the hub knows about a reason without facts of the head, or with constraints_unjudged why the hub keeps no current merge constraints of the workgroup and what repairs it (auto_merge_read_detail); absent with every other reason and with constraints_unjudged of a workgroup whose settings leave the merge to a person, so a client that knows no detail still reads those links (contracts/changes/ADR-695.md, rollout of the addendum of 2026-12-15)",
           "$ref": "#/$defs/auto_merge_read_detail"
         },
         "refusals": {
@@ -12282,6 +12310,159 @@
       ],
       "additionalProperties": false
     },
+    "merge_release_pull": {
+      "type": "object",
+      "description": "ADR-1153, amendment of 2026-12-30: whether one pull request of a core repository merges after a clean Review 1, with Review 2 following the merge, and by whose word.",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "base": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "merge_after": {
+          "description": "review1 while an admin released it, else inherit: the next level decides",
+          "enum": [
+            "review1",
+            "inherit"
+          ]
+        },
+        "set_by": {
+          "description": "the admin of the newest change, null while nobody set it",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "set_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "task": {
+          "description": "the release of a task of the pull request that holds in the place of its own, null without one",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "task_id": {
+                  "description": "null for a reader who does not read the task's workgroup",
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "set_by": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "set_at": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "task_id",
+                "set_by",
+                "set_at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "level": {
+          "description": "by whose word Review 2 follows the merge now, the first that says so: the release of the pull request, that of its task, the organization's setting; null while the hub waits for both reviews",
+          "enum": [
+            "pull",
+            "task",
+            "org",
+            null
+          ]
+        },
+        "releasable": {
+          "description": "whether the pull request takes a release: never a release pull request or one into staging or main",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "base",
+        "merge_after",
+        "set_by",
+        "set_at",
+        "task",
+        "level",
+        "releasable"
+      ],
+      "additionalProperties": false
+    },
+    "merge_release_task": {
+      "type": "object",
+      "description": "ADR-1153, amendment of 2026-12-30: whether an admin released the task, so that every pull request the task wrote to merges after a clean Review 1 and Review 2 follows the merge.",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "merge_after": {
+          "description": "review1 while an admin released it, else inherit: the next level decides",
+          "enum": [
+            "review1",
+            "inherit"
+          ]
+        },
+        "set_by": {
+          "description": "the admin of the newest change, null while nobody set it",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "set_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "task_id",
+        "merge_after",
+        "set_by",
+        "set_at"
+      ],
+      "additionalProperties": false
+    },
     "merge_grant": {
       "type": "object",
       "description": "ADR-1660: a merge grant of a workgroup - person_id may request merges of pull requests of repo into exactly base until until (null: no end); release is true exactly for a release base (staging, main); set and revoked by an active admin or a live merge manager of the organization (owner decisions of 2026-12-18 and 2026-12-29), never by a session; a revoked grant stays (revoked_by, revoked_at), and it stays valid when its setter stops being a manager",
@@ -12500,7 +12681,7 @@
           ]
         },
         "blockers": {
-          "description": "ADR-1822: every rule that blocked a refused request, in the order of the assessment, one line each (code and one sentence for a person); null when the request was not refused or was refused before the hub kept them",
+          "description": "ADR-1822: every rule that blocked a refused request, in the order of the assessment, one line each (code and one sentence for a person), behind merge_criteria also why the hub keeps no current merge constraints of the workgroup and what repairs it (merge_criteria_stale, merge_criteria_disputed, merge_criteria_unpublished; ADR-1316 D-7); null when the request was not refused or was refused before the hub kept them",
           "anyOf": [
             {
               "type": "array",

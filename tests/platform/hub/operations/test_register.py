@@ -473,6 +473,9 @@ CORE_PULL_TABLES = (
     # ADR-1516 section 13, KONZEPT E-101 (migration `20261229140500_pull_figures`): what a list shows of an open pull
     # request and selects it by, by its row of `hub.core_pull` (`org_id` set)
     "core_pull_shown",
+    # ADR-1153, KONZEPT E-101 (migration `20261231233800_merge_after_stored`): by which level Review 2 follows the merge
+    # of a pull request, as its page shows it, by its row of `hub.core_pull` (`org_id` set)
+    "core_pull_merge_after",
     # ADR-1517 section 10 (migration `20261231071500_core_pull_order_limit`): what the next step of an open pull request
     # waits for and since when, by its row of `hub.core_pull` (`org_id` set)
     "core_pull_wait",
@@ -497,7 +500,15 @@ CORE_PULL_TABLES = (
     "core_default_answer",
 )
 """The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-ups."""
-BOUND_BY_PULL = frozenset({"core_pull_acts", "core_pull_ignore", "core_pull_next", "core_pull_shown"})
+BOUND_BY_PULL = frozenset(
+    {
+        "core_pull_acts",
+        "core_pull_ignore",
+        "core_pull_merge_after",
+        "core_pull_next",
+        "core_pull_shown",
+    }
+)
 """The tables of `CORE_PULL_TABLES` that reference `hub.core_pull` instead of `hub.core_repo`."""
 NAMES_PULL = frozenset({"core_pull_wait"})
 """The tables of `CORE_PULL_TABLES` that name their row of `hub.core_pull` without a foreign key, whose check would lock
@@ -579,6 +590,9 @@ CORE_SETTINGS = {
         "verified_rows",
         "database_notice",
     ),
+    # ADR-1153, amendment of 2026-12-30 (migration `20261230231200_merge_release`): one pull request an admin released
+    # to merge after Review 1, by its number, with who set it and when; no state of the pull request itself
+    "core_pull_merge_release": ("repo_id", "number", "org_id", "released", "set_by", "set_at"),
     # ADR-4679 (migration `20261231070500_core_branch_red`): what the check names of a repository mean for the judge of
     # the red branches, one row per organization and repository and one for every organization; it names no pull request
     "core_branch_rule": (
@@ -637,6 +651,19 @@ CORE_RECORDS = {
         "org_id",
         "wg_id",
         "person_id",
+        "age",
+        "kind",
+        "name",
+        "key",
+        "value",
+        "stored_at",
+    ),
+    # ADR-1516 section 16 (migration `20261231092500_pull_person_figures`): the same per responsible person
+    "core_pull_person_figure": (
+        "id",
+        "org_id",
+        "reach",
+        "who",
         "age",
         "kind",
         "name",

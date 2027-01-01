@@ -71,6 +71,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import assess as merge_assess
 from agent_hub.mergepolicy import engine as merge_engine
+from agent_hub.mergepolicy import kept
 from agent_hub.merging import ENDED_SHOWN, REPO_NAME, basewait, freeze, grants, is_release, pages, policy
 from agent_hub.orgs import rights
 from agent_hub.personacts.outcomes import WROTE_NOTHING
@@ -85,6 +86,8 @@ READ_AUDIT = "read.workgroup.merge_requests"
 OUTSIDE = policy.OUTSIDE
 """The origin of the hub's merge of a pull request outside the core repositories (`agent_hub.records.outside_merge`,
 switch `pull_records_outside_hub`): its facts are the row of `hub.pull_record_pull` (`OUTSIDE_PULL`), not `PULL`."""
+API = "api"
+"""The origin of a merge a person ordered through the Agent API (`create`, `for_task`)."""
 COORDINATOR = "coordinator"
 """The origin of a merge the hub's pull request orchestration hands over (ADR-1661 step 4, `agent_hub.prflow.handoff`):
 its assessor reads no link, so the executor checks what a link asks for (`coordinator_hold`)."""
@@ -115,6 +118,7 @@ REASON_TEXTS: dict[str, str] = {
     "link_conditions": "A link of the pull request has conditions of its own, which auto-merge judges.",
     "link_opened": "A task link of the pull request is open again; auto-merge of that link decides it.",
     "owner_changed": "The merge owner's exemption no longer holds; the hub assesses the head again.",
+    "review_rule_changed": "Review 2 no longer follows the merge; the hub assesses the head again.",
     "pull_unknown": "The hub no longer keeps the pull request linked to the workgroup.",
     "not_open": "The pull request is not open.",
     "base_mismatch": "The base of the pull request changed.",
@@ -123,6 +127,8 @@ REASON_TEXTS: dict[str, str] = {
     "policy_changed": "The hub's merge policy changed since the request; ask again.",
     "assessment_failed": "The hub's merge assessment does not pass this head.",
     "merge_criteria": "The hub keeps no current, undisputed merge criteria of the workgroup.",
+    # why, and what repairs it: named behind `merge_criteria` (`merging.executor._with_cause`)
+    **{code: kept.REPAIRS[state] for state, code in kept.BLOCKERS.items()},
     "branch_protected": "The workgroup's settings protect the base branch.",
     "merge_verdicts_unread": "The workgroup's criteria ask for passed verdicts, which the hub cannot count.",
     "separate_duties_unread": "The workgroup asks for separate duties, which the hub cannot show for its merges.",
@@ -167,8 +173,9 @@ REASON_TEXTS: dict[str, str] = {
         " run again before the merge."
     ),
     "base_place": (
-        "The hub merges the base into another pull request that changes one of the same files; this one follows. Each"
-        " such place is held for 30 minutes at most."
+        "Another pull request that changes one of the same files goes first: the hub ordered the merge of the base into"
+        " it, and its light checks have to pass again. This one follows by itself; each such place is held for 30"
+        " minutes at most."
     ),
     "base_session": (
         "The base changed files this pull request changes too; the hub merges the base into it once the session or the"
@@ -176,8 +183,9 @@ REASON_TEXTS: dict[str, str] = {
     ),
     "base_unread": "The hub could not read whether the base changed the same files; it reads again every minute.",
     "base_unconfirmed": (
-        "The hub ordered the merge of the base into this pull request, but no new head came within 10 minutes; the hub"
-        " goes on once the pull request or its base moves, for 30 minutes from the order at most."
+        "The hub ordered the merge of the base into this pull request, but no new head came within 10 minutes. It"
+        " orders nothing more until the pull request or its base moves; 30 minutes after the order the merge request"
+        " ends, and the base has to be merged into the pull request."
     ),
     "base_rounds": (
         "The base changed the same files again after the hub merged it into this pull request three times; the merge"
@@ -205,7 +213,10 @@ REASON_TEXTS: dict[str, str] = {
         "The hub ordered the merge of the base into this pull request, but no new head came within 30 minutes; merge"
         " the base into the pull request."
     ),
-    "read_failed": "The hub could not read from GitHub whether the pull request merged.",
+    "read_failed": (
+        "One or more earlier reads from GitHub whether the pull request merged failed; the last one may have found no"
+        " merge."
+    ),
     "unclear": "GitHub gave no clear answer to the merge; one request waits and tries again at most three times.",
     "act_not_connected": "The person has no own GitHub account connected; connect it, then approve again.",
     "act_no_access": "GitHub gives the person's account no right to merge here.",
@@ -1016,10 +1027,20 @@ _WORKED = (
 that gave a record of it."""
 
 
+_TIED_OFF = (
+    "EXISTS (SELECT 1 FROM hub.core_repo tr WHERE tr.org_id = p.org_id AND tr.full_name = p.repo AND "
+    + off_at("t", "tr.id", "p.number")
+    + ")"
+)
+"""A link tied to exactly the pull request `p` from when the organization listed the repository is set `off`, with or
+without a name: what `PULL_OFF` asks of the core pull request of that name right before the executor's write."""
+
+
 def _outside_off(marked: str, worked: str) -> str:
     """An `off` of a link named as `p`, or, only while the organization does not list the repository (a core pull
-    request has its own rows), one of an unnamed link marked same as a named one or of a task that worked on it."""
-    return f"({_NAMED_OFF} OR ({outside_records.UNLISTED_PULL} AND ({marked} OR {worked})))"
+    request has its own rows), one of a link tied to it, of an unnamed link marked same as a named one or of a task that
+    worked on it."""
+    return f"({_NAMED_OFF} OR ({outside_records.UNLISTED_PULL} AND ({_TIED_OFF} OR {marked} OR {worked})))"
 
 
 OUTSIDE_OFF = _outside_off(
@@ -1028,7 +1049,8 @@ OUTSIDE_OFF = _outside_off(
 """Whether a link of the pull request `p` outside the core repositories (its row of `hub.pull_record_pull`) is set `off`
 and not `merged`: of every session, task and workgroup, under every key epoch. The setting row of such a link keeps no
 pull request (`hub.pr_link_auto_merge.repo_id` is null without a core task link), so the links are found by their names
-(`hub.pr_link_pull`, `agent_hub.pulls.linked`), unless a link is tied to another core pull request (`tie_allows`). A
+(`hub.pr_link_pull`, `agent_hub.pulls.linked`), unless a link is tied to another core pull request (`tie_allows`); one
+tied to this very pull request, from when the organization listed the repository, is found by its tie (`_TIED_OFF`). A
 link without a name may be this pull request's as well - one made before its device named pull requests, or under an
 older key epoch -, so an `off` of it holds too while it is marked same as a named link (`pr_link_root`) or belongs to a
 task the hub knows worked on the pull request (`pr_link_task`): the row's, a named link's, one in a working role under a
@@ -1056,7 +1078,7 @@ LINK_PULL = (
 marked same with it agree on - none where they contradict each other, as `agent_hub.pulls.linked` spreads none, and none
 where the hub's own records tie a link of the group to another pull request (`held.TIED`). So a setting of one link
 never reaches a pull request the link may not be."""
-_AMONG = _outside_off(
+OFF_AMONG: LiteralString = _outside_off(
     f"EXISTS (SELECT 1 FROM {_NAMED} WHERE (fm.wg_id, {_ROOT.format(a='fm')})"
     " IN (SELECT o.wg_id, o.root_epoch, o.root_tag FROM offs o))",
     # every task is one lookup here, so none is worth the sort that leaves the double ones out
@@ -1065,29 +1087,37 @@ _AMONG = _outside_off(
 )
 """`OUTSIDE_OFF` over the unnamed links set `off` that `offs` read once, for a statement that asks it of many rows: the
 links of a task are not walked again for each row."""
-
-
-RELEASE_ROWS = 100
-"""The most holds one `RELEASE` ends: it runs in a person's request under the global audit lock as well."""
-RELEASE = (
+OFFS: LiteralString = (
     "WITH offs(wg_id, root_epoch, root_tag, task_id) AS MATERIALIZED"
     f" (SELECT fl.wg_id, {_ROOT.format(a='fl')}, fl.task_id FROM hub.pr_link_auto_merge fs"
     " JOIN hub.pr_link fl ON fl.wg_id = fs.wg_id AND fl.epoch = fs.epoch AND fl.tag = fs.tag"
     " WHERE fs.setting = 'off' AND fs.repo_id IS NULL AND fl.outcome IS DISTINCT FROM 'merged'"
     " AND NOT EXISTS (SELECT 1 FROM hub.pr_link_pull fx"
-    " WHERE fx.wg_id = fl.wg_id AND fx.epoch = fl.epoch AND fx.tag = fl.tag)),"
-    " free AS MATERIALIZED (SELECT p.id FROM hub.pull_record_pull p WHERE p.org_id = %(org)s AND p.state = 'open'"
-    f" AND p.merge_failure = 'held:opt_out' AND NOT {_AMONG}"
+    " WHERE fx.wg_id = fl.wg_id AND fx.epoch = fl.epoch AND fx.tag = fl.tag))"
+)
+"""The start of a statement that asks `OFF_AMONG` of many rows: the unnamed links set `off`, by
+`pr_link_auto_merge_off`."""
+
+
+RELEASE_ROWS = 50
+"""The most holds one `RELEASE` ends: it runs in a person's request under the global audit lock as well."""
+RELEASE = (
+    OFFS
+    + ", free AS MATERIALIZED (SELECT p.id FROM hub.pull_record_pull p WHERE p.org_id = %(org)s AND p.state = 'open'"
+    f" AND p.merge_failure = 'held:opt_out' AND NOT {OFF_AMONG}"
     f" ORDER BY p.id LIMIT {RELEASE_ROWS} FOR NO KEY UPDATE OF p SKIP LOCKED)"
-    " UPDATE hub.pull_record_pull u SET merge_failure = NULL FROM free WHERE u.id = free.id RETURNING u.id"
+    " UPDATE hub.pull_record_pull u SET merge_failure = CASE WHEN u.merge_asked = u.merge_head THEN 'held:asked' END"
+    " FROM free WHERE u.id = free.id RETURNING u.id"
 )
 """End the hold `held:opt_out` of the organization's rows that no `off` holds any more, whatever ended it - a setting, a
 name, a mark, a merged link - and whether or not the pull request is ready for its merge now, without a build and
-without a read of GitHub. It runs in the transaction of a person's setting (`agent_hub.automerge.store.set_link`), so
-nobody has to tell there which pull requests the link held - by its name, a mark, its task, a role or a record -, and at
-the start of each pass of `records.outside_merge`. One range of `pull_record_pull_opt_out`, which holds the rows held
-for an `off` alone, and the unnamed links set `off` read once (`pr_link_auto_merge_off`). What is beyond `RELEASE_ROWS`
-or held by another transaction ends with the next pass."""
+without a read of GitHub. A head the hub asked for before stays with a person: its hold is `held:asked` from then on, as
+the next build would say (`outside_merge.ASKED_BEFORE`); who can merge it does not change, and what ended the `off` is
+audited itself. It runs in the transaction of a person's setting (`agent_hub.automerge.store.set_link`), so
+nobody has to tell there which pull requests the link held - by its name, a mark, its task, a role or a record -, and in
+`records.outside_follow.settle` right after every other change. One range of `pull_record_pull_opt_out`, which holds the
+rows held for an `off` alone, and the unnamed links set `off` read once (`pr_link_auto_merge_off`). What is beyond
+`RELEASE_ROWS` ends in the next transaction of `settle`, what another transaction holds with its next pass."""
 PULL_OFF = (
     "(EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND "
     + off_at("p", "r.id", "%(number)s")
@@ -1406,7 +1436,7 @@ def _request(
         base=base,
         head=head_sha,
         actor=user,
-        origin="api",
+        origin=API,
         grant=grant,
         order=None,
         key=key,

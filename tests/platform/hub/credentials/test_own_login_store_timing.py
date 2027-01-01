@@ -1,5 +1,5 @@
 """U-HUB-credentials (timing, rule E-87, ADR-1191 section 6): the route that stores the own subscription of
-either agent program (`PUT /v1/me/credentials/{kind}`) answers within 100 ms for each call with a live session of
+either agent program (`PUT /v1/me/credentials/{kind}`) answers within the maximum for each call with a live session of
 the owner on each program, over the session volume of the limit statements' timing test and the requests, records and
 notices of other users (`login_timing.placed`), and the account naming of every record (`hub.subscription_account`).
 Since the ADR-818 amendment of 2026-12-17 the route reads whether the upload is a login of the same account
@@ -76,7 +76,7 @@ def volume(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase,
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 @pytest.mark.usefixtures("volume")
-def test_the_route_that_stores_the_own_subscription_answers_within_100_ms_at_production_volume(desk: Desk) -> None:
+def test_the_route_that_stores_the_own_subscription_answers_within_the_maximum_at_production_volume(desk: Desk) -> None:
     """For each program every call stores the next version of the writer's own subscription with an `account_ref`: a
     login of another account each time, which ends the open mark of the own key made before the call (outside
     the measure), then the same login again each time, which keeps it - and the decision after the commit decides again
@@ -145,7 +145,7 @@ def _stores(desk: Desk, kind: str, key: str) -> dict[str, float]:
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 @pytest.mark.usefixtures("volume")
-def test_the_rotation_of_the_owners_records_answers_within_100_ms_at_production_volume(desk: Desk) -> None:
+def test_the_rotation_of_the_owners_records_answers_within_the_maximum_at_production_volume(desk: Desk) -> None:
     """`POST /v1/me/credentials/rotate` of every record of the writer, over the volume of the route above, with the
     naming of each record made since its last version: since #1496 the rotation keeps the upload naming of the primary
     record current and leaves the namings of further records as they are (`records._NAMED_SINCE`), which this case

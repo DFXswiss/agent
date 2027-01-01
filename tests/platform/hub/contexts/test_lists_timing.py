@@ -1,7 +1,7 @@
 """U-HUB-contexts (LISTS-TOOK-PART, LISTS-TOOK-PART-MADE, LISTS-CI-RUNS, timing; ADR-1191 section 6): one page of the
 tasks that took part in a pull request, also of one with more reviews than the hub numbers, and one page of the CI runs
-of a task answer within 100 ms at a volume above production's (`tests/platform/hub/contexts/lists_volume.py`), every
-single call of them and every statement: the bound is the slowest call, not a percentile.
+of a task answer within the maximum at a volume above production's (`tests/platform/hub/contexts/lists_volume.py`),
+every single call of them and every statement: the bound is the slowest call, not a percentile.
 Each call is a member's signed request through the hub app; the client's contract validation is not part of the
 measured time."""
 
@@ -16,7 +16,7 @@ import pytest
 from agent_hub.cicontrol import waits
 from agent_hub.contexts import ci_runs, took_part, who
 from agent_hub.crypto.encoding import format_time
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts import lists_volume as volume
 from tests.platform.hub.contexts.support import NOT_CONTRACT
@@ -29,7 +29,7 @@ from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
 
 CALLS = 60
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 
 
 def measure(
@@ -66,7 +66,7 @@ def measure(
 
 
 @pytest.mark.timing
-def test_every_page_of_the_tasks_of_a_pull_request_stays_below_100_ms(
+def test_every_page_of_the_tasks_of_a_pull_request_stays_below_the_maximum(
     ops: Ops,  # noqa: F811
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -107,7 +107,7 @@ def test_every_page_of_the_tasks_of_a_pull_request_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_a_pull_request_of_many_reviews_and_epochs_stays_below_100_ms(
+def test_a_pull_request_of_many_reviews_and_epochs_stays_below_the_maximum(
     ops: Ops,  # noqa: F811
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -152,7 +152,7 @@ def test_a_pull_request_of_many_reviews_and_epochs_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_every_page_of_the_ci_runs_of_a_task_stays_below_100_ms(
+def test_every_page_of_the_ci_runs_of_a_task_stays_below_the_maximum(
     ops: Ops,  # noqa: F811
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
