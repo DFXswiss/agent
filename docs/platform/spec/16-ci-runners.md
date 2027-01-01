@@ -2007,9 +2007,11 @@ Neither is one a request only found already
 open (its result `existing`), and such a request never takes it over.
 The lookup is the runner's own record of the
 operation - of several operations of the runner that opened one, the newest counts (a repository name reused after a
-deletion or a rename numbers its pull requests anew) - and only without one the hub's opaque link of a pull request
-created on another device (04-crypto.md section 4.11a), as §18.6 decided and built; the runner's own record goes
-before the hub's link.
+deletion or a rename numbers its pull requests anew), and one whose result names another GitHub ID of the pull request
+than the controller's `pull_id` opened another pull request and is skipped - and only without one the hub's opaque
+link of a pull request created on another device (04-crypto.md section 4.11a), as §18.6 decided and built; the
+runner's own record goes before the hub's link, and the link of a session whose own record was skipped for its ID does
+not count either.
 A job that is not taken is not acquired and stays at GitHub.
 
 ### 17.4 VM, capacity and runner process
@@ -2404,7 +2406,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    It has no time limit and no rule of its own for this, so without a decision it creates nothing and asks again.
    That holds for a later state of the check as well: it goes out only when the hub lets the open creation be sent once more.
    Where the hub does not decide for the device, or GitHub refuses check runs (`403`, `ci.check_run_forbidden`), the hub answers `status`: the report goes out as a commit status (`ci.check_run_as_status`), and the unfinished check run of the name gets the same report.
-   Without that answer the controller changes the form of no report.
+   Without that answer the controller changes the form of no report, and after a `403` it writes no check run of that name on the commit, also after a restart; it asks the hub again.
+   Where the report went out as a commit status meanwhile (`both`, `statuses`), the first poll after the answer writes its check run.
    A check the definition no longer names ends as `neutral`.
    After every poll the controller ends each unfinished run that no followed head and no last word reports, with "no result: this head is no longer checked".
    Where a status of the app stands on the commit already, from before the change of the setting, it is kept up to date beside the check run until the next push.
@@ -2914,7 +2917,8 @@ Before, both lookups of the controller's runner read only that device's
   - Verdict: not chosen: no creating session, so D-12 and D-13 break
 
 **Attribution** (`ci/links.py`, `Area.pull`): the runner's own record first - a succeeded `github.create_pull_request`
-that did not adopt a pull request open already (`result.existing`); else, for every workgroup of the repository's
+that did not adopt a pull request open already (`result.existing`) and names no other GitHub ID of the pull request
+than the controller's `pull_id`, where both name one; else, for every workgroup of the repository's
 organization (named by the controller from its configuration) that the device is assigned to and every epoch of it
 whose key the device holds (newest first), the tag of `(repo, number)` and `GET /v1/device/pr-links/{wg}/{epoch}/{tag}`
 (`device:wg`, read audit `read.device.pr_link`; another workgroup names nothing).
@@ -2925,6 +2929,8 @@ authenticates no task), the body opens with that epoch's key under the origin `d
 names exactly this repository and number, and is not sealed as adopted (04-crypto.md §4.11a: the registering runner
 seals a pull request its session adopted as such, so a person's pull request a session adopted is never checked or
 billed to that session, D-12).
+A link names repository and number only, so the link of a session of this device whose creation names another ID of the
+pull request does not count: it was registered for the old pull request of a repository made anew under the name.
 A session that asks again for a pull request it created itself (`existing` with a
 succeeded creation of the same session, repository and number, where the two do not name differing pull request IDs or
 differing head repository IDs: `contexts.store.OWN_CREATION`, so a repository made anew under the same name is never
@@ -2934,13 +2940,24 @@ without a registration (`contexts.store.settle_own_adoptions`), and the link sta
 itself names only a pull request the operation did not open (`github.pulls`): an open pull request found for the same
 head and base is the session's own creation only when its author is the identity's own account (numeric `user.id`) and
 GitHub's `created_at` lies inside the span of an operation of this session for that repository, head and base that may
-have sent the `POST` without getting its answer, each end widened by `github.pulls.OWN_SKEW_S` (30 s): this operation
+have sent the `POST` without getting its answer, each end widened by `operations.creations.OWN_SKEW_S` (30 s): this operation
 from its `created_at` to now once it may have sent its `POST` (a later attempt after a lost answer; the `422` of a
 pull request that exists answers the attempt's own `POST`, which created nothing, so on the first attempt the pull
 request it finds is an adoption), or an earlier operation that ended without a pull-request number (failed, expired, or failed
 as `timeout` after a restart) from its `created_at` to its `updated_at`.
 Its link is then sealed as created; a pull
 request of the same account opened outside every such span stays an adoption.
+The account does not tell two sessions apart, so such a find is undecided while an operation of another session of this
+device for the same repository, head and base may have opened the pull request (`operations.creations`): it runs, or it
+succeeded or failed with a span that holds GitHub's `created_at`, and its result does not exclude it.
+A result excludes it when it found the pull request open without having opened it itself, or names another number or ID;
+an undecided find excludes nothing.
+The undecided result is `existing` to everybody, and this device's `result` column alone keeps GitHub's time
+(`undecided_at`).
+`creations.settle`, asked before the controller's question and before every round of registrations, takes both away once
+every such operation is excluded: the row is then an ordinary creation, its link is sealed as created and its
+involvement (ADR-650) is `created`; both wait for it at most `ADOPTED_WAIT_S` (below) and say adopted after that.
+Where both sessions lost an answer, or the other one failed without a result, nobody is the creator.
 An adoption is registered
 `contexts.store.ADOPTED_WAIT_S` (the bound of "Late links" below, `ci.bounds.LINK_WAIT_S`, 30 minutes) after its
 operation at the earliest: the hub keeps the first link of a tag, and only the registering session may seal its body

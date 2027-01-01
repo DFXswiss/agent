@@ -91,6 +91,10 @@
           "data": "ws/sse/ci_waits.json"
         },
         {
+          "type": "platform_operations",
+          "data": "ws/sse/platform_operations.json"
+        },
+        {
           "type": "org",
           "data": "ws/sse/org.json"
         },

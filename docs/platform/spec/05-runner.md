@@ -5923,7 +5923,7 @@ Pipeline for every `request_operation`:
    executor.
    Only a `404` of `GET /repos/{r}/installation` says so (`app.AppTokens.located`): when GitHub refuses the mint for the repository, or no longer knows the installation the record names, the runner asks there first.
    The one exception is `github.release_review`, which reads nothing at GitHub (`ops.write_client`): a refused mint is its `review_not_connected`.
-   It asks there as well when GitHub answers a read of the repository itself `404` although it minted the token for it (`ops.app_client`), and drops both tokens: an installation GitHub still names makes that `404` a failure of the moment.
+   It asks there as well when GitHub answers a read of the repository itself or of its list of pull requests (`GET /repos/{r}`, `GET /repos/{r}/pulls`, `client.missing_repo`) `404` although it minted the token for it (`ops.app_client`), and drops both tokens: an installation GitHub still names makes that `404` a failure of the moment.
    Another installation GitHub names is used; an installation it names but mints no token for, and a lookup that fails for the moment, are failures of the moment (`upstream_error`, held as `github_unavailable` in a pre-check).
    **A renamed repository.**
    When GitHub answers a request for a repository with a permanent or method-keeping redirect (`301`, `307` or `308`, `client.MOVED`), the runner takes the name for a former one and does not follow the redirect, since the workgroup's list and the hub's rules go by the name.
@@ -6064,6 +6064,7 @@ Pipeline for every `request_operation`:
 - Type: `github.create_pull_request`
   - Steps: `GET /repos/{r}/pulls?head=<owner>:<head>&base=<base>&state=open` (existing ⇒ operation `succeeded` with that PR and `result.existing:true`, MCP status `duplicate` - unless the session opened it itself:
     the identity's own account is its author and GitHub's `created_at` lies in the span of an operation of the session that may have sent its `POST` without the answer, then without `existing`; [16 §18.6](16-ci-runners.md#186-pull-requests-of-every-pool-device-decided-2026-12-05), `github.pulls`) → else `POST /repos/{r}/pulls` (a `422` "already exists": the same lookup);
+    while another session of the device may have opened it, the find stays `existing` until that session is excluded (`operations.creations`);
     CI counts only a result without `existing`, of the runner's own records the newest (spec 16 §17.3)
 - Type: `github.list_issues`
   - Steps: `GET /repos/{r}/issues?state&labels&sort&direction&per_page&page` (one page; entries with `pull_request` are left out; `next_page` from the `Link` header)
