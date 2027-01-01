@@ -863,7 +863,7 @@ def test_the_limits_stay_apart() -> None:
     assert quota + pauses + attempts * one < jobs.TEST_LIMIT
     assert jobs.EXECUTING_LIMIT < jobs.TEST_LIMIT < jobs.LONG_LIMIT
     # from then on the runner asks the hub whether it ended the operation
-    assert elsewhere.HUB_ENDS_AFTER_S == jobs.EXECUTING_LIMIT.total_seconds()
+    assert jobs.EXECUTING_LIMIT.total_seconds() == elsewhere.HUB_ENDS_AFTER_S
 
 
 def test_a_test_run_that_still_has_attempts_is_not_ended(ops: Ops) -> None:

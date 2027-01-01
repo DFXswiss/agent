@@ -194,6 +194,7 @@ def _wake(
     session: tuple[UUID, UUID | None],
     now: datetime,
     step: tuple[str, str],
+    *,
     cause: str,
     attempt: int,
 ) -> AuditRow:
@@ -242,7 +243,8 @@ def _write(
     if written is None:
         return False
     attempt = int(written[0] or 0)
-    append_audit(connection, _wake(scope, (session_id, device), now, (kind, str(ref)), cause, attempt))
+    step = (kind, str(ref))
+    append_audit(connection, _wake(scope, (session_id, device), now, step, cause=cause, attempt=attempt))
     if device is not None and attempt:
         effects.hint(device, HINT, hint_body(TASK, *scope, ref))
     return True
@@ -352,7 +354,8 @@ def carry(connection: Connection, scope: tuple[UUID, UUID, UUID], session_id: UU
     ).fetchall()
     new = {found for (found,) in written}
     carried = [step for ping, step in zip(ids, open_steps, strict=True) if ping in new]
-    append_audits(connection, [_wake(scope, (session_id, None), now, step, CARRIED, 0) for step in carried])
+    session = (session_id, None)
+    append_audits(connection, [_wake(scope, session, now, step, cause=CARRIED, attempt=0) for step in carried])
     return len(open_steps)
 
 
@@ -576,7 +579,8 @@ def _step(connection: Connection, row: tuple[Any, ...], now: datetime, effects: 
         )
         # no attempt before: its own runner was to tell it (`_keep`), or the session could not be asked (`_write`)
         cause = AGAIN if attempts else ENDED
-        append_audit(connection, _wake((org, wg, task), (session, device), now, (kind, ref), cause, attempt))
+        wake = _wake((org, wg, task), (session, device), now, (kind, ref), cause=cause, attempt=attempt)
+        append_audit(connection, wake)
         effects.hint(device, HINT, hint_body(TASK, org, wg, task, UUID(ref)))
         return True
     return False
