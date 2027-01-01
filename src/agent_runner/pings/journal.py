@@ -59,13 +59,13 @@ async def ping_delivered(journal: Any, conn: AsyncConnection[Any], record: Journ
         return
     kind, hub_id = row
     journal.env.log(f"runner.pings delivered ping_id={ping_id} session_id={session.id} kind={kind} via={via}")
-    await acknowledge(journal.env, conn, session, ping_id, kind, via)
+    await acknowledge(journal.env, conn, session, ping_id, kind=kind, via=via)
     if hub_id is not None:
-        await acknowledge(journal.env, conn, session, hub_id, kind, via)
+        await acknowledge(journal.env, conn, session, hub_id, kind=kind, via=via)
 
 
 async def acknowledge(
-    env: Any, conn: AsyncConnection[Any], session: LocalSession, ping_id: str, kind: str, via: str
+    env: Any, conn: AsyncConnection[Any], session: LocalSession, ping_id: str, *, kind: str, via: str
 ) -> None:
     """The outbox audit `ping.delivered` of one ping ID."""
     await env.outbox.enqueue(

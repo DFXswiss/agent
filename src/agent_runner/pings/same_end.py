@@ -80,7 +80,7 @@ async def adopt(pinger: Pinger, session: records.LocalSession, child: str, hub_i
             cursor = await conn.execute("SELECT 1 FROM runner.ping WHERE id = %s AND hub_id = %s", (own, hub_id))
             return await cursor.fetchone() is not None
         if adopted[0]:
-            await acknowledge(pinger.env, conn, session, hub_id, KIND, adopted[1] or "hook")
+            await acknowledge(pinger.env, conn, session, hub_id, kind=KIND, via=adopted[1] or "hook")
     pinger.line(f"same_end ping_id={own} hub_id={hub_id} session_id={session.id}")
     return True
 
