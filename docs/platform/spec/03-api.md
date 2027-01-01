@@ -1691,6 +1691,13 @@ The platform never writes an allowed-signers list: the line of a retired approva
     the one of the bound production target comes first in `start_in`, because a release is approved nowhere else, then those with another live deploy target; the hub's own rows only, nothing asks GitHub; read log `read.org.release_reviews`;
     `can_start` is false while the hub does not know that the head is the repository's own: neither its kept facts say so nor is the head the kept tip of `staging`;
     `404 not_found` for a repository that is no listed and coordinated core repository of the organization and for any other pull request, also one the kept facts call a fork's
+- Endpoint: `GET /v1/me/release-reviews?repo&number&part&before&limit` **(new, contracts/changes/LISTS-RELEASE-REVIEWS.md)**
+  - Right: user
+  - Request → Response: → `{reviews,reviews_total,reviews_next_before,places,places_total,places_next_before}`: the same read over every organization of the caller, with the rights it has in each;
+    `reviews` holds per organization that keeps the release that answer with `org_id`, those where the pull request is open first, then by ID;
+    `places` holds the workgroups of the caller's live grants in all of these organizations as `{org_id,wg_id}`, in the order of `start_in`;
+    each list with its total, at most `limit` entries (1 to 10, default 10); `part` (`reviews` or `places`) answers a page of that list alone as `{part,<part>,total,next_before}`, continued with `before`;
+    a total is stored (`hub.release_total`) and null for the moment in which a change of it waits for the job `release.totals`, which the commit of the change wakes and which then sends the caller the frame `pulls` (§5); no organization keeps the release: empty lists with total 0; read log `read.me.release_reviews`
 - Endpoint: `PUT /v1/tasks/{task}/pin` / `DELETE /v1/tasks/{task}/pin` **(new, ADR-715)**
   - Right: task:read
   - Request → Response: `{}` / – → `{task_id,pinned_at}`: the caller's pin of a task it reads (`404 not_found` otherwise), stored on the hub (`hub.task_pin`, rule E-50); a repeated pin keeps its time; removing a pin ends it (`unpinned_at`, the row stays, a choice of this design) and removing a missing one changes nothing; audit `task.pin` / `task.unpin` on the task
@@ -6742,6 +6749,7 @@ A refused client waits the
   - Data: `{org_id}`: the hub's pull reader wrote a change of the stored pull requests of the organization's core repositories, their checks, reviews, branches or reader state (ADR-1137 sections 3 and 7), to the browsers of the organization; content-free, the client reads the pull requests again
     With `measuring` true it says that the standstill of a measuring run began or ended (ADR-2852 point 20), or that other rows of develop need a person (`given_up`, §4.22): the pages of the measuring runs read them again, and the frame says nothing of a pull request.
     The registration of a review record (check H3f of `POST /v1/device/operations`) sends it as well, after its commit, while the switch `records_decide` is on and the record changed the pull request's review columns (`agent_hub.operations.review_records`).
+    The job `release.totals` sends it to single persons, naming one of their organizations, with the commit of its count of the totals of `GET /v1/me/release-reviews` (`agent_hub.release.totals`): their open pages read these again.
 - Frame: `pr_watch`
   - Data: `{wg_id, epoch, tag, watch, untold}` after a device's watch report changed what a reader is shown of a link (a first report, another state or conflict, a state no longer current read again, or another `untold`: a session told, another reason; ADR-608, contracts/changes/PR-LIST-OPEN.md), and from the job `contexts.pr_watch_untold` for each link it audits past the bound;
     `watch` and `untold` as `GET /v1/workgroups/{wg}/pr-links` serves them (a client sets or clears both from the frame); only to readers of the link's workgroup.

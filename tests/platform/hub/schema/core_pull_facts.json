@@ -18,6 +18,11 @@
     "repo_id"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["core_pull_facts_release_total", "A", ["row", "update"], "release_total_mark"],
+    ["core_pull_facts_release_total_gone", "A", ["row", "delete"], "release_total_mark"],
+    ["core_pull_facts_release_total_new", "A", ["row", "insert"], "release_total_mark"]
+  ],
   "notes": {
     "columns": [
       "the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 sections 4 and 8,",
@@ -34,6 +39,9 @@
     ],
     "writer": [
       "never deleted (E-66, migration 20261215213012_core_pull_facts)"
+    ],
+    "triggers": [
+      "the totals of the releases a change moves wait for the job release.totals (migration 20270101203000_release_total)"
     ]
   }
 }
