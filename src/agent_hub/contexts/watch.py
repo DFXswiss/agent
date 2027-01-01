@@ -2550,8 +2550,8 @@ _AUDITED = (
 )
 """The positions (from 1) of the candidates `(task, tag, epoch, reason, since)` that were audited with their reason
 since the time they count from, under the audit lock (`untold_link`: one candidate, its link). The action and the event
-are literals, so every plan can take the partial index `audit_untold`; no other index leads to the rows of a task without
-its organization."""
+are literals, so every plan can take the partial index `audit_untold`; no other index leads to the rows of a task
+without its organization."""
 
 
 def _refresh_tasks(connection: Connection, conflicted: set[UUID]) -> list[UUID]:

@@ -259,9 +259,9 @@ def test_the_audit_filters_by_its_target(checkpoints: Checkpoints) -> None:
 def test_the_target_filter_reads_a_bounded_window_and_pages_on(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of #1687 (ADR-1191): a list with `target` reads at most `TARGET_SCAN` rows of the target; a page that
-    the window did not fill says where to go on (`next_before`), so every filter combination finds every row, and
-    `next_before` null is still the end. A leaf action narrows the window itself; a group does not."""
+    """Review 2 of #1687 (ADR-1191): a list of one action of a target reads at most `TARGET_SCAN` rows of it; a page
+    that the window did not fill says where to go on (`next_before`), so every filter combination finds every row, and
+    `next_before` null is still the end. Every other list goes down the ranges of the target and has no such window."""
     scene_ = checkpoints.scene
     admin = scene_.admin.browser
     one = grant(checkpoints, scene_.writer.id)[1]
@@ -282,10 +282,11 @@ def test_the_target_filter_reads_a_bounded_window_and_pages_on(
                 return found
 
     revoke, made = "workgroup.merge_grant_revoke", "workgroup.merge_grant"
-    assert pages() == [[revoke], [made], []]
-    assert pages(action="workgroup") == [[revoke], [made], []]  # a group reads the target's window, then filters
+    assert pages() == [[revoke, made]]  # no window: the ranges of the target
+    assert pages(action="workgroup") == [[revoke, made]]
     assert pages(action=made) == [[made], []]  # a leaf action takes only its own rows into the window
-    assert pages(wg=new_id()) == [[], [], []]  # nothing matches, and the list still ends
+    assert pages(action=made, wg=new_id()) == [[], []]  # nothing matches, and the list still ends
+    assert pages(wg=new_id()) == [[]]
     # a full window that matches more rows than `limit`: the cursor is the page's last row, not the window's oldest one,
     # so the second page reads the rest of the window, which no longer fills, and ends the list
     monkeypatch.setattr(query, "TARGET_SCAN", 2)

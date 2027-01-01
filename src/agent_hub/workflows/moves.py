@@ -550,12 +550,12 @@ WARM_SQL = (
     # the next tasks' rows, which their update rewrites
     "SELECT max(t.status_at) FROM hub.task t WHERE t.id = ANY(%(tasks)s::uuid[])",
     # the place of each task's newest audit row in every index of the audit by task, where the append writes its new
-    # entry: audit_org_task_ranges, audit_org_target_newest and audit_org_target_action_newest (each read takes its
+    # entry: audit_org_task_ranges, audit_org_target_ranges and audit_org_target_action_newest (each read takes its
     # index, checked by the volume test's plans)
     "SELECT (SELECT a.seq FROM hub.audit a WHERE a.org_id = %(org)s AND a.task_id = t.id AND a.wg_id = t.wg_id"
     " ORDER BY - a.seq LIMIT 1) FROM hub.task t WHERE t.id = ANY(%(tasks)s::uuid[])",
-    "SELECT (SELECT a.seq FROM hub.audit a WHERE a.org_id = %(org)s AND a.target_id = x::text AND a.seq > 0"
-    " ORDER BY - a.seq LIMIT 1) FROM unnest(%(tasks)s::uuid[]) x",
+    "SELECT (SELECT a.seq FROM hub.audit a WHERE a.org_id = %(org)s AND a.target_id = t.id::text AND a.wg_id = t.wg_id"
+    " ORDER BY - a.seq LIMIT 1) FROM hub.task t WHERE t.id = ANY(%(tasks)s::uuid[])",
     "SELECT (SELECT a.seq FROM hub.audit a WHERE a.org_id = %(org)s AND a.target_id = x::text"
     " AND a.action = 'task.fields' ORDER BY - a.seq LIMIT 1) FROM unnest(%(tasks)s::uuid[]) x",
 )

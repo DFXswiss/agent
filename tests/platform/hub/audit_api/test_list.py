@@ -448,7 +448,7 @@ def test_the_total_of_a_history_reads_its_index_alone(watch: Watch, owner: psyco
             assert run is not None
             member = scans(*walk.count_statement(asked, run, 5000, 1000), walk.PINNED)
             own = ["Index Only Scan using audit_own_target"] * (0 if extra else 1)
-            assert sorted(member) == ["Index Only Scan using audit_org_target_wg", *own]
+            assert sorted(member) == ["Index Only Scan using audit_org_target_ranges", *own]
 
 
 def test_from_after_to_is_answered_without_a_query(watch: Watch) -> None:

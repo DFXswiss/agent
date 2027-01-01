@@ -271,8 +271,8 @@ def page(
         )
     else:
         found = (
-            f"SELECT {_PAGE} FROM (SELECT seq FROM ({_newest(window, scope)}) AS known ORDER BY seq DESC LIMIT %(limit)s)"
-            " AS named"
+            f"SELECT {_PAGE} FROM (SELECT seq FROM ({_newest(window, scope)}) AS known"
+            " ORDER BY seq DESC LIMIT %(limit)s) AS named"
             f" CROSS JOIN LATERAL (SELECT {COLUMNS} FROM hub.audit WHERE seq = named.seq) AS page"
         )
     return connection.execute(

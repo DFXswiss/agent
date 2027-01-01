@@ -153,7 +153,7 @@ The runner reports `executing` → `succeeded` with the result
     package may add one.
     20a.
     **Replay lookup.**
-    The local check of the original is read from its decision audit row (filter on `task_id`,
-    served by the index `audit_task`); no new column was added to avoid a migration.
+    The local check of the original is read from its decision audit row (found by the operation as its target,
+    `agent_hub.operations.register.REPLAY_AUDIT`); no new column was added to avoid a migration.
 20. **E2E.**
     E2E-15, E2E-21, E2E-22 and E2E-24 do not exist yet (SCN-04/SCN-07); they are not run here.

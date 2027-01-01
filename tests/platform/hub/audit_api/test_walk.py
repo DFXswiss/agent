@@ -804,7 +804,7 @@ def counted_within_its_bound(watch: Watch, history: walk.Asked, mode: str) -> No
     assert {kind for kind, _values in run} == {walk.TARGET, walk.OWN_TARGET}
     count = walk.count_statement(history, run, query.HISTORY_SCAN, query.HISTORY_MAX)
     counted = explain(watch, walk.PINNED, count, mode)
-    assert {used for used, _read in counted} == {"audit_org_target_wg", "audit_own_target"}, (mode, counted)
+    assert {used for used, _read in counted} == {"audit_org_target_ranges", "audit_own_target"}, (mode, counted)
     # an own action in the workgroup is an entry of both ranges, passed once
     assert query.HISTORY_SCAN < sum(read for _index, read in counted) <= 2 * query.HISTORY_SCAN + 3, (mode, counted)
 
@@ -837,7 +837,9 @@ def test_every_statement_reads_its_index_and_no_more_than_its_bound(
 
     narrow = {"task": ids["task"], "session": ids["session"], "target": "a target"}
     asked = {
-        "admin": asks({**everything, "action": "session"}, since=old, until=old + timedelta(hours=9)),
+        "admin": asks(
+            {**everything, "target": "a target", "action": "session"}, since=old, until=old + timedelta(hours=9)
+        ),
         "workgroup": asks({"wg": ids["wg"], "action": "session"}),
         "member": asks({**narrow, "action": "session"}, reader=member),
         "empty": asks({**everything, "action": "session"}, where=UUID(new_id())),
@@ -848,6 +850,7 @@ def test_every_statement_reads_its_index_and_no_more_than_its_bound(
             "audit_org_action",
             "audit_org_task_ranges",
             "audit_org_session_ranges",
+            "audit_org_target_ranges",
             "audit_actor",
             "audit_on_behalf_of",
         },
@@ -860,7 +863,7 @@ def test_every_statement_reads_its_index_and_no_more_than_its_bound(
             "audit_org_session_ranges",
             "audit_own_task",
             "audit_own_session",
-            "audit_org_target_wg",
+            "audit_org_target_ranges",
             "audit_own_target",
         },
     }

@@ -19,29 +19,30 @@ verification. Outside the rows, `actors` names the agent of every `main_agent`/`
 handles (`agent_hub.audit.agents.actors`).
 
 A list goes down the index that gets furthest in bounded steps (`agent_hub.audit.walk`, ADR-1191), for every combination
-of filters, reader and window but an admin's with `target`. A page that ends by its time before it is full names the
-place it reached in `next_before`, as a target window does; null still means the end. A member's list with `target`
-reads ranges of the target that hold only rows this member may read, so neither its pages nor its total tell of others.
+of filters, reader and window but an admin's with `target` and a single action. A page that ends by its time before it
+is full names the place it reached in `next_before`, as a target window does; null still means the end. A member's list
+with `target` reads ranges of the target that hold only rows this member may read, so neither its pages nor its total
+tell of others.
 
 `sort` (`newest`, the order without it, or `oldest`) names the order of the list. The walk goes the other way round by
 the same bounded steps (`agent_hub.audit.walk`, "Oldest first"). A cursor of a request with `sort` belongs to its order,
 its filters and its time window (`org_view`): with any other, and as one of a request without `sort`, it is
 `400 request_invalid` at `/before`, and so is a cursor of a request without `sort` in one with it. `sort` does not
-combine with `target` (`400 request_invalid`, pointer `/sort`), whose window is one of the newest rows. A row written
-while a list is read oldest first stands at its end, and a list of many workgroups may name it only when read again.
+combine with `target` (`400 request_invalid`, pointer `/sort`), whose window of one action is one of the newest rows. A
+row written while a list is read oldest first stands at its end, and a list of many workgroups may name it only when
+read again.
 
-**Target window.** A target can carry millions of rows (every read of an org route names the org as its target), so an
-admin's list with `target` reads at most `TARGET_SCAN` rows of the target per request, newest first below the cursor,
-and applies every other filter to that window only (`_target_window`, ADR-1191; Review 2 of #1687). When the window was
-full and the page is not, `next_before` names the oldest row of the window, so the next page goes on where this one
-stopped: a page may then hold fewer rows than `limit`, even none, and `next_before` null still means the end. An
-`action` filter that names one action with no dotted children (`_leaf`) narrows the window itself through the index
-`audit_org_target_action_newest`, so such a page is full when the target has enough rows of that action. The window's
-order `(- seq)` is one only these two indexes return, so no plan reads another index instead
-(`target_window_statement`, Review 2 of #1709). The page takes the window's rows one by one and stops at the first
-`limit + 1` that pass every clause, so a full page reads no more of the target's rows from the table than it needs; only
-a page that stays short reads the whole window (#1755: on a cold cache every row of a scattered target is one random
-read of the table, so the window's size `TARGET_SCAN` bounds the random reads of a request).
+**Target window.** A target can carry millions of rows (every read of an org route names the org as its target). An
+admin's list with `target` and an `action` that names one action without dotted children (`_leaf`) reads at most
+`TARGET_SCAN` rows of that target and action per request, newest first below the cursor, from the index
+`audit_org_target_action_newest`, and applies every other filter to that window only (`_target_window`, ADR-1191; Review
+2 of #1687). When the window was full and the page is not, `next_before` names the oldest row of the window, so the next
+page goes on where this one stopped: a page may then hold fewer rows than `limit`, even none, and `next_before` null
+still means the end. No plan reads another index instead (`target_window_statement`, Review 2 of #1709). The page takes
+the window's rows one by one and stops at the first `limit + 1` that pass every clause, so a full page reads no more of
+the target's rows from the table than it needs; only a page that stays short reads the whole window (#1755: on a cold
+cache every row of a scattered target is one random read of the table, so the window's size `TARGET_SCAN` bounds the
+random reads of a request). Every other list with `target` goes down its ranges (`agent_hub.audit.walk`, "Target").
 
 **Total of a history.** A page (`before` or `limit`) of the rows `pr.merge_request` of one target, the decision history
 of a merge request, also gets `total`: every row of it the reader may read in the time window, whatever the cursor, and
@@ -163,10 +164,11 @@ TASK_MAX = 200
 window settles it for a task with a long history as well."""
 _HISTORY_FILTERS = ({"action", "target"}, {"action", "target", "wg"})
 TARGET_SCAN = 250
-"""At most this many rows of a target an admin's list with it reads (module docstring, "Target window"). On a cold cache
-every row of a scattered target is one random read of the table, so a page that stays short costs up to `TARGET_SCAN`
-random reads: 500 such rows took up to 180 ms cold on a disk with 0.1 ms per random 8 KiB read (Review 2 of #1755),
-250 at most 52 ms. The window still holds more than a page of `LIST_MAX + 1` rows, so a full page fits in it."""
+"""At most this many rows of a target an admin's list of one action of it reads (module docstring, "Target window"). On
+a cold cache every row of a scattered target is one random read of the table, so a page that stays short costs up to
+`TARGET_SCAN` random reads: 500 such rows took up to 180 ms cold on a disk with 0.1 ms per random 8 KiB read (Review 2
+of #1755), 250 at most 52 ms. The window still holds more than a page of `LIST_MAX + 1` rows, so a full page fits in
+it."""
 COLUMNS = (
     "seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, session_id, device_id, target_kind,"
     " target_id, detail, event_id, agent_id, on_behalf_of"
@@ -396,7 +398,7 @@ def list_audit(
             params.append(value)
     window.apply(clauses, params)
     total: dict[str, int] = {}
-    if member is None and "target" in filters:
+    if member is None and "target" in filters and _leaf(filters.get("action", "")):
         statement, values = target_window_statement(
             org, filters=filters, cursor=below, clauses=clauses, params=params, limit=limit
         )
@@ -499,10 +501,10 @@ def _plain(
     counted_task: bool,
     begun: float,
 ) -> tuple[walk.Page, dict[str, int]]:
-    """The page of every list but an admin's with `target` and the `total` of a `counted_task`: from the window of the
-    task (`_task_records`), else by the steps of `agent_hub.audit.walk`, whose total is named when they reached the
-    end or found more than it counts. `newest`: the opened bound of `searched` (`agent_hub.audit.bound`). `begun`: when
-    the request began (`walk.clock`)."""
+    """The page of every list but an admin's with `target` and one action and the `total` of a `counted_task`: from the
+    window of the task (`_task_records`), else by the steps of `agent_hub.audit.walk`, whose total is named when they
+    reached the end or found more than it counts. `newest`: the opened bound of `searched` (`agent_hub.audit.bound`).
+    `begun`: when the request began (`walk.clock`)."""
     windowed = counted_task and not asked.oldest
     records = _task_records(connection, asked, limit, until=begun + walk.PAGE_SECONDS) if windowed else None
     if records is not None:
@@ -554,30 +556,22 @@ def target_window_statement(
     params: list[Any],
     limit: int,
 ) -> tuple[str, list[Any]]:
-    """The one statement of an admin's list with `target` and its parameters (`_target_window`).
+    """The one statement of an admin's list with `target` and one action and its parameters (`_target_window`).
 
-    The window orders by `(- seq)`, which only the expression indexes `audit_org_target_newest` (`org_id`, `target_id`,
-    `(- seq)`) and, for a leaf action, `audit_org_target_action_newest` (`org_id`, `target_id`, `action`, `(- seq)`)
-    return in order, with the cursor as `(- seq) > -cursor`, a bound of the same index: no other index of `hub.audit`
-    yields that order, so neither statistics nor a custom or generic plan can choose to walk `audit_pkey` backwards over
-    other organizations' rows (Review 2 of #1709) - a plan without the index would have to sort every row of the target,
-    which costs more than any index scan of `TARGET_SCAN` rows. Each index serves only its own window: the window of a
-    target alone states `seq > 0`, the predicate of `audit_org_target_newest`, and the window of one action proves
-    `action IS NOT NULL`, the predicate of `audit_org_target_action_newest` (migration
-    `20261218203702_audit_target_action`), so no generic plan finds one rare action by reading a dense target.
+    The window orders by `(- seq)`, which for a target and an action only the expression index
+    `audit_org_target_action_newest` (`org_id`, `target_id`, `action`, `(- seq)`) returns in order, with the cursor as
+    `(- seq) > -cursor`, a bound of the same index: so neither statistics nor a custom or generic plan can choose to
+    walk `audit_pkey` backwards over other organizations' rows (Review 2 of #1709) - a plan without the index would have
+    to sort every row of the target, which costs more than any index scan of `TARGET_SCAN` rows. `action = %s` proves
+    `action IS NOT NULL`, the predicate of that index.
 
     The statement answers the page's rows (the first two columns null), and, only when the page holds at most `limit`
     rows, one more row with the window's size and its oldest `seq` (every other column null): the page reads the window
     in its own order and stops at `limit + 1` rows, and the window's size is read by a second scan of the same index
     only behind the page's count (#1755). So a full page fetches at most `limit + 1` of the target's rows from the table
     plus those the clauses reject before them, never the whole window."""
-    scan, scan_params = ["org_id = %s", "target_id = %s"], list[Any]([org, filters["target"]])
-    action = filters.get("action")
-    if action is not None and _leaf(action):
-        scan.append("action = %s")  # proves `action IS NOT NULL`, the predicate of `audit_org_target_action_newest`
-        scan_params.append(action)
-    else:
-        scan.append("seq > 0")  # true of every row: the predicate of `audit_org_target_newest`, which only this states
+    scan = ["org_id = %s", "target_id = %s", "action = %s"]
+    scan_params: list[Any] = [org, filters["target"], filters["action"]]
     if cursor is not None:
         scan.append("(- seq) > %s::bigint")  # a bigint bound of the index, never a numeric filter
         scan_params.append(-cursor)
@@ -598,7 +592,7 @@ def target_window_statement(
 
 
 def _target_window(records: list[tuple[Any, ...]], limit: int) -> tuple[list[tuple[Any, ...]], int | None]:
-    """The page of an admin's list with `target` (module docstring, "Target window") from the records of
+    """The page of an admin's list with `target` and one action (module docstring, "Target window") from the records of
     `target_window_statement`: the rows of the newest `TARGET_SCAN` rows of the target below the cursor that pass every
     clause, and the `seq` of the window's oldest row when the window was full (the next page's cursor when the page is
     not full), else None."""

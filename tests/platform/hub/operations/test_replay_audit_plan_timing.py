@@ -5,9 +5,8 @@ and so the repetition through `POST /v1/device/operations`.
 
 Before #2328 the lookup read `WHERE task_id = %s AND target_kind = 'operation' AND target_id = %s ORDER BY seq LIMIT
 1`: no index held the operation, so the plan walked `audit_task` (task, seq) from the task's oldest row and filtered
-row by row, through the whole history when the operation is the task's newest. Now it names the organization, the
-operation and `seq > 0` and orders by `(- seq)` descending, the key, predicate and order of `audit_org_target_newest`
-(migration `20261218203702_audit_target_action`): it reads the few rows of one operation.
+row by row, through the whole history when the operation is the task's newest. Now an inner select of its own names the
+organization and the operation, the key of the indexes of a target (`INDEXES`): it reads the few rows of one operation.
 
 The scene: one task with `HISTORY` audit rows of other operations (`PLAN_HISTORY` in the test of every run, which
 judges the answers and the plan and no time, ADR-3753), a second task of the same organization as long, and
@@ -16,8 +15,8 @@ the looked-up operation's rows after them, the newest of the task (the far end o
 (`_timed` of `test_rare_audit_plan_timing`, whose history size, plans and bound this test takes); every execution is
 timed from the call to the last row and must stay below `BOUND_MS` in the measurement - no average, percentile or
 repetition excuses one.
-The generic plan must enter `audit_org_target_newest` by the organization and the operation, with no sequential scan
-of `hub.audit`. The registration test repeats `TRIES` registrations of the task beside the same history and times each
+The generic plan must enter one of these indexes by the organization and the operation, with no sequential scan of
+`hub.audit`. The registration test repeats `TRIES` registrations of the task beside the same history and times each
 repetition."""
 
 from __future__ import annotations
@@ -40,7 +39,8 @@ PLAN_HISTORY = 20_000
 """`HISTORY` in the test of every run: enough rows that the planner's choice is that of the long history."""
 TRIES = 20
 """Repeated registrations, each timed on its own."""
-INDEX = "audit_org_target_newest"
+INDEXES = ("audit_org_target_ranges", "audit_org_target_action_newest")
+"""Both begin with the organization and the target; the few rows of an operation cost the same in either."""
 BEFORE = (
     "SELECT detail->>'local_check', detail->>'review_record', detail->>'task_todo', detail->>'task_todo_refused',"
     " detail->>'review_ended'"
@@ -114,7 +114,7 @@ def _lookups(database: HubDatabase, history: int, settle: Callable[[], None]) ->
             if mode == "force_generic_plan":
                 plan = _generic_plan(connection, register.REPLAY_AUDIT)
     _publish(f"ADR-1191 replay audit generic plan:\n```\n{plan}\n```")
-    assert f"using {INDEX} on audit" in plan, plan
+    assert any(f"{index} " in plan for index in INDEXES), plan
     # both columns are the key the plan enters by; as a `Filter` they would be judged row by row along the index
     [entered] = [line for line in plan.splitlines() if "Index Cond: " in line]
     assert "(org_id = $1)" in entered, plan

@@ -3,8 +3,8 @@ through an index that leads to their rows, in the plan for their values and in t
 
 The audit keeps one index per task and one per session, and each begins with the organization
 (`audit_org_task_ranges`, `audit_org_session_ranges`). A read that names no organization needs a partial index of its
-actions, and a partial index serves a kept plan only when the statement names the action itself: a parameter in its place
-would walk the whole audit. No time is judged here.
+actions, and a partial index serves a kept plan only when the statement names the action itself: a parameter in
+its place would walk the whole audit. No time is judged here.
 
 The scene: `ROWS` audit rows of one organization over `TASKS` tasks with a session each, and as many of another one."""
 
@@ -37,7 +37,7 @@ INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, task_
 SELECT %(above)s + i, %(now)s - (%(rows)s - i) * interval '1 minute', 'hub',
   CASE WHEN i %% 300 < 60 THEN 'task.fields' WHEN i %% 300 = 61 THEN 'task.create' WHEN i %% 1000 = 62 THEN 'task.close'
     WHEN i %% 300 = 63 THEN 'pr.conflict' WHEN i %% 2 = 0 THEN 'operation.accepted' ELSE 'read.task' END, 'ok', %(org)s,
-  (CASE WHEN i %% 9 = 0 THEN '0193bbbb-0000-7000-8000-000000000002' ELSE '0193bbbb-0000-7000-8000-000000000001' END)::uuid,
+  ('0193bbbb-0000-7000-8000-00000000000' || CASE WHEN i %% 9 = 0 THEN 2 ELSE 1 END)::uuid,
   ('0193cccc-0000-7000-8000-' || lpad((%(above)s + i / 7 %% %(tasks)s)::text, 12, '0'))::uuid,
   ('0193dddd-0000-7000-8000-' || lpad((%(above)s + i / 7 %% %(tasks)s)::text, 12, '0'))::uuid, 'task',
   CASE WHEN i %% 300 < 64 THEN '0193cccc-0000-7000-8000-' || lpad((%(above)s + i / 7 %% %(tasks)s)::text, 12, '0')
@@ -143,6 +143,12 @@ STATEMENTS: dict[str, Callable[[], Statement]] = {
         {"org": ORG, "tasks": [TASK]},
         {"org": "uuid", "tasks": "uuid[]"},
         {"audit_org_task_ranges"},
+    ),
+    "the place of a target's newest row": lambda: (
+        moves.WARM_SQL[2],
+        {"org": ORG, "tasks": [TASK]},
+        {"org": "uuid", "tasks": "uuid[]"},
+        {"audit_org_target_ranges"},
     ),
 }
 

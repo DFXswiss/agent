@@ -10,13 +10,15 @@
 --
 -- - `audit_org_task_ranges` takes the place of `audit_org_task` and `audit_task`, with the result and the session
 --   beside the columns of the first.
--- - `audit_org_session_ranges` takes the place of `audit_org_session` and `audit_session`, with the result and the task.
+-- - `audit_org_session_ranges` takes the place of `audit_org_session` and `audit_session`, with the result and the
+--   task.
 --
 -- Both have names of their own: a file outside a transaction renames no index, and each old one is dropped only after
 -- the new one stands, so an interrupted build leaves every read its index.
 --
--- `CREATE INDEX CONCURRENTLY` blocks no writer and cannot run in a transaction block: `agent-hub migrate` runs this file
--- after the transaction of the other pending files, one statement at a time (`agent_hub.db.migrate`). An interrupted run
+-- `CREATE INDEX CONCURRENTLY` blocks no writer and cannot run in a transaction block: `agent-hub migrate` runs this
+-- file after the transaction of the other pending files, one statement at a time (`agent_hub.db.migrate`).
+-- An interrupted run
 -- leaves the version unrecorded; the next run drops what it left and builds again. An index holds no data of its own:
 -- dropping one removes no row (KONZEPT E-66).
 

@@ -577,7 +577,16 @@ def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: s
 
 
 @pytest.mark.parametrize(
-    "name", ["audit_agent", "audit_org_session", "audit_org_task", "audit_session", "audit_task"]
+    "name",
+    [
+        "audit_agent",
+        "audit_org_session",
+        "audit_org_target_newest",
+        "audit_org_target_wg",
+        "audit_org_task",
+        "audit_session",
+        "audit_task",
+    ],
 )
 def test_the_audit_keeps_no_index_another_one_replaces(owner: psycopg.Connection[Any], name: str) -> None:
     """Every audit row writes an entry into each index it belongs to, so one that serves no read of its own is gone."""
