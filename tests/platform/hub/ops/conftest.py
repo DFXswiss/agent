@@ -5,11 +5,19 @@ from __future__ import annotations
 
 import pytest
 
-from agent_hub.ops import jobs
+from agent_hub.ops import jobs, store
 from tests.platform.hub.monitoring.conftest import desk, fleet, fresh_state, published, watch, world
 from tests.platform.hub.opssources.conftest import network
 
 __all__ = ["desk", "fleet", "fresh_state", "network", "published", "watch", "world"]
+
+
+@pytest.fixture(autouse=True)
+def one_clock(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The writers take the time of the test's hub, not PostgreSQL's."""
+    if "hub" in request.fixturenames:
+        hub = request.getfixturevalue("hub")
+        monkeypatch.setattr(store, "clock", lambda _connection: hub.clock())
 
 
 @pytest.fixture(autouse=True)

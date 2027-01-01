@@ -1916,6 +1916,7 @@ def _led(
         "may_work": work.may_work,
         "untied": work.untied,
         "lost": work.lost,
+        "lost_at": work.lost_at,
         "held": personwaits.waits(connection, pull[0]),
         "timed_out": timed_out_of(connection, pull[10], str(pull[4]), str(pull[23]), failed),
     }
