@@ -17,6 +17,7 @@ import pytest
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.db import migrate
 from agent_hub.db.migrate import load_migrations, run_migrate
+from agent_hub.records import outside_follow
 from tests.platform.hub.conftest import HubDatabase, uuid7
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
@@ -117,8 +118,9 @@ def test_the_restoring_migration_comes_after_the_clearing_one() -> None:
 
 def test_the_combined_verdicts_of_earlier_holds_are_taken_back(hub_db: HubDatabase, tmp_path: Path) -> None:
     """Review 2 of #4956: a `person` written before `by_person` also said that a link was `off` or no admin's task
-    created the pull request, so it stayed after both were gone. Each `person` of an open hold is taken back for the hub
-    to judge (`outside_merge.judge_again`); the page shows a person until then, and what is not open stays."""
+    created the pull request, so it stayed after both were gone. Each `person` is taken back for the hub to judge
+    (`outside_merge.judge_again`); the page shows a person until then. A pull request closed at the upgrade shows its
+    hold again once it is reopened with the same head, and waits for its judgement like the others."""
     _until(hub_db, tmp_path, RESTORES, including=False)
     row = {"org": ORG, "wg": WG, "task": TASK, "head": HEAD, "at": BUILT}
     build = {"built": HEAD, "base": "develop", "facts": "{}", "built_at": BUILT}
@@ -142,9 +144,13 @@ def test_the_combined_verdicts_of_earlier_holds_are_taken_back(hub_db: HubDataba
     shows = "SELECT hold, hold_by, merge_by, refused_by FROM hub.pull_record_pull WHERE id = %s"
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         rows = [writer.execute(shows, (pull,)).fetchone() for pull in (built, hub, refused, closed)]
+        writer.execute("UPDATE hub.pull_record_pull SET state = 'open' WHERE id = %s", (closed,))
+        unjudged = f"SELECT p.id FROM hub.pull_record_pull p WHERE {outside_follow.UNJUDGED}"
+        waiting = {UUID(str(pull)) for (pull,) in writer.execute(unjudged, {"org": ORG}).fetchall()}
+    assert waiting == {UUID(str(pull)) for pull in (built, refused, closed)}
     assert rows == [
         ("held:pr_text", "person", None, None),
         ("held:pr_text", "hub", "hub", None),
         ("held:ready_refused", "person", None, None),
-        (None, None, "person", None),
+        (None, None, None, None),
     ]

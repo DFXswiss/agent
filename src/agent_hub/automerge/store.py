@@ -562,9 +562,9 @@ PULL_OFF = (
     + merge_requests.off_at("q", "mp.repo_id", "mp.number")
     # one question of every pull request the link may be: `OFFSET 0` keeps it from being planned for each of the three
     + " OR EXISTS (SELECT 1 FROM (SELECT u.org_id, u.full_name, mp.number FROM hub.core_repo u"
-    " WHERE u.id = mp.repo_id AND u.unlisted_at IS NOT NULL UNION ALL SELECT gt.* FROM "
+    " WHERE u.id = mp.repo_id AND u.unlisted_at IS NOT NULL UNION ALL SELECT gt.org_id, gt.repo, gt.number FROM "
     + merge_requests.GROUP_TIE
-    + " gt WHERE mp.repo_id IS NULL UNION ALL SELECT np.* FROM "
+    + " gt WHERE mp.repo_id IS NULL UNION ALL SELECT np.org_id, np.repo, np.number FROM "
     + merge_requests.NAMED_PULL
     + " np OFFSET 0) p(org_id, repo, number) WHERE "
     + merge_requests.LINKS_OFF

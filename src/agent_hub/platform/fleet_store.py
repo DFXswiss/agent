@@ -119,7 +119,7 @@ REFRESH_SECONDS = 3.0
 """While it keeps the answer current, a new build begins once the newest one is this old by the database's clock: an
 answer a reader gets is at most this and one build old, below `OUTDATED_SECONDS`."""
 
-FORM = 5
+FORM = 6
 """The form of the answer this release builds. Raise it with every change of the fields of the shared answer that
 the contract of an answer stored before does not allow (contracts/api/platform-fleet.response.json): a hub never serves
 an answer of another form (`READ_SQL`). 0 is an answer from before the forms were counted; 1 has no counter of VM slots
@@ -130,7 +130,8 @@ form 1 may hold the reason `start_failures`, which the contract no longer allows
 of form 2 also fails on the summary's `usable` once a device changed (contracts/changes/FLEET-FREE-CAPACITY.md); 4
 stores the numbers the pages show with the index (KONZEPT E-101, `fleet_pages.prepared`), its answer has the fields of
 3; 5 also stores the number of the list of one device and, in `moved`, what an operator changed since the build: a hub
-of form 4 writes no `moved`, so its answer beside an older one would show changes of another build."""
+of form 4 writes no `moved`, so its answer beside an older one would show changes of another build; 6 adds the waiting
+operations of a device (`operations_waiting`, contracts/changes/DEVICE-OPERATIONS-WAITING.md)."""
 
 NO_DISK_WAIT = "(SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
 """The source of a statement of the builder whose commit does not wait for the disk: `synchronous_commit` off for its

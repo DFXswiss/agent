@@ -31,12 +31,12 @@ FORMS = {
     3: "4ecebffa833dd091affa23f63c5a4135afab5e47d0cc5b80c748076dfdf5b9d1",
     4: "4ecebffa833dd091affa23f63c5a4135afab5e47d0cc5b80c748076dfdf5b9d1",
     5: "e7e2c3e61b48a2e71121f7f44eb51d564bdfa70b1b185a6317960730fe11a911",
+    6: "82ba4f44318d0b077b1b7f93b9dbf6fd0cddf545b8091455192327d637f4eaaf",
 }
 """The form -> the digest of the contract's fields and of every definition they name, without the texts; two forms may
-have the same fields and differ in the index stored beside them (`fleet_store.FORM`). Form 5 stayed when the optional
-`operations_waiting` and `storage_notice` of a device and the optional `need` of its `low_disk` came: an answer stored
-before them still fits the contract. It also stayed when the causes of a held VM became a definition of their own
-(`vm_upgrade_hold_reason`): the contract allows the same answers, only the name of the definition is new."""
+have the same fields and differ in the index stored beside them (`fleet_store.FORM`). Form 5 stayed when the causes of a
+held VM became a definition of their own (`vm_upgrade_hold_reason`): the contract allows the same answers, only the name
+of the definition is new."""
 
 
 def fields(schema: Any, *, names: bool = False) -> Any:

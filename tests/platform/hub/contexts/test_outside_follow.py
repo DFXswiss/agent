@@ -238,6 +238,25 @@ def test_a_correction_with_its_wake_is_no_lost_event(ops: Ops, job: Follower, wa
     assert job.lost() == []
 
 
+def test_a_later_wake_of_another_change_hides_no_lost_event(
+    ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4999: any wake before the next pass dropped the corrected rows, so a hub with other changes never
+    named a lost event."""
+    ready(ops, guardless(wording=False))
+    merged(ops)
+    job()
+    job()
+    set_to(ops, created_link(ops), "off")  # nobody is woken
+    job()
+    assert shown(ops) == ("pr_text", "person")
+    later = outside_merge.WATCH.ended + outside_merge.WAKE_SECONDS + 0.1
+    monkeypatch.setattr(outside_merge, "monotonic", lambda: later)
+    outside_hold.wake()
+    job()
+    assert len(job.lost()) == 1
+
+
 def test_the_first_pass_of_a_process_logs_nothing(ops: Ops, new_process: Follower) -> None:
     """What changed while no process listened is no defect of the event path."""
     ready(ops, guardless(wording=False))

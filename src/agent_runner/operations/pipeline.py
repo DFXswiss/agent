@@ -152,6 +152,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.github import app as github_app
 from agent_runner.github import (
     dispatch_facts,
+    gitmirror_facts,
     identity,
     label_ci,
     merge_release,
@@ -253,7 +254,7 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
     carries each out. Of a `review.verdict` whether the hub stored its review record (check H3f), which the verdict's
     result names; of an update with `notice` the reason the hub kept no notice record (check H3h), which its result
     names; of a `github.comment` the hub's answer to its release record, by which the executor posts the comment or
-    not."""
+    not. Of a type that reads whole commits the ticket of the Git mirror (ADR-4717)."""
     kept: dict[str, Any] = {}
     if decision.milestone is not None:
         kept[register.MILESTONE_ANSWER] = decision.milestone
@@ -277,6 +278,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept[ready_target.DATA] = True  # the hub marks the draft ready itself (WP-29b of ADR-1932)
     if decision.pull_page is not None and op.type in pull_page.TYPES:
         kept[pull_page.DATA] = decision.pull_page  # PR-2279: the executor puts the page address first in the text
+    if decision.git_mirror is not None and op.type in gitmirror_facts.TYPES:
+        kept[gitmirror_facts.DATA] = decision.git_mirror  # ADR-4717: the executor reads the commits there first
     # H3f, H3g, H3h: what the hub answered to the record of the registration, by its kind; the result names it
     kept.update(record_fields.kept(op.type, decision))
     return kept
@@ -1125,6 +1128,7 @@ class Pipeline:
                         mirror_targets=rights.hub_takes(self.env.desired),
                         rerun_targets=rerun_facts.hub_takes(desired),
                         review_pulls=review_pull.hub_takes(desired),
+                        git_mirror=gitmirror_facts.hub_takes(desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}

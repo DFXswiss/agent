@@ -94,6 +94,7 @@ import importlib
 import logging
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
+from time import monotonic
 from typing import Any, LiteralString
 from uuid import UUID
 
@@ -134,6 +135,9 @@ one."""
 RETRIES = (0.1, 0.2, 0.4, 0.8)
 """The seconds after which that job looks again for a row another transaction held, one entry per try, the last one for
 every later try: the row follows within a second after that transaction ended."""
+WAKE_SECONDS = 2.0
+"""How long after a timed pass its next one may begin and still be the work of a wake that belongs to what the timed one
+corrected: a writer wakes the job right after its commit, and the pass begins at once (`_lost`)."""
 AGAIN_ROWS = 10
 """The most rows one transaction of `judge_again` judges, each with `ROW` and one write."""
 LIMIT = 20
@@ -846,6 +850,8 @@ class _Watch:
     """The passes in a row that left such a row."""
     late: list[UUID] = dataclasses.field(default_factory=list)
     """The rows a pass corrected that the timer alone began, judged when the next one begins (`_lost`)."""
+    ended: float = 0.0
+    """When that pass ended (`monotonic`)."""
 
 
 WATCH = _Watch()
@@ -859,9 +865,11 @@ point 6)."""
 
 def _lost(told: bool) -> None:
     """Log each row the timed pass before corrected without a wake (`WATCH.late`). `told`: a wake came since that pass
-    began, so the change had committed right before its wake, and no event was lost."""
+    began. It explains the rows only when it came at once, as of a change that had committed right before its wake
+    (`WAKE_SECONDS`); a later one is of another change, and the event of these rows was lost."""
     late, WATCH.late = WATCH.late, []
-    for row in () if told else late:
+    explained = told and monotonic() - WATCH.ended <= WAKE_SECONDS
+    for row in () if explained else late:
         LOG.warning(LOST, row)
 
 
@@ -884,7 +892,7 @@ def follow(context: Any) -> int:
     again = judge_again(context.pool, org)
     done = outside_follow.settle(context.pool, org)
     if timed:
-        WATCH.late = [*done.ended, *done.followed]
+        WATCH.late, WATCH.ended = [*done.ended, *done.followed], monotonic()
     WATCH.owed = done.left and not timed
     WATCH.tries = WATCH.tries + 1 if done.left else 0
     if done.left:

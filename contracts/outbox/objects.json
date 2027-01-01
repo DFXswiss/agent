@@ -5209,13 +5209,20 @@
               "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
             },
             "detail": {
-              "description": "detail of audit rows with action session.turn_checked (pull request #4681, contracts/changes/ADR-4681-session-rest.md): the guest of a main session applied the hub's early-stop rule to the final text of the turn that just ended and found no early stop; rule = the version of the rule it applied. The runner enqueues it right after the idle transition of that turn end, so the hub binds it to the session's newest transition. Metadata only (02-data-model.md section 2.9): never the text.",
+              "description": "detail of audit rows with action session.turn_checked (pull request #4681, contracts/changes/ADR-4681-session-rest.md): the guest of a main session applied the hub's early-stop rule to the final text of the turn that just ended and found no early stop; rule = the version of the rule it applied; scope = whether the last instruction of a person asked for work (work) or only for an answer, a plan or a stop (only), absent from an older guest or runner (contracts/changes/ADR-4681-early-stop-settled.md). The runner enqueues it right after the idle transition of that turn end, so the hub binds it to the session's newest transition. Metadata only (02-data-model.md section 2.9): never the text.",
               "type": "object",
               "properties": {
                 "rule": {
                   "type": "integer",
                   "minimum": 1,
                   "maximum": 2147483647
+                },
+                "scope": {
+                  "type": "string",
+                  "enum": [
+                    "work",
+                    "only"
+                  ]
                 }
               },
               "required": [

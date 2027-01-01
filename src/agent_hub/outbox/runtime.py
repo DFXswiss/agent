@@ -1,11 +1,12 @@
 """What the `runtime` items of one push share (rule E-87, ADR-1191): read once per push, before any
 item runs.
 
-A runner's meter sends one `runtime` item per holder of every running VM in one push every 5 s
-(`agent_runner.billing.meter`). Each item used to read its session, the device's class and the price of each resource,
-and to write each counter row and hour row, in statements of its own under the scope head of the workgroup: 15 per
-item. Now `prepare_sent` reads the sessions, the device's row and the market prices for all of them, and what they
-consumed is written together at the end of the push (`ItemContext.together`, `agent_hub.consumption.outbox.write`).
+A runner's meter sends one `runtime` item per holder of every running VM and up to 120 s
+(`agent_runner.billing.meter`), one of an older version all holders in one push every 5 s. Each item used to read its
+session, the device's class and the price of each resource, and to write each counter row and hour row, in statements
+of its own under the scope head of the workgroup: 15 per item. Now `prepare_sent` reads the sessions, the device's row
+and the market prices for all of them, and what they consumed is written together at the end of the push
+(`ItemContext.together`, `agent_hub.consumption.outbox.write`).
 
 - The three reads go out in one pipeline behind the lock of the device's stream row
   (`agent_hub.outbox.process._position`): they lock nothing, and the server runs each one with its own snapshot once
