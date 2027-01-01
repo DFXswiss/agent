@@ -1,7 +1,7 @@
 """U-HUB-models (timing, ADR-1191 section 6): each statement #5159 changed or added for the start of a session, alone
-and at a volume like production's: the limits that hold while a login is stored again (`agent_hub.models.limits`), the list
-and the claim of the queue of access decisions (`agent_hub.models.pending`), and the reads of the starts that are due
-(`agent_hub.sessions.start_figures`, `agent_hub.scheduler.reschedule.next_due`).
+and at a volume like production's: the limits that hold while a login is stored again (`agent_hub.models.limits`), the
+list and the claim of the queue of access decisions (`agent_hub.models.pending`), and the reads of the starts that are
+due (`agent_hub.sessions.start_figures`, `agent_hub.scheduler.reschedule.next_due`).
 
 One person owns every live session and every open row of the queue, which the read of the limits goes through for each
 block of that person's login. The slowest call of each statement goes to `tests/platform/hub/measured.py`; the rows
