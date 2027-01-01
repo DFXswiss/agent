@@ -19,6 +19,7 @@ import pytest
 from agent_hub import signals
 from agent_hub.attention import store
 from agent_hub.attention.derive import Attention, derive
+from agent_hub.http import timing
 from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
@@ -28,6 +29,9 @@ from tests.platform.hub.attention import test_inputs_timing
 from tests.platform.hub.attention.support import Situation, attention_frames
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import new_id
+
+REFRESH_WAITS = 5
+"""The most waits of a refresh that changes its records: one by one its statements were at least eight."""
 
 
 @pytest.fixture
@@ -473,6 +477,42 @@ def test_a_refresh_of_closed_tasks_reads_only_what_their_records_need(situation:
         changed = store.refresh_all(connection, ids, situation.hub.clock(), Effects(), closed=True)
     assert UUID(task) not in changed  # nothing of the closed task's record changed
     assert situation.record(task) == before
+
+
+def test_a_refresh_waits_a_few_times_whatever_it_reads(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The refresh runs under the audit lock, which every writer of the hub waits for: outside a pipeline each of its
+    statements was a wait of its own (`TimedConnection.wait`). A task that goes idle reads the most; its refresh waits
+    for its rows, for the reads that follow them, for the written record and at the pipeline's end, and several tasks
+    wait as often as one. In the caller's pipeline it opens none, and the caller's goes on."""
+    waits = 0
+    original = timing.TimedConnection._timed_wait
+
+    def counted(connection: Any, *args: Any, **kwargs: Any) -> Any:
+        nonlocal waits
+        waits += 1
+        return original(connection, *args, **kwargs)
+
+    def idle() -> str:
+        task, session = situation.working()
+        situation.desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", session)
+        situation.desk.execute("UPDATE hub.task SET state = 'idle' WHERE id = %s", task)
+        return task
+
+    one, several, within = [idle()], [idle() for _ in range(4)], [idle()]
+    monkeypatch.setattr(timing.TimedConnection, "_timed_wait", counted)
+    found = []
+    for tasks in (one, several):
+        waits = 0
+        with situation.hub.pool.connection() as connection, connection.transaction():
+            assert store.refresh_all(connection, tasks, situation.hub.clock(), Effects()) == {UUID(t) for t in tasks}
+            assert not connection.pgconn.pipeline_status
+        found.append(waits)
+    assert found[0] == found[1] <= REFRESH_WAITS
+    with situation.hub.pool.connection() as connection, connection.transaction(), connection.pipeline():
+        assert store.refresh_all(connection, within, situation.hub.clock(), Effects()) == {UUID(within[0])}
+        assert connection.pgconn.pipeline_status
+    for task in (*one, *several, *within):
+        assert situation.kind(task) == ("done", "idle")
 
 
 def test_an_unknown_task_has_no_record(situation: Situation) -> None:
