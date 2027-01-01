@@ -3151,7 +3151,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: PK (`repo_id`, `number`), `org_id`, `created_at`, `opened` timestamptz[], `closed` timestamptz[], `ended_at` NULL, `task_id` NULL, `stored_at`; writer grants SELECT, INSERT, UPDATE, DELETE
   - Keys: index (`repo_id`, `ended_at`) (`pull_life_ended`)
   - Notes: when a pull request of a counted repository was open (hub migration `20261231104300_pull_course`, as the next three tables): `opened` holds its creation and each reopening, `closed` the end of each of these times, one fewer while it is open.
-    Written by the job `pulls.lives` from GitHub and by the job `pulls.course` from the hub's own rows (`agent_hub.pulls.lives`).
+    Written by the job `pulls.lives` from GitHub and by the job `pulls.course` from the hub's own rows (`agent_hub.pulls.lives`), each only while it holds the organization's advisory lock `pull_course:<org>`, for which no statement waits.
     `repo_id` is a row of `core_repo` or `covered_repo`; `task_id` counts only where the hub keeps no row of the pull request itself.
     The four tables are derived (§2.10, class `3c`) and in no export: a restored hub reads and counts them again.
 - Table: `pull_life_repo` **(new, ADR-1516 section 17)**
