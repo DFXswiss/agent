@@ -241,6 +241,8 @@ D-1 was left open by that mandate (it touches a secret); the owner decided it on
 - **D-4 The branch keeper's commits.**
   Decided: the hub only detects and instructs; the session makes every commit itself with its own operations.
   The branch keeper writes no commit.
+  Amended on 2026-12-31 (#4680): one commit on a task's branch is the hub's own, GitHub's merge of the base into a finished pull request that is only behind ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, "The base is taken in").
+  The hub names only the pull request and its head; it writes no content and resolves no conflict, and it waits while a session writes the branch.
 - **D-5 The moved-target check.**
   It reads the text of a session's turn end, which the hub must not read.
   Decided: the guest applies a rule the hub sends for the text check (ADR-820 D-820-5).
@@ -310,7 +312,7 @@ The hub took such a publication for one of a stranger and refused it (`not_setti
     A new request would need a key of its own, and the client that repeats its order with the first key would find the refusal; so the refusal is final for every other reason and not for this one.
   - Only a request whose blockers are exactly `merge_criteria` and its cause, refused since the constraints stopped being current (`held_since`), not cancelled, the newest one of its pull request, and the pull request open at the pinned base and head.
   - At most 50 refusals per workgroup and pass by a partial index (`merge_request_held`); `held_since` moves on behind them, so the rest follows and a restart loses nothing.
-  - Its wait for the hub's facts counts from then on (`merge_request.resumed_at`).
+  - Its wait for the hub's facts counts from then on (`merge_request.facts_since`), and a wait for a merge of its base from before the refusal is over.
   - A refusal and a publication never miss each other: the executor waits for a publication on its way before it refuses for this rule, and a request whose constraints became current during its assessment is assessed again.
   - The hub's own merges are ordered anew by the decision above, and a release is renewed by its approval (ADR-1821), so neither is taken up here.
 - **Not done.**

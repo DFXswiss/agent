@@ -1,6 +1,5 @@
 -- 20261231214800_merge_constraints_state: what the hub's merge constraints of a workgroup are worth now, stored with every change that moves it (KONZEPT E-101, ADR-1316 D-7)
 -- requires: 20261219132049_wg_merge_constraints
--- requires: 20261218170000_merge_requests
 --
 -- `GET /v1/workgroups/{{wg}}/merge-constraints`, the tree of the merge conditions and every merge that waits name one
 -- word for what the hub keeps of a workgroup's newest settings event. Before, each read worked it out from `hub.event`
@@ -31,9 +30,7 @@
 -- transaction, so none inside one may require it; a new database has no workgroup to fill). Nobody was
 -- told yet of a workgroup that is stale then, so its admins are told once after the deploy.
 --
--- `merge_request.resumed_at`: when a refused merge request was last taken up again; its wait for the hub's facts counts
--- from there (`agent_hub.merging.executor._facts_limit`).
--- Additive: the previous hub code starts on this schema and ignores the table and the column.
+-- Additive: the previous hub code starts on this schema and ignores the table.
 
 CREATE TABLE hub.wg_merge_constraints_state (
   wg_id       uuid        PRIMARY KEY,
@@ -108,5 +105,3 @@ SELECT found.wg_id, found.state, found.newest_seq,
       WHERE c.wg_id IS NOT NULL OR n.scope_seq IS NOT NULL
   ) found
   ON CONFLICT (wg_id) DO NOTHING;
-
-ALTER TABLE hub.merge_request ADD COLUMN resumed_at timestamptz NULL;

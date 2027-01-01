@@ -3521,6 +3521,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     ],
                 }
             ],
+            "head_sha": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
+            "base_tip": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
+            "base_round": [{"type": "integer", "minimum": 1, "maximum": 3}],
         },
         "required": ["event", "origin", "state", "reason", "attempts"],
     },
@@ -3983,6 +3986,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.workflow_runs": {"properties": {}, "required": []},
     "read.org.workflows": {"properties": {}, "required": []},
     "read.personal_rules": {"properties": {}, "required": []},
+    "read.platform.alerts": {"properties": {}, "required": []},
     "read.platform.build_rules": {"properties": {}, "required": []},
     "read.platform.central": {"properties": {}, "required": []},
     "read.platform.central_secrets": {"properties": {}, "required": []},

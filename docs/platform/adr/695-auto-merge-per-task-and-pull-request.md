@@ -881,6 +881,8 @@ The hub's own pass (`automerge.hub_decide`) takes it with the same facts, condit
 A head is asked once: after a merge, a person's cancel or a refusal of exactly the head (`store.HEAD_REFUSALS`, the distinction a link's decision makes) the hub asks nothing more for it, and a link that appears later orders nothing for it either.
 A refusal whose reason passes (a new policy version, an assessment that was unavailable or failed, a switch that was off) lets the next pass ask again with the key of the next attempt, at most three requests per head (`store.MAX_REFUSALS`), so nothing loops.
 A request GitHub gave no answer (`merging.requests.PASSING_ENDS`) is none of the three: the next one follows at the pace of the executor's growing waits.
+A request of the hub that gave way to the merge a person asked for (`superseded`, [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4) is none of the three either and stops nothing.
+Once the person's request ended without the merge for a reason that says nothing about the head, for example a grant that ended, the next pass asks again.
 A pull request the pass decided without an order is left out of its selections on the same build for 60 seconds (`unlinked.LEFT`, as `hubdecide.WAITING` lets a pull request with links wait `TRIED_SECONDS`), before their limit, so pull requests that wait hide no finished older one.
 A write that lets a waiting link pass (`hubdecide.again`), and a change of these persons, frees them as well (`unlinked.forget`).
 That filter is one hashed `NOT IN` that runs before the question of whose the pull request is.
@@ -1003,7 +1005,8 @@ Cost for the owner's pull requests: none for one whose branch carries only the o
 These heal with the owner's task's next push, because its own commits are passed over: a lost report of the task's own earlier push (the late report heals it too), a push repeated after a restart of the runner, and a push of a runner from before this change.
 So do an operation that ended `failed` after GitHub moved the branch and a pull request open at the rollout, whose task's commits the hub's attested results name.
 A pull request of such a person open at the rollout that is not pushed again keeps the rules of everybody else: no record of the hub names its head (parameters and results are sealed, the migration fills nothing).
-These stay without proof for good, as long as the branch carries the commit: a commit no task of the owner made (a member's, one made directly on GitHub, one of the hub's write path for employees) and GitHub's "Update branch" merge commit, whose content the hub cannot prove to be only the default branch.
+These stay without proof for good, as long as the branch carries the commit: a commit no task of the owner made (a member's, one made directly on GitHub, one of the hub's write path for employees) and a merge commit somebody makes with GitHub's "Update branch".
+The hub's own merge of the base is the one exception (addendum of 2026-12-31 below).
 No case fails open: whatever the runner cannot walk or name gives no proof.
 
 **Without a link** (`unlinked`, `merging.requests.owner_hold`).
@@ -1191,6 +1194,30 @@ It now counts a link only while the hub can act on it (contracts/changes/PULLS-L
 
 The filter `auto=waiting` of the list holds exactly these links.
 No decision about a merge reads the figure, and no condition changes.
+
+## Addendum of 2026-12-31: the hub's own merge of the base keeps the exemption
+
+The hub merges the base into a finished pull request that is behind in a file it changes ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, "The base is taken in", #4680).
+No session publishes that commit, so no device names its boundaries, and a merge owner's pull request on a protected path would lose its exemption by the hub's own act.
+So the hub keeps the row of `hub.core_head_write` a push of the owner's task that merged the base would have left (`agent_hub.automerge.takenin`).
+Its task is the one of the head before, its one boundary is that head, its `base_sha` is the merged commit of the base, and its `operation_id` is the ID of the row of `hub.base_take`.
+
+The row is written only if all of this holds:
+
+- the hub sent a base merge for exactly the first parent, and that call proved no other head yet;
+- the first parent has a row with boundaries of a merge owner's task;
+- the commit has exactly two parents, and the second one is on the base;
+- GitHub verified the signature of the commit;
+- the author of the commit is the bot account of the platform's own App;
+- the content of the commit is the automatic merge of its two parents and nothing else ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md), `review_carry.automatic`), also in the CSV lists that record otherwise takes by lines.
+
+The last two keep somebody else's commit out: a merge with the same parents that a session pushed, or a conflict solved in GitHub's editor, is signed as well and can hold any content.
+`hub.core_head_chain` judges the row like every other one: the first parent has to be proven itself, and an answer of GitHub has to name the second parent contained in the default branch.
+So the proof itself is not weaker.
+
+Whatever does not read leaves the head without proof, and the next build of the facts asks again.
+GitHub's documentation does not say whom it names as the author of an `update-branch` commit of an App.
+Where it names somebody else, the head stays without proof, waits with the reason it had before this addendum, and the owner's task's next push heals it.
 
 ## Addendum of 2026-12-31: a skipped run of a workflow the base deleted holds no head
 

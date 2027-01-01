@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
@@ -518,7 +519,7 @@ def test_a_pass_takes_up_a_bounded_number_and_the_next_one_the_rest(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The place of the next page lies in the database, so it survives a restart; the waiting time for the hub's facts
-    counts from the moment a request was taken up again."""
+    counts from the moment a request was taken up again, and an earlier wait for its base is over."""
     monkeypatch.setattr(resume, "PER_PASS", 1)
     engine, writer, hub = Judging(checkpoints), Writer(), checkpoints.outbox.hub
     merging_policy_configure(engine)
@@ -528,6 +529,7 @@ def test_a_pass_takes_up_a_bounded_number_and_the_next_one_the_rest(
         pull(checkpoints, number)
         requests_.append(ordered(checkpoints, number))
         executed(checkpoints, engine, writer)
+    checkpoints.outbox.desk.execute("UPDATE hub.merge_request SET base_since = created_at")
     hub.clock.advance(3600)
     assert publish(checkpoints, body(seq, event))[0] == 200
     assert resume.take_up(hub.pool, hub.clock) == 1
@@ -539,7 +541,9 @@ def test_a_pass_takes_up_a_bounded_number_and_the_next_one_the_rest(
     with hub.pool.connection() as connection:
         row = connection.execute(f"SELECT {COLUMNS} FROM hub.merge_request WHERE id = %s", (requests_[0],)).fetchone()
         assert row is not None
-        assert executor._facts_limit(connection, row) >= executor.FACTS_WAIT_SECONDS + 3600
+        assert executor._within(connection, row, hub.clock())
+        assert not executor._within(connection, row, hub.clock() + timedelta(seconds=executor.FACTS_WAIT_SECONDS))
+    assert set(checkpoints.outbox.desk.rows("SELECT base_since FROM hub.merge_request")) == {(None,)}
 
 
 def test_the_index_of_the_refused_merges_holds_what_the_pass_reads() -> None:

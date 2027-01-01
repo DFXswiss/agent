@@ -86,8 +86,11 @@ _CANDIDATE = (
 """One of them, locked, when it is still the newest request of its pull request (`merge_request_newest`)."""
 _RESUMED = (
     "UPDATE hub.merge_request SET state = 'queued', reason = NULL, blockers = NULL, ended_at = NULL, looked_at = NULL,"
-    f" updated_at = %(now)s, resumed_at = %(now)s WHERE id = %(id)s RETURNING {requests.COLUMNS}"
+    " updated_at = %(now)s, facts_since = %(now)s, waits_for = NULL, base_since = NULL"
+    f" WHERE id = %(id)s RETURNING {requests.COLUMNS}"
 )
+"""Every wait of the request begins anew: the one for the hub's facts of its head counts from now on
+(`executor._within`), and one for a merge of its base that ran before the refusal is over (`basetake`)."""
 
 
 def _resume(connection: Connection, ident: UUID, wg: UUID, pull: tuple[UUID, str, int], now: datetime) -> bool:
