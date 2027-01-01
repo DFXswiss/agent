@@ -87,9 +87,9 @@ NO_JIT: LiteralString = overview.NO_JIT
 """Run before the statement of `summary` and of `pulls`, in the route's transaction (`agent_hub.pulls.routes._read`,
 `SET LOCAL` ends with it): the planner's estimate of the tests of the review columns (then up to four probes
 of `core_review_number` per pull request, over every open one for the summary's `merge_ready`, which reads a stored
-column since, and over a page of `PULLS_MAX` for the list) passes `jit_above_cost`, and compiling took 44 of the list's 61 ms in the database at 50
-repositories of 1,000 open pull requests on one core, which put both reads over 100 ms (ADR-1191; as
-`overview.NO_JIT` and `agent_hub.monitoring.capacity._no_jit` found for theirs)."""
+column since, and over a page of `PULLS_MAX` for the list) passes `jit_above_cost`, and compiling took 44 of the
+list's 61 ms in the database at 50 repositories of 1,000 open pull requests on one core, which put both reads over
+100 ms (ADR-1191; as `overview.NO_JIT` and `agent_hub.monitoring.capacity._no_jit` found for theirs)."""
 PREPARE = False
 """The statement of `summary` and of `pulls` is never prepared (as `agent_hub.scheduler.reach`): PostgreSQL plans it
 with its parameters each time, in less than 1 ms, and never keeps a generic plan. Prepared, a connection changed to the
@@ -97,8 +97,8 @@ generic plan after some calls: at 50 repositories of 1,000 open pull requests th
 17.5 ms where the plan for its parameters takes 5.2 ms (ADR-1191)."""
 
 _SHOWN = review_source.SHOWN
-"""The review columns (over the join `SHOWN_JOIN`, the parameter `%(records)s` of `review_source.params`), `merge_ready`,
-the class and what holds the merge (stored columns) as a page answers them (`review_source.SHOWN`)."""
+"""The review columns (over the join `SHOWN_JOIN`, the parameter `%(records)s` of `review_source.params`),
+`merge_ready`, the class and what holds the merge (stored columns) as a page answers them (`review_source.SHOWN`)."""
 SHOWN_JOIN: LiteralString = review_source.join_once()
 """The tests `PULL_COLUMNS` reads, once per row and from one lookup of its reviews (`review_source.join_once`)."""
 COUNTED_JOIN: LiteralString = review_source.join(None)
@@ -575,9 +575,9 @@ def _filtered(
     `20261226162500_core_pull_ended_list` and `20261226185500_core_pull_open_list`). A statement of it is never
     prepared (`prepare=False`): a plan for any value cannot prove the condition of these partial indexes. With
     `ignored` the source is the IDs of the caller's ignored ones, few by their quota (`ignores.IGNORE_MAX`), and only
-    their rows are read. The filters `class` and `merge_ready` select by the stored columns a row answers (`CLASS_WHERE`,
-    `READY_WHERE`), so the list of the pull requests ready to merge holds none the hub holds, and nothing is looked up
-    for them."""
+    their rows are read. The filters `class` and `merge_ready` select by the stored columns a row answers
+    (`CLASS_WHERE`, `READY_WHERE`), so the list of the pull requests ready to merge holds none the hub holds, and
+    nothing is looked up for them."""
     repos: LiteralString = (
         "SELECT r.id FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.coordinated"
     )

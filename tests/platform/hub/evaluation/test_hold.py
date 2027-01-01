@@ -21,7 +21,7 @@ from agent_hub.features import E93_AGENT_DB_AUTHORITY, MERGE_CRITERIA_HUB, MERGE
 from agent_hub.http import timing
 from agent_hub.merging import policy
 from agent_hub.openpulls import noted
-from agent_hub.pulls import told
+from agent_hub.pulls import frames, review_source, told
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubDatabase
 from tests.platform.hub.pulls.decisions import EARLIER, JUDGE, NO_EXECUTOR, UNJUDGED, UNREAD, judge
 from tests.platform.hub.pulls.routes.support import SHA_B, Seed
@@ -57,7 +57,7 @@ def woken(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
 def framed(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The organizations whose browsers the job tells."""
     found: list[str] = []
-    monkeypatch.setattr(hold.frames, "send", lambda orgs: found.extend(sorted(str(org) for org in orgs)))
+    monkeypatch.setattr(frames, "send", lambda orgs: found.extend(sorted(str(org) for org in orgs)))
     return found
 
 
@@ -229,7 +229,7 @@ def test_the_next_pass_is_ordered_only_for_facts_that_end_before_the_interval() 
     now = datetime(2026, 12, 31, tzinfo=FIXED_NOW.tzinfo)
 
     def built(*left: float) -> list[datetime]:
-        return [now - timedelta(seconds=hold.review_source.FACTS_MAX_AGE_S - seconds) for seconds in left]
+        return [now - timedelta(seconds=review_source.FACTS_MAX_AGE_S - seconds) for seconds in left]
 
     assert hold._again([], now) is None
     assert hold._again(built(-1), now) is None  # over already: this pass said so

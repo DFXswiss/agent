@@ -216,7 +216,7 @@ def test_a_decision_of_another_merge_policy_holds_until_the_hub_judges_again(des
 
 
 @pytest.mark.parametrize(
-    ("hub", "found"),
+    ("closed", "found"),
     [
         ({"executor": False}, NO_EXECUTOR["found"]),
         ({"orgs": frozenset()}, NO_EXECUTOR["found"]),
@@ -225,10 +225,10 @@ def test_a_decision_of_another_merge_policy_holds_until_the_hub_judges_again(des
     ],
     ids=["no_executor", "not_this_organization", "no_assessor", "no_criteria"],
 )
-def test_a_hub_that_merges_nothing_calls_nothing_ready(desk: Desk, seed: Seed, hub: Json, found: Json) -> None:
+def test_a_hub_that_merges_nothing_calls_nothing_ready(desk: Desk, seed: Seed, closed: Json, found: Json) -> None:
     """Red on the old state: the decision alone made both ready, whether the hub could merge or not."""
     world(seed)
-    seed.settle(**hub)
+    seed.settle(**closed)
     rows = {item["number"]: item for item in get(desk, "/pulls")["pulls"]}
     assert [rows[number]["merge_ready"] for number in (1, 2)] == [False, False]
     assert [rows[number]["merge_hold"]["found"] for number in (1, 2)] == [found, found]

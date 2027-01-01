@@ -1138,8 +1138,8 @@ def test_a_decision_without_a_blocker_holds_nothing() -> None:
     [(stage, code) for stage, codes in tree.STAGE_RULES.items() for code in codes if code not in OF_THE_LINK],
 )
 def test_the_hold_of_a_failing_rule_is_what_its_entry_of_the_tree_says(stage: str, code: str, outcome: str) -> None:
-    """The stored hold (`tree.HOLD`) and the page of the merge conditions never name different things, also of a rule the
-    facts of the head did not answer (`unknown`): the hub did read the head, so neither says it never did."""
+    """The stored hold (`tree.HOLD`) and the page of the merge conditions never name different things, also of a rule
+    the facts of the head did not answer (`unknown`): the hub did read the head, so neither says it never did."""
     rules = rules_of(stage, **{code: (outcome, None)})
     base = {tree.FEATURE: "develop", tree.STAGING: "staging"}.get(stage, "main")
     found = tree.held(rules, (code,), base=base, now=NOW, facts_at=NOW, count=2)

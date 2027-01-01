@@ -826,9 +826,8 @@ def actor(work: Json, *, ready: bool, release: bool, task: bool, held: str | Non
         return "person"
     if by is not None:
         return {CHECKS: "ci", GITHUB: "ci", HUB: "hub"}.get(by, "session")
-    if ready or held is not None:
-        return "merge" if ready else "hub"
-    return "session" if task and step != NO_TASK else "author"
+    nobody = "session" if task and step != NO_TASK else "author"
+    return "merge" if ready else "hub" if held is not None else nobody
 
 
 # ---------------------------------------------------------------------------------------------------- the statements
