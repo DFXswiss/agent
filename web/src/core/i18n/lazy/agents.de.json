@@ -30,7 +30,7 @@
   "dialog.failed": "Trennen fehlgeschlagen: {reason}",
   "full.open": "Vollzugriff bestätigen",
   "full.title": "Vollzugriff von {name} bestätigen?",
-  "full.body": "Der Agent darf dann auf GitHub mit deinem eigenen Konto handeln, ohne dich jedes Mal zu fragen, zum Beispiel einen Pull Request freigeben oder mergen, mit genau deinen Rechten. Du erfährst von jeder solchen Handlung. Trennst du den Agenten, endet das.",
+  "full.body": "Ein Agent mit Vollzugriff darf auf GitHub mit deinem eigenen Konto handeln, ohne dich jedes Mal zu fragen, zum Beispiel einen Pull Request freigeben oder mergen, mit genau deinen Rechten. Du erfährst von jeder solchen Handlung. Trennst du einen Agenten, endet das für ihn. Diese eine Bestätigung gilt für jeden oben genannten Agenten.",
   "full.confirm": "Vollzugriff bestätigen",
   "full.failed": "Der Vollzugriff konnte nicht in jeder Organisation bestätigt werden: {reason}",
   "hint.connected": "Dein Agent wurde verbunden. Die Liste unten zeigt seinen Zustand.",

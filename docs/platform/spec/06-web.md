@@ -6086,7 +6086,9 @@ read names no source and says so).
   Card and list page read again as soon as the client learns that the live agents changed, for example by "Disconnect" of the shell's banner.
 - "Confirm full access" (ADR-4749 group C): the menu of an agent the hub lists with `full_access` offers it while one of the person's verified logs names no kind of access for the agent.
   Its dialog says what the agent may then do and how to end it; its confirm button alone appends `agent_access` with `full` to each of these logs with the person's own key.
-  An agent connected at `/connect` has that statement already; the entry is for one connected before and for a hosted orchestrator.
+  One confirmation covers every agent of the person that waits for it: the dialog names them all, and the button states the access of each, agent by agent and log by log (`grantFullAccess`).
+  An agent connected at `/connect` has that statement already; the entry is for one connected without it and for a hosted orchestrator.
+  An agent that holds the person's identity is never offered it and needs none.
   It never changes a kind a log already names, and refuses an agent that was disconnected in this browser or removed from any verified log.
   An organization whose devices do not know the entry yet refuses it (`peer_outdated`); the others keep theirs, and asking again goes on with the rest.
 - An agent that runs in a session on DFX hardware (`session_id`) is shown "On DFX hardware, in a session of one of your

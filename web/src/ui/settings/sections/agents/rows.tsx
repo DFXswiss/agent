@@ -2,7 +2,6 @@
 // of the list read page by page from the hub (`loadAgentPage`), and the parts of a row – name and computer from the
 // sealed label ("Unknown agent" when it does not open), where the agent runs, its state, last used and connected.
 import { useCallback, useMemo, useState } from 'react';
-import { grantable } from '../../../../core/agents/grant';
 import { type AgentHalf, loadAgentPage } from '../../../../core/agents/list';
 import { exactTime, relativeTime } from '../../../../core/calm/time';
 import '../../../../core/i18n/lazy/agents';
@@ -17,7 +16,7 @@ import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { usePagedList } from '../../../screens/members/usePagedList';
 import { useAppEnv } from '../../../shell/context';
-import { FullAccessDialog } from './FullAccess';
+import { awaitsFullAccess, FullAccessDialog } from './FullAccess';
 
 export const AGENTS_PATH = '/settings/agents';
 
@@ -165,7 +164,8 @@ export function AgentCreated({ entry }: { readonly entry: AgentEntry }) {
 }
 
 /** The menu of a live agent's row with "Disconnect"; an ended one has nothing left to disconnect. An agent with full
- *  access whose kind a log does not name yet also has "Confirm full access" with its dialog (ADR-4749 group C). */
+ *  access whose kind a log does not name yet also has "Confirm full access" (ADR-4749 group C); its dialog confirms it
+ *  for every agent of the person that waits, so the entry is gone from all their rows after one confirmation. */
 export function AgentMenu(props: { readonly entry: AgentEntry; readonly onDisconnect: (entry: AgentEntry) => void }) {
   const { entry, onDisconnect } = props;
   const { app } = useAppEnv();
@@ -173,7 +173,7 @@ export function AgentMenu(props: { readonly entry: AgentEntry; readonly onDiscon
   const [confirming, setConfirming] = useState(false);
   const orgs = useStore((state) => state.orgs, app.store);
   const offered = useMemo(
-    () => entry.fullAccess === true && entry.ownIdentity && grantable(app.store, entry.agentId),
+    () => awaitsFullAccess(app.store, entry),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- judged again when the logs change
     [app, entry, orgs],
   );

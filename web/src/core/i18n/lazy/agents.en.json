@@ -30,7 +30,7 @@
   "dialog.failed": "Disconnecting failed: {reason}",
   "full.open": "Confirm full access",
   "full.title": "Confirm full access of {name}?",
-  "full.body": "The agent may then act on GitHub with your own account without asking you each time, for example approve or merge a pull request, with exactly your rights. You are told about every such act. Disconnecting the agent ends it.",
+  "full.body": "An agent with full access may act on GitHub with your own account without asking you each time, for example approve or merge a pull request, with exactly your rights. You are told about every such act. Disconnecting an agent ends it for that agent. This one confirmation covers every agent named above.",
   "full.confirm": "Confirm full access",
   "full.failed": "The full access could not be confirmed in every organization: {reason}",
   "hint.connected": "Your agent was connected. The list below shows its state.",

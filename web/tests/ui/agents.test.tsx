@@ -31,7 +31,7 @@ configure({ asyncUtilTimeout: 10_000 });
 // the entry itself is tested in `tests/core/agents/grant.test.ts`
 const grant = vi.hoisted(() => ({
   grantable: vi.fn((_store: unknown, _agentId: string) => false),
-  grantFullAccess: vi.fn(async (_context: unknown, _agentId: string) => undefined),
+  grantFullAccess: vi.fn(async (_context: unknown, _agents: readonly string[]) => undefined),
 }));
 vi.mock('../../src/core/agents/grant', () => grant);
 
@@ -488,7 +488,37 @@ describe('AgentsSection', () => {
     expect(await screen.findByTestId('agents.full.failed')).toHaveAttribute('data-code', 'peer_outdated');
     fireEvent.click(screen.getByTestId('agents.full.confirm'));
     await waitFor(() => expect(screen.queryByTestId('agents.full')).toBeNull());
-    expect(grant.grantFullAccess.mock.calls.map(([, agentId]) => agentId)).toEqual([AGENT, AGENT]);
+    expect(grant.grantFullAccess.mock.calls.map(([, agents]) => agents)).toEqual([[AGENT], [AGENT]]);
+  });
+
+  it('confirms the full access of every waiting agent of the person with one confirmation', async () => {
+    grant.grantable.mockImplementation(() => true);
+    grant.grantFullAccess.mockClear();
+    const row = (agent_id: string, extra: Record<string, unknown>) => ({
+      ...{ agent_id, state: 'active', label_ct: '', created_at: T, confirmed_at: T, claimed_at: T, last_used_at: T },
+      ...{ revoked_at: null, replaces: null, own_identity: true, gen: 1, ...extra },
+    });
+    const agents = [
+      row(AGENT, { full_access: true }),
+      row(THIRD, { full_access: true }),
+      row(OTHER, { full_access: false, session_id: THIRD }), // made from a session: never part of it
+    ];
+    const w = await world({
+      'GET /v1/me/agents': (_m, target) => answerOf(agents, target),
+      'GET /v1/me/audit': () => ({ rows: [], next_before: null }),
+    });
+    await loadAgents(w.context); // the person's whole list, as the shell holds it
+    mount(w, <AccountCards />);
+    const items = await screen.findAllByTestId('agents.item');
+    for (const item of items) disconnectIn(item);
+    const offering = items.filter((item) => within(item).queryByTestId('agents.item.full-access') !== null);
+    expect(offering).toHaveLength(2);
+    fireEvent.click(within(offering[0]!).getByTestId('agents.item.full-access'));
+    fireEvent.click(screen.getByTestId('agents.full.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('agents.full')).toBeNull());
+    // one call for both, none for the agent of a session
+    expect(grant.grantFullAccess.mock.calls.map(([, asked]) => [...asked].sort())).toEqual([[AGENT, THIRD].sort()]);
+    grant.grantable.mockImplementation(() => false);
   });
 
   it('shows the history without an orchestrator', async () => {

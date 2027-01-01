@@ -119,4 +119,29 @@ describe('the full access of an agent', () => {
     await grantFullAccess(context, bot.id);
     expect(stated()).toEqual(['full', 'full']);
   });
+
+  it('is stated for several agents of the person with one confirmation, without one that is disconnected', async () => {
+    const { t, bot, other, sent, prefs, context } = await setup();
+    const second = await actor('bot two');
+    const gone = await actor('bot three');
+    for (const world of [t.world, other]) {
+      for (const agent of [second, gone]) {
+        world.add(agent);
+        await world.batch(t.me, [await added(t.me, agent)]);
+      }
+      setLog(t.store, world.org, world.log!);
+    }
+    prefs.revokedAgents = () => [gone.id];
+    await grantFullAccess(context, [bot.id, second.id, gone.id, bot.id]);
+    const entry = (agent: Actor) => ['agent_access', t.me.id, agent.id, 'full'];
+    expect(sent()).toEqual([
+      [entry(bot), entry(second)],
+      [entry(bot), entry(second)],
+    ]);
+    expect([bot, second].map((agent) => grantable(t.store, agent.id))).toEqual([false, false]);
+    // with nobody left to state it for, the refusal names why
+    await expect(grantFullAccess(context, [gone.id])).rejects.toMatchObject({ code: 'key_revoked' });
+    await grantFullAccess(context, []);
+    expect(sent().flat()).toHaveLength(4);
+  });
 });

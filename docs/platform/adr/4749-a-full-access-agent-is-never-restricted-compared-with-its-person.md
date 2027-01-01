@@ -198,7 +198,9 @@ Paths without a directory of their own lie in `src/agent_hub/`, and line numbers
 
 #### Group C: acts on GitHub with the person's own account
 
-Opened on 2027-01-01 by pull request #4990; no entry of this group is left.
+Opened on 2027-01-01 by pull request #4990.
+One act of this kind is not opened yet: the merge of a release into a production branch, which goes with the approval of the release (`release_approval_required`) for the person and the agent alike.
+It is open work for an agent with full access, and the pull request of group B opens it together with that approval (B1); it is no rule that stays.
 
 - C1, the person's own act on GitHub: an agent with full access signs it itself.
   It seals `github.person_act` to the central executor, signs it with its own key and sends it to `POST /v1/orgs/{org}/person-acts` (`agents.scope.SELF_SIGNED`).
@@ -209,11 +211,13 @@ Opened on 2027-01-01 by pull request #4990; no entry of this group is left.
   It writes with the person's GitHub token, which the agent never receives.
   Connecting an agent at `/connect` states that access with the same confirmation, so the agent acts from the start; the page says so before the person confirms.
   An agent that holds its person's identity and converts itself to a key of its own names the access in its certificate (`src/agent_platform/convert.py`), so the conversion takes nothing from it.
-  Two kinds of agents need one statement of the person under "Connected agents": one connected before 2027-01-01, and a hosted orchestrator, which the browser starts without a dialog.
-  Until then such an agent asks for the confirmation as before.
-  The browser does not make that statement by itself, and the executor does not take such an agent on the hub's word, because of one attack: only the hub says whether an agent runs in an ordinary session, and older certificates look the same for both.
-  A compromised hub could name the agent of an ordinary session, and with that agent's key it would act on GitHub with the person's account.
+  Two kinds of agents with a key of their own need one statement of the person under "Connected agents": one connected without a stated access, and a hosted orchestrator, which the browser starts without a dialog.
+  One confirmation states the access of all of the person's agents that wait for it, in every organization the person's logs name them in (`web/src/core/agents/grant.ts`).
+  Until then such an agent asks its person to confirm each act.
+  The signed record of a pairing does not stand for that statement: it names the agent, its key and its person and no kind of access (`agent_add`, `src/agent_hub/log/entries.py`), and it has the same form for an agent of an ordinary session.
+  So the central executor takes the kind only from an entry the person's key signed that names it, never from the hub's word.
   The statement is one signature, like the pairing itself; nothing recurs, and it needs no passkey.
+  An agent that holds its person's identity needs no statement and no person: it signs with that identity.
   While the central executor is of an older version, it takes only the person's own signature, so the agent asks for the confirmation until the platform updated it.
   Where no central executor is reachable, the tool says so at once (`no_device`) and asks nobody, because no signature would reach one.
 - C2, the acts the command line did not offer: `pr approve`, `pr close`, `pr reopen` and `workflow-run start --own-account` give them.

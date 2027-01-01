@@ -6,14 +6,16 @@
 // - `grantable(store, agentId)`: whether a log still names no kind for this active agent of the person. A log that says
 //   `session` is never changed here, and neither is an agent the person disconnected in this browser or that any log
 //   calls revoked, whatever the hub lists.
-// - `grantFullAccess(context, agentId)`: appends the entry log by log and then runs the log job of each.
-//   An organization that refuses (a device that does not know the entry yet: `peer_outdated`) does not keep the others
-//   from it; the first refusal is thrown at the end, and asking again goes on where it stopped.
+// - `grantFullAccess(context, agents)`: one agent or several of the person's with one confirmation. It appends the entry
+//   agent by agent and log by log and then runs the log job of each. An agent that is disconnected or revoked is left
+//   out; `key_revoked` when that leaves none. An organization that refuses (a device that does not know the entry yet:
+//   `peer_outdated`) does not keep the others from it; the first refusal is thrown at the end, and asking again goes on
+//   where it stopped.
 //
 // Only a page calls it, after the person confirmed there: `/connect` with the confirmation of the pairing itself, and
-// the dialog under "Connected agents" for an agent connected before or started by the platform. No job writes this
-// entry: what the hub alone says about an agent (that it is the hosted orchestrator, not one of a session) never makes
-// the browser sign it.
+// the dialog under "Connected agents", once for every agent connected before or started by the platform. No job writes
+// this entry: what the hub alone says about an agent (that it is the hosted orchestrator, not one of a session) never
+// makes the browser sign it.
 import type { Prefs } from '../account/prefs';
 import { verifiedLogs } from '../jobs/credential-rewrap';
 import type { OrgState } from '../log/state';
@@ -39,23 +41,28 @@ function waiting(store: Store, agentId: string): string[] {
 
 export const grantable = (store: Store, agentId: string): boolean => waiting(store, agentId).length > 0;
 
-export async function grantFullAccess(context: GrantContext, agentId: string): Promise<void> {
+export async function grantFullAccess(context: GrantContext, agents: string | readonly string[]): Promise<void> {
   const { store, prefs } = context;
   const user = store.getState().me.userId;
   if (user === null) refuse('unauthorized');
-  if (prefs.revokedAgents(user).includes(agentId) || revokedInLogs(store).has(agentId)) refuse('key_revoked');
+  const given = typeof agents === 'string' ? [agents] : [...new Set(agents)];
+  const ended = new Set([...prefs.revokedAgents(user), ...revokedInLogs(store)]);
+  const asked = given.filter((agentId) => !ended.has(agentId));
+  if (given.length > 0 && asked.length === 0) refuse('key_revoked');
   const refused: string[] = [];
-  for (const org of waiting(store, agentId)) {
-    try {
-      // planned again from the log of each attempt: an agent removed meanwhile is left alone
-      await submitBatch(context, org, (log, me) =>
-        unnamed(log.state, me, agentId)
-          ? { entries: [{ type: 'agent_access', subject: agentId, access: 'full' }] }
-          : null,
-      );
-      await context.refreshLog(org);
-    } catch (error) {
-      refused.push(actionErrorCode(error));
+  for (const agentId of asked) {
+    for (const org of waiting(store, agentId)) {
+      try {
+        // planned again from the log of each attempt: an agent removed meanwhile is left alone
+        await submitBatch(context, org, (log, me) =>
+          unnamed(log.state, me, agentId)
+            ? { entries: [{ type: 'agent_access', subject: agentId, access: 'full' }] }
+            : null,
+        );
+        await context.refreshLog(org);
+      } catch (error) {
+        refused.push(actionErrorCode(error));
+      }
     }
   }
   const [code] = refused;
