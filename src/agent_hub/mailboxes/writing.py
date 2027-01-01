@@ -61,6 +61,7 @@ from agent_hub.credentials.records import MAILBOX, Identity, load_identity
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.orgs.rights import wg_access
+from agent_hub.sessions.effects import Effects
 from agent_hub.vault import hold
 from agent_hub.vault import store as vault_store
 
@@ -209,9 +210,10 @@ def use(
     operation_id: str,
     now: datetime,
     root_key: bytes,
+    effects: Effects,
 ) -> tuple[str | None, datetime | None]:
     """The hub's decision on one use (module docstring): the reason of a refusal or None, and the time the hub holds a
-    `mail.send` until (None: act now)."""
+    `mail.send` until (None: act now). `effects`: what a new hold changes of the task, sent after the commit."""
     vault_store.session(connection, view, device, session_id, root_key)
     op = _operation(connection, device, session_id, operation_id)
     identity = load_identity(connection, record_id, MAILBOX)
@@ -247,4 +249,6 @@ def use(
             detail=detail,
         ),
     )
+    if held is not None:
+        hold.waits_changed(connection, op.task_id, now, effects)
     return reason, held

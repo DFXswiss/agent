@@ -469,11 +469,16 @@ class OperationTransitionBody(Strict):
     retryable: bool | None = None
     result_event_id: Uuid7 | None = None
     written: WrittenHead | NoHead | None = None
+    test_vm: Literal["waiting", "running"] | None = None
+    """Only on `executing`, of a `test.run` the runner carries out on its own device (ADR-4759): whether the test waits
+    for its VM or its command runs there now."""
     at: Time
 
     @model_validator(mode="after")
     def _fields_of_the_state(self) -> OperationTransitionBody:
-        _absent_not_null(self, ("error_code", "retryable", "result_event_id", "written"))
+        _absent_not_null(self, ("error_code", "retryable", "result_event_id", "written", "test_vm"))
+        if self.test_vm is not None and self.state != "executing":
+            raise ValueError("only an executing test names its VM")
         if self.written is not None and self.state != "succeeded":
             raise ValueError("only a succeeded write names its head")
         given = {name for name in ("error_code", "retryable", "result_event_id") if getattr(self, name) is not None}

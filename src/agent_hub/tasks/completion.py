@@ -527,8 +527,11 @@ _REOPENED = (
 task that never did is left out. A transition left `closed` when the one before it (`seq - 1`) was `closed`; both are
 read from the transitions of these tasks alone, in the order of the key (ADR-1191: a join of the table with itself let
 the planner scan every task's `closed` transitions)."""
-_OLD_QUESTION = "reason IN ('question', 'approval')"
-"""The attention record of a question or an approval recorded before ADR-2911: nobody waits for its answer."""
+_NOT_ASKED = "reason IN ('question', 'approval', 'model_refused')"
+"""The attention records no answer of a person is needed for to finish the task: a question or an approval recorded
+before ADR-2911, and a turn the model provider refused (ADR-4581), whose pull requests may end all the same."""
+_WAITING_SQL = "('pending', 'unknown')"
+"""The task states of a task that goes on by itself or whose device does not answer (`agent_hub.sessions.derive`)."""
 _QUIET = ", ".join(f"'{reason}'" for _category, reason in sorted(QUIET_WAITS))
 _NOT_AWAITED = f"reason NOT IN ({_QUIET})"
 """The record is no wait that ends by itself (`attention.derive.QUIET_WAITS`): the agent is being woken for the end of a
@@ -536,10 +539,11 @@ step (ADR-4685), or a continuation of a refused turn is due (ADR-4686). A wait i
 goes on by itself, so the task is not closed meanwhile (the rule's step 3)."""
 _CALM = (
     "SELECT task_id FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])"
-    f" AND ((category = ANY(%s) AND {_NOT_AWAITED}) OR {_OLD_QUESTION})"
+    f" AND ((category = ANY(%s) AND {_NOT_AWAITED}) OR {_NOT_ASKED})"
+    f" AND NOT EXISTS (SELECT 1 FROM hub.task w WHERE w.id = task_id AND w.state IN {_WAITING_SQL})"
 )
-"""The tasks whose attention record is one of the overview's \"No agent\" or an old question (`_busy_all`); none
-that waits for something that comes by itself (`_NOT_AWAITED`)."""
+"""The tasks whose attention record is one of the overview's \"No agent\" or no question (`_busy_all`), and of which
+no part waits: a task that goes on by itself is never finished (ADR-4759); not one whose agent is being woken."""
 _INSTRUCTED = (
     "(SELECT true FROM hub.operation o WHERE o.task_id = {task} AND o.state IN ('accepted', 'executing')"
     f" AND o.type = '{INSTRUCT}' AND EXISTS (SELECT 1 FROM hub.session r WHERE r.id = o.session_id"
@@ -1260,14 +1264,14 @@ def settle_watched(
 RECONCILE_MAX = 200
 """The tasks one pass of `pulls_ended` names at most (the rest in the next pass, `contexts.pulls_done`)."""
 _ENDED = (
-    "SELECT c.id FROM (SELECT t.id FROM hub.task t WHERE t.state <> 'closed'"
+    f"SELECT c.id FROM (SELECT t.id FROM hub.task t WHERE t.state <> 'closed' AND t.state NOT IN {_WAITING_SQL}"
     " AND EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL)"
     " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL"
     " AND (l.outcome IS NULL OR l.outcome <> ALL(%(final)s)))"
     " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id AND s.state = ANY(%(running)s))"
     f" AND NOT ({_INSTRUCTED.format(task='t.id')})"
     " AND EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id"
-    f" AND ((a.category = ANY(%(calm)s) AND a.{_NOT_AWAITED}) OR a.{_OLD_QUESTION}))"
+    f" AND ((a.category = ANY(%(calm)s) AND a.{_NOT_AWAITED}) OR a.{_NOT_ASKED}))"
     f" AND NOT EXISTS (SELECT 1 FROM hub.merge_obligation o WHERE o.task_id = t.id AND {obligations.UNMET})"
     f" AND NOT {obligations.facts_pending('t.id')}"
     " ORDER BY t.id OFFSET 0) c"

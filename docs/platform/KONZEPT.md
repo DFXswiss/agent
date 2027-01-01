@@ -4922,9 +4922,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps [E-105](#e-105): its time limit and its push hold for a change of this state like for every other event.
   Changes [ADR-076](adr/076-situation-view-and-attention-categories.md) and [ADR-4581](adr/4581-a-task-works-while-anything-of-it-works.md) as far as they count a wait as work.
   Keeps the aim of ADR-4581: nobody may believe a task has ended that the platform is going to resume; what such a task shows from now on is its wait.
-- **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md` and `REVIEW.md` ("Hard rule: a wait is never presented as work").
-  Where the built state differs stands under [Offene Abweichungen](#d-offen).
-  A later pull request brings the code; its ADR gives every state of a session and of an operation one meaning: work, a wait with its cause, rest after an ended turn, an end, or unknown.
+- **Umsetzung:** gebaut bis auf einen Test, dessen Runner eine ältere Version hat, und eine GitHub-Operation, die ihr Gerät zurückhält ([Offene Abweichungen](#d-offen)) – [ADR-4759](adr/4759-a-wait-has-a-state-of-its-own.md) gives every state of a session and of an operation one meaning: work, a wait with its cause, rest after an ended turn, an end, or unknown.
+  The hub stores it with the task and with each of its sessions, and every surface reads it there.
+  The rule texts are `CONTRIBUTING.md` and `REVIEW.md` ("Hard rule: a wait is never presented as work").
 
 <a id="e-107"></a>
 
@@ -5369,32 +5369,14 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     [spec/03-api.md](spec/03-api.md), [spec/05-runner.md](spec/05-runner.md), [spec/13-work-vm.md](spec/13-work-vm.md) and [spec/16-ci-runners.md](spec/16-ci-runners.md) mark theirs with one sentence near the top and at individual places, `README.md` the poll of `agent knock`.
     `AGENTS.md` does not name the rule yet
   - Schließt: one pull request per area that gives its events a live frame and leaves the interval as a safety net only; a person adds the rule to `AGENTS.md`
-- Regel / Stelle: [E-106](#e-106) Waits shown as work
-  - Gebauter Stand heute (`develop` 29377111): The hub stores `working` for more than work (`agent_hub.sessions.derive.works_sql`, [ADR-4581](adr/4581-a-task-works-while-anything-of-it-works.md) section 1).
-    It is enough that a subagent has not arrived yet, from `requested` to `prompt_delivering` or in `resuming`, or that a live session has an operation in `accepted` or `executing`, unless that session or the main session is interrupted or the session's device is offline or retired.
-    Neither state of an operation proves that a machine is busy: a `test.run` is `executing` already in the queue for its VM, and a `subagent.request` stays open as long as its subagent stands in `requested`.
-    The attention record repeats this: `agent_hub.attention.derive._working` answers `working/operation` for every such operation and `working/subagents` for a subagent that only starts or resumes, from what `src/agent_hub/attention/store.py` reads.
-    The category `working` also holds the reasons `queued`, `starting` and `github_wait`, which are waits (`agent_hub.attention.derive.CATEGORIES`).
-    `model_retry` left it for `blocked`, and `model_refused` is a wait for a person (`needs_decision`), with [ADR-4686](adr/4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md).
-    The overview `working`, shown as "Running", counts all of them (`OVERVIEW`).
-    The state word is "starting" for `queued` and `starting`, but `working` for a waiting operation, a starting subagent and `github_wait` (`AGENT_STATES`).
-    The stored state of a task whose turn the platform will continue after a refusal of the model provider is `idle`, although it waits.
-    The counter of active helpers takes every subagent that has not ended, a resting one included (`subagents_active` in `src/agent_hub/attention/store.py`).
-    A session that was `working` when its device went offline keeps its task `working` until the device counts as failed, by default after 300 seconds (`agent_hub.failover.sweep`).
-    `diagnose` answers `task_running` ("The task runs; nothing to do."), and `healthy` true when it finds nothing else, for a task that is `working` only because a subagent waits in `requested`, and also for one that is `starting` or `idle` (`agent_platform.diagnose._running`).
-    It names a stuck start only of the newest session, only in `agent_starting` or `prompt_delivering`, and only after ten minutes.
-    The following sections of the specification describe this built state and are corrected together with the code.
-    [spec/02-data-model.md](spec/02-data-model.md) section 2.4 gives a session's GitHub quota wait `working/github_wait`.
-    Its section 2.4.1 lets a task work for a subagent that starts or resumes and for every `accepted` or `executing` operation, a wait for checks included, and keeps a task `idle` that the runner will still continue.
-    [spec/03-api.md](spec/03-api.md) names `working/github_wait` in section 4.6.0, `working/queued` for a session without a device in section 4.6.2, and `working/github_wait` as an effect of the outbox item `session_wait` in section 6.1.
-    [spec/06-web.md](spec/06-web.md) section 4.0 ("One state per card") gives the state word `working` also to `working/operation`, `working/subagents` and `working/github_wait`, and builds `starting` on the records `working/queued` and `working/starting`.
-    The same section describes the reason `github_wait` as category `working`.
-    A count in production shows the extent (2026-12-31, around 09:00 UTC).
-    The attention category `working` held 81 tasks, and 49 of them did have a session in the state `working`.
-    For 18 of the other 32, a session still waiting for its start was all there was: the reason read `model_retry` for 4 and `operation` for 14.
-    What the last 14 of the 32 were doing is unexamined.
-    The queue in `requested` was 46 sessions long at that time, and its oldest entry had been there for over 20 minutes
-  - Schließt: the code pull request: the hub stores each wait as a wait with cause and beginning, all code that acts on the state is gone through, `diagnose` reports a task that only waits, and the specification sections above are corrected
+- Regel / Stelle: [E-106](#e-106) A test of an older runner
+  - Gebauter Stand heute: A runner of a version before [ADR-4759](adr/4759-a-wait-has-a-state-of-its-own.md) does not report whether a test it carries out on its own device waits for its VM or runs.
+    While the hub has no live attempt of the test, it therefore shows such a task as unknown with the cause `test_unreported`, neither as waiting nor as working, although the test may run
+  - Schließt: every runner on the version of ADR-4759 or a later one
+- Regel / Stelle: [E-106](#e-106) A GitHub operation held on its device
+  - Gebauter Stand heute: A `github.*` operation that waits for the task owner to connect GitHub or to give access is held by its device for at most 15 minutes and reaches the hub only afterwards ([ADR-4759](adr/4759-a-wait-has-a-state-of-its-own.md) section 3).
+    The hub therefore never shows this operation as work, but it cannot name this wait, its cause or its beginning either; the task shows what the rest of it does
+  - Schließt: the operation is registered before its device holds it, or the device reports the hold and its end to the hub
 - Regel / Stelle: [E-69](#e-69) Token im Gespräch
   - Gebauter Stand heute: Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log
   - Schließt: Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt

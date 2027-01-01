@@ -547,8 +547,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         # the newest result of a registered operations source (ADR-4755): every replaced one but the moving figures of a
-        # host, of which only a change of state is kept; selected by the source's own ID, which is no device's, so no
-        # organization's export carries it; the hub deletes no row
+        # host, of which only a change of state is kept, and the passed single tests of a run (`passed_tests`), which
+        # are never kept; selected by the source's own ID, which is no device's, so no organization's export carries
+        # it; the hub deletes no row
         "ops_report": (
             Kept(
                 (("device", "source_id"),),
