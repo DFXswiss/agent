@@ -1521,7 +1521,9 @@ describe('the one overview of all tasks', () => {
     expect(count('done')).toHaveAttribute('data-count', '1');
     // "Stuck" counts this organization's task only: tile and list count the same, nothing to explain
     expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
-    expect(infoTexts('home.situation.info')).toEqual(['Failed – somebody has to give it a push']);
+    expect(infoTexts('home.situation.info')).toEqual([
+      'Failed, or not known to be finished – somebody has to look at it',
+    ]);
     // "Waiting for an answer" counts the other organization's two
     fireEvent.click(count('answer'));
     // the other organizations are a detail of the summary (C6): one link that says how many they are

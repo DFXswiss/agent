@@ -1133,6 +1133,28 @@ def unsaved(session: Session, stage: str, trees: list[Tree]) -> tuple[dict[str, 
     return walk.counter.result(), len(walk.files), walk.bytes
 
 
+NO_TRANSCRIPT = frozenset({"state_conflict", "size_exceeded"})
+"""The refusals of an export for its conversation alone: they say nothing about the workspace."""
+WORKSPACE_CLEAN, WORKSPACE_UNSAVED = "workspace_clean", "workspace_unsaved"
+"""The causes ``_counted`` names (``contracts/guest/error.response.json``)."""
+
+
+def _counted(session: Session, stage: str, trees: list[Tree] | None, error: FilesError) -> FilesError:
+    """The refusal of an export for its conversation (``NO_TRANSCRIPT``) with what ``trees`` say of the workspace as
+    its cause (ADR-4681 section 8): whether a close of the task loses files does not depend on the conversation. Any
+    other refusal, one without ``trees`` and a workspace that could not be counted stay as they are."""
+    if trees is None or error.code not in NO_TRANSCRIPT or error.cause is not None:
+        return error
+    try:
+        found = unsaved(session, stage, trees)[0]
+    except (FilesError, OSError):
+        return error
+    if found is None:
+        return error
+    clean = not any(found[name] for name in ("changed", "deleted", "outside", "unread"))
+    return FilesError(error.code, cause=WORKSPACE_CLEAN if clean else WORKSPACE_UNSAVED)
+
+
 def _part(stage: str, name: str) -> tuple[str, tarfile.TarFile]:
     path = os.path.join(stage, name)
     return path, tarfile.open(path, mode="w", format=tarfile.PAX_FORMAT)
@@ -1157,17 +1179,20 @@ def export_context(
     against which ``unsaved`` is counted (None: a runner that sends none - the causes in the module docstring,
     05-runner.md section 3.6 -, which gets ``workspace`` ``omitted_too_large`` and no ``unsaved``: not counted).
     ``workspace_max`` is no longer used: no workspace is exported. ``agent_kind``: the session's program,
-    ``CODEX_KIND`` for the second one (its thread's rollout).
+    ``CODEX_KIND`` for the second one (its thread's rollout). A conversation that cannot be exported (none, no complete
+    turn, over ``transcript_max``) is refused with what ``trees`` say of the workspace as its cause (``_counted``).
     """
     del workspace_max  # the request still names it (contract), but nothing of the workspace is exported
     claude_session_id = session.claude_session_id
-    if session.uid < 0 or claude_session_id is None:
+    if session.uid < 0:
         raise FilesError("state_conflict")
     try:
         stage = files.make_stage(session)
     except FileNotFoundError:
-        raise FilesError("not_found") from None
+        raise FilesError("state_conflict" if claude_session_id is None else "not_found") from None
     try:
+        if claude_session_id is None:
+            raise FilesError("state_conflict")
         slug = cwd_key(session.workspace)
         base = os.open(os.path.dirname(session.workspace), files.DIR_FLAGS)
         codex = agent_kind == CODEX_KIND
@@ -1222,6 +1247,10 @@ def export_context(
                 context["unsaved"] = found
         head = files.member_bytes(CONTEXT_FILE, canonical(context).encode("utf-8"), MEMBER_MODE)
         parts: list[tuple[str, int | None]] = [(transcript_path, transcript_end)]
+    except FilesError as error:
+        refused = _counted(session, stage, trees, error)
+        files.remove_stage(stage)
+        raise refused from None
     except BaseException:
         files.remove_stage(stage)
         raise
