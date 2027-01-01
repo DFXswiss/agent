@@ -41,12 +41,13 @@ export interface ReadStateProps {
  *  re-read the same way (above what the page still shows), else nothing. */
 export function ReadState({ read, failed, loading, loadingParams = {}, testId }: ReadStateProps) {
   const { t } = useI18n();
+  const reason = useReason();
   if (read.error !== null)
     return (
-      <Failed
+      <FailedLine
         reload={read.reload}
         code={read.error}
-        failed={failed}
+        text={t(failed, { reason: reason(read.error), code: read.error })}
         again="app.error.reload"
         testId={`${testId}.failed`}
         againId={`${testId}.reload`}
@@ -61,25 +62,25 @@ export function ReadState({ read, failed, loading, loadingParams = {}, testId }:
   return null;
 }
 
-/** The failure with its reason and the button that reads again (module comment: the focus when it goes). */
-function Failed({
+/** Why something is not there, in words, and the button that reads again (module comment: the focus when it goes). */
+export function FailedLine({
   reload,
   code,
-  failed,
+  text,
   again,
   testId,
   againId,
 }: {
   readonly reload: () => void;
   readonly code: string;
-  readonly failed: string;
+  /** The sentence as the page shows it, with its reason. */
+  readonly text: string;
   /** The catalog key of the button. */
   readonly again: string;
   readonly testId: string;
   readonly againId: string;
 }) {
   const { t } = useI18n();
-  const reason = useReason();
   const box = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
     const node = box.current!;
@@ -89,7 +90,7 @@ function Failed({
   }, []);
   return (
     <p ref={box} role="alert" className="text-sm text-red-800" data-testid={testId} data-code={code}>
-      {t(failed, { reason: reason(code), code })}{' '}
+      {text}{' '}
       <button type="button" className="min-h-11 underline" onClick={reload} data-testid={againId}>
         {t(again)}
       </button>
@@ -108,12 +109,14 @@ export function ListFailed(props: {
   readonly failed?: string;
 }) {
   const { code, reload, testId, failed = 'calm.list.failed' } = props;
+  const { t } = useI18n();
+  const reason = useReason();
   if (code === null) return null;
   return (
-    <Failed
+    <FailedLine
       reload={reload}
       code={code}
-      failed={failed}
+      text={t(failed, { reason: reason(code), code })}
       again="calm.list.retry"
       testId={testId}
       againId={`${testId}.retry`}

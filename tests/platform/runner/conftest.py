@@ -2,7 +2,8 @@
 
 PostgreSQL is real: `AGENT_RUNNER_TEST_PG` names an admin DSN of a running server, otherwise one ephemeral cluster
 is created per session with `initdb` (pattern of the legacy `tests/conftest.py`). Every test that asks for
-`runner_dsn` gets its own database `t_run_<hex>`, dropped afterwards. A test may start a cluster of its own, also
+`runner_dsn` gets its own empty database `t_run_<hex>`, dropped afterwards, and with `migrated_dsn` its own migrated
+store (a copy, `storecopy`). A test may start a cluster of its own, also
 where the suite runs as root (`_cluster_programs`).
 
 External tools are injected (07-testing.md section 1): `fake_tools` records argv lists and answers from a script,
@@ -42,6 +43,7 @@ from agent_runner.terminal import attached
 from agent_runner.vm import capacity as vm_capacity
 from tests.platform import timing_guard
 from tests.platform.contracts.audit_rows import audit_refusal
+from tests.platform.runner import storecopy
 
 TEST_PG_ENV = "AGENT_RUNNER_TEST_PG"
 # A syntactically valid Ed25519 public key (32 bytes, b64u); public test data, not a secret.
@@ -159,6 +161,20 @@ def runner_dsn(runner_pg_admin: str) -> Iterator[str]:
     dsn = create_database(runner_pg_admin, name)
     yield dsn
     drop_database(runner_pg_admin, name)
+
+
+@pytest.fixture(scope="session")
+def runner_template(runner_pg_admin: str) -> Iterator[str]:
+    """The migrated store of this test process that `migrated_dsn` copies (`storecopy.store_template`)."""
+    with storecopy.store_template(runner_pg_admin) as name:
+        yield name
+
+
+@pytest.fixture
+def migrated_dsn(runner_pg_admin: str, runner_template: str) -> Iterator[str]:
+    """DSN of a migrated store for one test: a database of its own, as `migrate` leaves that of `runner_dsn`."""
+    with storecopy.store_copy(runner_pg_admin, runner_template) as dsn:
+        yield dsn
 
 
 @pytest.fixture

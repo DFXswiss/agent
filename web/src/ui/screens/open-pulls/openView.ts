@@ -23,7 +23,10 @@ export function daysOf(id: string): HistoryDays {
 }
 
 /** The read of the course. */
-export type OpenHistoryRead = OrgRead<OpenHistory>;
+export interface OpenHistoryRead extends OrgRead<OpenHistory> {
+  /** The newest read left the course out, because it never ended at the total (`core/repos/openView.ts`). */
+  readonly unsettled: boolean;
+}
 
 /** The newest figures of a filter. */
 interface Kept {
@@ -58,6 +61,11 @@ export function useOpenView(
   const held = answer === null && error === null && kept?.scope === scope ? kept : null;
   return {
     counts: { ...read, answer: answer?.counts ?? held?.counts ?? null, readAt: read.readAt ?? held?.readAt ?? null },
-    course: { ...read, answer: answer?.history ?? null, error: error ?? answer?.historyError ?? null },
+    course: {
+      ...read,
+      answer: answer?.history ?? null,
+      error: error ?? answer?.historyError ?? null,
+      unsettled: error === null && answer?.unsettled === true,
+    },
   };
 }

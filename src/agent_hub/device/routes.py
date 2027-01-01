@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import json
+import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -49,6 +50,7 @@ from agent_hub.ops import COLLECT_JOB
 from agent_hub.orgs.routes import publish_append_async
 from agent_hub.sessions.effects import Effects
 
+LOG = logging.getLogger("agent_hub.device")
 router = HubRouter()
 SEQ_RE = re.compile(r"0|[1-9][0-9]{0,15}")
 LOG_LIMIT_RE = re.compile(r"[1-9][0-9]{0,2}|1000")
@@ -143,15 +145,30 @@ async def _read_state(
     them in the first request that reads the state on it, not in each of the first six (V1 of the hub call inventory,
     ADR-1191). The body is encoded here, in the worker thread of the read and once for every request that shares it
     (`_coalesced_state`): encoded per request on the event loop, the state of a device with a hundred sessions held up
-    every other request of the hub."""
+    every other request of the hub. What a section has to store because of the read follows in a transaction of its own,
+    before the answer; most reads have nothing of it. The answer does not depend on it: when it fails, the fault is
+    logged, the device gets its state all the same, and the next read finds the same to store."""
     now = context.clock()
+    after: list[state.After] = []
 
     def work(connection: Any) -> bytes:
         with prepared_at_first_use(connection):
-            found = state.active_state(connection, device, context.config, now, device_kind=kind, named=named)
+            found = state.active_state(
+                connection, device, context.config, now, device_kind=kind, named=named, after=after
+            )
         return _encoded(found)
 
-    return await _read(context, work, STATE_SNAPSHOT)
+    def store(connection: Any) -> None:
+        for write in after:
+            write(connection)
+
+    body = await _read(context, work, STATE_SNAPSHOT)
+    if after:
+        try:
+            await _write(context, store)
+        except Exception:
+            LOG.error("what the state of device %s has to store was not stored", device, exc_info=True)
+    return body
 
 
 async def _write[T](context: HubContext, work: Callable[[Any], T]) -> T:
