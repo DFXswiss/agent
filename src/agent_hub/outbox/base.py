@@ -63,6 +63,14 @@ Write = Callable[["PushContext", list[Any]], None]
 """A writer of rows the items of a push left for its end (`ItemContext.together`)."""
 PLATFORM_KIND = "platform"
 """The `kind` of a platform device in `hub.device`."""
+CLAIM = (
+    "SELECT id FROM unnest(%s::text[]) AS id"
+    " WHERE NOT pg_try_advisory_xact_lock(hashtextextended('hub.workvm:' || id, 0))"
+)
+"""Try to lock each of the work VM IDs for the transaction, without waiting; returns the IDs another push holds now.
+A push takes the lock of every work VM it may claim before its first item (`agent_hub.outbox.process.claim_workvms`),
+and a `metrics` item that of one it finds open only at its own read (`agent_hub.outbox.handlers_metrics.hold`). A key
+two IDs share only makes one of their pushes end early or drop that work VM's samples."""
 
 
 class EventsFirst(Exception):
@@ -140,9 +148,14 @@ class PushContext:
     ahead: bool = False
     """The push brings the steps of a start before older items of its device (`agent_hub.outbox.ahead`)."""
     audited: bool = False
-    """Whether the part surely holds the audit lock: taken before its first item (`agent_hub.outbox.process`, rules 2a
-    and 2c) or without waiting, behind a shared row (`behind_shared_row`) or for the audit row of a refused item
-    (`before_refusal`)."""
+    """Whether the part surely holds the audit lock: taken before its first item when it runs again with the lock
+    first (`agent_hub.outbox.process`, rule 2c), before its first item that may need it in a part with events and
+    reports (rule 2a, `before_report`), or without waiting, behind a shared row (`behind_shared_row`) or for the audit
+    row of a refused item (`before_refusal`)."""
+    claimed: frozenset[str] = frozenset()
+    """The work VM IDs whose lock the part took before its first item (`agent_hub.outbox.process.claim_workvms`): a
+    `metrics` item takes the lock of every other work VM it may claim itself, before it writes
+    (`agent_hub.outbox.handlers_metrics.hold`)."""
     shared: bool = False
     """Whether the part may hold a row that pushes of other devices write as well (`took_shared_row`)."""
     reports: bool = False
@@ -163,7 +176,10 @@ class PushContext:
         the part takes it here, waiting, unless it has it. So the measurements ahead of the first such item - `metrics`,
         `job_memory`, `usage`, the `runtime` of a VM - run before the lock, which the whole hub waits for: they hold
         nothing but rows of the pushing device, which no holder of the audit lock waits for (`_free`), so the order of
-        the locks stays organization rows, audit lock, rows of the reports, scope heads."""
+        the locks stays organization rows, audit lock, rows of the reports, scope heads. The rows of a work VM are the
+        pushing device's only while no other device may claim the ID: a `metrics` item writes them behind the lock of
+        the work VM, taken without waiting, unless its own stored samples settle the owner
+        (`agent_hub.outbox.handlers_metrics.hold`), so no push of another device ever waits for them."""
         if self.reports and not self.audited:
             wait_audit_lock(self.connection)
             self.audited = True
