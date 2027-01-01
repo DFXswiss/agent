@@ -946,6 +946,7 @@ class Unwritable:
     ids=["bridge-at-the-upgrade", "bridge-before-the-device-joined", "bridge", "hand_over"],
 )
 def test_a_handshake_open_while_the_connection_to_the_hub_fails_is_named(
+    *,
     button: bool,
     messages: int,
     gone: Exception | None,
