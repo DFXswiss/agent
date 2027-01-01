@@ -86,7 +86,8 @@ longer counts as lost. While the stored next step is outdated it orders nothing 
 
 **The limit** (section 10). `wakes.MAX_WAKES` notices and starts per state and `wakes.MAX_TOTAL` over all steps; then
 the order `limit` once, audited `pr.unattended` with that step, and the attention record of the task shows it to a
-person; a closed task is opened again for that, without a session, since a closed one shows nothing. Another open step
+person; a closed task is opened again for that, without a session, since a closed one shows nothing. Only orders of this
+rule count: each keeps its open step, or `wakes.UNKNOWN`, and an order without either is older. Another open step
 starts the wakes of a state anew, work the task pushed or a new input of a person all of them. A refused row the session
 was not told of and the first order of a head whose Review 2 names another model are given beyond the limit, each once,
 and count.
@@ -96,7 +97,8 @@ does not count, and it says nothing about the agent: the order `unheard` once pe
 keeps since when the device is silent, and the attention record says that it is unknown whether the agent works. The
 silence begins with the latest of the first notice (of any head) the device did not take since it last took one, the end
 of the session's own wait and the end of its last turn, so a turn of the session ends it, and a device that is silent
-again after it is recorded again. The notice stays listed, and once it was handed the next wake follows as before.
+again after it is recorded again. A notice of a new head is on offer for `GUARD_AFTER` first, since its device may take
+it at once. The notice stays listed, and once it was handed the next wake follows as before.
 While the hub leads the pull request its notices are not listed, so no device could take one: the silence begins at the
 earliest at the end of that lead (`_lead_ended`), of the task itself or of another task it was driven for, when the mode
 went off or the task was closed. Limit: no row keeps when a hand-back or a head without a change ended a lead, nor the
@@ -183,7 +185,10 @@ start is only due without the hour: rule 6, "The next step", an outdated one too
 every start. "Waiting" and "Stopped" hold first.
 
 **Locks.** The row `hub.core_pull_wait` of an own pull request, which only the guard writes (`wakes.seen`), comes before
-every lock below and is held until the transaction ends. The task's prompt lock is tried first
+every lock below and is held until the transaction ends. It names the pull request without a foreign key, so writing it
+takes no lock on `hub.core_pull`: the registration of a review record takes the audit lock first and then that row
+(`agent_hub.pulls.records.PULL`), while an order below waits for the audit lock last. That wait, and every other one of
+a step, is bounded (`jobs.sweep`, `agent_hub.jobs.turns`). The task's prompt lock is tried first
 (`tasks.service.PROMPT_LOCK`, the first lock of every writer of a task's prompts), then the task row without waiting
 (`watch._task_free`): a pull request whose task another writer holds is decided by the next pass, nothing waits
 (ADR-1191 section 3; one still owed after an event is tried again after `agent_hub.coordinator.jobs.HELD_S`). While the
@@ -683,14 +688,16 @@ def _order(
     """Store the order and audit it on the task (module docstring); `review2_model` the model its notice names for a
     new Review 2 ("Review 2 of another model"), `next_step` the open step ("The next step"), `silent_since` the
     beginning of the silence of an `unheard` ("A silent device"). A notice or start keeps the head's refused rows
-    ("Refused rows")."""
+    ("Refused rows"). An order of an own pull request whose open step the hub does not know keeps `wakes.UNKNOWN`, which
+    marks it as one that counts ("The limit"); its audit row names no step."""
     refused = ignores.marks(pull.refused) if pull.refused and kind in (NOTICE, START) else None
+    kept = wakes.UNKNOWN if next_step is None and pull.own and kind != GAVE_UP else next_step
     place = (pull.org_id, pull.repo_id, pull.number, pull.head_sha, task.id)
     connection.execute(
         "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at,"
         " review2_model, refused, next_step, silent_since)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (uuid7(), *place, kind, session, now, review2_model, refused, next_step, silent_since),
+        (uuid7(), *place, kind, session, now, review2_model, refused, kept, silent_since),
     )
     _notice_record(connection, pull, kind, now, review2_model=review2_model)
     detail: dict[str, Any] = {"pull_id": str(pull.pull_id), "number": pull.number, "step": kind}
@@ -925,7 +932,7 @@ def _rests(
     if _runs(found, now):
         return Step("left", why="runs")
     word = wakes.step(found)
-    used_up, limited = wakes.given(connection, pull.repo_id, pull.number, task.id, word)
+    used_up, limited = wakes.given(connection, pull.repo_id, pull.number, task.id, word or wakes.UNKNOWN)
     if not used_up:
         return None
     return _limit(connection, pull, task, now, word=word, limited=limited, effects=effects)
@@ -996,10 +1003,12 @@ def _unheard(
 ) -> Step:
     """The step while the newest order of the session holds the next one back: `told`, or for an own pull request whose
     notice the device did not take within `REPEAT_AFTER` (`_silence`) the order `unheard`, once per silence and head
-    (module docstring, "A silent device"). A session already silent keeps the beginning of that silence, but none begins
-    before the hub stopped leading the pull request (`_lead_ended`), which is read only where an `unheard` is due."""
+    (module docstring, "A silent device"), and never before the present notice was on offer for `GUARD_AFTER`. A session
+    already silent keeps the beginning of that silence, but none begins before the hub stopped leading the pull request
+    (`_lead_ended`), which is read only where an `unheard` is due."""
     ordered_at, delivered = order
-    since = _silence(connection, pull, newest, now, ordered_at=ordered_at) if pull.own and not delivered else None
+    offered = pull.own and not delivered and ordered_at <= now - GUARD_AFTER
+    since = _silence(connection, pull, newest, now, ordered_at=ordered_at) if offered else None
     if since is None:
         return Step("told")
     recorded = _newest_order(connection, pull, (wakes.UNHEARD,), newest[0])

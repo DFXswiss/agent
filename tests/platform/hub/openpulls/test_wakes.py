@@ -23,12 +23,14 @@ from agent_hub.automerge import ignores
 from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.mergepolicy import tree
 from agent_hub.notices import pull
 from agent_hub.openpulls import jobs, store, wakes
 from agent_hub.pulls import shown
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.prompts import TYPED_TURN
 from agent_hub.supervision import facts, rules
+from tests.platform.hub.held_lock import brief, held
 from tests.platform.hub.openpulls.test_openpulls import (
     HEAD,
     LATER,
@@ -64,6 +66,7 @@ ACCOUNT = 7001
 def _first_pass() -> None:
     """Every test starts the sweep at the first pull request (the position is the process's own)."""
     jobs._after[0] = store.FIRST
+    jobs.LEFT.clear()
 
 
 @dataclass(frozen=True)
@@ -140,20 +143,23 @@ def _shown(
     actor: str = "session",
     kind: str = "idle",
     by: str | None = None,
+    hold: tuple[str, str] | None = None,
 ) -> None:
     """The stored next step of the pull request as it is now (`agent_hub.coordinator.nextstore`), its field `work`
-    naming the session `by`."""
+    naming the session `by`, and the condition `hold` (kind and code) that holds its merge."""
     work = {"kind": kind, "by": None if by is None else {"kind": "session", "id": by}}
+    kept = None if hold is None else json.dumps({"kind": hold[0], "found": {"code": hold[1], "values": {}}})
     ops.desk.execute(
         "INSERT INTO hub.core_pull_shown (pull_id, org_id, repo_id, number, counted, state, rank, blockers, next,"
-        " age_hours, release, created_at, changed_at, wgs, work, outside, stored_at)"
+        " age_hours, release, created_at, changed_at, wgs, work, outside, merge_hold, stored_at)"
         " SELECT p.id, p.org_id, p.repo_id, p.number, true, 'waiting', 1, %s, %s, 0, false, p.created_at,"
-        " coalesce(p.changed_at, p.read_at), '{}', %s, '{}', now() FROM hub.core_pull p WHERE p.repo_id = %s"
+        " coalesce(p.changed_at, p.read_at), '{}', %s, '{}', %s, now() FROM hub.core_pull p WHERE p.repo_id = %s"
         " ON CONFLICT (pull_id) DO UPDATE SET blockers = EXCLUDED.blockers, next = EXCLUDED.next,"
-        " work = EXCLUDED.work, changed_at = EXCLUDED.changed_at",
+        " work = EXCLUDED.work, changed_at = EXCLUDED.changed_at, merge_hold = EXCLUDED.merge_hold",
         list(blockers),
         actor,
         json.dumps(work),
+        kept,
         scene.repo,
     )
 
@@ -290,7 +296,9 @@ def test_the_words_are_those_of_the_neighbours() -> None:
     own = {wakes.NO_CHANGE, wakes.MERGE, wakes.HEAVY_RUNS, wakes.HEAVY_ROWS}
     assert set(wakes.STEPS) == own | set(shown.BLOCKERS)
     assert set(pull.NEXT) == set(wakes.STEPS)
+    assert wakes.UNKNOWN not in wakes.STEPS
     assert wakes.PERSON in shown.NEXT
+    assert set(wakes.HUB_HOLDS) <= set(tree.PLACES.values())
 
 
 @pytest.mark.parametrize(
@@ -328,6 +336,11 @@ def test_the_words_are_those_of_the_neighbours() -> None:
         (wakes.Known("session", "idle", ("draft", "review2_defects"), again=True), None, "review2_missing"),
         (wakes.Known("session", "idle", ("draft",), rows="open", again=True), None, "heavy_runs"),
         (wakes.Known("session", "idle", ("draft", "checks_red"), again=True), None, "checks_red"),
+        # a merge the hub holds until it judged, read or assessed the head again; any other condition is the session's
+        *((wakes.Known("session", "idle", hold=hold), wakes.RUNS, "merge") for hold in wakes.HUB_HOLDS),
+        (wakes.Known("session", "idle", hold="github_approvals"), None, "merge"),
+        (wakes.Known("session", "idle", ("draft",), hold="fresh_facts"), None, "draft"),
+        (wakes.Known("person", "owner", ("release",), hold="fresh_facts"), wakes.PERSON, "release"),
     ],
 )
 def test_who_has_the_next_step_and_its_word(found: wakes.Known | None, holder: str | None, word: str | None) -> None:
@@ -373,7 +386,11 @@ def test_a_notice_names_each_next_step(word: str) -> None:
     named = pull.text("notice", REPO, NUMBER, HEAD, next_step=word)
     assert f"Its next step: {pull.NEXT[word]}.\n" in named
     assert "Its next step" not in pull.text("notice", REPO, NUMBER, HEAD)
-    assert "Its next step" not in pull.text("notice", REPO, NUMBER, HEAD, next_step="a_later_word")
+    for unnamed in ("a_later_word", wakes.UNKNOWN):
+        assert "Its next step" not in pull.text("notice", REPO, NUMBER, HEAD, next_step=unnamed)
+    held_by = pull.text("notice", REPO, NUMBER, HEAD, next_step=word, hold=("no_freeze", "frozen"))
+    assert ("The condition that holds it: `no_freeze`, `frozen`." in held_by) is (word in wakes.HELD)
+    assert pull.text("notice", REPO, NUMBER, HEAD, next_step=word, hold=(None, None)) == named
 
 
 def test_the_word_draft_claims_no_more_than_the_draft_state() -> None:
@@ -465,8 +482,9 @@ def test_a_session_that_waits_for_quota_without_a_known_end_is_left_alone(ops: O
 
 
 def test_a_silence_is_shown_for_the_present_head_only(ops: Ops) -> None:
-    """Red before: the record showed the silence at a head that is gone. The notice of the new head tells at once that
-    the device is still silent, since the time the silence really began."""
+    """Red before: the record showed the silence at a head that is gone, and then called the device silent a minute
+    after the notice of the new head, which it had no time to take. After `GUARD_AFTER` it is still silent, since the
+    time the silence really began."""
     scene = _idle(ops)
     _shown(ops, scene, "draft")
     ordered = scene.ended + LATER
@@ -479,7 +497,9 @@ def test_a_silence_is_shown_for_the_present_head_only(ops: Ops) -> None:
     assert _record(ops, scene) != UNHEARD
     assert _sweep(ops, at + timedelta(minutes=1)) == {"notice": 1}
     assert _record(ops, scene) != UNHEARD
-    assert _sweep(ops, at + timedelta(minutes=2)) == {"unheard": 1}
+    assert _sweep(ops, at + timedelta(minutes=2)) == {"told": 1}
+    assert _record(ops, scene) != UNHEARD
+    assert _sweep(ops, at + timedelta(minutes=1) + store.GUARD_AFTER) == {"unheard": 1}
     assert _record(ops, scene) == UNHEARD
     silences = ops.desk.rows("SELECT silent_since FROM hub.core_pull_order WHERE kind = 'unheard'")
     assert silences == [(ordered,), (ordered,)]
@@ -933,7 +953,129 @@ def test_without_a_present_next_step_the_notice_keeps_its_text_and_the_limit_hol
     assert text == pull.text("notice", REPO, NUMBER, HEAD, recorded=True)
     at, _text = _woken(ops, scene, at)
     assert _sweep(ops, at) == {"limit": 1}
-    assert _kinds(ops, scene) == [("notice", None), ("notice", None), ("limit", None)]
+    unknown = wakes.UNKNOWN
+    assert _kinds(ops, scene) == [("notice", unknown), ("notice", unknown), ("limit", unknown)]
+    assert not any("next_step" in row[3] for row in audit_rows(ops.desk, store.AUDIT))
+
+
+def test_wakes_from_before_the_limit_do_not_use_it_up(ops: Ops) -> None:
+    """The hourly notices the guard gave before the release keep no step. Red before: six of them were every wake of the
+    pull request, so its first pass after the release recorded the limit and woke nobody again."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    for minutes in range(wakes.MAX_TOTAL):
+        at = scene.ended + timedelta(minutes=minutes)
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id,"
+            " ordered_at, delivered_at, delivered_by) VALUES (%s, %s, %s, %s, %s, %s, 'notice', %s, %s, %s, %s)",
+            str(uuid7()),
+            ops.desk.org,
+            scene.repo,
+            NUMBER,
+            HEAD,
+            scene.task,
+            scene.session,
+            at,
+            at,
+            ops.device.id,
+        )
+    at = scene.ended + AGAIN
+    for _ in range(wakes.MAX_WAKES):
+        at, _text = _woken(ops, scene, at)
+    assert _sweep(ops, at) == {"limit": 1}
+
+
+def test_the_guard_holds_no_lock_a_review_waits_for(ops: Ops) -> None:
+    """The registration of a review record holds the audit lock and takes the row of the pull request `FOR UPDATE`
+    (`agent_hub.pulls.records.PULL`), while the guard writes its first wait and then takes the audit lock. Red before:
+    the foreign key of `hub.core_pull_wait` locked that row to the end of the guard's transaction, so each waited for
+    the other."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
+    [(pull_id,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s", scene.repo)
+    with transaction(ops.hub.pool) as guard:
+        assert wakes.seen(guard, pull_id, scene.ended) is not None
+        assert guard.execute("SELECT count(*) FROM hub.core_pull_wait").fetchone() == (1,)
+        with transaction(ops.hub.pool) as review:
+            row = review.execute("SELECT id FROM hub.core_pull WHERE id = %s FOR UPDATE NOWAIT", (pull_id,)).fetchone()
+        assert row == (pull_id,)
+
+
+def test_a_held_audit_lock_neither_holds_the_sweep_nor_loses_an_order(ops: Ops) -> None:
+    """ADR-4716 section 7. Red before: the pass waited for the audit lock without a bound."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    with held(ops.hub.pool):
+        assert brief(lambda: _sweep(ops, at)) == {}
+    assert jobs.LEFT.left() == {(UUID(scene.repo), NUMBER): 1}
+    assert _kinds(ops, scene) == []
+    assert _sweep(ops, at) == {"notice": 1}
+    assert jobs.LEFT.left() == {}
+    assert _kinds(ops, scene) == [("notice", "draft")]
+
+
+def test_a_pull_request_left_over_is_decided_although_the_pass_went_on(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The next pass starts after the last pull request of this one, and takes what this one left over with it."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    monkeypatch.setattr(jobs, "SWEEP_LIMIT", 1)
+    with held(ops.hub.pool):
+        assert _sweep(ops, at) == {}
+    assert jobs._after[0] == (UUID(scene.repo), NUMBER)
+    assert _sweep(ops, at) == {"notice": 1}
+
+
+def test_a_pull_request_that_was_closed_meanwhile_waits_anew(ops: Ops) -> None:
+    """Red before: no pass saw the closed pull request, so its wait from before the close counted as lost at once when
+    it was opened again at the same head."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
+    assert _sweep(ops, scene.ended) == {"left": 1}
+    state = "UPDATE hub.core_pull SET state = %s WHERE repo_id = %s"
+    ops.desk.execute(state, "closed", scene.repo)
+    assert _sweep(ops, scene.ended + timedelta(hours=1)) == {}
+    ops.desk.execute(state, "open", scene.repo)
+    again = scene.ended + timedelta(hours=5)
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, cause)"
+        " VALUES (%s, %s, %s, %s, %s, 'reopened', 'read')",
+        str(uuid7()),
+        ops.desk.org,
+        scene.repo,
+        NUMBER,
+        again,
+    )
+    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
+    seen = again + timedelta(minutes=1)
+    for minutes in (0, 59):
+        assert _sweep(ops, seen + timedelta(minutes=minutes)) == {"left": 1}
+    assert _waits(ops) == (HEAD, "checks_running", seen)
+    assert _sweep(ops, seen + store.REPEAT_AFTER) == {"notice": 1}
+
+
+def test_a_merge_the_hub_holds_itself_wakes_nobody_for_an_hour(ops: Ops) -> None:
+    """Red before: a finished head the hub had yet to judge woke its session, which can do nothing about it."""
+    scene = _idle(ops)
+    _shown(ops, scene, hold=("fresh_facts", "facts_waiting"))
+    for minutes in (0, 11, 59):
+        assert _sweep(ops, scene.ended + timedelta(minutes=minutes)) == {"left": 1}
+    assert _sweep(ops, scene.ended + store.REPEAT_AFTER) == {"notice": 1}
+    [notice] = _notices(ops)
+    assert "The condition that holds it: `fresh_facts`, `facts_waiting`." in notice["text"]
+
+
+def test_a_notice_names_the_condition_that_holds_the_merge(ops: Ops) -> None:
+    """Red before: the notice said only that some condition of the merge is not met."""
+    scene = _idle(ops)
+    _shown(ops, scene, hold=("github_approvals", "approvals_missing"))
+    assert _sweep(ops, scene.ended + LATER) == {"notice": 1}
+    [notice] = _notices(ops)
+    assert "The condition that holds it: `github_approvals`, `approvals_missing`." in notice["text"]
+    assert _kinds(ops, scene) == [("notice", "merge")]
 
 
 def test_a_refused_row_is_told_beyond_the_limit(ops: Ops) -> None:
