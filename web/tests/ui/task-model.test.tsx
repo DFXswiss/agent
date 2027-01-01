@@ -196,7 +196,7 @@ describe('the field "Model" of a new task', () => {
     expect(t.client.of('POST /v1/tasks')[0]!.body).not.toHaveProperty('model_id');
   });
 
-  it('drops the chosen model when the next organization lists it without an access', async () => {
+  it('says that the chosen model cannot be used when the next organization lists it without an access', async () => {
     const t = await taskWorld();
     const OTHER = '0190f000-0000-7000-8000-0000000000f2';
     const [opus, ...rest] = MODELS.models;
@@ -221,10 +221,17 @@ describe('the field "Model" of a new task', () => {
     await waitFor(() =>
       expect(screen.getByTestId('composer.model').querySelector('option[value="claude-opus-5-5"]')).toBeDisabled(),
     );
-    // not kept: the default is chosen, and the picker shows it
+    // not sent: the picker shows the default, and the form says so and holds the start (never a silent drop)
     expect(screen.getByTestId('composer.model')).toHaveValue('');
+    expect(screen.getByTestId('composer.model.lost')).toHaveTextContent(
+      'The model “Opus 5.5” you chose cannot be used',
+    );
+    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Build' } });
+    expect(screen.getByTestId('composer.send')).toBeDisabled();
     // a model the next organization offers stays chosen
     fireEvent.change(screen.getByTestId('composer.model'), { target: { value: 'claude-fable-5-2' } });
+    expect(screen.queryByTestId('composer.model.lost')).toBeNull();
+    expect(screen.getByTestId('composer.send')).toBeEnabled();
     await act(() => router.navigate(`/o/${t.org}`));
     await waitFor(() => expect(screen.getByTestId('composer.model')).toHaveValue('claude-fable-5-2'));
   });
@@ -358,6 +365,50 @@ describe('the model on the tab Details', () => {
     });
     // Claude Code's name of an ID the list does not name
     expect(chosen()).toHaveTextContent('gpt-x');
+  });
+
+  it('judges a model of DFX access only for a task without a pin by the result the hub names for it', async () => {
+    // the hub's own result of such a model is the one of a new task, which the model pins to DFX access; a task
+    // without a pin walks its owner's settings, and `unpinned` is the hub's result for it (ADR-1027)
+    const DEEPSEEK = 'deepseek/deepseek-v4.1-flash-1214';
+    const barred = model(
+      DEEPSEEK,
+      'DeepSeek V4.1 Flash 1214',
+      [access('api_key', 'not_offered'), access('platform', null)],
+      { provider_family: 'openrouter', unpinned: summary('dfx_setting') },
+    );
+    const list = () => ({
+      ...MODELS,
+      models: [{ ...MODELS.models[0]!, provider_family: 'claude' }, barred],
+    });
+    // the owner's select lists it with the reason and does not let it be chosen
+    await details({ models: list });
+    const listed = options(await screen.findByTestId('task.model.select')).find((item) => item.value === DEEPSEEK)!;
+    expect([listed.textContent, listed.disabled, listed.dataset.state]).toEqual([
+      'DeepSeek V4.1 Flash 1214 – not with your settings for DFX access',
+      true,
+      'dfx_setting',
+    ]);
+    // a Claude model beside it stays as the hub judged it
+    expect(
+      options(screen.getByTestId('task.model.select')).find((item) => item.value === 'claude-opus-5-5'),
+    ).toBeEnabled();
+    cleanup();
+    // the owner of a closed task reads the same reason beside the chosen model
+    await details({
+      models: list,
+      task: { model_id: DEEPSEEK, state: 'closed', closed_at: '2026-11-21T13:00:00.000Z' },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('task.model.chosen.reason')).toHaveTextContent('not with your settings for DFX access'),
+    );
+    expect(chosen()).toHaveTextContent('DeepSeek V4.1 Flash 1214');
+    cleanup();
+    // without `unpinned` the model keeps its own result
+    await details({ models: () => ({ ...list(), models: [{ ...barred, unpinned: undefined }] }) });
+    expect(
+      options(await screen.findByTestId('task.model.select')).find((item) => item.value === DEEPSEEK),
+    ).toBeEnabled();
   });
 
   it('says "Default (settings)" for a task without a model of its own', async () => {

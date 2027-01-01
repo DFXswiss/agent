@@ -5,6 +5,7 @@
 // group shows one short line. The titles of the entries are pulled once the list rests for `TITLES_MS` (during a live
 // burst the streamed `task.meta` events bring them; a pull per new entry would cost a request each). It holds tasks only
 // and is the one list of its page: what else waits stands there as links to its own page.
+import '../../../core/i18n/lazy/calm';
 import { useEffect, useMemo } from 'react';
 import { loadGroup, loadGroupMore } from '../../../core/attention/load';
 import { selectTaskRows, STEP, WINDOW } from '../../../core/attention/view';
@@ -48,7 +49,7 @@ export interface AttentionGroupProps {
   readonly empty: string;
   /** The sub-page (C4): a search over the titles of the loaded entries ('' or absent: none) … */
   readonly query?: string;
-  /** … and the loaded entries by title instead of in the hub's order. */
+  /** … and the entries by title instead of in the hub's order, once every one of them is loaded. */
   readonly byTitle?: boolean;
 }
 
@@ -99,23 +100,34 @@ export function AttentionGroup({
   const wantedKey = group.ids.join(' ');
   const select = useMemo(() => selectTaskRows(wantedKey === '' ? [] : wantedKey.split(' ')), [wantedKey]);
   const rows = useStore(select, app.store);
-  // a search or the order by title works on the titles of every loaded entry (sealed: the hub cannot search them)
+  // a search or the order by title works on the titles of the loaded entries (sealed: the hub cannot search them)
   const arranging = query.trim() !== '' || byTitle;
   const known = arranging ? rows : NO_ROWS;
   useTitles(known);
   const info = useRowInfo(known);
+  // before the effect that reads on: a group of an earlier visit starts over with its first page, and while that page
+  // loads no further one is asked for
+  useEffect(() => {
+    void loadGroup(app.tasks, org, category, false, false, filter);
+  }, [app, org, category, filter]);
+  // the order by title is one of the whole list, never of a part of it: the further pages are read for it, and until
+  // the last one is, also after a failed read, the entries stand in the hub's order (`calm/orders.ts`)
+  const waiting = byTitle && group.nextBefore !== null;
+  const further = waiting && group.status === 'ready';
+  const { nextBefore } = group;
+  useEffect(() => {
+    if (further) void loadGroupMore(app.tasks, org, category, filter);
+  }, [app, org, category, filter, further, nextBefore]);
+  const titled = byTitle && !waiting;
   const ids = useMemo(
-    () => (arranging ? arrange(group.ids, (id) => titleText(info.get(id)?.title), query, byTitle, locale) : group.ids),
-    [arranging, group.ids, info, query, locale, byTitle],
+    () => (arranging ? arrange(group.ids, (id) => titleText(info.get(id)?.title), query, titled, locale) : group.ids),
+    [arranging, group.ids, info, query, locale, titled],
   );
   useEffect(() => {
     if (rows.length === 0) return;
     const timer = setTimeout(() => void titles(app.tasks, rows), TITLES_MS);
     return () => clearTimeout(timer);
   }, [app, rows]);
-  useEffect(() => {
-    void loadGroup(app.tasks, org, category, false, false, filter);
-  }, [app, org, category, filter]);
   useLiveReload(app.store, () => void loadGroup(app.tasks, org, category, false, true, filter));
   // the rows of the full list (the shared windowed list renders the same objects again without rendering a row): an
   // entry of a workgroup the verified log does not let the user read is never a row (the hub does not send one; this
@@ -126,6 +138,11 @@ export function AttentionGroup({
     );
     return ids.filter((id) => !unreadable.has(id)).map((id) => ({ org, id, state, userId, directory, now }));
   }, [ids, rows, org, state, userId, directory, now]);
+  // in the hub's order, also where they are shown by title
+  const sent = useMemo(() => {
+    const there = new Set(entries.map(entryKey));
+    return group.ids.filter((id) => there.has(id));
+  }, [entries, group.ids]);
 
   const headingId = `attention-group-${category}`;
   return (
@@ -144,7 +161,8 @@ export function AttentionGroup({
           <button
             type="button"
             className="min-h-11 underline"
-            onClick={() => void loadGroup(app.tasks, org, category, group.ids.length > 0, false, filter)}
+            // the read that failed again: the further page, or the first one, also over the entries of an earlier visit
+            onClick={() => void loadGroupMore(app.tasks, org, category, filter)}
             data-testid="attention.reload"
           >
             {t('attention.reload')}
@@ -166,11 +184,18 @@ export function AttentionGroup({
           {t('attention.search.none')}
         </p>
       )}
+      {waiting && (
+        <p role="status" className="text-sm text-gray-600" data-testid="attention.reading">
+          {t('calm.list.sort.reading')}
+        </p>
+      )}
       {/* the shared windowed list, newest first as the hub orders it; it reads the hub's next page when the reader comes
           near its end */}
       <WindowedList<AttentionItemProps>
         listId="attention.list"
         items={entries}
+        sent={sent}
+        {...(titled && { order: 'title' })}
         // the hub's answer names no number of the rows, and a search or a filter narrows them (KONZEPT E-101)
         uncounted
         getKey={entryKey}

@@ -1,5 +1,5 @@
 """U-HUB-openpulls (timing, ADR-1191, ADR-1517): `GET /v1/device/notices` and every path of
-`POST /v1/device/notices/{id}` of the kind `pull` answer each call within 100 ms in the hub's process, on a real
+`POST /v1/device/notices/{id}` of the kind `pull` answer each call within the maximum in the hub's process, on a real
 PostgreSQL, with 100 orders of the guard listed beside the volume of the monitor notices' timing test
 (`tests/platform/hub/monitorops/test_notices_timing.py`: 100 listed monitor notices, 220,000 delivered ones, 202,000
 ended main sessions and 2,000 hosted orchestrators of other users) and `ENDED_ORDERS` undelivered orders of sessions
@@ -20,7 +20,8 @@ import pytest
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.openpulls import store
+from agent_hub.http import maximum
+from agent_hub.openpulls import store, wakes
 from agent_hub.records import kinds
 from tests.platform.hub.autofix.test_autofix_timing import ok
 from tests.platform.hub.conftest import HubDatabase
@@ -31,14 +32,56 @@ from tests.platform.hub.quiet import quiet
 
 ORDERS = 100
 ENDED_ORDERS = 20_000
-ORDERS_SEEDED = ("core_repo", "core_pull", "core_pull_facts", "core_pull_task", "core_pull_order", "task_mode")
+CHANGES, CHECKS = 1_000, 50
+"""The changes and the check runs of the head of each measured pull request, read by `wakes` beside its next step."""
+ORDERS_SEEDED = (
+    "core_repo",
+    "core_pull",
+    "core_pull_facts",
+    "core_pull_task",
+    "core_pull_order",
+    "core_pull_shown",
+    "core_pull_wait",
+    "core_pull_change",
+    "core_check",
+    "task_mode",
+)
 """The tables of schema `hub` `_orders` fills beside those of `_seed` (`SEEDED`), quieted with them."""
 
 
-def _orders(ops: Ops, owner: psycopg.Connection[Any]) -> None:
-    """`ORDERS` tasks, each with its open pull request in one listed repository and an idle main session on the
-    measured device, swept once (each gets its notice) and then in the working mode coordinator with that pull request
-    handed back, and `ENDED_ORDERS` undelivered orders of sessions that ended."""
+def _steps(owner: psycopg.Connection[Any], repo: str) -> None:
+    """The stored next step of every pull request of the repository: a finished head whose merge a condition of the
+    session holds, so the listing looks the condition up and asks whether each order still holds (`wakes.look`); with
+    `CHANGES` changes and `CHECKS` ended check runs each. The next step comes last, since a check run moves the newest
+    change of its pull request, and a step from before it is outdated."""
+    owner.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, cause) SELECT gen_random_uuid(),"
+        " p.org_id, p.repo_id, p.number, now() - make_interval(mins => n), 'reopened', 'read'"
+        " FROM hub.core_pull p, generate_series(1, %s) n WHERE p.repo_id = %s",
+        (CHANGES, repo),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, github_id, started_at,"
+        " read_at) SELECT gen_random_uuid(), p.org_id, p.repo_id, p.head_sha, 'check_run', 'check ' || n, 'completed',"
+        " p.number * 1000 + n, now(), now() FROM hub.core_pull p, generate_series(1, %s) n WHERE p.repo_id = %s",
+        (CHECKS, repo),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_shown (pull_id, org_id, repo_id, number, counted, state, rank, blockers, next,"
+        " age_hours, release, created_at, changed_at, wgs, work, outside, merge_hold, stored_at) SELECT p.id, p.org_id,"
+        " p.repo_id, p.number, true, 'ready', 1, '{}', 'session', 0, false, p.created_at,"
+        " coalesce(p.changed_at, p.read_at), '{}', jsonb_build_object('kind', 'idle', 'by', NULL), '{}',"
+        " jsonb_build_object('kind', 'github_approvals', 'found', jsonb_build_object('code', 'approvals_missing',"
+        " 'values', jsonb_build_object())), now() FROM hub.core_pull p WHERE p.repo_id = %s",
+        (repo,),
+    )
+
+
+def _orders(ops: Ops, owner: psycopg.Connection[Any]) -> str:
+    """`ORDERS` tasks, each with its own open pull request (the platform's App opened it) in one listed repository and
+    an idle main session on the measured device, swept once (each gets its notice, which names the step) and then in
+    the working mode coordinator with that pull request handed back, and `ENDED_ORDERS` undelivered orders of sessions
+    that ended. The repository."""
     now = _now(ops)
     repo = str(uuid7())
     ops.desk.execute(
@@ -52,8 +95,8 @@ def _orders(ops: Ops, owner: psycopg.Connection[Any]) -> None:
         ops.desk.execute(
             "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head,"
             " head_sha, created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s,"
-            " %s, %s, %s, 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(), 'draft',"
-            " true, false, false, now(), 'reconcile')",
+            " %s, %s, %s, 'Invented change', 'dfx-agent[bot]', true, 'open', 'develop', 'feature', %s, now(), now(),"
+            " 'draft', true, false, false, now(), 'reconcile')",
             str(uuid7()),
             ops.desk.org,
             repo,
@@ -82,7 +125,9 @@ def _orders(ops: Ops, owner: psycopg.Connection[Any]) -> None:
         " FROM generate_series(1, 1000) n)), true, now(), now() FROM hub.core_pull p WHERE p.repo_id = %s",
         (repo,),
     )
+    _steps(owner, repo)
     assert _sweep(ops, now + LATER) == {"notice": ORDERS}
+    assert ops.desk.rows("SELECT DISTINCT next_step FROM hub.core_pull_order") == [(wakes.MERGE,)]
     # then every task in the working mode coordinator with its pull request handed back (ADR-1417 addendum "The
     # hand-back"): its order is still listed, and the listing reads the hand-back of each
     ops.desk.execute(
@@ -105,10 +150,59 @@ def _orders(ops: Ops, owner: psycopg.Connection[Any]) -> None:
         " || substr(md5('s' || n), 18, 15))::uuid, now() FROM generate_series(1000, 1000 + %s - 1) AS n",
         (ops.desk.org, repo, ENDED_ORDERS),
     )
+    return repo
 
 
 @pytest.mark.timing
-def test_the_open_pull_notices_stay_below_100_ms(
+def test_the_reads_of_the_next_step_stay_below_their_maximum(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """What ADR-1517 section 10 reads of `hub.core_pull_shown`, `hub.core_pull_change` and `hub.core_check`, measured
+    with the wait for the pool's connection (ADR-1191): `wakes.seen`, which every pass asks once per own pull request,
+    `wakes.look`, which the listing asks once for all of its orders, and `store.on_offer` with everything it asks."""
+    repo = _orders(ops, owner)
+    quiet(migrated_db, *(f"hub.{table}" for table in ORDERS_SEEDED))
+    pool, now = ops.hub.pool, _now(ops) + LATER
+    orders = ops.desk.rows(
+        "SELECT o.id, o.session_id, o.number, o.next_step, o.ordered_at FROM hub.core_pull_order o"
+        " WHERE o.repo_id = %s AND o.next_step IS NOT NULL ORDER BY o.number",
+        repo,
+    )
+    offered = []
+    for order, session, number, word, ordered_at in orders:
+        with pool.connection() as connection:
+            pull = store.read_pull(connection, UUID(repo), number)
+        assert pull is not None
+        assert pull.own
+        offered.append(store.Offered(order, session, pull, word, None, ordered_at))
+    assert len(offered) == ORDERS
+    first = offered[0].pull.pull_id
+
+    def seen() -> None:
+        with transaction(pool) as connection:
+            assert wakes.step(wakes.seen(connection, first, now)) == wakes.MERGE
+
+    def look() -> None:
+        with transaction(pool) as connection:
+            assert len(wakes.look(connection, {one.pull.pull_id: now for one in offered})) == ORDERS
+
+    def on_offer() -> None:
+        with transaction(pool) as connection:
+            assert len(store.on_offer(connection, offered, now)) == ORDERS
+
+    for name, call in (("wakes.seen", seen), (f"wakes.look ({ORDERS})", look), (f"on_offer ({ORDERS})", on_offer)):
+        spent: list[float] = []
+        for _ in range(CALLS):
+            started = time.perf_counter()
+            call()
+            spent.append(time.perf_counter() - started)
+        spent.sort()
+        print(f"\n{name}: median {spent[CALLS // 2] * 1000:.1f} ms, max {spent[-1] * 1000:.1f} ms over {CALLS} calls")
+        assert spent[-1] < BOUND_S, f"{name} took {spent[-1] * 1000:.1f} ms"
+
+
+@pytest.mark.timing
+def test_the_open_pull_notices_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _seed(ops, owner, monkeypatch)
@@ -149,19 +243,19 @@ RECORDS = 200_000
 """Notice records of other pull requests of the measured pull request's repository in `hub.pull_record` (the notice
 record's timing test)."""
 CALLS = 200
-BOUND_S = 0.1
+BOUND_S = maximum.DEFAULT_SECONDS
 
 
 @pytest.mark.timing
-def test_the_notice_record_of_the_sweep_stays_below_100_ms(
+def test_the_notice_record_of_the_sweep_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The notice record the guard's sweep writes with an order or a count (`store._notice_record`,
     docs/platform/pull-request-records.md, "Closing and notice records"): `hub_records.INSERT`, by the pull request's
     key and the task's primary key, for a notice that names Review 2 of another model and for a count of a person-wait
-    with its login, each below 100 ms in every one of `CALLS` calls (ADR-1191: every statement, measured with the wait
-    for the pool's connection), beside `RECORDS` notice records of other pull requests in the repository. Every call
-    writes a record: a notice record is one per order, so nothing is reset between the calls."""
+    with its login, each below the maximum in every one of `CALLS` calls (ADR-1191: every statement, measured with the
+    wait for the pool's connection), beside `RECORDS` notice records of other pull requests in the repository. Every
+    call writes a record: a notice record is one per order, so nothing is reset between the calls."""
     task, _session_id = ops.session()
     repo, pull_id = str(uuid7()), str(uuid7())
     ops.desk.execute(

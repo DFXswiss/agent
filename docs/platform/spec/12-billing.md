@@ -52,7 +52,8 @@ field says USD.
   A Lima VM of a platform device is charged unless the device's stored class is not sold: one of class M5 (the operator's own workspace devices) is never charged, while its reserved capacity is still recorded for the USD equivalent; one of a device without a class is charged as before the classes.
   `mac_packages` the package hours one hour of a dedicated Mac (ADR-325, a whole Mac mini) costs, so its price is derived and never a second number (12 packages: what a VM of 12 packages costs).
   `mac_minimum_hours` (optional, 0 to 744, 0 when absent) the hours a dedicated Mac costs at least; the minimum charge is derived as well (24 h × 0.864 = 20.736 USD) and shown by the public offers (`03-api.md` §4.1).
-  The first Mac `runtime` item of an assignment (the task's latest succeeded `mac.request` up to the item's end) books the minimum once (a `runtime` charge with `mac_request` and `mac_minimum_hours`), and the share of every Mac item inside those hours after the assignment is covered by it; only Mac time beyond them is charged (`agent_hub.billing.outbox.mac_minimum`).
+  The first Mac tick of an assignment (the task's latest succeeded `mac.request` up to the tick's end, section 4) books the minimum once (a `runtime` charge with `mac_request` and `mac_minimum_hours`), and the share of every Mac tick inside those hours after the assignment is covered by it; only Mac time beyond them is charged (`agent_hub.billing.outbox.mac_minimum`).
+  The hours covered are those the booked minimum paid: a later price list without a minimum or with another one changes nothing for an assignment whose minimum is booked, and the list in force names the hours only when a minimum is booked.
   A Mac of a workgroup's booking (ADR-1106) is charged by its booking only: the runtime handler hands its items to `agent_hub.billing.mac.charged_as_booking` before this minimum is asked, so a booked Mac never pays two minimums (test `test_a_booked_mac_is_never_charged_a_second_minimum_by_the_package_list`).
   `per_hour` (also `per_hour.mac`) belongs to the size form only, so a list of the package form that names it is refused.
   The packages of a VM are its cores; a VM of an older size with more RAM than twice its cores counts max(cores, ⌈memory_mib / 2048⌉), and an item of an older runner that names only its size counts the capacity that size had (`standard` 4, `large` 8, `xlarge` 16, a session VM 4).
@@ -62,6 +63,7 @@ field says USD.
 - Unknown keys are refused (`price_list_invalid`), so a typo never silently prices 0.
 - Token charge = round_half_even(Σ count_k × price_k × factor) micro-USD (USD per Mtok = micro-USD per token).
   Runtime charge = round_half_even(runtime_ms × hourly price / 3.6) micro-USD; under the package form the hourly price of a Lima VM is packages × `per_package_hour`, that of a dedicated Mac `mac_packages` × `per_package_hour`.
+  An item with `ticks` (section 4) is charged the sum of this per tick, each rounded.
 - The list of the packages is `docs/platform/billing/price-list-2026-12-14.json`: 0.072 USD per package hour, a dedicated Mac at 12 packages (0.864 USD per hour) and at least 24 hours (20.736 USD), tokens and factors unchanged.
   The price (ADR-1085 D11): a Mac mini M6 (CHF 1299 = USD 1511.78 at 1.1638) and a year of electricity (613.2 kWh at CHF 0.265 = CHF 162.50 = USD 189.12) cost USD 1700.89; over the 26280 package-hours of a year at 25 % utilisation that is 0.0647, divided by 0.9 for the 10 % referral 0.0719, rounded up to 0.072 (check: 26280 × 0.072 × 0.9 = 1702.94).
   It names no `valid_from`: no hub puts it in force, which stays a separate order.
@@ -70,13 +72,23 @@ field says USD.
   lacked, each at the catalog's price: the two models of 2026-12-22, `claude-opus-5-6` and `claude-sonnet-5-6` (the
   provider's list prices, the same as their 5.5 models), and ten older models of `access.subscription.allowed`
   (`claude-fable-5-1`, `claude-fable-5`, `claude-opus-5`, `claude-opus-4-8`, `claude-opus-4-7`, `claude-opus-4-6`,
-  `claude-opus-4-5`, `claude-sonnet-5`, `claude-sonnet-4-6`, `claude-haiku-4-5`), so `price-list add` takes it
-  (`missing_models` finds none; the list of 2026-12-14 lacks twelve).
+  `claude-opus-4-5`, `claude-sonnet-5`, `claude-sonnet-4-6`, `claude-haiku-4-5`), so `price-list add` took it at the
+  catalog of that day (the list of 2026-12-14 lacks twelve).
   Everything else is as 2026-12-14, also the prices of the models it kept, where they differ from the catalog, and it
   names no `valid_from` either (test
-  `test_the_list_of_2026_12_22_lacks_no_dfx_model_and_prices_the_added_ones_as_the_catalog`).
-  Billing is off and no list is in force: this list is added only with the owner's order to switch billing on, or
-  where a list is already in force; a release of the catalog adds no list.
+  `test_the_list_of_2026_12_22_lacks_no_dfx_model_of_its_day_and_prices_the_added_ones_as_the_catalog`).
+- `docs/platform/billing/price-list-2026-12-31.json` is the list of 2026-12-22 with the one model the example catalog
+  gained through DFX access on 2026-12-31, `deepseek/deepseek-v4.1-flash-1214`, at the catalog's price: the provider's
+  list price read on 2026-12-31 (input 0.15, output 0.60, cache read 0.003 USD per million tokens; no cache write
+  price is listed, so it stands at the input price, as for the 1017 model).
+  The provider's own endpoint doubles these prices on weekdays from 01:00 to 04:00 and from 06:00 to 10:00 UTC; a
+  list has one price per model and names the ordinary one, and the cost a session records is the one the provider
+  reports per request wherever it reports one.
+  `missing_models` finds none for it, the list of 2026-12-22 lacks exactly that model, everything else is unchanged,
+  and it names no `valid_from` (test
+  `test_the_list_of_2026_12_31_lacks_no_dfx_model_and_prices_the_added_one_as_the_catalog`).
+  Billing is off and no list is in force: the newest list is added only with the owner's order to switch billing on,
+  or where a list is already in force; a release of the catalog adds no list.
 - Real cost and computed cost stay apart (owner decision of 2026-12-14): not charged never means not computed.
   The real cost is the charge against the credit above (an M6 Lima VM: packages × `per_package_hour`; a dedicated Mac: `mac_packages` × `per_package_hour`; an M5 Lima VM and every org device: 0).
   The computed cost is the USD equivalent at the market prices (`hub.market_price`, ADR-477 section 7) that `agent_hub.consumption.outbox` records for every valid `runtime` item of every device, class and VM kind, charged or not.
@@ -85,7 +97,7 @@ field says USD.
   An item that names no capacity still records one: the capacity of its former size, the largest for an unknown size, and for a workgroup VM 4 cores, 8 GiB and 20 GiB; a part it leaves out follows from its cores and the class of the device.
   At the market prices of 2026-12-02 one M6 package hour computes to about 0.0311 USD (vCPU 0.0229 + 2 GiB RAM 0.0061 + 15 GiB disk 0.0021) against its price 0.072; an M5 VM computes by the RAM and disk of its row of the M5 table (16 cores and 48 GiB about 0.514 USD per hour before disk), never charged; a Mac hour to 0.65 USD against 0.864.
 - Version in force at time t: the row of `hub.price_list` with the greatest `valid_from` ≤ t (ties: highest version).
-  A runtime interval that spans a `valid_from` is split there in proportion to time, and each part is charged by the version in force while it ran; a part before the first version is free (`agent_hub.billing.prices.priced`).
+  A tick of a `runtime` item (section 4) that spans a `valid_from` is split there in proportion to time, and each part of the item is charged by the version in force while it ran; a part before the first version is free (`agent_hub.billing.prices.priced`).
 - `price-list add` refuses a list without an entry for a model the hub's model catalog offers through DFX access
   (`access.platform.allowed`, `access.subscription.allowed`), so a DFX model is never priced by `default` by accident.
 
@@ -147,6 +159,7 @@ has no account).
 - Items: the meter measures every 5 s and sends one `runtime` item per bearer and VM for about 120 s (`ITEM_S`), earlier when the person, capacity, booking, holder or number of holders changes or the VM stops (ADR-062 §3).
   No combined item spans a full UTC hour, the first interval of a dedicated Mac is always sent at once, and one tick sends at most 10 other items.
   Until it is sent, the runtime is kept in `runner.billing_item`.
+  Towards a hub before `billing.api` 5 the runner sends one item per measurement instead, also what it had combined before the hub went back to that version (`05-runner.md` §2.3).
 - Dedicated Macs (ADR-325, 17-dedicated-mac.md §9): `mac/billing_vms.py:VMS` gives every assigned Mac to the meter as
   `vm_kind` `mac`, size `mac`, from its assignment to its release; a task Mac is split like a task VM, a session Mac
   goes to its session.
@@ -169,6 +182,9 @@ has no account).
   From `billing.api` 4 (ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md) the hub takes `names_booking` and `booking_id` on an item of a dedicated Mac.
   The runner marks every Mac item it meters under `billing.api` 4 (`names_booking`) and names the booking of a Mac it holds for a workgroup; the hub covers a marked item by a booking's minimum period only for the booking it names, and an unmarked item by workgroup and device as before (`agent_hub.billing.mac.booking_of`).
   An item of another kind with either field, and a `booking_id` without `names_booking`, is refused (`request_invalid`).
+  From `billing.api` 5 (ADR-062 §3, contracts/changes/ADR-062-ticks-of-a-runtime-item.md) the hub takes `ticks`: the 2 to 1000 measurements a combined item holds, `[length, share]` each in milliseconds, one after the other from `from` to `to`.
+  The lengths must add up to `to − from` and the shares to `runtime_ms`, and no share may be longer than its length; else the item is refused (`request_invalid`).
+  The hub charges and records each measurement as an item of its own (`agent_hub.billing.ticks`); an item without `ticks` is one measurement.
   A booking a member cancelled while it waited for its box (`void` with `ended_by`) is charged nothing as long as the device assigned no box to the booking.
   A box the device had already assigned to the holder before the cancel reached it is an actual allocation, metered from its assignment and kept for its minimum period (E-86), also before its account is prepared; its items, which name the `void` booking, match no booking and are charged at the Mac hour like every Mac of no booking (`agent_hub.billing.mac`).
 - The runner sends the new `usage` fields only to a hub whose device state has `billing.api` (older hubs refuse
@@ -215,7 +231,7 @@ has no account).
   organization gets `disabled: true`; a device that leaves the organization or is removed gets `revoke: true`.
 
 ## 5. Device state (`GET /v1/device/state`)
-`billing`: `{"api": 4, "active": bool, "orgs": {"<org_id>": {"exhausted": bool}}}`, always present on a hub of this
+`billing`: `{"api": 5, "active": bool, "orgs": {"<org_id>": {"exhausted": bool}}}`, always present on a hub of this
 release; `active` = a price list is in force; `orgs` lists every organization with a workgroup assigned to the device.
 When an org's `exhausted` changes the hub sends `reconcile {}` to the devices assigned to it.
 

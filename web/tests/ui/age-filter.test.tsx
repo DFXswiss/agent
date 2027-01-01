@@ -1,10 +1,9 @@
 // U-WEB-ui-age-filter (ADR-1516 sections 11 and 14, the owner's order of 2026-12-22; contracts/changes/
 // PULLS-AGE-FILTER.md): the age filter of the pull request pages in jsdom against the core task world and a fake hub, with
 // switches the tests set themselves (never the shipped value). On, "All", "> 24h", "> 3d" and "> 7d" stand beside the
-// person filter, and the choice stands in the address (`age`, the former `stale` reads as `24h`). On the overview the
-// figures by age are there for every age, so a choice marks one, names the age of the cards and reaches the chart, the
-// figures of the links and every link; the chart says since when the hub counts by age. Off, or with the one page off,
-// nothing of it is shown or sent.
+// person filter, and the choice stands in the address (`age`, the former `stale` reads as `24h`). On the overview a
+// choice reaches every figure and every link, and the cards name it. Off, or with the one page off, nothing of it is
+// shown or sent.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AGE_CHOICES, ageOf } from '../../src/core/pulls/age';
@@ -18,14 +17,8 @@ import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { explained } from './explained';
 
-// uPlot draws in the browser specs; here it is replaced by the values it is given (as in `open-pull-history.test.tsx`)
-vi.mock('../../src/ui/charts/UPlotChart', () => ({
-  default: (props: { title: string; data: { series: { values: (number | null)[] }[] } }) => (
-    <p data-testid="uplot" data-values={JSON.stringify(props.data.series[0]!.values)}>
-      {props.title}
-    </p>
-  ),
-}));
+// uPlot draws in the browser alone; the former landing page shows it (as in `open-pull-history.test.tsx`)
+vi.mock('../../src/ui/charts/UPlotChart', () => ({ default: () => <p data-testid="uplot" /> }));
 
 const ROUTES = [...entryRoutes, ...workgroupRoutes] as never as { path: string; element: never }[];
 const TASK = '0190f000-0000-7000-8000-000000000001';
@@ -46,27 +39,31 @@ const ageIn = (target: string): string => new URLSearchParams(target.split('?')[
 /** The figures of the fake hub per age: fewer pull requests the older the age. */
 const OPEN: Readonly<Record<string, number>> = { '': 2, '24h': 1, '3d': 1, '7d': 0 };
 
-/** The chart of the fake hub for an age: before the second slot it kept no count by age. */
-function history(age: string) {
-  const aged = age !== '';
+/** The figures of the fake hub's one repository for an age, all of one person. */
+const counts = (age: string) => ({
+  repos: [{ repo: 'example-org/app', open: OPEN[age] }],
+  repos_total: 1,
+  total: OPEN[age],
+  uncounted: 0,
+  figures: null,
+  people: OPEN[age] === 0 ? [] : [{ person: '0190f000-0000-7000-8000-0000000000e1', open: OPEN[age] }],
+  counted_at: null,
+});
+
+/** The course of the fake hub for the person and the age of the read. */
+function history(age: string, query: URLSearchParams) {
   return {
     slot_seconds: 1800,
-    days: 30,
-    person: null,
-    counts: { wg: null, person: null, age: aged ? age : null },
-    slots: 3,
-    complete: aged ? 2 : 3,
-    gaps: aged ? 1 : 0,
-    absent: aged ? 1 : 0,
-    stale: false,
-    first_at: new Date(START).toISOString(),
-    latest_at: new Date(START + 2 * SLOT).toISOString(),
+    days: Number(query.get('days')),
+    counts: { wg: null, person: query.get('person'), age: query.get('age') },
+    state: 'ready',
+    counted_at: new Date(START + SLOT).toISOString(),
+    failed_since: null,
+    held_since: null,
     points: [
-      { at: new Date(START).toISOString(), open: aged ? null : 3, state: aged ? 'absent' : 'complete' },
-      { at: new Date(START + SLOT).toISOString(), open: OPEN[age], state: 'complete' },
-      { at: new Date(START + 2 * SLOT).toISOString(), open: OPEN[age], state: 'complete' },
+      { at: new Date(START).toISOString(), open: 3 },
+      { at: new Date(START + SLOT).toISOString(), open: OPEN[age] },
     ],
-    ...(aged && { age, age_since: new Date(START + SLOT).toISOString() }),
   };
 }
 
@@ -85,17 +82,12 @@ const linksOf = (t: TaskWorld, age: string, items: readonly unknown[] = []) => (
 /** A setting of one repository, the chart and the figures of the workgroup's links, each answering per age; `items` are
  *  the rows of the workgroup's lists. */
 function scene(t: TaskWorld, items: readonly unknown[] = []) {
-  const on = (path: string, answer: (age: string) => unknown) =>
-    t.client.on(`GET ${path}`, (_body: unknown, target: string) => answer(ageIn(target)));
+  const on = (path: string, answer: (age: string, query: URLSearchParams) => unknown) =>
+    t.client.on(`GET ${path}`, (_body: unknown, target: string) =>
+      answer(ageIn(target), new URL(target, 'https://hub.example').searchParams),
+    );
   on(`/v1/orgs/${t.org}/pull-overview`, () => ({ repos: ['example-org/app'], set_at: null }));
-  on(`/v1/orgs/${t.org}/pulls/open-counts`, (age) => ({
-    repos: [{ repo: 'example-org/app', open: OPEN[age] }],
-    repos_total: 1,
-    total: OPEN[age],
-    uncounted: 0,
-    figures: null,
-    counted_at: null,
-  }));
+  on(`/v1/orgs/${t.org}/pulls/open-counts`, counts);
   on(`/v1/orgs/${t.org}/pulls/open-list`, (age) => ({
     repo: 'example-org/app',
     open: OPEN[age],
@@ -121,51 +113,45 @@ const reads = (t: TaskWorld, part: string) =>
 const choose = (choice: string) =>
   fireEvent.click(within(screen.getByTestId('open-pulls.age.choice')).getByTestId(`open-pulls.age.choice.${choice}`));
 
-/** From the filter on: the chart directly below it, then the figures. */
+/** From the filter on: the figures directly below it, first the total and then the bars. */
 function expectOrder() {
   const filter = screen.getByTestId('open-pulls.person');
-  const chart = screen.getByTestId('open-pulls.history');
-  expect(filter.nextElementSibling).toBe(chart);
-  // no sentence of the filter stands between its controls and the chart
+  const figures = screen.getByTestId('pulls.one.figures');
+  expect(filter.nextElementSibling).toBe(figures);
+  // no sentence of the filter stands between its controls and the figures
   expect(filter.children).toHaveLength(1);
   expect(filter.firstElementChild).toContainElement(screen.getByTestId('open-pulls.filter'));
   expect(filter.firstElementChild).toContainElement(screen.getByTestId('open-pulls.person.info'));
-  expect(chart.nextElementSibling).toBe(screen.getByTestId('pulls.one.figures'));
+  const [total, bars] = [screen.getByTestId('pulls.one.total'), screen.getByTestId('pulls.one.bars')];
+  expect(figures).toContainElement(total);
+  expect(total.compareDocumentPosition(bars) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 }
 
-describe('the order of the overview: the filter, directly below it the chart', () => {
+describe('the order of the overview: the filter, directly below it the total and the bars', () => {
   it.each([
     ['everyone', true],
     ['everyone', false],
     ['a chosen person', true],
     ['a chosen person', false],
-  ])('with %s (age filter %s), also while the chart loads and when its read fails', async (name, aged) => {
+  ])('with %s (age filter %s), also while the figures load', async (name, aged) => {
     const t = await taskWorld();
     scene(t);
     switches(t, aged);
-    const answers: { fail: (reason: Error) => void }[] = [];
-    const path = `GET /v1/orgs/${t.org}/pulls/open-history`;
-    t.client.on(path, () => new Promise((_give, fail) => answers.push({ fail })));
+    const answers: ((value: unknown) => void)[] = [];
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => new Promise((give) => answers.push(give)));
     const person = name === 'everyone' ? 'all' : t.me.id;
     mount(t, ROUTES, `/o/${t.org}/pulls?person=${person}${aged ? '&age=all' : ''}`);
-    // the chart loads, the figures of the page stand
-    await waitFor(() => expect(screen.getByTestId('pulls.one.age.all')).toHaveTextContent('2'));
-    expect(screen.getByTestId('open-pulls.history.loading')).toBeInTheDocument();
+    await waitFor(() => expect(answers).toHaveLength(1));
     expectOrder();
-    // its read fails
-    await act(async () => answers.at(-1)!.fail(new Error('down')));
-    expect(await screen.findByTestId('open-pulls.history.failed')).toBeInTheDocument();
-    expectOrder();
-    // and answers after "Reload"
-    t.client.on(path, () => history(''));
-    fireEvent.click(screen.getByTestId('open-pulls.history.reload'));
-    expect(await screen.findByTestId('uplot')).toBeInTheDocument();
+    await act(async () => answers[0]!(counts('')));
+    await waitFor(() => expect(screen.getByTestId('pulls.one.total')).toHaveTextContent('2'));
+    expect(screen.getByTestId('pulls.one.bar')).toHaveAttribute('data-count', '2');
     expectOrder();
   });
 });
 
 describe('the age filter (switch on)', () => {
-  it('stands beside the person filter, and a choice reaches the chart, the figures and every link', async () => {
+  it('stands beside the person filter, and a choice reaches every figure and every link', async () => {
     const t = await taskWorld();
     scene(t);
     switches(t, true);
@@ -180,34 +166,34 @@ describe('the age filter (switch on)', () => {
     expect(group).toHaveAttribute('data-age', '');
     expect(screen.getByTestId('open-pulls.filters')).toContainElement(group);
     expect(within(screen.getByTestId('open-pulls.filters')).getAllByRole('button', { name: /^About/ })).toHaveLength(1);
-    expect(explained('open-pulls.person.info')).toContain('Both filters apply to the chart');
+    expect(explained('open-pulls.person.info')).toContain('Both filters apply to every figure of pull requests');
     await waitFor(() => expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent('2'));
     expect(screen.queryByText(/should be 0/)).toBeNull();
     // no read sends an age with "All", and none sends the address's `all`
-    const before = [...reads(t, '/pr-links?'), ...reads(t, '/open-history')];
+    const before = [...reads(t, '/pr-links?'), ...reads(t, '/open-counts')];
     expect(before.length).toBeGreaterThan(0);
     expect(before.filter((target) => ageIn(target) !== '')).toEqual([]);
-    // the figures by age stand side by side: each age once, whatever is chosen
-    expect(reads(t, '/open-counts').map(ageIn)).toEqual(['', ...AGE_CHOICES]);
     for (const choice of AGE_CHOICES) {
       choose(choice);
       await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('age')).toBe(choice));
       expect(screen.getByTestId('open-pulls.age.choice')).toHaveAttribute('data-age', choice);
-      await waitFor(() => expect(reads(t, '/open-history').map(ageIn)).toContain(choice));
       await waitFor(() => expect(reads(t, '/pr-links?').map(ageIn)).toContain(choice));
       await waitFor(() =>
         expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent(String(OPEN[choice])),
       );
-      expect(screen.getByTestId(`pulls.one.age.${choice}`)).toHaveAttribute('aria-current', 'true');
+      const total = screen.getByTestId('pulls.one.total');
+      await waitFor(() => expect(total).toHaveAttribute('data-count', String(OPEN[choice])));
       expect(screen.getByTestId('pulls.one.holds.age')).toHaveAttribute('data-age', choice);
       for (const link of [
+        total,
         screen.getAllByTestId('pulls.count')[0]!,
         screen.getByTestId('pulls.summary.link.open'),
         screen.getByTestId('pulls.summary.link.people'),
       ])
         expect(new URL(link.getAttribute('href')!, 'https://hub.example').searchParams.get('age')).toBe(choice);
     }
-    expect(reads(t, '/open-counts')).toHaveLength(4);
+    // one read for each choice, and none for an age that is not chosen
+    expect(reads(t, '/open-counts').map(ageIn)).toEqual(['', ...AGE_CHOICES]);
     // "All" is named in the address, and back brings the choice again
     choose('');
     await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('age')).toBe('all'));
@@ -221,26 +207,13 @@ describe('the age filter (switch on)', () => {
     switches(t, true);
     mount(t, ROUTES, `/o/${t.org}/pulls?age=stale&person=${t.me.id}`);
     expect(await screen.findByTestId('open-pulls.age.choice')).toHaveAttribute('data-age', '24h');
-    for (const part of ['/pr-links?', '/open-counts', '/open-history'])
+    for (const part of ['/pr-links?', '/open-counts'])
       await waitFor(() =>
         expect(
           reads(t, part).some((target) => ageIn(target) === '24h' && target.includes(`person=${t.me.id}`)),
           part,
         ).toBe(true),
       );
-  });
-
-  it('shows the slots before the figures by age as a gap with since when they exist', async () => {
-    const t = await taskWorld();
-    scene(t);
-    switches(t, true);
-    mount(t, ROUTES, `/o/${t.org}/pulls?age=3d`);
-    const gap = await screen.findByTestId('open-pulls.history.age-gap');
-    expect(gap).toHaveTextContent('counts by age only since');
-    const chart = screen.getByTestId('open-pulls.history');
-    expect(chart).toHaveAttribute('data-age', '3d');
-    // the slot before the figures by age is a gap, never a zero
-    expect(JSON.parse((await within(chart).findByTestId('uplot')).dataset.values!)).toEqual([null, 1, 1]);
   });
 });
 
@@ -361,11 +334,10 @@ describe('the age filter (switch off)', () => {
     switches(t, false);
     mount(t, ROUTES, `/o/${t.org}/pulls?age=3d`);
     await waitFor(() => expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent('2'));
-    await waitFor(() => expect(screen.getByTestId('pulls.one.age.all')).toHaveTextContent('2'));
+    await waitFor(() => expect(screen.getByTestId('pulls.one.total')).toHaveTextContent('2'));
     expect(screen.queryByTestId('open-pulls.age')).toBeNull();
-    expect(screen.queryByTestId('pulls.one.age.24h')).toBeNull();
-    expect(explained('open-pulls.person.info')).toContain('The filter applies to the chart');
-    const all = [...reads(t, '/pr-links?'), ...reads(t, '/open-counts'), ...reads(t, '/open-history')];
+    expect(explained('open-pulls.person.info')).toContain('The filter applies to every figure of pull requests');
+    const all = [...reads(t, '/pr-links?'), ...reads(t, '/open-counts')];
     expect(all.length).toBeGreaterThan(0);
     expect(all.every((target) => ageIn(target) === '')).toBe(true);
   });
@@ -407,26 +379,20 @@ describe('the age in the core', () => {
       null,
       null,
     ]);
-    expect(historyTarget('o', 7, null, '3d')).toBe('/v1/orgs/o/pulls/open-history?days=7&age=3d');
-    expect(historyTarget('o', 7, 'p')).toBe('/v1/orgs/o/pulls/open-history?days=7&person=p&form=2');
+    expect(historyTarget('o', 7, null, '3d')).toBe('/v1/orgs/o/pulls/open-history?form=3&days=7&age=3d');
+    expect(historyTarget('o', 7, 'p', null)).toBe('/v1/orgs/o/pulls/open-history?form=3&days=7&person=p');
     const t = await taskWorld();
     scene(t);
     expect((await loadOpenCounts(t.context, t.org, t.me.id, '7d')).total).toBe(0);
-    expect(reads(t, '/open-counts').at(-1)).toContain(`person=${t.me.id}&form=2&age=7d`);
+    expect(reads(t, '/open-counts').at(-1)).toContain(`person=${t.me.id}&form=3&age=7d`);
     expect((await loadOpenCounts(t.context, t.org)).total).toBe(2);
     expect(reads(t, '/open-counts').at(-1)!.endsWith('/open-counts')).toBe(true);
     expect((await loadOpenList(t.context, t.org, 'example-org/app', null, null, '3d')).open).toBe(1);
     const read = await loadOpenHistory(t.context, t.org, 30, null, '24h');
-    expect(read.ageSince).toBe(START + SLOT);
-    expect([read.absent, read.gaps]).toEqual([1, 1]);
-    expect(read.points.map((point) => point.state)).toEqual(['absent', 'complete', 'complete']);
-    expect((await loadOpenHistory(t.context, t.org, 30, null)).ageSince).toBeUndefined();
-    // an answer that does not fit the age asked for is refused: no age named, or an absent point without an age
-    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-history`, () => ({
-      ...history(''),
-      points: [{ at: new Date(START).toISOString(), open: null, state: 'absent' }],
-    }));
+    expect(read.points.map((point) => point.open)).toEqual([3, OPEN['24h']]);
+    // an answer that does not fit the age asked for is refused
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-history`, () => history('', new URLSearchParams({ days: '30' })));
     await expect(loadOpenHistory(t.context, t.org, 30, null, '3d')).rejects.toThrow();
-    await expect(loadOpenHistory(t.context, t.org, 30, null)).rejects.toThrow();
+    await expect(loadOpenHistory(t.context, t.org, 30, null, null)).resolves.toBeDefined();
   });
 });

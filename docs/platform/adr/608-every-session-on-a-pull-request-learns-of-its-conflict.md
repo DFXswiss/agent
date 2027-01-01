@@ -297,6 +297,7 @@ A third job, `contexts.link_states`, writes the end of a closed task's link that
 where the first two do not reach it, with the same columns, no outcome and no notice.
 It works the end out anew under the locks of the link, its name and its watch row, so a link renamed since its look keeps
 no end of the pull request it named before.
+It also sets an end back to `checking` that a member's corrected name had to leave because another transaction held the watch row, while the row is unchanged and the link has no tie (`agent_hub.pulls.linked.take_back`).
 
 ### 5. Visibility
 

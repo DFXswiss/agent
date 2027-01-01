@@ -19,6 +19,7 @@ import psycopg
 import pytest
 
 from agent_hub import features
+from agent_hub.automerge import selfmerge
 from agent_hub.automerge.rules import policy
 from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.coordinator import store as coordinated
@@ -46,6 +47,18 @@ R2_OK = {"review2_result": "no_defect", "review2_head_sha": SHA_A, "review2_on_h
 @pytest.fixture
 def seed(desk: Desk) -> Seed:
     return Seed(desk.hub.pool, desk.scene.org, desk.hub.clock())
+
+
+def sending(told: list[Any]) -> Callable[[Any], list[UUID]]:
+    """`frames.send` that notes the organizations in `told` instead of publishing, and names them like `frames.send`, so
+    that `frames.counted` hands them on to the course."""
+
+    def send(org_ids: Any) -> list[UUID]:
+        found = sorted({UUID(str(org)) for org in org_ids}, key=str)
+        told.extend(found)
+        return found
+
+    return send
 
 
 def path(desk: Desk) -> str:
@@ -196,6 +209,7 @@ def test_a_pull_request_the_hub_holds_is_waiting_and_names_its_condition(
         # the decision is of the head before the last push
         old = "UPDATE hub.core_pull_decision SET head_sha = %(old)s, assessed_sha = %(old)s WHERE number = 6"
         seed.run(old, {"old": SHA_B})
+        seed.settle()
     else:
         built = {"built_at": seed.now + judged["built_at"]} if "built_at" in judged else {}
         seed.judge(number=6, **{**judged, **built})
@@ -237,9 +251,15 @@ def test_no_author_is_waived_review_2_and_who_acts_on_a_waiting_pull_request(des
     assert sorted(numbers(read(desk, state="waiting"))) == [3, 4]
 
 
-def test_a_missing_review_is_named_only_where_it_is_due(desk: Desk, seed: Seed) -> None:
+@pytest.mark.parametrize("merges", [True, False], ids=["the hub merges by itself", "it does not"])
+def test_a_missing_review_is_named_only_where_it_is_due(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, *, merges: bool
+) -> None:
     """Red before: a release and a head whose Review 2 follows the merge named missing reviews nobody has to give. The
-    rule holds per base (`hub.core_merge_rule`), Review 1 stays due, and defects count wherever they were found."""
+    rule holds per base (`hub.core_merge_rule`), Review 1 stays due, and defects count wherever they were found. It
+    holds only while the hub merges by itself (`selfmerge.review2_after`), as at the merge. Red before: without that
+    the rule alone hid a Review 2 the merge still asks for."""
+    monkeypatch.setattr(selfmerge, "_BOUND", [merges])
     now = seed.now
     app = seed.repo("example-org/app", read_at=now, reconciled_at=now)
     rule = {"org_id": seed.org, "repo": "example-org/app", "base": "develop", "merge_after": "review1", "pulls": "all"}
@@ -256,8 +276,8 @@ def test_a_missing_review_is_named_only_where_it_is_due(desk: Desk, seed: Seed) 
     put(desk, ["example-org/app"])
     rows = {item["number"]: item for item in read(desk, kind="all")["pulls"]}
     assert {number: (row["state"], row["blockers"]) for number, row in rows.items()} == {
-        1: ("ready", []),
-        2: ("review_missing", ["review1_missing"]),
+        1: ("ready", []) if merges else ("review_missing", ["review2_missing"]),
+        2: ("review_missing", ["review1_missing"] if merges else ["review1_missing", "review2_missing"]),
         3: ("review_defects", ["review2_defects"]),
         4: ("review_missing", ["review2_missing"]),
         5: ("ready", ["release"]),
@@ -293,10 +313,13 @@ def test_the_filters_of_the_hub(desk: Desk, seed: Seed) -> None:
         ({"state": "red", "next": "author"}, [3]),
         ({"state": "red", "repo": "example-org/app"}, [3]),
         ({"state": "review", "next": "author"}, [4, 7]),
-        ({"next": "ci", "person": "none"}, [5]),
     ):
         found = read(desk, status=200, **several)
         assert (numbers(found), found["total"], found["uncounted"]) == (expected, None, 1), several
+    # a bar has a figure for each of them (`agent_hub.pulls.persons`); a page from before it has none
+    for form, total in ((every.FORM, 1), (every.FORM_WG, None)):
+        found = read(desk, next="ci", person="none", form=form)
+        assert (numbers(found), found["total"], found["uncounted"]) == ([5], total, 1), form
     # the age is the page's age filter at the top while `pulls_age_filter` is on (the test hub's state)
     assert numbers(read(desk, age="24h")) == [2, 3, 5]
     assert numbers(read(desk, age="3d")) == [3, 5]
@@ -416,7 +439,9 @@ def test_a_client_from_before_is_refused_what_its_words_cannot_answer_and_nothin
     )
     for asked in (*combined, *unknown):
         assert former(desk, status=409, **asked) == {"error": "client_outdated"}, asked
-        assert (read(desk, status=200, **asked)["total"] is None) == (asked in combined), asked
+        known = read(desk, status=200, form=every.FORM_WG, **asked)
+        assert (known["total"] is None) == (asked in combined), asked
+        read(desk, status=200, **asked)
     former(desk)
     assert any("core_pull_shown" in text for text in texts)
     assert [text for text in texts if "count(" in text.lower()] == []
@@ -609,6 +634,38 @@ def works(desk: Desk, actor: Any = None, *, stored: bool = True) -> dict[int, Js
     return {item["number"]: item["work"] for item in read(desk, actor=actor)["pulls"]}
 
 
+def test_a_step_a_page_from_before_does_not_know_comes_as_unknown_with_its_word(desk: Desk, seed: Seed) -> None:
+    """Red before: a page loaded before the deployment refused the whole list for one such row."""
+    assert set(nextstep.STEPS) >= every.LATER_STEPS
+    assert every.UNKNOWN == nextstep.UNKNOWN
+    app = work_world(desk, seed)["app"]
+    before = works(desk)
+    for step in sorted(every.LATER_STEPS):
+        seed.run(
+            f"UPDATE {shown.CORE.shown} SET work = work || jsonb_build_object('step', %(step)s::text)"
+            " WHERE repo_id = %(app)s AND number = 1",
+            {"step": step, "app": app},
+        )
+        for asked in (read, former):
+            found = {item["number"]: item["work"] for item in asked(desk)["pulls"]}
+            assert found == {**before, 1: {**before[1], "step": "unknown", "unknown": step}}, step
+
+
+def test_the_place_in_the_queue_comes_beside_the_word_of_its_step(desk: Desk, seed: Seed) -> None:
+    work_world(desk, seed)
+    since = format_time(seed.now - timedelta(minutes=5))
+    queued = {"wait_reason": "heavy_queue", "queued_since": since, "queue_place": 2}
+    seed.run(
+        "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{others,example-org/app#1}',"
+        " (driver_state #> '{others,example-org/app#1}') || %(queued)s::jsonb)"
+        " WHERE driver_state #> '{others,example-org/app#1}' IS NOT NULL",
+        {"queued": json.dumps(queued)},
+    )
+    found = works(desk)[1]
+    assert (found["kind"], found["step"], found["unknown"]) == ("waiting", "unknown", "heavy_queue")
+    assert (found["by"], found["since"], found["place"]) == ({"kind": "hub", "id": None}, since, 2)
+
+
 def test_the_next_step_of_every_open_pull_request(desk: Desk, seed: Seed) -> None:
     """The field `work` (ADR-3368) of the task's newest pull request and of its others, of a task without the mode, of a
     word the hub does not know, of no task, of the owner's merge, and of a task of a hidden workgroup."""
@@ -736,16 +793,16 @@ def test_a_hub_that_waited_for_another_one_writes_no_older_facts_over_newer_ones
     order: list[str] = []
 
     @contextmanager
-    def locked(connection: Any, orgs: Any) -> Iterator[None]:
-        with held(connection, orgs):
+    def locked(connection: Any, orgs: Any, *, wait_ms: int = 0) -> Iterator[None]:
+        with held(connection, orgs, wait_ms=wait_ms):
             # nothing of the lock's own transaction is left, so the snapshot of the next one is younger than the lock
             assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
             order.append("lock")
             yield
 
-    def overtaken(connection: Any, pulls: Any, *, records: bool, now: Any) -> Any:
+    def overtaken(connection: Any, pulls: Any, *, records: bool) -> Any:
         order.append("facts")
-        found = real(connection, pulls, records=records, now=now)
+        found = real(connection, pulls, records=records)
         if order.count("facts") == 1:  # the other hub read a newer state of number 4 and stored it
             seed.run("UPDATE hub.core_pull SET draft = true WHERE number = 4", {})
             seed.run(
@@ -979,7 +1036,7 @@ def test_the_page_shows_what_the_job_stored_and_works_out_nothing(
     browsers are told of it."""
     world = work_world(desk, seed, counted=False)
     told: list[Any] = []
-    monkeypatch.setattr(frames, "send", told.extend)
+    monkeypatch.setattr(frames, "send", sending(told))
     nothing: Json = {"total": None, "uncounted": 1, "pulls": [], "more": False, "next": None, "counted_at": None}
     assert read(desk) == nothing
     assert store(desk) == 8
@@ -1201,7 +1258,7 @@ def test_a_row_the_hub_cannot_work_out_again_is_shown_for_ten_minutes_only(
     assert later(1) == (3, 0, 3, format_time(desk.hub.clock()))
     # a pass that only moves the time of the last check is no news for a page
     told: list[Any] = []
-    monkeypatch.setattr(frames, "send", told.extend)
+    monkeypatch.setattr(frames, "send", sending(told))
     assert later(5) == (3, 0, 3, format_time(desk.hub.clock()))
     assert told == []
 
@@ -1249,7 +1306,7 @@ def test_an_organization_whose_figures_cannot_be_settled_keeps_its_last_ones(
     work_world(desk, seed)
     before = read(desk)
     told: list[Any] = []
-    monkeypatch.setattr(frames, "send", told.extend)
+    monkeypatch.setattr(frames, "send", sending(told))
 
     def refused(*_args: Any, **_named: Any) -> Any:
         raise error
@@ -1387,8 +1444,8 @@ def test_a_task_that_handed_the_pull_request_back_goes_after_the_one_that_drives
 
 def test_a_delivered_job_shows_what_the_machine_counts_for_it(desk: Desk, seed: Seed) -> None:
     """The field `work` of a delivered fix job (ADR-3364, ADR-3368): the time the machine orders it again at, later with
-    a check run that ended after the delivery; until then a running check run of the head, or a subagent at work on
-    another pull request of the task, is what it waits for."""
+    a check run that ended after the delivery; until then a running check run of the head, or a subagent that pushed
+    nothing yet, is what it waits for. Work of another pull request never holds it (ADR-3364, decision 1)."""
     world = work_world(desk, seed)
     given, repeat = seed.now - timedelta(minutes=5), timedelta(minutes=30)
     times = {"at": format_time(given), "delivered_at": format_time(given)}
@@ -1417,15 +1474,18 @@ def test_a_delivered_job_shows_what_the_machine_counts_for_it(desk: Desk, seed: 
     ended = seed.now - timedelta(minutes=1)
     seed.run("UPDATE hub.core_check SET status = 'completed', completed_at = %(at)s", {"at": ended})
     assert works(desk)[3] == {**resting, "until": format_time(ended + repeat), "overdue": False}
-    # only a push tells what a subagent writes, so its work on number 8 may be for this job
+    # only a push tells what a subagent writes: before its first one it may be for this job
     seed.child(world["led"], desk.scene.wg, str(desk.scene.writer.id), "working")
     helper = str(desk.fleet.rows("SELECT id FROM hub.session WHERE task_id = %s AND depth = 1", world["led"])[0][0])
+    by = {"kind": "session", "id": helper}
+    found = works(desk)[3]
+    assert (found["kind"], found["step"], found["by"]) == ("waiting", "work_running", by)
+    # once it pushed number 8 it works there, and holds this job no longer
     row = {"id": seed.id(), "org_id": seed.org, "repo_id": world["app"], "number": 8, "task_id": world["led"]}
     link = {"operation_id": seed.id(), "role": "pushed", "source": "operation", "at": seed.now, "session_id": helper}
     seed.insert("core_pull_task", {**row, **link})
     rows = works(desk)
-    by = {"kind": "session", "id": helper}
-    assert (rows[3]["kind"], rows[3]["step"], rows[3]["by"]) == ("waiting", "work_running", by)
+    assert rows[3] == {**resting, "until": format_time(ended + repeat), "overdue": False}
     assert (rows[8]["kind"], rows[8]["by"]) == ("running", by)
 
 

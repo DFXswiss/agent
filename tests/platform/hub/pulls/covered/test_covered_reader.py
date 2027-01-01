@@ -28,7 +28,7 @@ from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError
 from agent_hub.records import outside
 from tests.platform.fixtures.a38_review_comments import generate as comments
 from tests.platform.hub.conftest import FIXED_NOW
-from tests.platform.hub.pulls.covered.support import HOME, ORG, World
+from tests.platform.hub.pulls.covered.support import HOME, ORG, World, fact
 from tests.platform.hub.pulls.github_double import FakePull, FakeRepo, GitHub, check_run, comment, status
 
 NAME = "second-org/app"
@@ -169,7 +169,7 @@ def test_the_rows_read_like_those_of_the_core_repositories(scene: Scene) -> None
 
 
 def core_params(ident: UUID) -> dict[str, Any]:
-    return {"ids": [ident], **review_source.params(False, FIXED_NOW)}
+    return {"ids": [ident], **review_source.params(False)}
 
 
 def test_a_pull_request_of_several_pages_is_read_whole(scene: Scene) -> None:
@@ -696,6 +696,205 @@ def test_a_pull_request_with_the_number_of_one_of_the_repository_that_had_the_na
         *("none", 0, True),
     )
     assert dict(scene.world.countable())[NAME]
+
+
+# --- a read is of one repository, and its rows are taken in one order
+
+
+def taken(scene: Scene, github_id: int = 75) -> None:
+    """Another repository has the name `NAME` now, and the job `pulls.covered_repos` learns it: from a list of the
+    installations GitHub was asked for a second after the reader last wrote the row."""
+    world = scene.world
+    scene.github.repos[NAME].github_id = github_id
+    world.facts = {NAME: fact(github_id=github_id, asked_at=world.clock.advance(1))}
+    world.reach(NAME, QUIET)
+    world.pass_()
+    assert world.one("SELECT github_id FROM hub.covered_repo WHERE full_name = %s", NAME) == (github_id,)
+
+
+def test_a_read_and_the_job_that_learns_of_another_repository_take_the_rows_in_one_order(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #4657 (to-do 01a2cd7a-b3ba-7e63-8fd8-093ecf7740d7): a full read took the row of its pull request and
+    then the row of the repository, and the job `pulls.covered_repos` took the repository's row and then, for a name
+    another repository has, the rows of its pull requests. Every writer takes the repository's row first now. Two real
+    connections: the read is stopped right after it looked at its pull request, the job is seen waiting in the
+    database's list of the locks, and the read goes on. Red before: the job held the repository's row and waited for
+    the pull request, the read then waited for the repository's row, and the database ended one of them as a
+    deadlock."""
+    scene.run()
+    world, look = scene.world, store.found
+    world.clock.advance(60)
+    repo, now = world.repo(NAME), world.clock()
+    with world.writer.transaction():
+        claim = store.claim(world.writer, repo, 11, now)
+    answer = asyncio.run(scene.reader._pull(repo, 11))
+    assert answer is not None
+    world.facts = {NAME: fact(github_id=75, asked_at=world.clock.advance(1))}
+    world.reach(NAME, QUIET)
+    stopped, resume = threading.Event(), threading.Event()
+    errors: list[BaseException] = []
+
+    def stopping(connection: Any, asked: store.Repo, number: int) -> Any:
+        before = look(connection, asked, number)
+        if not stopped.is_set():
+            stopped.set()
+            assert resume.wait(30)
+        return before
+
+    def read() -> None:
+        with world.pool.connection() as connection, connection.transaction():
+            assert store.write_read(connection, repo, answer, asked=now, claim=claim, now=now)
+
+    def own(work: Any) -> threading.Thread:
+        def run() -> None:
+            try:
+                work()
+            except BaseException as error:
+                errors.append(error)
+                resume.set()
+
+        return threading.Thread(target=run)
+
+    monkeypatch.setattr(store, "found", stopping)
+    one, two = own(read), own(world.pass_)
+    one.start()
+    assert stopped.wait(30)
+    two.start()
+    waits = "SELECT count(*) FROM pg_catalog.pg_locks WHERE NOT granted"
+    ends = time.monotonic() + 30
+    while world.one(waits) == (0,):  # the job has not reached a row the read holds yet
+        assert time.monotonic() < ends, "the job never waited for the read"
+        assert two.is_alive(), errors
+    resume.set()
+    one.join(30)
+    two.join(30)
+    monkeypatch.setattr(store, "found", look)
+    assert not one.is_alive()
+    assert not two.is_alive()
+    assert errors == []
+    # the read of the repository before was written first, then the job ended what was held under the name
+    kept = "SELECT github_id, name_taken_at, read_at FROM hub.covered_repo WHERE full_name = %s"
+    assert world.one(kept, NAME) == (75, world.clock(), now)
+    assert world.pull(11, "state, updated_at = 'epoch', generation, review1_result") == ("closed", True, 0, None)
+
+
+def test_a_reconciliation_of_the_repository_that_had_the_name_is_dropped(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #4657 (to-do 01a2cdd1-a118-7433-be75-4066081f555c): a reconciliation waited for a pull request it
+    lacked while the job wrote another GitHub ID for the name. It stayed, so no list of the repository that has the
+    name was asked for, and its last read completed that repository with the start of the list of the one before. Red
+    before: the pull request alone was asked for, and the repository counted as read completely."""
+    scene.run()
+    monkeypatch.setattr(reader, "NEW_MAX", 0)
+    scene.github.repos[NAME].pulls[12] = ready(12)
+    scene.run(300)
+    world = scene.world
+    waiting = scene.reader.waiting[world.repo(NAME).id]
+    assert (waiting.numbers, waiting.github_id) == ({12}, 71)
+    taken(scene)
+    scene.github.repos[NAME].pulls = {12: ready(12, contexts=[], comments=[], rollup=None)}
+    lane = "SELECT reconciled_at, incomplete_since FROM hub.covered_repo WHERE full_name = %s"
+    assert world.one(lane, NAME) == (None, None)
+    monkeypatch.setattr(reader, "NEW_MAX", 30)
+    scene.run()
+    assert scene.asked() == [("reconcile", "app", None), ("pull", "app", 12)]  # the list of the one that has the name
+    assert world.one(lane, NAME) == (world.clock(), None)
+    assert world.pull(11, "state") == ("closed",)
+    assert world.pull(12, "state, review1_result, ci") == ("open", None, "none")
+    assert scene.reader.waiting == {}
+
+
+def test_the_last_read_of_a_list_of_the_repository_before_completes_nothing(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same within one pass, which began before the job wrote the new ID: the read that ends what the
+    reconciliation waited for completes nothing where the row keeps another ID than the list named. Red before:
+    `reconciled_at` was the start of the list of the repository before."""
+    scene.run()
+    monkeypatch.setattr(reader, "NEW_MAX", 0)
+    scene.github.repos[NAME].pulls[12] = ready(12)
+    scene.run(300)
+    world = scene.world
+    before = world.repo(NAME)
+    started = scene.reader.waiting[before.id].started
+    taken(scene)
+    lane = "SELECT reconciled_at, incomplete_since, due_at <= %s FROM hub.covered_repo WHERE full_name = %s"
+    with world.writer.transaction():
+        store.hold(world.writer, before)
+        scene.reader._written(world.writer, before, 12)
+    assert scene.reader.waiting == {}
+    assert world.one(lane, world.clock(), NAME) == (None, None, True)  # due and not complete, as the job left it
+    with world.writer.transaction():
+        assert not store.write_reconciled(world.writer, before, started, 300, github_id=71)
+        assert world.one(lane, world.clock(), NAME) == (None, None, True)
+        assert store.write_reconciled(world.writer, before, started, 300, github_id=75)  # a list of this repository
+    assert world.one(lane, world.clock(), NAME) == (started, None, False)
+
+
+def test_a_due_read_of_the_repository_that_had_the_name_stores_nothing(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #4657 (to-do 01a2cddf-c9ff-75c7-831e-dd578a756ab3): a due full read, with no reconciliation that
+    waits, was claimed at the turn 0 of a row no delivery wrote. While GitHub answered, the job learned that another
+    repository has the name and set the row back, to the turn 0 again: the answer of the repository before matched and
+    was stored. The claim keeps GitHub's ID of the repository now. Red before: `open` again, with the reviews and the
+    checks of the repository before, in a repository that has no such pull request."""
+    scene.run()
+    scene.world.clock.advance(60)
+    assert scene.world.pull(11, "generation, review1_result") == (0, "no_defect")
+
+    def another() -> None:
+        taken(scene)
+        scene.github.repos[NAME].pulls = {}
+
+    during_the_read(scene, monkeypatch, another)
+    assert ("pull", "app", 11) in scene.asked()
+    assert scene.world.pull(11, "state, updated_at = 'epoch', generation, review1_result, ci") == (
+        *("closed", True, 0),
+        *(None, "none"),
+    )
+    assert (scene.reader.waiting, scene.reader.claims) == ({}, {})
+    # the repository that has the name is compared with the next pass and has no pull request
+    scene.run(5)
+    assert scene.asked() == [("reconcile", "app", None)]
+    assert scene.world.pull(11, "state") == ("closed",)
+    assert dict(scene.world.countable())[NAME]
+
+
+def test_no_answer_of_the_repository_before_is_stored_whatever_it_says(scene: Scene) -> None:
+    """The same for the two other answers of a read: GitHub has no such pull request (`store.write_gone`), and the read
+    failed and the list's word is stored instead (`store.write_unread`), with the claim of the read or, for a read
+    that failed before its claim, with the ID the pass read with the row. Red before: the list reopened the row the
+    job had ended."""
+    scene.run()
+    world = scene.world
+    before, now = world.repo(NAME), world.clock()
+    with world.writer.transaction():
+        claim = store.claim(world.writer, before, 11, now)
+    assert (claim.github_id, before.github_id) == (71, 71)
+    listed = reader.from_list(scene.github.repos[NAME].pulls[11].listed())
+    assert listed is not None
+    taken(scene)
+    row = "SELECT to_jsonb(p) FROM hub.covered_pull p WHERE p.number = 11"
+    kept = world.one(row)
+    now = world.clock()
+    with world.writer.transaction():
+        assert not store.write_gone(world.writer, before, 11, claim=claim, now=now)
+        found = store.write_unread(world.writer, before, 11, listed, asked=now, now=now, claim=claim)
+        assert found is store.Unread.OTHER
+        assert store.write_unread(world.writer, before, 11, listed, asked=now, now=now) is store.Unread.OTHER
+    assert world.one(row) == kept
+    assert world.pull(11, "state") == ("closed",)
+    # a read of the repository that has the name is stored as ever
+    present = world.repo(NAME)
+    with world.writer.transaction():
+        claim = store.claim(world.writer, present, 11, now)
+        assert claim.github_id == 75
+        found = store.write_unread(world.writer, present, 11, listed, asked=now, now=now, claim=claim)
+    assert found is store.Unread.STORED
+    assert world.pull(11, "state") == ("open",)
 
 
 def test_a_reopened_pull_request_whose_read_fails_is_open_again(scene: Scene) -> None:

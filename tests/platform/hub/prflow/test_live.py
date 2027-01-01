@@ -165,6 +165,24 @@ def test_the_agent_writer_refuses_preexisting_retry_intents(kind: str) -> None:
                 writer.write(write)
 
 
+def test_a_recovery_needs_facts_that_prove_what_it_was_planned_on() -> None:
+    """One recorded before the intent kept that time needs the time of its record; no other write asks for a proof."""
+    at, second = datetime.fromisoformat("2026-12-31T10:00:00.123456+00:00"), timedelta(seconds=1)
+    recorded = at + timedelta(minutes=5)
+    marks = {"records": "true", plan.NO_RUN: "true"}
+
+    def proves(until: datetime | None, detail: dict[str, str], kind: str = "ci_recover") -> bool:
+        row = (ORG, ORG, 7, HEAD, kind, "k", detail, recorded)
+        return live._proves(dataclasses.replace(ALLOWING, proven_at=until), row)
+
+    for needed, detail in ((at, {**marks, plan.PROVEN: at.isoformat()}), (recorded, marks)):
+        found = [proves(until, detail) for until in (None, needed - second, needed, needed + second)]
+        assert found == [False, False, True, True]
+    assert proves(None, {"records": "true"})
+    assert proves(None, {"records": "true", "reason": plan.TIME_LIMIT})
+    assert proves(None, {"records": "true"}, "ci_dispatch")
+
+
 @pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover", "ci_rerun"])
 def test_no_workflow_of_a_repository_whose_light_checks_the_platform_runs_is_started(kind: str) -> None:
     """DFXswiss/backend (`light.PLATFORM`): its light checks are the CI controller's own, and no runner takes its
@@ -403,8 +421,8 @@ ALLOWING = Assessment(
     holds=("draft_hold:held",),
 )
 """An assessment that allows a start of the light checks and would send a pull request out of draft back."""
-RED = dataclasses.replace(ALLOWING, light="failed", holds=())
-"""One that allows a re-run."""
+RED = dataclasses.replace(ALLOWING, light="failed", holds=(), light_reruns=(1, 2, 3))
+"""One that allows a re-run of every run a test keeps (`_kept`)."""
 RELEASING = dataclasses.replace(ALLOWING, fork_approval_allowed=True, holds=())
 """One that allows the approval of a fork's held runs."""
 

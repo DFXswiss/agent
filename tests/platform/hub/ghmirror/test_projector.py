@@ -21,6 +21,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Repo
+from agent_hub.automerge import asked
 from agent_hub.features import FINDING_CLASSES, GITHUB_MIRROR, Switches
 from agent_hub.ghmirror import facts, projector, store
 from agent_hub.webhooks import store as webhook_store
@@ -886,6 +887,41 @@ def test_the_job_projects_in_passes_and_nothing_while_switched_off(
     projector.run_job(_context(hub_pool, on=True))
     assert one(writer, "SELECT count(*) FROM hub.gh_pull") == (5,)
     assert projector.drain(_context(hub_pool, on=True), clock=lambda: NOW) == 0
+
+
+def test_a_pull_request_the_mirror_did_not_know_asks_what_its_page_shows(
+    hub_pool: ConnectionPool[Any], writer: Connection
+) -> None:
+    """The author GitHub names decides whose a pull request without a task is (ADR-1153): its first row asks for the
+    stored answer after the step's commit (`agent_hub.automerge.asked`), a later delivery of it for none."""
+    asked.ASKED.clear()
+    for number, action, at in ((1, "opened", 2000), (2, "opened", 2000), (1, "edited", 2100)):
+        stored(writer, Sent("pull_request", gh.pull_request(double(), pull(number), action, at)), NOW)
+    assert projector.drain(_context(hub_pool, on=True)) == 3
+    for number in (1, 2):
+        assert asked.ASKED.take() == ((asked.MIRRORED, double().id, number), frozenset())
+    assert asked.ASKED.take() is None
+
+
+def test_the_merge_commit_of_a_known_pull_request_asks_after_its_commit(
+    hub_pool: ConnectionPool[Any], writer: Connection
+) -> None:
+    """Review 2 of #5209 (KONZEPT E-105): a merge request may wait for the merge commit the mirror names, so the
+    delivery that brings it asks (`mergestore` then begins the merge executor's pass); a close without a merge does not.
+    Red before: only the first row of a pull request asked."""
+    repo = double()
+    merged = pull(1, state="merged", merged_at=3000, closed=3000, merged_sha="e" * 40)
+    for number in (1, 2):
+        stored(writer, Sent("pull_request", gh.pull_request(repo, pull(number), "opened", 2000)), NOW)
+    assert projector.drain(_context(hub_pool, on=True)) == 2
+    asked.ASKED.clear()
+    closed = pull(2, state="closed", closed=3000)
+    stored(writer, Sent("pull_request", gh.pull_request(repo, closed, "closed", 3000)), NOW)
+    stored(writer, Sent("pull_request", gh.pull_request(repo, merged, "closed", 3000, "maintainer")), NOW)
+    assert projector.drain(_context(hub_pool, on=True)) == 2
+    assert asked.ASKED.take() == ((asked.MIRRORED, repo.id, 1), frozenset())
+    assert asked.ASKED.take() is None
+    assert one(writer, "SELECT merge_sha FROM hub.gh_pull WHERE number = 1") == ("e" * 40,)
 
 
 @pytest.mark.parametrize("classes", [False, True])

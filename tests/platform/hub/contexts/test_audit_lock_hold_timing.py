@@ -35,6 +35,7 @@ from psycopg.pq import TransactionStatus
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.db.pool import transaction
+from agent_hub.http import maximum
 from agent_hub.sessions.effects import Effects
 from agent_hub.supervision import store as supervision
 from tests.platform.hub.contexts.support import Checkpoints
@@ -44,7 +45,7 @@ from tests.platform.hub.operations.support import Ops
 pytestmark = [pytest.mark.timing]
 ROUNDS = 4
 """Requests per thread."""
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 
 
 @pytest.fixture

@@ -55,13 +55,19 @@ def stamped(digest: str, text: str) -> str:
     return stamp + shorten(text, DESCRIPTION_MAX - len(stamp))
 
 
+def conclusion(state: str) -> str:
+    """The conclusion of a check run that ended with `state`. `error` ends as `cancelled`: it is no result of the
+    check."""
+    return CANCELLED if state == "error" else state
+
+
 def phase(context: str, state: str, description: str, before: str | None) -> tuple[str, str | None]:
     """Status and conclusion of the check run that says `state` and `description` (`agent_runner.ci.github.run_phase`
-    and `AppGitHub._phase`). `error` ends as `cancelled`: it is no result of the check. The aggregate of a head whose
-    checks began stays `in_progress` (`before`) between two of them."""
+    and `AppGitHub._phase`). The aggregate of a head whose checks began stays `in_progress` (`before`) between two of
+    them."""
     text = STAMP.sub("", description, count=1)
     if state != "pending":
-        return COMPLETED, CANCELLED if state == "error" else state
+        return COMPLETED, conclusion(state)
     between = context == AGGREGATE and before == IN_PROGRESS and BETWEEN.match(text) is not None
     return IN_PROGRESS if between or RUNNING.match(text) else QUEUED, None
 
@@ -124,7 +130,7 @@ def waiting(cpus: int, asked_at: datetime, waits: Mapping[str, Any] | None) -> s
         judged = _at(datetime.fromisoformat(waits["since"]))
         said = f"no device had room for a {cpus}-core CI VM at {judged}"
     elif why in ("queue", "busy"):
-        said = "not judged yet: earlier checks or other work of the hub went first"
+        said = "not judged now: earlier checks or other work of the hub went first"
     else:
         said = "in the queue for the next round of placements"
     return f"{said}; waits since {_at(asked_at)}"

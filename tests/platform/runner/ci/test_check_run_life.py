@@ -17,16 +17,15 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_doubles.ci.github import CiGitHub, Installation
+from agent_hub.ghmirror import cireports
 from agent_runner.ci import aggregate
-from agent_runner.ci.check_runs import FILE, Book, Place, Word
+from agent_runner.ci.check_runs import FILE, OLDER_END, Book, Creation, Place, Word, place_of
 from agent_runner.ci.controller import RUN_ENDED, Controller
 from agent_runner.ci.definition import STAMP, stamped
 from agent_runner.ci.github import (
-    GIVEN_UP_S,
-    LATE_S,
+    AWAITED,
     REMOVED,
     REPLACED,
-    SETTLED_S,
     AppGitHub,
     Commands,
     GitHubUnavailable,
@@ -47,6 +46,11 @@ PEM = KEY.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.
 NOW = 1_800_000_000.0
 RIGHTS = {"pull_requests": "write", "contents": "read", "statuses": "write", "checks": "write"}
 UNIT, LINT, ALL = "agent/unit", "agent/lint", aggregate.CONTEXT
+SETTLED_S, GIVEN_UP_S, LATE_S = (
+    bound.total_seconds() for bound in (cireports.SETTLED, cireports.GIVEN_UP, cireports.LATE)
+)
+"""The hub's bounds: the controller holds none."""
+IDENT = "01a2c799-91c2-7f6d-a505-a03c691cf5f3"
 
 
 class RealReports(FakeGitHub):
@@ -89,9 +93,9 @@ class Scene:
             raise httpx.ReadError("the connection broke")
         return httpx.Response(status, headers=headers, content=body)
 
-    def start(self, reports: str = "check_runs") -> None:
-        """A new process of the controller."""
-        entry = {**config_data()["repositories"][0], "reports": reports}
+    def start(self, reports: str = "check_runs", **changes: Any) -> None:
+        """A new process of the controller; `changes` of the repository's entry in its configuration."""
+        entry = {**config_data()["repositories"][0], "reports": reports, **changes}
         control, _link, _github, clock, logs = _controller(self.tmp_path, repositories=[entry])
 
         async def sleep(_seconds: float) -> None:
@@ -145,6 +149,31 @@ class Scene:
     def reads(self) -> list[str]:
         """What was read at GitHub of the check runs and statuses of a commit: nothing, ever (KONZEPT E-93)."""
         return [path for method, path in self.double.journal if method == "GET" and "/commits/" in path]
+
+    def created(self) -> int:
+        """How often the controller asked GitHub for a check run, whatever became of it."""
+        return len([path for method, path in self.double.journal if method == "POST" and path.endswith("/check-runs")])
+
+    def ends(self) -> int:
+        """How often the controller asked GitHub to change a check run, whatever became of it."""
+        return len([path for method, path in self.double.journal if method == "PATCH" and "/check-runs/" in path])
+
+    def ticks(self, seconds: float) -> None:
+        until = self.time + seconds
+        while self.time < until:
+            self.tick()
+
+    def until_created(self) -> float:
+        """Tick until the controller asks GitHub for another check run; the seconds that took."""
+        since, before = self.time, self.created()
+        while self.created() == before:
+            assert self.time < since + 2 * GIVEN_UP_S
+            self.tick()
+        return self.time - since
+
+    def unsure(self) -> set[bool]:
+        """Whether the run of an earlier creation is looked for, over all names."""
+        return {place.unsure is not None for place in self.app.runs.places.values()}
 
     def finish(self) -> None:
         """Both checks that run pass."""
@@ -516,39 +545,50 @@ def test_a_creation_that_never_arrived_is_sent_again_once_that_is_proven(tmp_pat
     scene = Scene(tmp_path)
     scene.double.faults["check_runs"] = [(502, {})] * 3
     scene.poll()
-    since = scene.time
-    while scene.time < since + SETTLED_S - 10:
-        scene.tick()
-        assert scene.double.check_runs == {}
-    scene.tick()
-    assert [name for _sha, name, _phase in scene.unfinished()] == [UNIT, LINT, ALL]
-    assert {place.unsure for place in scene.app.runs.places.values()} == {None}
-    assert scene.reads() == []
+    assert SETTLED_S <= scene.until_created() <= SETTLED_S + 20
+    scene.ticks(20)
+    assert {name for _sha, name, _phase in scene.unfinished()} == {UNIT, LINT, ALL}
+    assert (len(scene.double.check_runs), scene.unsure(), scene.reads()) == (3, {False}, [])
+    assert "ci.check_run_given_up" not in scene.logs
 
 
-@pytest.mark.parametrize("why", ["down", "kept", "current"])
-def test_while_the_hub_cannot_tell_a_creation_is_repeated_once_after_the_bound(tmp_path: Path, why: str) -> None:
-    """No answer, a hub that does not know the route, or a mirror that is not current: the controller's own note of what
-    it sent decides after `GIVEN_UP_S`. The first runs did arrive, so once the hub can tell again they are ended, and
-    none of the App's runs stays unfinished."""
+@pytest.mark.parametrize("why", ["down", "old"])
+def test_without_a_decision_of_the_hub_nothing_is_created_again(tmp_path: Path, why: str) -> None:
+    """The hub does not answer, or is one from before it decided: the controller has no rule of its own to fall back to
+    (KONZEPT E-76), however long that takes, and goes on as soon as the hub decides."""
     scene = Scene(tmp_path)
-    setattr(scene.record, why, why == "down")
+    setattr(scene.record, why, True)
+    scene.lost = ["POST"] * 3
+    scene.poll()
+    scene.ticks(2 * GIVEN_UP_S)
+    assert (scene.created(), len(scene.double.check_runs)) == (3, 3)
+    setattr(scene.record, why, False)
+    scene.ticks(20)
+    assert scene.runs(UNIT) == [("cancelled", REPLACED), ("in_progress", "running")]
+    scene.finish()
+    scene.tick()
+    assert (scene.unfinished(), scene.reads()) == ([], [])
+
+
+@pytest.mark.parametrize("why", ["kept", "current"])
+def test_while_the_record_proves_nothing_the_hub_grants_one_creation_after_the_bound(tmp_path: Path, why: str) -> None:
+    """A repository the hub does not mirror, or a mirror that is not current. The first runs did arrive, so once the
+    hub can tell again they are ended, and none of the App's runs stays unfinished."""
+    scene = Scene(tmp_path)
+    setattr(scene.record, why, False)
     scene.lost = ["POST"] * 3
     scene.record.lose = True
     scene.poll()
-    scene.record.lose = False
-    since = scene.time
-    while scene.time < since + GIVEN_UP_S - 10:
-        scene.tick()
-        assert len(scene.double.check_runs) == 3
-    scene.tick()
+    since, scene.record.lose = scene.time, False
+    assert GIVEN_UP_S <= scene.until_created() <= GIVEN_UP_S + 20
+    scene.ticks(20)
     assert len(scene.double.check_runs) == 6
     assert scene.logs.count("ci.check_run_given_up") == 3
     scene.finish()
     scene.tick()
     assert scene.unfinished() == [(SHA, name, "queued") for name in (UNIT, LINT, ALL)]
     # the hub can tell again, and it learnt of the first runs late
-    setattr(scene.record, why, why != "down")
+    setattr(scene.record, why, True)
     late = [
         {"sha": SHA, "id": number, "name": scene.double.check_runs[number]["name"], "status": "queued"}
         for number in (1, 2, 3)
@@ -556,10 +596,10 @@ def test_while_the_hub_cannot_tell_a_creation_is_repeated_once_after_the_bound(t
     scene.record.told = [*((NOW + since, {**fact, "conclusion": None}) for fact in late), *scene.record.told]
     scene.tick()
     assert scene.unfinished() == []
-    scene.tick()
-    assert {place.unsure for place in scene.app.runs.places.values()} == {None}
+    scene.ticks(SETTLED_S + 20)
+    assert scene.unsure() == {False}
     assert {scene.runs(name)[-1][0] for name in (UNIT, LINT, ALL)} == {"success"}
-    assert scene.reads() == []
+    assert (len(scene.double.check_runs), scene.reads()) == (6, [])
 
 
 def test_a_given_up_run_is_looked_for_for_a_day_at_most(tmp_path: Path) -> None:
@@ -567,15 +607,486 @@ def test_a_given_up_run_is_looked_for_for_a_day_at_most(tmp_path: Path) -> None:
     scene.record.kept = False
     scene.double.faults["check_runs"] = [(502, {})] * 3
     scene.poll()
+    scene.tick()
     scene.tick(after=GIVEN_UP_S)
-    assert None not in {place.unsure for place in scene.app.runs.places.values()}
+    assert scene.unsure() == {True}
+    scene.tick()
     scene.tick(after=LATE_S)
-    assert {place.unsure for place in scene.app.runs.places.values()} == {None}
+    assert scene.unsure() == {False}
+
+
+def test_answers_lost_in_a_row_get_one_creation_without_a_proof(tmp_path: Path) -> None:
+    """Every answer of GitHub is lost and nothing proves what became of the creations, over restarts of the controller:
+    each report is granted once, for days. Red on the old states: every lost answer began the ten minutes anew, so
+    another creation followed for as long as it went on; and after a day the controller forgot the creation and sent the
+    same report again without a grant."""
+    scene = Scene(tmp_path)
+    scene.record.current = False
+    scene.double.faults["check_runs"] = [(502, {})] * 100
+    scene.poll()
+    assert scene.created() == 3
+    for _ in range(12):
+        scene.ticks(GIVEN_UP_S / 3)
+        scene.start()
+    assert scene.created() == 6
+    assert [reason for decision, reason in scene.record.decided if decision == "create"] == ["unproven"] * 3
+    assert scene.record.decided[-1] == ("stop", None)
+    scene.finish()
+    scene.ticks(30)
+    assert scene.created() == 9
+    for _ in range(5):
+        scene.tick(after=LATE_S / 2)
+        scene.start()
+        scene.ticks(30)
+        # both checks wait again after the first of these restarts: "queued" is a report not granted before
+        assert scene.created() == 12
+    assert scene.record.decided[-1] == ("done", None)
+    assert [reason for decision, reason in scene.record.decided if decision == "create"] == ["unproven"] * 9
+    # one creation for each name, whatever it said, and each report granted once
+    said = ("in_progress", "success", "queued")
+    assert [tuple(row.unproven) for row in scene.record.rows.values()] == [said] * 3
+    scene.double.faults.clear()
+    scene.record.current = True
+    scene.ticks(2 * SETTLED_S)
+    scene.finish()
+    scene.tick()
+    assert [scene.runs(name) for name in (UNIT, LINT)] == [[("success", "passed in 2m05s: 3 passed, 0 failed")]] * 2
+    assert (scene.runs(ALL), scene.unsure()) == ([("success", "2 of 2 passed")], {False})
+
+
+def _reports(scene: Scene, state: str, text: str, error: str | None = None, *, name: str = UNIT) -> None:
+    """The report of `unit`, with the kind of the error it ends with."""
+    report = scene.app.status(scene.control.config.repositories[0], SHA, state=state, context=name, description=text)
+    if error is None:
+        asyncio.run(report)
+        return
+    with pytest.raises(GitHubUnavailable) as refused:
+        asyncio.run(report)
+    assert refused.value.kind == error
+
+
+def _arrives(scene: Scene, number: int) -> None:
+    """GitHub's delivery of the creation of a run reaches the hub only now."""
+    run = scene.double.check_runs[number]
+    fact = {"sha": SHA, "id": number, "name": run["name"], "status": run["status"], "conclusion": run.get("conclusion")}
+    scene.record.told.append((NOW + scene.time, fact))
+
+
+def _tidied(scene: Scene) -> None:
+    scene.time += 10
+    asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], {SHA}))
+
+
+def _twice_lost(scene: Scene, state: str, text: str, *, made: bool = True) -> None:
+    """The answer to `queued` is lost, and the one to what the hub granted after it as well; no delivery came yet.
+    `made`: GitHub carried out the second creation too."""
+    scene.record.current, scene.record.lose = False, True
+    scene.lost = ["POST"]
+    _reports(scene, "pending", "queued", "unreachable")
+    _reports(scene, "pending", "queued", AWAITED)
+    scene.time += GIVEN_UP_S
+    if made:
+        scene.lost = ["POST"]
+    else:
+        scene.double.faults["check_runs"] = [(502, {})]
+    _reports(scene, state, text, "unreachable" if made else "server_error")
+    scene.record.lose = False
+    scene.time += 10
+
+
+@pytest.mark.parametrize(
+    ("state", "text", "shown"), [("pending", "running", "in_progress"), ("success", "ok", "success")]
+)
+@pytest.mark.parametrize("order", [(1, 2), (2, 1)])
+def test_staggered_deliveries_of_two_lost_answers_make_no_third_run(
+    tmp_path: Path, state: str, text: str, shown: str, order: tuple[int, int]
+) -> None:
+    """Red on the old state: when `queued` came alone, its run was taken up for the newest attempt, and the controller
+    made the one that runs a second time."""
+    scene = Scene(tmp_path)
+    _twice_lost(scene, state, text)
+    _arrives(scene, order[0])
+    if order[0] == 1:
+        _reports(scene, state, text, AWAITED)
+        assert scene.record.decided[-1] == ("wait", None)
+        assert scene.runs(UNIT) == [("queued", "queued"), (shown, text)]
+    else:
+        _reports(scene, state, text)
+    _arrives(scene, order[1])
+    scene.time += 10
+    _reports(scene, state, text)
+    _tidied(scene)
+    assert (scene.created(), scene.runs(UNIT)) == (2, [("cancelled", REPLACED), (shown, text)])
+
+
+def test_the_run_of_the_earlier_attempt_ends_once_the_newest_one_is_proven_missing(tmp_path: Path) -> None:
+    """`queued` arrived alone, and the one that runs never reached GitHub: it is sent again, and nothing stays."""
+    scene = Scene(tmp_path)
+    _twice_lost(scene, "pending", "running", made=False)
+    _arrives(scene, 1)
+    scene.record.current = True
+    _reports(scene, "pending", "running", AWAITED)
+    scene.time += SETTLED_S
+    _reports(scene, "pending", "running")
+    assert scene.record.decided[-1] == ("create", "absent")
+    assert (scene.created(), scene.runs(UNIT)) == (3, [("cancelled", REPLACED), ("in_progress", "running")])
+
+
+def test_a_late_run_that_is_the_newest_of_its_name_says_the_result(tmp_path: Path) -> None:
+    """The run that waited took the result while the one that runs was lost; that one is newer and turns up after all.
+    Red on the old state: it was ended as `cancelled`, which then stood over the result for good."""
+    scene = Scene(tmp_path)
+    _reports(scene, "pending", "queued")
+    scene.record.current, scene.record.lose = False, True
+    scene.lost = ["POST"]
+    _reports(scene, "pending", "running", "unreachable")
+    _reports(scene, "pending", "running", AWAITED)
+    scene.time += GIVEN_UP_S
+    _reports(scene, "success", "passed")
+    assert scene.runs(UNIT) == [("success", "passed"), ("in_progress", "running")]
+    scene.record.lose = False
+    _arrives(scene, 2)
+    _tidied(scene)
+    assert (scene.created(), scene.runs(UNIT)) == (2, [("success", "passed")] * 2)
+
+
+def test_the_hub_hears_what_was_sent_and_not_what_it_would_be_now(tmp_path: Path) -> None:
+    """Between two checks the aggregate runs on. GitHub lost its run, and the answer to the next one is lost: asked now,
+    without a run, the same words would say `queued`, and the run would never be found."""
+    scene = Scene(tmp_path)
+    between = "0 of 2 running, 1 queued, 1 passed"
+    _reports(scene, "pending", "1 of 2 running, 1 queued", name=ALL)
+    scene.double.faults["check_run"] = [(404, {})]
+    scene.lost = ["POST"]
+    _reports(scene, "pending", between, "unreachable", name=ALL)
+    scene.start()
+    scene.time += 10
+    _reports(scene, "pending", between, name=ALL)
+    assert scene.record.decided[-1] == ("adopt", None)
+    assert (scene.created(), scene.runs(ALL)[-1]) == (2, ("in_progress", between))
+
+
+def test_nothing_is_created_beside_an_open_creation_without_the_word_of_the_hub(tmp_path: Path) -> None:
+    """The unchanged report and a later phase, right after the day and beyond: the controller asks, and only `create`
+    sends. Red on the old state: `done` cleared the creation, and a later phase after `stop` got one of its own by a
+    rule of the controller."""
+    scene = Scene(tmp_path)
+    scene.record.current = False
+    scene.double.faults["check_runs"] = [(502, {})] * 100
+    _reports(scene, "pending", "queued", "server_error")
+    _reports(scene, "pending", "queued", AWAITED)
+    scene.time += GIVEN_UP_S
+    _reports(scene, "pending", "queued", "server_error")
+    for wait, decided in ((10, "wait"), (GIVEN_UP_S, "stop"), (LATE_S, "done"), (3 * LATE_S, "done")):
+        scene.time += wait
+        _reports(scene, "pending", "queued", AWAITED)
+        assert (scene.created(), scene.record.decided[-1][0]) == (2, decided)
+    scene.start()
+    _reports(scene, "pending", "queued", AWAITED)
+    assert scene.created() == 2
+    scene.record.down = True
+    scene.time += 20
+    _reports(scene, "pending", "running", AWAITED)
+    assert scene.created() == 2  # the hub did not say what the later phase does to the open creation
+    scene.record.down = False
+    scene.time += 20
+    _reports(scene, "pending", "running", "server_error")
+    assert (scene.created(), scene.record.decided[-1]) == (3, ("create", "unproven"))
+    scene.time += 2 * LATE_S
+    _reports(scene, "pending", "running", AWAITED)
+    assert scene.created() == 3
+    [row] = scene.record.rows.values()
+    assert (row.attempts, row.unproven) == (3, ("queued", "in_progress"))
+
+
+@pytest.mark.parametrize(("waits", "decided"), [(True, "wait"), (False, "stop")])
+def test_a_creation_nothing_settles_is_forgotten_with_its_commit(tmp_path: Path, waits: bool, decided: str) -> None:
+    """The commit has no pull request any more. With a run that waits (`waits`) that one is ended, and only the run of
+    the lost creation is looked for; without one the creation keeps its place until the hub's day is over."""
+    scene = Scene(tmp_path)
+    scene.record.current = False
+    if waits:
+        scene.poll()
+    scene.double.faults["check_runs"] = [(502, {})] * 100
+    if not waits:
+        scene.poll()
+    scene.tick(poll=False)  # "running" is asked for and gets no answer
+    scene.open = []
+    for _ in range(4):
+        scene.ticks(GIVEN_UP_S)
+    created = scene.created()
+    assert set(scene.record.decided[-3:]) == {(decided, None)}
+    assert scene.app.runs.places != {}
+    scene.tick(after=LATE_S)
+    for _ in range(3):
+        scene.tick()
+    assert (scene.created(), scene.app.runs.places, scene.unfinished()) == (created, {}, [])
+
+
+def test_an_older_file_goes_on_with_the_number_of_the_hub(tmp_path: Path) -> None:
+    """The spool of before the second attempt is put back. Red on the old state: the hub answered the spent grant again,
+    so the report was sent a third time."""
+    scene = Scene(tmp_path)
+    scene.record.current = False
+    scene.double.faults["check_runs"] = [(502, {})] * 100
+    _reports(scene, "pending", "queued", "server_error")
+    before = scene.book.read_text(encoding="utf-8")
+    _reports(scene, "pending", "queued", AWAITED)
+    scene.time += GIVEN_UP_S
+    _reports(scene, "pending", "queued", "server_error")
+    scene.time += 10
+    _reports(scene, "pending", "queued", AWAITED)
+    scene.book.write_text(before, encoding="utf-8")
+    scene.start()
+    _reports(scene, "pending", "queued", AWAITED)
+    scene.time += GIVEN_UP_S
+    _reports(scene, "pending", "queued", AWAITED)
+    assert scene.created() == 2
+    [place] = scene.app.runs.places.values()
+    assert place.asked is not None
+    assert (place.asked.attempts, place.asked.sent) == (2, None)
+    scene.record.current = True
+    scene.double.faults.clear()
+    scene.time += 10
+    _reports(scene, "pending", "queued")  # the proof goes on from there
+    assert (scene.created(), scene.runs(UNIT)) == (3, [("queued", "queued")])
+
+
+@pytest.mark.parametrize("closed", [False, True])
+@pytest.mark.parametrize("why", ["served", "foreign"])
+def test_the_hub_lets_the_report_go_out_as_a_status(tmp_path: Path, why: str, closed: bool) -> None:
+    """The device does not serve the repository for the hub, or the file names another creation: waiting changes
+    nothing, and the hub says so. Red on the first state: the controller waited on that commit for good."""
+    scene = Scene(tmp_path)
+    scene.double.faults["check_runs"] = [(502, {})] * 3
+    scene.poll()
+    setattr(scene.record, why, why == "foreign")
+    scene.tick()
+    scene.finish()
+    scene.tick()
+    assert (scene.created(), scene.double.check_runs) == (3, {})
+    assert [scene.statuses(name)[-1] for name in (UNIT, LINT, ALL)] == ["success"] * 3
+    assert f"ci.check_run_as_status context={UNIT} state=success" in scene.logs
+    posted = len(scene.double.statuses)
+    if closed:
+        scene.open = []
+    for _ in range(5):
+        scene.tick()
+    assert (scene.created(), len(scene.double.statuses)) == (3, posted)
+    if closed:
+        assert scene.app.runs.places == {}
+        return
+    setattr(scene.record, why, why == "served")  # the hub decides again
+    scene.ticks(2 * SETTLED_S)
+    assert [scene.runs(name)[-1][0] for name in (UNIT, LINT, ALL)] == ["success"] * 3
+
+
+@pytest.mark.parametrize("why", ["served", "foreign"])
+def test_the_run_that_waits_ends_with_the_result_beside_the_status(tmp_path: Path, why: str) -> None:
+    """The check run `queued` stands at GitHub, the creation of the one that runs is lost, and the hub answers `status`:
+    the waiting one says every phase and ends with the result. Red on the old state: it stayed `queued` for as long as
+    the hub did not decide."""
+    scene = Scene(tmp_path)
+    scene.poll()
+    scene.double.faults["check_runs"] = [(502, {})] * 3
+    scene.tick(poll=False)
+    setattr(scene.record, why, why == "foreign")
+    scene.tick()
+    assert scene.runs(UNIT) == [("in_progress", "running")]
+    scene.finish()
+    scene.tick()
+    assert scene.unfinished() == []
+    assert (scene.created(), len(scene.double.check_runs)) == (6, 3)
+    for name in (UNIT, LINT, ALL):
+        assert (scene.runs(name)[-1][0], scene.statuses(name)[-1]) == ("success", "success")
+    writes = len(scene.double.run_writes)
+    scene.ticks(30)
+    assert len(scene.double.run_writes) == writes
+
+
+def test_an_end_github_does_not_take_beside_the_status_is_sent_again(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.poll()
+    scene.double.faults["check_runs"] = [(502, {})] * 3
+    scene.tick(poll=False)
+    scene.record.served = False
+    scene.finish()
+    scene.double.faults["check_run"] = [(500, {})] * 100
+    scene.tick()
+    assert [scene.statuses(name)[-1] for name in (UNIT, LINT, ALL)] == ["success"] * 3
+    assert len(scene.unfinished()) == 3
+    scene.double.faults.clear()
+    scene.ticks(20)
+    assert scene.unfinished() == []
+
+
+def test_a_run_whose_answer_was_lost_ends_once_the_hub_decides_again(tmp_path: Path) -> None:
+    """GitHub made the runs while the hub did not decide for the device: the result is a status meanwhile, and the runs
+    end with it as soon as the hub names them."""
+    scene = Scene(tmp_path)
+    scene.lost = ["POST"] * 3
+    scene.record.served = False
+    scene.poll()
+    scene.tick()
+    scene.finish()
+    scene.tick()
+    assert [scene.statuses(name)[-1] for name in (UNIT, LINT, ALL)] == ["success"] * 3
+    assert len(scene.unfinished()) == 3
+    scene.record.served = True
+    scene.ticks(20)
+    assert (scene.unfinished(), len(scene.double.check_runs)) == ([], 3)
+    assert {scene.runs(name)[-1][0] for name in (UNIT, LINT, ALL)} == {"success"}
+
+
+@pytest.mark.parametrize("why", ["down", "old"])
+def test_a_refusal_without_a_decision_turns_no_report_into_a_status(tmp_path: Path, why: str) -> None:
+    """KONZEPT E-76: neither what the hub refuses nor what GitHub refuses is a rule for the device. It asks again."""
+    scene = Scene(tmp_path, pull_requests="write", contents="read", statuses="write")
+    setattr(scene.record, why, True)
+    scene.tick()
+    scene.ticks(60)
+    assert (scene.double.statuses, scene.double.check_runs) == ([], {})
+    setattr(scene.record, why, False)
+    scene.ticks(20)
+    assert scene.statuses(UNIT)[-1] == "pending"
+    assert {"name": UNIT, "report": "in_progress"} in scene.record.without
+
+
+def _asks(scene: Scene, state: str, text: str) -> None:
+    """The report of `unit` while the hub's answer gets lost."""
+    scene.record.unheard = 1
+    _reports(scene, state, text, AWAITED)
+
+
+def test_a_grant_for_one_report_is_never_used_for_another(tmp_path: Path) -> None:
+    """The grant for `queued` is kept and its answer lost; by then the check passed. The grant goes over to `success`,
+    and once that is sent there is none left. Red on the old state: `success` went out with the grant for `queued`, and
+    a second time with one of its own."""
+    scene = Scene(tmp_path)
+    scene.record.current = False
+    scene.double.faults["check_runs"] = [(502, {})] * 100
+    _reports(scene, "pending", "queued", "server_error")
+    _reports(scene, "pending", "queued", AWAITED)
+    scene.time += GIVEN_UP_S
+    _asks(scene, "pending", "queued")
+    [row] = scene.record.rows.values()
+    assert (row.granted, row.unproven) == (2, ("queued",))
+    _reports(scene, "success", "passed", "server_error")  # at once: the answer lost was one for `queued`
+    [row] = scene.record.rows.values()
+    assert (scene.created(), row.unproven) == (2, ("success",))
+    for _ in range(4):
+        scene.time += GIVEN_UP_S
+        _reports(scene, "success", "passed", AWAITED)
+    [row] = scene.record.rows.values()
+    assert (scene.created(), row.attempts, row.unproven) == (2, 2, ("success",))
+
+
+def test_a_kept_answer_decides_nothing_for_another_report(tmp_path: Path) -> None:
+    """The answer for `queued` is a few seconds old when the check passes: the hub is asked again before anything goes
+    out."""
+    scene = Scene(tmp_path)
+    scene.double.faults["check_runs"] = [(502, {})]
+    _reports(scene, "pending", "queued", "server_error")
+    _reports(scene, "pending", "queued", AWAITED)
+    asked = len(scene.record.asked)
+    _reports(scene, "pending", "queued", AWAITED)
+    assert len(scene.record.asked) == asked  # the same question within `ASK_S`
+    scene.time += 1
+    _reports(scene, "success", "passed", AWAITED)
+    assert len(scene.record.asked) == asked + 1
+
+
+@pytest.mark.parametrize("state", ["success", "failure"])
+def test_an_older_file_takes_up_the_ended_run_of_the_newest_attempt(tmp_path: Path, state: str) -> None:
+    """The spool of before the second attempt is put back, and that one did make the run with the result. The hub's
+    number comes first, then its run, and nothing is created beside it. Red on the old state: the older file got the
+    run at once, did not know what was sent, and sent the same result a second time."""
+    scene = Scene(tmp_path)
+    scene.record.current = False
+    scene.double.faults["check_runs"] = [(502, {})]
+    _reports(scene, state, "ended", "server_error")
+    before = scene.book.read_text(encoding="utf-8")
+    _reports(scene, state, "ended", AWAITED)
+    scene.time += GIVEN_UP_S
+    scene.lost = ["POST"]
+    scene.record.delay = 30.0
+    _reports(scene, state, "ended", "unreachable")
+    scene.time += 10
+    _reports(scene, state, "ended", AWAITED)
+    scene.book.write_text(before, encoding="utf-8")
+    scene.start()
+    scene.time += 30
+    _reports(scene, state, "ended", AWAITED)
+    assert scene.record.decided[-1] == ("wait", None)
+    _reports(scene, state, "ended")
+    assert scene.record.decided[-1] == ("adopt", None)
+    assert (scene.created(), scene.runs(UNIT)) == (2, [(state, "ended")])
+
+
+def test_a_grant_whose_answer_is_lost_is_the_same_grant(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.record.current = False
+    scene.double.faults["check_runs"] = [(502, {})] * 3
+    scene.poll()
+    scene.ticks(GIVEN_UP_S - 20)
+    assert scene.created() == 3
+    scene.record.unheard = 4  # the hub kept the grant, and its answer did not arrive
+    scene.ticks(40)
+    scene.start()
+    scene.ticks(40)
+    assert scene.created() == 6
+    assert set(scene.record.decided) >= {("create", "unproven")}
+    assert {row.granted for row in scene.record.rows.values()} == {2}
+
+
+def test_a_creation_is_repeated_only_once_the_book_says_so(tmp_path: Path) -> None:
+    """The hub counts by the attempts the controller names: one the book does not know would be sent twice after a
+    restart."""
+    scene = Scene(tmp_path)
+    scene.double.faults["check_runs"] = [(502, {})] * 3
+    scene.poll()
+    folder = scene.app.runs.path
+    scene.app.runs.path = tmp_path / "gone" / FILE
+    scene.ticks(2 * SETTLED_S)
+    assert (scene.created(), scene.double.check_runs) == (3, {})
+    scene.app.runs.path = folder
+    scene.ticks(20)
+    assert (scene.created(), len(scene.double.check_runs)) == (6, 3)
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("reports", ["check_runs", "both"])
+def test_the_first_creation_waits_for_its_note_as_well(tmp_path: Path, reports: str, restart: bool) -> None:
+    """The file cannot be written, and GitHub's answer would be lost. Red on the old state: the run was asked for all
+    the same, and after the restart nobody knew of it, so it was made a second time."""
+    scene = Scene(tmp_path, reports)
+    folder = scene.app.runs.path
+    scene.app.runs.path = tmp_path / "gone" / FILE
+    scene.lost = ["POST"]
+    _reports(scene, "pending", "queued", AWAITED if reports == "check_runs" else None)
+    assert (scene.created(), scene.logs[-1]) == (0, "ci.check_runs_unwritable error=FileNotFoundError")
+    scene.lost = []
+    if restart:
+        scene.start(reports)
+    else:
+        scene.app.runs.path = folder
+    scene.time += 10
+    _reports(scene, "pending", "queued")
+    assert (scene.created(), scene.runs(UNIT)) == (1, [("queued", "queued")])
+
+
+def test_a_run_that_stands_ends_also_while_the_book_cannot_be_written(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    _reports(scene, "pending", "running")
+    scene.app.runs.path = tmp_path / "gone" / FILE
+    _reports(scene, "success", "passed")
+    assert scene.runs(UNIT) == [("success", "passed")]
 
 
 def test_an_older_result_never_stands_for_the_one_that_was_sent(tmp_path: Path) -> None:
     """The book is lost, an earlier start had `unit` pass, and the creation of its failure gets no answer: the green run
-    in the hub's record is not the one that was sent, neither by its time nor by its result."""
+    in the hub's record is not the one that was sent, so it settles nothing before the proof does. Red on the old
+    state: the green run was taken up, and the failure was sent again at once although the first may have arrived."""
     scene = Scene(tmp_path)
     repository = scene.control.config.repositories[0]
 
@@ -590,7 +1101,11 @@ def test_an_older_result_never_stands_for_the_one_that_was_sent(tmp_path: Path) 
     with pytest.raises(GitHubUnavailable):
         report("failure")
     scene.time += 20
-    report("failure")  # the record names the green one, younger than `SKEW_S`: it is no failure, so another run says it
+    with pytest.raises(GitHubUnavailable):
+        report("failure")  # the hub names the green one, younger than its `SKEW`: it is no failure
+    assert scene.created() == 2
+    scene.time += SETTLED_S
+    report("failure")
     assert scene.runs(UNIT) == [("success", "success"), ("failure", "failure")]
 
 
@@ -606,13 +1121,13 @@ def test_a_report_in_both_forms_is_not_repeated_while_the_hub_is_awaited(tmp_pat
     assert len(scene.unfinished()) == 3
 
 
-def test_a_book_from_before_the_time_was_kept_waits_from_now_on(tmp_path: Path) -> None:
+def test_a_book_from_before_the_hub_decided_waits_from_now_on(tmp_path: Path) -> None:
     scene = Scene(tmp_path)
     scene.double.faults["check_runs"] = [(502, {})] * 3
     scene.poll()
     data = json.loads(scene.book.read_text(encoding="utf-8"))
     for entry in data["places"]:
-        del entry["asked_at"], entry["sent"]
+        entry["asked"] = True
     scene.book.write_text(json.dumps(data), encoding="utf-8")
     scene.time += SETTLED_S
     scene.start()
@@ -706,6 +1221,324 @@ def test_a_right_taken_away_while_a_check_runs_loses_no_result_and_leaves_no_run
     scene.tick()
     assert scene.unfinished() == []
     assert {scene.runs(name)[-1][0] for name in (UNIT, LINT, ALL)} == {"success"}
+
+
+@pytest.mark.parametrize("why", ["down", "old"])
+@pytest.mark.parametrize("reports", ["check_runs", "both"])
+def test_a_refused_creation_is_not_repeated_before_the_hub_answers(tmp_path: Path, reports: str, why: str) -> None:
+    """GitHub answered `403` once for each name and the hub says nothing: over new phases and a restart the hub is asked
+    and GitHub is not. Red on the old state: every tick sent the refused creation again."""
+    scene = Scene(tmp_path, reports, pull_requests="write", contents="read", statuses="write")
+    setattr(scene.record, why, True)
+    scene.tick()
+    asked = len(scene.record.asked)
+    scene.ticks(60)
+    assert scene.created() == 3
+    if reports == "check_runs":
+        assert len(scene.record.asked) >= asked + 6
+    scene.start(reports)
+    scene.ticks(60)
+    scene.finish()
+    scene.ticks(60)
+    assert (scene.created(), scene.double.check_runs) == (3, {})
+    setattr(scene.record, why, False)
+    scene.double.installations[11].permissions["checks"] = "write"
+    scene.ticks(20)
+    for name in (UNIT, LINT, ALL):  # the right is back as well: a check run again, and in both forms a status already
+        assert scene.runs(name)[-1][0] == "success"
+        assert reports == "check_runs" or scene.statuses(name)[-1] == "success"
+    assert scene.unfinished() == []
+
+
+@pytest.mark.parametrize("reports", ["both", "statuses"])
+def test_a_last_report_the_hub_held_back_becomes_a_check_run_beside_its_status(tmp_path: Path, reports: str) -> None:
+    """GitHub refused one creation, the right is back, and the hub is silent for the last report alone. Red on the old
+    state: the red run of the start before stayed the newest one beside the green status."""
+    scene = Scene(tmp_path)
+    _reports(scene, "failure", "failed")
+    scene.start(reports)
+    repository = scene.control.config.repositories[0]
+    scene.double.faults["check_runs"] = [(403, {})]
+    _reports(scene, "pending", "queued")
+    scene.record.down = True
+    _reports(scene, "success", "passed")
+    for _ in range(3):
+        scene.time += 10
+        asyncio.run(scene.app.tidy_runs(repository, {SHA}))
+    assert (scene.runs(UNIT), scene.statuses(UNIT)[-1]) == ([("failure", "failed")], "success")
+    scene.start(reports)
+    scene.record.down = False
+    for _ in range(3):
+        scene.time += 10
+        asyncio.run(scene.app.tidy_runs(repository, {SHA}))
+    assert scene.runs(UNIT) == [("failure", "failed"), ("success", "passed")]
+    assert scene.created() == 3
+    assert scene.record.without == [{"name": UNIT, "report": "queued"}]
+
+
+def test_the_same_conclusion_with_a_new_text_becomes_a_check_run_beside_its_status(tmp_path: Path) -> None:
+    """Red on the old state: the hub's answer about the refused `success` was taken for the next one, which then never
+    became a check run."""
+    scene = Scene(tmp_path, "both")
+    scene.double.faults["check_runs"] = [(403, {})]
+    _reports(scene, "success", "passed")
+    scene.time += 10
+    _reports(scene, "success", "passed again")
+    assert scene.runs(UNIT) == [("success", "passed again")]
+    assert scene.statuses(UNIT) == ["success", "success"]
+
+
+def test_an_owed_check_run_github_refuses_is_not_sent_with_every_poll(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, "both", pull_requests="write", contents="read", statuses="write")
+    _reports(scene, "pending", "queued")
+    scene.record.down = True
+    _reports(scene, "success", "passed")
+    scene.record.down = False
+    for _ in range(6):
+        scene.time += 10
+        asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], {SHA}))
+    assert scene.created() == 2
+
+
+def test_an_owed_check_run_of_a_commit_nobody_follows_is_forgotten(tmp_path: Path) -> None:
+    """The hub answers again before the poll, so only that nobody follows the commit keeps the check run from it."""
+    scene = Scene(tmp_path, "both")
+    scene.double.faults["check_runs"] = [(403, {})]
+    _reports(scene, "pending", "queued")
+    scene.record.down = True
+    _reports(scene, "success", "passed")
+    scene.record.down = False
+    scene.time += 10
+    asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], set()))
+    assert (scene.app.runs.places, scene.created()) == ({}, 1)
+
+
+def test_a_full_book_keeps_a_place_that_owes_a_check_run() -> None:
+    book = Book(kept=1)
+    book.place((REPO, SHA, UNIT)).owed = True
+    book.place((REPO, SHA, LINT))
+    book.place((REPO, SHA, ALL))
+    assert list(book.places) == [(REPO, SHA, UNIT), (REPO, SHA, ALL)]
+
+
+def test_a_refused_end_is_not_repeated_before_the_hub_answers(tmp_path: Path) -> None:
+    """The right is taken away while the checks run, and the hub is away as well: one refused end for each name, and the
+    result arrives in both forms once the hub answers."""
+    scene = Scene(tmp_path)
+    scene.tick()
+    del scene.double.installations[11].permissions["checks"]
+    scene.record.down = True
+    before = scene.ends()
+    scene.finish()
+    scene.ticks(60)
+    scene.start()
+    scene.ticks(60)
+    scene.finish()  # a result nobody heard of is gone with the restart: the checks ran again
+    scene.ticks(60)
+    assert scene.ends() == before + 3
+    assert [scene.statuses(name) for name in (UNIT, LINT, ALL)] == [[]] * 3
+    scene.double.installations[11].permissions["checks"] = "write"
+    scene.record.down = False
+    scene.ticks(20)
+    assert scene.unfinished() == []
+    assert {scene.runs(name)[-1][0] for name in (UNIT, LINT, ALL)} == {"success"}
+
+
+def test_the_refused_end_of_an_earlier_run_waits_for_the_hub_as_well(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    repository = scene.control.config.repositories[0]
+    _reports(scene, "pending", "queued")
+    scene.double.faults["check_run"] = [(403, {})]
+    _reports(scene, "pending", "running")
+    scene.record.down = True
+    for _ in range(4):
+        scene.time += 10
+        asyncio.run(scene.app.tidy_runs(repository, {SHA}))
+    assert scene.runs(UNIT) == [("queued", "queued"), ("in_progress", "running")]
+    scene.record.down = False
+    scene.time += 10
+    asyncio.run(scene.app.tidy_runs(repository, {SHA}))
+    assert scene.runs(UNIT) == [("cancelled", REPLACED), ("in_progress", "running")]
+    assert scene.record.without == [{"name": UNIT, "report": "cancelled"}]
+
+
+def test_the_answer_about_a_refused_end_is_none_about_the_next_report(tmp_path: Path) -> None:
+    """The end of the first run was refused, and the check ends in an error, `cancelled` as well. Red on the old state:
+    a red status was posted and the run stayed unfinished for a poll."""
+    scene = Scene(tmp_path)
+    _reports(scene, "pending", "queued")
+    scene.double.faults["check_run"] = [(403, {})]
+    _reports(scene, "pending", "running")
+    scene.time += 10
+    _reports(scene, "error", "the machine is gone")
+    assert scene.runs(UNIT) == [("queued", "queued"), ("cancelled", "the machine is gone")]
+    asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], {SHA}))
+    assert scene.runs(UNIT) == [("cancelled", REPLACED), ("cancelled", "the machine is gone")]
+    assert scene.statuses(UNIT) == []
+    assert scene.record.without == [{"name": UNIT, "report": "cancelled"}]
+
+
+def test_a_refused_run_beside_a_status_waits_for_the_hub_as_well(tmp_path: Path) -> None:
+    """The hub answers `status` about the lost creation, and GitHub refuses the unfinished run its result: the hub hears
+    of each refusal before the next write. Red on the old state: every poll wrote again and named none."""
+    scene = Scene(tmp_path)
+    repository = scene.control.config.repositories[0]
+    _reports(scene, "pending", "queued")
+    scene.record.foreign = True
+    scene.double.faults["check_runs"] = [(502, {})]
+    _reports(scene, "pending", "running", "server_error")
+    scene.double.faults["check_run"] = [(403, {})] * 2
+    scene.time += 10
+    _reports(scene, "success", "passed")
+    assert (scene.ends(), scene.statuses(UNIT), scene.record.without) == (1, ["success"], [])
+    scene.time += 10
+    asyncio.run(scene.app.tidy_runs(repository, {SHA}))
+    assert (scene.ends(), scene.record.without) == (2, [{"name": UNIT, "report": "success"}])
+    scene.record.down = True
+    for _ in range(4):
+        scene.time += 10
+        asyncio.run(scene.app.tidy_runs(repository, {SHA}))
+    assert scene.ends() == 2
+    scene.record.down = False
+    scene.time += 10
+    asyncio.run(scene.app.tidy_runs(repository, {SHA}))
+    assert scene.record.without == [{"name": UNIT, "report": "success"}] * 2
+    assert scene.runs(UNIT) == [("success", "passed")]
+
+
+def test_after_an_adopted_run_a_refused_end_holds_the_report_for_the_hub(tmp_path: Path) -> None:
+    """Red on the old state: the result was written right after the refused end of the earlier run."""
+    scene = Scene(tmp_path)
+    _reports(scene, "pending", "queued")
+    scene.lost = ["POST"]
+    _reports(scene, "pending", "running", "unreachable")
+    scene.double.faults["check_run"] = [(403, {})]
+    scene.time += 10
+    _reports(scene, "success", "passed", AWAITED)
+    assert scene.record.decided[-1][0] == "adopt"
+    scene.record.down = True
+    scene.time += 10
+    _reports(scene, "success", "passed", AWAITED)
+    assert (scene.ends(), scene.runs(UNIT)) == (1, [("queued", "queued"), ("in_progress", "running")])
+    scene.record.down = False
+    scene.time += 10
+    _reports(scene, "success", "passed")
+    asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], {SHA}))
+    assert scene.record.without == [{"name": UNIT, "report": "cancelled"}]
+    assert scene.runs(UNIT) == [("cancelled", REPLACED), ("success", "passed")]
+
+
+def test_ends_github_keeps_refusing_hold_no_granted_creation_back(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    _reports(scene, "pending", "queued")
+    scene.double.faults["check_run"] = [(403, {})] * 100
+    _reports(scene, "pending", "running")  # the end of the first run is refused from now on
+    scene.double.faults["check_runs"] = [(502, {})]
+    scene.time += 10
+    _reports(scene, "pending", "queued", "server_error")
+    scene.time += 20
+    _reports(scene, "pending", "queued", AWAITED)
+    scene.time += SETTLED_S
+    _reports(scene, "pending", "queued")
+    assert scene.created() == 4
+    assert scene.runs(UNIT)[-1] == ("queued", "queued")
+
+
+def test_every_refused_write_is_followed_by_a_question_of_its_own(tmp_path: Path) -> None:
+    """A report every 2 s where the right is missing: an answer from before a refusal never clears it. Red on the old
+    state: five creations went out on one answer."""
+    scene = Scene(tmp_path, pull_requests="write", contents="read", statuses="write")
+    for count in range(1, 7):
+        scene.time += 2
+        _reports(scene, "pending", "queued")
+        assert (scene.created(), len(scene.record.without)) == (count, count)
+
+
+@pytest.mark.parametrize("reports", ["check_runs", "both"])
+def test_a_silent_hub_is_asked_once_in_ten_seconds_for_each_refused_name(tmp_path: Path, reports: str) -> None:
+    """Three refused ends, a tick every 5 s. Red on the old state: one answer was kept for the whole commit, so the
+    names drove each other's out and each was asked about several times a tick."""
+    scene = Scene(tmp_path, reports)
+    scene.tick()
+    del scene.double.installations[11].permissions["checks"]
+    scene.record.down = True
+    scene.finish()
+    scene.tick()
+    scene.tick()
+    asked = len(scene.record.asked)
+    for _ in range(6):
+        scene.tick(after=5.0)
+    assert len(scene.record.asked) == asked + 3 * 3
+
+
+def test_the_refused_report_outlives_a_restart_and_an_unknown_one_does_not() -> None:
+    key = (REPO, SHA, UNIT)
+    for refused in (OLDER_END, "success"):
+        place = Place(word=Word("success", "passed"), refused=refused, owed=True)
+        entry = json.loads(json.dumps(place.entry(key)))
+        assert place_of(entry) == (key, place)
+    others: tuple[object, ...] = ("passed", 1, [], None)
+    for other in others:
+        found = place_of({**entry, "refused": other})
+        assert found is not None
+        assert found[1].refused is None
+
+
+def test_the_newest_run_of_the_name_takes_the_report_beside_a_status(tmp_path: Path) -> None:
+    """The file is lost, so the hub's record names a run older than the one this start made. Red on the old state: the
+    older one took the report, and the newest run of the name was ended without it."""
+    scene = Scene(tmp_path)
+    repository = scene.control.config.repositories[0]
+    _reports(scene, "pending", "queued")
+    scene.book.unlink()
+    scene.start()
+    _reports(scene, "pending", "running")
+    scene.record.foreign = True
+    scene.double.faults["check_runs"] = [(502, {})]
+    _reports(scene, "pending", "queued", "server_error")
+    _reports(scene, "pending", "queued")
+    assert scene.runs(UNIT) == [("queued", "queued"), ("queued", "queued")]
+    scene.time += 10
+    _reports(scene, "success", "passed")
+    asyncio.run(scene.app.tidy_runs(repository, {SHA}))
+    assert scene.runs(UNIT) == [("cancelled", REPLACED), ("success", "passed")]
+
+
+def test_a_newer_run_of_a_lost_creation_takes_the_report_beside_a_status(tmp_path: Path) -> None:
+    """GitHub made the run whose answer was lost, and the hub answers `status`: that one, newer than the run the
+    controller knows, gets the result, and the known one is ended."""
+    scene = Scene(tmp_path)
+    _reports(scene, "pending", "queued")
+    scene.lost = ["POST"]
+    _reports(scene, "pending", "running", "unreachable")
+    scene.record.foreign = True
+    scene.time += 10
+    _reports(scene, "success", "passed")
+    assert scene.runs(UNIT) == [("queued", "queued"), ("success", "passed")]
+    asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], {SHA}))
+    assert scene.runs(UNIT) == [("cancelled", REPLACED), ("success", "passed")]
+    assert (scene.created(), scene.statuses(UNIT)) == (2, ["success"])
+
+
+def test_a_run_github_lost_is_not_taken_up_again_from_the_record(tmp_path: Path) -> None:
+    """GitHub does not know the run any more, and the hub's record still names it unfinished. Red on the old state: each
+    report took it up again and sent GitHub another write."""
+    scene = Scene(tmp_path)
+    _reports(scene, "pending", "queued")
+    scene.record.foreign = True
+    scene.double.faults["check_runs"] = [(502, {})]
+    _reports(scene, "pending", "running", "server_error")
+    scene.double.faults["check_run"] = [(404, {})] * 10
+    for state, text in (("pending", "running"), ("success", "passed")):
+        scene.time += 10
+        _reports(scene, state, text)
+    assert len(scene.double.faults["check_run"]) == 9
+    asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], {SHA}))
+    scene.time += 10
+    asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], {SHA}))
+    assert len(scene.double.faults["check_run"]) == 8  # its end, once
+    [place] = scene.app.runs.places.values()
+    assert (place.run, place.older) == (None, [])
 
 
 def test_the_change_to_check_runs_leaves_no_pending_status_on_a_living_head(tmp_path: Path) -> None:
@@ -832,7 +1665,8 @@ def test_both_reports_every_phase_twice_and_reads_no_status(tmp_path: Path) -> N
 def _book(tmp_path: Path, log: Callable[[str], None]) -> Book:
     book = Book.at(tmp_path / FILE, log)
     word = Word("pending", stamped("0123456789ab", "running"), "https://agent.test/t/1")
-    book.places[(REPO, SHA, UNIT)] = Place(word, 4, "in_progress", word, [3], True, word, NOW, NOW - 5)
+    asked = Creation(IDENT, NOW, 2, 3, word, unproven=True, report="in_progress")
+    book.places[(REPO, SHA, UNIT)] = Place(word, 4, "in_progress", word, [3], asked, Creation(IDENT, NOW - 5))
     book.standing[(REPO, SHA)] = {UNIT: word}
     book.save()
     return book
@@ -846,6 +1680,33 @@ def test_the_book_reads_back_what_it_wrote(tmp_path: Path) -> None:
     assert (tmp_path / FILE).stat().st_mode & 0o777 == 0o600
     assert Book.at(tmp_path / "none.json", logs.append).places == {}
     assert logs == []
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        {"asked": True, "asked_at": NOW, "sent": ["pending", "queued", None], "unsure": NOW - 5},
+        {"asked": {"id": "x", "at": NOW, "attempts": 1, "known": 0, "sent": ["pending", "queued", None]}},
+        {"asked": {"id": IDENT, "at": NOW, "attempts": 0, "known": 0, "sent": ["pending", "queued", None]}},
+    ],
+)
+def test_a_creation_the_hub_cannot_know_gets_an_id_of_its_own(written: dict[str, Any]) -> None:
+    """From before the hub decided, or one that does not read: the creation stays known, and the hub waits anew."""
+    found = place_of({"at": [REPO, SHA, UNIT], "run": None, "phase": None, **written})
+    assert found is not None
+    asked, unsure = found[1].asked, found[1].unsure
+    assert asked is not None
+    assert (asked.at, asked.attempts, asked.sent) == (NOW, 1, Word("pending", "queued"))
+    assert asked.id not in ("x", IDENT)
+    assert (None if unsure is None else unsure.at) == (NOW - 5 if "unsure" in written else None)
+
+
+@pytest.mark.parametrize("report", [None, "running", 1, []])
+def test_a_creation_of_an_older_file_names_no_report(report: object) -> None:
+    asked = {**Creation(IDENT, NOW, 2, 3).entry(), "report": report}
+    found = place_of({"at": [REPO, SHA, UNIT], "run": None, "phase": None, "asked": asked})
+    assert found is not None
+    assert found[1].asked == Creation(IDENT, NOW, 2, 3)
 
 
 @pytest.mark.parametrize("text", ["", "[]", '{"places": '])
@@ -880,11 +1741,11 @@ def test_an_entry_that_does_not_fit_is_left_out(tmp_path: Path, change: dict[str
     assert book.standing[(REPO, NEW)] == {}
 
 
-def test_a_book_that_cannot_be_written_stops_no_report(tmp_path: Path) -> None:
+def test_a_book_that_cannot_be_written_says_so(tmp_path: Path) -> None:
     logs: list[str] = []
     book = Book(tmp_path / "gone" / FILE, logs.append)
     book.place((REPO, SHA, UNIT))
-    book.save()
+    assert book.save() is False
     assert logs == ["ci.check_runs_unwritable error=FileNotFoundError"]
     assert Book().path is None
 

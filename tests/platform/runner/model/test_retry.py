@@ -455,10 +455,10 @@ def test_the_hub_orders_how_often_a_refused_login_is_continued(store_dsn: str, m
         child = await child_of(found)
         await failed(found, child, retry.LOGIN_REFUSED)
         assert (await row(found, child) or ())[2] == at(T0 + 42)
-        # the hub stops ordering it while the continuation waits: the time it ordered stays, also under a wait's end
+        # the hub stops ordering it while the continuation waits: the time it ordered stays
         orders_login(found, None)
         async with found.env.pool.connection() as conn:
-            await retry.align(found.kit.session_env, conn, child, T0 + 3600)
+            await retry.align(found.kit.session_env, conn, child, None)
         assert (await row(found, child) or ())[2] == at(T0 + 42)
         found.wall.now = T0 + 42
         await retry.run_once(found.deliverer)
@@ -467,6 +467,83 @@ def test_the_hub_orders_how_often_a_refused_login_is_continued(store_dsn: str, m
         orders_login(found, [42])
         await failed(found, child, retry.LOGIN_REFUSED)
         assert ended == [child]
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("waited_before", [False, True])
+def test_a_continuation_the_hub_orders_no_more_still_waits_for_its_access(store_dsn: str, waited_before: bool) -> None:
+    """Review 2 of #4843: once the hub sent no schedule any more, a continuation that was due ran in the middle of the
+    wait its access order named. It follows that wait and its moves, and has its own time again when the wait is over,
+    also when the order waited already before the schedule went."""
+
+    async def body(found: FKit) -> None:
+        orders_login(found, [42])
+        child = await child_of(found)
+        await failed(found, child, retry.LOGIN_REFUSED)
+        env = found.kit.session_env
+
+        async def due(until: float | None) -> datetime:
+            async with found.env.pool.connection() as conn:
+                await retry.align(env, conn, child, until)
+            due_at: datetime = (await row(found, child) or ())[2]
+            return due_at
+
+        if waited_before:
+            assert await due(T0 + 3600) == at(T0 + 3600)
+        orders_login(found, None)
+        assert await due(T0 + 3600) == at(T0 + 3600)
+        found.wall.now = T0 + 42
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == []  # the access still waits
+        assert await due(T0 + 1800) == at(T0 + 1800)  # the end moves
+        assert await due(T0 + 5) == at(T0 + 42)  # an end before its own time changes nothing
+        assert await due(T0 + 7200) == at(T0 + 7200)
+        assert await due(None) == at(T0 + 42)  # the order waits no more
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.LOGIN_CONTINUATION]
+
+    run(store_dsn, body)
+
+
+def test_a_restarted_daemon_keeps_a_continuation_the_hub_orders_no_more_behind_the_wait(store_dsn: str) -> None:
+    async def body(found: FKit) -> None:
+        orders_login(found, [42])
+        child = await child_of(found)
+        await failed(found, child, retry.LOGIN_REFUSED)
+        env = found.kit.session_env
+        async with found.env.pool.connection() as conn:
+            await retry.align(env, conn, child, T0 + 3600)
+        setattr(env, retry.OWN_TIMES, None)  # the memory of the daemon is gone
+        orders_login(found, None)
+        async with found.env.pool.connection() as conn:
+            await retry.align(env, conn, child, None)
+        assert (await row(found, child) or ())[2] == at(T0 + 3600)
+        found.wall.now = T0 + 3600
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.LOGIN_CONTINUATION]
+
+    run(store_dsn, body)
+
+
+def test_the_own_time_of_an_earlier_failure_never_holds_a_later_one(store_dsn: str) -> None:
+    """The turn is refused again and the hub stops ordering it before the next look at the access order."""
+
+    async def body(found: FKit) -> None:
+        orders_login(found, [42, 42])
+        child = await child_of(found)
+        await failed(found, child, retry.LOGIN_REFUSED)
+        env = found.kit.session_env
+        async with found.env.pool.connection() as conn:
+            await retry.align(env, conn, child, None)
+        found.wall.now = T0 + 42
+        await retry.run_once(found.deliverer)
+        found.wall.now = T0 + 50
+        await failed(found, child, retry.LOGIN_REFUSED)
+        orders_login(found, None)
+        async with found.env.pool.connection() as conn:
+            await retry.align(env, conn, child, None)
+        assert (await row(found, child) or ())[2] == at(T0 + 92)
 
     run(store_dsn, body)
 
@@ -557,6 +634,28 @@ def test_an_undecided_turn_keeps_its_count_and_no_run_continues_it_undecided(
         await retry.run_once(found.deliverer)
         assert (await row(found, child) or ())[2] == at(T0 + LOGIN_WAITS[1])
         assert ended == []
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("observed", [4, None])
+def test_an_undecided_turn_keeps_the_providers_time_until_a_newer_order(store_dsn: str, observed: int | None) -> None:
+    """The provider's `Retry-After` outlasts the first device state: it holds the continuation the hub's schedule gives
+    until an order newer than the refusal's, or than the first one seen after an unknown one, releases it."""
+
+    async def body(found: FKit) -> None:
+        child = await child_of(found)
+        env = found.kit.session_env
+        env.desired = None
+        retry.note(env, child, 7200, observed)
+        await failed(found, child, retry.LOGIN_REFUSED)
+        orders_login(found)
+        await retry.run_once(found.deliverer)
+        assert (await row(found, child) or ())[2] == at(T0 + 7200)
+        for seq, due in ((4, 7200), (5, LOGIN_WAITS[0])):
+            async with found.env.pool.connection() as conn:
+                await retry.align(env, conn, child, None, seq)
+            assert (await row(found, child) or ())[2] == at(T0 + due)
 
     run(store_dsn, body)
 

@@ -4,14 +4,11 @@
 // ADR-1316 work package P2): no device is asked; the hub of these tests keeps no core repository for a fresh
 // organization, so it cannot tie the link to a pull request: the link's state is unknown, and the row says why. The fix
 // of a conflict, its instruction and "Conflicts fixed, branch updated" are covered by the unit tests of `core/pulls` and
-// `ui/pulls`. The history of the open pull requests spans its card below 861 px and is drawn by uPlot above it
-// (ADR-3670).
+// `ui/pulls`. The bars per responsible person need counted pull requests: `volume/open-pulls.spec.ts` measures them.
 import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
-import { expectSpansItsCard } from '../helpers/charts.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
-import { seedOpenHistory } from '../helpers/open-history.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 import { navigateInApp } from '../helpers/onboard.ts';
@@ -169,36 +166,4 @@ test('the view lists the readable workgroups, offers the form only where the use
   await navigateInApp(page, `/o/${'1'.repeat(8)}-0000-7000-8000-${'0'.repeat(12)}/w/${home}/pulls`);
   await expect(page.getByTestId('notfound.page')).toBeVisible();
   await expect(page.getByTestId('pulls.screen')).toHaveCount(0);
-});
-
-test('the history of the open pull requests spans its card below the wide breakpoint and is the uPlot chart above it', async ({
-  page,
-  baseURL,
-}) => {
-  test.setTimeout(120_000);
-  const user = await freshUser(page, baseURL!);
-  // two days of snapshots with a gap and a count between two gaps (a fresh organization has none)
-  seedOpenHistory(user.org);
-  await visit(page, `/o/${user.org}/pulls?person=all&age=all`);
-  const chart = page.getByTestId('open-pulls.history');
-  if (test.info().project.name !== 'devices') {
-    // a phone keeps its own width: the drawing spans its card there (a skipped case would leave the run without a
-    // result, scripts/due_tests.py)
-    await expectSpansItsCard(chart);
-    await expect(chart.getByTestId('monitoring.chart.scale.values')).toHaveText(/^0.+[0-9]+$/);
-    expect(await layoutProblems(page)).toEqual([]);
-    return;
-  }
-  // below 861 px the drawing spans its card with its value range above and its time range below (ADR-3670), on a
-  // phone and on a tablet
-  for (const width of [360, 735]) {
-    await page.setViewportSize({ width, height: 900 });
-    await expectSpansItsCard(chart);
-    await expect(chart.getByTestId('monitoring.chart.scale.values')).toHaveText(/^0.+[0-9]+$/);
-    expect(await layoutProblems(page)).toEqual([]);
-  }
-  // from 861 px uPlot draws it
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await expect(chart.getByTestId('monitoring.chart.sparkline')).toHaveCount(0);
-  await expect(chart.locator('[data-testid="monitoring.chart.canvas"] canvas').first()).toBeVisible();
 });

@@ -14,7 +14,13 @@ ends it: two writes in this order, never the end alone. Until the budget has roo
 
 **Nothing is made twice.** `hub.ci_report` holds a row for each check run, stored before the request goes out
 (`checkrun.SENDING`). A creation without a usable answer, also one a stopped hub had sent, is looked up in the mirror of
-GitHub's deliveries (`_ADOPT`) and sent again only when none arrived within `SETTLED`.
+GitHub's deliveries (`_FIND`), where only one that shows what was sent counts: the same phase and the same conclusion.
+It is sent again only once the mirror proves that it made none, by the one rule that also
+holds for a device's controller (`cireports.missing`): two minutes passed since it was sent (`_SENT`), no stored
+delivery of the repository waits for the projector, and none sent since that creation is lost. Without a proof nothing
+is sent for that name, however long that takes: it keeps what GitHub shows, and the head is looked at again until the
+mirror is whole or the head is over. The other checks of the head go on meanwhile; the aggregate waits with the one
+check, so it never says more than the checks do (`statuses._say`).
 
 **No check run stays unfinished.** What the hub wrote it ends itself: with the result, with a new phase, and when the
 head is over (`statuses.write`). What nobody ends any more is ended by `close` as `cancelled`, never as passed: the
@@ -31,7 +37,7 @@ Each write takes its room from the one budget the hub's writes to GitHub share (
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -44,14 +50,11 @@ from agent_hub.coordinator.writes import RATE_LIMITED
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app import ci_checks, display
+from agent_hub.ghmirror import cireports
 from agent_hub.prflow import live
 from agent_hub.prflow.checkrun import DONE, GONE, SENDING, UNCLEAR, stamp
 
 LOG = logging.getLogger("agent_hub.cicontrol")
-SETTLED = timedelta(minutes=2)
-"""How long the delivery of a creation without an answer is waited for."""
-SKEW = timedelta(minutes=1)
-"""How far GitHub's time of a check run may lie before the hub's own time of its creation."""
 PATIENCE = timedelta(hours=1)
 """How old an unfinished check run is before `close` ends it on the head of an open pull request the hub does not check:
 the hub may take that head yet."""
@@ -61,6 +64,14 @@ PAGE = 100
 """The check runs one pass of `close` reads."""
 _TRIED: dict[int, datetime] = {}
 """The check runs this process closed, until when they are left alone. No fact: after a restart one is closed again."""
+_SENT: dict[UUID, datetime] = {}
+"""When the newest creation of a row (`hub.ci_report`) that got no answer had been sent, by the clock after its request:
+a pass may last, so its own time (`Writes.now`, `Run.asked_at`) lies before that. No fact: a process that did not send
+it counts from when it first saw it, which only waits longer (`_waited`)."""
+SENT_FOR = timedelta(days=1)
+"""How long `_SENT` keeps an entry."""
+UNPROVEN = "unclear:no_delivery"
+"""The mirror neither names the check run of a creation nor proves that there is none."""
 RUNS = (
     "SELECT r.head_id, r.id, r.name, r.n, r.check_run_id, r.phase, r.said, r.asked_at, r.failure, r.ended_at"
     " FROM hub.ci_report r WHERE r.head_id = ANY(%s::uuid[])"
@@ -82,17 +93,24 @@ _KEEP = (
     "UPDATE hub.ci_report SET check_run_id = %(ident)s, phase = %(phase)s, said = %(said)s, ended_at = %(ended)s,"
     " failure = %(failure)s WHERE id = %(id)s"
 )
-_ADOPT = (
-    "SELECT c.id FROM hub.ci_head h JOIN hub.core_repo r ON r.id = h.repo_id"
-    " JOIN hub.gh_repo m ON m.full_name = r.full_name AND m.owner = split_part(r.full_name, '/', 1)"
-    " JOIN hub.gh_check_run c ON c.repository_id = m.id AND c.head_sha = h.head_sha AND c.owner = m.owner"
-    " WHERE h.id = %(head)s AND c.app_id = %(app)s AND c.name = %(name)s AND c.as_of >= %(since)s"
-    " AND c.id > COALESCE((SELECT max(o.check_run_id) FROM hub.ci_report o WHERE o.head_id = h.id"
-    "   AND o.name = c.name), 0)"
-    " AND NOT EXISTS (SELECT 1 FROM hub.ci_report o WHERE o.check_run_id = c.id) ORDER BY c.id DESC LIMIT 1"
+_FIND = (
+    "SELECT (SELECT c.id FROM hub.gh_check_run c WHERE c.repository_id = g.id AND c.head_sha = %(sha)s"
+    "   AND c.owner = g.owner AND c.app_id = %(app)s AND c.name = %(name)s AND c.as_of >= %(since)s"
+    "   AND c.status = %(phase)s AND c.conclusion IS NOT DISTINCT FROM %(conclusion)s::text"
+    "   AND c.id > COALESCE((SELECT max(o.check_run_id) FROM hub.ci_report o WHERE o.head_id = h.id"
+    "     AND o.name = c.name), 0)"
+    "   AND NOT EXISTS (SELECT 1 FROM hub.ci_report o WHERE o.check_run_id = c.id) ORDER BY c.id DESC LIMIT 1),"
+    f" r.coordinated AND r.unlisted_at IS NULL AND NOT g.deleted AND {cireports.WHOLE}, {cireports.LOST_AT}"
+    " FROM hub.ci_head h JOIN hub.core_repo r ON r.id = h.repo_id"
+    " JOIN hub.gh_repo g ON g.full_name = r.full_name AND g.owner = split_part(r.full_name, '/', 1)"
+    " CROSS JOIN hub.gh_position p WHERE h.id = %(head)s AND p.name = 'projector'"
+    " ORDER BY g.deleted, g.as_of DESC LIMIT 1"
 )
-"""The check run an unanswered creation made: the App's newest one of the name on the commit that no row names, younger
-than every one the hub knows there and than the request."""
+"""What the mirror says of an unanswered creation, in one snapshot. The check run it made: the App's newest one of the
+name on the commit that no row names, younger than every one the hub knows there and than the request, and only one in
+the phase and with the conclusion that creation asked for: one a device's controller made right before the hub took
+over would stand for a result it does not show, and the hub would never correct it. Whether the mirror is whole for the
+commit (`cireports.WHOLE`), and when the newest lost delivery was sent (`cireports.LOST_AT`)."""
 _LEFT = (
     "SELECT c.id, r.org_id::text, r.full_name, c.head_sha, c.name FROM hub.gh_check_run c"
     " JOIN hub.gh_repo m ON m.id = c.repository_id AND m.owner = c.owner"
@@ -113,7 +131,7 @@ _LEFT = (
 """The unfinished check runs of a CI controller that nobody ends (module docstring), by the partial index
 `gh_check_run_ci_open`. On the head of an open pull request one counts only once the hub's own aggregate is there, which
 is written after its checks, or after `PATIENCE`."""
-STATEMENTS = (RUNS, _ASK, _ASK_AGAIN, _KEEP, _ADOPT, _LEFT)
+STATEMENTS = (RUNS, _ASK, _ASK_AGAIN, _KEEP, _FIND, _LEFT)
 """`tests/platform/hub/cicontrol/test_checkruns_timing.py` times each."""
 
 
@@ -176,6 +194,11 @@ class Run:
         return self.ident is None and (self.failure or "").startswith(UNCLEAR)
 
     @property
+    def conclusion(self) -> str | None:
+        """How it ended by what it was asked to say (`said`), None while it has not."""
+        return texts.conclusion(self.said.split(" ", 1)[0]) if self.phase == COMPLETED else None
+
+    @property
     def open(self) -> bool:
         """GitHub shows it unfinished."""
         return self.ident is not None and self.phase != COMPLETED
@@ -189,8 +212,10 @@ class Run:
 class Writes:
     """The writes of one pass, each within the shared budget."""
 
-    def __init__(self, context: Any, writer: Any, budget: live.Pace) -> None:
-        self.pool, self.writer, self.budget = context.pool, writer, budget
+    def __init__(self, context: Any, writer: Any, budget: live.Pace, *, read_at: datetime) -> None:
+        """`read_at`: a time before the read the writes stand on."""
+        self.pool, self.writer, self.budget, self.read_at = context.pool, writer, budget, read_at
+        self.clock = context.clock
         self.now: datetime = context.clock()
         self.count = 0
 
@@ -240,8 +265,9 @@ def unseen(words: Words, newest: Run | None) -> datetime | None:
 
     A check run of a check shows the start before its own creation, one that says the check waits shows none. Nor does
     the first one of the aggregate while it waits: a check may have begun between the read of the pass that made it and
-    its creation. The aggregate runs on while one of its checks follows the other, so an unfinished one that runs shows
-    every start, and one that ended every start up to its end."""
+    its creation. A later one of the aggregate that waits was asked for, by its row, before that read (`_create`), so
+    such a start is later than it. The aggregate runs on while one of its checks follows the other, so an unfinished one
+    that runs shows every start, and one that ended every start up to its end."""
     if newest is None or newest.ident is None or (newest.phase == QUEUED and newest.n == 1):
         return min(words.starts, default=None)
     since = newest.asked_at
@@ -317,7 +343,8 @@ def _create(
     again = newest is not None and newest.ident is None
     ident = newest.id if newest is not None and again else UUID(uuid7(int(writes.now.timestamp() * 1000)))
     count = 1 if newest is None else newest.n + (0 if again else 1)
-    asked = writes.now if began is None else max(writes.now, began)  # `unseen` compares the two
+    # `unseen` compares it with the starts: one that says "waits" shows none from after the read it stands on
+    asked = writes.read_at if phase == QUEUED else writes.now if began is None else max(writes.now, began)
     run = Run(ident, words.context, count, None, phase, words.text, asked, SENDING)
     row = {"id": run.id, "head": target.id, "org": target.org, "name": run.name, "n": run.n, "phase": phase}
     row |= {"said": run.said, "now": asked, "failure": SENDING}
@@ -328,32 +355,68 @@ def _create(
     body["head_sha"] = target.sha
     if phase == IN_PROGRESS:
         body["started_at"] = stamp(writes.now if began is None else began)
-    outcome, made = writes.send(target.org, target.repo, None, body)
+    try:
+        outcome, made = writes.send(target.org, target.repo, None, body)
+    finally:
+        _SENT[run.id] = writes.clock()
     if outcome != DONE:
         _keep(writes, run, failure=outcome)
         raise NotShown(outcome)
+    del _SENT[run.id]
     return _keep(writes, replace(run, ident=made))
 
 
+def _waited(writes: Writes, run: Run) -> timedelta:
+    """How long the creation has been waited for at least (`_SENT`)."""
+    for ident in [ident for ident, sent in _SENT.items() if sent <= writes.now - SENT_FOR and ident != run.id]:
+        del _SENT[ident]
+    return writes.now - _SENT.setdefault(run.id, writes.now)
+
+
 def _found(writes: Writes, target: Target, run: Run) -> Run:
-    """The row of a creation without an answer, with the check run it made; without an ID where it made none."""
-    asked = {"head": target.id, "app": display.app()[0], "name": run.name, "since": run.asked_at - SKEW}
+    """The row of a creation without an answer, with the check run it made; without an ID where the mirror proves that
+    it made none. `NotShown` while neither is known, also for a repository the mirror does not hold."""
+    asked = {"head": target.id, "sha": target.sha, "app": display.app()[0], "name": run.name}
+    asked |= {"since": run.asked_at - cireports.SKEW, "phase": run.phase, "conclusion": run.conclusion}
+    asked |= cireports.whole(writes.now)
     with transaction(writes.pool) as connection:
-        row = connection.execute(_ADOPT, asked).fetchone()
-    if row is not None:
-        return _keep(writes, replace(run, ident=int(row[0])))
-    if run.asked_at > writes.now - SETTLED:
-        raise NotShown("unclear:no_delivery")
+        row = connection.execute(_FIND, asked).fetchone()
+    made, whole, lost_at = (None, False, None) if row is None else row
+    waited = _waited(writes, run)
+    if made is not None:
+        del _SENT[run.id]
+        return _keep(writes, replace(run, ident=int(made)))
+    if not cireports.missing(bool(whole), lost_at, sent_at=run.asked_at, waited=waited):
+        raise NotShown(UNPROVEN)
     return replace(run, failure="held:never_arrived")
+
+
+def each(runs: Sequence[Run], act: Callable[[Run], None]) -> NotShown | None:
+    """`act` for every one of `runs`: one whose creation nothing proves anything about (`UNPROVEN`) holds up none of the
+    others, and is answered at the end."""
+    held: NotShown | None = None
+    for run in runs:
+        try:
+            act(run)
+        except NotShown as error:
+            if error.code != UNPROVEN:
+                raise
+            held = error
+    return held
 
 
 def show(writes: Writes, target: Target, words: Words, runs: Sequence[Run], *, create: bool) -> None:
     """Bring the check runs of a name on the head (`runs`, newest first) to `words` and end every older one. Without
-    `create` the head is over, and only what stands there is ended."""
-    current = _found(writes, target, runs[0]) if runs and runs[0].lost else (runs[0] if runs else None)
+    `create` the head is over, and only what stands there is ended: also while nothing is known of the newest one."""
+    older = [run for run in runs[1:] if run.owed]
+    try:
+        current = _found(writes, target, runs[0]) if runs and runs[0].lost else (runs[0] if runs else None)
+    except NotShown:
+        if not create:
+            each(older, lambda run: end(writes, target, run))
+        raise
     phase, conclusion, began = _due(words, current)
     began = began if create else None
-    older = [run for run in runs[1:] if run.owed]
     shown = began is None and _says(current, phase, words)
     if not shown and began is None and current is not None and current.open and phase in (current.phase, COMPLETED):
         shown = _change(writes, target, current, words, phase, conclusion=conclusion)
@@ -368,8 +431,9 @@ def show(writes: Writes, target: Target, words: Words, runs: Sequence[Run], *, c
         older = [current, *older] if current is not None and current.open else older
     elif not shown and current is not None and current.ident is None:
         _keep(writes, replace(current, phase=COMPLETED))
-    for run in older:
-        end(writes, target, run)
+    held = each(older, lambda run: end(writes, target, run))
+    if held is not None:
+        raise held
 
 
 def end(writes: Writes, target: Target, run: Run) -> None:

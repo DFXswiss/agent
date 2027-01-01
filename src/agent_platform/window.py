@@ -75,11 +75,11 @@ from pathlib import Path
 from typing import Any
 from xml.parsers.expat import ExpatError
 
-from agent_platform import screenlink, sessions, tasks, terminal, weblinks, windowfiles
+from agent_platform import refusals, screenlink, sessions, tasks, terminal, weblinks, windowfiles
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import device_keys
-from agent_platform.diagnose import REASONS, chosen_access, resume_stuck, start_stuck, task_next
+from agent_platform.diagnose import REASONS, chosen_access, hub_next, resume_stuck, start_stuck, task_next
 from agent_platform.errors import PlatformError, unanswered
 from agent_platform.orgs import find_org
 from agent_runner.crypto.encoding import parse_time
@@ -569,6 +569,7 @@ def _create(account: Account, local: Local, wg: str, title: str, model: str | No
             if told and error.fields.get("hub_error") == "id_conflict":
                 # an earlier send was still in flight when the lookup answered `not_found`: the task is there
                 if _stored(account, local, task):
+                    refusals.settled(error)  # exactly this task is there
                     return {"task_id": task}
                 raise
             if not unanswered(error):
@@ -576,8 +577,11 @@ def _create(account: Account, local: Local, wg: str, title: str, model: str | No
             if not told:
                 local.say(f"{problem(error)}\n")
                 told = True
+            failure = error
         if _stored(account, local, task):
+            refusals.settled(failure)  # only the answer was lost: the task is there
             return {"task_id": task}
+        refusals.again(failure)
 
 
 def _stored(account: Account, local: Local, task: str) -> bool:
@@ -626,7 +630,9 @@ def named(account: Account, task: str, session: str) -> dict[str, Any]:
     row = sessions.session_row(account, session)["session"]
     if row.get("task_id") != task:
         raise PlatformError("invalid_argument", reason="session_not_in_task")
-    return {key: row.get(key) for key in ("session_id", "state", "running", "device_id", "vm_id")}
+    found = {key: row.get(key) for key in ("session_id", "state", "running", "device_id", "vm_id")}
+    # what the session does, as the hub stored it (ADR-4759; an older hub sends none)
+    return {**found, "meaning": row["meaning"]} if isinstance(row.get("meaning"), dict) else found
 
 
 ENDED_SESSION = (
@@ -664,6 +670,7 @@ class Window:
             self.local.say(line)
             self.shown = line
 
+    @refusals.apart()  # the window says each failure to the person and tries again
     def run(self, answer: dict[str, Any]) -> dict[str, Any]:
         """Attach until the person detaches (module docstring)."""
         while True:
@@ -885,8 +892,14 @@ STATES = {
     "closed": "The task is closed. A prompt opens it again.",
     "idle": "The session finished its turn and waits for the next prompt.",
     "starting": "The session is starting in its work VM.",
+    "unknown": "The session's device does not answer, so nobody can say whether the session still works.",
 }
 WORKS = "The session works."
+PENDING = "Nothing of the task works now: it waits ({reason}) since {since} and goes on by itself."
+PENDING_UNKNOWN = (
+    "Nothing of the task works now: it waits ({reason}) since {since}. Whether it goes on is unknown: the computer it"
+    " depends on does not answer, or the hub has not derived the next step yet."
+)
 WAITS = "The session waits for an answer of a person (in its window, the browser or `agent-platform task answer`)."
 PULL_LACKS = {
     "pull_late_silent": "the hub is late with the review of its pull request and names no reason",
@@ -895,6 +908,8 @@ PULL_LACKS = {
     "pull_late_carry_pending": "the hub is late with the review of its pull request: earlier reviews are not judged",
     "pull_late_light_missing": "the hub is late with the light checks of its pull request",
     "pull_late_review2_unread": "the hub is late with the evaluation of Review 2 of its pull request",
+    "pull_many_rounds": "its pull request had many rounds of defects and repairs and does not converge",
+    "pull_job_again": "the same job of its pull request came again and again without a result",
     "pull_draft": "its pull request is still a draft",
     "pull_conflict": "its pull request has a merge conflict",
     "pull_checks_red": "checks of its pull request failed",
@@ -919,7 +934,19 @@ RECORDS = {
         " model-consent --task {task}), otherwise it goes on by itself when the quota is back."
     ),
     ("needs_decision", "assigned"): "The task waits for the person it is assigned to.",
+    ("needs_decision", "confirmation"): (
+        "A message of the session waits until the person whose account sends it confirms it (`agent-platform vault"
+        " held`, `agent-platform vault decide`). Without a decision within 15 minutes it is not sent."
+    ),
     ("blocked", "quota_wait"): "The session waits for model quota and goes on by itself when the quota is back.",
+    ("blocked", "model_retry"): (
+        "The model provider refused the session's last request; the session waits, and the platform continues its turn"
+        " by itself."
+    ),
+    ("needs_decision", "model_refused"): (
+        "The model provider refused the session's last request and the platform does not continue it by itself: a"
+        " person signs in to the model access again, or a new prompt starts the next turn."
+    ),
     ("blocked", "urgency_hold"): (
         "The session is paused by its task's urgency while its organization's free subscription quota is low; it"
         " goes on by itself once the quota is at the threshold of its urgency or above and the pause has lasted at"
@@ -938,6 +965,33 @@ RECORDS = {
         " and has given up. A prompt continues it."
     ),
     ("done", "unstarted"): "Nobody has started an agent on this task yet; a prompt starts it.",
+    ("blocked", "ended_early"): (
+        "The session ended its last turn or an earlier one with a question, an announced step or open work, and no turn"
+        " finished that work since: the task is not finished; a prompt starts the next turn."
+    ),
+    ("blocked", "end_unchecked"): (
+        "The session finished its turn; whether the work is finished is unknown, because nobody checked whether the"
+        " turn stopped early."
+    ),
+    ("blocked", "result_unread"): (
+        "The session finished its turn while an operation or a subagent was still at work, and has not read that result"
+        " yet; a prompt starts the next turn."
+    ),
+    ("blocked", "pull_missing"): (
+        "The session finished its turn, but it changed a repository and no pull request holds the changes; closing the"
+        " task would lose them."
+    ),
+    ("blocked", "terminal_open"): (
+        "The session finished its turn; a terminal is attached to it, so the hub does not close the task before it is"
+        " detached."
+    ),
+    ("blocked", "files_unsaved"): (
+        "The session finished its turn, but it holds files git does not; closing the task would lose them."
+    ),
+    ("blocked", "files_unknown"): (
+        "The session finished its turn; whether git holds all its files is unknown, because its computer has not said"
+        " so or a subagent is still open, so the hub does not close the task."
+    ),
 }
 """What the hub's attention record of the task (`agent_hub.attention.derive`, the start page's situations) means for
 the person at the window, by category and reason."""
@@ -946,22 +1000,27 @@ CATEGORIES = {
     "blocked": "The task is stuck ({reason}): somebody must push it; the browser shows what.",
 }
 """The words for every other reason of the two categories that need a person."""
+GOES_ON = frozenset({"quota_wait", "urgency_hold", "model_retry", "wake_pending"})
+"""The `blocked` reasons whose words say that the task goes on by itself: nobody knows that while the record's next step
+is `unknown` (KONZEPT E-106, ADR-4783)."""
 
 
 def _record(row: dict[str, Any], record: object) -> str | None:
     """The words of the task's attention record (`RECORDS`, else `CATEGORIES`), None for a record of another task or
-    of a category that needs nobody (`working`, `done`)."""
+    of a category that needs nobody (`working`, `pending`, `unknown`, `done`)."""
     if not isinstance(record, dict) or record.get("task_id") != row.get("task_id"):
         return None
     key = (str(record.get("category")), str(record.get("reason")))
+    if key[0] == "blocked" and key[1] in GOES_ON and record.get("hub_next") == "unknown":
+        return REASONS["task_unknown"]
     found = RECORDS.get(key) or CATEGORIES.get(key[0])
     return None if found is None else found.format(task=row.get("task_id"), reason=key[1])
 
 
-def situation(answer: dict[str, Any], access: str | None = None) -> str:
+def situation(answer: dict[str, Any], access: str | None = None) -> str:  # noqa: PLR0911 - one sentence per situation
     """The task's situation in one plain sentence (state, its reason and the next step, `access` as `diagnose.task_next`
-    takes it); a closed task is closed even
-    when a question was left open; any other one that waits for a person or is stuck says why (`_record`)."""
+    takes it); a closed task is closed even when a question was left open; any other one that waits for a person or is
+    stuck says why (`_record`)."""
     row = answer["task"]
     state = row.get("state")
     if state == "scheduling":
@@ -974,11 +1033,17 @@ def situation(answer: dict[str, Any], access: str | None = None) -> str:
     if said is not None:
         return said
     now = datetime.now(UTC)
-    if start_stuck(answer, now):
-        return f"The session's start is stuck: {REASONS['session_start_stuck']}"
+    slow = start_stuck(answer, now)
+    if slow is not None:
+        return f"The session's start is stuck: {slow['next']}"
     if resume_stuck(answer, now):
         return f"The session's resume is stuck: {REASONS['session_resume_stuck']}"
-    return STATES.get(str(state), WORKS)
+    if state == "pending":
+        words = PENDING_UNKNOWN if hub_next(answer) == "unknown" else PENDING
+        return words.format(reason=row.get("state_reason") or "unknown cause", since=row.get("state_at"))
+    # a resting task may go on by itself, and what nobody knows is said as such (KONZEPT E-106, ADR-4783)
+    stands = {"continues": "task_continues", "unknown": "task_unknown"}.get(str(hub_next(answer)))
+    return REASONS[stands] if stands is not None and state == "idle" else STATES.get(str(state), WORKS)
 
 
 def window_log(account: Account, local: Local, task: str, rounds: int | None = None) -> dict[str, Any]:

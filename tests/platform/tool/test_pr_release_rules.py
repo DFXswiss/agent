@@ -73,28 +73,34 @@ def test_a_named_head_is_passed_on_as_named(tool: Tool, releases: Releases) -> N
 @pytest.mark.parametrize("reason", sorted(set(prrules.TEXTS) - {"right_unread", *personacts.UNPROVEN}))
 def test_every_refusal_of_the_hub_is_a_blocker_with_its_sentence(tool: Tool, releases: Releases, reason: str) -> None:
     releases.steps = [reason]
-    found = tool.run(*ASKED)[1]
+    code, found = tool.run(*ASKED)
     assert (found["outcome"], found["released_at"]) == ("blocked", None)
+    # no success: the release the user asked for did not happen (11-agent-access.md section 8.4)
+    assert (code, found["ok"], found["error"]) == (1, False, "not_done")
+    assert [(item["step"], item["reason"]) for item in found["refused"]] == [("rules_release", reason)]
     assert found["blockers"] == [{"code": reason, "text": prrules.TEXTS[reason]}]
     assert len(releases.sent) == 1
 
 
 def test_a_pull_request_the_hub_does_not_keep_is_never_asked(tool: Tool, releases: Releases) -> None:
-    found = tool.run("pr", "release-rules", "--repo", "DFXswiss/other", "--pr", "42")[1]
+    code, found = tool.run("pr", "release-rules", "--repo", "DFXswiss/other", "--pr", "42")
+    assert (code, found["error"]) == (1, "not_done")
     assert (found["outcome"], [b["code"] for b in found["blockers"]]) == ("blocked", ["not_kept"])
     assert releases.sent == []
 
 
 def test_the_tool_waits_for_the_read_of_the_right_and_ends(tool: Tool, releases: Releases) -> None:
     releases.steps = ["right_unread", "right_unread", ""]
-    assert tool.run(*ASKED)[1]["outcome"] == "released"
+    code, found = tool.run(*ASKED)
+    # the refusals before the release took effect are no missing part of it
+    assert (code, found["outcome"], "refused" in found) == (0, "released", False)
     assert len(releases.sent) == 3
     releases.steps = ["right_unread"]
     assert [b["code"] for b in tool.run(*ASKED)[1]["blockers"]] == ["right_unread"]
 
 
 @pytest.mark.parametrize(
-    ("account", "expected"),
+    ("known", "expected"),
     [
         ((None, False), ("account_unknown", 1)),
         ((object(), False), ("account_unconfirmed", 1)),
@@ -105,10 +111,10 @@ def test_an_account_the_hub_does_not_know_is_named_and_confirmed_first(
     tool: Tool,
     releases: Releases,
     monkeypatch: pytest.MonkeyPatch,
-    account: tuple[object | None, bool],
+    known: tuple[object | None, bool],
     expected: tuple[str | None, int],
 ) -> None:
-    named, proven = account
+    named, proven = known
     outcome, asked = expected
     monkeypatch.setattr(personacts, "name_account", lambda account: named)
     monkeypatch.setattr(personacts, "prove", lambda account: proven)

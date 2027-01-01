@@ -15,6 +15,7 @@ import pytest
 
 from agent_hub.config import ConfigError, load_config
 from agent_hub.github_budgets import hub_meter
+from agent_hub.merging import policy
 from agent_hub.merging.github_writer import (
     READ,
     WORKFLOWS,
@@ -339,25 +340,68 @@ def test_a_403_of_the_rate_limit_is_no_refusal() -> None:
 @pytest.mark.parametrize(
     ("answers", "queued", "leaves"),
     [
-        ([pull()], False, True),  # not in the queue: nothing to take out
-        ([pull("MQE_1"), {"data": {"dequeuePullRequest": {"mergeQueueEntry": {"id": "MQE_1"}}}}], True, True),
-        ([pull("MQE_1"), ERROR, pull()], True, True),  # the mutation erred, but it is out
-        ([pull("MQE_1"), ERROR, pull("MQE_1")], True, False),  # still there: not known to be out
-        ([pull(ident=None)], False, True),
+        ([pull()], False, policy.GONE),  # not in the queue any more: its queue may have merged it
+        (
+            [pull("MQE_1"), {"data": {"dequeuePullRequest": {"mergeQueueEntry": {"id": "MQE_1"}}}}],
+            True,
+            policy.REMOVED,
+        ),
+        ([pull("MQE_1"), ERROR], True, None),  # the mutation erred: not known to be out, and nothing is read for it
+        ([pull(ident=None)], False, policy.GONE),
     ],
 )
-def test_queued_and_dequeue(answers: list[dict[str, Any]], queued: bool, leaves: bool) -> None:
+def test_queued_and_dequeue(answers: list[dict[str, Any]], queued: bool, leaves: str | None) -> None:
     github = GitHub()
     github.on("POST", "/graphql", httpx.Response(200, json=answers[0]))
     assert writer(github).queued(REQUEST) is queued
     github.on("POST", "/graphql", *(httpx.Response(200, json=answer) for answer in answers))
-    assert writer(github).dequeue(REQUEST) is leaves
+    assert writer(github).dequeue(REQUEST) == leaves
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {},
+        {"data": None},
+        {"data": []},
+        {"data": {"dequeuePullRequest": None}},
+        {"data": {"dequeuePullRequest": "x"}},
+        {"data": {"dequeuePullRequest": {"mergeQueueEntry": None}}},
+        {"data": {"dequeuePullRequest": {"mergeQueueEntry": {"id": ""}}}},
+        {"data": {"dequeuePullRequest": {"mergeQueueEntry": {"id": "MQE_2"}}}},  # another entry than the one it held
+        {"data": {"dequeuePullRequest": {"mergeQueueEntry": {"id": "MQE_1"}}}, "errors": "x"},
+    ],
+)
+@pytest.mark.parametrize("after", [None, "MQE_1"])
+def test_a_dequeue_counts_only_with_the_entry_it_removed(answer: dict[str, Any], after: str | None) -> None:
+    """Review 2 of #5144: HTTP 200 without errors whose data is missing, malformed or names another entry says nothing
+    of the removal, so the pull request is not known to be out, whatever a further read would show (`after`). Review 2
+    of #5209: none is made (KONZEPT E-93). Red before: the pull request was read a second time, and one that read shows
+    outside the queue was `GONE`."""
+    github = GitHub()
+    github.on("POST", "/graphql", *(httpx.Response(200, json=found) for found in (pull("MQE_1"), answer, pull(after))))
+    assert writer(github).dequeue(REQUEST) is None
+    assert len(github.seen) == 2  # the read before the removal and the removal
+
+
+@pytest.mark.parametrize("entry", [{}, {"id": None}, {"id": ""}, {"id": 7}, "MQE_1", []])
+def test_a_queue_entry_without_its_id_is_never_taken_for_none(entry: object) -> None:
+    """Review 2 of #5209: GitHub names a queue entry, but not by an ID. The pull request waits in the queue then, so a
+    dequeue is never `GONE`, sends nothing and keeps the request enqueued. Red before: it was taken for no entry."""
+    answer: dict[str, Any] = pull()
+    answer["data"]["repository"]["pullRequest"]["mergeQueueEntry"] = entry
+    github = GitHub()
+    github.on("POST", "/graphql", httpx.Response(200, json=answer))
+    assert writer(github).dequeue(REQUEST) is None
+    assert len(github.seen) == 1
+    with pytest.raises(WriterError, match="invalid_answer"):
+        writer(github).queued(REQUEST)
 
 
 def test_a_dequeue_github_does_not_answer_is_not_known_to_be_out() -> None:
     github = GitHub()
     github.on("POST", "/graphql", httpx.Response(502))
-    assert writer(github).dequeue(REQUEST) is False
+    assert writer(github).dequeue(REQUEST) is None
     with pytest.raises(WriterError, match="http_502"):
         writer(github).queued(REQUEST)
 
@@ -376,12 +420,9 @@ def test_an_answer_that_tells_nothing_is_never_out_of_the_queue(answer: dict[str
     """HTTP 200 with errors and no pull request is no unknown pull request: the request stays enqueued."""
     github = GitHub()
     github.on("POST", "/graphql", httpx.Response(200, json=answer))
-    assert writer(github).dequeue(REQUEST) is False
+    assert writer(github).dequeue(REQUEST) is None
     with pytest.raises(WriterError, match=code):
         writer(github).queued(REQUEST)
-    # the dequeue mutation erred and the read after it tells nothing: not known to be out
-    github.on("POST", "/graphql", *(httpx.Response(200, json=found) for found in (pull("MQE_1"), ERROR, answer)))
-    assert writer(github).dequeue(REQUEST) is False
 
 
 @pytest.mark.parametrize("answer", [UNKNOWN, GONE])
@@ -390,7 +431,7 @@ def test_a_pull_request_github_does_not_know_is_out_of_the_queue(answer: dict[st
     github.on("POST", "/graphql", httpx.Response(200, json=answer))
     assert writer(github).queued(REQUEST) is False
     github.on("POST", "/graphql", httpx.Response(200, json=answer))
-    assert writer(github).dequeue(REQUEST) is True
+    assert writer(github).dequeue(REQUEST) == policy.GONE
 
 
 PULL = "/repos/dfxswiss/agent/pulls/7"
@@ -676,7 +717,7 @@ def test_the_enqueue_takes_the_token_of_the_merge_and_the_dequeue_the_smaller_on
         httpx.Response(200, json={"data": {"dequeuePullRequest": {"mergeQueueEntry": {"id": "MQE_1"}}}}),
     )
     tokens.asked.clear()
-    assert writer(github, tokens).dequeue(request_) is True
+    assert writer(github, tokens).dequeue(request_) == policy.REMOVED
     assert [found for _repo, found in tokens.asked] == [dict(READ), dict(WRITE)]  # it changes no file
 
 

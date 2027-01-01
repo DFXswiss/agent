@@ -5,10 +5,12 @@ task among the events of others."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, LiteralString
 from uuid import UUID
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 Connection = psycopg.Connection[Any]
 TASKS = 1200
@@ -29,6 +31,8 @@ COUNTED_TAG, LARGE_TAG, REVIEWED_TAG = "C" * 42 + "A", "L" * 42 + "A", "R" * 42 
 REVIEW_EPOCHS, REVIEWS, REVIEWING = 5, 1200, 20
 """The pull request of many reviews: under each of its epochs `REVIEWS` of them, by the first sessions of `REVIEWING`
 tasks, more than the hub reads of one tag (`agent_hub.contexts.took_part.REVIEWS_READ`)."""
+WAITING_HEADS, WAITING_OWN, WAITING_CHECKS, WAITING_DEVICES = 500, 5, 20, 50
+"""The queue of the hub's own checks (`ci_waits`): an invented volume."""
 
 V7: LiteralString = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 _TASKS: LiteralString = (
@@ -108,3 +112,42 @@ def ci_events(connection: Connection, source: str, device: str | UUID) -> None:
     ):
         values = (first, runs, device, mark, runs, runs, events, of_task, TASKS, full, FULL_PIECES, PIECES, source)
         connection.execute(_EVENTS, values)
+
+
+def ci_waits(connection: Connection, source: str, now: datetime) -> None:
+    """`WAITING_HEADS` heads with `WAITING_CHECKS` checks each that wait for a device, every one with a reason for each
+    of `WAITING_DEVICES` devices; the task `source` bears the first `WAITING_OWN` heads."""
+    connection.execute("SET LOCAL session_replication_role = replica")  # the heads need no session here
+    connection.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds)"
+        f" SELECT {V7}, org_id, 'invented-org/waiting', %s, 'ok', 60 FROM hub.task WHERE id = %s",
+        (now, source),
+    )
+    connection.execute(
+        "INSERT INTO hub.ci_head (id, org_id, repo_id, number, head_sha, base, digest, wg_id, task_id, session_id,"
+        f" priority, state, post_after, created_at) SELECT {V7}, t.org_id, r.id, n, repeat('a', 40), 'develop',"
+        f" '0123456789ab', t.wg_id, CASE WHEN n <= %s THEN t.id ELSE {V7} END, {V7}, 2, 'open', %s, %s"
+        " FROM hub.task t JOIN hub.core_repo r ON r.org_id = t.org_id AND r.full_name = 'invented-org/waiting',"
+        " generate_series(1, %s::integer) n WHERE t.id = %s",
+        (WAITING_OWN, now, now, WAITING_HEADS, source),
+    )
+    connection.execute(
+        "INSERT INTO hub.ci_check (id, head_id, org_id, name, place, command, cwd, cpus, timeout_seconds, n, attempt,"
+        f" held, state, not_before, created_at) SELECT {V7}, h.id, h.org_id, 'check-' || k, k, 'make check', '.', 1,"
+        " 600, 1, 1, false, 'queued', %s, %s FROM hub.ci_head h, generate_series(0, %s::integer - 1) k",
+        (now, now, WAITING_CHECKS),
+    )
+    devices = {f"0193b003-0000-7000-8000-{index:012x}": "memory" for index in range(WAITING_DEVICES)}
+    waits = {"why": "room", "devices": devices, "since": now.isoformat(), "judged": now.isoformat()}
+    connection.execute(
+        "INSERT INTO hub.ci_placement (id, check_id, session_id, wg_id, cpus, priority, state, created_at, waits)"
+        f" SELECT {V7}, c.id, h.session_id, h.wg_id, c.cpus, 2, 'requested', %s, %s"
+        " FROM hub.ci_check c JOIN hub.ci_head h ON h.id = c.head_id",
+        (now, Jsonb(waits)),
+    )
+
+
+def ci_waits_of_one(connection: Connection, source: str) -> None:
+    """The task `source` bears every head of `ci_waits`, so the whole queue."""
+    connection.execute("SET LOCAL session_replication_role = replica")  # the heads need no session here
+    connection.execute("UPDATE hub.ci_head SET task_id = %s", (source,))

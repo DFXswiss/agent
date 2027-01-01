@@ -20,6 +20,15 @@
         "person",
         "hub"
       ]
+    },
+    "cause": {
+      "description": "ADR-1316 D-7: only with constraints_unjudged - why the hub keeps no current merge constraints of the workgroup; absent when its settings leave the merge to a person",
+      "type": "string",
+      "enum": [
+        "stale",
+        "disputed",
+        "unpublished"
+      ]
     }
   },
   "required": [

@@ -5,18 +5,45 @@ A workgroup's merge constraints - its merge criteria (`passed_verdicts`, `verdic
 `github_approvals`), `separate_duties` and `protected_branches` - live in its `settings.workgroup` events, sealed with
 the workgroup key, which the hub never holds. The hub keeps a copy in the clear (`hub.wg_merge_constraints`):
 
+- **Selected**: the newest settings event of a workgroup is the one its clients and the runner take as its settings
+  (ADR-039, `agent_platform.wgsettings.current`): the latest by the signed time `ts` and then by the event ID, among
+  the events signed at most 120 seconds after the hub received them, whatever order they arrived in. The stored
+  state names it (`hub.wg_merge_constraints_state.newest_seq`, `newest_ts`, `newest_id`; migration
+  `20270101120000_merge_constraints_selected_event`), and every statement here reads it from there (`NEWEST`,
+  `SELECTED`), so the hub never keeps or applies the constraints of another event than the one every member reads.
+  The trigger of the kept row holds the stored state to that for every write of the row, also one of the hub code of
+  the release before or of a restore (migration `20270101170500_merge_constraints_kept_follow_selected`): kept
+  constraints of another event than the selected one make the workgroup `stale` at once and leave the selected event
+  as it is, so its admins are told and its constraints are published again; while no event is selected only the
+  constraints of no event (`scope_seq` 0) are `current`. The check reads the same (`SELECTED`): without a selected
+  event it takes only kept constraints of `scope_seq` 0.
 - **Publish** (`publish`): a person with `wg:write` who holds the workgroup key, never a session, publishes the
   constraints of the settings they saved, with the `scope_seq` and the ID of the settings event they mirror
   (`PUT /v1/workgroups/{wg}/merge-constraints`, the web client and `agent-platform wg settings` after every save, both
   through the Agent API). No device publishes them (KONZEPT E-88, ADR-1316: a device coordinates nothing, E-78): a
   workgroup no person published has no kept row, so the hub never hands its merges over and its finished links wait
   `constraints_unjudged` (fail-safe; WP-29a: no device merges). A workgroup without any settings event publishes
-  `scope_seq` 0 without an event: the defaults. The hub accepts a publication only when it names exactly the newest
-  `settings.workgroup` event of the workgroup scope the hub holds (`newest`), else `409 conflict` with the reason
+  `scope_seq` 0 without an event: the defaults. The hub accepts a publication only when it names exactly the selected
+  `settings.workgroup` event of the workgroup scope (`newest`), else `409 conflict` with the reason
   `settings_stale`. The clear copy is bound to the sealed settings by their author (`hub.event.author_kind` and
   `author_id` of that event, which the hub verified when it took the event):
-  - a person sets the row of an event only when the event's author is that person (`author_kind` `user`); any other
-    person's publication only confirms the kept row, and without one it is `409 conflict` `not_settings_author`;
+  - a person sets the row of an event only when the event's author is that person (`author_kind` `user`) or a connected
+    agent of exactly that person (`author_kind` `agent`, `_own_agent`): an agent with an identity of its own signs the
+    settings it saves under its own ID, and what it saves for its person takes effect like the person's own save. The
+    hub reads whose agent it is from its own table (`hub.agent`), never from the request. Any other person's
+    publication, and one for an event another person's agent or a session's agent wrote, only confirms the kept row,
+    and without one it is `409 conflict` `not_settings_author`;
+  - the constraints belong to the event by its signature (`reference`): a settings event names the digest of its merge
+    constraints, in the form of the publication, in the signed header field `ref` (`mc1:` and the SHA-256 of their
+    canonical JSON, 04-crypto.md section 1), which the hub verified with the event and stores in the clear
+    (`hub.event.ref`). The hub sets the row of such an event only for a publication with exactly that digest; any
+    other one sets nothing and is `409 conflict` `constraints_mismatch`. An event without the digest is one of a client
+    from before it: a person's own one is set as the person publishes it. An agent's one is not taken any more
+    (`409 client_outdated` at `POST /v1/events`, `agent_hub.events.store` check 6b, so the event selected before and
+    its kept row stay); one stored before sets nothing (`not_settings_author`) - the person saves the settings again
+    with a current client, and a row kept for such an event before stays as it is;
+  - the same rule holds at any later time, without a new settings event: the author, or their agent, publishes the
+    newest event again to repair a publication that was lost or refused;
   - the same constraints again change nothing; other constraints for the same event, from anyone, dispute the row
     (`disputed_at`, audited as a `rejected` `workgroup.merge_constraints` row with `disputed`) and are answered
     `409 conflict` `constraints_mismatch`. A disputed row is never set again for its event: the check refuses the
@@ -24,7 +51,19 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
     never merges on constraints that may be weaker than the sealed ones (ADR-1316 D-7).
   Every accepted change is audited (`AUDIT`) and its old values stay in `hub.row_history`.
 - **Read** (`read`, `GET /v1/workgroups/{wg}/merge-constraints`, `wg:read`): the kept constraints, the newest settings
-  event's `scope_seq`, whether they mirror it (`current`) and whether they are disputed (`disputed`).
+  event's `scope_seq`, whether they mirror it (`current`) and whether they are disputed (`disputed`), and as `state`
+  what this means for the workgroup's merges (`agent_hub.mergepolicy.kept`): `current`, `disputed`, `stale` (the newest
+  settings event has no kept constraints, only an older one or none at all) or `unpublished` (neither constraints nor
+  a settings event). The state lies stored (`hub.wg_merge_constraints_state`, KONZEPT E-101): two triggers write it in
+  the transaction of the settings event and of the publication or dispute that moves it (migration
+  `20261231214800_merge_constraints_state`), and no read works it out.
+- **Live** (`announce`): a settings event the hub took (`agent_hub.mergepolicy.signals`) and a publication that sets or
+  disputes the kept constraints reach the open pages of the workgroup's readers at once as the frame
+  `merge_constraints`.
+- **Cause** (`causes`): why the constraints of a workgroup are not `current`, for every merge that waits or is refused
+  for it, from the stored state; **alarm** (`agent_hub.notifications.constraints`): the organization's admins learn of
+  it, whether a merge waits or not; and **resume** (`agent_hub.merging.resume`): a publication that makes them current
+  takes up again the ordered merges refused for nothing else.
 - **Check** (`KeptCriteria`): the seam of the merge assessment (`agent_hub.mergepolicy.engine.HubAssessor`, the
   argument `criteria`): for a merge request, None when every kept constraint of its workgroup holds for exactly its
   pinned head, else the reason. It never treats a missing fact as met and applies each constraint at least as strictly
@@ -62,12 +101,13 @@ Scope: the constraints are a workgroup's and its organization's (`hub.wg_merge_c
 organization, the check by the request's workgroup and organization, the facts by the organization's own kept
 repository, `hub.core_repo` of that organization); no repository list, tenant name or host decides anything here.
 
-Every statement reads by a key or an index (`hub.event` through `event_wg_settings`, migration
-`20261219132050_event_wg_settings`) and holds 100 ms (ADR-1191, hub-call inventory M60).
+Every statement reads by a primary key (the stored state, and `hub.event` by the `scope_seq` it names) and holds
+100 ms (ADR-1191, hub-call inventory M60).
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -77,17 +117,22 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import hubfacts, mergerules
 from agent_hub.automerge.rules import checks
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import canonical, format_time
 from agent_hub.errors import HubError
+from agent_hub.mergepolicy.kept import UNPUBLISHED
 from agent_hub.merging.policy import Pinned
 from agent_hub.orgs import rights
+from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.pulls import leftovers
+from agent_hub.stream import publish as live
 
 Connection = psycopg.Connection[Any]
+FRAME = "merge_constraints"
+"""The live frame of a change of what the hub keeps (`announce`, 03-api.md section 5)."""
 KIND = "settings.workgroup"
 AUDIT = "workgroup.merge_constraints"
 READ_AUDIT = "read.workgroup.merge_constraints"
@@ -106,26 +151,47 @@ APPROVALS = "approvals_missing"
 REASONS = (CRITERIA, PROTECTED, VERDICTS, DUTIES, UNREAD, NOT_GREEN, APPROVALS)
 """Every reason of the check (module docstring), in the order it is checked."""
 HEADS = "refs/heads/"
+BOUND = "mc1:"
+"""What the `ref` of a settings event begins with when it names the digest of its merge constraints (`reference`)."""
+_BOUND_RE = re.compile(re.escape(BOUND) + "[0-9a-f]{64}")
+"""Such a `ref`, whole (the pattern of `agent_hub.events.store.CONSTRAINTS_REF_RE`, which refuses an agent's new
+settings event without one)."""
 
 COLUMNS = (
     "wg_id, org_id, scope_seq, event_id, passed_verdicts, verdict_profile, checks_green, github_approvals,"
     " separate_duties, protected_branches, published_kind, published_by, published_at, disputed_at"
 )
 NEWEST = (
-    "SELECT scope_seq, id, author_kind, author_id FROM hub.event WHERE scope_id = %s AND kind = 'settings.workgroup'"
-    " ORDER BY scope_seq DESC LIMIT 1"
+    "SELECT e.scope_seq, e.id, e.author_kind, e.author_id, e.ref FROM hub.wg_merge_constraints_state s"
+    " JOIN hub.event e ON e.scope_id = s.wg_id AND e.scope_seq = s.newest_seq AND e.id = s.newest_id"
+    " WHERE s.wg_id = %s"
 )
-"""The newest settings event of a workgroup scope the hub holds and its author (index `event_wg_settings`)."""
+"""The selected settings event of a workgroup scope, its author and its signed `ref`: the one the stored state names
+(`SELECTED`), by two primary keys."""
+SELECTED = (
+    "(SELECT CASE WHEN s.newest_id IS NULL THEN 0 ELSE s.newest_seq END FROM hub.wg_merge_constraints_state s"
+    " WHERE s.wg_id = {wg})"
+)
+"""The `scope_seq` of the settings event a workgroup's clients select (module docstring, "Selected"): 0 while the
+stored state names no selected event, whatever number it holds, and NULL without a stored state. So the check and
+`JUDGED` take kept constraints of an event with a number only for exactly the selected event. The primary key of
+`hub.wg_merge_constraints_state`."""
+OWN_AGENT = (
+    "SELECT 1 FROM hub.agent a WHERE a.id = %s AND a.user_id = %s AND (a.session_id IS NULL OR EXISTS (SELECT 1"
+    " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+    " WHERE s.id = a.session_id AND t.agent_profile->>'name' = %s))"
+)
+"""A connected agent of a user (`_own_agent`), by the primary keys of the agent, its session and the session's task."""
 _READ = (
-    f"SELECT {COLUMNS}, (SELECT e.scope_seq FROM hub.event e WHERE e.scope_id = %(wg)s"
-    " AND e.kind = 'settings.workgroup' ORDER BY e.scope_seq DESC LIMIT 1)"
+    f"SELECT {', '.join(f'c.{column.strip()}' for column in COLUMNS.split(','))}, s.newest_seq, s.state"
     " FROM (SELECT 1) one LEFT JOIN hub.wg_merge_constraints c ON c.wg_id = %(wg)s"
+    " LEFT JOIN hub.wg_merge_constraints_state s ON s.wg_id = %(wg)s"
 )
-"""The kept constraints of a workgroup (none: a row of nulls) with the newest settings event's `scope_seq`."""
+"""The kept constraints of a workgroup (none: nulls) with the newest settings event's `scope_seq` and the stored state
+(none: nulls, a workgroup without settings event and publication): two primary keys."""
 KEPT = (
     "SELECT m.base, c.scope_seq, c.passed_verdicts, c.checks_green, c.github_approvals, c.protected_branches,"
-    " (SELECT e.scope_seq FROM hub.event e WHERE e.scope_id = m.wg_id AND e.kind = 'settings.workgroup'"
-    " ORDER BY e.scope_seq DESC LIMIT 1), c.disputed_at IS NOT NULL, c.separate_duties"
+    " " + SELECTED.format(wg="m.wg_id") + ", c.disputed_at IS NOT NULL, c.separate_duties"
     " FROM hub.merge_request m LEFT JOIN hub.wg_merge_constraints c ON c.wg_id = m.wg_id AND c.org_id = m.org_id"
     " WHERE m.id = %s"
 )
@@ -134,19 +200,19 @@ kept row must be of the request's own organization as well as its workgroup, so 
 stand for a request of another organization (a workgroup belongs to one organization, and `publish` keeps that one)."""
 KEPT_BEFORE = (
     "SELECT %(base)s::text, c.scope_seq, c.passed_verdicts, c.checks_green, c.github_approvals, c.protected_branches,"
-    " (SELECT e.scope_seq FROM hub.event e WHERE e.scope_id = %(wg)s AND e.kind = 'settings.workgroup'"
-    " ORDER BY e.scope_seq DESC LIMIT 1), c.disputed_at IS NOT NULL, c.separate_duties"
+    " " + SELECTED.format(wg="%(wg)s") + ", c.disputed_at IS NOT NULL, c.separate_duties"
     " FROM (SELECT 1) one LEFT JOIN hub.wg_merge_constraints c ON c.wg_id = %(wg)s AND c.org_id = %(org)s"
 )
 """The row of `KEPT` for a merge the workgroup has not ordered yet (`hold_before_order`)."""
 JUDGED = (
     "SELECT c.wg_id FROM hub.wg_merge_constraints c WHERE c.wg_id = ANY(%s::uuid[])"
     " AND c.disputed_at IS NULL AND c.passed_verdicts = 0 AND NOT c.separate_duties"
-    " AND c.scope_seq = COALESCE((SELECT e.scope_seq FROM hub.event e WHERE e.scope_id = c.wg_id"
-    " AND e.kind = 'settings.workgroup' ORDER BY e.scope_seq DESC LIMIT 1), 0)"
+    " AND c.scope_seq = COALESCE(" + SELECTED.format(wg="c.wg_id") + ", 0)"
 )
-"""The workgroups among a set whose kept constraints the check can pass at all (`judged`): by the primary key of
-`hub.wg_merge_constraints` and one probe of `event_wg_settings` per kept row."""
+"""The workgroups among a set whose kept constraints the check can pass at all (`judged`): by the primary keys of
+`hub.wg_merge_constraints` and of the stored state."""
+CAUSES = "SELECT wg_id, state, newest_seq, since FROM hub.wg_merge_constraints_state WHERE wg_id = ANY(%s::uuid[])"
+"""The stored states of a set of workgroups (`causes`): the primary key."""
 _FACTS = (
     "SELECT p.head_sha, f.head_sha, "
     # the facts with whether a rule of the notice selects the repository now (`hubfacts.evidence_owed`)
@@ -187,13 +253,40 @@ class Constraints:
 
 @dataclass(frozen=True)
 class Newest:
-    """The newest settings event of a workgroup scope the hub holds (`newest`): `scope_seq` 0 and no event without
-    one."""
+    """The selected settings event of a workgroup scope (`newest`, module docstring "Selected"): `scope_seq` 0 and no
+    event without one. `bound` is the digest of its merge constraints its signed `ref` names (`reference`), None for
+    an event that names none."""
 
     scope_seq: int
     event_id: UUID | None
     author_kind: str | None
     author_id: UUID | None
+    bound: str | None = None
+
+
+@dataclass(frozen=True)
+class Cause:
+    """What the hub keeps of a workgroup for its newest settings event (`causes`): the `state` (`kept.STATES`), the
+    event's `scope_seq` (0 without one) and since when the state holds for it (None while it is `unpublished`)."""
+
+    state: str
+    scope_seq: int
+    since: datetime | None
+
+
+NOTHING = Cause(UNPUBLISHED, 0, None)
+"""The state of a workgroup without a stored one: neither a settings event nor a publication."""
+
+
+@dataclass(frozen=True)
+class Publication:
+    """What a publication did (`publish`): the workgroup's organization, the kept constraints - None when it disputed
+    them now: the caller commits the dispute and answers `409 conflict` `constraints_mismatch` (`answer`) - and whether
+    it changed what the hub keeps (`announce`)."""
+
+    org: UUID
+    kept: dict[str, Any] | None
+    changed: bool
 
 
 def view(row: Sequence[Any], newest: int) -> dict[str, Any]:
@@ -219,11 +312,30 @@ def view(row: Sequence[Any], newest: int) -> dict[str, Any]:
 
 
 def newest(connection: Connection, wg: UUID) -> Newest:
-    """The newest settings event of the workgroup scope with its author (`Newest`)."""
+    """The selected settings event of the workgroup scope with its author (`Newest`)."""
     row = connection.execute(NEWEST, (wg,)).fetchone()
     if row is None:
         return Newest(0, None, None, None)
-    return Newest(int(row[0]), cast(UUID, row[1]), str(row[2]), cast(UUID, row[3]))
+    ref = row[4] if isinstance(row[4], str) and _BOUND_RE.fullmatch(row[4]) is not None else None
+    return Newest(int(row[0]), cast(UUID, row[1]), str(row[2]), cast(UUID, row[3]), ref)
+
+
+def reference(constraints: Constraints) -> str:
+    """The `ref` of a settings event with these merge constraints (module docstring, "Publish"): `BOUND` and the
+    SHA-256, in hex, of the canonical JSON of the publication's `merge_criteria`, `separate_duties` and
+    `protected_branches`, the patterns in their order. Twin of `agent_platform.wgsettings.constraints_ref` and of
+    `constraintsRef` of the web client."""
+    named = {
+        "merge_criteria": {
+            "passed_verdicts": constraints.passed_verdicts,
+            "verdict_profile": constraints.verdict_profile,
+            "checks_green": constraints.checks_green,
+            "github_approvals": constraints.github_approvals,
+        },
+        "separate_duties": constraints.separate_duties,
+        "protected_branches": list(constraints.protected_branches),
+    }
+    return BOUND + hashlib.sha256(canonical(named)).hexdigest()
 
 
 def read(connection: Connection, user: UUID, wg: UUID) -> dict[str, Any]:
@@ -231,7 +343,26 @@ def read(connection: Connection, user: UUID, wg: UUID) -> dict[str, Any]:
     rights.require(connection, user, rights.WG_READ, wg_id=wg)
     row = cast(tuple[Any, ...], connection.execute(_READ, {"wg": wg}).fetchone())
     seq = 0 if row[14] is None else int(row[14])
-    return {"constraints": None if row[0] is None else view(row, seq), "newest_seq": seq}
+    found = None if row[0] is None else view(row, seq)
+    return {"constraints": found, "newest_seq": seq, "state": UNPUBLISHED if row[15] is None else str(row[15])}
+
+
+def _own_agent(connection: Connection, agent: UUID | None, user: UUID) -> bool:
+    """Whether `agent` is a connected agent of exactly `user` that acts for them, by the hub's own rows: an agent
+    paired from a computer of the user, or their hosted orchestrator (ADR-1528, the definition of
+    `agent_hub.modes.choice.session_agent`). An agent of any other session is none: a session never publishes, so an
+    event it wrote is not published for it either. Whether the agent is still connected is not asked: the hub verified
+    the event when it took it, and the publication is the user's own, so it can be repaired after the agent left."""
+    return connection.execute(OWN_AGENT, (agent, user, ORCHESTRATOR)).fetchone() is not None
+
+
+def _author(connection: Connection, found: Newest, actor: UUID) -> bool:
+    """Whether `actor` may set the row of the newest settings event (module docstring, "Publish")."""
+    if found.scope_seq == 0:
+        return True
+    if found.author_kind == "user":
+        return found.author_id == actor
+    return found.author_kind == "agent" and _own_agent(connection, found.author_id, actor)
 
 
 def _detail(constraints: Constraints, scope_seq: int) -> dict[str, Any]:
@@ -293,10 +424,9 @@ def publish(
     actor_kind: str,
     actor: UUID,
     now: datetime,
-) -> dict[str, Any] | None:
+) -> Publication:
     """Keep the constraints of the settings event `scope_seq`/`event_id` (module docstring, "Publish") after the
-    caller's right was checked: the kept constraints, or None when the publication disputed them now (the caller
-    commits the dispute and answers `409 conflict` `constraints_mismatch`, `answer`)."""
+    caller's right was checked (`Publication`)."""
     if (scope_seq == 0) != (event_id is None):
         raise HubError("request_invalid", detail={"pointers": ["/event_id"]})
     org = cast(UUID, rights.wg_org(connection, wg))  # the workgroup exists: the caller's right passed, none is deleted
@@ -312,7 +442,8 @@ def publish(
             raise HubError("conflict", detail={"reason": MISMATCH})
         if _of(kept) == constraints:
             unchanged()
-            return view(kept, scope_seq)
+            return Publication(org, view(kept, scope_seq), changed=False)
+        wait_audit_lock(connection)  # before the stored state, as below
         # other constraints for the same event: one of the publications is not what the sealed settings hold, and the
         # hub cannot tell which, so it trusts neither (fail closed, module docstring)
         connection.execute(_DISPUTE, (now, wg))
@@ -326,11 +457,21 @@ def publish(
             now=now,
             result="rejected",
         )
-        return None
-    author = scope_seq == 0 or (found.author_kind == "user" and found.author_id == actor)
-    if not author:
-        # a person who did not write the settings event sets nothing for it; only its author does
+        return Publication(org, None, changed=True)
+    if not _author(connection, found, actor):
+        # a person who wrote the settings event neither themselves nor through their connected agent sets nothing for it
         raise HubError("conflict", detail={"reason": NOT_AUTHOR})
+    if found.bound is None:
+        if found.author_kind == "agent":
+            # an agent's event that names no digest of its constraints sets nothing: the person saves again
+            raise HubError("conflict", detail={"reason": NOT_AUTHOR})
+    elif found.bound != reference(constraints):
+        # not the constraints the event was signed with: nothing is set for it
+        raise HubError("conflict", detail={"reason": MISMATCH})
+    # the audit lock before the row of the stored state, which the write below takes (its trigger): a transaction that
+    # takes a settings event holds the audit lock when its own trigger asks for that row, so the other order would close
+    # a circle
+    wait_audit_lock(connection)
     values = (
         wg,
         org,
@@ -362,15 +503,23 @@ def publish(
     ).fetchone()
     done = cast(tuple[Any, ...], row)
     _audit(connection, wg, org, _detail(constraints, scope_seq), actor_kind=actor_kind, actor=actor, now=now)
-    return view(done, scope_seq)
+    return Publication(org, view(done, scope_seq), changed=True)
 
 
-def answer(kept: dict[str, Any] | None) -> dict[str, Any]:
+def announce(org: UUID, wg: UUID) -> None:
+    """Tell the open pages of the workgroup's readers after the commit that the state of the kept constraints changed
+    (live frame `merge_constraints`, content-free: the page reads `GET /v1/workgroups/{wg}/merge-constraints` again): a
+    settings event was taken (`agent_hub.mergepolicy.signals`), or a publication set or disputed them
+    (`Publication.changed`, the route)."""
+    live.publish(live.Audience("org", org), FRAME, {"org_id": str(org), "wg_id": str(wg)}, wg_id=wg)
+
+
+def answer(published: Publication) -> dict[str, Any]:
     """The answer of a publication after its transaction committed: the kept constraints, or `409 conflict`
     `constraints_mismatch` for a publication that disputed them (`publish`)."""
-    if kept is None:
+    if published.kept is None:
         raise HubError("conflict", detail={"reason": MISMATCH})
-    return kept
+    return published.kept
 
 
 def publish_user(
@@ -383,7 +532,7 @@ def publish_user(
     constraints: Constraints,
     now: datetime,
     session: bool = False,
-) -> dict[str, Any] | None:
+) -> Publication:
     """`PUT /v1/workgroups/{wg}/merge-constraints` (`wg:write`, never a session; module docstring, "Publish")."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     if session:
@@ -548,6 +697,32 @@ def _kept_refusal(row: Sequence[Any] | None) -> str | None:
     """The refusal of a request on its workgroup's kept constraints alone (`KEPT`, module docstring), before any fact
     of the head: none kept, stale or disputed, a protected base, passed verdicts or separate duties."""
     return refusal(kept_states(row))
+
+
+def causes(connection: Connection, wgs: Iterable[UUID]) -> dict[UUID, Cause]:
+    """The stored state of each of `wgs` (`Cause`, `NOTHING` without one), in one statement (`CAUSES`); empty for no
+    workgroup without one."""
+    wanted = sorted(set(wgs), key=str)
+    if not wanted:
+        return {}
+    found = {
+        cast(UUID, wg): Cause(str(state), int(seq), cast(datetime, since))
+        for wg, state, seq, since in connection.execute(CAUSES, (wanted,)).fetchall()
+    }
+    return {wg: found.get(wg, NOTHING) for wg in wanted}
+
+
+SETTLED = "SELECT pg_catalog.pg_advisory_xact_lock_shared(hashtextextended(%s::text, 1316))"
+"""Wait for a publication of the workgroup that is on its way (`publish` holds the lock until its commit), and let none
+begin before this transaction ends (`settled_cause`)."""
+
+
+def settled_cause(connection: Connection, wg: UUID) -> Cause:
+    """The stored state of a workgroup for a merge that is about to be refused for it (`merging.executor`): a
+    publication either committed before this read, which then sees it, or takes up the refused merge again after this
+    transaction (`agent_hub.merging.resume`), so none falls between the two."""
+    connection.execute(SETTLED, (str(wg),))
+    return causes(connection, [wg])[wg]
 
 
 def judged(connection: Connection, wgs: Iterable[UUID]) -> set[UUID]:

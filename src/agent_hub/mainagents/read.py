@@ -7,12 +7,12 @@ the rows and in every counter. Both reads use the partial index `task_open_owner
 `last_activity_at DESC`, `id DESC`) of the open tasks; for the counts of the other people the planner may take
 `task_wg_open`, the open tasks by workgroup, instead.
 
-- `people`: one row per owner with open main agents - `agents` (their number), `needs_decision`, `blocked` and
-  `working` (by the category of the task's attention record; a task without a record counts in none of them) and
-  `subagents_active` (the sum of the records' `subagents_active`). The order is the caller's row first, then the
-  others by `owner_id`; `after` continues after that owner in this order (after the caller's own row: the first of the
-  others). At most `limit` rows (default 50, max 100); `next_after` is the owner of the page's last row while more
-  rows follow.
+- `people`: one row per owner with open main agents - `agents` (their number), `needs_decision`, `blocked`,
+  `working`, `pending` and `unknown` (by the category of the task's attention record; a task without a record counts in
+  none of them) and `subagents_active` (the sum of the records' `subagents_active`). The order is the caller's row
+  first, then the others by `owner_id`; `after` continues after that owner in this order (after the caller's own row:
+  the first of the others). At most `limit` rows (default 50, max 100); `next_after` is the owner of the page's last row
+  while more rows follow.
 - `main_agents`: the open main agents of one owner with their attention record (null while the hub has none), newest
   activity first (`last_activity_at DESC`, `task_id DESC`), at most `limit` (default 50, max 100), with the cursor
   `next_before` of the task lists (`agent_hub.device.tasks.encode_cursor`: the activity time of the page's last row and
@@ -26,7 +26,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.attention.derive import BLOCKED, NEEDS_DECISION, WORKING
+from agent_hub.attention.derive import BLOCKED, NEEDS_DECISION, PENDING, UNKNOWN, WORKING
 from agent_hub.attention.read import readable_workgroups
 from agent_hub.attention.store import ROW_COLUMNS, ROW_WIDTH, attention_json
 from agent_hub.device.tasks import decode_cursor, encode_cursor
@@ -35,7 +35,16 @@ from agent_hub.sessions import rows
 Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
 LIST_MAX = 100
-PERSON_FIELDS = ("owner_id", "agents", "needs_decision", "blocked", "working", "subagents_active")
+PERSON_FIELDS = (
+    "owner_id",
+    "agents",
+    "needs_decision",
+    "blocked",
+    "working",
+    "subagents_active",
+    "pending",
+    "unknown",
+)
 _ROW_WIDTH = ROW_WIDTH
 _ACTIVITY_INDEX = 8
 """The index of `last_activity_at` in `rows.TASK_COLUMNS` (the cursor's time)."""
@@ -50,7 +59,8 @@ HAS_AGENT = "EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id AND s.de
 _PEOPLE = (
     "SELECT t.owner_id, count(*), count(*) FILTER (WHERE a.category = %(nd)s),"
     " count(*) FILTER (WHERE a.category = %(blocked)s), count(*) FILTER (WHERE a.category = %(working)s),"
-    " coalesce(sum(a.subagents_active), 0)"
+    " coalesce(sum(a.subagents_active), 0),"
+    " count(*) FILTER (WHERE a.category = %(pending)s), count(*) FILTER (WHERE a.category = %(unknown)s)"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " WHERE t.org_id = %(org)s AND t.state <> 'closed' AND t.wg_id = ANY(%(wgs)s) AND {owners}"
     f" AND {HAS_AGENT}"
@@ -69,6 +79,8 @@ def people_values(connection: Connection, org: UUID, user: UUID, after: UUID | N
         "nd": NEEDS_DECISION,
         "blocked": BLOCKED,
         "working": WORKING,
+        "pending": PENDING,
+        "unknown": UNKNOWN,
         "org": org,
         "wgs": readable_workgroups(connection, org, user),
         "user": user,

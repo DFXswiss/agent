@@ -1,7 +1,7 @@
 """U-HUB-contexts (LISTS-TOOK-PART, LISTS-TOOK-PART-MADE, LISTS-CI-RUNS, timing; ADR-1191 section 6): one page of the
 tasks that took part in a pull request, also of one with more reviews than the hub numbers, and one page of the CI runs
-of a task answer within 100 ms at a volume above production's (`tests/platform/hub/contexts/lists_volume.py`), every
-single call of them and every statement: the bound is the slowest call, not a percentile.
+of a task answer within the maximum at a volume above production's (`tests/platform/hub/contexts/lists_volume.py`),
+every single call of them and every statement: the bound is the slowest call, not a percentile.
 Each call is a member's signed request through the hub app; the client's contract validation is not part of the
 measured time."""
 
@@ -13,9 +13,10 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.cicontrol import waits
 from agent_hub.contexts import ci_runs, took_part, who
 from agent_hub.crypto.encoding import format_time
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts import lists_volume as volume
 from tests.platform.hub.contexts.support import NOT_CONTRACT
@@ -28,7 +29,7 @@ from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
 
 CALLS = 60
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 
 
 def measure(
@@ -44,6 +45,7 @@ def measure(
     answers, slow = {}, {}
     browser = ops.scene.reader.browser
     for name, path in paths.items():
+        ops.hub.clock.advance(1)  # the hub's clock stands still: only this refills what the calls before took
         figures = timing.Timings()
         monkeypatch.setattr(timing, "TIMINGS", figures)
         took = []
@@ -65,7 +67,7 @@ def measure(
 
 
 @pytest.mark.timing
-def test_every_page_of_the_tasks_of_a_pull_request_stays_below_100_ms(
+def test_every_page_of_the_tasks_of_a_pull_request_stays_below_the_maximum(
     ops: Ops,  # noqa: F811
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -106,7 +108,7 @@ def test_every_page_of_the_tasks_of_a_pull_request_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_a_pull_request_of_many_reviews_and_epochs_stays_below_100_ms(
+def test_a_pull_request_of_many_reviews_and_epochs_stays_below_the_maximum(
     ops: Ops,  # noqa: F811
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -151,7 +153,7 @@ def test_a_pull_request_of_many_reviews_and_epochs_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_every_page_of_the_ci_runs_of_a_task_stays_below_100_ms(
+def test_every_page_of_the_ci_runs_of_a_task_stays_below_the_maximum(
     ops: Ops,  # noqa: F811
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -159,12 +161,26 @@ def test_every_page_of_the_ci_runs_of_a_task_stays_below_100_ms(
 ) -> None:
     source, _session = ops.session()
     volume.ci_events(owner, source, ops.device.id)
-    quiet(migrated_db, "hub.task", "hub.event")
+    with migrated_db.admin() as admin, admin.transaction():
+        volume.ci_waits(admin, source, ops.hub.clock())
+    quiet(migrated_db, "hub.task", "hub.event", "hub.ci_head", "hub.ci_check", "hub.ci_placement")
     base = f"/v1/tasks/{source}/ci-runs"
     first = ops.scene.reader.browser.get(base, params={"limit": "20"}, extensions=NOT_CONTRACT).json()
     turned = {"limit": "20", "sort": "oldest"}
     oldest = ops.scene.reader.browser.get(base, params=turned, extensions=NOT_CONTRACT).json()
     largest = f"{base}?limit={ci_runs.PAGE_MAX}&events={ci_runs.EVENTS_MAX}"
+    waiting = f"{base}?limit=1&events=1"
+    [(deep,)] = owner.execute(
+        "SELECT p.id::text FROM hub.ci_placement p JOIN hub.ci_check c ON c.id = p.check_id"
+        " JOIN hub.ci_head h ON h.id = c.head_id WHERE h.task_id = %s ORDER BY p.priority, p.created_at, p.id"
+        " OFFSET %s LIMIT 1",
+        (source, volume.WAITING_OWN * volume.WAITING_CHECKS - waits.WAITING_PAGE - 1),
+    ).fetchall()
+    # a task without a waiting check beside the whole queue of the others; first, since the newest answer is the one the
+    # response-time list gets (`scripts/measure_response_time.py`), and that has to be a page with waiting checks
+    [(other,)] = owner.execute("SELECT id::text FROM hub.task WHERE id <> %s ORDER BY id LIMIT 1", (source,)).fetchall()
+    none = measure(ops, monkeypatch, {"no check waits": f"/v1/tasks/{other}/ci-runs?limit=1&events=1"}, "ci-runs")
+    assert none["no check waits"]["waiting"] == []
     found = measure(
         ops,
         monkeypatch,
@@ -172,14 +188,48 @@ def test_every_page_of_the_ci_runs_of_a_task_stays_below_100_ms(
             "the default page": base,
             "the largest page": largest,
             "the next page": f"{largest}&before={first['next_before']}",
+            "the checks that wait": waiting,
+            "the next checks that wait": f"{waiting}&waiting_before={first['waiting_next_before']}",
+            "the last checks that wait": f"{waiting}&waiting_before={deep}",
+            "the checks of a run that wait": f"{waiting}&waiting_run={first['waiting'][0]['run']}",
             "the oldest first": f"{largest}&sort=oldest",
             "the next page, the oldest first": f"{largest}&sort=oldest&before={oldest['next_before']}",
         },
         "ci-runs",
     )
-    for answer in found.values():
+    for name, answer in found.items():
+        assert len(answer["waiting"]) == waits.WAITING_PAGE
+        assert (answer["waiting_next_before"] is None) == (name == "the last checks that wait"), name
+        assert {len(item["devices"]) for item in answer["waiting"]} == {volume.WAITING_DEVICES}
         assert answer["total"] == ci_runs.RUNS_COUNTED + 1
         assert all(run["events_total"] == volume.EVENTS_PER_RUN for run in answer["runs"])
     assert found["the next page"]["runs"][0]["run"] < first["runs"][-1]["run"]
     assert found["the oldest first"]["runs"][0]["run"] < found["the next page"]["runs"][-1]["run"]
     assert found["the next page, the oldest first"]["runs"][0]["run"] > oldest["runs"][-1]["run"]
+    for task in (source, other):
+        given: dict[str, Any] = {"task": task, "wg": ops.scene.wg, "count": waits.WAITING_PAGE + 1}
+        given |= {"run": None, "before": None, "priority": None, "asked_at": None}
+        plan = "\n".join(str(row[0]) for row in owner.execute(f"EXPLAIN {waits._PAGE}", given).fetchall())
+        assert "ci_head_open_task" in plan, plan
+        assert "ci_placement_open" not in plan, plan  # never the queue of the whole hub
+        assert "Seq Scan on ci_" not in plan, plan
+    # one task bears the whole queue: the most checks a page can be picked from
+    with migrated_db.admin() as admin, admin.transaction():
+        volume.ci_waits_of_one(admin, source)
+    quiet(migrated_db, "hub.ci_head", "hub.ci_check", "hub.ci_placement")
+    whole = volume.WAITING_HEADS * volume.WAITING_CHECKS
+    queue = owner.execute("SELECT id::text FROM hub.ci_placement ORDER BY priority, created_at, id").fetchall()
+    assert len(queue) == whole
+    last = queue[whole - waits.WAITING_PAGE - 1][0]
+    alone = measure(
+        ops,
+        monkeypatch,
+        {
+            "the last of a whole queue": f"{waiting}&waiting_before={last}",
+            "the first of a whole queue": waiting,
+        },
+        "ci-runs",
+    )
+    assert alone["the first of a whole queue"]["waiting_next_before"] == queue[waits.WAITING_PAGE - 1][0]
+    assert alone["the last of a whole queue"]["waiting_next_before"] is None
+    assert [len(answer["waiting"]) for answer in alone.values()] == [waits.WAITING_PAGE] * 2

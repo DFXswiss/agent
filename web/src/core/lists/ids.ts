@@ -44,15 +44,22 @@ export const LIST_IDS = [
   'platform.fleet.work-starts',
   // every alert rule of the platform with its state (ADR-4754, platform admins only)
   'platform.alerts',
-  // every result of every operations source, a hub environment or the live tests (ADR-4755, at most 20 sources)
+  // every item of the operations page (ADR-4753; the hub answers at most 500)
+  'platform-operations',
+  // every result of every operations source, a hub environment or the live tests (ADR-4755, at most 20 sources),
+  // with the single tests of a run below it
   'platform.ops-sources',
   // every core repository and the pull requests of one repository (ADR-1035 section 7, ADR-1137 section 7)
   'repos.all',
   'repos.pulls',
+  // everything behind the red branches of one repository (ADR-4679, at most 200 of each list per cause)
+  'repos.branches',
   // every measuring run of an organization, ten a page of the hub (ADR-2852)
   'repos.measuring',
   // every night in which a measured repository got no measuring run, ten a page of the hub (ADR-2852)
   'repos.measuring.nights',
+  // every row of develop that needs a person before it is too old, ten a page of the hub (ADR-2852)
+  'repos.measuring.given',
   // the test runs, endpoints and ignored entries behind the figures of the page of a GitHub owner, 100 a page of the hub
   'github-owner.entries',
   // every maintained repository of a GitHub owner with how much it ignores (ADR-3234)
@@ -171,6 +178,8 @@ export const LIST_IDS = [
   'task.ci',
   // the checks of one of these runs
   'task.ci.checks',
+  // the checks of a task that wait for a device in the queue of the hub (CI-WAITS)
+  'task.ci.waiting',
   // the support area (ADR-096): the releases of a support person, the tasks of a released workgroup
   'support.releases',
   'support.tasks',

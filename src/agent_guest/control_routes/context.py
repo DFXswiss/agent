@@ -6,15 +6,18 @@
   no copies of code, ADR-072 addendum 2026-12-12) with its conversation without the pictures ``exclude`` names (the
   hub's rule, the same day's addendum: the hub stores no pictures; an order without it is ``400 request_invalid``,
   cause ``decision_missing``, ``exclude_of``) in any state of a session whose sandbox exists (also ``suspended``,
-  ``stopped`` and ``failed``: the directories are kept after the end). ``trees`` (``[{dir, files, format?}]``, the
-  session's repositories with the blobs of their newest commit): ``context.json`` names ``workspace: "none"`` and
-  ``unsaved``, what of the workspace git does not hold (``contexts.Unsaved``); without it
+  ``stopped`` and ``failed``: the directories are kept after the end). ``trees``
+  (``[{dir, files, format?, executable?}]``, the session's repositories with the blobs and, where the runner knows
+  them, the executable files of their newest commit): ``context.json`` names ``workspace: "none"`` and ``unsaved``,
+  what of the workspace git does not hold (``contexts.Unsaved``); without it
   ``workspace: "omitted_too_large"`` (not counted, never ``empty``).
   Unknown session ``404 not_found``; a session without conversation (or without a recorded task) ``409
   state_conflict``; a transcript over ``transcript_max_bytes`` ``413 size_exceeded``. The export first waits, bounded,
   for a quiet transcript -
   for an ``idle`` session until the turn's final answer is written - and a conversation without a complete turn
-  (no ``user`` and ``assistant`` record) is ``409 state_conflict`` as well (``contexts.settle``, KOR-33 E2E). An
+  (no ``user`` and ``assistant`` record) is ``409 state_conflict`` as well (``contexts.settle``, KOR-33 E2E). With
+  ``trees`` these two refusals name what git holds of the workspace as ``detail.cause``, ``workspace_clean`` or
+  ``workspace_unsaved`` (ADR-4681 section 8), none when it could not be counted. An
   export that fails otherwise is ``503 unavailable`` with ``detail.cause``: ``file_changed`` (a ``.jsonl`` file
   became shorter while it was read), ``owner_unknown``, the error number of a failed file operation (``enospc``,
   ``emfile``, ``eio``, ...) or ``out_of_memory``, each with its traceback in the control process's log; any other

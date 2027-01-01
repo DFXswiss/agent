@@ -99,8 +99,9 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   an audit row each would only repeat that table. Their write log rows wait for their place in the chain while another
   transaction holds the audit lock (`agent_hub.audit.readwait.GUEST_LINK_ROUTES`), so no request of them waits;
 * it is a report of a registered operations source: `POST /v1/ops/reports` (ADR-4755) overwrites the one row of its
-  source and kind in `hub.ops_report`, whose replaced values stay in `hub.row_history`, and a host reports every
-  minute, so an audit row each would only repeat that table;
+  source and kind in `hub.ops_report`, whose replaced values stay in `hub.row_history` but for a host's figures
+  without a change of state and the passed single tests of a run (`agent_hub.storage.history`), and a host reports
+  every minute, so an audit row each would only repeat that table;
 * it is the start or the end of a VM of a measuring run on its device (ADR-2852, `agent_hub.measuring`): `POST
   /v1/device/measuring-jobs/{id}/start` and `.../end` are kept in `hub.measuring_job` and `hub.measuring_row`
   (their own record, never deleted, every change in `hub.row_history`), and a night has hundreds
@@ -110,8 +111,14 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   and stores nothing (LISTS-TOOK-PART-MADE). Its write log row waits for its place in the chain while another
   transaction holds the audit lock (`agent_hub.audit.readwait.PR_INVOLVEMENT_ROUTE`), so no request of it waits. So do
   the searches of a list, whose text no address may carry (`agent_hub.events.views`, LISTS-VIEWS): `POST
-  /v1/workgroups/{wg}/logs/search`, `POST /v1/me/step-confirmations/search` and `POST /v1/platform/invites/search`
-  answer a page of the `GET` of the list (`agent_hub.audit.readwait.SEARCH_ROUTES`).
+  /v1/workgroups/{wg}/logs/search`, `POST /v1/me/step-confirmations/search`, `POST /v1/platform/invites/search` and
+  `POST /v1/platform/operations/search` (ADR-4753) answer a page of the `GET` of the list
+  (`agent_hub.audit.readwait.SEARCH_ROUTES`);
+* it is the question of a device's CI controller for its check runs (ADR-4550, `agent_hub.ghmirror.cireports`): `POST
+  /v1/device/github-mirror/{owner}/{name}/ci-reports` keeps the controller's creations without an answer and what the
+  hub authorized in `hub.ci_creation` (its own record, never deleted, every change in `hub.row_history`), and the
+  controller asks again every few seconds while one waits. Its write log rows wait for their place while another
+  transaction holds the audit lock (`agent_hub.audit.readwait.CI_REPORTS_ROUTE`).
 
 An idempotent repeat of any other route is declared by its handler (`agent_hub.audit.recorder.unchanged`). For every
 other successful write a request without a row of its own is a defect (`agent_hub.http.writelog`); the pipeline's
@@ -163,6 +170,7 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/workgroups/{wg}/logs/search"),
         ("POST", "/v1/me/step-confirmations/search"),
         ("POST", "/v1/platform/invites/search"),
+        ("POST", "/v1/platform/operations/search"),
         ("POST", "/v1/device/central-checks/route"),
         ("POST", "/v1/device/central-checks"),
         ("POST", "/v1/device/central-transfers/answer"),
@@ -178,5 +186,6 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/device/ci-placements/report"),
         ("POST", "/v1/device/measuring-jobs/{id}/start"),
         ("POST", "/v1/device/measuring-jobs/{id}/end"),
+        ("POST", "/v1/device/github-mirror/{owner}/{name}/ci-reports"),
     }
 )

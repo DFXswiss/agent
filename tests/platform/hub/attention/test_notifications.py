@@ -6,15 +6,22 @@ needs a decision other than an open question, and no `task.idle` for a task that
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_hub import signals as hub_signals
+from agent_hub.attention import signals as attention_signals
+from agent_hub.attention import store
+from agent_hub.attention.derive import QUIET_WAITS, RESULT_UNREAD, UNPROVEN
 from agent_hub.notifications import rules, signals
+from agent_hub.sessions.work import RETRY_STARTS
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.attention.support import Situation
+from tests.platform.hub.attention.test_pulls import Pulls
+from tests.platform.hub.operations.test_task_delivered import checked
 from tests.platform.hub.orgs.support import new_id
 
 pytestmark = pytest.mark.usefixtures("bound")
@@ -67,12 +74,165 @@ def test_a_question_notifies_the_owner_once_and_no_idle_notification(
     ]
 
 
+def test_a_held_send_notifies_the_person_who_confirms_it_and_not_the_owner(situation: Situation) -> None:
+    """ADR-4759: `needs_decision/confirmation` waits for the person its ref names, who need not own the task."""
+    owner, person, wg = situation.scene.writer, situation.scene.reader, situation.desk.wg
+    task = situation.insert_task(wg, owner.id, state="idle")
+    situation.insert_record(task, wg, owner.id, ("needs_decision", "confirmation"), situation.hub.clock())
+    situation.desk.execute(
+        "UPDATE hub.task_attention SET ref_kind = 'user', ref_id = %s WHERE task_id = %s", person.id, task
+    )
+    record = situation.record(task)
+    assert record is not None
+    hub_signals.emit(
+        "task.attention",
+        task_id=UUID(task),
+        org_id=UUID(situation.desk.org),
+        wg_id=UUID(wg),
+        owner_id=UUID(owner.id),
+        category="needs_decision",
+        reason="confirmation",
+        seq=record.seq,
+        task_state="pending",
+    )
+    assert _notifications(situation) == [(person.id, wg, task, f"needs_decision:confirmation:{record.seq}")]
+    # the list "waits for me" and its counter follow the same person
+    path = f"/v1/orgs/{situation.desk.org}/attention"
+    for actor, listed in ((person, [task]), (owner, [])):
+        found = actor.browser.get(path, params={"category": "needs_decision", "mine": "1"})
+        assert found.status_code == 200, found.text
+        assert [item["task"]["task_id"] for item in found.json()["items"]] == listed
+
+
 def test_an_idle_task_without_a_decision_still_notifies_idle(situation: Situation) -> None:
     task, session = situation.working()
     situation.hub.clock.advance(30)
     situation.step(session, "idle")
     assert [row[2] for row in _notifications(situation, rules.TASK_IDLE)] == [task]
     assert _notifications(situation) == []
+
+
+@pytest.mark.parametrize("wait", sorted(QUIET_WAITS))
+def test_an_idle_task_that_waits_is_not_told_as_done(situation: Situation, wait: tuple[str, str]) -> None:
+    """ADR-4783: a wait that ends by itself notifies nobody, neither as an occasion nor as a finished task."""
+    task, session = situation.working()
+    situation.hub.clock.advance(30)
+    situation.step(session, "idle")
+    assert len(_notifications(situation, rules.TASK_IDLE)) == 1  # the same turn without a wait is told
+
+    def told(category: str, reason: str) -> list[str]:
+        situation.desk.execute("DELETE FROM hub.notification")
+        situation.desk.execute(
+            "UPDATE hub.task_attention SET category = %s, reason = %s WHERE task_id = %s", category, reason, task
+        )
+        with situation.hub.pool.connection() as connection, connection.transaction():
+            return [found.kind for found in rules.task_rule(connection, UUID(task), "idle")]
+
+    assert told(*wait) == []
+    assert told("done", "idle") == [rules.TASK_IDLE]
+
+
+def test_a_turn_that_ends_in_a_wait_for_github_is_not_told_as_done(situation: Situation) -> None:
+    """ADR-4783: the way through the signals, from the end of a turn beside an operation that waits for GitHub."""
+    task, session = situation.working()
+    until = situation.hub.clock() + timedelta(minutes=20)
+    situation.desk.execute("UPDATE hub.session SET github_wait_until = %s WHERE id = %s", until, session)
+    situation.hub.clock.advance(30)
+    situation.step(session, "idle")
+    assert situation.kind(task) == ("pending", "github_wait")
+    assert _notifications(situation, rules.TASK_IDLE) == []
+    assert _notifications(situation) == []
+
+
+def _ends_in_a_retry(situation: Situation) -> tuple[str, str]:
+    """A turn of 30 s ends in the wait for its continuation (`blocked/model_retry`): nobody is told."""
+    task, session = situation.working()
+    until = situation.hub.clock() + timedelta(minutes=20)
+    situation.desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", until, session)
+    situation.hub.clock.advance(30)
+    situation.step(session, "idle")
+    assert situation.kind(task) == ("blocked", "model_retry")
+    assert _notifications(situation, rules.TASK_IDLE) == []
+    return task, session
+
+
+def test_a_wait_that_ends_without_a_turn_tells_the_end_of_the_turn_before_it(situation: Situation) -> None:
+    """ADR-4783: the state of the task does not change with the end of the wait, its record does. The wait is longer
+    than the rest after which the hub judges the end of a turn (ADR-4681 section 7), so the guest checked this one."""
+    task, session = _ends_in_a_retry(situation)
+    assert checked(situation.ops, session) == "ok"
+    situation.hub.clock.advance(20 * 60 + RETRY_STARTS.total_seconds())
+    assert attention_signals.follow_times(situation.hub.app.state.hub) == 1
+    assert situation.kind(task) == ("done", "idle")
+    assert [row[2] for row in _notifications(situation, rules.TASK_IDLE)] == [task]
+    situation.refresh(task)
+    hub_signals.emit(store.RESTED, task_id=UUID(task))
+    assert len(_notifications(situation, rules.TASK_IDLE)) == 1  # once
+
+
+def test_a_wait_that_ends_beside_an_open_pull_request_tells_the_end_as_well(situation: Situation) -> None:
+    """Red before: the record became `done/pull_*`, which no signal named, and the owner never heard of the end."""
+    task, session = _ends_in_a_retry(situation)
+    kept = Pulls(situation)
+    kept.task, kept.session = task, session
+    kept.pull(1, draft=True)
+    situation.hub.clock.advance(20 * 60 + RETRY_STARTS.total_seconds())
+    assert attention_signals.follow_times(situation.hub.app.state.hub) == 1
+    assert situation.kind(task) == ("done", "pull_draft")
+    assert [row[2] for row in _notifications(situation, rules.TASK_IDLE)] == [task]
+
+
+def _told_at_rest(situation: Situation, task: str, record: tuple[str, str] = ("done", "idle")) -> list[str]:
+    """Whom the rule tells of the idle task once its wait is over and its record is `record`."""
+    situation.desk.execute("UPDATE hub.task_attention SET category = %s, reason = %s WHERE task_id = %s", *record, task)
+    with situation.hub.pool.connection() as connection, connection.transaction():
+        return [str(found.recipient_id) for found in rules.task_rule(connection, UUID(task), "idle")]
+
+
+@pytest.mark.parametrize("reason", sorted(set(UNPROVEN) - {RESULT_UNREAD[1]}))
+def test_an_end_the_hub_cannot_prove_is_told_after_the_wait(situation: Situation, reason: str) -> None:
+    """ADR-4681: such a record starts no notice of its own, so it holds none back of a turn nobody was told of."""
+    task, _session = _ends_in_a_retry(situation)
+    assert _told_at_rest(situation, task, ("blocked", reason)) == [situation.scene.writer.id]
+
+
+def test_a_wait_that_ends_after_a_person_wrote_tells_nobody(situation: Situation) -> None:
+    """Red before: only the end of a shorter turn asked whether a person wrote since."""
+    task, _session = _ends_in_a_retry(situation)
+    situation.prompt(task)
+    assert _told_at_rest(situation, task) == []
+
+
+def test_an_end_told_to_an_earlier_owner_is_not_told_again(situation: Situation) -> None:
+    """Red before: both looks asked for a notice to the present owner alone."""
+    task, session = _ends_in_a_retry(situation)
+    assert _told_at_rest(situation, task) == [situation.scene.writer.id]
+    situation.desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", situation.scene.reader.id, task)
+    assert _told_at_rest(situation, task) == []
+    situation.step(session, "working")
+    situation.step(session, "idle")  # a short turn
+    assert _told_at_rest(situation, task) == []
+    assert [row[0] for row in _notifications(situation, rules.TASK_IDLE)] == [situation.scene.writer.id]
+
+
+def test_a_short_turn_after_a_wait_tells_what_the_wait_held_back(situation: Situation) -> None:
+    task, session = _ends_in_a_retry(situation)
+    situation.step(session, "working")  # the continuation, which ends the wait
+    situation.step(session, "idle")  # after one second
+    assert situation.kind(task) == ("done", "idle")
+    assert [row[2] for row in _notifications(situation, rules.TASK_IDLE)] == [task]
+    situation.step(session, "working")
+    situation.step(session, "idle")
+    assert len(_notifications(situation, rules.TASK_IDLE)) == 1  # nothing was held back since
+
+
+def test_a_short_answer_to_a_person_after_a_wait_is_not_told(situation: Situation) -> None:
+    """The person wrote after the long turn and reads the answer: as every short turn, it tells nobody."""
+    task, session = _ends_in_a_retry(situation)
+    situation.prompt(task)
+    situation.step(session, "working")
+    situation.step(session, "idle")
+    assert _notifications(situation, rules.TASK_IDLE) == []
 
 
 def test_a_failed_task_notifies_once_either_failed_or_needing_a_decision(situation: Situation) -> None:

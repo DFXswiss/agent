@@ -10,12 +10,19 @@ Of the situation view that start page shows the numbers of the situations withou
 Amended 2026-12-17 by [ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md) §4: rule 6 gets the reason `blocked/pulls_unfinished` (ref: the main session), after `conflict_untold` and before `needs_decision/merge`, for an idle task whose newest supervision row is an escalation under the newest input of a person.
 Amended 2026-12-31 by [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 10: `blocked/pulls_unfinished` also holds for an idle task whose open pull request got every wake of its state without a change, until an agent no longer has its next step.
 The new reason `blocked/pulls_unheard` (ref: the main session), after `pulls_unfinished`, holds while the device of the main session takes no notice of the hub, and its `since` is the beginning of that silence.
+A failed task keeps the reason of its failure (rule 2); while its wakes are used up as well, its `blocked` record says so beside that reason (the field `pulls_unfinished` of the `attention_row`).
 Amended 2026-12-22 by [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) §7: an open deploy request has one attention record per person to ask (`hub.deploy_attention`, `needs_decision/approval`, notified once as `deploy.attention`), shown in the situation view and "Waiting for me" like a task's record and counted in `needs_decision` and `needs_decision_mine` (section 6).
 Amended 2026-12-26 by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md): no session asks a question any more (section 3), so `needs_decision/question` and `needs_decision/approval` of a task show only what was asked before; what only a person can do is a task that waits for that person (`needs_decision/assigned`) until it is closed.
 Amended 2026-12-26 by pull request #2861: an idle task with an open pull request of its own is `needs_decision/merge` only while a person's merge is all that is missing; else it is `done/pull_*`, which names what is missing (section 2, rule 6a).
 Amended 2026-12-31 by [ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md): rule 6 gets the reason `blocked/wake_undelivered` (ref: the main session), before `conflict_untold`, for an idle task whose agent the hub could not wake for the end of a step.
 Right after it come `blocked/wake_pending` and `blocked/wake_unknown` (ref: the main session, `since`: the end of the step, state word and situation `paused`) while the hub is still waking that agent, the second one while its device is away; neither notifies anybody.
-Changed 2026-12-31 by rule [E-106](../KONZEPT.md#e-106): the category `working` of sections 1 and 2 loses every reason that names a wait, among them `model_retry`, `github_wait`, `starting` and `queued`; until the code pull request lands, the hub still sorts them as described here.
+Changed 2026-12-31 by rule [E-106](../KONZEPT.md#e-106): the category `working` of sections 1 and 2 loses every reason that names a wait, among them `model_retry`, `github_wait`, `starting` and `queued`; [ADR-4759](4759-a-wait-has-a-state-of-its-own.md) builds it with the categories `pending` and `unknown`.
+[ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md) section 4 has done it for `model_retry` (now `blocked`) and moved `model_refused` to `needs_decision`.
+Amended 2026-12-31 by [ADR-4783](4783-a-task-says-why-it-stands-still.md): the record stores what the hub does next and since when nothing of the task has worked.
+`since` begins again when the reason inside `needs_decision` or `blocked` changes, so the lists order such a task by its present reason.
+Amended 2026-12-31 by [ADR-4681](4681-the-hub-closes-delivered-tasks.md) section 7: rule 6 gets the reasons `blocked/ended_early` and `blocked/end_unchecked` (ref: the main session) in place of `done/idle`, for a turn that stopped before its work was finished and for one nobody could check.
+Its sections 2 and 8 add `blocked/result_unread`, `blocked/pull_missing`, `blocked/terminal_open`, `blocked/files_unsaved` and `blocked/files_unknown`, for a task the hub leaves open because a close may lose something.
+These five and `end_unchecked` have the state word `unknown`, count as `stuck` and start no notification.
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [§12](../KONZEPT.md#k-12), [Idee 31](../KONZEPT.md#k-idee-31), [Idee 32](../KONZEPT.md#k-idee-32)
 - Deviates from DESIGN.md: no
@@ -45,7 +52,9 @@ Changed 2026-12-31 by rule [E-106](../KONZEPT.md#e-106): the category `working` 
 - Table `hub.task_attention` (one row per task, migration `0021_task_attention`): `category`, `reason`, `ref_kind` +
   `ref_id` (the object the next action refers to), `since` (when the task entered this category), `seq` (counts the
   occasions: +1 whenever the category changes, or the reason or ref inside `needs_decision` / `blocked`; a phase change
-  inside `working` changes neither `seq` nor `since`, so the lists do not reshuffle), `subagents_total`,
+  inside `working` changes neither `seq` nor `since`, so the lists do not reshuffle; since
+  [ADR-4783](4783-a-task-says-why-it-stands-still.md) `since` is the beginning of the present reason: another reason
+  inside `needs_decision` / `blocked` begins its own, and so do a wait and the work after it), `subagents_total`,
   `subagents_active` and `updated_at`.
   It is a projection: a pure function `derive` of the metadata in §2 computes
   it, nothing else writes it, and a lost row is rebuilt.
@@ -126,6 +135,7 @@ A turn the platform starts itself (`platform_prompt`) is no input of a person.
       For each the first of these holds, and with several the record names the one furthest from its merge:
       - `done/pull_unread`: the hub keeps no row of it (the link is not named yet, or its repository is not listed and no review of it is recorded), or it does not know GitHub's state of it;
       - `done/pull_late_<cause>`: the hub did not start the review of its head, or its light checks after a clean Review 1, within 15 minutes, one reason per cause (ADR-1417, addendum "A review needs no fresh read");
+      - `done/pull_many_rounds`, `done/pull_job_again`: it had ten or more rounds of defects and repairs, or the same job came again three times or more without a result ([ADR-4718](4718-every-round-of-a-pull-request-counts.md));
       - `done/pull_draft`: it is a draft;
       - `done/pull_conflict`: it has a conflict with its base;
       - `done/pull_checks_red`: a check of its head or of GitHub's merge commit failed, also the judgement of its migrations; migrations the hub could not read are no failed ones;
@@ -153,7 +163,8 @@ A turn the platform starts itself (`platform_prompt`) is no input of a person.
       A release base there is a person's merge only once no such condition is open.
       What the row itself says is missing, a wait for a person the hub keeps as well, is named at once.
       A check of GitHub's merge commit that is newer than the facts of the decision and did not pass ends the decision; a failed check of that commit is named also beside a newer one that runs.
-      The row and the decision change without an event of the task, so the job `attention.recheck` compares them with the stored records every minute.
+      The row and the decision change without an event of the task, so the event that changed the pull request brings the record up to it (`attention.jobs.follow`, [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 12).
+      The job `attention.recheck` compares them with the stored records every minute as the safety net.
 
 A follow-up prompt is a new human input: everything before it no longer counts, so answering a question moves the
 task out of `needs_decision` in the same transaction that stores the prompt.
@@ -183,6 +194,7 @@ A turn a person typed into the pane of a main session is a human input of rule 3
 Changed by [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23), where the switch `work_through` is on: `human.question`, `human.approval` and `person.request` of a main session name one reason of a closed list (`sign_in`, `missing_access`, `reserved_approval`,
 `order_conflict`) or are refused `question_needs_reason`; `AskUserQuestion`, which carries no reason, is denied by the guest of a session whose start held the hub's question rule and no longer turned into a `human.question`.
 A turn that ends with a question in plain text, an announced next step or open work may now reach the hub as one signal derived from the content in the guest, the kind of the early stop alone (`session.stopped_early {rule, cause, at}`, never the text), and the hub continues such a session within a bound; a turn that ends otherwise is `done/idle` as before.
+Changed by [ADR-4681](4681-the-hub-closes-delivered-tasks.md) section 7 (2026-12-31): once such a turn has rested 15 minutes the record says so, `blocked/ended_early`, and `blocked/end_unchecked` where nobody checked the end of that turn.
 
 ### 4. Consistency and volume
 - Every writer that changes an input refreshes the record at the end of its transaction:

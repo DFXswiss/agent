@@ -38,6 +38,16 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
   rotate it, set a new hash and a new token together.
   Without the settings the route answers `404`, without the
   token every request `401`.
+- **Keep the hub's clock right by slewing, and do not pause its host.**
+  The hub says how old an admin's start past the review rule is, and the CI controller tells by it whether the pull request closed after the start (ADR-4463).
+  Hub and every device with a CI controller slew their clock by at most 500 ppm: that bound is a requirement of this runbook, and the controller's allowance of 0.2 % is built on it (`CLOCK_DRIFT`).
+  `ntpd` and `systemd-timesyncd` keep the bound by themselves, as the kernel's own slewing does.
+  `chronyd` does not: its default is about 83333 ppm, so set `maxslewrate 500` in `chrony.conf` on both sides.
+  A wall clock set back alone makes no start younger, nor does a suspended Linux host.
+  Two cases are not covered: a hypervisor that stops every clock of the guest while the wall clock afterwards is behind by less than the start's true age, and clocks of hub and device that run apart by more than 0.2 %.
+  On a system without `CLOCK_BOOTTIME` a suspended host counts like the first one.
+  Then a start given before a closure may run its check without the Review 1.
+  After such a pause restart the hub: every start no controller has read yet is then over (`pull_request_left`), and the admin gives it again.
 - `TEST`-variables (`AGENT_HUB_TEST_*`) are for the test suites only.
 - **Update the hub before the runners.**
   A release may relax a limit the runners rely on; the hub of a release
@@ -524,22 +534,89 @@ All names here are invented; the real ones are entered with the command and neve
 
 1. A platform operator registers an environment at the hub that shows the page, and the live tests as a source of their own.
    `agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example`
-   `agent-platform platform source add --kind live_tests --name live-a`
+   `agent-platform platform source add --kind live_tests --name live-a --interval-seconds 300`
+   - An environment without a log store gets `--no-log-store` in addition; the page then has no result of the log access for it.
+   - `--interval-seconds` says how often the live tests run, from 60 to 86400, a day without it; a run counts for three intervals, at most 26 hours.
+   - Each tested environment is a source of its own.
+   - Neither can be changed later: retire the source and register it again under the same name, with a new token.
+   - A hub from before these two options refuses them, so release the hub first and register the source then.
 2. Each command prints the report token once.
    Put it on the host of that environment into a file only the reporter can read, never into the hub process of that environment or its settings (`AGENT_HUB_*`), a repository or a log.
    It writes the results of this one source and reads nothing, so the rule of section 2 for DEV and STG holds.
 3. The hub reads the public health of the environment by itself within a minute; hub, PostgreSQL, tunnel and backup need no reporter.
 4. A reporter on the host sends the rest to `POST /v1/ops/reports` with the header `Authorization: Bearer <token>`; every time is UTC with milliseconds.
    - The host every 60 seconds: `{"kind":"host","at":"2026-01-01T00:00:00.000Z","cpu_ratio":0.25,"mem_used_bytes":4,"mem_total_bytes":8,"disk_used_bytes":10,"disk_total_bytes":100}`
-   - The log access every 5 minutes: `{"kind":"log_access","at":"2026-01-01T00:00:00.000Z","ok":true}`
+   - The log access every 5 minutes, only where the environment has a log store: `{"kind":"log_access","at":"2026-01-01T00:00:00.000Z","ok":true}`
    - The live tests after each run, from the place that runs them:
      `{"kind":"live_tests","environment":"hub-env-a","started_at":"2026-01-01T00:00:00.000Z","ended_at":"2026-01-01T00:05:00.000Z","exit_code":0,"passed":12,"failed":0}`
+     It may also name its single tests, at most 200 and the failed ones first: `"tests":[{"name":"signs in","group":"sign-in","result":"passed","duration_ms":1200}]`.
+     A hub from before that field answers `400`, or `413` above its limit of 2 KiB; a hub with it answers `413` above 64 KiB.
+     After either answer the reporter sends the same report without `tests`; one that does not may be released only after the hub.
 5. `200` with `stored` is good, and `superseded` means that the hub has a newer measurement.
    `401` means that the token is wrong or ended, or that the source may not send this kind; the answer does not say which.
 6. A token that is lost or read by somebody else: `agent-platform platform source retire <id>`, then register the source again under the same name.
 
 A grey result says that nothing current is known: nothing was reported yet, the last result is too old, or it is not measured there.
 The page is down when its own hub is down, so keep the outside monitor of `GET /v1/health`.
+
+<a id="git-mirror"></a>
+
+### 2.8 The Git mirror of the local network
+
+The Git mirror serves the whole commits of `github.checkout`, `github.bundle` and `github.merge_base` ([ADR-4717](../adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)).
+Two settings of the hub's service environment, read at the start of the hub:
+
+- `AGENT_HUB_GIT_MIRROR_ORIGIN`: the mirror's address as the runner devices and the hub reach it, `https://<host>[:<port>]` without a path.
+  `http://` is refused while the hub's own public address is `https`, and so is a host of more than 253 characters.
+  Without it no ticket is given, no signal is sent and every device reads from GitHub.
+- `AGENT_HUB_GIT_MIRROR_REPOS`: further covered repositories, `owner/name` separated by commas.
+  The coordinated repositories and the names of `AGENT_HUB_CORE_REPO_ALIASES` are covered without it; it may stay set without an origin.
+
+The mirror checks tickets with the public key of the hub's signing key; after a change of that key it needs the new one.
+
+The mirror's TLS key is the one deliberate exception to "no secret on disk", because that rule concerns long-lived secrets of access:
+
+- It authenticates only the mirror's own name in the local network and grants no access to GitHub or to the hub.
+- It lies as `key.pem` in the directory `AGENT_GITMIRROR_TLS_DIR` names in the mirror's VM.
+  The service checks the file itself: it ends at its start with exit code 2 and names the reason unless `key.pem` is a plain file and no symlink, belongs to the service's own user or root, and is closed to its group and others (mode 0600).
+  A renewed key that fails this check is not taken over, and the log says `the renewed certificate is not taken`.
+- That only root can write the directory, and how the key is made, is built by the companion change of the infrastructure repository.
+- It is not backed up and never copied: a rebuild of the VM makes a new key and gets a new certificate.
+  The rebuild does not revoke the old certificate.
+- Whoever holds the key and can pose as the mirror in the local network receives the runners' bearer tickets until the certificate ends, each good at the real mirror for the one repository it names and for at most 330 s (next paragraph).
+  Contents cannot be forged that way: the runner takes only objects that have the IDs it asked for.
+  After a theft have the old certificate revoked where it was issued, and remove `AGENT_HUB_GIT_MIRROR_ORIGIN` until the mirror has a new name or the old certificate has ended, because the runner does not ask whether a certificate was revoked.
+
+Rollback: remove `AGENT_HUB_GIT_MIRROR_ORIGIN` and restart the hub.
+From then on the hub gives no ticket and sends no signal.
+A ticket already given is taken by the mirror for up to 330 seconds after it was given, while the clocks agree: the hub signs a read ticket for 300 seconds (`FETCH_S` of `agent_hub.gitmirror.ticket`), and the mirror takes one until 30 seconds after its end, its allowance for a difference between the two clocks (`SKEW_SECONDS` of `agent_gitmirror.ticket`).
+The mirror judges the end of a ticket by its own clock, so a mirror whose clock runs behind the hub's takes a ticket longer by exactly that lag.
+So wait 330 seconds after the restart, and as much longer as the mirror's clock runs behind (compare `date -u` on the hub's host and in the mirror's VM), before you count on no device reading from the mirror; a read that began before goes on to its end.
+Where the wait must not depend on a clock, stop the mirror's service instead: then no ticket is taken at all.
+The mirror's service itself runs on and keeps fetching from GitHub until it is stopped.
+
+How to read whether it works:
+
+- **The mirror's metrics** show the age of each repository against GitHub, hits, misses and disk use.
+- **The signals of the hub**: `agent_hub_git_mirror_signals_total` with the outcome `sent` or `failed` in `agent_hub.prom`, and at most one log line `gitmirror.signal` a minute.
+  A lost signal delays a repository only until the mirror's next comparison with GitHub.
+  A repository whose deliveries come from an App's hook alone gets no signal and follows with that comparison.
+- **The runner's log**: `runner.github mirror operation_id=... type=... repo=... outcome=... ms=... bytes=...` for every attempt.
+  `ms` includes the verification.
+- **The stored results** of the three operations: `source` is `mirror` or `github`, and `mirror_fallback` says why GitHub served although the mirror was asked.
+- **The durations** of the three operations before and after the setting, by the size of the repository.
+  A bundle of a very large history gains nothing, because its verification takes most of a minute.
+
+| `mirror_fallback` | What to look at |
+| --- | --- |
+| `unreachable` | the mirror's VM, its forwarded port, the packet filter, the name's address |
+| `slow` | the load of the mirror's VM; for a bundle also the size of the repository |
+| `refused` | the public key at the mirror, the clocks of hub and mirror |
+| `miss` | whether the mirror covers the repository, and its access to GitHub |
+| `busy` | the mirror's limit of reads at once, or a mirror that just started; for `cause=verification` see below |
+| `invalid` | the `cause` in the runner's log line; a certificate shows as `unreachable` |
+
+`busy` with `cause=verification` in the runner's log line comes from the device, not from the mirror: it was checking two bundles already, its bound at once.
 
 ## 3. Database and start
 
@@ -571,7 +648,7 @@ It is no second hub process: it answers no request of the Agent API and sends no
 - Image and environment: those of the hub of the same release, unchanged, with the hub's key socket and its textfile directory mounted at the same paths.
   It reads the same settings; two more are its own and optional: `AGENT_MIRROR_HOST` (default `127.0.0.1`) and `AGENT_MIRROR_PORT` (default 8791), the address of its health check alone.
 - Command: `python -m agent_hub.mirror.server`, with a processor limit and a memory limit of its own; no published port.
-- Health: `GET /health` answers 200 with `status` `active` (it runs the jobs), `standby` (another mirror process runs them) or `waiting` (the one App is not verified yet), and 503 when it no longer looks at its duties or a pass is stuck.
+- Health: `GET /health` answers 200 with `status` `active` (it runs the jobs), `standby` (another mirror process runs them) or `waiting` (the one App is not verified yet or was refused; it tries again after 5 minutes, and the hub runs the jobs meanwhile), and 503 when it no longer looks at its duties or a pass is stuck.
 - Stop: SIGTERM; it waits up to 20 s for the running passes, so the grace period of the container is 30 s.
 - Restart policy: always unless stopped, since it ends itself (exit code 4) when a pass runs beyond its bound.
 
@@ -581,10 +658,22 @@ It is no second hub process: it answers no request of the Agent API and sends no
   When the mirror process ends, however it ends, the hub takes them back by itself.
   So the service may be added, stopped, restarted or removed at any time, and nothing is set for it at the hub.
 - `agent_hub_mirror_duty{holder="hub"}` or `{holder="mirror"}` is 1 for the process that runs them now.
-  In the database: `SELECT objid, pid FROM pg_locks WHERE locktype = 'advisory' AND classid = 742180116 AND granted`, where key 0 is held by every ready mirror process and the keys 1 to 5 by the process that runs each job.
+  In the database: `SELECT objid, pid FROM pg_locks WHERE locktype = 'advisory' AND classid = 742180116 AND granted`, where key 0 is held by every ready mirror process, the keys 1 to 5 by the process that runs each job, key 999 for a moment by the mirror process that writes its metrics file, and key 1000 by every process that is connected, the hub included.
+- A reader holds a shared lock of each reconciliation it has under way, named by the repository and its begin, so a dropped one is repeated only when nobody works on the one that overtook it any more (ADR-4716 section 4).
+  Who works on the newest read of a repository: `SELECT l.pid FROM hub.core_repo r JOIN pg_locks l ON (l.classid::bigint << 32 | l.objid::bigint) = hashtextextended('core_repo_reconcile:' || r.id::text || ':' || (extract(epoch FROM r.read_at) * 1000000)::bigint::text, 0) WHERE l.locktype = 'advisory' AND l.mode = 'ShareLock' AND l.granted AND r.id = '<id of hub.core_repo>'`.
+  Ending such a session loses no work: the reader goes on and takes the lock again.
+  `repositories are read without their locks` or `is read without its lock` in the log means at worst one more list request.
 - Each takeover stands in the log of the process: `mirror duty: role=<hub or mirror> took <job>`, and `left` or `gave up` when it ends.
 - A second mirror process is a standby: it takes over the moment the first one ends.
   During a release, start the new one before the old one stops.
+  Only the one that runs `pulls.reconcile` writes `agent_hub_mirror.prom`, so the file shows the new one within a minute of its takeover, and a minute later when both tried to write at the same moment.
+  Each write asks the database first whether the process still has that duty, so one that lost it replaces nothing of the new one.
+- `mirror link: <n> of <m> processes named no quota` in the log: another process is connected but did not answer within 2 seconds; this one goes on and learns its quota with the next message.
+- **A pass that never ends** ends the mirror process, which starts anew, but not the hub: the hub answers requests and does not end itself for one job.
+  While it runs the jobs itself, such a pass holds the duty of that one job, and no mirror process gets it; the other four jobs and all requests go on.
+  One of the three `late` or `unfolded` alarms below names the job, with `took <job>` in the hub's log and no `left <job>` since.
+  Restart the hub: the pass ends with its process, its transaction is rolled back, and the next holder does the work again.
+  This is the case for `ghmirror.compare` and `deliveryledger.compare` as well, whose standstill has no alarm of its own here: `gave up` or `left` missing for one job after a mirror process started is its sign.
 
 **Release order.**
 
@@ -689,48 +778,69 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 | devices offline in the UI while running | WebSocket blocked, clock skew, `DEVICE_ONLINE_SECONDS` too low | `agent-runner doctor` on the device (hub, clock) |
 | `503` with retry under load | audit-lock deadlock, retried once (decisions HUB-06/HUB-10/HUB-12) | transient; repeated: check database load |
 | reminders or monitoring values appear twice | more than one hub process | stop the extra process (§1) |
-| a route or statement over 100 ms | slow statement, lock wait, a held request | §7 |
-| alert `agent-hub-coordinator-standstill` | a led pull request stands still by a hub defect (08-monitoring.md); the attention list shows only late starts | read the hub's log line `coordinator task=… pull=…` with `waits without a reason`, `review_late` or `light_late` |
+| a route or statement over its maximum | slow statement, lock wait, a held request | §7 |
+| alert `agent-hub-start-undecided` | the start of a session is without a decision: the path that should have decided it lost it, or a lock was held | the log lines `first_start.*` and `reschedule.*` name the session and the path; the jobs try again every 5 and 15 s |
+| alert `agent-hub-start-unmeasured` | the job `sessions.first_start` has not measured for 2 minutes, so the alert above is blind | the log line `job sessions.first_start failed`; without it a pass hangs or the jobs stand still: restart the hub |
+| alert `agent-hub-access-queue-still` | access decisions are due and none is closed | the log line `access.pending_drained`, see below the table |
+| alert `agent-hub-coordinator-standstill` | a led pull request stands still by a hub defect (08-monitoring.md) | read the hub's log line of the cause, named below this table |
 
-## 7. Durations of requests and statements (the 100 ms rule)
+The alert `agent-hub-coordinator-standstill` comes when the count of a cause stayed above 0 for 5 minutes, not always for the same pull request.
+The attention list of the task shows only the late starts, so read the hub's log line of the cause:
 
-Owner rule of 2026-12-14: every API call of the hub answers within 100 ms, server-side, from the request received to the response sent, per route, for every request.
+- `silent`: `coordinator task=… pull=… step=… waits without a reason`.
+- `review_late` and `light_late`: `coordinator task=… pull=…` with that word.
+- `step_failed`: `coordinator task=… pull=… failed` with the error; a failure of the whole task reads `coordinator.sweep task=… failed` or `coordinator.step task=… failed`.
+
+The line `access.pending_drained` names the held rows and the longest decision of each drain, its waits for locks included.
+`more` counts the rows whose second was up and that go on in the next drain: many lines in a row with `more=1` are one row with many sessions.
+Without the line no drain ends: look for the work that holds the lock it waits for.
+The table `hub.hub_wait` keeps it, also when the log no longer reaches back that far:
+`SELECT minute, kind, subject, holder, holder_state, place, waiting, waited_seconds, held_seconds FROM hub.hub_wait ORDER BY seen_at DESC LIMIT 50`.
+
+- `lock`: `holder` is the route, job or worker that held the lock `subject` (`advisory:742180101` is the lock of the audit chain), `held_seconds` how long its transaction had run.
+  `idle in transaction` means that it computed or waited elsewhere meanwhile; `place` names where, innermost first.
+- `queue`: nothing was closed for `waited_seconds`; `holder` and `place` name the thread that works on the queue, or what the worker did instead.
+
+## 7. Durations of requests and statements (the maximum of each endpoint)
+
+Owner rule of 2026-12-30: every API call of the hub answers within the maximum of its endpoint, 500 ms by default, server-side, from the request received to the response sent, for every request ([ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
+The maximum of an endpoint stands in [response-times.csv](../measurements/response-times.csv).
 The hub writes its lines on the logger `agent_hub.timing`, on its standard error.
 
 - One line per request (INFO):
-  `hub.request method=GET route=/v1/tasks/{task} kind=plain status=200 ms=12.3 budget=ok statements=4 db_ms=3.1`.
-- One line per statement over 100 ms (WARNING):
-  `hub.statement owner="GET /v1/tasks/{task}" ms=131.0 statement=5f0c2a9e1b7d sql="SELECT ... WHERE id = %s"`.
-- `budget` is `over` when `ms` is above 100 and `ok` otherwise.
+  `hub.request method=GET route=/v1/tasks/{task} kind=plain status=200 ms=12.3 max_ms=500 budget=ok statements=4 db_ms=3.1`.
+- One line per statement over its maximum (WARNING):
+  `hub.statement owner="GET /v1/tasks/{task}" ms=631.0 statement=5f0c2a9e1b7d sql="SELECT ... WHERE id = %s"`.
+- `budget` is `over` when `ms` is above `max_ms`, the maximum of the route, and `ok` otherwise.
+- The maximum of a statement is the default of 500 ms or, when that is higher, the maximum of its request; a statement of a job has the default.
 - A statement's `sql` carries no values: its quoted and numeric constants are `?`, its parameters are not part of it.
 - In pipeline mode psycopg gives no duration per statement: a statement queued in a pipeline counts its send under its own shape, and the server's time counts under `sql="PIPELINE WAIT"` (each wait of the connection while a pipeline is on: its sync, the fetch of its results, its exit).
 
 **The alarms** (ADR-1191 section 7; 08-monitoring.md §3.1).
 
-- `agent-hub-request-over-budget`: a route that is no open call had a request over 100 ms in the last 15 minutes.
-  B is its worst duration in seconds, E its requests over 100 ms in that time; the labels name `method`, `route` and `kind`.
-- `agent-hub-open-call-over-budget`: the same for an open call of ADR-1191 section 5 (open until the owner decides, not exempt), so the two can be routed apart.
-  A stream fires only when its response start is slow and a WebSocket when its accept or close is; a long poll is measured to its answer, so `POST /v1/me/host/poll` and `POST /v1/device/host/request`, which hold up to 20 s on purpose, fire on every hold.
-  That is what the rule, read strictly, produces until the owner decides on those calls; nothing here suppresses it.
-- `agent-hub-statement-over-budget`: a statement of a request ran over 100 ms in the last 15 minutes.
+- `agent-hub-request-over-budget`: a route had a request over the maximum of its endpoint in the last 15 minutes.
+  B is its worst duration in seconds, E its requests over the maximum in that time; the labels name `method`, `route` and `kind`.
+  A stream fires only when its response start is slow and a WebSocket when its accept or close is.
+  `POST /v1/me/host/poll` and `POST /v1/device/host/request`, which hold up to 20 s on purpose, have a higher maximum for that reason.
+- `agent-hub-statement-over-budget`: a statement of a request ran over its maximum in the last 15 minutes.
   The labels name the `owner` (the request), the `statement` hash and the start of its text (`sql`); B and E as above.
-- One alert per route or statement: it stays firing while the route or statement keeps breaking the bound and clears 15 minutes after the last time.
+- One alert per route or statement: it stays firing while the route or statement stays over its maximum and clears 15 minutes after the last time.
   Each is a bug of rule E-87, repaired in its own pull request with figures before and after (ADR-1191 section 6); the known ones are listed with their repairs where ADR-1191 section 7 keeps them.
 - The statements of jobs and other work of the hub raise no alarm (they are no calls, ADR-1191 section 3); the dashboard shows them.
 
 **The view.**
 
-The dashboard "Agent platform: hub calls over 100 ms" (`agent-platform-hub`) lists, for the chosen time range, the routes and statements over 100 ms with their count, worst duration, last minute over the bound and, for a route, its median and 95th percentile.
+The dashboard "Agent platform: hub calls over their maximum" (`agent-platform-hub`) lists, for the chosen time range, the routes and statements over their maximum with their count, worst duration, last minute over it and, for a route, its median and 95th percentile.
 It reads Prometheus, so it spans hub restarts.
 
-**List the routes over 100 ms by hand.**
+**List the routes over their maximum by hand.**
 
 - From the log: `grep 'hub.request ' | grep 'budget=over'`, then count by `route` and `kind`.
-- From Prometheus, the routes with answers over 100 ms in the last hour: `sum by (method, route, kind) (increase(agent_hub_requests_over_budget_total[1h])) > 0`.
+- From Prometheus, the routes with answers over their maximum in the last hour: `sum by (method, route, kind) (increase(agent_hub_requests_over_budget_total[1h])) > 0`.
 - Their 99th percentile: `histogram_quantile(0.99, sum by (route, le) (rate(agent_hub_request_duration_seconds_bucket[1h])))`; the median with `0.5`.
 - Their maximum: `max_over_time(agent_hub_request_duration_seconds_max[1h])`.
 
-**List the statements over 100 ms.**
+**List the statements over their maximum.**
 
 - From the log: `grep 'hub.statement '`.
 - From Prometheus: `sum by (owner, statement) (increase(agent_hub_statements_over_budget_total[1h])) > 0`, joined with `agent_hub_statement_info` on `statement` for the text.
@@ -753,7 +863,8 @@ None of them holds a request's content, a path ID, a token, a client address or 
   The connections have two lanes and the worker threads four: the device calls (`/v1/device/...`) use `device_threads_*` and `pool_*` (10 connections), every other call and job the general threads and `general_pool_*` (at most 10 connections).
   The outbox push (`POST /v1/device/outbox`), which reports the states of the sessions, has worker threads of its own, `report_threads_*`, and borrows its connections from `pool_*`: it waits for no thread behind the other device calls.
   The work starts (`POST /v1/device/work-start`) have worker threads of their own as well, `start_threads_*`, and borrow from `pool_*`: a long queue there means that many starts wait for a VM.
-  So a hub process opens at most 20 pooled connections, the live bus's own, and for the lanes of the mirror's jobs at most 6 more with one for their duty (§3.1); a mirror process opens at most 7, two of them during a release 14.
+  So a hub process opens at most 20 pooled connections, the live bus's own, and for the lanes of the mirror's jobs at most 8 more with one for their duty (§3.1), 30 in all; a mirror process opens at most 9, two of them during a release 18.
+  One connection of the lanes, and one general one while an event's read of a repository is under way, sits idle with the locks of the running reconciliations (§3.1): that is no leak.
   With the database's `max_connections` of 100 (3 reserved) that leaves room for the operator's tools.
 - `hub.load reason=heartbeat`: at the start and every 5 minutes otherwise.
   A window without even this line means the process wrote nothing at all; requests that clients gave up on in that window never reached the application.

@@ -1,0 +1,34 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["branch_id", "uuid"],
+    ["since", "timestamp with time zone"],
+    ["head_sha", "text"],
+    ["checks", "ARRAY"],
+    ["ended_at", "timestamp with time zone"],
+    ["green_sha", "text"],
+    ["checks_total", "integer"]
+  ],
+  "plaintext_allowed": [
+    "branch_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["core_branch_red_checks_total", "O", ["row", "before", "insert", "update"], "core_branch_red_checks_total"]
+  ],
+  "notes": {
+    "columns": [
+      "one red phase of a listed branch, open while `ended_at` is null, with the names of its red checks (ADR-4679,",
+      "migration 20261231070500_core_branch_red) and how many they are (KONZEPT E-101, migration",
+      "20270101073000_core_branch_stored_figures)"
+    ],
+    "triggers": [
+      "the number of the red checks, counted when they are written, for every writer (migration",
+      "20270101073000_core_branch_stored_figures; 1 = row, 2 = before, 4 = insert, 16 = update of checks or its number)"
+    ],
+    "plaintext_allowed": [
+      "the ID of the row of `hub.core_branch`, no text"
+    ]
+  }
+}

@@ -6,6 +6,7 @@ It reads the hub's own tables only, in at most five statements, each by a key or
 
 - `PULL`: the reader's row of the pull request, its kept facts, the stored decision with the outcome of every rule
   (`hub.core_pull_decision.rules`) and the view the background stored for this page with its time (`shown_rules`),
+  each with the admin's release it was taken with (`tree.stored`), the view
   with the entries of its reviews (`tree.reviewed`), the draft flag, the hub's newest start of its light checks, the
   organization's freeze and the job or wait of the coordinator that leads it for a task of the workgroup; no row,
   `404 not_found`, unless a task of the workgroup is linked to it (as `agent_hub.merging.requests.PULL`);
@@ -40,8 +41,9 @@ from agent_hub.automerge.store import conditions_of
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import constraints, engine, tree
+from agent_hub.mergepolicy.kept import UNPUBLISHED
 from agent_hub.merging import policy
-from agent_hub.merging.requests import PULL_OFF
+from agent_hub.merging.requests import PULL_OFF, settings_of
 from agent_hub.orgs import rights
 from agent_hub.pulls import leftovers
 from agent_hub.records.lists import DECIDING
@@ -126,18 +128,21 @@ REVIEWS = (
 WORKGROUP = (
     # the nine columns of `constraints.KEPT`, by the workgroup instead of by a merge request
     "SELECT %(base)s::text, c.scope_seq, c.passed_verdicts, c.checks_green, c.github_approvals, c.protected_branches,"
-    " (SELECT e.scope_seq FROM hub.event e WHERE e.scope_id = %(wg)s AND e.kind = 'settings.workgroup'"
-    " ORDER BY e.scope_seq DESC LIMIT 1), c.disputed_at IS NOT NULL, c.separate_duties,"
+    " " + constraints.SELECTED.format(wg="%(wg)s") + ","
+    " c.disputed_at IS NOT NULL, c.separate_duties,"
     " COALESCE(s.enabled, true),"
     " EXISTS (SELECT 1 FROM hub.credential k JOIN hub.github_enablement g ON g.identity_id = k.id"
     " AND g.wg_id = %(wg)s WHERE k.id = s.identity_id AND k.kind = 'github' AND k.owner_kind = 'org'"
     " AND k.owner_id = %(org)s)," + PULL_OFF + ","
-    " (SELECT COALESCE(jsonb_agg(l.conditions), '[]'::jsonb) FROM hub.pr_link_auto_merge l"
-    " WHERE l.repo_id = %(repo_id)s AND l.number = %(number)s AND l.wg_id = %(wg)s AND l.setting <> 'off'),"
+    " (SELECT COALESCE(jsonb_agg(l.conditions), '[]'::jsonb) FROM "
+    + settings_of("%(repo_id)s", "%(number)s")
+    + " l WHERE l.wg_id = %(wg)s AND l.setting <> 'off'),"
     " EXISTS (SELECT 1 FROM hub.auto_merge_order o JOIN hub.task t ON t.wg_id = o.wg_id AND t.owner_id = o.person_id"
     " JOIN hub.core_pull_task ct ON ct.task_id = t.id AND ct.repo_id = %(repo_id)s AND ct.number = %(number)s"
     " WHERE o.wg_id = %(wg)s AND o.ended_at IS NULL AND o.repo = %(repo)s AND o.base = %(base)s"
-    " AND (o.until IS NULL OR %(created)s < o.until))"
+    " AND (o.until IS NULL OR %(created)s < o.until)),"
+    # what the constraints are worth now, as it lies stored (KONZEPT E-101)
+    f" COALESCE((SELECT v.state FROM hub.wg_merge_constraints_state v WHERE v.wg_id = %(wg)s), '{UNPUBLISHED}')"
     " FROM (SELECT 1) one"
     " LEFT JOIN hub.wg_merge_constraints c ON c.wg_id = %(wg)s AND c.org_id = %(org)s"
     " LEFT JOIN hub.auto_merge_release s ON s.wg_id = %(wg)s"
@@ -239,7 +244,9 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
     green, approvals = known and bool(row[3]), int(row[4]) if known else 0
     of_head = [[check.kind, check.name, check.status, check.conclusion]
                for check, one in zip(found, rows, strict=True) if one[9] == head]  # fmt: skip
-    fresh_row = (head, built_head, facts, failure, built_at, source_at, changed_at, reader, read_error, read_failure)
+    # facts of another base count as none here as well
+    seen = facts if of_now else None
+    fresh_row = (head, built_head, seen, failure, built_at, source_at, changed_at, reader, read_error, read_failure)
     held = constraints.fact_states((*fresh_row, checks_read, of_head), head, green, approvals, now, repo=repo)
     head_at = facts.get("head_at") if isinstance(facts, dict) and built_head == head else None  # of the commit alone
     counted = current.get("approvals")
@@ -272,6 +279,7 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
             for run, count, at, harms in reviews
         ),
         kept=kept,
+        kept_state=str(row[14]),
         facts=held if known else UNREAD,
         green_asked=green or not known,
         approvals_asked=approvals if known else None,

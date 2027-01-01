@@ -17,8 +17,9 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.ids import uuid7
-from agent_hub.models import access, assigned, limits
+from agent_hub.models import access, assigned, limits, refusals
 from agent_hub.models.access import SHARED
+from agent_hub.sessions import derive
 from tests.platform.hub.models import programs
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _further, _session
@@ -160,21 +161,40 @@ def _paused(keys: Keys, session: str, reason: str, ended: timedelta | None) -> N
 
 def test_a_moved_session_whose_continuation_is_due_counts_until_the_bound(keys: Keys) -> None:
     """The runner's `session_wait` with the cause `model_retry` names a turn to continue: the session counts under its
-    new order, idle or suspended, for `CONTINUES_WITHIN`, and no longer than the runner has something to continue."""
+    new order, idle or suspended, until the time it named passed, also for the longest wait of the schedule, and for
+    `RETRIES_WITHIN` at most."""
     record, left = str(uuid7()), str(uuid7())
+    longest = timedelta(seconds=sum(refusals.WAITS[-1]))
     for state in ("idle", "suspended"):
         session = _order(keys, _session(keys), record, seq=2, decided=T0 - AGO)
         _state(keys, session, state)
         assert _counts(keys, record, left) == [0, 0]  # merely decided again
-        keys.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", _minutes(1), session)
+        keys.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", T0 - AGO + longest, session)
         assert _counts(keys, record, left) == [1, 0]
-        assert _counts(keys, record, now=T0 - AGO + assigned.CONTINUES_WITHIN) == [0]
+        assert _counts(keys, record, now=T0 - AGO + longest - timedelta(seconds=1)) == [1]
+        assert _counts(keys, record, now=T0 - AGO + assigned.RETRIES_WITHIN) == [0]
         # its first order is no move
         _order(keys, session, record, seq=1, decided=T0 - AGO)
         assert _counts(keys, record) == [0]
         _order(keys, session, record, seq=2, decided=T0 - AGO)
         keys.execute("UPDATE hub.session SET retry_wait_until = NULL WHERE id = %s", session)
         assert _counts(keys, record) == [0]
+
+
+def test_a_continuation_whose_time_passed_counts_no_more_with_every_new_order(keys: Keys) -> None:
+    """The hub keeps the time of a continuation that was handed over or given up (`outbox.HANDED`). It starts within a
+    minute of it or not at all, so the next review of the session's access counts it nowhere."""
+    record = str(uuid7())
+    session = _order(keys, _session(keys), record, seq=2, decided=T0 - AGO)
+    _state(keys, session, "idle")
+    starts = timedelta(seconds=derive.RETRY_STARTS_S)
+    keys.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", T0, session)
+    assert _counts(keys, record, now=T0 + starts - timedelta(seconds=1)) == [1]
+    assert _counts(keys, record, now=T0 + starts) == [0]
+    for seq in range(3, 6):  # a new order after every wait
+        now = T0 + seq * timedelta(hours=1)
+        _order(keys, session, record, seq=seq, decided=now)
+        assert _counts(keys, record, now=now) == [0]
 
 
 @pytest.mark.parametrize("reason", assigned.PAUSES)
@@ -328,7 +348,7 @@ def _expected(rows: Sequence[tuple[Any, ...]], asking: str, key: str) -> int:
     for session, state, goes_on, seq, on, waits, applied, decided in rows:
         if session == asking or on != key or waits or not applied:
             continue
-        moved = goes_on and seq > 1 and decided > T0 - assigned.CONTINUES_WITHIN
+        moved = goes_on and seq > 1 and decided > T0 - assigned.RETRIES_WITHIN
         found += state in ("working", *assigned.STARTING) or (state in ("idle", "suspended") and moved)
     return found
 

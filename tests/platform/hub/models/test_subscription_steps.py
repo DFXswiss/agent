@@ -384,10 +384,10 @@ def _within_kept(found: Steps, newest: datetime) -> None:
 
 
 def test_a_late_sample_writes_only_the_steps_kept_from_the_newest_sample(keys: Keys) -> None:
-    """Review 2 of #2448 at d4500a8b, set aside (1), the 100 ms rule: a sample 90 days older than the newest one of its
-    subscription wrote every step from its own up to the newest (31,680 rows in one statement, 164.7 ms cold). The steps
-    a length keeps count from the newest sample, so a late sample writes at most `KEPT` per length, and its replacement
-    by a later measurement of its bucket no more."""
+    """Review 2 of #2448 at d4500a8b, set aside (1), the rule of the maximum response times: a sample 90 days older than
+    the newest one of its subscription wrote every step from its own up to the newest (31,680 rows in one statement,
+    164.7 ms cold). The steps a length keeps count from the newest sample, so a late sample writes at most `KEPT` per
+    length, and its replacement by a later measurement of its bucket no more."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     rng = random.Random(31)
@@ -523,9 +523,9 @@ def _bounded(nodes: list[dict[str, Any]], index: str) -> None:
 
 
 def test_the_lookups_of_a_sample_read_at_most_two_rows_when_none_matches(keys: Keys) -> None:
-    """Review 2 of #2448 at 812a5bfe, finding 3 (100 ms per statement, ADR-1191): the owner's sample before and after a
-    record's sample probe (`credential_id`, `owner_id`, `bucket`) (`subscription_sample_owner_bucket`), so the first
-    sample of a record's new owner reads two rows, not the kept history."""
+    """Review 2 of #2448 at 812a5bfe, finding 3 (the maximum per statement, ADR-1191): the owner's sample before and
+    after a record's sample probe (`credential_id`, `owner_id`, `bucket`) (`subscription_sample_owner_bucket`), so the
+    first sample of a record's new owner reads two rows, not the kept history."""
     meter = keys.bill.meter
     writer, reader = meter.scene.writer, meter.scene.reader
     clock = bucket_start(meter.hub.clock())

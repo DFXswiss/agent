@@ -19,7 +19,7 @@ import pytest
 import agent_hub
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.automerge import conditions, hubdecide, hubfacts, mergerules, selfmerge
+from agent_hub.automerge import asked, conditions, hubdecide, hubfacts, mergerules, mergestore, selfmerge
 from agent_hub.errors import HubError
 from agent_hub.merging import policy
 from agent_hub.operations import releases
@@ -57,10 +57,13 @@ def seeding_of(migration: Path) -> str:
 
 @pytest.fixture(autouse=True)
 def fresh_memory() -> Iterator[None]:
+    """Nothing another test of this process left: also no ask for `mergestore`, which would send a frame of its own."""
+    asked.ASKED.clear()
     hubdecide.WAITING.clear()
     before = selfmerge._BOUND[0]
     yield
     selfmerge._BOUND[0] = before
+    asked.ASKED.clear()
     hubdecide.WAITING.clear()
     policy.set_hand_over(False)
     policy.configure()
@@ -138,9 +141,13 @@ def test_an_admin_sets_a_rule_every_member_reads_it_and_a_change_is_audited_and_
     values |= {"before_database_notice": False, "database_notice": False}
     first = {**values, "before_merge_after": "both", "before_pulls": "all", "merge_after": "review1", "pulls": "all"}
     assert audited(checkpoints) == [(admin, first)]
+    context = desk.hub.app.state.hub
+    assert frames(published) == before  # the pages are told once what they read is stored (`mergestore`)
+    mergestore.run_job(context)
     assert frames(published) == before + 1
     # unchanged: nothing written, no audit row, no frame
     assert put(checkpoints) == (200, answer)
+    mergestore.run_job(context)
     assert (len(audited(checkpoints)), frames(published)) == (1, before + 1)
     # a change: audited with the values before and after, the old row kept (E-66)
     assert put(checkpoints, pulls="admins")[0] == 200

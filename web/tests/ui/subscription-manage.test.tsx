@@ -4,7 +4,7 @@
 // list `/subscriptions/manage/all` has every subscription with search, order and the filters provider, use and state,
 // keeps its state in the address, and its rows are the same cards with the same actions and forms. The dialogs themselves are the
 // subject of `subscription-logins.test.tsx`.
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Profiler } from 'react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -785,6 +785,46 @@ describe('Manage subscriptions: the full list', () => {
     await waitFor(() => expect(screen.getByTestId('submanage.all.rows')).toHaveAttribute('data-total', '4'));
     expect(new Set(cards('submanage.all.rows').slice(0, 2))).toEqual(new Set([id(1), id(3)]));
     expect(cards('submanage.all.rows').slice(2)).toEqual([id(2), id(0)]);
+  });
+
+  it('orders no part of the list by name while the rest is still read', async () => {
+    let read!: (value: undefined) => void;
+    const { t, hub } = await page('/subscriptions/manage/all?sort=name', async (first) => {
+      await ownSessions('claude', false)(first);
+      first.heldGet.set(id(1), new Promise((resolve) => (read = resolve)));
+    });
+    await screen.findByTestId(`subcard.${id(0)}`);
+    expect(screen.getByTestId('submanage.all.reading')).toBeVisible();
+    await act(async () => read(undefined));
+    // "further@…" before "own@…"
+    await waitFor(() => expect(cards('submanage.all.rows')).toEqual([id(1), id(0)]));
+    expect(screen.queryByTestId('submanage.all.reading')).toBeNull();
+    // the whole list stays in the chosen order while it is read again
+    const { until, release } = late();
+    t.client.on(OWN_LIST, () => until.then(() => hub.list()));
+    fireEvent.click(choose(0, 'edit').getByTestId('subcard.save'));
+    expect(await screen.findByTestId('submanage.loading')).toBeVisible();
+    expect(cards('submanage.all.rows')).toEqual([id(1), id(0)]);
+    expect(screen.queryByTestId('submanage.all.reading')).toBeNull();
+    release();
+    await waitFor(() => expect(screen.queryByTestId('submanage.loading')).toBeNull());
+    expect(cards('submanage.all.rows')).toEqual([id(1), id(0)]);
+  });
+
+  it('puts new ones behind the list ordered by name until every one of them is read', async () => {
+    const { hub } = await page('/subscriptions/manage/all?sort=name', ownSessions('claude', false));
+    await waitFor(() => expect(cards('submanage.all.rows')).toEqual([id(1), id(0)]));
+    // two more begin meanwhile; both come first by name, and one of them is read late
+    await hub.add(id(2), body({ name: 'Alpha', email: 'alpha@example.com' }));
+    await hub.add(id(3), body({ name: 'Beta', email: 'beta@example.com' }));
+    const { until, release } = late();
+    hub.heldGet.set(id(3), until);
+    fireEvent.click(choose(0, 'edit').getByTestId('subcard.save'));
+    await screen.findByTestId(`subcard.${id(2)}`);
+    expect(screen.queryByTestId(`subcard.${id(3)}`)).toBeNull();
+    expect(cards('submanage.all.rows')).toEqual([id(1), id(0), id(2)]);
+    release();
+    await waitFor(() => expect(cards('submanage.all.rows')).toEqual([id(2), id(3), id(1), id(0)]));
   });
 
   it('works on a row as on the landing page: an action of its menu changes the subscription', async () => {

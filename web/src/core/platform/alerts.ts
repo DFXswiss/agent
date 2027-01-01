@@ -34,6 +34,8 @@ export interface Alert {
   /** Since when it has this state (Unix ms). */
   readonly since: number;
   readonly reason: AlertReason | null;
+  /** Until when its own evaluation counts (Unix ms): a row is also evaluated between two evaluations of all. */
+  readonly staleAt: number;
 }
 
 /** When the hub evaluated the rules, and until when that counts (Unix ms). */
@@ -61,7 +63,7 @@ function timeOf(value: unknown): number {
 const oneOf = <T extends string>(known: readonly T[], value: unknown): T =>
   known.find((item) => item === value) ?? malformed();
 
-const isLabels = (value: unknown): value is Readonly<Record<string, string>> =>
+export const isLabels = (value: unknown): value is Readonly<Record<string, string>> =>
   isRecord(value) && Object.values(value).every((text) => typeof text === 'string');
 
 function alertOf(value: unknown): Alert {
@@ -82,20 +84,21 @@ function alertOf(value: unknown): Alert {
     state: oneOf(ALERT_STATES, value.state),
     since: timeOf(value.since),
     reason: value.reason === null ? null : oneOf(ALERT_REASONS, value.reason),
+    staleAt: timeOf(value.stale_at),
   };
 }
 
 /** The hub's answer; a malformed one is `unavailable`. */
 export function parseAlerts(body: unknown): Alerts {
   if (!isRecord(body) || !Array.isArray(body.alerts)) return malformed();
-  const alerts = body.alerts.map(alertOf);
+  const alerts: readonly Alert[] = body.alerts.map(alertOf);
   if (alerts.length === 0) return { alerts, evaluated: null };
   const rows = body.alerts as readonly Record<string, unknown>[];
   return {
     alerts,
     evaluated: {
       evaluatedAt: Math.min(...rows.map((row) => timeOf(row.evaluated_at))),
-      staleAt: Math.min(...rows.map((row) => timeOf(row.stale_at))),
+      staleAt: Math.min(...alerts.map(({ staleAt }) => staleAt)),
     },
   };
 }

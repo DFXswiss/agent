@@ -176,7 +176,7 @@ group and the group's ties are still what they were read as (`_SPREAD`).
 The job holds the names lock only for one short statement group (a claim, one repository's result, a hold, one call of
 `unreadable`, the insert of `spread`), never while GitHub answers; a delivery and a device's report hold it only for
 their own few rows, a member's request for a few set-wide statements (`named_by_member`). Every writer that waits for
-the lock behind its longest holder stays within 100 ms at the volume of
+the lock behind its longest holder stays within its maximum at the volume of
 `tests/platform/hub/contexts/test_pr_link_pull_timing.py` (ADR-1191 section 2), also behind the insert of `spread`,
 whose statements look a group up by key, never with an OR over its root and its marks (M-PR2102).
 """
@@ -187,7 +187,8 @@ import asyncio
 import functools
 import logging
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, LiteralString, cast
@@ -226,7 +227,7 @@ other organization's rows and at most once more for the job's own, so up to twic
 in the next pass."""
 NAMES_MAX = 50
 """The most links one request of a member names (`POST /v1/workgroups/{wg}/pr-links/pulls`): each stored name is
-one audit row, so a request stays well within 100 ms (ADR-1191)."""
+one audit row, so a request stays well within its maximum (ADR-1191)."""
 LOCK_KEY = 1316_0201
 """The transaction lock of a claim (`claim`): one process claims at a time."""
 NAMES_LOCK = 1316_0202
@@ -749,7 +750,7 @@ def _time(value: object) -> datetime | None:
 _STORE = (
     "WITH k AS MATERIALIZED (SELECT * FROM unnest(%(numbers)s::int[], %(states)s::text[], %(times)s::timestamptz[])"
     " AS k(number, state, github_at)),"
-    " old AS MATERIALIZED (SELECT p.wg_id, p.epoch, p.tag, p.read_error FROM hub.pr_link_pull p"
+    " old AS MATERIALIZED (SELECT p.wg_id, p.epoch, p.tag, p.read_error, p.state, p.github_at FROM hub.pr_link_pull p"
     " JOIN k ON k.number = p.number WHERE p.org_id = ANY(%(orgs)s::uuid[]) AND p.repo = %(repo)s"
     " AND (p.github_at IS NULL OR p.github_at < k.github_at OR (p.github_at = k.github_at AND CASE"
     " WHEN %(mark)s::uuid IS NULL THEN p.state IS DISTINCT FROM k.state OR p.read_error IS NOT NULL"
@@ -758,7 +759,8 @@ _STORE = (
     " UPDATE hub.pr_link_pull p SET state = k.state, github_at = k.github_at, read_at = %(now)s, read_error = NULL,"
     " read_reset_at = NULL, claim_id = NULL FROM old o, k"
     " WHERE p.wg_id = o.wg_id AND p.epoch = o.epoch AND p.tag = o.tag AND k.number = p.number"
-    " RETURNING p.wg_id, p.epoch, p.tag, o.read_error IS NOT NULL"
+    " RETURNING p.wg_id, p.epoch, p.tag, o.read_error IS NOT NULL, o.read_error IS NOT NULL"
+    " OR p.state IS DISTINCT FROM o.state OR p.github_at IS DISTINCT FROM o.github_at"
 )
 """Accept an answer - a read's (`mark` its claim's) or a delivery's (`mark` null) - on the rows naming its pull
 request in the organizations it belongs to (the installation's), locked in key order, and in the same statement clear
@@ -774,14 +776,20 @@ nothing, so it never clears a cause or a mark. GitHub's own times decide (`updat
 - older: rejected.
 
 Another organization's row naming the same repository and number keeps its state: its links never learn the end of a
-pull request through an installation that is not theirs. Returns the rows written and whether a cause was cleared."""
+pull request through an installation that is not theirs. Returns the rows written, each with whether a cause was cleared
+and whether it says anything new: a cause cleared, another state, or a newer GitHub time, by which a state that was
+older than another source's counts again (`agent_hub.contexts.linkstates`); the same answer once more says nothing."""
 
 
-def _stored(connection: Connection, params: dict[str, Any], causes: list[Link] | None) -> int:
-    """`_STORE` with `params`; the links whose cause it cleared are added to `causes`; the number of rows written."""
+def _stored(
+    connection: Connection, params: dict[str, Any], causes: list[Link] | None, news: list[Link] | None = None
+) -> int:
+    """`_STORE` with `params`; the links whose cause it cleared are added to `causes` and those whose row says anything
+    new to `news`; the number of rows written."""
     rows = connection.execute(_STORE, params).fetchall()
-    if causes is not None:
-        causes.extend((cast(UUID, row[0]), int(row[1]), str(row[2])) for row in rows if row[3])
+    for found, column in ((causes, 3), (news, 4)):
+        if found is not None:
+            found.extend((cast(UUID, row[0]), int(row[1]), str(row[2])) for row in rows if row[column])
     return len(rows)
 
 
@@ -1033,11 +1041,12 @@ def store_reads(
     *,
     mark: UUID,
     causes: list[Link] | None = None,
+    news: list[Link] | None = None,
 ) -> int:
     """Write what a read of the claim `mark` (`claim`) found: each failure with `_TRIED` (only where the mark is still
     on the row), the answers with `_STORE` (accepted or rejected as a whole, the cause and the mark cleared only with an
     accepted one); the number of rows the answers wrote. `causes` collects the links whose shown cause of a failed read
-    appeared, changed or went away."""
+    appeared, changed or went away, `news` those of which an answer said anything new (`_STORE`)."""
     answered = [read for read in reads if read.error is None]
     lock_names(connection)
     base = {"now": now, "mark": mark, "reset": None, "repo": repo, "org": org_id}
@@ -1056,7 +1065,7 @@ def store_reads(
         "now": now,
         "mark": mark,
     }
-    return _stored(connection, params, causes)
+    return _stored(connection, params, causes, news)
 
 
 # --- settling --------------------------------------------------------------------------------------------------------
@@ -1137,8 +1146,10 @@ def _settle_sql() -> LiteralString:
         ' ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" FOR UPDATE OF l SKIP LOCKED),'
         # 5. the writes: the locked watch rows by their locked state, a missing one inserted (a row committed since
         # the statement began is left to the next pass); an update writes the columns `watch.reader_ended` writes, so
-        # a link both jobs may settle ends in the same row whichever writes it (module docstring, "Two jobs")
-        " updated AS (UPDATE hub.pr_link_watch w SET state = d.state, checked_at = %(now)s, polled_at = %(now)s,"
+        # a link both jobs may settle ends in the same row whichever writes it (module docstring, "Two jobs"); the
+        # time never moves back, as there: a writer that held the row before may have stored a later one
+        " updated AS (UPDATE hub.pr_link_watch w SET state = d.state,"
+        " checked_at = GREATEST(%(now)s, w.checked_at), polled_at = %(now)s,"
         " conflict_key = NULL, conflict_since = NULL, conflict_at = NULL, reason = NULL"
         " FROM (SELECT v.wg_id, v.epoch, v.tag,"
         " CASE WHEN n.pull = 'open' THEN 'checking' ELSE n.pull END AS state FROM watched v"
@@ -1301,11 +1312,36 @@ def hold_reads(
         _tried(connection, {**params, "repo": repo, "numbers": numbers, "org": org_id}, causes)
 
 
+def _wake() -> None:
+    """Begin the pass that stores the states of the links again: called after a commit that changed one, before anything
+    waits for GitHub (KONZEPT E-105). Memory only, and several before that pass begins are one."""
+    from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the pulls area
+
+    linkstates.wake()
+
+
+@contextmanager
+def recording(pool: Any, causes: list[Link], news: list[Link]) -> Iterator[Connection]:
+    """A transaction of a pass that adds the links it changed to `causes` or `news`; once it committed one, the pass of
+    the stored states begins (`_wake`)."""
+    before = len(causes) + len(news)
+    with transaction(pool) as connection:
+        yield connection
+    if len(causes) + len(news) > before:
+        _wake()
+
+
 def read_pass(
-    context: Any, app: GitHubApp | None, scope: github_access.Scope | None, causes: list[Link] | None = None
+    context: Any,
+    app: GitHubApp | None,
+    scope: github_access.Scope | None,
+    causes: list[Link],
+    news: list[Link],
 ) -> int:
     """Read the due pull requests (module docstring, "The state"); the number of rows whose state was written.
-    `causes` collects the links whose shown cause of a failed read may have changed (their frames, `run_pass`).
+    `causes` collects the links whose shown cause of a failed read may have changed (their frames, `run_pass`), `news`
+    those of which an answer said anything new (`_STORE`). Each transaction that changed one begins the pass of the
+    stored states after its commit (`recording`), so none waits for the next repository's read or is lost with it.
 
     Every due row the job cannot read gets a visible cause without a request to GitHub (`unreadable`, at most
     `UNREAD_MAX` rows for every other organization's and as many more for the own a pass): every other organization's
@@ -1315,15 +1351,15 @@ def read_pass(
     a link (`_STATE`), and a later accepted answer clears each (`_STORE`)."""
     now, mark = context.clock(), uuid4()
     own = None if scope is None else scope.org_id
-    with transaction(context.pool) as connection:
+    with recording(context.pool, causes, news) as connection:
         unreadable(connection, own, "not_installed", now, own=False, causes=causes)
     if app is None or scope is None:
         if scope is not None:
-            with transaction(context.pool) as connection:
+            with recording(context.pool, causes, news) as connection:
                 unreadable(connection, scope.org_id, "not_configured", now, own=True, causes=causes)
         return 0
     if not _spare(app, now):  # the due pull requests wait for the budget: their cause is shown, not an old state
-        with transaction(context.pool) as connection:
+        with recording(context.pool, causes, news) as connection:
             work = claim(connection, scope.org_id, now, mark=mark)
             hold_reads(connection, scope.org_id, work, app, now, mark=mark, causes=causes)
         return 0
@@ -1334,7 +1370,7 @@ def read_pass(
             keep_installed(connection, scope)
         STATE.kept = counts
     if not scope.known:  # before GitHub has answered once no repository is known to be out of reach: no answer yet
-        with transaction(context.pool) as connection:
+        with recording(context.pool, causes, news) as connection:
             unreadable(connection, scope.org_id, UNANSWERED, now, own=True, causes=causes)
         return 0
     with transaction(context.pool) as connection:
@@ -1351,11 +1387,12 @@ def read_pass(
             except GitHubAppError:
                 LOG.info("pulls.linked held by the rate guard of the GitHub App")
                 reads = None
-        with transaction(context.pool) as connection:
+        with recording(context.pool, causes, news) as connection:
             if reads is None:  # held: this repository and the rest of the claim wait for the budget
                 hold_reads(connection, scope.org_id, work[index:], app, context.clock(), mark=mark, causes=causes)
                 break
-            written += store_reads(connection, scope.org_id, repo, reads, context.clock(), mark=mark, causes=causes)
+            at = context.clock()
+            written += store_reads(connection, scope.org_id, repo, reads, at, mark=mark, causes=causes, news=news)
     return written
 
 
@@ -1364,14 +1401,24 @@ def run_pass(context: Any) -> int:
     frames of every link whose shown cause of a failed read appeared, changed or went away with this pass's reads
     (`watch.unread_frames`: each such closed task's link past the bound and not settled, all of them, none dropped); the
     number of links settled. A cause that appears only as the bound passes is framed and audited by the bound's pass
-    (`contexts.pr_watch_untold`), as a core link's."""
-    causes: list[Link] = []
+    (`contexts.pr_watch_untold`), as a core link's. The pass of the stored states begins right after each commit that
+    named or settled a link or stored anything new of a read (`_wake`, `recording`), not for the same answer once
+    more."""
+    causes, news = list[Link](), list[Link]()
     with transaction(context.pool) as connection:
-        spread(connection, context.clock())  # before the read: a link named here is read and settled in this pass
-    read_pass(context, app_of(context), STATE.scope, causes)
+        # before the read: a link named here is read and settled in this pass
+        named_links = spread(connection, context.clock())
+    if named_links:
+        from agent_hub.records import outside_hold  # noqa: PLC0415 - the records area imports the pulls area
+
+        _wake()
+        outside_hold.wake()  # an `off` of a named link holds no other pull request of its task any more
+    read_pass(context, app_of(context), STATE.scope, causes, news)
     now = context.clock()
     with transaction(context.pool) as connection:
         settled = settle(connection, now)
+    if settled:
+        _wake()
     effects = Effects()
     ended = {(row[0], row[1], row[2]) for row in settled}
     changed = sorted({link for link in causes if link not in ended}, key=lambda link: (str(link[0]), link[1], link[2]))

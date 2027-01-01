@@ -31,7 +31,8 @@
    operation_id, operation_type, repo?, for_user, until}` (`for_user`: the task owner, who is asked to connect;
    device-authored, workgroup scope of the session; only checked
    values: a known type, a repository of valid form, device times). Every scan checks it again, and a stored `github`
-   credential of anyone wakes the pipeline at once (`credentials.cache.subscribe_stored`); when the check no longer
+   credential of anyone wakes the pipeline at once (`credentials.cache.subscribe_stored`), as does a key that opens one
+   (`keys_stored`); when the check no longer
    fails with that code the hold ends and the operation goes on (the session's MCP call answered `pending` after 20 s,
    so the result comes with `operation.finished`). At `until` the hold ends with `github_not_connected` and
    `TIMEOUT_MESSAGES` (registered `rejected` like every local rejection). A held operation whose session ended
@@ -63,7 +64,7 @@
    reset), its `pending` answer carries `waiting {reason, until, message}` (`waiting_of`); a guest that knows it
    (`guest_features.WAITING`) gets that answer at once (`_tell_waiting`) and the final one with `operation.finished`;
    the earliest end of a session's quota waits goes to the hub (`session_wait` with `cause: github_quota`,
-   `_report_wait`), whose overview shows `working/github_wait` with that time.
+   `_report_wait`), whose overview shows `pending/github_wait` with that time.
    An operation whose VM waits for room (`vm_wait`, contracts/changes/VM-ROOM-WAITING.md) is told the same way: the
    reason `vm_room`, the hub's sentence with the figures, and when the wait ends.
    A `subagent.request` whose child does not run yet (`start_wait`, contracts/changes/SUBAGENT-START-WAITING.md) names
@@ -144,6 +145,7 @@ import psycopg
 
 from agent_runner import registry
 from agent_runner.contexts import involvement
+from agent_runner.contexts import store as context_store
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials import cache as credential_cache
 from agent_runner.crypto.errors import CryptoError
@@ -151,6 +153,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.github import app as github_app
 from agent_runner.github import (
     dispatch_facts,
+    gitmirror_facts,
     identity,
     label_ci,
     merge_release,
@@ -171,6 +174,7 @@ from agent_runner.operations import (
     child_refusal,
     ci_rerun,
     contentfree,
+    creations,
     drain,
     failures,
     pull_note,
@@ -179,8 +183,10 @@ from agent_runner.operations import (
     register,
     results,
     review_pull,
+    review_record,
     rules,
     rules_release,
+    test_vm,
 )
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
@@ -252,7 +258,7 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
     carries each out. Of a `review.verdict` whether the hub stored its review record (check H3f), which the verdict's
     result names; of an update with `notice` the reason the hub kept no notice record (check H3h), which its result
     names; of a `github.comment` the hub's answer to its release record, by which the executor posts the comment or
-    not."""
+    not. Of a type that reads whole commits the ticket of the Git mirror (ADR-4717)."""
     kept: dict[str, Any] = {}
     if decision.milestone is not None:
         kept[register.MILESTONE_ANSWER] = decision.milestone
@@ -276,6 +282,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept[ready_target.DATA] = True  # the hub marks the draft ready itself (WP-29b of ADR-1932)
     if decision.pull_page is not None and op.type in pull_page.TYPES:
         kept[pull_page.DATA] = decision.pull_page  # PR-2279: the executor puts the page address first in the text
+    if decision.git_mirror is not None and op.type in gitmirror_facts.TYPES:
+        kept[gitmirror_facts.DATA] = decision.git_mirror  # ADR-4717: the executor reads the commits there first
     # H3f, H3g, H3h: what the hub answered to the record of the registration, by its kind; the result names it
     kept.update(record_fields.kept(op.type, decision))
     return kept
@@ -1041,6 +1049,19 @@ class Pipeline:
         except (psycopg.Error, GuestError) as exc:
             self.line(f"wait_report_failed operation_id={operation_id} error={type(exc).__name__}")
 
+    async def test_vm(self, operation_id: str, word: str) -> None:
+        """Report whether the VM of an executing `test.run` runs its command now (`operations.test_vm`, ADR-4759): it
+        only informs, so a failure of the store is logged and never ends the run."""
+        said = test_vm.field(test_vm.TYPE, word, self.env.desired)
+        if not said:
+            return
+        transition = {"operation_id": operation_id, "state": "executing", **said, "at": self.env.at()}
+        try:
+            async with self.env.transaction() as conn:
+                await self.env.outbox.enqueue(conn, "operation_transition", transition)
+        except psycopg.Error as exc:
+            self.line(f"test_vm_report_failed operation_id={operation_id} error={type(exc).__name__}")
+
     async def _inform_wait(self, op: Operation, *, tell: bool) -> None:
         """`_report_wait` (and `_tell_waiting` when `tell`) while the executor waits for GitHub's quota: they only
         inform, so a failure of the store or the guest in them is logged and never ends the operation (review 2 of
@@ -1124,6 +1145,7 @@ class Pipeline:
                         mirror_targets=rights.hub_takes(self.env.desired),
                         rerun_targets=rerun_facts.hub_takes(desired),
                         review_pulls=review_pull.hub_takes(desired),
+                        git_mirror=gitmirror_facts.hub_takes(desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}
@@ -1290,9 +1312,21 @@ class Pipeline:
             return await self._final(op, "failed", answer, error_code=code, retryable=False, event=False)
         assert decision.error_code is not None
         local_rejection = decision.state == "rejected" and local is not None
-        error = clean_error(local) if local_rejection else self._refusal(op, decision)  # type: ignore[arg-type]
+        error = clean_error(local) if local_rejection else await self._refused(op, decision)  # type: ignore[arg-type]
         answer = {"operation_id": op.id, "status": decision.state, "error": error}
         return await self._final(op, decision.state, answer, error_code=decision.error_code, retryable=None)
+
+    async def _refused(self, op: Operation, decision: register.Decision) -> dict[str, Any]:
+        """`_refusal`, but a verdict refused with `not_reviewer` while this device had not reported the task's operation
+        on the pull request (`contexts.store.unreported`) says so (`review_record.unreported`): the session gives the
+        same verdict again later instead of reading the pull request again. The hub's decision and code stay."""
+        error = self._refusal(op, decision)
+        if op.type != review_record.TYPE or decision.record_refused != review_record.NOT_REVIEWER:
+            return error
+        repo, number = str(op.params["repo"]), int(op.params["number"])
+        async with self.env.transaction() as conn:
+            waiting = await context_store.unreported(conn, op.task_id, repo, number, since=op.created_at)
+        return {**error, "message": review_record.unreported()} if waiting else error
 
     def _refusal(self, op: Operation, decision: register.Decision) -> dict[str, Any]:
         """The error object of a refusal the hub decided, which it answers with its code only: every refusal names its
@@ -1404,7 +1438,8 @@ class Pipeline:
         session = await self._session(op)
         if executor is None or session is None:
             return await self._finish(op, failure=OperationFailed("unknown_type" if session else "not_found"))
-        transition = {"operation_id": op.id, "state": "executing", "at": self.env.at()}
+        waits = test_vm.field(op.type, test_vm.WAITING, self.env.desired)
+        transition = {"operation_id": op.id, "state": "executing", **waits, "at": self.env.at()}
         async with self.env.transaction() as conn:
             # a drain and this step serialize on its lock (`drain.py`): held, the operation stays `accepted`
             held = await drain.hold(conn, op.type, self.now())
@@ -1578,6 +1613,8 @@ class Pipeline:
 
         await self._store(write)
         self.line(f"final operation_id={op.id} state={fields['state']} error_code={fields.get('error_code')}")
+        if op.type == "github.create_pull_request" and isinstance(repo := op.params.get("repo"), str):
+            await creations.decided(self.env.context, repo)  # who opened it, and the hub learns it at once
         await self._child_order_settled(op)
         return await self._reload(op.id)
 
@@ -1765,6 +1802,14 @@ class Pipeline:
 def existing(context: Any) -> Pipeline | None:
     found = getattr(context, ATTRIBUTE, None)
     return found if isinstance(found, Pipeline) else None
+
+
+def keys_stored(context: Any) -> None:
+    """This device stored a scope key (`reconcile.wraps.sync_wraps`, `platformkey.sync.sync`): the pipeline of this
+    daemon, if it has one, checks what it holds again at once (`credentials.identities.generation`)."""
+    found = existing(context)
+    if found is not None:
+        found.wake()
 
 
 def install(context: Any, pipeline: Pipeline) -> Pipeline:

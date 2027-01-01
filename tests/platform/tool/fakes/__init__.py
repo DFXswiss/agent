@@ -16,6 +16,7 @@ INSTALLERS: tuple[str, ...] = (
     "consumption",
     "community",
     "identities",
+    "mailboxes",
     "runlogs",
     "model_access",
     "pulls",
@@ -30,4 +31,5 @@ INSTALLERS: tuple[str, ...] = (
     "handling",
     "repo_overview",
     "deploy",
+    "merge_constraints",
 )

@@ -7,15 +7,20 @@ Every field the reader reads is checked: a missing field or one of another type 
 from __future__ import annotations
 
 import copy
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from functools import cache
+from itertools import product
 from typing import Any
+from uuid import UUID
 
 import pytest
 
-from agent_hub.pulls import graphql, reader, store
+from agent_hub.pulls import derive, graphql, reader, store
 from agent_hub.pulls.github_app import GraphQLAnswer, GraphQLIssue
 from agent_hub.pulls.graphql import AnswerInvalid, Check
+from agent_hub.pulls.queue import Key
 from tests.platform.hub.pulls.github_double import FakePull, actor, check_run, comment, status
 
 SHA = "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0"
@@ -397,6 +402,488 @@ def test_of_two_runs_of_one_name_the_one_with_the_higher_id_is_kept(parse: Any) 
     for nodes in ([older, newer], [newer, older]):
         found = [check for check in parse(nodes) if check.kind == "check_run"]
         assert [(check.github_id, check.status) for check in found] == [(9, "in_progress")]
+
+
+KEY = Key.pull(UUID(int=7), 5)
+Listed = tuple[Check, bool]
+"""A run and whether GitHub names it on the first page, which is all the listing of a branch sees."""
+KINDS = tuple(product(("", "CI", "Nightly"), ("failure", "success", None), (True, False)))
+"""What one run of a scene can be: its workflow, its result and its page."""
+
+
+@cache
+def run_of(
+    github_id: int, workflow: str, conclusion: str | None, name: str = "test", *, ended: int | None = None
+) -> Check:
+    """A run; `ended` names the minute after `AT` it ended in, where the time matters."""
+    status = "in_progress" if conclusion is None else "completed"
+    completed = None if ended is None else AT + timedelta(minutes=ended)
+    return Check("check_run", name, workflow, status, conclusion, github_id, AT, completed)
+
+
+class Model:
+    """A head that is also a listed branch's and holds the red status of a heavy check, so GitHub's rollup is red
+    whatever its runs give and only the checks behind the stored CI order a read. The rows are plain values; the
+    functions that judge them are the hub's own."""
+
+    def __init__(self, scene: Sequence[Listed]) -> None:
+        self.rows: dict[tuple[str, str, str], Check] = {}
+        self.answer(scene)
+        self.read()
+
+    def answer(self, scene: Sequence[Listed]) -> None:
+        """What GitHub answers from now on: its two pages, each with one run per workflow and name."""
+        pages: list[list[Check]] = []
+        for first in (True, False):
+            kept: dict[tuple[str, str, str], Check] = {}
+            for check, on_first in scene:
+                if on_first is first:
+                    graphql._keep(kept, check)
+            pages.append(list(kept.values()))
+        self.listed, self.beyond = pages
+
+    def write(self, checks: Sequence[Check]) -> None:
+        """The rows of an answer, as `store._write_checks` leaves them: a run stands in one row, the one it names, and
+        of two runs of the answer that share a row the newest has it."""
+        named = {check.github_id: check.workflow for check in checks}
+        kept = {key: run for key, run in self.rows.items() if named.get(run.github_id, run.workflow) == run.workflow}
+        newest = sorted(checks, key=lambda check: check.github_id)
+        self.rows = kept | {(check.kind, check.workflow, check.name): check for check in newest}
+
+    def given(self) -> str:
+        """The CI a full read stores of GitHub's answer."""
+        return store._ci([*self.listed, *self.beyond])[0]
+
+    def read(self) -> None:
+        """A full read of the pull request; every run of the answer counts in the CI, also one without a row."""
+        self.answered = [*self.listed, *self.beyond]
+        self.write(self.answered)
+        self.ci = self.given()
+
+    def remember(self, found: reader.Reader) -> None:
+        """The last full read was one of the reader `found`."""
+        found._answer(KEY, answer_of(*self.answered), self.ci, AT)
+
+    def miscounted(self) -> bool:
+        """Whether develop's rule orders a read (`Stored.miscounted`): no row stands behind the stored CI, as the
+        statement of `store.stored_pulls` counts them (`_BEHIND`)."""
+        results = [check.conclusion for check in self.rows.values()]
+        if self.ci == "failure":
+            return not any(result in derive.FAILURE for result in results)
+        return self.ci == "pending" and all(result in derive.SUCCESS for result in results)
+
+    def reconcile(self, found: reader.Reader | None) -> bool:
+        """One reconciliation, whether it read the pull request in full: it takes the stored rows, writes the listing of
+        the branch and then reads. Without a reader `found` only develop's rule orders a read."""
+        wanted = self.miscounted()
+        if found is not None and self.ci in ("failure", "pending"):
+            judged = frozenset(row_of(check) for check in self.rows.values())
+            newer = derive.superseding(self.ci, judged)
+            pull = found._judged(KEY, stored(ci=self.ci, miscounted=wanted, superseded_by=newer, judged=judged), AT)
+            wanted = pull is not None and pull.miscounted
+        self.write(self.listed)
+        if wanted:
+            self.read()
+            if found is not None:
+                self.remember(found)
+        return wanted
+
+    def reads(self, found: reader.Reader | None) -> tuple[int, int]:
+        """The full reads of eight reconciliations, and how many of them develop's rule orders none of from the same
+        rows; one that neither reads nor writes is followed by its like alone."""
+        count = extra = 0
+        for _ in range(8):
+            before, ruled = self.rows, self.miscounted()
+            read = self.reconcile(found)
+            count, extra = count + read, extra + (read and not ruled)
+            if not read and self.rows == before:
+                break
+        return count, extra
+
+
+def row_of(check: Check) -> derive.CheckRow:
+    return derive.CheckRow(
+        check.kind, check.workflow, check.name, check.github_id, check.conclusion, check.completed_at
+    )
+
+
+OPEN = graphql.parse_pull(full_node())
+
+
+def answer_of(*checks: Check, head_sha: str = SHA) -> graphql.Pull:
+    """GitHub's answer on the open pull request with `checks`."""
+    return replace(OPEN, head_sha=head_sha, checks=checks, checks_cursor=None)
+
+
+def scenes() -> Iterator[list[Listed]]:
+    """Every scene of up to three runs of one name, in the order of their IDs; the first ID is 2 and each next one 2
+    more, so another run fits below each."""
+    for count in (1, 2, 3):
+        for kinds in product(KINDS, repeat=count):
+            yield [
+                (run_of(2 * index, workflow, result), first)
+                for index, (workflow, result, first) in enumerate(kinds, start=1)
+            ]
+
+
+def starts(scene: list[Listed]) -> Iterator[Model]:
+    """The stored states the scene is reconciled from: its own full read, and the full read of a red answer before its
+    newest run: with the failed run it replaced, once with the newest run delivered since; and without either. A new run
+    that is neither delivered nor on the first page is left out: nothing tells the hub of it. So is an answer that was
+    not red: beside the status of the heavy check GitHub's rollup shows no failure that is new."""
+    yield Model(scene)
+    *others, (newest, first) = scene
+    told = Model(replaced(scene))
+    told.write([run_of(newest.github_id, "", newest.conclusion)])
+    told.answer(scene)
+    yield told
+    for earlier in (replaced(scene), others) if first else ():
+        model = Model(earlier)
+        if model.ci == "failure":
+            model.answer(scene)
+            yield model
+
+
+def replaced(scene: list[Listed]) -> list[Listed]:
+    """The scene before its newest run, with the failed run that one replaced."""
+    *others, (newest, first) = scene
+    return [*others, (run_of(newest.github_id - 1, newest.workflow, "failure"), first)]
+
+
+def stale(scene: list[Listed], model: Model, twin: Model, found: reader.Reader) -> Iterator[tuple[str, Model, Model]]:
+    """`model`, whose newest run is delivered, and its `twin` under develop's rule after one more reconciliation with a
+    stale answer of GitHub, which is right again from then on: the run missing, listed as unfinished, or listed on the
+    other page beside the failed run it replaced."""
+    *others, (newest, first) = scene
+    unfinished = [*others, (run_of(newest.github_id, newest.workflow, None), first)]
+    mixed = [*replaced(scene), (newest, not first)]
+    memory = dict(found.answers)
+    for name, answer in (("missing", replaced(scene)), ("unfinished", unfinished), ("mixed", mixed)):
+        found.answers = dict(memory)
+        late, other = copy.copy(model), copy.copy(twin)  # `write` replaces the rows, so they share none
+        for one, own in ((late, found), (other, None)):
+            one.answer(answer)
+            one.reconcile(own)
+            one.answer(scene)
+        yield name, late, other
+
+
+def test_the_stored_ci_becomes_the_one_github_s_runs_give_with_one_read_more_than_develop_s_rule() -> None:
+    """Reviews of #4709: once GitHub's answer stops changing, the stored CI becomes the one it gives, in every scene,
+    with and without the memory of the read before, also after a stale answer that followed the delivery. Of the reads
+    of eight reconciliations at most one is none that develop's rule orders from the same rows, and at most three after
+    a new run that is delivered and that GitHub never lists. Where a read leaves no row that gives the CI, the rule of
+    develop itself goes on reading (`Stored.miscounted`): that is no read of this rule."""
+    found = reader.Reader(None)
+    played = more = beyond = 0
+    wrong: list[str] = []
+
+    def judge(step: str, scene: list[Listed], model: Model, twin: Model, *, unlisted: bool = False) -> None:
+        nonlocal played, more, beyond
+        least = int(unlisted and step == "a new run" and model.ci != "success")
+        (reads, extra), (develop, _) = model.reads(found), twin.reads(None)
+        played, more, beyond = played + 1, more + (reads > develop), beyond + (reads > develop + 3)
+        if reads < least or extra > (3 if unlisted else 1) or model.ci != model.given():
+            runs = [(run.github_id, run.workflow, run.conclusion, first) for run, first in scene]
+            wrong.append(f"{step}: {runs}: {reads} reads, {extra} extra, develop {develop}, ci {model.ci}")
+
+    try:
+        for scene in scenes():
+            for index, start in enumerate(starts(scene)):
+                for remembered in (False, True):
+                    found.answers.clear()
+                    model = copy.copy(start)
+                    if remembered:
+                        model.remember(found)
+                    memory = dict(found.answers)
+                    if index == 1:
+                        for name, late, twin in stale(scene, model, copy.copy(model), found):
+                            judge(f"a stale answer, {name}, remembered {remembered}", scene, late, twin)
+                    found.answers = memory
+                    judge(f"start {index}, remembered {remembered}", scene, model, copy.copy(model))
+                    model.write([run_of(scene[-1][0].github_id + 1, "", "success")])
+                    judge("a new run", scene, model, copy.copy(model), unlisted=True)
+                    found.answers.clear()
+                    judge("a restart", scene, model, copy.copy(model), unlisted=True)
+    finally:
+        found.loop.close()
+    print(
+        f"{played} plays, {more} with more reads than develop alone, {beyond} of them with more than three more"
+        f" (develop's rule goes on reading), {len(wrong)} wrong"
+    )
+    assert not wrong, "\n".join([str(len(wrong)), *wrong[:20]])
+    assert played > 60_000
+    assert more
+
+
+@pytest.mark.parametrize(
+    ("ci", "results", "miscounted"),
+    [
+        ("pending", ["failure"], False),
+        ("pending", [None], False),
+        ("pending", ["success", "failure"], False),
+        ("pending", ["success"], True),
+        ("failure", [None], True),
+        ("failure", ["success", "failure"], False),
+    ],
+)
+def test_the_model_s_rule_of_develop_counts_a_failed_row_as_evidence_of_a_pending_ci(
+    ci: str, results: list[str | None], miscounted: bool
+) -> None:
+    """Review 2 of #4709: as the statement does (`store._BEHIND`), a CI that is `pending` with only a failed row has a
+    row behind it."""
+    model = Model([(run_of(2 * index, str(index), result), True) for index, result in enumerate(results, start=1)])
+    model.ci = ci
+    assert model.miscounted() is miscounted
+
+
+def test_a_superseding_run_orders_reads_until_an_answer_lists_it_or_three_left_it_out() -> None:
+    found = reader.Reader(None)
+    failed, other = run_of(21, "CI", "failure"), "d" * 40
+
+    def answer(pull: graphql.Pull, ci: str | None = "failure") -> None:
+        found._answer(KEY, pull, ci, AT)
+
+    def ordered(run: int = 22, result: str | None = "success", head_sha: str = SHA, after: float = 0) -> bool:
+        judged = frozenset({row_of(failed), row_of(run_of(run, "", result))})
+        row = stored(ci="failure", head_sha=head_sha, superseded_by=frozenset({run}), judged=judged)
+        pull = found._judged(KEY, row, AT + timedelta(seconds=after))
+        return pull is not None and pull.miscounted
+
+    try:
+        assert found._judged(KEY, None, AT) is None
+        assert found._judged(KEY, stored(miscounted=True), AT) == stored(miscounted=True), "no head of a heavy check"
+        assert all(ordered(result=None) for _ in range(8)), "an order that no answer followed marks nothing"
+        answer(answer_of(failed, run_of(22, "", None)), None)
+        assert ordered(result=None), "an answer that was not written"
+        for expected in (True, True, False, False):
+            answer(answer_of(failed))
+            assert ordered(result=None) is expected
+        assert not ordered(result=None, after=reader.AGAIN_SECONDS - 1)
+        assert ordered(result=None, after=reader.AGAIN_SECONDS), "a late answer may still list it"
+        assert ordered(), "its new result is news"
+        assert ordered(23)
+        answer(answer_of(failed, run_of(23, "", "success")))
+        assert not ordered(23, after=reader.AGAIN_SECONDS - 1)
+        assert ordered(23, after=reader.AGAIN_SECONDS), "a stale answer may have listed the failed run as well"
+        assert ordered(23, head_sha=other)
+        answer(answer_of(failed, head_sha=other))
+        assert ordered(23), "nothing is kept of an earlier head"
+        answer(answer_of(failed, run_of(24, "Nightly", "failure")))
+        assert found.answers[KEY].awaited == {row_of(run_of(23, "", "success"))}, "another workflow's run replaces none"
+        answer(answer_of(failed, run_of(24, "", "failure")))
+        assert not found.answers[KEY].awaited, "GitHub lists the run that replaced it"
+        # an unfinished run that ended before GitHub was asked is listed
+        assert ordered(25, None)
+        answer(answer_of(failed, run_of(25, "", "success")))
+        assert not found.answers[KEY].awaited
+        answer(replace(answer_of(failed), state="closed"))
+        assert found.answers == {}
+    finally:
+        found.loop.close()
+
+
+STALE = ("missing", "unfinished", "right")
+"""What a stale answer says of a re-run: the failed run it replaced, the run as unfinished, or the run as it is."""
+
+
+@pytest.mark.parametrize("pages", list(product((True, False), repeat=2)), ids=str)
+@pytest.mark.parametrize("says", list(product(STALE, repeat=2)), ids="-".join)
+def test_every_one_of_two_re_runs_is_awaited(says: tuple[str, str], pages: tuple[bool, bool]) -> None:
+    """Review 2 of #4709: two failed checks were run again and both re-runs passed. An answer that listed the newer one
+    as it is and the older one as unfinished settled the one awaited run, and the CI stayed `pending` for good where the
+    older one is not on the first page."""
+    names = ("test", "lint")
+    failed = [run_of(21 + 2 * at, "CI", "failure", name) for at, name in enumerate(names)]
+    passed = [run_of(22 + 2 * at, "CI", "success", name) for at, name in enumerate(names)]
+    unfinished = [run_of(run.github_id, "CI", None, run.name) for run in passed]
+    answers = {"missing": failed, "unfinished": unfinished, "right": passed}
+    found = reader.Reader(None)
+    try:
+        model = Model(list(zip(failed, pages, strict=True)))
+        model.remember(found)
+        model.write([run_of(run.github_id, "", "success", run.name) for run in passed])
+        model.answer([(answers[said][at], pages[at]) for at, said in enumerate(says)])
+        assert model.reconcile(found), "the re-runs of both order the read"
+        both = {run.github_id for run in passed}
+        assert {row.github_id for row in found.answers[KEY].awaited} == (both if says != ("right", "right") else set())
+        model.answer(list(zip(passed, pages, strict=True)))
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("success", int(says != ("right", "right")))
+    finally:
+        found.loop.close()
+
+
+@pytest.mark.parametrize("pages", list(product((True, False), repeat=2)), ids=str)
+@pytest.mark.parametrize("first", [0, 1])
+@pytest.mark.parametrize("ended", [True, False])
+def test_two_answers_that_cross_settle_no_re_run(ended: bool, first: int, pages: tuple[bool, bool]) -> None:
+    """Review 2 of #5018: an answer lists one re-run as passed and the other as unfinished, and the next one the other
+    way round. Each settled one run, none was awaited any more, and the CI stayed `pending` for good. Review 1 of
+    #5061: also where the run the first answer lists as passed had not `ended` when the waiting began."""
+    names = ("test", "lint")
+    failed = [run_of(21 + 2 * at, "CI", "failure", name) for at, name in enumerate(names)]
+    passed = [run_of(22 + 2 * at, "CI", "success", name) for at, name in enumerate(names)]
+    found = reader.Reader(None)
+    try:
+        model = Model(list(zip(failed, pages, strict=True)))
+        model.remember(found)
+        told: list[str | None] = ["success", "success"]
+        if not ended:
+            told[first] = None
+        model.write([run_of(run.github_id, "", told[at], run.name) for at, run in enumerate(passed)])
+        for right in (first, 1 - first):
+            said = [run_of(run.github_id, "CI", None, run.name) for run in passed]
+            said[right] = passed[right]
+            model.answer(list(zip(said, pages, strict=True)))
+            assert model.reconcile(found)
+            assert model.ci == "pending"
+            assert found.answers[KEY].awaited == frozenset(map(row_of, passed)), "both, as they ended"
+        model.answer(list(zip(passed, pages, strict=True)))
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("success", 1)
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_a_run_opened_again_settles_with_the_result_it_ends_with(listed: bool) -> None:
+    """Review 1 of #5061: a re-run was awaited as passed, opened again under its ID and then failed. No answer settled
+    it, so the red head was read every ten minutes. The first answer lists it as unfinished, or not at all."""
+    found = reader.Reader(None)
+    failed = run_of(21, "CI", "failure")
+    try:
+        model = Model([(failed, False)])
+        model.remember(found)
+        model.write([run_of(22, "", "success", ended=1)])
+        model.answer([(run_of(22, "CI", None) if listed else failed, False)])
+        assert model.reconcile(found)
+        assert [run.conclusion for run in found.answers[KEY].awaited] == ["success"]
+        model.write([run_of(22, "CI" if listed else "", None)])
+        model.answer([(run_of(22, "CI", "failure", ended=2), False)])
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("failure", 2), "one that names the new result and one that confirms it"
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["first_page", "second_page"])
+def test_the_result_of_an_earlier_end_replaces_no_later_one(first: bool) -> None:
+    """Review 1 of #5078: re-run 22 failed, was opened again and passed. Two outdated answers still list its failure:
+    the first one replaced the awaited result, the second one settled it, and the CI stayed red for good."""
+    found = reader.Reader(None)
+    earlier, last = run_of(22, "CI", "failure", ended=1), run_of(22, "CI", "success", ended=2)
+    try:
+        model = Model([(run_of(21, "CI", "failure"), first)])
+        model.remember(found)
+        model.write([run_of(22, "", "success", ended=2)])
+        model.answer([(earlier, first)])
+        for _ in range(2):
+            assert model.reconcile(found)
+            assert model.ci == "failure"
+            assert found.answers[KEY].awaited == {row_of(last)}
+        model.answer([(last, first)])
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("success", 1)
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+    awaited = frozenset({row_of(last)})
+    assert reader._awaiting(awaited, [row_of(earlier)]) == awaited, "nor does an outdated row"
+    again = row_of(run_of(22, "CI", "failure", ended=3))
+    assert reader._awaiting(awaited, [again]) == {again}
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["first_page", "second_page"])
+def test_a_run_that_passed_was_opened_again_and_failed_ends_red(first: bool) -> None:
+    """Review 1 of #5078: re-run 22 passed, was opened again and failed. Two answers do not list it yet, one names its
+    failure and the next one is outdated and names the pass again: the CI becomes red and no run stays awaited."""
+    found = reader.Reader(None)
+    failed = run_of(21, "CI", "failure")
+    passed, last = run_of(22, "CI", "success", ended=1), run_of(22, "CI", "failure", ended=2)
+    try:
+        model = Model([(failed, first)])
+        model.remember(found)
+        steps = [(run_of(22, "", "success", ended=1), [failed]), (run_of(22, "", None), [failed])]
+        for delivered, answers in [*steps, (run_of(22, "", "failure", ended=2), [last, passed])]:
+            model.write([delivered])
+            for answer in answers:
+                model.answer([(answer, first)])
+                model.reconcile(found)
+        model.answer([(last, first)])
+        reads, _extra = model.reads(found)
+        assert model.ci == "failure"
+        assert reads <= 2, "one that names the last result and one that confirms it"
+        # the tries may be used up by then: the read after `AGAIN_SECONDS` settles the run at the latest
+        model.read()
+        model.remember(found)
+        assert model.ci == "failure"
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+
+
+def test_a_kept_run_is_awaited_under_the_workflow_the_answer_names() -> None:
+    awaited = frozenset(map(row_of, (run_of(22, "", "success"), run_of(24, "", "success", "lint"))))
+    unfinished = run_of(24, "CI", None, "lint")
+    kept = reader._left(awaited, [run_of(22, "CI", "success"), unfinished])
+    assert kept == frozenset(map(row_of, (run_of(22, "CI", "success"), run_of(24, "CI", "success", "lint"))))
+    assert not reader._left(kept, [run_of(26, "CI", "failure"), run_of(24, "CI", "success", "lint")])
+
+
+@pytest.mark.parametrize("workflow", ["", "CI"])
+def test_a_newer_run_an_answer_lists_is_awaited_in_place_of_the_one_it_replaced(workflow: str) -> None:
+    """Review 2 of #5061: 26 replaced the awaited 22, and two answers that cross settled 22 by the ID of 26 and so left
+    26 unfinished. Also where the delivery of 26 came and is awaited beside 22 without its workflow's name."""
+    test, lint = run_of(26, "CI", "success"), run_of(24, "CI", "success", "lint")
+    running = run_of(24, "CI", None, "lint")
+    awaited = frozenset(map(row_of, (run_of(22, "CI", "success"), run_of(26, workflow, "success"), lint)))
+    both = frozenset(map(row_of, (test, lint)))
+    alone = awaited - {row_of(run_of(26, workflow, "success"))}
+    for before in (awaited, alone):
+        kept = reader._left(before, [test, running])
+        assert kept == both
+        assert reader._left(kept, [run_of(26, "CI", None), lint]) == both, "the other way round"
+        assert not reader._left(kept, [test, lint])
+    unfinished = reader._left(alone, [run_of(26, "CI", None), running])
+    assert unfinished == frozenset(map(row_of, (run_of(26, "CI", None), lint)))
+    assert reader._left(unfinished, [test, running]) == both
+    assert reader._left(awaited, [run_of(26, "CI", None), running]) == both, "its known result stays"
+
+
+def test_the_runs_to_wait_for_are_the_newest_of_each_workflow_and_name_as_stored_last() -> None:
+    def rows(*runs: Check) -> frozenset[derive.CheckRow]:
+        return frozenset(map(row_of, runs))
+
+    lint = run_of(24, "", "success", "lint")
+    awaited = rows(run_of(22, "", None), lint)
+    assert reader._awaiting(awaited, []) == awaited
+    assert reader._awaiting(awaited, awaited) == awaited
+    assert reader._awaiting(awaited, rows(run_of(21, "", "success"))) == awaited, "an older one"
+    for news in (run_of(22, "", "success"), run_of(22, "CI", "success"), run_of(23, "", None)):
+        newer = reader._awaiting(awaited, rows(news))
+        assert newer == rows(news, lint)
+        assert reader._awaiting(newer, rows(news)) == newer
+    assert reader._awaiting(awaited, rows(run_of(23, "CI", None))) == awaited | rows(run_of(23, "CI", None))
+    outdated = reader._awaiting(rows(run_of(22, "", "success"), lint), rows(run_of(22, "CI", None)))
+    assert outdated == rows(run_of(22, "CI", "success"), lint), "an outdated listing takes no result back"
+
+
+def test_develop_s_rule_orders_a_read_whatever_the_last_answer_listed() -> None:
+    """Review 2 of #4709: the answer listed the failed run 24 beside run 30 that replaced it and has its row, so GitHub
+    may name 30 alone from then on."""
+    found = reader.Reader(None)
+    row = stored(ci="failure", miscounted=True, judged=frozenset({row_of(run_of(30, "CI", "success"))}))
+    try:
+        for _ in range(8):
+            pull = found._judged(KEY, row, AT)
+            assert pull is not None
+            assert pull.miscounted
+            found._answer(KEY, answer_of(run_of(24, "CI", "failure"), run_of(30, "CI", "success")), "failure", AT)
+    finally:
+        found.loop.close()
 
 
 def page_answer(**change: Any) -> GraphQLAnswer:

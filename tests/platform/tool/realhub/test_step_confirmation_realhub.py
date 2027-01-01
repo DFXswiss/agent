@@ -1,6 +1,7 @@
 """`org catch-up --trust` end to end through the agent tool and the served hub (ADR-082 section 9.1, ADR-1750 gap G1):
 the person's first agent creates an organization for the person (it signs the `genesis`), a re-pairing replaces it and
-the person revokes it in the browser, so the organization waits for the person's confirmation by name. With the
+the person revokes it in the browser, so the organization waits for the person's confirmation by name; the new agent's
+next command replaces the credential key the revoked one held, which the person confirms as well. With the
 feature `step_confirmation` on and a passkey on the account, the newest agent - a local agent, or the same agent made
 the user's hosted orchestrator - runs `org catch-up --org <org> --trust Acme`: the hub refuses the `trust` batch with
 `confirmation_required`, the tool waits for the person's decision, the person confirms exactly that request in the
@@ -93,19 +94,36 @@ def _hosted(real: RealHub, who: Person) -> None:
     )
 
 
-def _confirm_when_listed(real: RealHub, owner: Passkeys) -> str:
-    """The person confirms the one open confirmation once the tool's request shows in the browser's list."""
+def _confirm_when_listed(owner: Passkeys, route: str) -> str:
+    """The person confirms the one open confirmation, that of a `POST` of `route`, once the tool's request shows in the
+    browser's list."""
     deadline = time.monotonic() + WAIT_S
     while time.monotonic() < deadline:
         listed = owner.browser.get("/v1/me/step-confirmations").json()["confirmations"]
         if listed:
             (item,) = listed
-            assert (item["method"], item["route"]) == ("POST", "/v1/orgs/{org}/log"), item
+            assert (item["method"], item["route"]) == ("POST", route), item
             confirmed = owner.confirm(item["confirmation_id"])
             assert confirmed.status_code == 200, confirmed.text
             return str(item["confirmation_id"])
         time.sleep(0.1)
     raise AssertionError("the tool's request never reached the person's open confirmations")
+
+
+def _run_confirmed(who: Person, owner: Passkeys, route: str, *argv: str) -> tuple[str, dict[str, Any]]:
+    """The command that waits for the person's one confirmation, of a request of `route`: its ID and the answer."""
+    result: dict[str, Any] = {}
+
+    def command() -> None:
+        result["code"], result["document"] = who.tool.run(*argv)
+
+    runner = threading.Thread(target=command, daemon=True)
+    runner.start()
+    ident = _confirm_when_listed(owner, route)
+    runner.join(WAIT_S)
+    assert not runner.is_alive(), "the tool did not end after the person's confirmation"
+    assert (result["code"], result["document"]["ok"]) == (0, True), result
+    return ident, result["document"]
 
 
 @pytest.mark.parametrize("side", ["local", "hosted"])
@@ -124,22 +142,16 @@ def test_org_catch_up_trust_waits_for_the_persons_confirmation(
     pair(real, carol, "--replace", "--reason", "a new computer")
     revoked = carol.actor.browser.delete(f"/v1/me/agents/{first}")
     assert revoked.status_code == 200, revoked.text
-    (waiting,) = [item for item in run_ok(carol.tool, "status")["unconfirmed_orgs"] if item["org_id"] == org]
+    owner = Passkeys(real.harness, carol.id, carol.actor.browser)
+    # the revoked agent held the person's credential key: the next command replaces it, which the person confirms too
+    _ident, status = _run_confirmed(carol, owner, "/v1/me/credentials/rotate", "status")
+    assert status["upkeep"]["credentials"]["status"] == "rotated"
+    (waiting,) = [item for item in status["unconfirmed_orgs"] if item["org_id"] == org]
     assert waiting["name"] == "Acme"
     if side == "hosted":
         _hosted(real, carol)
-    owner = Passkeys(real.harness, carol.id, carol.actor.browser)
-    result: dict[str, Any] = {}
-
-    def trust() -> None:
-        result["code"], result["document"] = carol.tool.run("org", "catch-up", "--org", org, "--trust", "Acme")
-
-    runner = threading.Thread(target=trust, daemon=True)
-    runner.start()
-    ident = _confirm_when_listed(real, owner)
-    runner.join(WAIT_S)
-    assert not runner.is_alive(), "the tool did not end after the person's confirmation"
-    assert (result["code"], result["document"]["ok"]) == (0, True), result
+    trust = ("org", "catch-up", "--org", org, "--trust", "Acme")
+    ident, _document = _run_confirmed(carol, owner, "/v1/orgs/{org}/log", *trust)
     assert _rows(
         real, "SELECT count(*) FROM hub.membership_entry WHERE org_id = %s AND type = 'trust'", uuid.UUID(org)
     ) == [(1,)]

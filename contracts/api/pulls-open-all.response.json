@@ -77,7 +77,7 @@
           },
           "age": { "enum": ["24h", "3d", "7d", null] },
           "work": {
-            "description": "ADR-3368 (contracts/changes/PULLS-NEXT-STEP.md): what happens next on the pull request, as the hub worked it out and stored it; a pull request without a first answer is in no list yet, so null comes only from a hub before contracts/changes/PULLS-OVERVIEW-FIGURES.md. kind says which state holds: a running step, an ordered job on its way, a wait for one named event (also for other work of the task that may be for a delivered job), the merge that lies with the owner, idle (none of these: nothing works on it), or hidden (its task lies in a workgroup the caller does not read). step is the next step, or for idle what is missing; unknown holds the hub's own word of a step this contract does not list, and for step_failed (the hub's decision of the pull request failed several times in a row) the class of the error, never its text. by names who has the step, with the ID of the session or operation. since and until are null where the hub does not know them; until is the time by which the state must have ended, for idle the time the hub orders the job again when nobody works on it. overdue says that until passed.",
+            "description": "ADR-3368 (contracts/changes/PULLS-NEXT-STEP.md): what happens next on the pull request, as the hub worked it out and stored it; a pull request without a first answer is in no list yet, so null comes only from a hub before contracts/changes/PULLS-OVERVIEW-FIGURES.md. kind says which state holds: a running step, an ordered job on its way, a wait for one named event (also for other work of the task that may be for a delivered job), the merge that lies with the owner, idle (none of these: nothing works on it), or hidden (its task lies in a workgroup the caller does not read). step is the next step, or for idle what is missing; unknown holds the hub's own word of a step this contract does not list, and of one added since contracts/changes/ADR-4700.md and contracts/changes/ADR-4718.md: step is unknown then too, since a page loaded before refuses a word it does not know, and a client that knows the word reads it as the step; for step_failed (the hub's decision of the pull request failed several times in a row) it holds the class of the error, never its text. by names who has the step, with the ID of the session or operation. since and until are null where the hub does not know them; until is the time by which the state must have ended, for idle the time the hub orders the job again when nobody works on it. overdue says that until passed.",
             "anyOf": [
               {
                 "type": "object",
@@ -123,6 +123,18 @@
                       "silent",
                       "person_merge",
                       "earlier_open",
+                      "heavy_queue",
+                      "base_red",
+                      "rounds_pause",
+                      "session_asked",
+                      "review_waits_device",
+                      "review_refused",
+                      "parked",
+                      "session_busy",
+                      "session_paused",
+                      "session_updating",
+                      "session_offline",
+                      "no_device",
                       "read_throttled",
                       "read_failed",
                       "not_tied",
@@ -168,7 +180,22 @@
                   "until": {
                     "anyOf": [{ "$ref": "../common.json#/$defs/time" }, { "type": "null" }]
                   },
-                  "overdue": { "type": "boolean" }
+                  "overdue": { "type": "boolean" },
+                  "place": {
+                    "description": "only with the word heavy_queue in step or unknown: the place in the queue for the heavy runs of the task, 1 for the next one",
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "repeats": {
+                    "description": "ADR-4718: only while something repeats without an end. many_rounds: the pull request does not converge, count its rounds over all heads. job_again: the job of the head came again without a result, count how often.",
+                    "type": "object",
+                    "properties": {
+                      "reason": { "enum": ["many_rounds", "job_again"] },
+                      "count": { "type": "integer", "minimum": 1 }
+                    },
+                    "required": ["reason", "count"],
+                    "additionalProperties": false
+                  }
                 },
                 "required": ["kind", "step", "unknown", "by", "since", "until", "overdue"],
                 "additionalProperties": false

@@ -1967,7 +1967,8 @@ def test_what_an_equal_record_misses_does_not_hide_the_stored_login(
         assert "subscriptions addresses" in document["next"]
         assert stored(hub, account, last)["token"] == TOKEN
         return
-    assert (code, document["waiting"], stored(hub, account, last)["token"] == TOKEN) == (0, [last], False)
+    assert (code, document["waiting"], stored(hub, account, last)["token"] == TOKEN) == (1, [last], False)
+    assert document["error"] == "partly_refused"
     document = tool.run("claude", "sync")[1]
     assert (document["stored"], document["subscription_id"]) == (True, last), document
     body = stored(hub, account, last)

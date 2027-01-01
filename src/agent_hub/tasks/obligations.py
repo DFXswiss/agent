@@ -32,7 +32,10 @@ facts of a merged link (`read_reviews`) while none were read, and again while th
 reviews or its instruction - at most `FACTS_PER_ANSWER` links per answer, the links never read first (`NEVER_READ`), so
 re-reads never keep a link waiting for its first facts. A merged link of a device that reads facts and whose facts were
 never read keeps its task open (`waits_for_facts`, waiting `reviews`): the absence of facts is never taken as clean
-reviews. An older device sends no `reviews`; its merged link opens nothing and keeps nothing open.
+reviews. Where the hub itself read the merged core pull request at or after its merge and holds both reviews of the
+merged head as clean, the link keeps nothing open either and waits for no device (`_HUB_CLEAN`, ADR-4681); a device's
+later report is taken as before. An older device sends no `reviews`; its merged link opens nothing and keeps nothing
+open.
 
 **Opened** (`observe`, `observe_core`): a merged pull request of a task whose facts are not complete and clean -
 `review1` other than `ok`, or `review2` other than `clean` - opens one obligation (`hub.merge_obligation`;
@@ -111,6 +114,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.jobs.turns import Turns, bound
 from agent_hub.sessions.taskstate import lock_task
+from agent_hub.tasks.pending import pending_sql, silent_sql
 
 Connection = psycopg.Connection[Any]
 
@@ -432,6 +436,8 @@ def _step(
     )
     if page is not None:
         page.steps.append((obligation.id, *step))
+        if kind != "instructed":  # no list shows whether the instruction was handed (`view`)
+            page.moved.add(obligation.task_id)
     else:
         connection.execute(
             f"INSERT INTO hub.merge_obligation_step ({_STEP_COLUMNS}) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
@@ -512,6 +518,9 @@ class Page:
     """The rows of `hub.merge_obligation` the page adds."""
     steps: list[tuple[Any, ...]] = field(default_factory=list)
     """The rows of `hub.merge_obligation_step` the page adds (`_STEP_COLUMNS`)."""
+    moved: set[UUID] = field(default_factory=set)
+    """The tasks of which the page opened an obligation or took one on: what the lists of the links show of it, and its
+    figure, are worked out again after the commit (`agent_hub.sessions.taskstate.LINKS_SIGNAL`)."""
 
     def pull(self, name: Name) -> Pull | None:
         """The core pull request of a name, None for a name of no listed core repository."""
@@ -799,19 +808,50 @@ HUB_OUTCOME = (
 """A link `hub.pr_link l` no device reports, whose outcome the hub settles from the conflict watch at its own time of
 the read (`agent_hub.contexts.watch.HUB_OUTCOME`, which names this one): its `outcome_at` never becomes GitHub's, so
 it is no fix of an obligation (`_FIX`)."""
-_WAITING = f"SELECT DISTINCT l.task_id FROM hub.pr_link l WHERE l.task_id = ANY(%s) AND {_UNREAD}"
+_HUB_CLEAN = (
+    "EXISTS (SELECT 1 FROM hub.pr_link_watch w JOIN hub.core_pull_task x ON x.repo_id = w.repo_id"
+    " AND x.number = w.number AND x.task_id = l.task_id JOIN hub.core_repo cr ON cr.id = w.repo_id"
+    " AND cr.unlisted_at IS NULL AND cr.coordinated JOIN hub.core_pull p ON p.repo_id = w.repo_id"
+    " AND p.number = w.number WHERE w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
+    " AND p.state = 'merged' AND p.written_by <> 'delivery' AND p.read_at >= p.merged_at"
+    " AND p.review1_on_head AND p.review1_result = 'no_defect'"
+    " AND p.review2_on_head AND p.review2_result = 'no_defect'"
+    " AND NOT EXISTS (SELECT 1 FROM hub.pull_record b WHERE b.repo_id = p.repo_id AND b.number = p.number"
+    " AND b.head_sha = p.head_sha AND b.kind = 'review' AND b.blockers > 0)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = l.task_id AND m.mode = 'coordinator'"
+    " AND m.state = 'on')"
+    f" AND ({pending_sql('l.task_id')}) IS NULL AND NOT {silent_sql('l.task_id')})"
+)
+"""The hub itself read the core pull request of the merged link `hub.pr_link l` at or after its merge and holds both
+reviews of the merged head as clean (ADR-4681 section 1; the times as `_CORE_PULL`): the link then waits for no device.
+The pull request is the one the watch names, only while the hub's own records tie it to the link's task
+(`hub.core_pull_task`, as `agent_hub.contexts.watch.PULL_STATE`). A merge blocker recorded at that head holds whoever
+reviewed. Anything else - no such row, a missing, stale or unparsed review, a defect, a task a person put into the
+working mode `coordinator`, whose behaviour stays as it is - says nothing here, and the link waits for the facts its
+device reports as before. So it does while something of the task still waits or its device is silent
+(`agent_hub.tasks.pending`, KONZEPT E-106): these facts of the hub never close a task that has not ended. No row of
+`hub.merge_review` is written for it: rows with words are a device's alone (`agent_hub.records.todos.OUTSIDE_PULL`), and
+a later report still opens an obligation."""
+_PENDING = f"{_UNREAD} AND NOT {_HUB_CLEAN}"
+"""A merged link that keeps its task open until its review facts arrive (`waits_for_facts`). `_FIX` reads `_UNREAD`
+alone: whether the link's time may be the hub's own has nothing to do with its reviews."""
+FACTS_PENDING = _PENDING
+"""`_PENDING` for a read that chooses its links itself (`agent_hub.tasks.completion.closes_sql`): over a row `l` with
+the columns `wg_id`, `epoch`, `tag`, `task_id`, `session_id` and `outcome` of `hub.pr_link`."""
+_WAITING = f"SELECT DISTINCT l.task_id FROM hub.pr_link l WHERE l.task_id = ANY(%s) AND {_PENDING}"
 
 
 def facts_pending(task: str) -> str:
     """SQL that holds when the task `task` (an SQL expression of its ID) has a merged link that waits for its review
     facts (`waits_for_facts`; `agent_hub.tasks.completion.pulls_ended` leaves such a task to the report that brings
     them)."""
-    return f"EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = {task} AND {_UNREAD})"
+    return f"EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = {task} AND {_PENDING})"
 
 
 def waits_for_facts(connection: Connection, task_ids: Collection[UUID]) -> set[UUID]:
     """The tasks of `task_ids` with a merged link that waits for its review facts (module docstring, "Read"): a device
-    that reads them reported the merge, and no read facts arrived yet; one statement for all of them."""
+    that reads them reported the merge, no read facts arrived yet, and the hub does not hold both reviews of the merged
+    head as clean itself (`_HUB_CLEAN`); one statement for all of them."""
     return {row[0] for row in connection.execute(_WAITING, (sorted(task_ids),)).fetchall()}
 
 
@@ -1211,15 +1251,16 @@ def moves(connection: Connection, pull: Pull) -> tuple[bool, Obligation | None]:
     return any(not each.met and (each.id in fixes or each.state == MET) for each in owed), found
 
 
-def sweep_pull(connection: Connection, pull: Pull, now: datetime) -> Obligation | None:
+def sweep_pull(connection: Connection, pull: Pull, now: datetime) -> tuple[Obligation | None, bool]:
     """The hub's facts of one core pull request (`observe_core`) and what the obligations of its task now meet
-    (`settle`), under the job's advisory lock; its obligation after it, None without one."""
+    (`settle`), under the job's advisory lock; its obligation after it, None without one, and whether an obligation of
+    the task opened or moved on: its newest step is of `now`."""
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))
     found = observe_core(connection, pull, now)
     if found is None:
-        return None
-    settle(connection, found.task_id, now)
-    return find_pull(connection, pull)
+        return None, False
+    owed = settle(connection, found.task_id, now)
+    return find_pull(connection, pull), any(each.steps and each.steps[-1][8] == now for each in owed)
 
 
 def sweep_job(context: Any) -> int:
@@ -1227,7 +1268,10 @@ def sweep_job(context: Any) -> int:
     core pull request in a transaction of its own, so a pass holds one task's lock at a time; the number of open
     obligations of the core pull requests it looked at. One that would write nothing takes no lock (`moves`), and a
     step waits for a lock only for a moment and comes first in the next pass otherwise (`SWEEP`,
-    `agent_hub.jobs.turns`)."""
+    `agent_hub.jobs.turns`). One that opened or moved on begins the pass of the links' stored states after its commit
+    (`agent_hub.contexts.linkstates.wake`): their lists and figures show it."""
+    from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this module
+
     with transaction(context.pool) as connection:
         pulls = due(connection, context.clock())
     still = 0
@@ -1241,9 +1285,11 @@ def sweep_job(context: Any) -> int:
             still += found is not None and found.state in OPEN_STATES
     with SWEEP.round() as pass_:
         for pull in pass_.turns(moved):
-            found = None
+            found, stepped = None, False
             with pass_.step(pull) as wait_ms, transaction(context.pool) as connection:
                 bound(connection, wait_ms)
-                found = sweep_pull(connection, pull, context.clock())
+                found, stepped = sweep_pull(connection, pull, context.clock())
+            if stepped:
+                linkstates.wake()
             still += found is not None and found.state in OPEN_STATES
     return still

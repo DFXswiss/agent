@@ -82,6 +82,20 @@
               ],
               "additionalProperties": false
             },
+            "early_stop_checked": {
+              "description": "pull request #4681 (guest change REST-CHECKED, contracts/changes/ADR-4681-session-rest.md), only with state idle after a Stop of a main session and never together with moved_target or early_stop: the version of the hub's early-stop rule (sessions-create early_stop_rule) that was applied to this turn's end and found nothing. A record with none of the three says that nobody checked the turn: no usable rule, no final text, no instruction of a person since the control process started, or a guest before the change",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "early_stop_scope": {
+              "description": "ADR-4681 section 7 (guest change EARLY-STOP-SCOPE, contracts/changes/ADR-4681-early-stop-settled.md), only together with early_stop_checked: whether the last instruction of a person asked for work (work) or only for an answer, a plan or a stop (only); the instruction itself stays in the guest. A guest before the change names none",
+              "type": "string",
+              "enum": [
+                "work",
+                "only"
+              ]
+            },
             "question_rule": {
               "description": "pull request #2310 (guest change WORK-THROUGH-ACCEPTED, contracts/changes/QUESTION-RULE.md), only with state sandbox_ready of a main session: the question rule the start this record accepts handed the guest (sessions-create question_rule), null when that start handed none. A guest of WORK-THROUGH-HANDOVER names it together with question_attempt when its start named one, and alone otherwise. The runner never takes this rule as such: with question_attempt it takes the rule it stored with that attempt; without question_attempt it takes the rule of the newest outstanding attempt it prepared for a guest of WORK-THROUGH-ACCEPTED without WORK-THROUGH-HANDOVER that handed exactly this rule, and none of an attempt prepared for another guest. A record that matches no outstanding attempt in its form changes nothing and is logged. A guest before the change names none",
               "anyOf": [
@@ -206,7 +220,7 @@
               ]
             },
             "attempt": {
-              "description": "#2335 (guest change WORK-THROUGH-HANDOVER, contracts/changes/WORK-THROUGH-HANDOVER.md, Review 2 of #2335 at 25f020d finding 3): the runner's attempt of the newest registration of this prompt the guest took (session-prompts.request attempt), only for a row registered with one. The runner lets the refusal settle the continuation held only when it names the attempt bound with it, or names none; the refusal of an earlier attempt marks nothing. A guest before the change names none",
+              "description": "#2335 (guest change WORK-THROUGH-HANDOVER, contracts/changes/WORK-THROUGH-HANDOVER.md, Review 2 of #2335 at 25f020d finding 3): the runner's attempt of the newest registration of this prompt the guest took (session-prompts.request attempt), only for a row registered with one. The runner lets the refusal settle the continuation held only when it names the attempt bound with it, or names none; the refusal of an earlier attempt marks nothing. Since the guest change COORDINATOR-ATTEMPT (contracts/changes/COORDINATOR-ATTEMPT.md) also of a prompt registered without turn; of a prompt with the coordinator's jobs that was registered more than once only the refusal that names the newest attempt counts. A guest before the change names none",
               "$ref": "../../common.json#/$defs/uuid"
             },
             "at": {

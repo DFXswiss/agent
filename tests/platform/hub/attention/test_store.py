@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from itertools import pairwise
 from typing import Any
@@ -49,13 +49,13 @@ def _state_at(situation: Situation, task: str) -> Any:
     return situation.desk.rows("SELECT state_at FROM hub.task WHERE id = %s", task)[0][0]
 
 
-def test_a_new_task_gets_its_record_and_a_phase_change_keeps_seq_and_since(
+def test_a_new_task_waits_for_its_start_and_works_with_a_new_occasion(
     situation: Situation, published: MemoryPublisher
 ) -> None:
     task, session = situation.started()
     created = situation.record(task)
     assert created is not None
-    assert (created.kind, created.seq, created.since) == (("working", "starting"), 1, _state_at(situation, task))
+    assert (created.kind, created.seq, created.since) == (("pending", "starting"), 1, _state_at(situation, task))
     assert (created.ref_kind, created.ref_id, created.subagents_total, created.subagents_active) == (None, None, 0, 0)
     sent = attention_frames(published)
     assert sent[-1][0] == situation.desk.wg
@@ -65,11 +65,11 @@ def test_a_new_task_gets_its_record_and_a_phase_change_keeps_seq_and_since(
     situation.step(session, "working")
     working = situation.record(task)
     assert working is not None
-    assert (working.kind, working.seq, working.since) == (("working", "working"), 1, created.since)
+    assert (working.kind, working.seq, working.since) == (("working", "working"), 2, situation.hub.clock())
     situation.step(session, "idle")
     done = situation.record(task)
     assert done is not None
-    assert (done.kind, done.seq, done.since) == (("done", "idle"), 2, situation.hub.clock())
+    assert (done.kind, done.seq, done.since) == (("done", "idle"), 3, situation.hub.clock())
 
 
 def test_a_question_needs_a_decision_until_the_next_prompt(
@@ -85,7 +85,7 @@ def test_a_question_needs_a_decision_until_the_next_prompt(
         ("needs_decision", "question"),
         "operation",
         operation,
-        2,
+        3,
     )
     assert asked.since == situation.hub.clock()
     assert occasions == [
@@ -96,7 +96,7 @@ def test_a_question_needs_a_decision_until_the_next_prompt(
             "owner_id": situation.scene.writer.id,
             "category": "needs_decision",
             "reason": "question",
-            "seq": "2",
+            "seq": "3",
             "task_state": "idle",
         }
     ]
@@ -104,7 +104,7 @@ def test_a_question_needs_a_decision_until_the_next_prompt(
     situation.prompt(task)  # the answer, in the transaction that stores the prompt
     answered = situation.record(task)
     assert answered is not None
-    assert (answered.kind, answered.seq, answered.ref_id) == (("done", "idle"), 3, None)
+    assert (answered.kind, answered.seq, answered.ref_id) == (("done", "idle"), 4, None)
     assert len(occasions) == 1
 
 
@@ -123,8 +123,9 @@ def test_another_question_while_waiting_is_a_new_occasion_in_the_same_group(
         ("needs_decision", "approval"),
         approval,
         first.seq + 1,
-        first.since,
+        situation.hub.clock(),  # its own beginning, not that of the question (ADR-4783)
     )
+    assert second.since > first.since
     assert [item["reason"] for item in occasions] == ["question", "approval"]
     assert situation.refresh(task) is False  # the same derivation again changes nothing
     assert len(occasions) == 2
@@ -141,7 +142,7 @@ def test_a_question_stays_open_through_the_turns_the_platform_starts(
     situation.step(session, "idle")
     asked = situation.record(task)
     assert asked is not None
-    assert (asked.kind, asked.ref_id, asked.seq) == (("needs_decision", "question"), question, 2)
+    assert (asked.kind, asked.ref_id, asked.seq) == (("needs_decision", "question"), question, 3)
     situation.step(session, "working", prompts.PLATFORM_TURN)  # a subagent's finish wakes it
     working = situation.record(task)
     assert working == asked
@@ -154,8 +155,8 @@ def test_a_question_stays_open_through_the_turns_the_platform_starts(
     assert (again.kind, again.ref_id, again.seq, again.since) == (
         ("needs_decision", "approval"),
         approval,
-        3,
-        asked.since,
+        4,
+        situation.hub.clock(),  # its own beginning, not that of the question (ADR-4783)
     )
     situation.step(session, "working", prompts.PLATFORM_TURN)
     situation.step(session, "idle")
@@ -239,6 +240,11 @@ def test_the_question_of_a_failed_main_session_stays_open_for_the_next_one(
         situation.hub.clock(),
     )
     situation.desk.execute("UPDATE hub.task SET state = 'working' WHERE id = %s", task)
+    stands = "SELECT stands_since IS NULL FROM hub.task_attention WHERE task_id = %s"
+    assert situation.desk.rows(stands, task) == [(False,)]
+    assert situation.refresh(task) is True  # only the standstill ended (ADR-4783): the next session works
+    assert situation.desk.rows(stands, task) == [(True,)]
+    assert situation.record(task) == asked
     assert situation.refresh(task) is False
     record = situation.record(task)
     assert record is not None
@@ -321,13 +327,13 @@ def test_running_operations_and_their_steps_refresh_the_record(situation: Situat
     task, session = situation.working()
     situation.hub.clock.advance(1)
     operation, _answer = situation.ops.decide(session, "github.comment")
-    assert situation.kind(task) == ("working", "operation")
+    assert situation.kind(task) == ("working", "working")  # no machine is busy with it yet: the turn is the work
     situation.ops.step(operation, "executing")
     assert situation.kind(task) == ("working", "operation")
     situation.ops.finish(operation)
     assert situation.kind(task) == ("working", "working")
     waiting, _answer = situation.ops.decide(session, "github.comment")
-    assert situation.kind(task) == ("working", "operation")
+    assert situation.kind(task) == ("working", "working")
     situation.hub.clock.advance(31 * 60)
     assert operation_jobs.expire(situation.hub.app.state.hub) == 1
     assert situation.ops.state(waiting) == "expired"
@@ -343,10 +349,18 @@ def test_subagents_are_counted_and_keep_the_task_running(situation: Situation) -
     situation.ops.finish(operation)
     record = situation.record(task)
     assert record is not None
-    assert (record.kind, record.subagents_total, record.subagents_active) == (("working", "working"), 1, 1)
+    # a subagent that waits for its place is not active
+    assert (record.kind, record.subagents_total, record.subagents_active) == (("working", "working"), 1, 0)
     situation.step(child, "working")
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.subagents_total, record.subagents_active) == (("working", "working"), 1, 1)
     situation.step(session, "idle")
     assert situation.kind(task) == ("working", "subagents")
+    situation.step(child, "idle")
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.subagents_total, record.subagents_active) == (("done", "idle"), 1, 0)
     situation.step(child, "stopped")
     record = situation.record(task)
     assert record is not None
@@ -382,7 +396,7 @@ def test_scheduling_without_a_reachable_or_assigned_device(situation: Situation)
     task = situation.desk.create(situation.scene.writer).json()["task"]["task_id"]
     record = situation.record(task)
     assert record is not None
-    # the answer left the task queued (`working`); the scheduler placed after it and found no device (ADR-2431)
+    # the answer left the task queued (`pending`); the scheduler placed after it and found no device (ADR-2431)
     assert (record.kind, record.seq) == (("blocked", "device_unreachable"), 2)
     situation.desk.execute(
         "UPDATE hub.wg_device SET unassigned_seq = assigned_seq + 1 WHERE wg_id = %s", situation.desk.wg
@@ -405,19 +419,18 @@ def test_closing_and_reopening(situation: Situation, published: MemoryPublisher)
     assert response.status_code == 200, response.text
     closed = situation.record(task)
     assert closed is not None
-    assert (closed.kind, closed.seq, closed.subagents_active) == (("done", "closed"), 2, 1)
+    # the close sends its subagent to its end (`stopping`), which is no work (ADR-4759)
+    assert situation.desk.rows("SELECT state FROM hub.session WHERE id = %s", child) == [("stopping",)]
+    assert (closed.kind, closed.seq, closed.subagents_active) == (("done", "closed"), 3, 0)
     published.clear()
     situation.step(session, "stopped")
-    assert attention_frames(published) == []  # nothing of the record changed
     situation.step(child, "stopped")
-    record = situation.record(task)
-    assert record is not None
-    assert (record.kind, record.seq, record.subagents_active) == (("done", "closed"), 2, 0)
-    assert [data["subagents_active"] for _wg, data in attention_frames(published)] == [0]
+    assert situation.record(task) == closed
+    assert attention_frames(published) == []  # nothing of the record changed
     situation.prompt(task)
     reopened = situation.record(task)
     assert reopened is not None
-    assert (reopened.category, reopened.seq) == ("working", 3)
+    assert (reopened.category, reopened.seq) == ("pending", 4)
     assert situation.ops.state(operation) == "accepted"
 
 
@@ -435,22 +448,26 @@ def test_a_refresh_of_closed_tasks_reads_only_what_their_records_need(situation:
     assert response.status_code == 200, response.text
     other, _session = situation.working()
     ids = [UUID(task), UUID(other)]
-    with situation.hub.pool.connection() as connection:
-        light = store.read_closed_all(connection, ids, situation.hub.clock())
-        full = store.read_inputs_all(connection, ids, situation.hub.clock())
-    assert light[UUID(other)] == full[UUID(other)]
-    closed, read = light[UUID(task)], full[UUID(task)]
-    assert (derive(closed.inputs), closed.subagents_total, closed.subagents_active, closed.state_at) == (
-        derive(read.inputs),
-        read.subagents_total,
-        read.subagents_active,
-        read.state_at,
-    )
-    assert (derive(closed.inputs), closed.subagents_total, closed.subagents_active) == (
-        Attention("done", "closed"),
-        1,
-        1,
-    )
+    # what the close left, a subagent on its way to its end, and one that still works, as between the close and the
+    # stop of the sessions in one transaction
+    for state, active in (("stopping", 0), ("working", 1), ("stopping", 0)):
+        situation.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, child)
+        with situation.hub.pool.connection() as connection:
+            light = store.read_closed_all(connection, ids, situation.hub.clock())
+            full = store.read_inputs_all(connection, ids, situation.hub.clock())
+        assert light[UUID(other)] == full[UUID(other)]
+        closed, read = light[UUID(task)], full[UUID(task)]
+        assert (derive(closed.inputs), closed.subagents_total, closed.subagents_active, closed.state_at) == (
+            derive(read.inputs),
+            read.subagents_total,
+            read.subagents_active,
+            read.state_at,
+        )
+        assert (derive(closed.inputs), closed.subagents_total, closed.subagents_active) == (
+            Attention("done", "closed"),
+            1,
+            active,
+        )
     before = situation.record(task)
     with situation.hub.pool.connection() as connection, connection.transaction():
         changed = store.refresh_all(connection, ids, situation.hub.clock(), Effects(), closed=True)
@@ -506,19 +523,54 @@ def test_concurrent_refreshes_of_one_task_serialize_on_the_row(situation: Situat
     assert results == [False]  # derives from the committed state: nothing left to change
     record = situation.record(task)
     assert record is not None
-    assert (record.kind, record.seq) == (("done", "idle"), 2)
+    # the start (`pending`), the work and the end of the turn: the second refresh adds none
+    assert (record.kind, record.seq) == (("done", "idle"), 3)
+
+
+def test_the_inputs_of_a_record_are_read_without_compilation(situation: Situation) -> None:
+    """The estimate of the statement passes the limits of the JIT compilation by a part most tasks never read, and the
+    compilation took about two seconds under the audit lock: every way that reads the inputs turns it off first. The
+    rehearsal alone does not: its transaction begins without it (`agent_hub.operations.rehearsal.BEGIN`)."""
+    task, _session = situation.working()
+    hub, key = situation.hub, UUID(task)
+    ways: dict[str, Callable[[Any], object]] = {
+        "refresh": lambda connection: store.refresh(connection, task, hub.clock(), Effects()),
+        "moved": lambda connection: store.moved(connection, [key], hub.clock()),
+        "read": lambda connection: store.read_inputs_all(connection, [key], hub.clock()),
+    }
+    for name, way in ways.items():
+        with hub.pool.connection() as connection, connection.transaction():
+            connection.execute("SET LOCAL jit = on")
+            way(connection)
+            assert connection.execute("SHOW jit").fetchone() == ("off",), name
+
+
+def test_a_sequential_scan_is_found_by_the_whole_name_of_its_table(migrated_db: HubDatabase) -> None:
+    """Real plans of the server: each listed table is found alone, with an alias and without one, also where its name is
+    the beginning of another one's, and a table that is not listed is not found as one whose name begins it."""
+    with migrated_db.admin() as admin:
+        for setting in ("enable_indexscan", "enable_indexonlyscan", "enable_bitmapscan"):
+            admin.execute(f"SET {setting} = off")
+        for table in (*test_inputs_timing.SCANNED, "pr_link_pull"):
+            for alias in ("", " x"):
+                rows = admin.execute(f"EXPLAIN SELECT * FROM hub.{table}{alias}").fetchall()
+                plan = "\n".join(str(line) for (line,) in rows)
+                assert f"Seq Scan on {table}" in plan, plan
+                expected = [table] if table in test_inputs_timing.SCANNED else []
+                assert test_inputs_timing.scanned(plan) == expected, plan
 
 
 def test_the_inputs_of_a_task_are_read_beside_many_rows_of_another_one(
     migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Another task holds 20,000 links and operations. Whether the planner knows the task or not (its custom and its
-    generic plan), the statement finds an open link and a running operation by the indexes that lead with the task and
-    scans neither table. The other task's rows are never read as this task's."""
+    """Another task holds 20,000 links, a watch row of each and as many operations. Whether the planner knows the task
+    or not (its custom and its generic plan), the statement finds an open link, one that is not closed and a running
+    operation by the indexes that lead with the task and scans none of these tables (`test_inputs_timing.scanned`).
+    The other task's rows are never read as this task's."""
     monkeypatch.setattr(test_inputs_timing, "ROWS", 20_000)
     task, other = test_inputs_timing._seed(migrated_db)
     now = datetime.now(UTC)
-    query = store._INPUTS_ALL.format(person=store.person_input("t.id"))
+    query, _params = store._inputs_query([task], now)
     numbered = query.replace("%(tasks)s", "$1").replace("%(now)s", "$2").replace("%%", "%")
     with migrated_db.admin() as admin:
         admin.execute(f"VACUUM (ANALYZE) {', '.join(test_inputs_timing.SEEDED)}")
@@ -527,10 +579,13 @@ def test_the_inputs_of_a_task_are_read_beside_many_rows_of_another_one(
             admin.execute(f"SET plan_cache_mode = {mode}")
             found = psycopg.ClientCursor(admin).execute("EXPLAIN EXECUTE inputs(%s, %s)", ([task], now)).fetchall()
             plan = "\n".join(str(line) for (line,) in found)
-            assert not [scan for scan in test_inputs_timing.SCANNED if scan in plan], (mode, plan)
-            for index in ("pr_link_task_open", "operation_task_running"):
+            assert not test_inputs_timing.scanned(plan), (mode, plan)
+            for index in ("pr_link_task_open", "pr_link_task_kept", "operation_task_running"):
                 # an index named without this condition would be walked over the rows of every task
                 keys = {key.strip() for scan, key in pairwise(plan.splitlines()) if index in scan}
+                if index == "operation_task_running":
+                    # an instruction to a subagent of the task is found through that subagent (ADR-4686)
+                    keys.discard("Index Cond: (task_id = c.task_id)")
                 assert keys == {"Index Cond: (task_id = t.id)"}, (mode, index, plan)
         reads = store.read_inputs_all(admin, [task, other], now)
     # no link of the other task is named, so nothing is known of its pull requests

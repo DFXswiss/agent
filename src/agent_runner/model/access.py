@@ -212,6 +212,10 @@ class Provisions:
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     """One lock per session: renewal and withdrawal of a session never interleave (`model.gateways`)."""
     withdrawn: set[str] = field(default_factory=set)
+    resting: set[str] = field(default_factory=set)
+    """Subagents whose gateway was emptied while the platform still continues their refused turn (ADR-4686,
+    `model.gateways._rests`): neither ended nor continued until a renewal delivered the access of a later order, and
+    the only withdrawn sessions a renewal still looks at (`model.gateways.refresh`)."""
     refused: set[str] = field(default_factory=set)
     """Sessions whose gateway refused a model of another provider family (`model.usage`, ADR-791 section 5): the
     renewal ends them with `model_not_allowed` (`model.gateways.misbound`)."""

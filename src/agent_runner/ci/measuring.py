@@ -35,6 +35,7 @@ from agent_runner.ci.central_build import Built
 from agent_runner.ci.placed import Hub, allowed
 from agent_runner.credentials import cache
 from agent_runner.crypto.ids import uuid7
+from agent_runner.github import merge_lists
 from agent_runner.reconcile.engine import Run
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.workvm.service import workvms_for
@@ -166,6 +167,7 @@ async def carry(area: Area, hub: Hub, key: Key, kept: State, record: Record) -> 
     if order is None:
         return
     work = {name: order[name] for name in ("kind", "timeout_seconds", "head", "rows", "results")}
+    work["maximum_ms"] = float(merge_lists.UNSAID_MS)  # of a row that names none
     await record(job_item(key, order))
     begun = time.monotonic()
     try:

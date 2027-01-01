@@ -117,7 +117,7 @@ from typing import Any
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.errors import GuestError, GuestRefused
-from agent_runner.model import orders
+from agent_runner.model import ordered, orders
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.orgs.db import session as store_session
 from agent_runner.pings import note
@@ -694,6 +694,10 @@ class Subagents:
             rested = now - max(since, self.on_pane_at.get(child.id, since))
             if now - since >= GRACE_S and self.turns.due(child, newest.get(child.id), rested):
                 self._spawn_end(child.id, self.turns.work(child, newest.get(child.id)))
+            elif now - since >= GRACE_S and self.turns.expires(child):
+                # its refused turn may wait longer than its unit runs: it waits suspended and is resumed for its next
+                # try (`model.retry`); `due` is false here, so an ended turn is handled first
+                self._spawn_end(child.id, self.turns.rest_waiting(child))
         elif self.turns.ended_unhandled(child, newest.get(child.id)):
             # a person typed into its pane right after the instruction's turn ended (KONZEPT E-56): the parent is
             # told of its instruction's end now, not when the typed turn ends; or its VM stopped before the end of an
@@ -831,6 +835,10 @@ class Subagents:
                 )
         full = await self.turns.view(row) if await self.turns.current(row) else None
         answer = full if full is not None else await self._former_view(row)
+        if answer.get("state") == "working" and row.state in retries.RESTING:
+            order = ordered.current(self.env, desired_of(self.env, row))
+            async with store_session(reader(self.env.db)) as conn:
+                answer = await retries.turn_refused(conn, caller, answer, row, order, now=self.wall())
         if answer.get("state") == "failed":
             single = retries.alone(row, self.env.desired)  # the hub decided no attempt: no other device can take it
             async with store_session(reader(self.env.db)) as conn:

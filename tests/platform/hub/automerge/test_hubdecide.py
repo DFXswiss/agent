@@ -21,6 +21,7 @@ import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.automerge import basestate, hubdecide, hubfacts, jobs, review_columns, selfmerge, store
+from agent_hub.contexts import linkstates
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import basetake, executor, policy
@@ -184,6 +185,22 @@ def test_a_decision_without_an_order_is_rolled_back_and_left_to_the_report(
     assert found["tell"] is not None
     assert found["tell"]["reason"] == "guard"
     assert len(calls) == 2
+
+
+def test_only_a_decision_that_shows_something_new_begins_the_pass_of_the_links_states(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """contracts/changes/PULLS-LINKS-FRAME.md: the lists show the auto-merge the decision stored."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    woken: list[str] = []
+    monkeypatch.setattr(linkstates, "wake_job", woken.append)
+    finished(checkpoints, facts(guard="failure"))
+    assert (hub_pass(checkpoints), woken) == (0, [])
+    hubdecide.WAITING.clear()
+    finished(checkpoints, facts())
+    assert (hub_pass(checkpoints), woken) == (1, [linkstates.JOB])
+    assert (hub_pass(checkpoints), woken) == (0, [linkstates.JOB])
 
 
 def test_a_build_decides_its_pull_request_also_on_the_facts_decided_before(
@@ -354,12 +371,14 @@ def released(checkpoints: Checkpoints, head: str | None = None) -> Any:
 
 def test_the_release_of_rules_documents_merges_a_members_pull_request(checkpoints: Checkpoints) -> None:
     """ADR-4767: an admin decided on exactly this change, so the hub's own pass selects and merges it though its task is
-    a member's and its head in no class. Without the release, and with one of another head, it waits."""
+    a member's and its head in no class. Without the release, and with one of another head, it waits: the pass does not
+    select it (`hubdecide.BY_ADMIN`), and the report names the reason."""
     task, _session, _identity = ready(checkpoints)
     core_repo(checkpoints)
     by_admin(checkpoints, task, admin=False)
     finished(checkpoints, facts(**UNCLASSED, rules_files="only"))
     assert hub_pass(checkpoints) == 0
+    assert report(checkpoints, item("clean", auto_merge={"attempt": None}))[0] == 200
     assert state_of(checkpoints)[1] == "not_admin"
     hubdecide.again(repo=released(checkpoints, "e" * 40))
     assert hub_pass(checkpoints) == 0
@@ -471,7 +490,7 @@ def test_a_report_and_the_hub_at_the_same_moment_order_one_merge(checkpoints: Ch
     """Never two orders for one head: while the audit lock is held (here), the device's report waits for it and the
     hub's pass, which never waits for it (Review 2 of #2083 at 8f80b55a, ADR-1191), ends at once and remembers nothing;
     once the lock is let go the report orders, and the hub's next pass finds the link `merging` and orders nothing.
-    Every hub statement of the pass stays within 100 ms (`tests/platform/hub/statement_budget.py`)."""
+    Every hub statement of the pass stays within the maximum (`tests/platform/hub/statement_budget.py`)."""
     ready(checkpoints)
     core_repo(checkpoints)
     finished(checkpoints, facts())
@@ -528,7 +547,7 @@ def test_a_held_audit_lock_leaves_the_link_to_the_next_pass(checkpoints: Checkpo
 def test_a_held_link_row_leaves_the_link_to_the_next_pass(checkpoints: Checkpoints) -> None:
     """Review 1 of #2083 at 89229700: a writer that holds the link's row `FOR UPDATE` (`pr link`, `pr unlink`, an
     assignee) waits for the audit lock while it holds the row; the hub's key share does not wait for it
-    (`FOR KEY SHARE NOWAIT`), the pass ends at once and remembers nothing, every statement within 100 ms
+    (`FOR KEY SHARE NOWAIT`), the pass ends at once and remembers nothing, every statement within the maximum
     (`tests/platform/hub/statement_budget.py`), and the next pass hands the link over."""
     ready(checkpoints)
     core_repo(checkpoints)

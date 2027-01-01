@@ -1,5 +1,5 @@
 """U-HUB-contexts (timing, ADR-1191 sections 2 and 4): the statement of the untold pass's scan, `watch._LAST_AUDITED`,
-stays below 100 ms in every execution on one connection, also once PostgreSQL has switched it to a generic plan.
+stays below the maximum in every execution on one connection, also once PostgreSQL has switched it to a generic plan.
 
 Review 2 of #1725 measured its earlier shape, `task_id = ANY(...) AND target_id = ANY(...)`, at 153.5 to 157.4 ms over
 2,001 links from the eleventh execution on a connection: psycopg prepares a statement on the server from its sixth
@@ -27,6 +27,7 @@ import pytest
 
 from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto.ids import uuid7
+from agent_hub.http import maximum
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.quiet import quiet
 
@@ -36,7 +37,7 @@ UNTOLD = 6
 """Untold audits per link, one per epoch and reason the link went through."""
 EXECUTIONS = 16
 """Executions per connection: the first five custom, from the sixth prepared on the server, then generic plans."""
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 
 _SEED = f"""
 INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, target_kind, target_id, detail, prev_hash,

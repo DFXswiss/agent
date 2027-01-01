@@ -34,9 +34,15 @@ def test_add_prints_the_token_of_the_one_answer(tool: Tool, hub: HubFake, accoun
     assert shown == {**SOURCE, "token": TOKEN}
     code, shown = tool.run("platform", "source", "add", "--kind", "live_tests", "--name", "live-a")
     assert (code, shown["origin"], shown["token"]) == (0, None, TOKEN)
+    environment = ("--kind", "hub_env", "--name", "hub-env-a", "--origin", ORIGIN)
+    assert tool.run("platform", "source", "add", *environment, "--no-log-store")[0] == 0
+    tests = ("--kind", "live_tests", "--name", "live-a")
+    assert tool.run("platform", "source", "add", *tests, "--interval-seconds", "300")[0] == 0
     assert seen == [
         {"kind": "hub_env", "name": "hub-env-a", "origin": ORIGIN},
         {"kind": "live_tests", "name": "live-a"},
+        {"kind": "hub_env", "name": "hub-env-a", "origin": ORIGIN, "log_store": False},
+        {"kind": "live_tests", "name": "live-a", "interval_seconds": 300},
     ]
     # nothing out of form reaches the hub
     for field, args in (
@@ -44,10 +50,14 @@ def test_add_prints_the_token_of_the_one_answer(tool: Tool, hub: HubFake, accoun
         ("origin", ("--kind", "live_tests", "--name", "live-a", "--origin", ORIGIN)),
         ("origin", ("--kind", "hub_env", "--name", "hub-env-a")),
         ("origin", ("--kind", "hub_env", "--name", "hub-env-a", "--origin", "http://hub-a.example")),
+        ("no-log-store", (*tests, "--no-log-store")),
+        ("interval-seconds", (*environment, "--interval-seconds", "300")),
+        ("interval-seconds", (*tests, "--interval-seconds", "59")),
+        ("interval-seconds", (*tests, "--interval-seconds", "86401")),
     ):
         refused = tool.run("platform", "source", "add", *args)[1]
         assert (refused["error"], refused["field"]) == ("invalid_argument", field)
-    assert len(seen) == 2
+    assert len(seen) == 4
     hub.hooks[("POST", PATH)] = lambda body, request: (200, SOURCE)
     again = ("platform", "source", "add", "--kind", "live_tests", "--name", "live-a")
     assert tool.run(*again)[1]["reason"] == "response_invalid"

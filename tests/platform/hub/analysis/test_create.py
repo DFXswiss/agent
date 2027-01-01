@@ -78,8 +78,10 @@ def test_a_repetition_names_the_same_scope_and_the_same_explicit_times(desk: Des
     desk.hub.clock.advance(30)
     again = _post(desk, body)
     assert again.json()["replayed"] is True
-    # the start of the task goes on after the first answer, so its state may have moved on meanwhile
-    assert {**again.json()["task"], "state": None} == {**first.json()["task"], "state": None}
+    # the start of the task goes on after the first answer, so its state, with its reason and its beginning, and the
+    # wait it names (`queued`, then `starting`) may have moved on meanwhile
+    moving = dict.fromkeys(("state", "state_reason", "state_at", "waits"))
+    assert {**again.json()["task"], **moving} == {**first.json()["task"], **moving}
     named_since = _post(desk, {**body, "analysis": {"scope": "wg", "since": SINCE}})
     assert named_since.json()["replayed"] is True  # an omitted time is not compared (its default moves with time)
     for changed in (

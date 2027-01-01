@@ -26,6 +26,7 @@ from agent_hub.health import jobs as health_jobs
 from agent_hub.health import subscriptions
 from agent_hub.health.subscriptions import Served, StateStore, SubscriptionState, Waiting
 from agent_hub.log.platform import PlatformState
+from agent_hub.ops import SPACING_SECONDS
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0
 from tests.platform.hub.models.test_subscription_summary_org import UNREADABLE, _own, _platform, _scene
@@ -172,6 +173,7 @@ def test_the_job_without_setting_reads_nothing(keys: Keys, states: StateStore) -
 def test_the_job_is_registered() -> None:
     job = health_jobs.JOBS[1]
     assert (job.name, job.interval_seconds, job.at_start) == ("health.subscription_state", 60.0, False)
+    assert (job.wakeable, job.spacing_seconds) == (True, SPACING_SECONDS)
     assert job.run is health_jobs.refresh_subscription_state
     assert subscriptions.REFRESH_SECONDS * 5 == subscriptions.CACHE_SECONDS
 

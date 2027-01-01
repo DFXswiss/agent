@@ -23,6 +23,9 @@ The release decision of a move (`prompts.release`, ADR-631 section 3 step 2) kee
 the number of attaches of a session (`attaches`, never emptied) with the number when it read the request, so it never
 consumes `SEEN`, which `touched` empties for the idle suspensions. The count of a session goes when the session ended
 (`forget`, called by the prompt delivery's idle round, which reads the live main sessions anyway).
+
+The report of the sessions at rest (`contexts.rest`, ADR-4681) reads here only who is attached now (`sessions`). That
+one was attached is in the store (`contexts.store.terminal_attached`), because no restart may forget it.
 """
 
 from __future__ import annotations

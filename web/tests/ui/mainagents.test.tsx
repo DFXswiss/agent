@@ -483,9 +483,26 @@ describe('windows', () => {
     expect(t.client.of(`GET /v1/orgs/${t.org}/people/agents`)).toHaveLength(1);
   });
 
+  /** Holds every further page of the hub back until the returned function lets it go, or lets it fail. */
+  function holdFurther(t: TaskWorld): (ends: 'answers' | 'fails') => Promise<void> {
+    const route = `GET /v1/orgs/${t.org}/people/agents`;
+    const pages = t.client.routes.get(route)!;
+    let end: (ends: 'answers' | 'fails') => void = () => undefined;
+    t.client.on(route, (body, target) =>
+      target.includes('after=')
+        ? new Promise((resolve, reject) => {
+            end = (ends) =>
+              ends === 'answers' ? resolve(pages(body, target)) : reject(new HubError('unavailable', 503));
+          })
+        : pages(body, target),
+    );
+    return (ends) => act(async () => end(ends));
+  }
+
   it('name no number of entries while the hub has a further page', async () => {
     const t = await world();
     paged(t, 120);
+    holdFurther(t);
     mountHome(t);
     await waitFor(() => expect(screen.getAllByTestId('agents.person').length).toBeGreaterThan(0));
     expect(screen.queryByTestId('home.people.count')).toBeNull();
@@ -534,13 +551,18 @@ describe('windows', () => {
     expect(await within(personRow(ANNA)).findByTestId('agents.empty')).toBeInTheDocument();
   });
 
-  it('page the people of the sub-page from the hub as the reader scrolls and report a failed read', async () => {
+  it('read every page of the people by themselves, keep the order of the hub until the last one and report a failed read', async () => {
     const t = await world();
     paged(t, 120);
-    mountHome(t, '/people');
+    const release = holdFurther(t);
+    mountHome(t, '/people?sort=agents');
     const control = (name: string) => screen.queryByTestId(`home.people.rows.${name}`);
     const total = () => screen.getByTestId('home.people.rows').getAttribute('data-total');
+    const reads = () => t.client.of(`GET /v1/orgs/${t.org}/people/agents`);
     await waitFor(() => expect(total()).toBe('50'));
+    // the most agents first is an order of every person: a part of them stands as the hub names it
+    expect(shownOwners()[0]).toBe(owners[0]);
+    expect(screen.getByTestId('home.people.reading')).toHaveTextContent('once the whole list is loaded');
     // the hub has a further page: the loaded rows are not every person, so the page states no number of them –
     // neither "50 entries" nor "x of 50 entries" of a search over the loaded names
     expect(screen.queryByTestId('home.people.count')).toBeNull();
@@ -554,30 +576,58 @@ describe('windows', () => {
     expect(screen.queryByTestId('home.people.count')).toBeNull();
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     expect(total()).toBe('50');
-    // the window of the shared list first, then the next page of the hub
-    toEnd('home.people.rows');
-    expect(t.client.of(`GET /v1/orgs/${t.org}/people/agents`)).toHaveLength(1);
-    readOn('home.people.rows');
+    // the next page is on its way without a step of the reader, and the one after it follows
+    expect(reads()).toHaveLength(2);
+    await release('answers');
     await waitFor(() => expect(total()).toBe('100'));
-    expect(t.client.of(`GET /v1/orgs/${t.org}/people/agents`).at(-1)!.target).toContain(`after=${owners[49]}`);
+    expect(reads()[1]!.target).toContain(`after=${owners[49]}`);
     expect(screen.queryByTestId('home.people.count')).toBeNull();
-    // the next page fails: the loaded rows stay, the failure is said above the list with "Try again"
-    const pages = t.client.routes.get(`GET /v1/orgs/${t.org}/people/agents`)!;
-    t.client.on(`GET /v1/orgs/${t.org}/people/agents`, () => {
-      throw new HubError('unavailable', 503);
-    });
-    toEnd('home.people.rows');
-    readOn('home.people.rows');
+    await waitFor(() => expect(reads()).toHaveLength(3));
+    // that page fails: the loaded rows stay, the failure is said above the list with "Try again", and only that reads on
+    await release('fails');
     expect(await screen.findByTestId('agents.people.error')).toBeInTheDocument();
     expect(screen.getByTestId('home.people.intro')).toContainElement(screen.getByTestId('agents.people.error'));
     expect(total()).toBe('100');
-    t.client.on(`GET /v1/orgs/${t.org}/people/agents`, pages);
+    expect(shownOwners()[0]).toBe(owners[0]);
+    expect(screen.getByTestId('home.people.reading')).toBeInTheDocument();
+    expect(reads()).toHaveLength(3);
     fireEvent.click(screen.getByTestId('agents.people.reload'));
+    await waitFor(() => expect(reads()).toHaveLength(4));
+    await release('answers');
     await waitFor(() => expect(total()).toBe('120'));
+    // every person is known: now the most agents stand first
+    expect(shownOwners()[0]).toBe(owners[119]);
+    expect(screen.queryByTestId('home.people.reading')).toBeNull();
     // the hub's last page is read: these are all people, and the page states their number
     expect(screen.getByTestId('home.people.count')).toHaveTextContent(/^120 entries$/);
     expect(screen.queryByTestId('agents.people.error')).toBeNull();
     expect(screen.queryByTestId('home.people.intro')).toBeNull();
+  });
+
+  it('keep the whole list in its order when the page of the people is opened again, until all of it is read again', async () => {
+    const t = await world();
+    paged(t, 120);
+    mountHome(t, '/people?sort=agents');
+    const total = () => screen.getByTestId('home.people.rows').getAttribute('data-total');
+    const reads = () => t.client.of(`GET /v1/orgs/${t.org}/people/agents`).length;
+    await waitFor(() => expect(total()).toBe('120'));
+    expect(shownOwners()[0]).toBe(owners[119]);
+    cleanup();
+    const release = holdFurther(t);
+    const earlier = reads();
+    mountHome(t, '/people?sort=agents');
+    // the first page has answered, the second one is on its way: nothing of the list has changed
+    await waitFor(() => expect(reads()).toBe(earlier + 2));
+    expect(total()).toBe('120');
+    expect(shownOwners()[0]).toBe(owners[119]);
+    expect(screen.queryByTestId('home.people.reading')).toBeNull();
+    await release('answers');
+    await waitFor(() => expect(reads()).toBe(earlier + 3));
+    expect(total()).toBe('120');
+    await release('answers');
+    expect(total()).toBe('120');
+    expect(shownOwners()[0]).toBe(owners[119]);
+    expect(reads()).toBe(earlier + 3);
   });
 
   it('wait on the sub-page for the verified log, say "Loading …" and that nobody has an open agent', async () => {

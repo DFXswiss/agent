@@ -18,8 +18,8 @@ The times hold while the hub leads the pull request (`Facts.leads`); a task that
 
 ## How one pull request is led
 
-1. A push, a review record, a check result or the end of a turn changes the facts the hub keeps.
-2. The job `coordinator.step` decides the pull request's task after the hub rebuilt its facts, and the job `coordinator.sweep` decides the tasks again, at most 500 in a pass, 60 seconds after its last pass ended.
+1. A push, a review record, a check result, the end of a merge request or the end of a turn changes the facts the hub keeps.
+2. The job `coordinator.step` decides the pull request's task after the hub rebuilt its facts or a merge request of it ended, and the job `coordinator.sweep` decides the tasks again, at most 500 in a pass, 60 seconds after its last pass ended.
    The waits `coordinator.step` adds itself stay below one second; its pass decides the noted tasks one after another, so with many noted at once the later ones wait for those before them too.
    With more than 500 tasks each pass of `coordinator.sweep` goes on after the last task of the pass before, and a new process starts at the first one.
 3. One transaction per task holds the row of its mode, reads the facts of every pull request and asks the pure machine (`machine.py`) for the next step.
@@ -70,7 +70,8 @@ One entry per step: what starts it, what ends it, its longest time, and what fol
   - Ends: a new attempt.
   - Longest time: 15 minutes, then the job `fix_checks`.
 - **closing**
-  - Starts: both reviews are clean and every check is green; since #4711 only for a draft whose Ready is left to its session.
+  - Starts: both reviews are clean and every check is green.
+    Since #4711, while the hub leads and its closing record alone counts, only for a draft whose Ready is left to its session.
   - Ends: the pass after the delivery of the job.
   - Longest time: none while undelivered; it does not hold the hub's own Ready and merge.
 - **done**
@@ -106,10 +107,10 @@ A resting session is replaced after 1 hour when it was able to take the job for 
 | `fix_checks` | red check, open or refused rows | new head | none in total | offered again |
 | `rerun` | red run that may start again | new attempt | 15 min | `fix_checks` |
 | `conflict` | conflict with the base | new head | none in total | offered again |
-| `closing` | everything clean and green, and Ready is left to the session | its delivery | none | nothing |
+| `closing` | everything clean and green, with the condition of the step `closing` | its delivery | none | nothing |
 | `ask` | a limit is over, or at once for a cause only the session can clear (step `asked`) | new head, or the cause is gone | none | offered again |
 | `hand_back` | the hub cannot lead it | the hub can again | none | offered again |
-| `write_back` | the hub could not write the label `ci`, the closing comment or a review comment | once | none | nothing |
+| `write_back`, unused while records decide | the hub could not write the label `ci`, the closing comment or a review comment | once | none | nothing |
 
 A write the hub claimed and never finished is ended after 10 minutes (`CLAIM_WAIT`).
 That bounds the hub's write before the job `write_back`, not the job after its delivery.
@@ -153,7 +154,7 @@ Where a row of the two tables names G3, G9, G11 or G14 as open, the gap is close
 
 | Cause | Today | Proof |
 |---|---|---|
-| Review 1 waited for work on another pull request | gone for a first job, open for a repeat (G4) | `test_parallel.py`, `test_leads.py` |
+| Review 1 waited for work on another pull request | gone, for a repeat too since ADR-4700 (G4) | `test_parallel.py`, `test_leads.py` |
 | Every head waited up to 2 hours | gone; the author's own turn still holds 1 hour (G11) | `test_parallel.py`, `test_leads_machine.py` |
 | One job at a time per task | gone, proven for two pull requests | `test_parallel.py` |
 | The session may not help itself | it may since #4702 (G12): 15 minutes after a review fell due without a job | `test_own_way.py` |
@@ -163,24 +164,24 @@ The repairs that followed:
 | Repair | Today | Proof |
 |---|---|---|
 | A job left behind comes again | works | `test_leads.py`, `test_parallel.py` |
-| A job nobody takes is told again and the session replaced | works, except G4 | `test_untaken.py` |
+| A job nobody takes is told again and the session replaced | works; G4 is repaired by ADR-4700 | `test_untaken.py`, `test_hung.py` |
 | A finished pull request names what holds it | works, except G3 | `test_finish.py`, `test_finished.py` |
 | `hand_back` ends | works | `test_hand_back_ends.py` |
-| Pull requests of one task move in parallel | works, except G4 | `test_parallel.py` |
+| Pull requests of one task move in parallel | works; G4 is repaired by ADR-4700 | `test_parallel.py` |
 | The step follows the event at once | works, but costs load (G9) | `test_coordinator.py` |
 | A lost delivery hands no job out twice | works, except after a restart of the runner (G14) | `test_lost_delivery.py` |
 | The setting of the workgroup switches tasks on | works; switching off does not (G7) | `test_hub_leads.py` |
 | The hub starts light checks a controller owes | works for the platform's own CI | `cistart/test_owed.py` |
 
 All these tests are below `tests/platform/hub/coordinator/`, except `cistart/test_owed.py` in `tests/platform/hub/` and `test_lost_delivery.py` in `tests/platform/runner/notices/`.
-Except for `test_leads_machine.py` and most of `test_finish.py`, which test the pure machine, the hub's tests run the real step on PostgreSQL.
+Except for `test_leads_machine.py`, most of `test_finish.py` and several tests of `test_own_way.py`, which test the pure machine, the hub's tests run the real step on PostgreSQL.
 
 ## Disturbances
 
 - **Many pull requests and tasks**: a pass takes up to 500 tasks one after another, and enrolment takes 20 tasks per pass, so 100 tasks are led after about 5 minutes.
 - **Reviews in parallel**: every review is a subagent of its own; the main session requests them all in one turn and is the only serial point.
 - **A crashed or lost session**: it counts as gone after 10 minutes, and its delivered jobs are offered again at most twice.
-- **A session that hangs in its turn**: no end (G4).
+- **A session that hangs in its turn**: it is replaced after two hours without a sign of work (G4, repaired by ADR-4700).
 - **An expired token**: it is renewed 5 minutes before its end; a revoked one costs one attempt of a start or a Ready (G1).
 - **A restart of the hub in the middle of a step**: the transaction rolls back and the next pass repeats it.
 - **A restart between a claim and its call to GitHub**: a merge is read back and tried again within minutes, a start of the light checks is lost (G1).
@@ -190,8 +191,9 @@ Except for `test_leads_machine.py` and most of `test_finish.py`, which test the 
   - The mode's own carry-over judgements count only while the review comments decide: then a carried Review 1 is dropped when the light checks have no run after 15 minutes, and a private repository carries nothing.
   - Every push to the base makes the facts of all its pull requests stale (G9).
 - **A conflict between two pull requests of one task**: each is compared with the base alone, so the second one conflicts once more after the first is merged.
-- **Repeated findings**: the limit of 10 rounds bounds nothing (G5).
-- **A red check the pull request did not cause**: in `DFXswiss/agent` and `DFXswiss/backend` a second start only for a run that its time limit ended, else no exit (G1); elsewhere one new run first.
+- **Repeated findings**: from 10 rounds on the pull request is shown and each next Review 1 waits longer (G5, repaired by ADR-4718).
+- **A red check the pull request did not cause**: in `DFXswiss/agent` a second start only for a run that its time limit ended, else no exit (G1); elsewhere one new run first.
+  - For `DFXswiss/backend` the hub plans no second start: its CI controller repeats a check that an infrastructure error ended ([ADR-1467](adr/1467-coordinator-triage-of-red-checks.md) section 2).
 - **A repository outside the core list**: never led; a task already in the mode gets the job `hand_back`.
 - **A person who intervenes**: a push starts a new head, a close or merge ends the state, a hold stops only Ready and merge, and their prompt goes before every job.
 - **A second hub process**: the schedule has no lock between processes, but every claim has one, so no doubled write was found.
@@ -251,11 +253,12 @@ The other sections describe the state at the commit named at the top unless a se
 | G16 | #4711 | none merged |
 | G19 | #4711 | #4844 |
 | G21 | #4703 | #4833 |
-| G25 | #4742 | none merged |
+| G25 | #4742 | #4758 |
 
 - G3: the step `done` names a stopped, queued or running merge, and time with stale facts is none of the hub's hour ([ADR-3371](adr/3371-a-finished-pull-request-names-what-holds-it.md) points 2 and 6).
 - G14: the runner keeps the list of a prompt's jobs before the guest gets it, so a restart hands none a second time ([ADR-3486](adr/3486-every-pull-request-of-a-task-is-driven-in-parallel.md)); a prompt the guest lost is handed again after 15 minutes of rest.
-- G16: the job `closing` comes only for a draft whose Ready is left to its session (ADR-3371 point 7).
+  Its limits - a link to the guest that was down, an older runner, a registration whose answer was lost - are named there.
+- G16: while the hub leads and its closing record alone counts, the job `closing` comes only for a draft whose Ready is left to its session (ADR-3371 point 7).
 - G19: the newest pull request of the ring that the hub leads gets the job to correct its text (ADR-3371 point 5).
 - G21: while the review records decide, one rule alone carries a review of an unchanged change, the record of [ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md); approved screenshot baselines keep their own rule.
 
@@ -274,10 +277,10 @@ The other sections describe the state at the commit named at the top unless a se
 - **G3**: The coordinator does not know a stopped, queued or running merge.
   - After 1 hour it asks the session for a new head, which repeats checks or reviews and cannot merge either.
   - After an outage of more than 1 hour that job comes at once, because the time of the step is kept while the facts are stale.
-- **G4**: A silent session or a left job can hold a pull request without a limit.
+- **G4** (repaired by [ADR-4700](adr/4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md)): A silent session or a left job can hold a pull request without a limit.
   - The open turn of the session has no limit once the head has a Review 1.
   - The replacement of a session that does not take its job, and the repeat of a job left behind, wait for work on other pull requests of the task.
-- **G5**: The limit of rounds bounds nothing.
+- **G5** (repaired by [ADR-4718](adr/4718-every-round-of-a-pull-request-counts.md)): The limit of rounds bounds nothing.
   - A fix inside the review job counts no round, and the job `ask` sets the count to zero.
   - A pull request that never converges runs reviews without an end, and nothing shows it.
 - **G6**: An error in one pull request stops every pull request of its task.
@@ -294,7 +297,9 @@ The other sections describe the state at the commit named at the top unless a se
 - **G10**: Nothing tests the whole way or many tasks at once.
   - Each test sets up its own start, and at most five pull requests of one task are tested together.
   - One test sweeps a hundred tasks with one pull request each and expects a job for every one (`test_coordinator_timing.py`), but no test measured the time of that pass.
-  - Repaired after this investigation by a repeatable trial of the whole way with disturbances, up to 100 tasks with 10 pull requests each, which judges the time of each pass against its interval (`scripts/coordinator_trial_all.sh`, #4695).
+  - Repaired after this investigation by a repeatable trial of the whole way with disturbances, up to 100 tasks with 10 pull requests each (`scripts/coordinator_trial_all.sh`, #4695).
+  - The time of each pass is judged against its interval in the trials `fast` (5 tasks), `timed` (13 tasks with every disturbance) and `wide` (100 tasks without the disturbances).
+    The set `full`, 100 tasks with every disturbance, only shows its times.
   - The trial stands only for what it simulates; its result is no part of this document.
 
 ### To repair next
@@ -306,24 +311,24 @@ The other sections describe the state at the commit named at the top unless a se
 - **G13**: The rest of a person's instruction is not continued once a job of the hub was delivered.
   - Repaired by #4702: only a job handed over after the reported turn ended leaves an early stop to the mode ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "An early stop no job continues").
 - **G14**: After a restart of the runner, jobs that shared one prompt can be handed out twice.
-- **G15**: A task has no queue for heavy runs, so ten green pull requests get ten jobs while one run at a time is allowed.
+- **G15** (repaired by [ADR-3486](adr/3486-every-pull-request-of-a-task-is-driven-in-parallel.md), amendment of 2026-12-31): A task has no queue for heavy runs, so ten green pull requests get ten jobs while one run at a time is allowed.
 - **G16**: The closing job is a turn without work, because the hub writes the record and Ready itself.
-- **G17**: A base that is red itself gives one useless job per pull request every 2 hours.
-- **G18**: A migration that no longer fits the base is found after both reviews, and its rename loses them.
+- **G17** (repaired by ADR-3486, amendment of 2026-12-31): A base that is red itself gives one useless job per pull request every 2 hours.
+- **G18** (repaired by ADR-3486, amendment of 2026-12-31): A migration that no longer fits the base is found after both reviews, and its rename loses them.
 - **G19**: Two pull requests that name each other in `Merge order` wait without an end.
-- **G20**: A review subagent that waits for a device counts as a running review, and a second one is ordered beside it after 4 hours.
+- **G20** (repaired by ADR-4700): A review subagent that waits for a device counts as a running review, and a second one is ordered beside it after 4 hours.
 - **G21**: Two rules carry a review to a new head, one of the mode and one of both ways, and they can disagree.
-- **G22**: At 20 live sessions of a task and no free device, a further review is refused and the refusal counts as a try.
+- **G22** (repaired by ADR-4700): At 20 live sessions of a task and no free device, a further review is refused and the refusal counts as a try.
 
 ### Small
 
-- **G23**: A job held back behind an open turn is audited as `undelivered`.
-- **G24**: The reason `person_asked` is shown although a session got the job.
+- **G23** (repaired by ADR-4700): A job held back behind an open turn is audited as `undelivered`.
+- **G24** (repaired by ADR-4700): The reason `person_asked` is shown although a session got the job.
 - **G25**: The head of a fork waited for its checks without a limit or a signal.
   - Closed on 2026-12-31: after 15 minutes it names the person who has to go on ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "A branch in a fork gets no light checks from the hub").
 - **G26**: A change of the responsible task starts the state of a pull request anew.
 - **G27**: No alert was found that uses the late and silent steps.
-  - Closed on 2026-12-31: the alert rule `agent-hub-coordinator-standstill` fires once the count of a cause stays above 0 for 5 minutes (`agent_hub.coordinator.standstill`).
+  - Closed on 2026-12-31: the alert rule `agent-hub-coordinator-standstill` fires once the count of a cause stays above 0 for 5 minutes (`agent_hub.coordinator.standstill`); it also counts the decisions that keep failing (G6).
 - **G28**: One webhook delivery that always fails would hold every later one; no such delivery was found.
 
 ## What no test could show here

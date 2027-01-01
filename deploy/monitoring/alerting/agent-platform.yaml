@@ -89,6 +89,26 @@
 # With 3 such prompts still waiting the hub gives no new work there while
 # another device can take it; one delivered late counts for this alert alone.
 #
+# agent-hub-start-undecided (critical, 0m). The start of a session was without
+# a decision of the hub for more than 10 seconds
+# (agent_hub_start_undecided_seconds of agent_hub.prom, the worst of the last 4
+# minutes; agent_hub.sessions.start_figures): a child on a device without its
+# access order (kind="order") or a main session the scheduler's worker has not
+# judged (kind="placement"). On 2026-12-31 children waited 14 to 24 minutes
+# behind other work of the hub without an alert.
+#
+# agent-hub-start-unmeasured (warning, 0m). The job sessions.first_start, which
+# looks for such starts every 5 seconds, has not measured for more than 2
+# minutes (agent_hub_start_measured_age_seconds of agent_hub.prom). The alert
+# above then knows of no start that still waits, so its silence says nothing.
+#
+# agent-hub-access-queue-still (warning, 0m). Access decisions were due for more
+# than 3 minutes while no drain closed one
+# (agent_hub_access_pending_still_seconds of agent_hub.prom;
+# agent_hub.models.pending_figures). No start waits for this queue; running
+# sessions change their subscription late. On 2026-12-31 it stood still for
+# about 20 minutes with 636 open rows.
+#
 # agent-hub-device-operations-waiting (warning, 5m). A device has operations the
 # hub accepted more than 2 minutes ago whose start it has not reported
 # (agent_hub_device_operations_waiting of agent_hub.prom, read by the hub from
@@ -156,7 +176,7 @@
 #
 # agent-hub-pulls-read-slow (warning, 10m). The 95th percentile of a read of
 # the core pull requests (agent_hub_pulls_read_seconds of agent_hub.prom, by
-# route) is above 100 ms (ADR-1137 section 7: every answer within 100 ms).
+# route) is above the default maximum of an answer (500 ms, ADR-1191).
 #
 # agent-hub-pulls-read-failing (warning, 15m). The hub's pull reader had more
 # than 5 failed reads within 15 minutes (agent_hub_pulls_read_failures_total
@@ -177,17 +197,22 @@
 # agent-hub-coordinator-standstill (warning, 5m). A pull request the hub leads
 # stands still by a defect of the hub (agent_hub_coordinator_standstill of
 # agent_hub.prom above 0, by cause; ADR-1417): it waits without a named reason
-# (silent, after 2 minutes), or its review job (review_late) or its light checks
+# (silent, after 2 minutes), its review job (review_late) or its light checks
 # (light_late) have not started 15 minutes after nothing else was left to wait
-# for. The hub counts those times itself, so one such pull request is already an
-# error; the 5 minutes leave out one that the next passes of the coordinator,
-# one a minute, still repair. The rule reads the count of a cause, which stays
-# above 0 for those 5 minutes, not always for the same pull request. The hub's
-# log names each one once, when it begins: "coordinator task=... pull=... step=...
-# waits without a reason" for silent, "coordinator task=... pull=... review_late
-# cause=..." or "... light_late cause=..." for a late start. The attention list
-# of the task shows only the late starts, not silent. While the hub leads in no
-# workgroup the count is 0.
+# for, or the hub's decision of it, or of its whole task, failed three times in a
+# row (step_failed). The hub counts those times and failures itself, so one such
+# pull request is already an error; the 5 minutes leave out one that the next
+# passes of the coordinator, one a minute, still repair. The rule reads the count
+# of a cause, which stays above 0 for those 5 minutes, not always for the same
+# pull request. The hub's log names each one once, when it begins: "coordinator
+# task=... pull=... step=... waits without a reason" for silent, "coordinator
+# task=... pull=... review_late cause=..." or "... light_late cause=..." for a
+# late start. For step_failed it names every failure with the error:
+# "coordinator task=... pull=... failed", or for a whole task "coordinator.sweep
+# task=... failed" (also coordinator.step). The attention list of the task shows
+# only the late starts, not silent or step_failed. While the hub leads in no
+# workgroup the counts are 0 but that of step_failed, which covers every task in
+# the mode coordinator.
 #
 # agent-hub-mirror-projector-late (warning, 2m). The oldest stored GitHub
 # delivery the mirror has not projected is older than 30 seconds
@@ -450,46 +475,39 @@
 # event and their prompts did not arrive until the daemon was restarted.
 #
 # agent-hub-request-over-budget (warning, 0m). A request of a route took
-# longer than 100 ms within the last 15 minutes (rule E-87, ADR-1191 section 7:
-# an alarm for every single request over the bound). The condition is the
-# longest request of the window, max_over_time of
-# agent_hub_request_duration_seconds_max of agent_hub.prom: the hub keeps the
-# longest request of each interval between two files, so one request is
-# enough, also the first one of a route after a hub start, which increase() of
-# a new series would not count. One alert per route (server, method, route,
-# kind): it fires at the first evaluation after the file that holds the
-# request and stays firing while the route keeps breaking the bound, so a
-# route raises one alert, never one per request. Shown: B the worst duration
-# in seconds, E the requests over 100 ms of the window (increase of
-# agent_hub_requests_over_budget_total). The open calls of ADR-1191 section 5
-# (agent_hub_request_open_call, the frozen list of agent_hub.http.open_calls)
-# fire the next rule instead, so the two can be routed apart; none is silent.
-# The kind decides nothing: a stream, long poll or WebSocket that entered after
-# the snapshot has the full duty and fires this rule. No threshold above
-# 100 ms, no switch and no silence: a call over the bound fires, as the rule
-# asks.
-#
-# agent-hub-open-call-over-budget (warning, 0m). The same condition for the
-# open calls of ADR-1191 section 5 only (and on agent_hub_request_open_call):
-# open is not exempt, only the owner exempts a call. One alert per route.
-# What the hub measures there (agent_hub.http.timing): a stream to its
-# response start, a WebSocket to its accept or close, a long poll to the last
-# body message of its answer, so a long poll that holds on purpose (up to 20 s,
-# POST /v1/me/host/poll and POST /v1/device/host/request) fires on every hold
-# until the owner decides on those calls; a plain open call (a large body, a
-# chunk, a file, the log query) to the end of its answer.
+# longer than the maximum of its endpoint within the last 15 minutes (ADR-1191
+# section 7: an alarm for every single request over it). Every endpoint has its
+# own maximum in docs/platform/measurements/response-times.csv; the hub writes
+# it beside the figures (agent_hub_request_limit_seconds of agent_hub.prom), so
+# no rule here holds a number of its own. The condition is the longest request
+# of the window, max_over_time of agent_hub_request_duration_seconds_max: the
+# hub keeps the longest request of each interval between two files, so one
+# request is enough, also the first one of a route after a hub start, which
+# increase() of a new series would not count. The query keeps only the routes
+# whose longest request is over their maximum, so the threshold is 0. One alert
+# per route (server, method, route, kind): it fires at the first evaluation
+# after the file that holds the request and stays firing while the route keeps
+# breaking its maximum, so a route raises one alert, never one per request.
+# Shown: B the worst duration in seconds, E the requests over the maximum in the
+# window (increase of agent_hub_requests_over_budget_total). No kind of route is
+# exempt: a long poll that holds on purpose has a higher maximum with its reason
+# in that list. What the hub measures (agent_hub.http.timing): a stream to its
+# response start, a WebSocket to its accept or close, everything else to the
+# last body message of its answer. No switch and no silence.
 #
 # agent-hub-statement-over-budget (warning, 0m). A database statement of a
-# request took longer than 100 ms within the last 15 minutes (ADR-1191 section
-# 3: a statement over the bound breaks the rule also when its route answers in
-# time). Condition: max_over_time of agent_hub_statement_duration_seconds_max
-# of an owner that is a request (GET /v1/x, also "(late)" after its answer and
-# "(open)" in an open stream or WebSocket). One alert per statement shape and
-# owner, with the start of the shape's text (sql, from
-# agent_hub_statement_info). Shown: B the worst duration, E the statements
-# over 100 ms of the window. The statements of jobs, signal workers, threads
-# and tasks of the hub are no calls (section 3) and are only shown on the
-# dashboard agent-platform-hub; the hub log line hub.statement names each.
+# request took longer within the last 15 minutes than the default maximum, or
+# than the maximum of its request where that is higher (ADR-1191 section 3: a
+# statement over it breaks the rule also when its route answers in time; the hub
+# writes it as agent_hub_statement_limit_seconds). Condition: max_over_time of
+# agent_hub_statement_duration_seconds_max of an owner that is a request
+# (GET /v1/x, also "(late)" after its answer and "(open)" in an open stream or
+# WebSocket). One alert per statement shape and owner, with the start of the
+# shape's text (sql, from agent_hub_statement_info). Shown: B the worst
+# duration, E the statements over the maximum in the window. The statements of
+# jobs, signal workers, threads and tasks of the hub are no calls (section 3)
+# and are only shown on the dashboard agent-platform-hub; the hub log line
+# hub.statement names each.
 
 apiVersion: 1
 
@@ -930,7 +948,7 @@ groups:
                   type: query
 
       - uid: agent-hub-pulls-read-slow
-        title: Agent hub reads of the core pull requests slower than 100 ms
+        title: Agent hub reads of the core pull requests slower than the default maximum
         condition: C
         execErrState: OK
         noDataState: OK
@@ -939,12 +957,12 @@ groups:
           severity: warning
           component: agent-platform
         annotations:
-          summary: A read of the core pull requests takes more than 100 ms at the 95th percentile
+          summary: A read of the core pull requests takes more than 500 ms at the 95th percentile
           description: >-
             The p95 of agent_hub_pulls_read_seconds of a route (summary, pulls,
-            pull, changes, ignores) is above 100 ms for 10 minutes (ADR-1137 section 7:
-            the owner requires every answer within 100 ms). Look at the
-            statement of agent_hub.pulls.read and the size of the core_* tables.
+            pull, changes, ignores) is above 500 ms for 10 minutes, the default
+            maximum of a request (ADR-1191). Look at the statement of
+            agent_hub.pulls.read and the size of the core_* tables.
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
@@ -977,7 +995,7 @@ groups:
               datasource: { type: __expr__, uid: __expr__ }
               expression: B
               conditions:
-                - evaluator: { type: gt, params: [0.1] }
+                - evaluator: { type: gt, params: [0.5] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }
@@ -1105,14 +1123,17 @@ groups:
           description: >-
             The count agent_hub_coordinator_standstill of this cause stays above 0
             for 5 minutes (ADR-1417), not always for the same pull request: one the
-            hub leads waits without a named reason (silent), or its review job
+            hub leads waits without a named reason (silent), its review job
             (review_late) or its light checks (light_late) have not started 15
-            minutes after nothing else was left to wait for. The hub's log names
-            the pull request: "coordinator task=... pull=... step=... waits without
-            a reason" for silent, "coordinator task=... pull=... review_late
-            cause=..." or "... light_late cause=..." for a late start. The
-            attention list of the task shows only the late starts; runbook
-            hub-operation.md section 6.
+            minutes after nothing else was left to wait for, or the hub's decision
+            of it or of its whole task failed three times in a row (step_failed).
+            The hub's log names the pull request: "coordinator task=... pull=...
+            step=... waits without a reason" for silent, "coordinator task=...
+            pull=... review_late cause=..." or "... light_late cause=..." for a
+            late start, "coordinator task=... pull=... failed" or, for a whole
+            task, "coordinator.sweep task=... failed" (also coordinator.step) with
+            the error for step_failed. The attention list of the task shows only
+            the late starts; runbook hub-operation.md section 6.
         data:
           - refId: A
             relativeTimeRange: { from: 300, to: 0 }
@@ -3287,6 +3308,169 @@ groups:
                   operator: { type: and }
                   query: { params: [C] }
 
+      - uid: agent-hub-start-undecided
+        title: The start of a session waits for a decision of the hub
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: The start of a session was without a decision for more than 10 seconds
+          description: >-
+            agent_hub_start_undecided_seconds is above 10 (the worst of the
+            last 4 minutes). kind="order": a child on a device has no access
+            order yet; the hub's log lines first_start.recovered,
+            first_start.held and first_start.failed name the session and the
+            path that lost it. kind="placement": the scheduler has not judged a
+            new main session, or an automatic attempt whose time has come, yet
+            or only so late; the log lines reschedule.held and
+            reschedule.failed name what stopped it.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, kind) (agent_hub_start_undecided_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [10] }
+                  operator: { type: and }
+                  query: { params: [C] }
+
+      - uid: agent-hub-start-unmeasured
+        title: The hub no longer measures late starts of sessions
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The hub has not looked for starts without a decision for more than 2 minutes
+          description: >-
+            agent_hub_start_measured_age_seconds is above 120: the job
+            sessions.first_start, which runs every 5 seconds, has ended no
+            measurement since. A child whose start got lost is not started
+            again, and agent-hub-start-undecided names only the starts somebody
+            decided late. The hub's log names a pass that failed (job
+            sessions.first_start failed); without such a line a pass hangs or
+            the jobs of the hub stand still.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_hub_start_measured_age_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [120] }
+                  operator: { type: and }
+                  query: { params: [C] }
+
+      - uid: agent-hub-access-queue-still
+        title: The queue of the access decisions stands still
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: Access decisions have been due for more than 3 minutes while the hub closed none
+          description: >-
+            agent_hub_access_pending_still_seconds is above 180: rows of
+            hub.access_pending are due (agent_hub_access_pending_due) and no
+            drain has closed one since. Running sessions keep the subscription
+            they have, and no start waits for it. The hub's log line
+            access.pending_drained names, per drain, the rows, the rows left
+            behind a held lock and the longest decision with its waits for
+            locks; without that line no drain ends.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_hub_access_pending_still_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [180] }
+                  operator: { type: and }
+                  query: { params: [C] }
+
       - uid: agent-hub-device-operations-waiting
         title: Operations of a device wait for their start
         condition: C
@@ -3729,7 +3913,7 @@ groups:
                   type: query
 
       - uid: agent-hub-request-over-budget
-        title: Agent hub request over 100 ms
+        title: Agent hub request over its maximum
         condition: C
         execErrState: OK
         noDataState: OK
@@ -3738,17 +3922,17 @@ groups:
           severity: warning
           component: agent-platform
         annotations:
-          summary: A request of a hub route took longer than 100 ms in the last 15 minutes
+          summary: A request of a hub route took longer than the maximum of its endpoint in the last 15 minutes
           description: >-
-            The longest request of this route within 15 minutes is above 100 ms
-            (B, seconds); E is the number of its requests over 100 ms in that
-            time. Rule E-87: every API call of the hub answers within 100 ms, and
-            a call over the bound is a bug, repaired in its own pull request
-            (ADR-1191 section 6). The open calls of ADR-1191 section 5 fire
-            agent-hub-open-call-over-budget instead. The dashboard
-            agent-platform-hub gives the route's median, 95th percentile and
-            last time over the bound; the hub log lines hub.request with
-            budget=over name each request.
+            The longest request of this route within 15 minutes (B, seconds) is
+            above the maximum of its endpoint; E is the number of its requests
+            over it in that time. Every single request of the hub stays within
+            the maximum of its endpoint
+            (docs/platform/measurements/response-times.csv, max_ms), and a
+            request over it is a priority 1 defect, repaired in its own pull
+            request (ADR-1191 section 6). The dashboard agent-platform-hub gives
+            the route's maximum, median, 95th percentile and last time over it;
+            the hub log lines hub.request with budget=over name each request.
         data:
           - refId: A
             relativeTimeRange: { from: 900, to: 0 }
@@ -3758,7 +3942,7 @@ groups:
               datasource: { type: prometheus, uid: prometheus }
               expr: >-
                 max by (server, method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max[15m]))
-                unless on (server, method, route) agent_hub_request_open_call
+                > max by (server, method, route, kind) (max_over_time(agent_hub_request_limit_seconds[15m]))
               instant: true
               range: false
               intervalMs: 1000
@@ -3781,7 +3965,7 @@ groups:
               datasource: { type: __expr__, uid: __expr__ }
               expression: B
               conditions:
-                - evaluator: { type: gt, params: [0.1] }
+                - evaluator: { type: gt, params: [0] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }
@@ -3794,87 +3978,6 @@ groups:
               datasource: { type: prometheus, uid: prometheus }
               expr: >-
                 sum by (server, method, route, kind) (increase(agent_hub_requests_over_budget_total[15m]))
-                unless on (server, method, route) agent_hub_request_open_call
-              instant: true
-              range: false
-              intervalMs: 1000
-              maxDataPoints: 43200
-          - refId: E
-            relativeTimeRange: { from: 900, to: 0 }
-            datasourceUid: __expr__
-            model:
-              refId: E
-              type: reduce
-              datasource: { type: __expr__, uid: __expr__ }
-              expression: D
-              reducer: last
-
-      - uid: agent-hub-open-call-over-budget
-        title: Agent hub open call over 100 ms
-        condition: C
-        execErrState: OK
-        noDataState: OK
-        for: 0m
-        labels:
-          severity: warning
-          component: agent-platform
-        annotations:
-          summary: A request of an open call of the hub took longer than 100 ms in the last 15 minutes
-          description: >-
-            The longest request of this route within 15 minutes is above 100 ms
-            (B, seconds); E is the number of its requests over 100 ms in that
-            time. The route is an open call of ADR-1191 section 5: open until
-            the owner decides on it, not exempt. A stream is measured to its
-            response start, a WebSocket to its accept or close, a long poll to
-            the last body message of its answer, so a long poll that holds on
-            purpose fires on every hold until the owner decides on the call.
-            The dashboard agent-platform-hub lists the open calls apart.
-        data:
-          - refId: A
-            relativeTimeRange: { from: 900, to: 0 }
-            datasourceUid: prometheus
-            model:
-              refId: A
-              datasource: { type: prometheus, uid: prometheus }
-              expr: >-
-                max by (server, method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max[15m]))
-                and on (server, method, route) agent_hub_request_open_call
-              instant: true
-              range: false
-              intervalMs: 1000
-              maxDataPoints: 43200
-          - refId: B
-            relativeTimeRange: { from: 900, to: 0 }
-            datasourceUid: __expr__
-            model:
-              refId: B
-              type: reduce
-              datasource: { type: __expr__, uid: __expr__ }
-              expression: A
-              reducer: last
-          - refId: C
-            relativeTimeRange: { from: 900, to: 0 }
-            datasourceUid: __expr__
-            model:
-              refId: C
-              type: threshold
-              datasource: { type: __expr__, uid: __expr__ }
-              expression: B
-              conditions:
-                - evaluator: { type: gt, params: [0.1] }
-                  operator: { type: and }
-                  query: { params: [C] }
-                  reducer: { type: last, params: [] }
-                  type: query
-          - refId: D
-            relativeTimeRange: { from: 900, to: 0 }
-            datasourceUid: prometheus
-            model:
-              refId: D
-              datasource: { type: prometheus, uid: prometheus }
-              expr: >-
-                sum by (server, method, route, kind) (increase(agent_hub_requests_over_budget_total[15m]))
-                and on (server, method, route) agent_hub_request_open_call
               instant: true
               range: false
               intervalMs: 1000
@@ -3890,7 +3993,7 @@ groups:
               reducer: last
 
       - uid: agent-hub-statement-over-budget
-        title: Agent hub statement over 100 ms
+        title: Agent hub statement over its maximum
         condition: C
         execErrState: OK
         noDataState: OK
@@ -3899,13 +4002,14 @@ groups:
           severity: warning
           component: agent-platform
         annotations:
-          summary: A database statement of a hub request took longer than 100 ms in the last 15 minutes
+          summary: A database statement of a hub request took longer than its maximum in the last 15 minutes
           description: >-
             The longest run of this statement shape under this owner (a request
-            of the hub) within 15 minutes is above 100 ms (B, seconds); E is the
-            number of its runs over 100 ms in that time, and sql is the start of
-            its text without values. ADR-1191 section 3: a statement over the
-            bound breaks rule E-87 also when its route answers in time. The
+            of the hub) within 15 minutes (B, seconds) is above the default
+            maximum, or above the maximum of its request where that is higher; E
+            is the number of its runs over it in that time, and sql is the start
+            of its text without values. ADR-1191 section 3: a statement over it
+            breaks the rule also when its route answers in time. The
             statements of jobs and other work of the hub are shown on the
             dashboard agent-platform-hub; the hub log lines hub.statement name
             each run.
@@ -3917,8 +4021,9 @@ groups:
               refId: A
               datasource: { type: prometheus, uid: prometheus }
               expr: >-
-                max by (server, owner, statement) (max_over_time(
+                (max by (server, owner, statement) (max_over_time(
                 agent_hub_statement_duration_seconds_max{owner=~"(GET|HEAD|POST|PUT|DELETE|OTHER) .+"}[15m]))
+                > max by (server, owner, statement) (max_over_time(agent_hub_statement_limit_seconds[15m])))
                 * on (server, statement) group_left (sql) max by (server, statement, sql) (agent_hub_statement_info)
               instant: true
               range: false
@@ -3942,7 +4047,7 @@ groups:
               datasource: { type: __expr__, uid: __expr__ }
               expression: B
               conditions:
-                - evaluator: { type: gt, params: [0.1] }
+                - evaluator: { type: gt, params: [0] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

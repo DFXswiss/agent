@@ -840,8 +840,7 @@ async def _merge_here(
     """The merge commit of a head in the repository itself is made there: an identity that may only read the repository
     is `identity.WriterNeeded` before a fork is looked for or created (`merge_base.writes_here`), whether the session
     named it or the preparation's own identity may no longer act. A normal commit goes to the repository itself as well
-    while an account of the task may write it, unless its branch is in the own fork already
-    (`branch_home.writes_here`)."""
+    while the hub names an account that writes it (`branch_home.writes_here`)."""
     if prep is None:
         await branch_home.writes_here(request, github, repo, info, branch=str(request.params["branch"]))
         return
@@ -1241,7 +1240,9 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
             tracked = tuple(str(path) for path in data.get("workspace_artefacts", []))
             known = merge_prep.Known(digest, commit, str(ctx.params["branch"]), tracked)
             await merge_prep.remember(conn, ctx.session.id, directory, known)
-        # the commit's tree, a base for checkpoints once it is pushed (HOT-37)
+        # the commit's tree, a base for checkpoints once it is pushed (HOT-37), with its execute bits where the
+        # directory holds git's modes (ADR-4681 section 8)
+        modes = await checkout.modes_kept(conn, ctx.session.id, str(ctx.params["repo"]))
         recorded = await gittree.record_commit(
             conn,
             ctx.session.id,
@@ -1251,9 +1252,12 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
             parent=parent,
             commit=commit,
             entries=entries,
+            modes=modes,
         )
     if not recorded:
-        await _record(ctx, github, repo=repo, directory=directory, parent=parent, commit=commit, entries=entries)
+        await _record(
+            ctx, github, repo=repo, directory=directory, parent=parent, commit=commit, entries=entries, modes=modes
+        )
     if merge is not None:
         result["merge_parent"] = merge
     if forked is not None:
@@ -1270,17 +1274,22 @@ async def _record(
     parent: str,
     commit: str,
     entries: Sequence[Mapping[str, Any]],
+    modes: bool,
 ) -> None:
     """The commit's tree when the runner has none of its parent - the parent is the branch head at GitHub (`_parent`),
     which no checkout or commit of this session need have recorded (the head a merge commit's preparation took, a
     directory without a recorded state, `on_base`, or a commit recorded without its tree): the parent's leaf entries,
     read again as the pre-check reads them (`_parent_files`, `gittree.checked_out`), with the commit's entries applied.
+    `modes`: the directory holds git's modes, so its execute bits are recorded too (`merge_base.executables`).
     When GitHub does not list them now, the commit is recorded with an unknown tree (`gittree.record_unknown`): a
     checkpoint naming it is uncounted, its reference still names the branch - never are pushed files reported as lost
     (log line `commit_tree_unknown`)."""
     branch = str(ctx.params["branch"])
+    executable: frozenset[str] = frozenset()
     try:
-        files: dict[str, str] | None = gittree.checked_out((await _parent_files(github, repo, parent))[1])
+        listing = (await _parent_files(github, repo, parent))[1]
+        files: dict[str, str] | None = gittree.checked_out(listing)
+        executable = merge_base.executables(listing)
     except Exception as error:  # the commit exists: no failure of its own, only its tree is not known
         ctx.env.log(f"runner.github commit_tree_unknown operation_id={ctx.operation.id} error={type(error).__name__}")
         files = None
@@ -1300,6 +1309,8 @@ async def _record(
                 commit=commit,
                 entries=entries,
                 parent_files=files,
+                parent_executable=executable,
+                modes=modes,
             )
 
 

@@ -235,7 +235,8 @@ describe('task tab CI', () => {
     expect(screen.getByTestId('ci.runs.overview.show-all')).toHaveTextContent('Show all 12');
     // the tab reads no more than the ten it shows
     const asked = () => t.client.of(RUNS).map((call) => new URL(call.target, 'https://hub.example').search);
-    expect(new Set(asked())).toEqual(new Set(['?limit=10&events=20']));
+    // and one read for the checks that wait for a device (`ci-waits.test.tsx`)
+    expect(new Set(asked())).toEqual(new Set(['?limit=10&events=20', '?limit=1&events=1']));
     fireEvent.click(screen.getByTestId('ci.runs.overview.show-all'));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/t/${TASK}/ci`));
     expect(await screen.findByTestId('ci.runs.all')).toBeInTheDocument();
@@ -371,10 +372,10 @@ describe('task tab CI', () => {
     fireEvent.change(screen.getByTestId('ci.runs.all.sort'), { target: { value: 'oldest' } });
     const shown = () => screen.getAllByTestId('ci.run').map((node) => node.dataset.run);
     await waitFor(() => expect(shown()).toEqual(Array.from({ length: 10 }, (_, n) => run(n))));
-    const [given, next] = screen.getAllByTestId('ci.run');
-    expect(within(given!).getByTestId('ci.run.replaced')).toBeVisible();
-    expect(within(given!).getByTestId('ci.run.newest').getAttribute('href')).toContain(`run=${run(11)}`);
-    expect(within(next!).queryByTestId('ci.run.replaced')).toBeNull();
+    const row = (n: number) => within(screen.getAllByTestId('ci.run')[n]!);
+    await waitFor(() => expect(row(0).getByTestId('ci.run.replaced')).toBeVisible());
+    expect(row(0).getByTestId('ci.run.newest').getAttribute('href')).toContain(`run=${run(11)}`);
+    expect(row(1).queryByTestId('ci.run.replaced')).toBeNull();
     // the runs behind the page are no news: the page is read once, with one read behind it
     const reads = t.client.of(RUNS).map((call) => new URL(call.target, 'https://hub.example').searchParams);
     expect(reads.filter((found) => found.get('sort') === 'oldest').map((found) => found.get('limit'))).toEqual([
@@ -382,6 +383,103 @@ describe('task tab CI', () => {
       '20',
     ]);
   });
+
+  it('keeps the pages with the oldest run first when only the runs behind them cannot be read, and reads those once', async () => {
+    const { t } = await logWorld();
+    const run = (n: number) => `0190f000-0000-7000-8000-00000000e1${String(n).padStart(2, '0')}`;
+    const head = (n: number) => ({ number: n + 1, sha: n.toString(16).padStart(40, '0') });
+    // the first run was given up while it ran; the 31st, two pages behind, follows the same head again
+    const all = Array.from({ length: 31 }, (_, n) =>
+      entry(t, body({ ...head(n % 30), state: n === 0 ? 'running' : 'passed' }), run(n)),
+    );
+    t.context.ingest.mockImplementation(async (_org, _scope, items, each) => {
+      for (const item of items) each?.(all.find((found) => found.scopeSeq === item.scope_seq)!);
+    });
+    let fail = true;
+    const behind: number[] = [];
+    show(t, '/ci?sort=oldest', (target) => {
+      const asked = new URL(target, 'https://hub.example').searchParams;
+      if (asked.get('events') === '1') {
+        behind.push(t.client.of(RUNS).filter((call) => call.target.includes('events=20')).length);
+        if (fail) throw new HubError('unavailable', 503);
+      }
+      return hubRuns(t, target, all);
+    });
+    const shown = () => screen.getAllByTestId('ci.run').map((node) => node.dataset.run);
+    const oldest = (count: number) => Array.from({ length: count }, (_, n) => run(n));
+    await waitFor(() => expect(shown()).toEqual(oldest(10)));
+    await waitFor(() => expect(behind).toEqual([1]));
+    // the page stands without a failure, and the run without a word on what replaced it
+    await act(async () => undefined);
+    expect(shown()).toEqual(oldest(10));
+    expect(screen.queryByTestId('ci.failed')).toBeNull();
+    expect(screen.queryByTestId('ci.run.replaced')).toBeNull();
+    // with the next page only the runs behind that one are read
+    fail = false;
+    readOn('ci.runs.all.rows');
+    await waitFor(() => expect(screen.getByTestId('ci.runs.all.rows')).toHaveAttribute('data-total', '20'));
+    await waitFor(() => expect(screen.getAllByTestId('ci.run.replaced')).toHaveLength(1));
+    expect(behind).toEqual([1, 2]);
+    // a run that begins has the pages read again, both of them, and again one read behind the last
+    const begun = entry(t, body({ ...head(40), state: 'running' }), run(40));
+    all.push(begun);
+    act(() => putEvents(t.store, t.wg, [begun]));
+    await waitFor(() => expect(behind).toEqual([1, 2, 4]));
+    await act(async () => undefined);
+    expect(behind).toEqual([1, 2, 4]);
+    expect(screen.getAllByTestId('ci.run.replaced')).toHaveLength(1);
+  });
+
+  it.each(['fails', 'is overtaken'])(
+    'takes no run behind the pages for a new one when the second read behind them %s',
+    async (ends) => {
+      const { t } = await logWorld();
+      const run = (n: number) => `0190f000-0000-7000-8000-00000000e1${String(n).padStart(2, '0')}`;
+      const all = Array.from({ length: 75 }, (_, n) =>
+        entry(t, body({ number: n + 1, sha: n.toString(16).padStart(40, '0'), state: 'passed' }), run(n)),
+      );
+      // what the reader opens stands in the store, as in the client
+      t.context.ingest.mockImplementation(async (_org, scope, items, each) => {
+        for (const item of items) {
+          const opened = all.find((found) => found.scopeSeq === item.scope_seq)!;
+          each?.(opened);
+          putEvents(t.store, scope, [opened]);
+        }
+      });
+      const end: (() => void)[] = [];
+      let behind = 0;
+      show(t, '/ci?sort=oldest', (target) => {
+        if (!target.includes('events=1&')) return hubRuns(t, target, all);
+        behind += 1;
+        if (behind !== 2) return hubRuns(t, target, all);
+        return new Promise((resolve, reject) =>
+          end.push(() =>
+            ends === 'fails' ? reject(new HubError('unavailable', 503)) : resolve(hubRuns(t, target, all)),
+          ),
+        );
+      });
+      const pages = () => t.client.of(RUNS).filter((call) => call.target.includes('events=20')).length;
+      await waitFor(() => expect(end).toHaveLength(1));
+      // the first twenty runs behind the page are in the store
+      expect(inStore(t).some((found) => refOf(found) === run(29))).toBe(true);
+      if (ends === 'is overtaken') {
+        readOn('ci.runs.all.rows');
+        await waitFor(() => expect(screen.getByTestId('ci.runs.all.rows')).toHaveAttribute('data-total', '20'));
+        // behind the twentieth run: three reads
+        await waitFor(() => expect(behind).toBe(5));
+      }
+      const [read, asked] = [pages(), behind];
+      await act(async () => end[0]!());
+      await act(async () => undefined);
+      expect([pages(), behind]).toEqual([read, asked]);
+      expect(screen.queryByTestId('ci.failed')).toBeNull();
+      // a run that begins is still news
+      const begun = entry(t, body({ number: 99, sha: 'f'.repeat(40), state: 'running' }), run(90));
+      all.push(begun);
+      act(() => putEvents(t.store, t.wg, [begun]));
+      await waitFor(() => expect(pages()).toBeGreaterThan(read));
+    },
+  );
 
   it('opened at the address of an older run, it also reads the newest runs of the task and says it was replaced', async () => {
     const { t } = await logWorld();
@@ -391,7 +489,8 @@ describe('task tab CI', () => {
     // the run alone with all of its events, and one event of each newer run
     const refs = t.client.of(route).map((call) => new URL(call.target, 'https://hub.example').searchParams.get('ref'));
     expect(refs).toEqual([RUN]);
-    expect(t.client.of(RUNS).map((call) => call.target)).toEqual([`/v1/tasks/${TASK}/ci-runs?limit=20&events=1`]);
+    const asked = t.client.of(RUNS).map((call) => new URL(call.target, 'https://hub.example').search);
+    expect(asked.sort()).toEqual([`?limit=1&events=1&waiting_run=${RUN}`, '?limit=20&events=1']);
     await arrive(t, [
       entry(t, body({ state: 'running' })),
       entry(t, body({ queued_at: '2026-12-06T13:00:00.000Z', state: 'passed' }), NEXT),

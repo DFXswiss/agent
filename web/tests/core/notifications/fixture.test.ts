@@ -61,6 +61,13 @@ const EXPECTED: readonly (readonly [string, string, string])[] = [
   ['deploy.attention', 'notifications.text.deploy.attention', `/deploy/${D}/${'ab'.repeat(32)}`],
   // a measuring run of the organization stands still: the page of its runs (ADR-2852)
   ['measuring.standstill', 'notifications.text.measuring.standstill', `/o/${O}/repos/measuring`],
+  // the hub keeps no current merge rules of a workgroup: its settings page, which offers the repair (ADR-1316 D-7)
+  ['workgroup.merge_constraints', 'notifications.text.workgroup.merge_constraints.stale', `/o/${O}/w/${W}/settings`],
+  // a listed branch turned red, and it is green again: everything behind the red branches (ADR-4979)
+  ['branch.red', 'notifications.text.branch.red.causes', `/o/${O}/repos/dfxswiss/agent/branches`],
+  ['branch.green', 'notifications.text.branch.green.causes', `/o/${O}/repos/dfxswiss/agent/branches`],
+  // the standstill of a measuring run is over: the page of its runs again (ADR-2852)
+  ['measuring.standstill_over', 'notifications.text.measuring.standstill_over', `/o/${O}/repos/measuring`],
 ];
 
 describe('the shared fixture of every kind', () => {

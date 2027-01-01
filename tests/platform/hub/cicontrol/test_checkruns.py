@@ -8,8 +8,9 @@ from typing import Any
 
 import pytest
 
-from agent_hub.cicontrol import PLAN_JOB, STATUSES_JOB, checkruns, jobs, lead, statuses, store, texts
+from agent_hub.cicontrol import LINKS_JOB, PLAN_JOB, STATUSES_JOB, checkruns, jobs, lead, statuses, store, texts
 from agent_hub.ciplace import jobs as places
+from agent_hub.ghmirror import cireports
 from agent_hub.measuring.writer import NotWritten
 from agent_hub.prflow import checkrun, live
 from tests.platform.hub.cicontrol.support import BACKEND, NUMBER, Scene, document, github, scene
@@ -21,7 +22,7 @@ NEXT = "d" * 40
 OVER = "c" * 40
 """A commit that is the head of no open pull request."""
 AGAIN_S = int(statuses.AGAIN.total_seconds()) + 1
-SETTLED_S = int(checkruns.SETTLED.total_seconds()) + 1
+SETTLED_S = int(cireports.SETTLED.total_seconds())
 SILENT_S = int(lead.SILENT.total_seconds())
 REPLACED = ("error", texts.REPLACED)
 UNFINISHED = {("agent/checks", HEAD), ("agent/format", HEAD), ("agent/ci", HEAD)}
@@ -210,6 +211,7 @@ def test_checks_that_began_while_a_pass_wrote_that_they_wait_are_shown_running(
 
     jobs.plan(scene.context)
     places.run(scene.context)
+    scene.bases()
     jobs.links(scene.context)
     with monkeypatch.context() as patch:
         patch.setattr(statuses, "_every_due", read)
@@ -219,6 +221,45 @@ def test_checks_that_began_while_a_pass_wrote_that_they_wait_are_shown_running(
     before = len(statuses.WRITER[0].app.requests)
     for order in orders:
         scene.report(order, "ended")
+    scene.write()
+    assert written("agent/ci", before) == [
+        ("POST", "in_progress", None, starts[0]),
+        ("PATCH", "completed", "success", None),
+        ("PATCH", "completed", "cancelled", None),
+    ]
+
+
+def test_a_rerun_that_began_while_a_pass_wrote_that_it_waits_is_shown_running(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The aggregate of a rerun is a later one of its name. Red on the old state: its row was asked for after the read,
+    so a start between the two counted as shown, and `agent/ci` went from `queued` to its end."""
+    orders = running(scene)
+    scene.report(orders["checks"], "ended", state="failed", exit_code=1)
+    scene.report(orders["format"], "ended")
+    scene.turn()
+    scene.start("checks", rerun=True)
+    jobs.plan(scene.context)
+    places.run(scene.context)
+    jobs.links(scene.context)
+    real = statuses._every_due
+    [order] = scene.orders()
+    starts: list[str] = []
+
+    def read(*args: Any) -> Any:
+        found = real(*args)
+        scene.hub.clock.advance(1)
+        scene.report(order, "running")
+        starts.append(checkrun.stamp(scene.hub.clock()))
+        scene.hub.clock.advance(1)
+        return found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(statuses, "_every_due", read)
+        scene.write()
+    assert scene.github.named()[-1].status == "queued"
+    before = len(statuses.WRITER[0].app.requests)
+    scene.report(order, "ended")
     scene.write()
     assert written("agent/ci", before) == [
         ("POST", "in_progress", None, starts[0]),
@@ -314,7 +355,7 @@ def test_a_plan_that_changed_something_wakes_the_reports(scene: Scene, monkeypat
     assert woken == [STATUSES_JOB]
     jobs.plan(scene.context)
     assert woken == [STATUSES_JOB]
-    assert {job.name for job in jobs.JOBS if job.wakeable} == {PLAN_JOB, STATUSES_JOB}
+    assert {job.name for job in jobs.JOBS if job.wakeable} == {LINKS_JOB, PLAN_JOB, STATUSES_JOB}
 
 
 # -- one head's failure ------------------------------------------------------------------------------------------------
@@ -528,23 +569,192 @@ def test_a_creation_a_stopped_hub_had_sent_is_found_and_not_made_again(scene: Sc
     [made] = github.runs
     [row] = scene.desk.rows("SELECT failure, check_run_id FROM hub.ci_report")
     assert tuple(row) == (checkrun.SENDING, None)
-    assert scene.write(AGAIN_S) == 0  # no delivery yet: nothing is sent
-    assert list(github.runs) == [made]
-    scene.mirror(ago=AGAIN_S)
-    assert scene.write(AGAIN_S) == 2  # the other check and the aggregate
+    assert scene.write(AGAIN_S) == 1  # no delivery yet: only the other check goes on, no aggregate before both
+    assert [run.name for run in github.runs.values()] == ["agent/checks", "agent/format"]
+    scene.mirror(github.runs[made], ago=AGAIN_S)
+    assert scene.write(AGAIN_S) == 1  # the aggregate
     assert [run.id for run in github.named("agent/checks")] == [made]
     assert scene.desk.rows("SELECT count(*) FROM hub.ci_report WHERE check_run_id IS NULL")[0][0] == 0
 
 
-def test_a_creation_that_never_arrived_is_sent_again(scene: Scene) -> None:
+def unanswered(scene: Scene, *, arrives: bool = False) -> None:
+    """The first creation of the head gets no answer: it reached GitHub, or it did not; GitHub answers again after."""
     jobs.plan(scene.context)
-    scene.github.answer, scene.github.arrives = "unclear:timeout", False
+    scene.github.answer, scene.github.arrives = "unclear:timeout", arrives
     assert scene.write() == 0
     scene.github.answer = checkrun.DONE
-    assert scene.write(AGAIN_S) == 0
-    assert scene.write(SETTLED_S) == 3
-    assert [run.name for run in scene.github.runs.values()] == ["agent/checks", "agent/format", "agent/ci"]
+
+
+@pytest.mark.parametrize(
+    ("after", "made"),
+    [(SETTLED_S - 1, ["agent/format"]), (SETTLED_S, ["agent/checks", "agent/format", "agent/ci"])],
+)
+def test_a_creation_proven_missing_is_sent_again(scene: Scene, after: int, made: list[str]) -> None:
+    """Until then the other check goes on, and the aggregate waits. Red on the old state: the whole head waited."""
+    unanswered(scene)
+    scene.whole(after)
+    assert scene.write() == len(made)
+    assert [run.name for run in scene.github.runs.values()] == made
     assert scene.desk.rows("SELECT max(n) FROM hub.ci_report")[0][0] == 1
+
+
+def test_the_two_minutes_count_from_the_sending_and_not_from_the_start_of_the_pass(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The creation goes out 90 s after the pass began. Red on the old state: it was sent again 30 s after it."""
+    real = scene.github.send
+
+    def slow(*args: Any) -> tuple[str, int | None]:
+        scene.hub.clock.advance(90)
+        return real(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(scene.github, "send", slow)
+        unanswered(scene)
+    scene.whole(SETTLED_S - 1)
+    assert scene.write() == 1
+    assert scene.github.named("agent/checks") == []
+    scene.whole(AGAIN_S)
+    assert scene.write() == 2
+
+
+def test_a_creation_delivered_right_before_the_bound_is_not_made_again(scene: Scene) -> None:
+    """Its delivery comes at 119 s and still waits for the projector at 120 s. Red on the old state: the hub asked for
+    the check run alone, so it made a second one."""
+    unanswered(scene, arrives=True)
+    [made] = scene.github.runs
+    scene.whole(SETTLED_S - 1)
+    scene.waits()
+    assert scene.write(1) == 1  # the other check
+    assert [run.id for run in scene.github.named("agent/checks")] == [made]
+    scene.mirror(scene.github.runs[made])
+    scene.whole(AGAIN_S)
+    assert scene.write() == 1  # the aggregate
+    assert [run.id for run in scene.github.named("agent/checks")] == [made]
+
+
+def test_a_delivery_lost_since_the_creation_is_no_proof_however_old(scene: Scene) -> None:
+    """It may be the one that named the check run. It counts until the hub has it; one from before never does."""
+    scene.kept()
+    skew = int(cireports.SKEW.total_seconds())
+    scene.lost(skew + 1)
+    unanswered(scene)
+    scene.lost(skew)
+    for later, count in ((SETTLED_S, 1), (2 * int(cireports.LOST_WITHIN.total_seconds()), 0)):
+        scene.whole(later)
+        assert scene.write() == count  # the other check, once
+    assert [run.name for run in scene.github.runs.values()] == ["agent/format"]
+    scene.desk.execute(
+        "UPDATE hub.gh_delivery_gap SET closed_at = now(), closed_by = 'stored' WHERE delivery_id = %s", f"lost-{skew}"
+    )
+    scene.whole(AGAIN_S)
+    assert scene.write() == 2
+
+
+@pytest.mark.parametrize(
+    "spoiled",
+    [
+        "DELETE FROM hub.gh_repo",
+        "UPDATE hub.gh_repo SET deleted = true",
+        "UPDATE hub.gh_hook_health SET compared_at = compared_at - interval '91 seconds'",
+        "UPDATE hub.gh_position SET rebuild_requested_at = now() WHERE name = 'projector'",
+        "UPDATE hub.core_repo SET coordinated = false",
+    ],
+)
+def test_without_a_proof_nothing_is_ever_sent_again(scene: Scene, spoiled: str) -> None:
+    unanswered(scene)
+    for later, count in ((SETTLED_S, 1), (600, 0), (3600, 0), (86_400, 0)):
+        scene.whole(later)
+        scene.desk.execute(spoiled)
+        assert scene.write() == count  # the other check, once
+    assert [run.name for run in scene.github.runs.values()] == ["agent/format"]
+
+
+LOSE = (
+    "UPDATE hub.ci_report r SET check_run_id = NULL, failure = 'unclear:timeout', ended_at = NULL WHERE name = %s"
+    " AND n = (SELECT max(l.n) FROM hub.ci_report l WHERE l.head_id = r.head_id AND l.name = r.name)"
+)
+"""The creation of the newest check run of a name got no answer, and nothing proves what became of it."""
+OTHER = [{"name": "other", "kind": "light", "command": "make other", "cpus": 1}]
+
+
+def lost_failure(scene: Scene) -> Any:
+    """The failure of a check was a creation without an answer; its check run at GitHub, which no delivery named."""
+    orders = running(scene)
+    scene.report(orders["checks"], "ended", state="failed", exit_code=1)
+    scene.turn()
+    scene.desk.execute(LOSE, "agent/checks")
+    return scene.github.named("agent/checks")[-1]
+
+
+@pytest.mark.parametrize("theirs", ["success", "cancelled", None])
+def test_another_result_never_stands_for_the_one_that_was_lost(scene: Scene, theirs: str | None) -> None:
+    """The mirror names a younger check run of the App that no row knows, as one of a device's controller. Red on the
+    old state: it was taken for the lost failure by its name alone, and the green one stayed the newest for good."""
+    del scene.github.runs[lost_failure(scene).id]  # that one never reached GitHub
+    other = scene.left("agent/checks", ident=9000, conclusion=theirs)
+    scene.write(AGAIN_S)
+    assert scene.desk.rows("SELECT count(*) FROM hub.ci_report WHERE check_run_id = 9000")[0][0] == 0
+    scene.whole(SETTLED_S)
+    scene.write()
+    assert scene.github.named("agent/checks")[-1].id > other.id
+    assert scene.github.last("agent/checks") == ("failure", "failed in 1m01s: 3 passed")
+
+
+def test_the_lost_result_itself_is_found_and_not_made_again(scene: Scene) -> None:
+    made = lost_failure(scene)
+    scene.mirror(made)
+    before = set(scene.github.runs)
+    scene.write(AGAIN_S)
+    scene.whole(SETTLED_S)
+    scene.write()
+    assert set(scene.github.runs) == before
+    assert scene.desk.rows("SELECT count(*) FROM hub.ci_report WHERE check_run_id = %s", made.id)[0][0] == 1
+
+
+def test_a_lost_creation_holds_up_no_other_end_of_a_head_that_is_over(scene: Scene) -> None:
+    """The new definition names neither check, and the creation of the first one is lost. Red on the old state: the
+    second one stayed `queued` for as long as nothing was proven about the first."""
+    unanswered(scene)
+    assert scene.write(AGAIN_S) == 1
+    assert scene.github.unfinished() == [("agent/format", HEAD)]
+    scene.github.raw = document(OTHER)
+    scene.turn()
+    scene.write(AGAIN_S)
+    scene.write(AGAIN_S)
+    assert scene.github.last("agent/format") == ("neutral", texts.REMOVED)
+    assert scene.github.named("agent/checks") == []  # nothing is sent for that one
+    assert {name for name, _sha in scene.github.unfinished()} == {"agent/other", "agent/ci"}
+
+
+def test_a_lost_creation_leaves_no_removed_check_red(scene: Scene) -> None:
+    orders = running(scene)
+    scene.report(orders["format"], "ended", state="failed", exit_code=1)
+    scene.turn()
+    assert scene.github.last("agent/format")[0] == "failure"  # type: ignore[index]
+    scene.desk.execute(LOSE, "agent/checks")
+    scene.github.raw = document(OTHER)
+    scene.turn()
+    scene.write(AGAIN_S)
+    scene.write(AGAIN_S)
+    assert scene.github.last("agent/format") == ("neutral", texts.REMOVED)
+
+
+def test_on_a_head_that_is_over_for_long_the_older_check_run_ends_beside_the_lost_one(scene: Scene) -> None:
+    running(scene)
+    waited, runs = scene.github.named("agent/checks")
+    waited.status, waited.conclusion = "queued", None  # GitHub had not taken its end
+    scene.desk.execute("UPDATE hub.ci_report SET ended_at = NULL, phase = 'queued' WHERE check_run_id = %s", waited.id)
+    scene.desk.execute(LOSE, "agent/checks")
+    scene.set(state="closed")
+    jobs.plan(scene.context)
+    scene.github.answer = "held:unreachable"
+    scene.write(int(statuses.GIVE_UP.total_seconds()))
+    scene.github.answer = checkrun.DONE
+    scene.write(int(statuses.SELDOM.total_seconds()))
+    assert waited.shown == REPLACED
+    assert ("agent/format", HEAD) not in scene.github.unfinished()
+    assert runs.status == "in_progress"  # the hub does not know it yet
 
 
 def test_a_change_without_an_answer_is_sent_again(scene: Scene) -> None:
@@ -573,13 +783,12 @@ def test_a_check_run_github_ended_itself_is_followed_by_a_new_one(scene: Scene) 
 
 
 def test_a_check_run_made_after_its_answer_was_given_up_is_ended(scene: Scene) -> None:
-    """Its delivery comes after the hub made another one: no row names it, so `checkruns.close` ends it."""
-    jobs.plan(scene.context)
-    scene.github.answer = "unclear:timeout"
-    scene.write()
-    scene.github.answer = checkrun.DONE
+    """GitHub delivers it only after the hub made another one, and nothing told the hub of a delivery before: no row
+    names it, so `checkruns.close` ends it."""
+    unanswered(scene, arrives=True)
     [late] = scene.github.runs.values()
-    assert scene.write(SETTLED_S) == 3
+    scene.whole(SETTLED_S)
+    assert scene.write() == 3
     scene.mirror(ago=SILENT_S)
     assert scene.write() == 1
     assert late.shown == ("error", texts.LEFT)
@@ -607,6 +816,23 @@ def test_the_check_runs_a_devices_controller_left_end_once_the_hub_leads(scene: 
     ]  # fmt: skip
     assert set(scene.github.unfinished()) == UNFINISHED
     assert scene.write(5) == 0  # and none is ended twice before its delivery comes
+
+
+def test_a_result_the_device_left_never_stands_for_a_lost_creation_of_the_hub(scene: Scene) -> None:
+    """The device's controller reports a success and is gone; the hub takes over, and the answer to its first check run
+    of that name is lost. Red on the old state: the success stood for the check run that says the check waits."""
+    device_leads(scene)
+    scene.wait(SILENT_S + 60)
+    scene.desk.online(scene.checkpoints.outbox.device)
+    assert jobs.leads(scene.context)
+    theirs = scene.left("agent/checks", ident=9000, conclusion="success", ago=30)
+    unanswered(scene)
+    assert scene.write(AGAIN_S) == 1  # the other check; nothing is known of this one
+    scene.whole(SETTLED_S)
+    assert scene.write() == 2
+    assert scene.github.named("agent/checks")[-1].id > theirs.id
+    assert scene.github.last("agent/checks") == ("pending", "waiting for a clean Review 1 record of this head")
+    assert theirs.conclusion == "success"
 
 
 def test_left_check_runs_of_a_head_that_is_over_end_as_well(scene: Scene) -> None:

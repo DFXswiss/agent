@@ -49,7 +49,7 @@ from dataclasses import dataclass
 from dataclasses import replace as replaced
 from typing import Any, cast
 
-from agent_platform import subaddresses, sublist
+from agent_platform import refusals, subaddresses, sublist
 from agent_platform.account import Account
 from agent_platform.credentials import FULL_LOGIN, ReadFirst, Told, lost_renewal, put_record, whom
 from agent_platform.errors import PlatformError
@@ -294,6 +294,7 @@ def into(
         stored = subscriptions.change(account, held.id, edit, only=held.seen)
     except PlatformError as error:
         if error.code == "not_found" or error.fields.get("hub_error") in ("version_conflict", "not_found"):
+            refusals.settled(error)  # the caller compares again, names the record as waiting or fails
             return None
         # its `next` stays the command that stores the addresses still due
         said = {name: value for name, value in whom(held.id, use).items() if name != "next"}
@@ -313,17 +314,23 @@ def into_others(
 ) -> dict[str, Any]:
     """Write the proven `login` that `into` just stored into each of `others` (`alike`) as well, each only in the state
     it was compared in and by the same rule (`verified` of `into`). The answer `stored` names in `renewed` those that
-    got it and in `waiting` those that did not: one that changed meanwhile or whose write was refused is compared again
-    by the next round, which raises the refusal then, because it writes nothing else. Nothing here hides that the login
-    is stored; addresses still due of `others` are `addresses_incomplete` with the whole answer."""
+    got it and in `waiting` those that did not (also in `refused`, step `renew`): one that changed meanwhile or whose
+    write was refused is compared again by the next round, which raises the refusal then, because it writes nothing
+    else. Nothing here hides that the login is stored; addresses still due of `others` are `addresses_incomplete` with
+    the whole answer."""
     renewed: list[str] = []
     waits: list[str] = []
     due: list[dict[str, Any]] = []
     for item in others:
         try:
             done = (into(account, kind, item, login, verified=verified) or {"stored": False})["stored"] is True
+            if not done:  # the record changed since it was compared: the next round compares it again
+                changed = PlatformError("hub_refused", hub_error="version_conflict", status=409)
+                refusals.refuse("renew", changed, subscription_id=item.id)
         except PlatformError as error:
             done = subaddresses.add_stored(error)
+            if not done:
+                refusals.refuse("renew", error, subscription_id=item.id)
             due += cast(list[dict[str, Any]], error.fields[subaddresses.INCOMPLETE]) if done else []
         (renewed if done else waits).append(item.id)
     answer = {**stored, **({"renewed": renewed} if renewed else {}), **({"waiting": waits} if waits else {})}
@@ -370,6 +377,7 @@ def store_token(
         except PlatformError as error:
             if not named or error.fields.get("hub_error") != "params_invalid":
                 raise
+            refusals.settled(error)  # written once more below without the field, as an older hub takes it
         named.clear()
         return put()
 

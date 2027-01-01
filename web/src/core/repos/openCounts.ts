@@ -36,6 +36,12 @@ export interface UnreadableRepo {
   readonly reason: string;
 }
 
+/** One bar of the page "Pull Requests" (`personOpen`). */
+export interface PersonOpen {
+  readonly person: string;
+  readonly open: number;
+}
+
 /** The hub's stored figures of one kind of open pull requests. */
 export interface KindFigures {
   readonly open: number;
@@ -66,8 +72,11 @@ export interface OpenCounts {
   /** Those repositories by name, each with the hub's reason (`not_read_yet`, `read_failing`, `budget_pause`), only for
    *  an admin of the organization; empty for every other member. */
   readonly pending: readonly UnreadableRepo[];
-  /** The stored figures of exactly the person, the workgroup and the age asked for, null before the hub's first count. */
+  /** The stored figures of exactly the person and the age asked for, null before the hub's first count. */
   readonly figures: OpenFigures | null;
+  /** The open pull requests per responsible person, the largest first, together exactly `total`; null while the hub
+   *  has not counted them for the workgroups the reader reads (ADR-1516 section 16). */
+  readonly people: readonly PersonOpen[] | null;
   /** When the hub counted them (ISO 8601), null before its first count. */
   readonly countedAt: string | null;
 }
@@ -119,18 +128,31 @@ function figuresOf(value: unknown): OpenFigures | null {
   return Object.fromEntries(KINDS.map((kind) => [kind, kindFigures(value[kind])])) as Record<OpenKind, KindFigures>;
 }
 
-/** The form of the answers this client reads (`agent_hub.pulls.every.FORM`). */
-export const FORM = '2';
+/** One bar of `people`: a user ID, or one of the two groups without a person this reader may know
+ *  (`core/pulls/filters.ts` `NOBODY`, `HIDDEN`), and their open pull requests. */
+function personOpen(value: unknown): PersonOpen {
+  if (!isRecord(value) || typeof value.person !== 'string' || !isCount(value.open)) invalid();
+  return { person: value.person, open: value.open };
+}
 
-/** Sets the person a read counts for and the workgroup their figures are of (`wg`, null: the default workgroup, which
- *  the hub takes without one). The workgroup goes only with a person: without one the figures are those of every open
- *  pull request, linked to a task or not (ADR-1516 section 13). `form` says that this client knows it: without it the
- *  hub refuses the person, whom a client from before #4386 means in every workgroup. */
-export function setPerson(query: URLSearchParams, person: string | null, wg: string | null): void {
+/** The form of the answers this client reads (`agent_hub.pulls.every.FORM`): a person counts in every workgroup the
+ *  reader reads. */
+export const FORM = '3';
+/** The form in which a person counts within one workgroup (`agent_hub.pulls.every.FORM_WG`): that of `open-all` without a
+ *  person, where both forms mean the same. */
+export const FORM_WG = '2';
+
+/** The query of `open-counts`, and of the address of the page of the repositories, that asks for the repositories
+ *  without a current count alone (`agent_hub.pulls.routes.SHOW_COUNTS`). */
+export const SHOW_KEY = 'show';
+export const SHOW_UNCOUNTED = 'uncounted';
+
+/** Sets the person a read counts for, in every workgroup the reader reads (ADR-1516 section 16). `form` says that this
+ *  client means exactly that: a hub from before refuses it, and no figure of one workgroup stands under the filter. */
+export function setPerson(query: URLSearchParams, person: string | null): void {
   if (person === null) return;
   query.set('person', person);
   query.set('form', FORM);
-  if (wg !== null) query.set('wg', wg);
 }
 
 /** Whether a hub from before #4386 refused the query for a parameter it does not know: it names no pointer for one,
@@ -140,48 +162,46 @@ export function unknownParameter(error: unknown): boolean {
   return !isRecord(error.detail) || error.detail.pointers === undefined;
 }
 
-/** The answer to `target`, which counts for `person` in one workgroup (null: for everybody). A hub from before #4386
- *  counts a person's pull requests over every workgroup the reader reads: it refuses the queries `form` and `wg`, and
- *  its answer lacks the field `mark` of the present one. Neither is what the page asked for, so the read fails as for
- *  any answer in another form and the page shows no wider figure. */
-export async function readFor(
-  context: TasksContext,
-  target: string,
-  person: string | null,
-  mark: 'counted_at' | 'counts',
-): Promise<unknown> {
+/** The answer to `target`, which counts for `person` (null: for everybody). A hub from before #4386 refuses the query
+ *  `form`, and its answer lacks the field `counted_at` of the present one. Neither is what the page asked for, so the
+ *  read fails as for any answer in another form and the page shows no other figure. */
+async function readFor(context: TasksContext, target: string, person: string | null): Promise<unknown> {
   const body = await context.client.request('GET', target).catch((error: unknown) => {
     if (person !== null && unknownParameter(error)) invalid();
     throw error;
   });
-  if (person !== null && isRecord(body) && body[mark] === undefined) invalid();
+  if (person !== null && isRecord(body) && body.counted_at === undefined) invalid();
   return body;
 }
 
-/** The open pull requests of the setting's repositories (module comment); with `person` (a user ID) only those whose
- *  responsible task, in the workgroup `wg` (null: the default one), is that person's (ADR-1516 sections 6 and 13); with
- *  `age` (`24h`, `3d`, `7d`, the feature `pulls_age_filter`) only those older than it (ADR-1516 section 11); with
- *  `limit` only the first repositories of the setting, while every figure stays that of all of them (ADR-1516 section
- *  12). */
+/** The open pull requests of the setting's repositories (module comment); with `person` (a user ID, `NOBODY` or
+ *  `HIDDEN`) only those of that bar, in every workgroup the reader reads (ADR-1516 sections 6 and 16); with `age`
+ *  (`24h`, `3d`, `7d`, the feature `pulls_age_filter`) only those older than it (ADR-1516 section 11); with `limit` only
+ *  the first repositories of the setting, while every figure stays that of all of them (ADR-1516 section 12); with
+ *  `uncounted` the hub names only the repositories without a current count, exactly the ones its figure `uncounted`
+ *  counts (contracts/changes/PULLS-UNCOUNTED-REPOS.md): the hub selects them, the client filters none. */
 export async function loadOpenCounts(
   context: TasksContext,
   org: string,
   person: string | null = null,
   age: string | null = null,
   limit: number | null = null,
-  wg: string | null = null,
+  uncounted = false,
 ): Promise<OpenCounts> {
   const params = new URLSearchParams();
-  setPerson(params, person, wg);
+  setPerson(params, person);
   if (age !== null) params.set('age', age);
   if (limit !== null) params.set('limit', String(limit));
+  if (uncounted) params.set(SHOW_KEY, SHOW_UNCOUNTED);
   const query = params.size === 0 ? '' : `?${params.toString()}`;
-  const body = await readFor(context, `${path(org)}/pulls/open-counts${query}`, person, 'counted_at');
+  const body = await readFor(context, `${path(org)}/pulls/open-counts${query}`, person);
   if (!isRecord(body)) invalid();
   // a hub from before these fields sends none of them
   const { unreadable_total: unreadableTotal = 0, unreadable = null, pending_total: pendingTotal = 0 } = body;
   const pending = body.pending ?? null;
+  const people = body.people ?? null;
   if (
+    !(people === null || Array.isArray(people)) ||
     !Array.isArray(body.repos) ||
     !(body.total === null || isCount(body.total)) ||
     !isCount(body.uncounted) ||
@@ -204,6 +224,7 @@ export async function loadOpenCounts(
     pendingTotal,
     pending: (pending ?? []).map(unreadableRepo),
     figures: figuresOf(body.figures),
+    people: people === null ? null : people.map(personOpen),
     countedAt: body.counted_at ?? null,
   };
 }
@@ -261,7 +282,7 @@ function openPull(value: unknown): OpenPull {
 }
 
 /** One page of the open pull requests of `repo` (`owner/name`), after the pull request number `after` (null: the
- *  first page); `person`, `wg` and `age` as `loadOpenCounts`. An entry the setting does not name is `not_found` of the
+ *  first page); `person` and `age` as `loadOpenCounts`. An entry the setting does not name is `not_found` of the
  *  hub. */
 export async function loadOpenList(
   context: TasksContext,
@@ -270,13 +291,12 @@ export async function loadOpenList(
   after: number | null,
   person: string | null = null,
   age: string | null = null,
-  wg: string | null = null,
 ): Promise<OpenList> {
   const query = new URLSearchParams({ repo });
   if (after !== null) query.set('after', String(after));
-  setPerson(query, person, wg);
+  setPerson(query, person);
   if (age !== null) query.set('age', age);
-  const body = await readFor(context, `${path(org)}/pulls/open-list?${query.toString()}`, person, 'counted_at');
+  const body = await readFor(context, `${path(org)}/pulls/open-list?${query.toString()}`, person);
   if (
     !isRecord(body) ||
     typeof body.repo !== 'string' ||

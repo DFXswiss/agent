@@ -12,16 +12,20 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub import features, github_access
+from agent_hub.audit.chain import wait_audit_lock
+from agent_hub.contexts import linkstates
 from agent_hub.operations import limits
 from agent_hub.prflow import live
-from agent_hub.records import outside_hold, outside_read
+from agent_hub.records import outside_follow, outside_hold, outside_read, outside_write
 from agent_hub.stream import publish
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_core_pull_task import core_org
+from tests.platform.hub.contexts.test_merge_outside_hub import created_link, set_to
 from tests.platform.hub.contexts.test_ready_outside_hub import (
     ANSWER,
     CLEAN,
@@ -113,6 +117,62 @@ def test_a_refused_ready_is_kept_and_told_once_after_its_commit(ops: Ops, told: 
     assert (shown(ops), told()) == (REFUSED, 1)
     assert carried(ops, Lifecycle(error=REFUSING)) == {}
     assert told() == 0
+
+
+def test_who_goes_on_after_a_refused_ready_follows_the_setting_of_its_link(
+    ops: Ops, told: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4788: a refused draft is never judged again, so the page named the hub for good although a person
+    had set the link `off`."""
+    refused(ops)
+    monkeypatch.setattr(linkstates, "store_later", lambda *_args, **_kwargs: None)  # the lists send the same frame
+    wg, epoch, link_tag = created_link(ops)
+    told()
+    for setting, merger in (("off", "person"), ("inherit", "hub")):
+        path = f"/v1/workgroups/{wg}/pr-links/{epoch}/{link_tag}/auto-merge"
+        assert ops.scene.writer.browser.put(path, json={"setting": setting}).status_code == 200
+        assert (shown(ops), told()) == (("ready_refused", merger), 1)
+
+
+def test_a_setting_committed_right_before_a_refusal_is_on_the_row_and_in_its_audit(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4956: who can merge was read before the audit lock, so a setting another request committed while the
+    refusal waited for it was lost on the row and in the audit."""
+    accepted(ops)
+
+    def waits(connection: Any) -> None:
+        set_to(ops, created_link(ops), "off")
+        wait_audit_lock(connection)
+
+    monkeypatch.setattr(outside_write, "wait_audit_lock", waits)
+    assert carried(ops, Lifecycle(error=REFUSING)) == {"refused:github_403": 1}
+    assert shown(ops) == ("ready_refused", "person")
+    assert refusals_audited(ops) == [("ready_refused:github_403", "person")]
+
+
+def test_a_hold_that_was_hidden_follows_its_link_as_soon_as_it_shows_again(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4956: a closed pull request shows no hold, so the setting of its link changed nothing on the row;
+    opened again it named the hub until the next pass."""
+    woken: list[str] = []
+    refused(ops)
+    hub_reads(ops, answer(state="CLOSED"))
+    wg, epoch, link_tag = created_link(ops)
+    path = f"/v1/workgroups/{wg}/pr-links/{epoch}/{link_tag}/auto-merge"
+    assert ops.scene.writer.browser.put(path, json={"setting": "off"}).status_code == 200
+
+    def wake(name: str) -> None:
+        woken.append(name)
+        outside_follow.settle(ops.hub.pool, UUID(str(ops.desk.org)))
+
+    monkeypatch.setattr(outside_hold, "wake_job", wake)
+    hub_reads(ops, ANSWER)
+    assert shown(ops) == ("ready_refused", "person")
+    assert woken == [outside_hold.FOLLOW_JOB]  # the job does not wake itself
+    hub_reads(ops, ANSWER)
+    assert len(woken) == 1  # a read that changes no hold wakes nobody
 
 
 @pytest.mark.parametrize("data", [{"repository": None}, {}], ids=["no repository", "no answer"])

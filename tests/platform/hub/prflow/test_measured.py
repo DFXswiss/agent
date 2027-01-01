@@ -201,31 +201,44 @@ def test_green_checks_bring_no_ready_and_no_merge(
     assert _kinds(owner, scene) <= {"status"}
 
 
-def _red_facts(owner: psycopg.Connection[Any], scene: Scene) -> None:
+def _red_facts(owner: psycopg.Connection[Any], scene: Scene, attempt: int = 1) -> None:
     """The kept facts of a head whose light run (`_red_run`) failed, with the triage a build gives it."""
     _facts(owner, scene, **RED)
-    triage = {"stale": 0, "red": True, "checks": "failure", "rerun": [[1, 1]], "going": False}
+    triage = {"stale": 0, "red": True, "checks": "failure", "rerun": [[1, attempt]], "going": False}
     owner.execute(
         "UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s",
         (json.dumps({"triage": triage}), scene.repo),
     )
 
 
-def _red_run(monkeypatch: pytest.MonkeyPatch) -> None:
+def _red_run(monkeypatch: pytest.MonkeyPatch, attempt: int = 1) -> None:
     """The mirror holds one failed run of the light workflow the repository's trusted file names."""
-    writes._kept(monkeypatch, writes._run(1, "completed", "failure", workflow_file=LIGHT[0]))
+    writes._kept(monkeypatch, writes._run(1, "completed", "failure", workflow_file=LIGHT[0], attempt=attempt))
 
 
-def test_its_red_light_checks_are_re_run_without_a_review(
-    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("triaged", "mirrored", "named"),
+    [(1, 1, (1,)), (2, 1, ()), (1, 2, ()), (2, 2, ())],
+    ids=["both the first", "the mirror is behind", "the triage is behind", "both a later one"],
+)
+def test_its_red_light_checks_are_re_run_without_a_review(  # noqa: PLR0917 - fixtures and parameters
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    triaged: int,
+    mirrored: int,
+    named: tuple[int, ...],
 ) -> None:
-    """The pass that plans the re-run and the one that carries it out judge the head alike, and it goes out once."""
+    """The pass that plans the re-run and the one that carries it out judge the head alike, and it goes out once. It
+    names the run only when the triage and the mirror both show its first attempt. Red before with a mirror behind the
+    triage: the write did not read the triage's attempt, so a run that had its re-run got another one."""
     now = datetime.now(UTC)
     scene = _scene(writer, owner, APP)
     lead(owner, scene)
-    _red_facts(owner, scene)
+    _red_facts(owner, scene, triaged)
     _run(owner, scene)
-    _red_run(monkeypatch)
+    _red_run(monkeypatch, mirrored)
     recording = writes.Recording()
     monkeypatch.setattr(live, "WRITER", [live.OrgWriters({scene.org: recording})])
     monkeypatch.setattr(live, "PACE", [live.Pace()])
@@ -233,8 +246,27 @@ def test_its_red_light_checks_are_re_run_without_a_review(
     for _ in range(2):
         jobs.sweep(context)
         live.sweep(context)
-    assert [(write.kind, write.runs) for write in recording.writes if write.kind != "status"] == [("ci_rerun", (1,))]
+    assert [(write.kind, write.runs) for write in recording.writes if write.kind != "status"] == [("ci_rerun", named)]
     assert _kinds(owner, scene) == {"ci_rerun", "status"}
+
+
+def test_a_failure_of_an_older_head_is_not_re_run_beside_a_plain_one(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The triage names the plain run 1 and leaves out the stale run 2 of the same light workflow. Red before: the
+    write took every red first attempt the mirror holds, so both went out (ADR-1467 section 2)."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, APP)
+    lead(owner, scene)
+    _red_facts(owner, scene)
+    _run(owner, scene)
+    plain, stale = (writes._run(ident, "completed", "failure", workflow_file=LIGHT[0]) for ident in (1, 2))
+    writes._kept(monkeypatch, plain, stale)
+    writes._intent(owner, scene.repo, "ci_rerun", now, org=scene.org)
+    recording = writes.Recording()
+    writers = live.OrgWriters({scene.org: recording})
+    assert live.run_pass(hub_pool, now, writers, FactsAssessor(records=True)) == {"done": 1}
+    assert [(write.kind, write.runs) for write in recording.writes] == [("ci_rerun", (1,))]
 
 
 @pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover", "ci_rerun"])

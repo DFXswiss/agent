@@ -12,7 +12,7 @@ Python, so no statement of the test's own runs over the budget), handed over in 
 device borrowers outside the worker threads (as a device request's late work), so the connections the device work can
 use are all held and more device work waits for one (`pool_available=0`, `pool_waiting` above 0). Meanwhile a member
 reads the counts `CALLS` times through the hub app (signature, rights, read log, statement, encoding) at the volume of
-`test_pull_overview_timing.py`; every single request is measured and must answer within 100 ms.
+`test_pull_overview_timing.py`; every single request is measured and must answer within the maximum.
 
 The test of every run (ADR-3753) judges no time: its device work ends only after the read was answered, so a read that
 needed a thread or a connection of the device calls would get no answer."""
@@ -35,7 +35,7 @@ import pytest
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub.db import pool as pool_module
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.http.readlog import ReadLog
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
@@ -53,13 +53,14 @@ from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
 CALLS = 100
-BOUND_SECONDS = 0.100
+BOUND_SECONDS = maximum.of_seconds("GET /v1/orgs/{org}/pulls/open-counts")
 THREADS = 8
 """The worker threads of the served hub on a 4-core host (`timing.default_workers`), as in production."""
 DEVICE_WORK = 3 * THREADS
 """Device work handed over at a time: every device thread busy and twice as many pieces waiting (`threads_queued`)."""
-HOLD_SECONDS = 0.5
-"""How long a piece of device work holds its connection: an outbox push that waits for a lock (`db_lock_waits`)."""
+HOLD_SECONDS = 1.5 * maximum.DEFAULT_SECONDS
+"""How long a piece of device work holds its connection: an outbox push that waits for a lock (`db_lock_waits`),
+over the maximum, so a read that waits for one is seen."""
 HELD_SECONDS = 30.0
 """How long the device work of the test of every run holds at most when no read was answered: the test fails then."""
 HOLDERS = 4
@@ -175,16 +176,17 @@ def seeded(desk: Desk, owner: psycopg.Connection[Any], database: HubDatabase) ->
 
 
 def report(durations: list[float], saturated: int, alone: float, beside: float) -> None:
-    """Print the figures of ADR-1191 section 6 and hold the bounds: every request within 100 ms, the device threads
+    """Print the figures of ADR-1191 section 6 and hold the bounds: every request within the maximum, the device threads
     full, the device work no slower beside the reads."""
     p50 = statistics.median(durations) * 1000
     p95 = statistics.quantiles(durations, n=100)[94] * 1000
     slowest = max(durations) * 1000
     over, reads = sum(value > BOUND_SECONDS for value in durations), len(durations)
     figures = f"open-counts under device load: median {p50:.1f} ms, p95 {p95:.1f} ms, slowest {slowest:.1f} ms"
-    print(f"{figures}, {over} of {reads} over 100 ms; device threads and connections full during {saturated} reads")
+    full = f"device threads and connections full during {saturated} reads"
+    print(f"{figures}, {over} of {reads} over the maximum; {full}")
     print(f"device work per second: {alone:.1f} alone, {beside:.1f} beside the reads (bound {POOL / HOLD_SECONDS})")
-    job_summary(f"`routes/test_open_counts_device_load_timing.py`: {figures}, {over} of {reads} over 100 ms")
+    job_summary(f"`routes/test_open_counts_device_load_timing.py`: {figures}, {over} of {reads} over the maximum")
     assert saturated >= reads * 0.9, f"the device load held the hub during {saturated} of {reads} reads only"
     assert beside >= 0.9 * alone, f"the reads slowed the device work: {beside:.1f} of {alone:.1f} per second"
     assert over == 0, figures
@@ -242,7 +244,7 @@ def test_the_counts_are_answered_while_device_calls_hold_all_their_threads_and_c
 
 
 @pytest.mark.timing
-def test_the_counts_answer_within_100_ms_while_device_calls_hold_their_threads_and_connections(
+def test_the_counts_answer_within_the_maximum_while_device_calls_hold_their_threads_and_connections(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", CALLS * 10)

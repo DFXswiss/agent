@@ -1,5 +1,5 @@
 """U-HUB-costs-lists (timing, rule E-87, ADR-1191): the costs of a person responsible for just below half of the tasks
-within 100 ms at the volume of `lists_volume.py`.
+within the maximum at the volume of `lists_volume.py`.
 One test per file, so each fits a run of its own.
 Marked `timing`: it runs only in a measuring run."""
 
@@ -46,7 +46,7 @@ def one_for_half(many: Value, migrated_db: HubDatabase, owner: psycopg.Connectio
 
 
 @pytest.mark.timing
-def test_a_person_responsible_for_half_of_the_tasks_is_read_within_100_ms(one_for_half: Value) -> None:
+def test_a_person_responsible_for_half_of_the_tasks_is_read_within_the_maximum(one_for_half: Value) -> None:
     """The slowest share of a person: with more tasks than half, the hub takes the others' tasks off the whole."""
     own = sum(number % 100 < HALF for number in range(1, VOLUME_TASKS + 1))
     _slowest(one_for_half, partial(one_for_half.costs.person, PERSON), _choices(read.PERSON_PARTS), own)

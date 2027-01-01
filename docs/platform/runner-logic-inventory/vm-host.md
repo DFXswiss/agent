@@ -410,6 +410,7 @@
 - kind: fallback, schedule, local-state
 - decides: that a fresh VM is made for the workgroup when its instance vanished, unless another VM exists; the list of VMs to rebuild is in memory.
   Since the ADR-093 addendum of 2026-12-22 no VM is made either when no session of the lost VM waits to continue (`vm.rebuild_unneeded`).
+  A stopped VM whose instance is gone takes the same way within one `vm-pool` pass (`missing_pass`, ADR-093 addendum PR-4761).
 - inputs: Lima's answer, in-memory `_rebuild`.
 - hub knows today: the outcome (`deleted`, a new VM).
 - two devices differ: after a restart the rebuild is forgotten.
@@ -812,7 +813,7 @@
 - where: `src/agent_runner/vnc/requests.py` `VncOptions` (61), `serve` (159), `_join` (188)
 - names: `agent_runner.vnc.requests:IDLE_SECONDS`, `agent_runner.vnc.requests:PAIR_SECONDS`, `agent_runner.vnc.requests:CHECK_SECONDS`, `agent_runner.vnc.requests:VncOptions`
 - kind: threshold
-- decides: a connection ends after 120 s without input, 120 s without a client, and the offer is rechecked every 5 s.
+- decides: a connection ends after 900 s without input (the request's whole time), 120 s without a client, and the offer is rechecked every 5 s.
 - inputs: constants.
 - hub knows today: `idle_seconds` passes through it sealed to the client; the hub itself cannot read it.
 - two devices differ: by release only.

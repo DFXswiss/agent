@@ -16,9 +16,14 @@ An entry names
 - `collapse`: no further row of the kind is written for a recipient and task while an earlier one is unread (a task
   that changes often rings once);
 - `feature`: the feature of `agent_hub.features.FEATURES` the kind belongs to; while it is off the mechanism writes
-  no row of the kind (ADR-906 section 12, invariant 10).
+  no row of the kind (ADR-906 section 12, invariant 10), and the settings neither answer nor take its preference;
+- `target`: where opening a row leads, from its organization and `ref`, for a kind that tells of no task. None: the
+  row names its task, and opening it leads there (`view.target`);
+- `named`: the `ref` holds names from outside, so one of another form than the contract admits is not answered
+  (`view.reference`); the row keeps it.
 
-A row of a registered kind always names its task, and opening it leads to that task (`view.target`). The name of a
+A kind without a task is written by its own package and not by `work.notify`, whatever the feature says; the package
+respects the stored preference (`branch.red` and `branch.green`, ADR-4979). The name of a
 kind must also pass the check `notification_kind_check` of `hub.notification` (the kinds of ADR-906 section 9 are
 admitted since migration `20261211180947_work_watchers`) and stand in `notification_kind` of
 `contracts/api/objects.json` with the form of its `ref` and `detail`.
@@ -49,6 +54,8 @@ class NotificationKind:
     detail: Callable[[str | None], Detail | None]
     collapse: bool = False
     feature: str = WORK_MANAGEMENT
+    target: Callable[[str, str | None], Detail] | None = None
+    named: bool = False
 
 
 _lock = threading.Lock()

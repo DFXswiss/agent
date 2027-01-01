@@ -177,6 +177,8 @@
       "BYPASS_KEEP_S": "transport",
       "Controller._ask_retry": "transport",
       "LEFT_KEEP_S": "transport",
+      "RELEASE_WAIT_MAX_S": "transport",
+      "RELEASE_WAIT_S": "transport",
       "RUNNER_ANSWER_S": "transport",
       "RUNNER_SLOW_ANSWER_S": "transport",
       "UNJUDGED_KEEP_S": "transport"
@@ -187,11 +189,7 @@
     "agent_runner.ci.github": {
       "ASK_S": "transport",
       "AppGitHub.gate_due.read": "format",
-      "GATE_RUN_CREATED_S": "transport",
-      "GIVEN_UP_S": "transport",
-      "LATE_S": "transport",
-      "SETTLED_S": "transport",
-      "SKEW_S": "transport"
+      "GATE_RUN_CREATED_S": "transport"
     },
     "agent_runner.ci.keep": {
       "rank": "format"
@@ -206,6 +204,7 @@
       "RETRY_S": "transport"
     },
     "agent_runner.ci.measuring_program": {
+      "READY_LIMIT_S": "transport",
       "RESERVE_S": "transport"
     },
     "agent_runner.ci.placed": {
@@ -225,7 +224,8 @@
     "agent_runner.contexts.involvement": {
       "CORE_FRESH_S": "transport",
       "CORE_PAUSE_S": "transport",
-      "CORE_WAIT_S": "transport"
+      "CORE_WAIT_S": "transport",
+      "SOON_S": "transport"
     },
     "agent_runner.crypto.centralsecrets.buildrule": {
       "TIMEOUT_DEFAULT": "format",
@@ -269,11 +269,21 @@
     "agent_runner.github.gitdata": {
       "_common": "format"
     },
+    "agent_runner.github.gitmirror": {
+      "CONNECT_S": "transport",
+      "FIRST_BYTE_S": "transport",
+      "IDLE_S": "transport",
+      "TOTAL_S": "transport"
+    },
     "agent_runner.github.gitsend": {
       "DROP_S": "transport",
       "HELD_S": "transport",
       "STALE_MAX": "transport",
       "STALE_S": "transport"
+    },
+    "agent_runner.github.gitwhole": {
+      "END_SECONDS": "transport",
+      "SECONDS": "transport"
     },
     "agent_runner.github.merge": {
       "LOCK_POLL_S": "transport"
@@ -421,6 +431,9 @@
     "agent_runner.notices.tasks": {
       "LISTEN_RETRY_S": "transport"
     },
+    "agent_runner.operations.creations": {
+      "SENT_SPAN_S": "transport"
+    },
     "agent_runner.operations.pipeline": {
       "PERIOD_S": "transport",
       "STORE_ATTEMPTS": "transport"
@@ -445,6 +458,9 @@
     },
     "agent_runner.queries.refetch": {
       "latest_name": "format"
+    },
+    "agent_runner.queries.tools.get_operation": {
+      "POLL_S": "transport"
     },
     "agent_runner.quota.parsers": {
       "MAX_EPOCH_S": "format",

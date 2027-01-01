@@ -15,7 +15,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub import vm_size
+from agent_hub import signals, vm_size
 from agent_hub.capacity import disk, starts
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
@@ -132,6 +132,22 @@ def test_the_less_loaded_device_takes_the_run_although_the_session_device_has_ro
     assert attempts(scene, session) == [(scene.room.id, "placed", None)]
     assert scene.mark(session).target is None
     assert scene.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session) == [(scene.short.id,)]
+
+
+def test_a_placement_signals_the_task_of_the_test_once(scene: Moves) -> None:
+    """ADR-4759: from the placement on the test waits for a test VM, so its task is derived again then, and not with
+    every further poll of the attempt."""
+    task, session = scene.task(state="working")
+    seen: list[str] = []
+    found = {name: list(items) for name, items in signals.configure().items()}
+    found.setdefault(store.SIGNAL, []).append(lambda _name, ids: seen.append(str(ids["task_id"])))
+    signals.configure(found)
+    try:
+        op = operation(scene, session)
+        assert [poll(scene, session, op).json()["state"] for _ in range(3)] == ["placed"] * 3
+    finally:
+        signals.configure()
+    assert seen == [task]
 
 
 def test_reversed_the_session_device_takes_its_own_run_by_the_same_path(scene: Moves) -> None:
@@ -1070,7 +1086,7 @@ def test_a_report_that_meets_a_poll_of_its_ticket_waits_for_it_and_never_deadloc
             (pid,),
         )
         reporter.start()
-        reporter.join(0.03)  # the report now waits for the ticket (briefly: its statement keeps within 100 ms)
+        reporter.join(0.03)  # the report now waits for the ticket (briefly: its statement keeps within the maximum)
         assert answers == []
         # ... then the attempt: free, since the report waits before it takes the attempt
         connection.execute("SELECT 1 FROM hub.run_placement WHERE id = %s FOR UPDATE", (pid,))

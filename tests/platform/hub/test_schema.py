@@ -134,6 +134,11 @@ NOT_PULL_REQUEST_PREFIXES = (
     # `covered_pull_shown` with their indexes, for display only and in the clear like those of the core repositories
     # (ADR-4518, migration 20261230120622_covered_pulls)
     "covered_pull",
+    # when the pull requests of these and of the core repositories were open, `pull_life` and `pull_life_repo`, and the
+    # counts of them over time, `pull_course` and `pull_course_line`, with their indexes: numbers, times and IDs of what
+    # the hub keeps in the clear above (ADR-1516 section 17, migration 20261231104300_pull_course)
+    "pull_life",
+    "pull_course",
     # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of the core
     # repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
     "pr_fix",
@@ -155,7 +160,14 @@ NOT_PULL_REQUEST_NAMES = frozenset(
         "done_pull_id",
         # whose pull requests a rule of `hub.core_merge_rule` holds for, `all` or `admins`: an organization's setting
         # that names no pull request (ADR-1153, amendment of 2026-12-26, migration 20261227090552_core_merge_rule)
+        # Also the numbers of the pull requests merged before a listed branch of a core repository turned red, in the
+        # clear like `core_pull` (`hub.core_branch_red_cause`, ADR-4679, migration 20261231070500_core_branch_red)
         "pulls",
+        # the count of the heads there whose pull request the hub does not know, beside those numbers: it names none
+        "pulls_unnamed",
+        # how many those numbers are, kept beside them: it names none (migration
+        # 20270101073000_core_branch_stored_figures)
+        "pulls_total",
         # the index of the acts of a person on GitHub by their pull request, of a listed core repository, whose pull
         # requests the hub keeps in the clear (ADR-1137, ADR-3726, migration 20261228123000_person_acts), or of one the
         # person named themselves (`person_pull` above)
@@ -267,6 +279,15 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("audit_count_close",),  # migration 20261227073011_audit_count_closed: moves the days that are over
             ("audit_count_fold",),
             ("audit_read_wait_kept",),  # ADR-063 section 3 amendment of 2026-12-18: only the chain place, once
+            # the stored community figures of each reader (ADR-4749, migration 20270101140428_community_reader)
+            ("community_person",),
+            ("community_reader_member",),
+            ("community_reader_posted",),
+            ("community_reader_removed",),
+            # how many pull requests are in question for a red branch and how many checks are red on it (KONZEPT E-101,
+            # migration 20270101073000_core_branch_stored_figures)
+            ("core_branch_red_cause_pulls_total",),
+            ("core_branch_red_checks_total",),
             # the writes of the heads of a branch back to its creation (ADR-695 addendum of 2026-12-29, migration
             # 20261229120000_owner_head_writes)
             # the current line of a default branch (migration 20261229214500_core_default_head_confirmed)
@@ -285,6 +306,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # how many blockers a stored decision holds (KONZEPT E-101, migration
             # 20261229125830_decision_blockers_total)
             ("core_pull_decision_blockers_total",),
+            # what holds a pull request's merge, as the pages show it (KONZEPT E-101, migration
+            # 20261231145500_core_pull_merge_state)
+            ("core_pull_merge_state",),
             # the stored size of an overview setting (KONZEPT E-101, migration 20261231082400_pull_overview_size)
             ("core_pull_overview_size",),
             # the stored responsible task (ADR-1191 V47, migration 20261222190503_core_pull_responsible_task)
@@ -352,6 +376,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("keep_credential_updates",),
             ("keep_in_place",),
             ("keep_row",),
+            # a kept firing period never ends before it begins (ADR-4754, migration 20270101172500_alert_period_end)
+            ("row_history_alert_end",),
             # which stored totals a change moves (KONZEPT E-101, migration 20261229204500_list_totals)
             ("list_total_mark",),
             ("list_total_mark_member",),
@@ -481,6 +507,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("vault_send_subject",),
             # what the hub derives from a VM's switch status (KONZEPT E-101, migration 20261229181000_vm_upgrade_shown)
             ("vm_upgrade_shown",),
+            # what the merge constraints of a workgroup are worth now (KONZEPT E-101, migration
+            # 20261231214800_merge_constraints_state): moved by a settings event and by a publication or a dispute
+            ("wg_merge_constraints_state_event",),
+            ("wg_merge_constraints_state_kept",),
             # the note of an archive by a writer that records no move (migration 20261223205700_topic_move: the
             # trigger `workflow_status_archive_noted`)
             ("workflow_status_archive_noted",),
@@ -604,6 +634,8 @@ def test_closed_value_lists(owner: psycopg.Connection[Any], table: str, column: 
         tied = {"read"}
     if (table, column) == ("core_pull_open_slot", "state"):  # the state of its figures by age follows it (ADR-1516)
         tied = {"absent"}
+    if (table, column) == ("core_pull_person_figure", "name"):  # a figure of everybody names no person (ADR-1516)
+        tied = {""}
     assert set(listed) - set(values) <= {"session.state"} | tied
 
 
@@ -807,6 +839,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "device_presence_kept",
         "keep_row",
         "keep_credential_updates",
+        "row_history_alert_end",  # migration 20270101172500_alert_period_end
         "keep_in_place",
         "nonce_owner",
         "request_nonce_owner",
@@ -835,6 +868,9 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "release_own_conditions_total",
         "core_pull_decision_blockers_total",  # migration 20261229125830_decision_blockers_total
         "core_pull_overview_size",  # migration 20261231082400_pull_overview_size
+        "core_branch_red_checks_total",  # migration 20270101073000_core_branch_stored_figures
+        "core_branch_red_cause_pulls_total",
+        "core_pull_merge_state",  # migration 20261231145500_core_pull_merge_state
         "renewal_handover_proof",  # migration 20261229090300_renewal_proof
         "core_head_chain",  # migration 20261229120000_owner_head_writes
         "core_default_line",  # migration 20261229214500_core_default_head_confirmed
@@ -854,6 +890,12 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "release_request_one_rollout",  # migration 20261230215000_release_request_one_rollout
         "merge_request_one_rollout_record",  # migration 20261230215100_merge_request_one_rollout_record
         "task_combination_program",  # migration 20261231053644_task_agent_program
+        "wg_merge_constraints_state_event",  # migration 20261231214800_merge_constraints_state
+        "wg_merge_constraints_state_kept",
+        "community_person",  # migration 20270101140428_community_reader
+        "community_reader_member",
+        "community_reader_posted",
+        "community_reader_removed",
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

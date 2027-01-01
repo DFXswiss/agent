@@ -11,12 +11,29 @@ statement (`agent_hub.http.timing`).
 - `GET /v1/me/open-steps`, the tasks that wait for the caller;
 - `GET /v1/device/tasks/{task}` and `GET /v1/device/workgroups/{wg}/tasks` (the default page and the largest one) as a
   device of the workgroup;
+- `GET /v1/orgs/{org}/main-agents` of the tasks' owner (`agent_hub.mainagents.read.main_agents`), the default page
+  and the largest one;
+- `GET /v1/orgs/{org}/session-starts` (`agent_hub.sessions.starts.starts`), its one page of `TASKS_MAX` tasks;
+- `GET /v1/orgs/{org}/attention` (`agent_hub.attention.read.list_attention`) of the category with the most records,
+  the first page, which also counts the list, at the default size and the largest one;
+- the task list pages of `agent_hub.tasks.read`: `GET /v1/workgroups/{wg}/tasks` (`list_tasks`) and
+  `GET /v1/orgs/{org}/tasks` (`list_org_tasks`), each with the default page and the largest one, and the
+  workgroup's list in each further order (`LIST_ORDERS`); of the organization's list also the page behind the
+  first largest one, asked for with its cursor (`behind`): only there a second statement walks from the cursor,
+  while a later page of the workgroup's list walks once, with the cursor as a condition of its first page's statement;
+  and the workgroup's list in the order of a query (`QUERY_ORDERS`, `agent_hub.tasks.query.ordered_page`);
+- `GET /v1/tasks/{task}` of a task of the second program, the read of one row by `rows.tasks_json`;
 - `PUT /v1/tasks/{task}/fields`, the urgency of a task of the second program changed in turn;
+- `POST /v1/tasks/rank`, `MOVED` tasks moved at once in turn behind and in front of their neighbours (`ranked`), whose
+  answer is the read of their rows by `rows.tasks_json`;
 - `POST /v1/tasks` without a named program (the first program, by the column's default) and with the named
   combination of the second program (`tests.platform.hub.tasks.support.CODEX`): the insert of its
   `hub.task_combination` row fires the trigger `task_combination_program` of migration
-  `20261231053644_task_agent_program`, which writes the program into the row of the task. The two rows stand side by
-  side, so the trigger's `UPDATE` shows as their difference.
+  `20261231053644_task_agent_program`, which writes the program into the row of the task. The two cells differ by
+  that trigger and by the placement of the new session as well: whether the hub finds a device for the session of a
+  task depends on its program, and a session that is placed costs other statements than one that waits. The report
+  names per cell how many of its new sessions were on a device at the end, so the difference of the two rows is never
+  read as the trigger's alone.
 
 **The scene.** One template task built through the hub (`scene.build_template`: `TEMPLATE_SESSIONS` main sessions of
 `TEMPLATE_TURNS` turns, every session ended), put into a topic and copied in SQL with every row of its history to
@@ -28,15 +45,17 @@ half of all copies `inProgress`, every third one a task of the second program wi
 `EPIC_EVERY`-th an epic of the topic with `EPIC_CHILDREN` stories that carry dates, and every `STEP_EVERY`-th waiting
 for the writer by name. So a count or a walk over the topic or the workgroup meets `TASKS` tasks, and the rows of a
 first page, the task read by the device and the task that is changed carry their history. The tables are vacuumed and
-analysed and the heap frozen as the served hub freezes it (`agent_hub.app.freeze_start_heap`). The counts the scene
-reached are printed.
+analysed, the autovacuum workers waited for and a checkpoint written (`tests/platform/hub/quiet.py`), and the heap
+frozen as the served hub freezes it (`agent_hub.app.freeze_start_heap`). The counts the scene reached are printed.
 
 **What the scene is not.** Every task has one owner and one workgroup, so the reads of a workgroup or a topic see all
 `TASKS` tasks at once; production spreads fewer tasks over more of both. Only `HISTORY` of them carry sessions, events
 and audit rows: the scene has to fit the disk of a test VM (`HISTORY`). The tables of a task row's per-row reads that
 the template leaves empty stay empty (`pr_link`, `task_mode`, `monitor`, `task_key`): each is probed by its index for
 one task, which costs about what it costs on few rows (`scene.py`, "The copy and how it differs"). The page cache is
-warm, and no other request runs beside the measured one.
+as the seed and the vacuum left it and is not warmed: the database is larger than the memory of a test VM, so the
+first request of a call may wait for pages from the disk, and its time is reported like any other. No other request
+runs beside the measured one.
 
 **The measure.** Each call is sent `FIRST` times and then `WARM` times, one at a time over a pool of production's
 size, so each connection runs each statement more often than psycopg's five executions before it prepares one: a
@@ -54,7 +73,8 @@ fail it in every run.
 Heavy (it builds millions of rows): it runs only where `-m volume` names it (`tests/platform/conftest.py`,
 `deselect_volume`). `AGENT_HUB_TASK_ROWS_TASKS`, `AGENT_HUB_TASK_ROWS_HISTORY`, `AGENT_HUB_TASK_ROWS_WARM` and
 `AGENT_HUB_TASK_ROWS_PAD` change the scene and the cells for a shorter local run. Its figures are in the additions
-`<entry>.PR4793.md` to the entries of its routes in `docs/platform/hub-call-inventory/`."""
+`<entry>.PR4793.md`, `<entry>.PR4857.md` and `<entry>.PR4992.md` to the entries of its routes in
+`docs/platform/hub-call-inventory/`."""
 
 from __future__ import annotations
 
@@ -74,15 +94,20 @@ from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub.app import freeze_start_heap
+from agent_hub.attention import read as attention_read
 from agent_hub.attention.derive import ASSIGNED
 from agent_hub.db.pool import open_pool
 from agent_hub.device import tasks as device_tasks
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
+from agent_hub.mainagents import read as main_agents
+from agent_hub.sessions import starts as session_starts
+from agent_hub.tasks import read as tasks_read
 from tests.platform.hub.boards.conftest import discovered
 from tests.platform.hub.boards.support import board_of, column, get
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.support import CODEX, Desk
 from tests.platform.hub.volume import overrun, scene
 from tests.platform.hub.workflows.support import fields, topic
@@ -118,8 +143,19 @@ SECOND = str(CODEX["agent_program"])
 FIRST_PROGRAM = "claude-code"
 """The program of a task without a combination: the default of `hub.task.agent_program`."""
 PAGE = 50
+LIST_ORDERS = ("activity", tasks_read.URGENCY, tasks_read.RANK, "tokens")
+"""The orders of the workgroup's task list besides its default, one of each statement of `agent_hub.tasks.read`: a time
+column (`rows.task_rows`), the urgency (`_by_urgency`), the rank a person sets (`_by_rank`) and a consumption figure
+(`_by_figure`)."""
+QUERY_ORDERS = (("created", "desc"), ("due", "asc"))
+"""The orders of a query the workgroup's task list is read in (`agent_hub.tasks.query.ordered_page`): by a time, whose
+key is the time in the resolution of the API, and by a day a task may lack, whose keys put the tasks with one first."""
+QUERY_SHOWN = {"created": "created_at", "due": "due_date"}
+"""The field of a task row that shows the value a query orders by."""
+MOVED = 10
+"""The tasks one request of `POST /v1/tasks/rank` moves."""
 STEP_SECONDS = 0.2
-BOUND = timing.BUDGET_SECONDS
+BOUND = maximum.DEFAULT_SECONDS
 SESSION_REQUESTS = 10_000_000
 """The rate limit of a browser session key in this test (as in `test_hub_calls_at_volume.py`, `SESSION_REQUESTS`)."""
 URGENCIES = ("low", "normal", "high", "urgent")
@@ -201,6 +237,11 @@ class Built:
     second_task: str
     sessions: int
     """The sessions of `second_task`: the template's main sessions and the one of its waiting prompt (`ENDED`)."""
+    owner: str
+    """The owner of every task of the scene."""
+    category: str
+    """The attention category with the most records, and how many it holds (`records`)."""
+    records: int
     devices: tuple[Actor, ...]
     """Every device of the workgroup: the scene's two and the further ones that carry the copies' sessions."""
     counts: dict[str, int]
@@ -299,9 +340,11 @@ class Cell:
         )
 
 
-def grow(admin: psycopg.Connection[Any], desk: Desk, template: scene.Template, subject: str) -> int:
-    """The copies' places (module docstring, "The scene"), as the superuser with the triggers off, then the vacuum;
-    the number above which the copies' numbers lie."""
+def grow(
+    admin: psycopg.Connection[Any], database: HubDatabase, desk: Desk, template: scene.Template, subject: str
+) -> int:
+    """The copies' places (module docstring, "The scene"), as the superuser with the triggers off, then the quiet
+    database (`quiet`); the number above which the copies' numbers lie."""
     ((number,),) = admin.execute("SELECT number FROM hub.task WHERE id = %s", (template.task,)).fetchall()
     first = int(number) + 100000  # `scene.SPECIAL`: a copy `k` holds the template's number + 100000 + k
     params = {
@@ -336,8 +379,9 @@ def grow(admin: psycopg.Connection[Any], desk: Desk, template: scene.Template, s
     for statement in (SHAPE, COMBINED, *STEPS, ENDED):
         admin.execute(statement, {name: value for name, value in params.items() if f"%({name})s" in statement})
     admin.execute("SET session_replication_role = origin")
-    for table in VACUUMED:
-        admin.execute(f"VACUUM (ANALYZE) hub.{table}")
+    # the seed is written back before the first measured call, as in the other volume scenes: the vacuum, the wait for
+    # the autovacuum workers and the checkpoint (`tests/platform/hub/quiet.py`)
+    quiet(database, *(f"hub.{table}" for table in VACUUMED))
     held = admin.execute("SELECT count(*) FROM hub.task WHERE topic_id = %s", (subject,)).fetchall()[0][0]
     assert held == TASKS, f"the topic holds {held} tasks, not {TASKS}"
     return first
@@ -358,7 +402,14 @@ def facts(admin: psycopg.Connection[Any], desk: Desk, subject: str, first: int) 
         "SELECT id::text FROM hub.task WHERE org_id = %s AND number > %s AND agent_program = %s"
         " AND issue_type NOT IN ('epic', 'story') AND number < %s ORDER BY number LIMIT 1 OFFSET %s"
     )
+    category, records = admin.execute(
+        "SELECT category, count(*) FROM hub.task_attention WHERE org_id = %s GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 1",
+        (desk.org,),
+    ).fetchall()[0]
     return {
+        "owner": str(one("SELECT DISTINCT owner_id::text FROM hub.task WHERE topic_id = %s", subject)),
+        "category": str(category),
+        "records": int(records),
         "epics": int(one("SELECT count(*) FROM hub.task WHERE topic_id = %s AND issue_type = 'epic'", subject)),
         "epic": str(epic),
         "children": int(children),
@@ -395,7 +446,7 @@ def build(desk: Desk, world: World, database: HubDatabase) -> Built:
         # the copies' times reach `HISTORY` seconds past the template: the measurement runs after the last of them
         clock.advance(timedelta(seconds=TASKS, days=1).total_seconds())
         started = time.monotonic()
-        first = grow(admin, desk, template, subject)
+        first = grow(admin, database, desk, template, subject)
         seconds["grow"] = time.monotonic() - started
         found = facts(admin, desk, subject, first)
         counts = scene.counts(admin, template.device)
@@ -417,13 +468,151 @@ def build(desk: Desk, world: World, database: HubDatabase) -> Built:
         todo=found["todo"],
         second_task=found["second_task"],
         sessions=found["sessions"],
+        owner=found["owner"],
+        category=found["category"],
+        records=found["records"],
         devices=(desk.scene.device, desk.scene.other_device, *devices),
         counts={
             **counts,
             "tasks with history": HISTORY,
             **{name: found[name] for name in ("epics", "steps", "combinations")},
+            f"attention records of {found['category']}": found["records"],
         },
     )
+
+
+Check = Callable[[int, httpx.Response], None]
+
+
+def rows(count: int, key: str = "rows") -> Check:
+    """The answer lists `count` rows under `key`, and the task row of each names a program."""
+
+    def check(_index: int, response: httpx.Response) -> None:
+        found = response.json()[key]
+        assert len(found) == count, f"{len(found)} {key}, not {count}"
+        assert all(row.get("task", row).get("agent_program") for row in found), "a task row names no program"
+
+    return check
+
+
+def agents(count: int) -> Check:
+    """A full page of the owner's main agents with more of them behind it."""
+
+    def check(index: int, response: httpx.Response) -> None:
+        assert response.json()["next_before"] is not None, "the owner's main agents end with the page"
+        rows(count, "items")(index, response)
+
+    return check
+
+
+def starts(index: int, response: httpx.Response) -> None:
+    """The full page of the session starts."""
+    assert response.json()["total"] >= session_starts.TASKS_MAX, response.json()["total"]
+    rows(session_starts.TASKS_MAX, "tasks")(index, response)
+
+
+def attention(built: Built, count: int) -> Check:
+    """A first page of the category's records with the list's bounded total."""
+
+    def check(index: int, response: httpx.Response) -> None:
+        listed_total = response.json()["total"]
+        assert listed_total >= min(built.records, attention_read.TOTAL_MAX), f"total {listed_total}"
+        rows(min(built.records, count), "items")(index, response)
+
+    return check
+
+
+def one_task(_index: int, response: httpx.Response) -> None:
+    """The task of the second program, read alone (`agent_hub.tasks.read.get_task`, one read of `rows.tasks_json`)."""
+    assert response.json()["task"]["agent_program"] == SECOND, response.json()["task"]
+
+
+def behind(desk: Desk) -> Call:
+    """The page behind the first largest page of the organization's task list, asked for with that page's cursor
+    (`next_before`). The scene holds more tasks than `tasks_read.ORG_TOTAL_MAX`, so the walk that counts the list ends
+    before it holds every task and a second statement walks from the cursor (`agent_hub.tasks.read.list_org_tasks`).
+    The first page is read once before the cell's first request, unmeasured (`Call.ready`)."""
+    reader, path, limit = desk.scene.reader.browser, f"/v1/orgs/{desk.org}/tasks", str(tasks_read.LIST_MAX)
+    first: dict[str, Any] = {}
+
+    def ready() -> None:
+        if first:
+            return
+        response = reader.get(path, params={"limit": limit})
+        assert response.status_code == 200, f"the first page: {response.status_code} {response.text[:300]}"
+        first.update(response.json())
+        assert first["next_before"] is not None, "the organization's tasks end with the first page"
+        counted = min(TASKS, tasks_read.ORG_TOTAL_MAX + 1)
+        assert first["total"] >= counted, f"total {first['total']}, not {counted}: the first walk holds every task"
+
+    def check(index: int, response: httpx.Response) -> None:
+        body = response.json()
+        shown = {row["task_id"] for row in first["tasks"]}
+        listed = [row["task_id"] for row in body["tasks"]]
+        assert len(set(listed)) == len(listed), "the page behind the first names a task twice"
+        again = shown.intersection(listed)
+        assert not again, f"{len(again)} tasks of the first page stand on the page behind it: {sorted(again)[:3]}"
+        assert body["total"] == first["total"], f"total {body['total']}, not {first['total']} as on the first page"
+        rows(tasks_read.LIST_MAX, "tasks")(index, response)
+
+    return Call(
+        "GET org tasks (page behind the largest page)",
+        "GET",
+        "/v1/orgs/{org}/tasks",
+        lambda _i: reader.get(path, params={"limit": limit, "before": first["next_before"]}),
+        check,
+        ready,
+    )
+
+
+def queried(desk: Desk, field: str, direction: str) -> Call:
+    """The first page of the workgroup's task list in the order of a query (`agent_hub.tasks.query.ordered_page`, the
+    statement of `rows.task_rows` with the keys of the query): by one field, and the answer in that order."""
+    asked = json.dumps({"order": [{"field": field, "dir": direction}]})
+    shown = QUERY_SHOWN[field]
+
+    def check(index: int, response: httpx.Response) -> None:
+        values = [row[shown] for row in response.json()["tasks"]]
+        assert None not in values, f"a task without {shown} stands before the tasks with one"
+        assert values == sorted(values, reverse=direction == "desc"), f"not in the order of {field} {direction}"
+        rows(tasks_read.LIST_DEFAULT, "tasks")(index, response)
+
+    return Call(
+        f"GET workgroup tasks (query order {field} {direction})",
+        "GET",
+        "/v1/workgroups/{wg}/tasks",
+        lambda _i: desk.scene.writer.browser.get(f"/v1/workgroups/{desk.wg}/tasks", params={"query": asked}),
+        check,
+    )
+
+
+def ranked(desk: Desk) -> Call:
+    """`POST /v1/tasks/rank` (`agent_hub.boards.ranks.move_many`, whose answer and frames are one read of
+    `rows.tasks_json`) of `MOVED` tasks at once: the workgroup's first `MOVED` + 2 tasks by rank, read once before the
+    cell's first request, unmeasured (`Call.ready`); those between the first and the last of them go behind the last
+    and then in front of the first, in turn, so every request changes the rank of each."""
+    writer = desk.scene.writer.browser
+    first: list[str] = []
+
+    def ready() -> None:
+        if first:
+            return
+        listed = {"order": tasks_read.RANK, "limit": str(MOVED + 2)}
+        response = writer.get(f"/v1/workgroups/{desk.wg}/tasks", params=listed)
+        assert response.status_code == 200, f"the first tasks by rank: {response.status_code} {response.text[:300]}"
+        first.extend(row["task_id"] for row in response.json()["tasks"])
+        assert len(first) == MOVED + 2, f"{len(first)} tasks by rank, not {MOVED + 2}"
+
+    def send(index: int) -> httpx.Response:
+        place = {"after_task_id": first[-1]} if index % 2 == 0 else {"before_task_id": first[0]}
+        return writer.post("/v1/tasks/rank", json={"task_ids": first[1:-1], **place})
+
+    def check(index: int, response: httpx.Response) -> None:
+        moved = [row["task_id"] for row in response.json()["tasks"]]
+        assert moved == first[1:-1], "the answer does not hold the moved tasks in the order named"
+        rows(MOVED, "tasks")(index, response)
+
+    return Call("POST tasks/rank", "POST", "/v1/tasks/rank", send, check, ready)
 
 
 def calls(desk: Desk, world: World, built: Built, made: dict[str, list[str]]) -> list[Call]:
@@ -433,14 +622,6 @@ def calls(desk: Desk, world: World, built: Built, made: dict[str, list[str]]) ->
     device = Fleet(world).client(desk.scene.device)
     org, wg = desk.org, desk.wg
 
-    def rows(count: int, key: str = "rows") -> Callable[[int, httpx.Response], None]:
-        def check(_index: int, response: httpx.Response) -> None:
-            found = response.json()[key]
-            assert len(found) == count, f"{len(found)} {key}, not {count}"
-            assert all(row.get("task", row).get("agent_program") for row in found), "a task row names no program"
-
-        return check
-
     def total(count: int, key: str, most: int) -> Callable[[int, httpx.Response], None]:
         def check(index: int, response: httpx.Response) -> None:
             assert response.json()["total"] == count, f"total {response.json()['total']}, not {count}"
@@ -448,9 +629,17 @@ def calls(desk: Desk, world: World, built: Built, made: dict[str, list[str]]) ->
 
         return check
 
+    def view(_index: int, response: httpx.Response) -> None:
+        shown = [card for found in response.json()["columns"] for card in found["cards"]]
+        assert shown, "the view shows no card"
+        assert all(card.get("agent_program") for card in shown), "a card of the view names no program"
+        assert SECOND in {card["agent_program"] for card in shown}, "no card of the view is of the second program"
+
     def cards(_index: int, response: httpx.Response) -> None:
         body = response.json()
         assert body["total"] == built.todo, f"the column holds {body['total']} cards, not {built.todo}"
+        assert body["tasks"], "the column's page holds no card"
+        assert all(card.get("agent_program") for card in body["tasks"]), "a card of the column names no program"
 
     def device_task(_index: int, response: httpx.Response) -> None:
         body = response.json()
@@ -471,6 +660,9 @@ def calls(desk: Desk, world: World, built: Built, made: dict[str, list[str]]) ->
 
         return check
 
+    def in_order(order: str) -> Callable[[int], httpx.Response]:
+        return lambda _i: writer.get(f"/v1/workgroups/{wg}/tasks", params={"order": order})
+
     def online() -> None:
         for each in built.devices:
             desk.online(each)
@@ -485,7 +677,7 @@ def calls(desk: Desk, world: World, built: Built, made: dict[str, list[str]]) ->
             "GET",
             "/v1/orgs/{org}/boards/{board}/view",
             lambda _i: get(desk, f"/boards/{built.board}/view"),
-            lambda _i, response: None,
+            view,
         ),
         Call(
             "GET cards",
@@ -537,12 +729,100 @@ def calls(desk: Desk, world: World, built: Built, made: dict[str, list[str]]) ->
             rows(device_tasks.LIST_MAX, "tasks"),
         ),
         Call(
+            "GET main-agents",
+            "GET",
+            "/v1/orgs/{org}/main-agents",
+            lambda _i: reader.get(f"/v1/orgs/{org}/main-agents", params={"owner": built.owner}),
+            agents(main_agents.LIST_DEFAULT),
+        ),
+        Call(
+            "GET main-agents (largest page)",
+            "GET",
+            "/v1/orgs/{org}/main-agents",
+            lambda _i: reader.get(
+                f"/v1/orgs/{org}/main-agents", params={"owner": built.owner, "limit": str(main_agents.LIST_MAX)}
+            ),
+            agents(main_agents.LIST_MAX),
+        ),
+        Call(
+            "GET session-starts",
+            "GET",
+            "/v1/orgs/{org}/session-starts",
+            lambda _i: reader.get(f"/v1/orgs/{org}/session-starts"),
+            starts,
+        ),
+        Call(
+            "GET attention",
+            "GET",
+            "/v1/orgs/{org}/attention",
+            lambda _i: reader.get(f"/v1/orgs/{org}/attention", params={"category": built.category}),
+            attention(built, attention_read.LIST_DEFAULT),
+        ),
+        Call(
+            "GET attention (largest page)",
+            "GET",
+            "/v1/orgs/{org}/attention",
+            lambda _i: reader.get(
+                f"/v1/orgs/{org}/attention",
+                params={"category": built.category, "limit": str(attention_read.LIST_MAX)},
+            ),
+            attention(built, attention_read.LIST_MAX),
+        ),
+        Call(
+            "GET workgroup tasks",
+            "GET",
+            "/v1/workgroups/{wg}/tasks",
+            lambda _i: writer.get(f"/v1/workgroups/{wg}/tasks"),
+            rows(tasks_read.LIST_DEFAULT, "tasks"),
+        ),
+        Call(
+            "GET workgroup tasks (largest page)",
+            "GET",
+            "/v1/workgroups/{wg}/tasks",
+            lambda _i: writer.get(f"/v1/workgroups/{wg}/tasks", params={"limit": str(tasks_read.LIST_MAX)}),
+            rows(tasks_read.LIST_MAX, "tasks"),
+        ),
+        *(
+            Call(
+                f"GET workgroup tasks (order {order})",
+                "GET",
+                "/v1/workgroups/{wg}/tasks",
+                in_order(order),
+                rows(tasks_read.LIST_DEFAULT, "tasks"),
+            )
+            for order in LIST_ORDERS
+        ),
+        *(queried(desk, field, direction) for field, direction in QUERY_ORDERS),
+        Call(
+            "GET org tasks",
+            "GET",
+            "/v1/orgs/{org}/tasks",
+            lambda _i: reader.get(f"/v1/orgs/{org}/tasks"),
+            rows(tasks_read.LIST_DEFAULT, "tasks"),
+        ),
+        Call(
+            "GET org tasks (largest page)",
+            "GET",
+            "/v1/orgs/{org}/tasks",
+            lambda _i: reader.get(f"/v1/orgs/{org}/tasks", params={"limit": str(tasks_read.LIST_MAX)}),
+            rows(tasks_read.LIST_MAX, "tasks"),
+        ),
+        behind(desk),
+        Call(
+            "GET task",
+            "GET",
+            "/v1/tasks/{task}",
+            lambda _i: writer.get(f"/v1/tasks/{built.second_task}"),
+            one_task,
+        ),
+        Call(
             "PUT fields",
             "PUT",
             "/v1/tasks/{task}/fields",
             lambda i: writer.put(writes, json={"urgency": URGENCIES[i % 4]}),
             changed,
         ),
+        ranked(desk),
         Call(
             "POST tasks (no program named)",
             "POST",
@@ -617,22 +897,36 @@ def test_the_task_rows_and_a_task_of_the_second_program_hold_the_bound(
             )
             for program, tasks in made.items()
         }
-        placed = admin.execute(
-            "SELECT count(*) FILTER (WHERE device_id IS NOT NULL), count(*) FROM hub.session"
-            " WHERE task_id = ANY(%s::uuid[])",
-            ([task for tasks in made.values() for task in tasks],),
-        ).fetchall()[0]
+        # the placement per cell (module docstring, "The calls"): the new sessions of its tasks that are on a device
+        placed = {
+            program: tuple(
+                admin.execute(
+                    "SELECT count(*) FILTER (WHERE device_id IS NOT NULL), count(*) FROM hub.session"
+                    " WHERE task_id = ANY(%s::uuid[])",
+                    (tasks,),
+                ).fetchall()[0]
+            )
+            for program, tasks in made.items()
+        }
     each = FIRST + WARM
     assert stored[SECOND] == (each, each), f"tasks of the second program and their combinations: {stored}"
     assert stored[FIRST_PROGRAM][0] == each, f"tasks without a named program that hold the default: {stored}"
     assert sum(cell.failures for cell in cells) == 0, "the hub's measurement failed (Timings.failures)"
     print(
-        f"machine: {os.cpu_count()} CPUs; new sessions placed on a device: {placed[0]} of {placed[1]}; tasks created"
-        f" without a named program that hold a combination: {stored[FIRST_PROGRAM][1]} of {each}"
+        f"machine: {os.cpu_count()} CPUs; new sessions placed on a device: without a named program"
+        f" {placed[FIRST_PROGRAM][0]} of {placed[FIRST_PROGRAM][1]}, with the second program {placed[SECOND][0]} of"
+        f" {placed[SECOND][1]}; tasks created without a named program that hold a combination:"
+        f" {stored[FIRST_PROGRAM][1]} of {each}"
     )
     for cell in cells:
         print(cell.line(), flush=True)
-    document = {"tasks": TASKS, "first": FIRST, "warm": WARM, "scene": built.counts}
+    document = {
+        "tasks": TASKS,
+        "first": FIRST,
+        "warm": WARM,
+        "scene": built.counts,
+        "placed": {program: list(found) for program, found in placed.items()},
+    }
     print("task-rows-report-json: " + json.dumps({**document, "cells": [cell.document() for cell in cells]}))
     # a time over the bound is reported, never a failure of a test run (ADR-3753, `overrun.py`)
     overrun.report(f"requests or statements over {BOUND * 1000:.0f} ms", (cell.line() for cell in cells if cell.over))

@@ -21,9 +21,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import multiprocessing
 import sys
 import time
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -56,6 +58,15 @@ def author(tree: dict[str, str]) -> str:
     return str(json.loads(tree[".github/pr-guard.json"])["one_review_authors"][0])
 
 
+def watch(driver: Driver, seconds: float, cut: Callable[[], bool], ended: Callable[[], bool]) -> tuple[float, bool]:
+    """Run the trial, at most `seconds`, until its last pull request `ended`, and for `OBSERVED` more: the virtual
+    seconds nobody observed, and whether the real time `cut` it. A trial that was observed to its end was not cut,
+    however late it is by the time its figures are made."""
+    driver.run(seconds, lambda: cut() or ended())
+    unobserved = driver.observe(OBSERVED, cut) if ended() else OBSERVED
+    return unobserved, unobserved > 0 and cut()
+
+
 def trial(options: argparse.Namespace) -> tuple[dict[str, Any], list[Work]]:
     """One trial: its result and its pull requests."""
     clock = VirtualClock()
@@ -81,15 +92,14 @@ def trial(options: argparse.Namespace) -> tuple[dict[str, Any], list[Work]]:
             return time.perf_counter() > limit
 
         def ended() -> bool:
-            return all(work.ended is not None for work in crew.planned)
+            return bool(crew.planned) and all(work.ended is not None for work in crew.planned)
 
-        driver.run(options.hours * 3600, lambda: cut() or ended())
-        unobserved = driver.observe(OBSERVED, cut) if ended() else OBSERVED
+        unobserved, stopped = watch(driver, options.hours * 3600, cut, ended)
         real = time.perf_counter() - ready
         disturbances.end(crew)
         found = figures.result(driver, process, crew)
-        found["unobserved_minutes"] = round(unobserved / 60, 1)
-        found["cut_by_real_time"] = cut()
+        found["unobserved_seconds"] = unobserved
+        found["cut_by_real_time"] = stopped
         broken = invariants.broken(found, crew.planned, crew.repo, beside=options.beside)
         criteria = invariants.criteria(found, crew.planned, crew.repo, beside=options.beside)
         if options.without:
@@ -206,6 +216,8 @@ def table(found: dict[str, Any]) -> str:
         f"  routes not timed, no actor calls them: {', '.join(load['routes_not_timed'])}",
         f"  slowest jobs (ms): {dict(list(load['job_pass_ms'].items())[:6])}; at once: {load['passes_at_once']}",
         f"  longest statements (ms): {load['longest_statements_ms'][:4]}",
+        *(f"  {line}" for line in figures.whereabouts(load)),
+        *(f"  slow statement (ms): {line}" for line in load["slow_statements_each"][:10]),
         f"  audit lock held (ms): {load['audit_lock_held_ms']}, longest by {load['audit_lock_longest_ms']}",
         f"broken limits: {len(found['broken'])}",
         *(f"  {line[:300]}" for line in found["broken"][:40]),
@@ -239,6 +251,7 @@ def report(found: dict[str, Any]) -> str:
         lines += [f"  {line[:100]}" for line in broken[:2]]
     lines.append(f"disturbances: {'; '.join(effects) or 'none'}")
     lines.append(f"criteria: {'; '.join(one[:120] for one in found['criteria'])}")
+    lines += [line[:200] for line in figures.whereabouts(found["load"])]
     named = [name for line in (cause, *broken) for name in found["histories"] if f" {name} " in f" {line} "]
     size = REPORT_BYTES if len(effects) <= FEW else REPORT_BYTES_ALL
     if broken and named:
@@ -248,21 +261,41 @@ def report(found: dict[str, Any]) -> str:
     return "\n".join(lines).encode()[:size].decode(errors="ignore")
 
 
-def main() -> int:
+def size(text: str) -> int:
+    """A number of tasks, pull requests or shards: at least one, since a trial of nothing passes and shows nothing."""
+    found = int(text)
+    if found < 1:
+        raise argparse.ArgumentTypeError(f"{text} is not at least 1")
+    return found
+
+
+def span(text: str) -> float:
+    """A time a trial may take: more than none, and one that ends."""
+    found = float(text)
+    if not 0 < found < math.inf:
+        raise argparse.ArgumentTypeError(f"{text} is no time above 0")
+    return found
+
+
+def arguments() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     parser.add_argument("--profile", choices=sorted(disturbances.PROFILES), default="fast")
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--tasks", type=int, default=5)
-    parser.add_argument("--pulls", type=int, default=10, help="pull requests per task")
-    parser.add_argument("--hours", type=float, default=24, help="the end in virtual time")
-    parser.add_argument("--minutes", type=float, default=60, help="the end in real time")
+    parser.add_argument("--tasks", type=size, default=5)
+    parser.add_argument("--pulls", type=size, default=10, help="pull requests per task")
+    parser.add_argument("--hours", type=span, default=24, help="the end in virtual time")
+    parser.add_argument("--minutes", type=span, default=60, help="the end in real time")
     parser.add_argument("--serial", action="store_true", help="one pass after another")
-    parser.add_argument("--shards", type=int, default=1, help="the processes the tasks are split over")
+    parser.add_argument("--shards", type=size, default=1, help="the processes the tasks are split over")
     parser.add_argument("--without", action="store_true", help="the sessions lead themselves, for the comparison")
     parser.add_argument("--beside", action="store_true", help="others run on the machine: show its times, judge none")
     parser.add_argument("--out", type=Path, help="the file of the JSON result")
     parser.add_argument("--report", type=Path, help="the file of the short report")
-    options = parser.parse_args()
+    return parser
+
+
+def main() -> int:
+    options = arguments().parse_args()
     found = shards(options) if options.shards > 1 else trial(options)[0]
     if options.out is not None:
         options.out.write_text(json.dumps(found, indent=1, default=str) + "\n", encoding="utf-8")

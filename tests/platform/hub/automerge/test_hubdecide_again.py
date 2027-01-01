@@ -30,6 +30,7 @@ import psycopg
 import pytest
 
 from agent_hub.automerge import heads, hubdecide, hubfacts, store, unlinked
+from agent_hub.coordinator import noted
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import policy
@@ -674,13 +675,20 @@ def test_a_refusal_and_the_next_order_of_the_hub_keep_the_notice_for_the_next_re
     assert untold(checkpoints) is None
 
 
-def test_a_stop_the_hub_takes_reaches_the_session_once_and_orders_nothing(checkpoints: Checkpoints) -> None:
+def test_a_stop_the_hub_takes_reaches_the_session_once_and_orders_nothing(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The third refusal of one head stops the link in the hub's own pass: the notice `stopped` reaches the session
-    with the next report once, and no later pass orders anything for the stopped link (ADR-695 section 7)."""
+    with the next report once, and no later pass orders anything for the stopped link (ADR-695 section 7). The
+    coordinator's step of the pull request is due at once (`noted`; red before: it waited for a sweep)."""
+    notes = noted.Noted()
+    monkeypatch.setattr(noted, "NOTED", notes)
     ident = handed(checkpoints)
     checkpoints.outbox.desk.execute("UPDATE hub.auto_merge_state SET refusals = 2 WHERE tag = %s", TAG)
     end(checkpoints, ident, "refused", "github_refused")
+    assert notes.take()[0] == []  # an order is no end
     assert hub_pass(checkpoints) == 0
+    assert notes.take()[0] == [(repo_of(checkpoints), NUMBER)]
     assert state_of(checkpoints)[:2] == ("stopped", "stopped")
     assert untold(checkpoints)["event"] == "stopped"
     assert assignment(checkpoints) is not None  # assigned for the notice alone
@@ -1515,7 +1523,7 @@ def sweeps_until(monkeypatch: pytest.MonkeyPatch, reads: _Reads, before: Any) ->
 
     monkeypatch.setattr("agent_hub.db.pool.transaction", transaction)
     monkeypatch.setattr(policy, "hands_over", lambda: True)  # the module `hubdecide` imports as `merging_policy`
-    monkeypatch.setattr(heads, "expire", lambda *_args: None)  # the pass's own sign of age reads no `_Reads`
+    monkeypatch.setattr(heads, "expire", lambda *_args: [])  # the pass's own sign of age reads no `_Reads`
     monkeypatch.setattr(hubdecide, "_scan", lambda *_args, **_kwargs: {})
     monkeypatch.setattr(hubdecide, "_asked_live", lambda *_args: None)
     monkeypatch.setattr(hubdecide, "_unlinked", lambda *_args: ([], []))

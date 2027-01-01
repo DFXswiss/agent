@@ -18,9 +18,14 @@ step (`agent_hub.models.access.own_step`).
 of it as `effect`):
 
 - an order that was never carried out, or an access without a key: nothing (`none`);
-- within `GRACE` after the order was made: nothing (`grace`) - the request may still have carried the access before;
-  except a `401`/`403` of a session that ran on no other access before (`Observed.before`: every earlier order of it
-  named this access and was carried out - a first placement above all). Such a refusal is judged at once: a token
+- within `GRACE` after the order that put the session on the access was made: nothing (`grace`) - the request may still
+  have carried the access before. A later order that only begins, moves or ends a wait on the same access starts no new
+  `GRACE` (`_ORDERED`), also when the waiting order names no access, as a subagent's: since every `429` is decided at
+  once, each refusal of a session that waits for its only
+  subscription and resumes there would else fall within the grace of its own newest order, and no streak would ever
+  come together. The exception is a `401`/`403` of a session that ran on no other access before (`Observed.before`:
+  every earlier order of it that named an access named this one and was carried out - a first placement above all).
+  Such a refusal is judged at once: a token
   that dies before a measuring device reports it and before a session older than `GRACE` is refused is hit only by
   new sessions, each fails within seconds, and every refusal fell within `GRACE` of the session's first order, so
   none blocked the record and the next session was placed on it again (ADR-818 amendment of 2026-12-17); the same
@@ -98,7 +103,8 @@ that shows the access free). A newer fact sets `ended_at` and names itself in `e
 `version`; NULL for an end made before the column existed and for the end of an own subscription's block by its stored
 record). Nothing is deleted (E-66).
 
-**A new version of an own subscription** ends its blocks (`renewed`), and its `exhausted` marks - of a streak and of a
+**A new version of an own subscription** ends its blocks (`renewed`) - they hold no more from its commit on, also while
+their end is not written yet (`_RENEWING`) -, and its `exhausted` marks - of a streak and of a
 provider's `retry_after` alike, with `ended_by` `version`, in the transaction of the record's write (`renewed_marks`) -
 unless the hub can tell that the new version is a login of the same account (a renewal of the stored login by its
 device, or an upload that names the account the current version was named with,
@@ -210,9 +216,10 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.agents.combinations import PROGRAM_FAMILIES
+from agent_hub.agents.combinations import PROGRAM_FAMILIES, SUBSCRIPTION, find
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.subscription_kinds import SUBSCRIPTIONS, SubscriptionKind
 
 Connection = psycopg.Connection[Any]
 FULL = 100.0
@@ -374,6 +381,27 @@ class Limit:
     (`MODEL_NOT_SERVED`); None for every other limit, which holds for every session."""
 
 
+def _login_key(entry: SubscriptionKind) -> str:
+    """`own_key` of the own login of a registered kind, without its owner: which families have a key of their own says
+    the one table of the combinations (`Combination.further`)."""
+    combination = find(entry.program, entry.family, SUBSCRIPTION)
+    assert combination is not None  # every registered kind is a combination
+    return own_key("", entry.family if combination.further else None)
+
+
+_RENEWING = (
+    "l.kind = 'blocked' AND EXISTS (SELECT 1 FROM hub.access_pending p WHERE p.decided_at IS NULL"
+    " AND p.occasion = 'credential' AND NOT p.removed AND p.record_id IS NULL"
+    " AND p.user_id = CASE WHEN starts_with(l.access_key, '" + OWN + "') THEN right(l.access_key, 36)::uuid END"
+    " AND l.created_at <= p.requested_at AND l.access_key = CASE p.kind"
+    + "".join(f" WHEN '{entry.kind}' THEN '{_login_key(entry)}'" for entry in SUBSCRIPTIONS)
+    + " END || p.user_id::text)"
+)
+"""The limit `l` is a block of an own subscription that a login stored since has ended, while the worker of
+`hub.access_pending` has not written that end yet (`renewed`): the open row of the login, by `access_pending_user_open`.
+The end counts from the commit of the login, for every reader and without a lock, so no request writes it: the end goes
+with a task row and an audit row per session that ran on through the block (#4724). A block kept after the login holds.
+The worker ends the blocks in a transaction before the one that closes the row, so a block never holds in between."""
 _ACTIVE = (
     "SELECT l.access_key, l.kind, l.at, l.until, l.model, l.device_id,"
     " CASE WHEN l.kind = 'runner_refused' AND l.reason = '" + MODEL_NOT_SERVED + "' THEN l.session_id END"
@@ -381,7 +409,8 @@ _ACTIVE = (
     " LEFT JOIN hub.credential c ON c.id = CASE WHEN l.access_key ~ %(record)s THEN l.access_key::uuid END"
     " WHERE l.access_key = ANY(%(keys)b) AND l.ended_at IS NULL AND l.at <= %(now)s"
     " AND (l.until IS NULL OR l.until > %(now)s)"
-    " AND (l.identity IS NULL OR c.id IS NULL OR l.identity = c.version::text) ORDER BY l.access_key, l.at, l.id"
+    " AND (l.identity IS NULL OR c.id IS NULL OR l.identity = c.version::text)"
+    " AND NOT (" + _RENEWING + ") ORDER BY l.access_key, l.at, l.id"
 )
 """The limits that hold for some keys. The keys go in psycopg's binary format (`%b`), here and in the other statements
 the access decision sends every candidate's key with (`_RATE_LIMITED`, `_PROBATION`, `assigned.COUNT`,
@@ -666,6 +695,20 @@ def carry_back(connection: Connection, record: UUID, key: str, now: datetime) ->
     return kept
 
 
+_RENEWS = (
+    "SELECT DISTINCT session_id FROM hub.access_limit WHERE access_key = %s AND kind = 'blocked' AND ended_at IS NULL"
+    " AND created_at <= %s ORDER BY session_id"
+)
+"""The sessions of the blocks `renewed` would end (`renews`)."""
+
+
+def renews(connection: Connection, owner: UUID | str, family: str | None, *, stored: datetime) -> list[UUID]:
+    """The sessions whose refusals made the blocks the own subscription stored at `stored` ends (`renewed`), by ID, read
+    without a lock; none when it ends no block."""
+    rows = connection.execute(_RENEWS, (own_key(owner, family), stored)).fetchall()
+    return [UUID(str(row[0])) for row in rows]
+
+
 def renewed(
     connection: Connection,
     owner: UUID | str,
@@ -693,7 +736,8 @@ def renewed(
 @dataclass(frozen=True)
 class Observed:
     """One observation of a session's gateway (module docstring): the access key of the order it was made under
-    (None: none, or the order was never carried out) and the time that order was made."""
+    (None: none, or the order was never carried out) and the time the session was put on that access
+    (`provisioned`, `_ORDERED`): an order that only changes its wait there begins no new `GRACE`."""
 
     session: UUID
     seq: int
@@ -710,32 +754,39 @@ class Observed:
     """The version of the subscription record the session's gateway was provisioned from (a refusal of a further
     subscription, reported by a runner that knows it), else None."""
     before: bool = True
-    """The session may have run on another access before the order (`ordered`): an earlier order of it named another
-    access, or no runner carried an earlier one out. False for a session whose orders all named this access - its
-    first placement above all: no request of it can have carried an access before, so a `401`/`403` within `GRACE`
-    is a fact about this access (`_judge`)."""
+    """The session may have run on another access before the order (`ordered_before`): an earlier order of it named
+    another access, or named one and no runner carried it out. False for a session whose earlier orders all named this
+    access or none (an order without a kind: a wait, no access) - its first placement above all: no request of it can
+    have carried an access before, so a `401`/`403` within `GRACE` is a fact about this access (`_judge`)."""
 
 
 _ORDERED = (
     "SELECT CASE WHEN o.applied THEN "
     + ACCESS_KEY.format(key="o.chosen", order="o")
-    + " END, o.decided_at, EXISTS (SELECT 1 FROM hub.access_decision p WHERE p.session_id = o.session_id"
-    " AND p.seq < o.seq AND (NOT p.applied OR (p.kind IS NOT NULL AND "
+    + " END, (SELECT min(r.decided_at) FROM hub.access_decision r WHERE r.session_id = o.session_id"
+    " AND r.seq <= o.seq AND r.seq > COALESCE(e.seq, 0) AND (r.kind IS NOT NULL OR r.seq = o.seq)), e.seq IS NOT NULL"
+    " FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id"
+    " JOIN hub.device d ON d.id = s.device_id"
+    + PROGRAM_JOIN
+    + " CROSS JOIN LATERAL (SELECT max(p.seq) AS seq FROM hub.access_decision p WHERE p.session_id = o.session_id"
+    " AND p.seq < o.seq AND p.kind IS NOT NULL AND (NOT p.applied OR "
     + ACCESS_KEY.format(key="p.chosen", order="p")
     + " IS DISTINCT FROM "
     + ACCESS_KEY.format(key="o.chosen", order="o")
-    + ")))"
-    " FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id"
-    " JOIN hub.device d ON d.id = s.device_id" + PROGRAM_JOIN + " WHERE o.session_id = %s AND o.seq = %s"
+    + ")) e WHERE o.session_id = %s AND o.seq = %s"
 )
-"""The order `seq` of a session: its access key, the time it was made and whether an earlier order of the session
-may have provisioned another access (`Observed.before`) - one that named another access with a kind (an order without
-a kind provisions nothing), or one no runner carried out (that runner chose its access itself)."""
+"""The order `seq` of a session: its access key, the time the session was put on that access and whether an earlier
+order of the session may have provisioned another access (`Observed.before`) - one with a kind that named another
+access, or one with a kind that no runner carried out (that runner chose its access itself). An order without a kind
+provisions nothing and is always stored as not applied (`agent_hub.models.access.applies`), so it is none of them.
+The time is that of the first order with a kind after the newest such earlier one (`e`): an order that only begins,
+moves or ends a wait on the same access starts none, also when the waiting order named no access (a subagent's), and
+neither does a wait without an access before a move to another one: that access has the time of its own order."""
 
 
 def ordered(connection: Connection, session: UUID, seq: int) -> tuple[str | None, datetime] | None:
     """The access key of the session's order `seq` (None for an order no runner carried out, or an access without a
-    key) and the time it was made; None for an order the hub never made."""
+    key) and the time the session was put on it (`_ORDERED`); None for an order the hub never made."""
     found = ordered_before(connection, session, seq)
     return None if found is None else found[:2]
 

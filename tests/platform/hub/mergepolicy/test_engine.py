@@ -17,7 +17,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import holds, hubfacts, review_columns
+from agent_hub.automerge import holds, hubfacts, mergerules, review_columns, selfmerge
 from agent_hub.automerge.rules import checks
 from agent_hub.automerge.rules import policy as approval
 from agent_hub.crypto.encoding import format_time
@@ -36,6 +36,7 @@ from agent_hub.mergepolicy.constraints import KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY, config_subset
 from agent_hub.merging import policy
 from agent_hub.merging.policy import FACTS_PENDING, Pinned
+from agent_hub.pulls.review_source import HOLD_JOB
 from tests.platform.hub.mergepolicy.corpus import HEAD, NOW, REPOS, feature_facts, release_facts
 
 APP = REPOS[1]
@@ -435,7 +436,8 @@ class DecidedPool:
             return self.found
         if sql == decide._KEPT_VIEW:  # no facts of the base and no stored view
             return (None, None, None)
-        return self.pulled if sql in DECIDE_ROWS else None
+        # the decision's last column: no admin's release (`decide._RELEASE`)
+        return (*self.pulled, None) if sql in DECIDE_ROWS and self.pulled is not None else None
 
     @contextmanager
     def connection(self) -> Iterator[Any]:
@@ -532,11 +534,54 @@ def test_the_stored_decision_answers_as_the_executors_own_assessment(
         answers.append((found.passes, found.head_sha, found.method, found.reasons, found.blockers))
         assert bool(pool.written()) is decided
         # the executor's decision runs with `records_decide` on: the read and the guarded write, beside the checks the
-        # view of the page names
-        assert {sql for sql, _params in pool.asked} - {decide._EXCUSED} == (
+        # view of the page names and what is stored so far
+        assert {sql for sql, _params in pool.asked} - {decide._EXCUSED, decide._KEPT_VIEW} == (
             {engine._ROW_RECORDED, decide._ROW_RECORDED, decide._WRITE_GUARDED} if decided else {engine._ROW_RECORDED}
         )
     assert answers[1] == answers[0]
+
+
+@pytest.mark.parametrize("decided", [False, True])
+@pytest.mark.parametrize(
+    ("after", "review2", "passes", "follows"),
+    [("develop", None, True, True), (None, None, False, False), ("develop", "no_defect", True, False)],
+    ids=["released", "waits", "given"],
+)
+def test_a_pass_before_review_2_says_that_it_rests_on_what_lets_it_follow(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    decided: bool,
+    after: str | None,
+    review2: str | None,
+    passes: bool,
+    follows: bool,
+) -> None:
+    """ADR-1153: the executor asks a release or the setting again right before each send only of such a pass
+    (`executor._follow_gone`), whichever way the assessment came."""
+    monkeypatch.setattr(selfmerge, "_BOUND", [True])
+    pool = decided_pool({**stored(CASES[0][2]), mergerules.KEY: after}, origin="auto_merge")
+    assert pool.found is not None
+    assert pool.pulled is not None
+    for name, start in (("found", len(pool.found) - len(RECORDED)), ("pulled", 20)):
+        columns = list(getattr(pool, name))
+        assert tuple(columns[start : start + len(RECORDED)]) == RECORDED
+        columns[start + 2 : start + 4] = [review2, review2 is not None]
+        setattr(pool, name, tuple(columns))
+    found = decided_assessor(pool, decided=decided).assess(request())
+    assert (found.passes, found.follows) == (passes, follows)
+
+
+@pytest.mark.parametrize("written", [1, 0])
+def test_the_executors_decision_tells_the_pages_what_it_changed(monkeypatch: pytest.MonkeyPatch, written: int) -> None:
+    """KONZEPT E-105. Red before: the executor stored a decision that says something else, and the job, which then
+    found it stored, told nobody. One that stored nothing tells nothing. The job that stores what holds the merge begins
+    with it."""
+    sent: list[set[UUID]] = []
+    woken: list[str] = []
+    monkeypatch.setattr(engine, "wake", woken.append)
+    monkeypatch.setattr("agent_hub.pulls.frames.send", lambda orgs: sent.append(set(orgs)))
+    decided_assessor(decided_pool(stored(UNREAD_FACTS), written=written), decided=True).assess(request())
+    assert (sent, woken) == ([{ORG_ID}] * written, [HOLD_JOB] * written)
 
 
 def test_with_decided_a_merge_and_a_persons_head_pass_and_the_decision_is_stored() -> None:

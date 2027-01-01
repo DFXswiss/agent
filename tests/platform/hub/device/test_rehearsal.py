@@ -8,6 +8,7 @@ of the state on it (`agent_hub.device.routes`); and the backend of the asynchron
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import subprocess
@@ -290,7 +291,7 @@ def test_every_statement_is_bounded_and_reads_only(
         connection.execute("SELECT pg_sleep(60)")
 
     monkeypatch.setattr(state, "active_state", sleeps)
-    short = rehearsal.BEGIN.replace(rehearsal.STATEMENT_TIMEOUT, "20ms")  # the test itself stays within 100 ms
+    short = rehearsal.BEGIN.replace(rehearsal.STATEMENT_TIMEOUT, "20ms")  # the test itself stays within the maximum
     assert short != rehearsal.BEGIN
     monkeypatch.setattr(rehearsal, "BEGIN", short)
     done = prepare(lane, fleet.hub.config, fleet.hub.clock)
@@ -315,7 +316,7 @@ class Lends:
 def state_read(fleet: Fleet, device: Actor, connection: psycopg.Connection[Any]) -> dict[str, Any]:
     """One read of the device's state on `connection`, through the function of the route `GET /v1/device/state`."""
     context: Any = SimpleNamespace(pool=Lends(connection), config=fleet.hub.config, clock=fleet.hub.clock)
-    return asyncio.run(routes._coalesced_state(context, UUID(device.id), "platform"))
+    return dict(json.loads(asyncio.run(routes._coalesced_state(context, UUID(device.id), "platform"))))
 
 
 COUNTING = "SELECT (SELECT count(*) FROM ("
@@ -415,7 +416,7 @@ def test_the_count_of_the_lists_is_prepared_for_every_device(fleet: Fleet, lane:
         assert len(before) == 2  # one per kind
         for device in (*varied.devices.values(), bare):
             kind = "org" if device.id == own else "platform"
-            answer = asyncio.run(routes._coalesced_state(context, UUID(device.id), kind))
+            answer = json.loads(asyncio.run(routes._coalesced_state(context, UUID(device.id), kind)))
             assert answer["state"] == "active"
             after = connection.execute(counts, (COUNTING,), prepare=False).fetchall()
             connection.commit()

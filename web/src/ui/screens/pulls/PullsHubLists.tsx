@@ -23,7 +23,7 @@ import { addressWith, SORT_KEY, withAddress } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import { pullLabel } from '../../../core/pulls/address';
 import { AGE_KEY } from '../../../core/pulls/age';
-import { PERSON_KEY } from '../../../core/pulls/filters';
+import { isGroup, PERSON_KEY } from '../../../core/pulls/filters';
 import { LINK_PAGE, LINK_SORTS, type LinkQuery, type LinkSort, linkSort } from '../../../core/pulls/queries';
 import type { StalePerson } from '../../../core/pulls/state';
 import { UNKNOWN_REASONS } from '../../../core/store/slices/pulls';
@@ -163,12 +163,15 @@ function LinkListPage({
   const { t } = useI18n();
   const { org, wg, writer } = scope;
   const locked = useLocked(org, wg);
-  const { person, ready } = usePersonChoice();
+  const { choice, person, ready } = usePersonChoice();
+  // no link of a workgroup is of the two choices without a person: nothing is read, and the page says so
+  const none = isGroup(choice);
   const { age } = useAgeChoice();
   const back = useBack(scope, page === 'all' ? 'list' : 'obligations');
   // read once the workgroup's key is there: a body read without it never opens. The page shows no numbers per person,
   // so it asks for the fewest the hub answers (`people`)
-  const links = useLinkQuery(org, wg, locked || !ready ? null : { ...query, person, age, limit: LINK_PAGE, people: 1 });
+  const wanted = { ...query, person, age, limit: LINK_PAGE, people: 1 };
+  const links = useLinkQuery(org, wg, locked || !ready || none ? null : wanted);
   const { list, items } = links;
   const hasMore = list.nextCursor !== null;
   const loading = list.status === 'loading';
@@ -177,7 +180,7 @@ function LinkListPage({
     () => items.map((link): LinkEntry => ({ org, link, writer, showTask: true })),
     [items, org, writer],
   );
-  const personFilter = usePersonFilter(org);
+  const personFilter = usePersonFilter(org, false);
   const filters = useMemo(() => [personFilter, ...own], [personFilter, own]);
   return (
     <FullListPage<LinkEntry>
@@ -210,7 +213,17 @@ function LinkListPage({
       same={sameValue}
       text={searchText}
       ready={!locked && (list.status === 'ready' || items.length > 0 || readAgain(list, list.total))}
-      empty={locked ? <Unlocking org={org} wg={wg} /> : <LinkState links={links} empty={empty} />}
+      empty={
+        locked ? (
+          <Unlocking org={org} wg={wg} />
+        ) : none ? (
+          <p className="text-sm text-gray-600" data-testid="pulls.list.nobody">
+            {t('pulls.one.linked.nobody')}
+          </p>
+        ) : (
+          <LinkState links={links} empty={empty} />
+        )
+      }
       maxRows={MAX_ROWS}
       hasMore={hasMore}
       loading={loading}

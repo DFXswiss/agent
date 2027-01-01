@@ -16,6 +16,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.automerge import rulesrelease
@@ -119,7 +120,9 @@ def test_a_session_releases_nothing(checkpoints: Checkpoints, acts: Acts) -> Non
     assert acts.desk.rows(ROWS) == []
 
 
-def test_nobody_without_the_right_admin_releases(checkpoints: Checkpoints, acts: Acts) -> None:
+def test_nobody_without_the_right_admin_releases(
+    checkpoints: Checkpoints, acts: Acts, owner: psycopg.Connection[Any]
+) -> None:
     changing(checkpoints, ONLY)
     for role in ("none", "read", "triage", "write", "maintain"):
         right(checkpoints, role, name=NAME)
@@ -132,7 +135,8 @@ def test_nobody_without_the_right_admin_releases(checkpoints: Checkpoints, acts:
     right(checkpoints, "admin", ACCOUNT + 7, name=NAME)
     assert reason(release(acts, client=admin.browser)) == (409, "conflict", rights.UNCONFIRMED)
     # the right in another repository says nothing about this one
-    acts.desk.execute("DELETE FROM hub.github_right WHERE account_id = %s", ACCOUNT)
+    # (the hub's own role may not delete a right, so the database's owner makes it one that was never read)
+    owner.execute("DELETE FROM hub.github_right WHERE account_id = %s", (ACCOUNT,))
     right(checkpoints, "admin")
     assert reason(release(acts)) == (409, "conflict", rights.UNREAD)
     # nor a read that became too old
@@ -165,7 +169,7 @@ def test_a_release_names_an_open_pull_request_of_rules_documents_at_its_head(
 
 @pytest.mark.parametrize(
     ("facts", "blocker"),
-    [(MIXED, "rules_mixed"), ({"rules_files": None}, "rules_mixed"), (ONLY, "rules_release")],
+    [(MIXED, "rules_mixed"), ({"rules_files": None}, "files_unread"), (ONLY, "rules_release")],
     ids=["mixed", "unread", "unreleased"],
 )
 def test_no_order_merges_past_the_rules_documents(
@@ -303,4 +307,5 @@ def test_a_release_of_the_automation_is_not_held(checkpoints: Checkpoints, files
     changing(checkpoints, {"rules_files": files, "head_release": True, "fork": False})
     assert held(checkpoints) is None
     checkpoints.outbox.desk.execute("UPDATE hub.core_pull_facts SET facts = facts || '{\"fork\": true}'")
-    assert held(checkpoints) == ("rules_release" if files == "only" else "rules_mixed")
+    expected = {"only": "rules_release", "mixed": "rules_mixed", None: "files_unread"}
+    assert held(checkpoints) == expected[files]

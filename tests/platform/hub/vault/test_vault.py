@@ -277,7 +277,7 @@ def test_the_hub_counts_the_items_of_a_collection_on_every_page(desk: Desk) -> N
 
 def test_the_figures_of_a_large_collection_are_exact(desk: Desk, migrated_db: HubDatabase) -> None:
     """contracts/changes/LISTS-ACCOUNT.md: the web shows the figures as they are, so no bound cuts them - 10,002 items,
-    one more than a bounded total reads, with the oldest one alone revoked, and each statement within 100 ms."""
+    one more than a bounded total reads, with the oldest one alone revoked, and each statement within the maximum."""
     writer, wg = desk.scene.writer, desk.scene.wg
     oldest = _stored(writer, _record(writer, "wg", wg))
     names = (
@@ -842,9 +842,10 @@ class _Ssh:
     session: str
 
 
-def _ssh(desk: Desk) -> _Ssh:
+def _ssh(desk: Desk, own: _Own | None = None) -> _Ssh:
+    """`own`: the writer's private organization where the scene has it already."""
     writer = desk.scene.writer
-    own = _own(desk)
+    own = own or _own(desk)
     key = _stored(writer, _record(writer, "cred", writer.id, kind="ssh_key"))
     token = _stored(writer, _record(writer, "cred", writer.id, kind="api_key"))
     for item in (key, token):

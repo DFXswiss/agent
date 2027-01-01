@@ -300,6 +300,8 @@ def test_answers_that_are_not_usable_are_invalid() -> None:
         (301, "/issues/1", None),  # a transferred issue: the repository keeps its name
         (307, "/issues/1/comments", None),
         (301, "/branches/old", None),  # a renamed branch
+        (301, "/commits/old/check-runs", None),  # a commit named by a renamed branch
+        (301, "/commits/old/status", None),
         (302, "/pulls/1", None),  # no answer to a former name
         (404, "", None),
     ],
@@ -312,6 +314,29 @@ def test_a_redirect_names_a_renamed_repository_only_where_nothing_else_moved(
             with pytest.raises(GitHubError) as failed:
                 await client.request("GET", f"/repos/{REPO}{path}")
         assert (failed.value.status, failed.value.moved) == (status, moved)
+
+    run(body)
+
+
+@pytest.mark.parametrize(
+    ("method", "status", "path", "missing"),
+    [
+        ("GET", 404, "", REPO),
+        ("GET", 404, "/pulls", REPO),
+        ("GET", 404, "/pulls/1", None),  # a missing part of the repository
+        ("GET", 404, "/installation", None),
+        ("PATCH", 404, "", None),  # a write: the token may lack the right to it
+        ("GET", 403, "", None),
+    ],
+)
+def test_a_not_found_names_the_repository_only_for_a_read_of_the_repository_itself(
+    method: str, status: int, path: str, missing: str | None
+) -> None:
+    async def body() -> None:
+        async with mock_client(answering(httpx.Response(status, json={}))) as client:
+            with pytest.raises(GitHubError) as failed:
+                await client.request(method, f"/repos/{REPO}{path}")
+        assert (failed.value.status, failed.value.missing) == (status, missing)
 
     run(body)
 

@@ -146,6 +146,7 @@ from __future__ import annotations
 import re
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from psycopg import AsyncConnection
@@ -286,6 +287,23 @@ async def prompt_accepted(
     )
 
 
+@dataclass
+class Retry:
+    """A prompt registered once more whose answer the runner does not have yet (`RETRIES`): `bound`, the attempt bound
+    before this registration, and whether the guest refused that one meanwhile."""
+
+    bound: str | None
+    refused: bool = False
+
+
+RETRIES: dict[str, Retry] = {}
+"""The registrations under way by the prompt ID (`notices.delivery._keeping`), at most one per prompt: the hand-over
+runs under its session's lock. Each ends with its hand-over, also one without an answer (`notices.delivery.hand`).
+While one is under way its own attempt is bound, so the refusal of the attempt before it marks no row
+(`prompt_refused`) and is kept here: a guest that does not take the registration had refused the only text it held.
+Written and read under the lock of the prompt's row, so neither side misses the other."""
+
+
 async def prompt_refused(
     conn: AsyncConnection[Any], session_id: str, prompt_id: str, attempt: str | None = None
 ) -> None:
@@ -295,15 +313,30 @@ async def prompt_refused(
     (`agent_runner.notices.delivery.settled`, #2335). `attempt`: the identity of the registration the guest refused
     (guest change `WORK-THROUGH-HANDOVER`); while the continuation is bound with another one
     (`platform_prompt.notice_attempt`), the refusal is of an earlier attempt and marks nothing, so it never settles a
-    registration the guest created anew after it (Review 2 of #2335 at 25f020d, finding 3). A refusal that names none,
-    and one of a prompt bound with none, marks it as before. An ID that is no UUID names no such prompt or attempt."""
+    registration the guest created anew after it (Review 2 of #2335 at 25f020d, finding 3). A refusal that names none
+    marks a continuation as before, and so does any refusal of a prompt bound with none. A prompt with jobs of the
+    coordinator (no notice bound) that is bound with an attempt is marked only by a refusal that names it: of a guest
+    that names none nothing tells which registration it refused, and a job released by the refusal of an earlier one
+    would be done twice (`notices.delivery._keeping`, #4786). While such a prompt is registered once more, the refusal
+    of the attempt bound before is kept until the guest answered (`RETRIES`, #5236). An ID that is no UUID names no
+    such prompt or attempt."""
     if not _UUID_RE.fullmatch(prompt_id) or (attempt is not None and not _UUID_RE.fullmatch(attempt)):
         return
+    # locked first: an update that matches no row waits for nobody, and the answer to a retry may be stored right now
     await conn.execute(
+        "SELECT 1 FROM runner.platform_prompt WHERE prompt_id = %s AND session_id = %s FOR UPDATE",
+        (prompt_id, session_id),
+    )
+    marked = await conn.execute(
         "UPDATE runner.platform_prompt SET refused_at = now() WHERE prompt_id = %s AND session_id = %s"
-        " AND accepted_at IS NULL AND (%s::uuid IS NULL OR notice_attempt IS NULL OR notice_attempt = %s::uuid)",
+        " AND accepted_at IS NULL AND (notice_attempt IS NULL OR notice_attempt = %s::uuid"
+        " OR (%s::uuid IS NULL AND notice_id IS NOT NULL))",
         (prompt_id, session_id, attempt, attempt),
     )
+    retry = RETRIES.get(prompt_id.lower())
+    if marked.rowcount == 0 and retry is not None:
+        # the condition of the statement above, for the attempt that was bound before the retry
+        retry.refused |= retry.bound is None or (attempt is not None and attempt.lower() == retry.bound)
 
 
 async def continuation(
@@ -314,26 +347,38 @@ async def continuation(
     actor_id: str | None,
     cause: str,
     actor_typed: bool = False,
+    holds_jobs: bool = False,
 ) -> None:
     """Store a continuation prompt the platform writes for the session's interrupted turn with that turn's acting user
     (module docstring); a repeated hand-over of the same prompt keeps the first row, but a row of the same session the
     guest has not accepted yet takes the person `still_acting` checked for this hand-over: nobody when that person was
     dropped meanwhile, the person again once they write again. A new hand-over loses a refusal of an earlier one
     (`prompt_refused`); a registration again of a continuation still bound to its notice (`notices.delivery.again`) is
-    no new hand-over and keeps it, decided in this statement (Review 2 of #2335 at 80407f6, finding 6). The row so never
-    names a person the latest check did not keep, and it names the person `session.continued` names. `actor_typed`: the
-    continued turn was typed into the pane (`TURN_TYPED`), so its person is the attached writer, kept for the audit, and
-    the continuation is a typed turn again (`prompt_accepted`): never named as a co-author, never passed on (ADR-636
-    point 5)."""
+    no new hand-over and keeps it, decided in this statement (Review 2 of #2335 at 80407f6, finding 6), and so does a
+    prompt that keeps its jobs, whose refusal goes with the registration itself (`notices.delivery._SEND`). The row
+    so never names a person the latest check did not keep, and it names the person `session.continued` names.
+    `actor_typed`: the continued turn was typed into the pane (`TURN_TYPED`), so its person is the attached writer,
+    kept for the audit, and the continuation is a typed turn again (`prompt_accepted`): never named as a co-author,
+    never passed on (ADR-636 point 5). `holds_jobs`: the prompt keeps the list of the jobs it holds
+    (`notices.delivery._keeping`); a new row begins with an empty one, so a row without a list is one an older runner
+    stored, which may have registered it."""
     if cause not in CAUSES:
         raise ValueError("unknown continuation cause")
     await conn.execute(
-        "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause, actor_typed)"
-        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (prompt_id) DO UPDATE SET actor_id = EXCLUDED.actor_id,"
-        " actor_typed = EXCLUDED.actor_typed, refused_at = CASE WHEN runner.platform_prompt.notice_id IS NULL"
-        " THEN NULL ELSE runner.platform_prompt.refused_at END"
+        "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause, actor_typed, notice_covers)"
+        " VALUES (%s, %s, %s, %s, %s, %s::uuid[]) ON CONFLICT (prompt_id) DO UPDATE SET actor_id = EXCLUDED.actor_id,"
+        " actor_typed = EXCLUDED.actor_typed, refused_at = CASE"
+        " WHEN runner.platform_prompt.notice_id IS NULL AND NOT %s THEN NULL ELSE runner.platform_prompt.refused_at END"
         " WHERE runner.platform_prompt.session_id = EXCLUDED.session_id AND runner.platform_prompt.accepted_at IS NULL",
-        (prompt_id, session_id, actor_id, cause, actor_typed and actor_id is not None),
+        (
+            prompt_id,
+            session_id,
+            actor_id,
+            cause,
+            actor_typed and actor_id is not None,
+            [] if holds_jobs else None,
+            holds_jobs,
+        ),
     )
 
 

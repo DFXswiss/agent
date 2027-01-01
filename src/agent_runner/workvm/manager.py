@@ -484,7 +484,8 @@ VOLUME_GRACE = 1.0
 `remote.MARGIN` longer than the call's own time, and the guest is gone by then (`WorkVms._volume_for_call`)."""
 DEVICE_SECONDS = 0.5
 """How long the name of this device may take in the message of a volume that did not open: less than `VOLUME_GRACE`, so
-the code of the failure is still there when the tool call gives up (`WorkVms._device_in_time`)."""
+the code of the failure is still there when the tool call gives up (`WorkVms._device_in_time`). As long at most a call
+waits for the store of the failures no session got (`UnheardStore.save`)."""
 LIST_SECONDS = 10.0
 """How long the VM may take to list its jobs."""
 RESUME_FAILED = "The stopped work VM could not start yet: "
@@ -1417,6 +1418,106 @@ def _resume_failure(failed: OperationFailed) -> Unheard:
     return Unheard(f"{RESUME_FAILED}{failed.message}", now, now)
 
 
+class UnheardStore:
+    """The failures kept for the next call, by kind (`volume`: `TaskVolumes.unheard`, `resume`: `Resumes.unheard`), in
+    the runner's store (`runner.workvm_unheard`), so a restart of the runner drops none. The memory decides and the
+    store follows it: what the memory took, dropped or finds too old goes there as well. The first `save` of a process
+    reads what the one before left; what this process already knows better, by a later opening or start, stays out.
+    The store has the wall clock's time of a failure, because `time.monotonic` means nothing to the next process."""
+
+    def __init__(
+        self, deps: Deps, kinds: Mapping[str, tuple[dict[str, Unheard], Callable[[str, Unheard], None]]]
+    ) -> None:
+        self.deps = deps
+        self.kinds = kinds
+        """Per kind: what is kept per VM, and what keeps a failure there unless it is outdated."""
+        self.stored: dict[tuple[str, str], Unheard | None] | None = None
+        """What the store holds per VM and kind; None: not read yet. A failure that is None may be there or not: a write
+        of it runs, or ended without a clear outcome, so the next `save` writes or deletes it again."""
+        self.began = time.monotonic()
+        """What the process before left failed before this, whatever the wall clock did meanwhile, so every opening and
+        start of this process is newer."""
+        self.removed: set[str] = set()
+        """The VMs deleted while a first read runs: it may have fetched their failures already, and takes none. Empty
+        once it ended or failed: a later one leaves out every VM deleted before it (`records.unheard_read`)."""
+        self.lock = asyncio.Lock()
+        self.saves: set[asyncio.Task[None]] = set()
+
+    async def save(self) -> None:
+        """Bring the store to what the memory keeps, within `DEVICE_SECONDS`, a write in flight included. A store that
+        fails costs no call its answer: it is logged, and the next `save` tries again."""
+        if self.stored == self._wanted():
+            return
+        try:
+            async with asyncio.timeout(DEVICE_SECONDS), self.lock:
+                await self._follow()
+        except Exception as error:  # the store's failure or any other: the call goes on
+            self.deps.log(f"runner.workvm unheard_store_failed {describe(error)}")
+
+    def soon(self) -> None:
+        """`save` beside the caller, which waits for no store; a stop of the daemon gives it its time (`TEARDOWN`)."""
+        if self.stored != self._wanted():
+            task = asyncio.create_task(self._beside(), name=f"{TEARDOWN}unheard failures")
+            self.saves.add(task)
+            task.add_done_callback(self.saves.discard)
+
+    def remove(self, workvm_id: str) -> None:
+        """The VM was deleted and the memory forgot its failures: the store does too, also when a first read runs."""
+        if self.stored is None and self.lock.locked():  # a first read runs
+            self.removed.add(workvm_id)
+        self.soon()
+
+    async def _beside(self) -> None:
+        """`save` for `soon`: its time begins only after the write before it, which may have used up its own."""
+        async with self.lock:
+            try:
+                async with asyncio.timeout(DEVICE_SECONDS):
+                    await self._follow()
+            except Exception as error:  # as in `save`
+                self.deps.log(f"runner.workvm unheard_store_failed {describe(error)}")
+
+    async def _follow(self) -> None:
+        """Write to the store what differs from the memory; the caller holds the lock."""
+        if self.stored is None:
+            try:
+                self.stored = {**await self._recalled()}
+            finally:
+                self.removed.clear()
+        stored, wanted = self.stored, self._wanted()
+        gone = [key for key in stored if key not in wanted]
+        new = {key: one for key, one in wanted.items() if stored.get(key) != one}
+        if gone or new:
+            now, clock = self.deps.now(), time.monotonic()
+            at = {key: now - timedelta(seconds=clock - one.failed) for key, one in new.items()}
+            kept = {key: (one.message, at[key]) for key, one in new.items()}
+            self.stored = {**stored, **dict.fromkeys([*gone, *new])}  # not known until the write is confirmed
+            await records.unheard_write(self.deps.db, gone, kept)
+        self.stored = {**wanted}
+
+    def _wanted(self) -> dict[tuple[str, str], Unheard]:
+        """What the memory keeps and is not too old."""
+        oldest = time.monotonic() - UNCLAIMED_SECONDS
+        return {
+            (workvm_id, kind): one
+            for kind, (kept, _) in self.kinds.items()
+            for workvm_id, one in kept.items()
+            if one.failed >= oldest
+        }
+
+    async def _recalled(self) -> dict[tuple[str, str], Unheard]:
+        """What the store holds, taken into the memory as well unless that knows better or the VM was deleted."""
+        now, clock = self.deps.now(), time.monotonic()
+        rows = await records.unheard_read(self.deps.db, since=now - timedelta(seconds=UNCLAIMED_SECONDS), until=now)
+        found: dict[tuple[str, str], Unheard] = {}
+        for (workvm_id, kind), (message, at) in rows.items():
+            failed = min(clock - (now - at).total_seconds(), self.began)
+            found[workvm_id, kind] = Unheard(message, failed, failed)
+            kept, keep = self.kinds[kind]
+            if workvm_id not in kept and workvm_id not in self.removed:
+                keep(workvm_id, found[workvm_id, kind])
+        return found
+
+
 @dataclass(frozen=True)
 class Identity:
     """Where an event of a work VM belongs: organization, workgroup, task and session (header of 11 section 8)."""
@@ -1827,6 +1928,13 @@ class WorkVms:
         self.claimed: set[str] = set()
         """The VMs of `enlarged` whose first job is being started by a call: a concurrent job is not the first one."""
         self.volumes = TaskVolumes()  # the task volumes of the VMs (ADR-776 section 4)
+        self.reports = UnheardStore(
+            deps,
+            {
+                "volume": (self.volumes.unheard, self.volumes.keep),
+                "resume": (self.resumes.unheard, self._keep_resume),
+            },
+        )
         self.nothing_unsaved: set[str] = set()
         """The stopped VMs that held nothing their session's workspace lacks when they were stopped (`stop`,
         `_unsaved`); a resume forgets it. In memory: after a restart of the runner a VM stopped before is kept as long
@@ -2230,6 +2338,7 @@ class WorkVms:
             # a larger VM from before the hub's cap (ADR-1836): never handed out or resumed for work, never deleted
             # here (its files stay until the session collected them and released it); refused before any side effect
             raise OperationFailed("limit_exceeded", message=drain)
+        await self.reports.save()  # what a restart left is known before this request drops it
         existing = await self._settled(existing)
         if scope == "task" and session.parent_id is None:
             # the session asked for the task VM: its calls look there again, its own start in flight is given up
@@ -2270,6 +2379,7 @@ class WorkVms:
         if resuming is not None or existing.state == "stopped":
             self._check_credit(session)
             self.resumes.unheard.pop(existing.id, None)  # this request finds out anew
+            self.reports.soon()
             if resuming is not None:
                 resumed = await self._joined(existing.id, resuming)
             else:
@@ -2279,6 +2389,7 @@ class WorkVms:
             existing = resumed
         running = await self.ensure_running(existing)
         self.volumes.unheard.pop(running.id, None)  # this request finds out anew as well
+        self.reports.soon()
         try:
             await self.volume_ready(running, session.task_id)
         except WorkVmError as error:
@@ -2682,6 +2793,7 @@ class WorkVms:
         if result.returncode != 0:
             raise await self._unopened(vm, result.returncode, began)
         self.volumes.open(vm.id, began)
+        self.reports.soon()
 
     async def _unopened(self, vm: WorkVm, returncode: int, began: float) -> VolumeFailed:
         """The task volume did not open (the try that began at `began`): logged, and the failure that names the VM and
@@ -2695,6 +2807,7 @@ class WorkVms:
         # another device by its ID: device names are not unique, and `list_workgroup_operations` lists both
         device = await self._device_in_time(vm.org_id) if target is None else f"the device {target}"
         self.volumes.fails(vm.id, began)
+        self.reports.soon()
         return VolumeFailed(returncode, f"the work VM {vm.id} on {device}")
 
     async def _device_in_time(self, org_id: str) -> str:
@@ -2720,10 +2833,13 @@ class WorkVms:
         gives no answer within `left`, what the guest still waits for the call (`VOLUME_LEAST` at least), is a refusal
         as well, so the session hears which VM and device it is and not only that its call ran out of time. A guest
         that waits less than `VOLUME_LEAST` may be gone by then: the next call within `UNCLAIMED_SECONDS` hears a
-        refusal the session did not get (`CallFailed.unheard`), once, before the volume is opened anew."""
+        refusal the session did not get (`CallFailed.unheard`), once, before the volume is opened anew, also when the
+        runner restarted in between (`UnheardStore`)."""
+        await self.reports.save()
         began = time.monotonic()
         kept = _kept(self.volumes.unheard, vm.id)
         if kept is not None:
+            await self.reports.save()  # taken out of the store before it is told, so no restart tells it again
             raise self._volume_refused(vm.id, kept)
         within = max(VOLUME_LEAST, left)
         opens = self.open_volume if tool in VOLUME_TOOLS else self.volume_ready
@@ -2737,12 +2853,18 @@ class WorkVms:
         except WorkVmError as error:
             failure = error
         failed = self.volumes.fails(vm.id, began)
+        self.reports.soon()
         raise self._volume_refused(vm.id, Unheard(volume_message(failure), began, failed))
 
     def _volume_refused(self, workvm_id: str, failure: Unheard) -> CallFailed:
         """The tool error of a volume that did not open, kept for the next call when the session does not get it."""
+
+        def unheard() -> None:
+            self.volumes.keep(workvm_id, failure)
+            self.reports.soon()
+
         refused = CallFailed("unavailable", failure.message)
-        refused.unheard = partial(self.volumes.keep, workvm_id, failure)
+        refused.unheard = unheard
         return refused
 
     async def _obtain(  # noqa: PLR0915 - the steps of one start in one hold of the slot lock, each named
@@ -4748,6 +4870,7 @@ class WorkVms:
         self.unavailable.discard(vm.id)
         self.volumes.forget(vm.id)
         self.resumes.unheard.pop(vm.id, None)
+        self.reports.remove(vm.id)
         self.nothing_unsaved.discard(vm.id)
         self.came_up.discard(vm.id)
         self.began.pop(vm.id, None)
@@ -4926,6 +5049,7 @@ class WorkVms:
             if current is not None and current.state == "stopping":
                 # an older failure of its start (`_resume_within`) says no more than this one, and may be over by then
                 self.resumes.unheard.pop(vm.id, None)
+                self.reports.soon()
                 raise OperationFailed("workvm_unavailable", retryable=True, retry_after=ASK_AGAIN_S, message=NOT_THERE)
             return None if current is None or current.state == "deleted" else current
         async with lock:
@@ -5299,6 +5423,7 @@ class WorkVms:
         disk. The resume is a start in flight of the VM (`_resuming`, `_held_by`) until it returns - also after it left
         the queue -, and a call counts itself in `calls` right after, without a wait between (`_call`)."""
         self.volumes.closed(vm.id)  # a start leaves the task volume closed (`volume_ready`)
+        self.reports.soon()
         if vm.remote_placement is not None:
             return await self._resume_placed(vm)
         with self._resuming(vm.id):
@@ -6660,6 +6785,18 @@ class WorkVms:
             if task_vm is not None:
                 await self.delete(task_vm, reason=reason)
 
+    async def ending_with(self, session: LocalSession) -> list[WorkVm]:
+        """The VMs the end of `session` deletes (`session_ended`, read only): its session VM, and the task VM when no
+        other session of the task is active. Asked before a resting child is ended for a move of its workgroup VM
+        (`subagents.turns.Turns.release`): a job running in one of them would end with the child."""
+        own = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=session.id)
+        found = [] if own is None else [own]
+        if await records.active_sessions(self.deps.db, session.task_id, except_id=session.id) == 0:
+            task_vm = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=None)
+            if task_vm is not None:
+                found.append(task_vm)
+        return found
+
     async def _cancel_starts(
         self, keys: Sequence[tuple[str, str]], *, reason: str | None = None, given_up: bool = True
     ) -> list[Starting]:
@@ -7373,6 +7510,7 @@ class WorkVms:
         counts: a main session whose own VM was replaced does not fall back to the task VM (`_own_scope`), and a new
         start of it is begun in that scope."""
         scope = self._own_scope(session, scope)
+        await self.reports.save()  # after a restart: what no session heard before it (`_resume_within`)
         vm = await self._scoped_vm(session, scope)
         if vm is not None:
             # a larger VM from before the hub's cap is neither resumed nor given a job (ADR-1836)
@@ -7413,12 +7551,13 @@ class WorkVms:
         call ran out of time. The resume then goes on without the call, which answers `unavailable` (`RESUMING`)
         and starts nothing; the next call joins it. When it fails while no call waits, or the session does not get
         the failure of its call, the next call within `UNCLAIMED_SECONDS` hears why, once, before the VM is resumed
-        anew."""
+        anew, also when the runner restarted in between (`UnheardStore`, read by `_call_vm`)."""
         resumes = self.resumes
         task = resumes.running.get(vm.id)
         if task is None:
             kept = _kept(resumes.unheard, vm.id)
             if kept is not None:
+                await self.reports.save()  # taken out of the store before it is told, so no restart tells it again
                 raise self._resume_refused(vm.id, kept)
             task = resumes.running[vm.id] = jobs.outliving(self._resume(vm, session.id, wait=False))
             task.add_done_callback(partial(self._resume_done, vm.id))
@@ -7455,14 +7594,20 @@ class WorkVms:
         self.deps.log(f"runner.workvm resume_unheard workvm_id={workvm_id} error={type(error).__name__}")
         if isinstance(error, OperationFailed):
             _keep(resumes.unheard, workvm_id, _resume_failure(error))
+            self.reports.soon()
+
+    def _keep_resume(self, workvm_id: str, failure: Unheard) -> None:
+        """No session got the failure of a resume: kept for the next call, unless the VM started again since."""
+        if workvm_id not in self.resumes.running and not self.volumes.outdated(workvm_id, failure.failed):
+            _keep(self.resumes.unheard, workvm_id, failure)
 
     def _resume_refused(self, workvm_id: str, failure: Unheard) -> CallFailed:
-        """The tool error of a resume that failed, kept for the next call when the session does not get it, unless the
-        VM started again since."""
+        """The tool error of a resume that failed, kept for the next call when the session does not get it
+        (`_keep_resume`)."""
 
         def unheard() -> None:
-            if workvm_id not in self.resumes.running and not self.volumes.outdated(workvm_id, failure.failed):
-                _keep(self.resumes.unheard, workvm_id, failure)
+            self._keep_resume(workvm_id, failure)
+            self.reports.soon()
 
         refused = CallFailed("unavailable", failure.message)
         refused.unheard = unheard

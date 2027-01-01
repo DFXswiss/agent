@@ -7,8 +7,11 @@
 // - One line of state (`core/merges/conditions.ts` `lineOf`): the hub merges once every condition holds, the merge waits
 //   in its queue, runs, happened at a time, or ended with its reason and what happens next.
 // - The conditions of the merge as a tree (`ConditionTree`), as the hub answers them: while the hub waits for them their
-//   answer comes first and the line of state stands quietly below it. Target, tree and merge are read again every half
-//   minute while the pull request is open and the page is visible, since the hub starts the merge by itself.
+//   answer comes first and the line of state stands quietly below it. Target, tree and merge are read again on every
+//   live frame `pulls` of the organization, which the hub sends when something shown here changed (KONZEPT E-105), after
+//   a reconnect of the live channel and when the page is visible again: one read at a time, and what comes meanwhile is
+//   one more read after it. The read every half minute of an open pull request is only the net for a lost frame. The
+//   tree is shown only for the head and the base it is of; until the one of the shown target is read, the card says so.
 // - The approval of a person is a condition of a release into `main` only. For DFXswiss/agent the page's production
 //   release gives it (ADR-1821), so the card only points there; for another repository a person with write access,
 //   or an admin, gives it here for exactly the shown head, after a confirmation. A refusal is said in words with its code on request; a
@@ -49,6 +52,8 @@ import { OVERVIEW_LIMIT } from '../calm/Overview';
 import type { RingKind } from '../calm/ring';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
+import { useLiveReload } from '../hooks/useLiveReload';
+import { usePullChanges } from '../hooks/usePullChanges';
 import { useI18n } from '../i18n';
 import { ActionDialog, BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useDirectory, useOrgView } from '../screens/tasks/hooks';
@@ -281,7 +286,9 @@ export function MergeRequestSection({
   // whom the hub lets ask here: write access, or an admin while the workgroup is not archived (`grants.may_ask`)
   const asker = log !== null && userId !== null && (log.canWriteWg(userId, wg) || (admin && log.writable(wg)));
   const [target, setTarget] = useState<Load<MergeTarget>>({ kind: 'loading' });
-  const [tree, setTree] = useState<Load<Tree>>({ kind: 'loading' });
+  // the last tree read, whatever head and base it is of, and the code of the newest read when that one failed
+  const [tree, setTree] = useState<Tree | null>(null);
+  const [treeFailed, setTreeFailed] = useState<string | null>(null);
   const [current, setCurrent] = useState<MergeRequest | null>(null);
   // the last read history with the request and the state it was read for: a new state reads it again
   const [historyRead, setHistoryRead] = useState<{
@@ -305,30 +312,40 @@ export function MergeRequestSection({
   const [sent, setSent] = useState<{ readonly headSha: string; readonly key: string } | null>(null);
   // counts the changes of the merge made here: a read begun before one never overwrites its answer
   const changes = useRef(0);
+  // the reads of the target and of the tree asked, and the newest one shown: an older answer never replaces a newer one
+  const targets = useRef({ asked: 0, shown: 0 });
+  const trees = useRef({ asked: 0, shown: 0 });
 
-  // a target or a tree read fine stays when a later read fails; the failure is said only where there is none
-  const fetchTree = useCallback(
-    () =>
-      loadConditions(app.tasks, wg, repo, number).then(
-        (value) => setTree({ kind: 'ready', value }),
-        (caught: unknown) =>
-          setTree((shown) => (shown.kind === 'ready' ? shown : { kind: 'failed', code: requestErrorCode(caught) })),
-      ),
-    [app, wg, repo, number],
-  );
+  // a target or a tree read fine stays when a later read fails; the failure is said only where there is none, for the
+  // tree: none of the head and base shown
+  const fetchTree = useCallback(() => {
+    const mine = ++trees.current.asked;
+    return loadConditions(app.tasks, wg, repo, number).then(
+      (value) => {
+        if (mine < trees.current.shown) return;
+        trees.current.shown = mine;
+        setTree(value);
+        setTreeFailed(null);
+      },
+      (caught: unknown) => {
+        if (mine > trees.current.shown) setTreeFailed(requestErrorCode(caught));
+      },
+    );
+  }, [app, wg, repo, number]);
   // only an open pull request has conditions: they are read with each read of its target
-  const fetchTarget = useCallback(
-    () =>
-      loadTarget(app.tasks, org, wg, repo, number).then(
-        (value) => {
-          setTarget({ kind: 'ready', value });
-          return value.state === 'open' ? fetchTree() : undefined;
-        },
-        (caught: unknown) =>
-          setTarget((shown) => (shown.kind === 'ready' ? shown : { kind: 'failed', code: requestErrorCode(caught) })),
-      ),
-    [app, org, wg, repo, number, fetchTree],
-  );
+  const fetchTarget = useCallback(() => {
+    const mine = ++targets.current.asked;
+    return loadTarget(app.tasks, org, wg, repo, number).then(
+      (value) => {
+        if (mine < targets.current.shown) return undefined;
+        targets.current.shown = mine;
+        setTarget({ kind: 'ready', value });
+        return value.state === 'open' ? fetchTree() : undefined;
+      },
+      (caught: unknown) =>
+        setTarget((shown) => (shown.kind === 'ready' ? shown : { kind: 'failed', code: requestErrorCode(caught) })),
+    );
+  }, [app, org, wg, repo, number, fetchTree]);
 
   const readTarget = useCallback(() => {
     setTarget({ kind: 'loading' });
@@ -359,6 +376,35 @@ export function MergeRequestSection({
     void readRequest();
   }, [fetchTarget, readRequest]);
 
+  // the hub said that something changed: read everything again, one read at a time (module comment)
+  const following = useRef({ runs: false, again: false });
+  const follow = useCallback(async () => {
+    const state = following.current;
+    state.again = true;
+    if (state.runs) return;
+    state.runs = true;
+    try {
+      while (state.again) {
+        state.again = false;
+        // each read says its own failure; one that ends in an error stops neither the other nor the next ones
+        await Promise.allSettled([fetchTarget(), readRequest()]);
+      }
+    } finally {
+      state.runs = false;
+    }
+  }, [fetchTarget, readRequest]);
+  const pulls = usePullChanges(org);
+  // the frames and the visibility the card has read for: a hidden page reads nothing and catches up when it is back
+  const readFor = useRef({ pulls, visible });
+  useEffect(() => {
+    const before = readFor.current;
+    readFor.current = { pulls, visible };
+    if (visible && (before.pulls !== pulls || !before.visible)) void follow();
+  }, [pulls, visible, follow]);
+  useLiveReload(app.store, () => {
+    if (visible) void follow();
+  });
+
   // the history of the request, read again when its state changed or on "Read again"; a history read for another
   // request is never shown for this one
   const currentId = current?.id ?? null;
@@ -384,7 +430,7 @@ export function MergeRequestSection({
   // the target with the conditions of an open pull request, and the merge with its history
   const answered =
     target.kind !== 'loading' &&
-    !(target.kind === 'ready' && target.value.state === 'open' && tree.kind === 'loading') &&
+    !(target.kind === 'ready' && target.value.state === 'open' && tree === null && treeFailed === null) &&
     reads > 0 &&
     (current === null || history.kind !== 'loading');
   useEffect(() => {
@@ -399,7 +445,7 @@ export function MergeRequestSection({
     return () => window.clearTimeout(timer);
   }, [wait, current, readRequest, reads]);
 
-  // the hub starts the merge by itself: while the pull request is open and no merge waits or runs, both are read again
+  // the net for a lost frame: while the pull request is open and no merge waits or runs, both are read again
   const watching = visible && !busy && wait === null && target.kind === 'ready' && target.value.state === 'open';
   useEffect(() => {
     if (!watching) return undefined;
@@ -470,7 +516,10 @@ export function MergeRequestSection({
   // the open release that needs a person's approval; that of DFXswiss/agent is given in the page's production release
   const release = ready !== null && ready.state === 'open' && needsApproval(ready) ? ready : null;
   const elsewhere = release !== null && release.repo.toLowerCase() === RELEASE_REPOSITORY.toLowerCase();
-  const shownTree = ready !== null && ready.state === 'open' && tree.kind === 'ready' ? tree.value : null;
+  // a tree of another head or base than the target's says nothing of it: its own is on its way, or its read failed
+  const ofTarget = ready !== null && tree !== null && tree.headSha === ready.headSha && tree.base === ready.base;
+  const shownTree = ready !== null && ready.state === 'open' && ofTarget ? tree : null;
+  const noTree = ready !== null && ready.state === 'open' && shownTree === null;
   // while the hub waits for the conditions, their answer comes first; a merge on its way or ended says so first
   const treeLeads = ready !== null && shownTree !== null && lineOf(ready, current) === 'waits';
   const said = ready !== null && current !== null && lineOf(ready, current) === current.state;
@@ -520,17 +569,17 @@ export function MergeRequestSection({
               line={treeLeads ? <StateLine target={ready} request={current} /> : null}
             />
           )}
-          {ready.state === 'open' && tree.kind === 'loading' && (
+          {noTree && treeFailed === null && (
             <p role="status" className="m-0 text-sm text-gray-600" data-testid="merge.conditions.loading">
               {t('merge.tree.loading')}
             </p>
           )}
-          {ready.state === 'open' && tree.kind === 'failed' && (
+          {noTree && treeFailed !== null && (
             <div
               role="alert"
               className="flex flex-col gap-2"
               data-testid="merge.conditions.failed"
-              data-code={tree.code}
+              data-code={treeFailed}
             >
               <p className="m-0 text-sm text-red-800">{t('merge.tree.failed')}</p>
               <button

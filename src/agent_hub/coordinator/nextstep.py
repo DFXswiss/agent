@@ -13,19 +13,21 @@ nobody works on is ordered again is the machine's (`machine.again_at`, ADR-3364;
 1. `running` or `waiting`: the hub merges it now, or has its merge in the queue;
 2. `owner`: only the owner's merge is missing - the hub's decision for exactly this head and state says so (an author
    who is no admin, a rule of `mergepolicy.contract.BY_A_PERSON`), or a finished release pull request goes into `main`;
-   also, after 3 to 5, a head the machine says only a person can go on with (`person_merge`): a finished one (ADR-3371),
-   or one in a fork whose light checks still have no run when the machine's wait for them ends (ADR-1417);
+   also, after 3 to 5, a finished head the machine says only a person can go on with (`person_merge`, ADR-3371);
    none of it of a superseded one (`Pull.superseded`), which waits for its end and for no merge;
 3. `running`: an operation (a test run first), a review, another subagent or the main session of the task works on it;
+   beside a review a limit refused only a review is such work, the rest waits with it (`_working`);
 4. `ordered`: the hub ordered a job, and either the device has not confirmed it within `DELIVERY_BOUND` yet, or the
    session has not begun its turn within `DELIVERY_BOUND` after the delivery;
 5. `waiting`: the machine waits for a named event (`_wait`), also for the end of work that it counts for the pull
-   request though it cannot tie it to one, or ties it to another: that work may be for the delivered job (`Around`);
+   request though no head it wrote ties it there, such as a subagent started for the delivered job (`Around`);
 6. `waiting` for the checks or for GitHub: nothing else is known to happen, nothing of the work is missing, and the
    checks of the head run or GitHub computes its merge state (`Pull.awaits`) - also where the machine does not lead it;
 7. `idle`: none of these holds, so nothing works on it, or its finished head waits for a person
-   (`agent_hub.personwaits`), which holds none of the jobs before (ADR-3398). The step says what is missing. An order
-   or a wait whose time ran out is `idle` as well, never shown as if it still held.
+   (`agent_hub.personwaits`), which holds none of the jobs before (ADR-3398), or only a person can go on with its head
+   in a fork, whose light checks still have no run when the machine's wait for them ends (`person_merge`, ADR-1417).
+   The step says what is missing. An order or a wait whose time ran out is `idle` as well, never shown as if it still
+   held.
 
 A pull request the machine leads whose decision failed several times in a row (`failing`) is `idle` with `step_failed`
 after 1 to 3: its kept state is old, so nothing of it is shown as what happens next. `unknown` then names the class of
@@ -57,9 +59,12 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import personwaits
+from agent_hub.automerge import review_columns
 from agent_hub.crypto.encoding import format_time
 from agent_hub.mergepolicy.contract import BY_A_PERSON
+from agent_hub.pulls import review_source
 from agent_hub.pulls.shown import Facts
+from agent_hub.records.lists import DECIDING
 from agent_hub.supervision.rules import DELIVERY_BOUND
 
 from . import failing, hubleads, machine, store
@@ -120,6 +125,19 @@ STEPS = (
     "silent",
     "person_merge",
     "earlier_open",
+    "heavy_queue",
+    "base_red",
+    "rounds_pause",
+    "session_asked",
+    "review_waits_device",
+    "review_refused",
+    # why a job no session got yet waits (`machine.JOB_REASONS`)
+    "parked",
+    "session_busy",
+    "session_paused",
+    "session_updating",
+    "session_offline",
+    "no_device",
     # the reader's reasons (`reads.READ_REASONS`)
     "read_throttled",
     "read_failed",
@@ -129,7 +147,9 @@ STEPS = (
     *OWN,
 )
 """Every word of `step`, as the contract lists them. Written out on purpose: a word the machine gets later is `unknown`
-here until it is added to this list, the contract and the client's texts, and never an answer outside the contract."""
+here until it is added to this list, the contract and the client's texts, and never an answer outside the contract. A
+page loaded before knows no word added here, so it is answered as `unknown` with its word
+(`agent_hub.pulls.every.LATER_STEPS`)."""
 MAIN = "main"
 
 JOB_BOUNDS: Mapping[str, timedelta] = {
@@ -150,7 +170,9 @@ READING = frozenset({"not_read_yet", "read_failed", "read_throttled"})
 RESTS = frozenset({machine.NO_CHANGE_YET, machine.CHECKS_HELD, machine.TURN_OPEN, machine.SILENT})
 """The reasons nobody works behind: a draft without a change, checks that turn green by nothing, a turn that ended since
 the machine's last pass, and no reason at all."""
-_JOB_REASONS = frozenset({None, *machine._BY_STEP.values(), machine.WORK_RUNNING}) - {
+_JOB_REASONS = frozenset(
+    {None, *machine._BY_STEP.values(), machine.WORK_RUNNING, machine.REVIEW_WAITS_DEVICE, machine.PERSON_ASKED}
+) - {
     machine.READY_PENDING,
     machine.RERUN_PENDING,
 }
@@ -187,6 +209,11 @@ class Around:
     """Until when work that ended still holds such a job."""
     quiet: datetime | None = None
     """The newest state change of the task's work that counts for the pull request (`store.Work.quiet_since`)."""
+    lost: datetime | None = None
+    """From when the delivered job counts as lost with its session (`store.Work.lost_at`): nothing works on it."""
+    bound: datetime | None = None
+    """Until when `live` counts at the latest where it may as well be for another job (`store.Touches.may_fix`); None
+    where some of the running work is surely for this one."""
 
     @property
     def ended(self) -> datetime | None:
@@ -218,6 +245,10 @@ class Session:
     moved: datetime | None = None
     began: datetime | None = None
     """When the hub received its newest `working` transition."""
+    waits: bool = False
+    """It waits for a device (`store.Subagent.waits`)."""
+    worked: datetime | None = None
+    """When it began to work (`store.Subagent.worked`, `store.first_worked`)."""
     lane: bool = False
     """A review started it (`store.Subagent.lane`)."""
 
@@ -282,6 +313,10 @@ class Next:
     id: UUID | None = None
     since: datetime | None = None
     until: datetime | None = None
+    place: int | None = None
+    """The place in the queue for the heavy runs of the task (`machine.State.queue_place`), only with that step."""
+    repeats: tuple[str, int] | None = None
+    """What repeats without an end on the head, and how often (`Kept.repeats`); the field is left out without one."""
     error: str | None = None
     """The class of the error of `step_failed`."""
 
@@ -305,6 +340,8 @@ class Next:
             "since": None if self.since is None else format_time(self.since),
             "until": None if self.until is None else format_time(self.until),
             "overdue": self.overdue(now),
+            **({} if self.place is None else {"place": self.place}),
+            **({} if self.repeats is None else {"repeats": {"reason": self.repeats[0], "count": self.repeats[1]}}),
         }
 
 
@@ -341,7 +378,7 @@ class Kept:
         """A review that runs already holds the first job of its run (`machine._review_running`), also the one of Review
         2 in the step of Review 1, whose job is still kept (`machine.State.held_run`); any other review step with a job
         waits for the result of that job, with the same reason while the hub leads (`machine._BY_STEP`)."""
-        if self.reason != machine.REVIEW_RUNNING:
+        if self.reason not in (machine.REVIEW_RUNNING, machine.REVIEW_WAITS_DEVICE):
             return False
         return self.value.get("held_run") is not None or self.step not in REVIEWS or self.order is None
 
@@ -367,6 +404,11 @@ class Kept:
         return _at(self.value.get("wait_until"))
 
     @property
+    def place(self) -> int | None:
+        found = self.value.get("queue_place")
+        return found if type(found) is int and found > 0 else None
+
+    @property
     def endless(self) -> bool:
         """The machine says that no time ends its wait (`machine.State.endless`): `derive` shows none for any reason."""
         return self.value.get("endless") is True
@@ -374,6 +416,12 @@ class Kept:
     @property
     def delivered(self) -> datetime | None:
         return None if self.order is None else _at(self.order.get("delivered_at"))
+
+    @property
+    def untaken(self) -> str | None:
+        """Why the hub cannot replace the session that does not take the job yet (`machine.Order.held`)."""
+        found = None if self.order is None or self.delivered is not None else self.order.get("held")
+        return None if found is None else str(found)
 
     @property
     def rests(self) -> bool:
@@ -411,6 +459,23 @@ class Kept:
         return found if isinstance(found, int) else 0
 
     @property
+    def offered_again(self) -> bool:
+        """The machine offers the job again at once when it is lost with its session (`machine._interrupted`)."""
+        found = None if self.order is None else self.order.get("reoffered")
+        return self.kind in machine.REOFFER_KINDS and (found if isinstance(found, int) else 0) < machine.REOFFERS
+
+    @property
+    def repeats(self) -> tuple[str, int] | None:
+        """What the machine says repeats without an end, and how often (`machine.State.repeats`,
+        `machine.State.repeated`); None for a word this module does not know."""
+        reason = self.value.get("repeats")
+        if not self.hub or reason not in machine.REPEATS:
+            return None
+        rounds = self.value.get("total", self.value.get("rounds"))
+        count = self.rested if reason == machine.JOB_AGAIN else rounds
+        return (str(reason), count) if isinstance(count, int) else None
+
+    @property
     def began(self) -> datetime | None:
         """When the wait of the step began (`machine._began`)."""
         order = self.order
@@ -430,9 +495,14 @@ def _owners(pull: Pull) -> bool:
 def _working(live: Live, kept: Kept | None) -> Next:
     """Somebody works on it: the machine's step where the state is of this head, with the machine's bound of it. While
     the machine waits for a re-run, with or without a job of the step, it acts again after that wait (`_rerun`), whoever
-    works."""
+    works. Where a limit refused the review subagent no review runs: an operation or a session that still works on the
+    pull request is not that review, and the machine's own wait is shown (`machine.REVIEW_REFUSED`)."""
     if kept is None or kept.step in (machine.START, machine.CLOSED):
         return Next(RUNNING, WORK, live.by, live.id, live.since)
+    if kept.reason == machine.REVIEW_WAITS_DEVICE and live.by == REVIEW:
+        return Next(WAITING, kept.reason, live.by, live.id, live.since)
+    if kept.reason == machine.REVIEW_REFUSED and live.by != REVIEW:
+        return _event(kept, kept.reason)
     rerun = _rerun(kept).until if kept.reason == machine.RERUN_PENDING else None
     if kept.job is not None:
         until = rerun if kept.reason == machine.RERUN_PENDING else _bound(kept)
@@ -471,7 +541,9 @@ def _bound(kept: Kept, *, worked: bool = True) -> datetime | None:
 def _ordered(kept: Kept, session: Session | None, main: Session | None, now: datetime) -> Next | None:
     """The job of the kept state while it is on its way (module docstring, 4); None without one, or once its session
     began its turn, ended or had `DELIVERY_BOUND` to begin it (`store._running`). A job that waits for the end of the
-    turn of the main session `main` (`machine.Order.parked`, ADR-3486) is a wait for that session. A kept job beside a
+    turn of the main session `main` (`machine.Order.parked`, ADR-3486) is a wait for that session, and the time of its
+    delivery begins with that end (`machine.Order.offered`, ADR-4700 point 6), as in `machine.retold`. One the session
+    does not take while the hub cannot replace it yet is a wait for what holds it (`Kept.untaken`). A kept job beside a
     first review job that is held (`Kept.held`) is done. A job stale facts hide (`machine.State.hidden_since`) is not on
     its way: the machine waits for the reader and names that reason (`_wait`)."""
     order = kept.order
@@ -479,9 +551,12 @@ def _ordered(kept: Kept, session: Session | None, main: Session | None, now: dat
         return None
     kind, at, delivered = str(order.get("kind")), _at(order.get("at")), kept.delivered
     if delivered is None:
-        if order.get("parked") is True and main is not None and main.runs:
-            return Next(WAITING, machine.OTHER_JOB, SESSION, main.id, at)
-        return Next(ORDERED, kind, HUB, None, at, _after(at, DELIVERY_BOUND))
+        at = _at(order.get("offered")) or at
+        turn = main if order.get("parked") is True and main is not None and main.runs else None
+        reason = kept.untaken if turn is None else machine.PARKED
+        if reason is None:
+            return Next(ORDERED, kind, HUB, None, at, _after(at, DELIVERY_BOUND))
+        return Next(WAITING, reason, HUB if turn is None else SESSION, None if turn is None else turn.id, at)
     if session is None or session.state in ("stopped", "failed") or now - delivered >= DELIVERY_BOUND:
         return None
     if session.began is not None and store.in_ms(session.began) > delivered:  # the kept state has milliseconds
@@ -545,14 +620,21 @@ def _finished(kept: Kept, reason: str | None, around: Around) -> Next:
 def _resting(kept: Kept, around: Around) -> Next:
     """The delivered fix, conflict or ask job of the step while no work is tied to the pull request: it waits for work
     that may be for it or for a check run, at the latest until the machine orders it again whatever still counts, else
-    nothing works on it until then (`machine._rested`)."""
+    nothing works on it until then (`machine._rested`). Work that may as well be for another job holds it only until its
+    own bound (`Around.bound`), after which it comes again as soon as its growing time passed. One lost with its session
+    waits for a check run alone (`machine._interrupted`)."""
     began = kept.began
+    if around.lost is not None and kept.offered_again and not around.checking:
+        return Next(IDLE, kept.job, since=began, until=around.lost)
     latest = _after(began, machine.CHECKS_WAIT)
+    again = None if began is None else machine.again_at(began, kept.rested, around.ends, around.until)
     if around.live is not None:
-        return Next(WAITING, machine.WORK_RUNNING, around.live.by, around.live.id, around.live.since, latest)
+        until = latest
+        if latest is not None and again is not None and around.bound is not None and not around.checking:
+            until = min(latest, max(around.bound, again))
+        return Next(WAITING, machine.WORK_RUNNING, around.live.by, around.live.id, around.live.since, until)
     if around.checking:
         return Next(WAITING, machine.CHECKS_PENDING, CHECKS, None, None, latest)
-    again = None if began is None else machine.again_at(began, kept.rested, around.ends, around.until)
     return Next(IDLE, kept.job, since=began, until=again)
 
 
@@ -564,8 +646,10 @@ def _unworked(kept: Kept, reason: str | None, around: Around) -> Next:
         return Next(WAITING, reason or machine.WORK_RUNNING, live.by, live.id, live.since, _bound(kept))
     if kept.job is not None:
         began, until = kept.began, _bound(kept, worked=False)
-        if kept.until is None and kept.reviews and began is not None:
-            until = machine.review_again_at(began, around.quiet)
+        if around.lost is not None and kept.reviews:
+            until = around.lost
+        elif kept.until is None and kept.reviews and began is not None:
+            until = machine.review_again_at(began, around.quiet, kept.rested)
         return Next(IDLE, kept.job, since=began, until=until)
     step = reason or (NOT_SEEN if kept.step in machine.STEPS else kept.step)
     return Next(IDLE, step, since=kept.since, until=_bound(kept))
@@ -587,13 +671,19 @@ def _event(kept: Kept, reason: str | None) -> Next:
         machine.MERGE_PENDING: (HUB, kept.since, None),
         machine.OTHER_JOB: (HUB, kept.since, None),
         machine.EARLIER_OPEN: (HUB, kept.since, None),
+        machine.HEAVY_QUEUE: (HUB, _at(kept.value.get("queued_since")) or kept.since, None),
+        machine.BASE_RED: (HUB, _at(kept.value.get("base_since")) or kept.since, machine.CHECKS_WAIT),
+        # the machine names the end of these two itself (`Kept.until`)
+        machine.ROUNDS_PAUSE: (HUB, _at(kept.value.get("arrived")) or kept.since, machine.FIX_WAIT),
+        machine.REVIEW_REFUSED: (HUB, began, machine.FIX_WAIT),
         **dict.fromkeys(READING, (HUB, None, None)),
     }
     if reason not in waits:
         # a reason that lasts, or one this module does not know; in `checks` the machine asks after its own time
         return Next(IDLE, reason, since=kept.since, until=kept.until)
     by, since, bound = waits[reason]
-    return Next(WAITING, reason, by, None, since, kept.until or _after(since, bound))
+    place = kept.place if reason == machine.HEAVY_QUEUE else None
+    return Next(WAITING, reason, by, None, since, kept.until or _after(since, bound), place)
 
 
 def _started(kept: Kept) -> Next:
@@ -613,7 +703,10 @@ def _merging(pull: Pull) -> Next | None:
 
 
 def _unled(pull: Pull) -> Next | None:
-    """What a pull request the machine does not lead lacks, None for one it leads. Its wait for a person holds only a
+    """What a pull request the machine does not lead lacks, None for one it leads. A release whose merge the hub left
+    to somebody else is named as such first, whoever leads it: into `main` it is the owner's and never comes here
+    (`_owners`), into another branch an agent merges it, and a superseded one waits for no merge. A wait for a person
+    holds only a
     finished head, as it does where the machine leads (ADR-3398): with a defect, a missing review or a red check it is
     the work that is missing, not the person (defect 8 of ADR-1516 section 13), and while checks run it waits for
     them."""
@@ -642,7 +735,7 @@ _NOBODY = frozenset(
     }
 )
 """The steps that only say that nothing is known to happen. Every other idle step names what is missing: a job, a
-person, or checks nobody started."""
+person, or at least one required light workflow that still has no run."""
 
 
 def _awaited(pull: Pull, found: Next, now: datetime) -> Next:
@@ -695,6 +788,9 @@ def derive(
     kept = None if state is None else Kept(state, pull.hub)
     current = kept is not None and kept.value.get("head") == pull.head
     merging = _merging(pull)
+    if kept is not None and current and kept.untaken is not None and live is not None and main is not None:
+        # the session that does not take the job, for example in a turn that hangs, is no work on it
+        live = None if live.id == main.id else live
     if merging is None and live is not None:
         works = _working(live, kept if current else None)
         return replace(works, until=None) if current and kept is not None and kept.endless else works
@@ -719,40 +815,58 @@ def derive(
 
 
 BY_PERSON = frozenset({machine.PERSON_WAIT, machine.PERSON_ASKED, machine.PERSON_MERGE})
-"""The steps only a person ends."""
+"""The steps only a person ends; `person_asked` stands in states of before ADR-4700 only (`machine.SESSION_ASKED`)."""
 MERGING = frozenset({MERGE, MERGE_QUEUED, machine.MERGE_PENDING, machine.READY_PENDING})
 """The steps of the merge itself, and the Ready before it."""
+HELD_BY_PERSON = frozenset(
+    {
+        "frozen",
+        "assessor_unavailable",
+        "criteria_missing",
+        "executor_unavailable",
+        "paths_protected",
+        "fork",
+        "base_not_allowed",
+        "rules_not_released",
+        "waits_for_person",
+    }
+)
+"""The conditions of the hub's merge (`agent_hub.mergepolicy.tree.FOUND`) that never end by what the hub does: a member
+ends the freeze, an admin opens the hub's gates and gives its executor back its access, and a head the hub never merges
+by itself is merged or released by a person (`agent_hub.mergepolicy.contract.BY_A_PERSON`) or waits for one."""
 
 
-def actor(work: Json, *, ready: bool, release: bool, task: bool, held: bool = False) -> str:
+def actor(work: Json, *, ready: bool, release: bool, task: bool, held: str | None = None) -> str:
     """Who acts next, one of `agent_hub.pulls.shown.NEXT`: read off the full field `work` of the pull request, so the
-    two never contradict each other. Only where `work` names nobody it takes facts `work` does not say: whether the
-    pull request is `ready`, whether only a condition of the hub's merge holds it (`held`,
-    `agent_hub.pulls.shown.Facts.hold`) and whether a task is responsible. The first that holds:
+    two never contradict each other. Only where `work` names nobody, or only the hub, it takes facts `work` does not
+    say: whether the pull request is `ready`, which condition of the hub's merge alone holds it (`held`, what the hub
+    found, `agent_hub.pulls.shown.Facts.hold`) and whether a task is responsible. The first that holds:
 
     1. `release`: a release pull request, merged by an agent into `staging` and by a person into `main`;
     2. `person`: the owner's merge, or a step only a person ends (`BY_PERSON`);
-    3. `merge`: its merge is queued, runs or is due (`MERGING`); the merge of a held one is not due, the hub has it;
+    3. `merge`: its merge is queued, runs or is due (`MERGING`); the merge of a held one is not due;
     4. `session`: a session, a review, an operation or a test run has the step;
     5. `ci`: its checks or GitHub have it;
-    6. `hub`: the hub has it, for example the auto-fix of a conflict, a job on its way or the read of a new head, or its
+    6. `person`: only a condition holds it that the hub cannot end (`HELD_BY_PERSON`), whatever step the hub has;
+    7. `hub`: the hub has it, for example the auto-fix of a conflict, a job on its way or the read of a new head, or its
        own decision fails (`step_failed`), which it tries again with every pass;
-    7. nobody has it: `merge` of a ready one, `hub` of a held one, `session` where the responsible task has the work,
+    8. nobody has it: `merge` of a ready one, `hub` of a held one, `session` where the responsible task has the work,
        else `author`."""
     step, by = work["step"], None if work["by"] is None else work["by"]["kind"]
     if release:
         return "release"
     if work["kind"] == OWNER or step in BY_PERSON:
         return "person"
-    if step in MERGING and not (held and step == machine.MERGE_PENDING):
+    if step in MERGING and not (held is not None and step == machine.MERGE_PENDING):
         return "merge"
     if by is None and step == STEP_FAILED:
         by = HUB
+    if held in HELD_BY_PERSON and by in (None, HUB):
+        return "person"
     if by is not None:
         return {CHECKS: "ci", GITHUB: "ci", HUB: "hub"}.get(by, "session")
-    if ready or held:
-        return "merge" if ready else "hub"
-    return "session" if task and step != NO_TASK else "author"
+    nobody = "session" if task and step != NO_TASK else "author"
+    return "merge" if ready else "hub" if held is not None else nobody
 
 
 # ---------------------------------------------------------------------------------------------------- the statements
@@ -807,12 +921,16 @@ _OPERATIONS = (
 `operation_task_running` serves it: a task keeps thousands of ended ones. Of the tasks with a delivered job also
 those that ended within `DELIVERY_BOUND` (`store._WORK`), among the ones requested since `began`, by the index
 `operation_task`."""
-_OF_SESSION = "x.task_id, x.id, x.depth, x.state, x.created_at, x.agent_profile, x.parent_session_id"
+_OF_SESSION = (
+    "x.task_id, x.id, x.depth, x.state, x.created_at, x.agent_profile, x.parent_session_id, x.device_id,"
+    " x.first_working_at"
+)
 _SESSIONS = (
     "SELECT s.task_id, s.id, s.depth = 0, s.state, s.created_at,"
     " coalesce(s.agent_profile ->> 'name' = 'review', false),"
     " (SELECT t.at FROM hub.session_transition t WHERE t.session_id = s.id ORDER BY t.seq DESC LIMIT 1),"
     " (SELECT max(t.received_at) FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working'),"
+    " s.state = 'requested' AND s.device_id IS NULL, s.first_working_at,"
     " CASE WHEN s.depth > 1 AND s.agent_profile ->> 'name' = 'review' THEN coalesce((SELECT p.agent_profile ->> 'name'"
     " = 'review' FROM hub.session p WHERE p.id = s.parent_session_id), false) ELSE false END"
     f" FROM (SELECT {_OF_SESSION} FROM unnest(%(tasks)s::uuid[]) AS k(task) JOIN hub.session x ON x.task_id = k.task"
@@ -823,10 +941,11 @@ _SESSIONS = (
     " AND x.id <> ALL(%(named)s::uuid[]) AND (x.depth = 0 OR x.active_at >= %(moved)s)) s"
 )
 """The sessions of the tasks that run, through the partial index `session_task_live`, and those a job or an operation
-names, by their key; each with its newest state change and its newest `working` one. Of the tasks with a delivered
-job also the main sessions and the subagents that moved within `machine.FIX_WAIT`, the longest an end holds such a
-job. The last column is `store.Subagent.lane`: the review that started one may rest and be no row here, so its profile
-is read by its key, and only for a review below another subagent."""
+names, by their key; each with its newest state change, its newest `working` one, whether it waits for a device and
+when it began to work, as the machine reads them (`store._SUBAGENTS`). Of the tasks with a delivered job also the main
+sessions and the subagents that moved within `machine.FIX_WAIT`, the longest an end holds such a job. The last column
+is `store.Subagent.lane`: the review that started one may rest and be no row here, so its profile is read by its key,
+and only for a review below another subagent."""
 _LINKS = (
     "SELECT k.task, w.* FROM unnest(%(tasks)s::uuid[]) AS k(task) CROSS JOIN LATERAL ("
     + store.LINKS.format(task="k.task", roles="%(roles)s")
@@ -840,7 +959,17 @@ _CHECKS = (
 )
 """Whether a check run of the head runs and when the newest one ended (`store.checking`), of the pull requests whose
 job may rest and of the finished ones."""
-STATEMENTS = (_LEADS, _STATES, _OPERATIONS, _SESSIONS, _LINKS, _CHECKS)
+_REVIEWED = {
+    records: f"SELECT p.id, (SELECT max(v.at) {review_source.HEAD_ROWS} AND v.run = 1 AND {review_source.row(records)}"
+    + (f" AND (SELECT {DECIDING} FROM hub.pull_record x WHERE x.id = v.record_id)" if records else "")
+    + ") FROM hub.core_pull p WHERE p.id = ANY(%(ids)s)"
+    for records in (False, True)
+}
+"""When the head of each pull request got the result of its Review 1, as the machine reads it (`store._REVIEWS`), by the
+switch `records_decide` and by the index `core_review_number`. A Review 1 that only the carry of the visual baselines
+keeps for the head (`review_columns.CARRIED_REVIEWS`) has no time here: a review that runs on beside it is then shown as
+the one the job waits for, as before."""
+STATEMENTS = (_LEADS, _STATES, _OPERATIONS, _SESSIONS, _LINKS, _CHECKS, *_REVIEWED.values())
 Operation = tuple[UUID, datetime, datetime | None, str, UUID, datetime]
 """An operation as `store.attributed` takes it - its session, when it was requested, when it ended, its type and its
 ID - and when it started."""
@@ -848,7 +977,7 @@ Link = tuple[UUID | None, str, int, datetime]
 """A link of a session: the session, the repository, the number and its time."""
 Work = tuple[str | None, Live, bool]
 """Running work of a task: the pull request it is tied to (None: the hub cannot tell), and whether it is that of a
-review (`store.Subagent.reviews`), which never holds another pull request's job (`store._may_work`)."""
+review (`store.Subagent.reviews`), which never holds another pull request's job."""
 
 
 def _worker(item: store.Item) -> Live:
@@ -881,7 +1010,15 @@ class Task:
     ) -> Task:
         """The task with its work: `written` the links of what its sessions wrote, `links` of what they read."""
         subagents = {
-            session.id: store.Subagent(session.created_at, session.runs, session.reviews, session.moved, session.lane)
+            session.id: store.Subagent(
+                session.created_at,
+                session.runs,
+                session.reviews,
+                session.moved,
+                waits=session.waits,
+                worked=session.worked,
+                lane=session.lane,
+            )
             for session in sessions.values()
             if not session.main
         }
@@ -906,10 +1043,11 @@ class Task:
 
     def failure(self, key: str, state: Json | None) -> failing.Shown | None:
         """Why the machine's decision of the pull request `key` with the kept `state` fails: its own failure, that of
-        its hand-back, or that of the whole decision of the task (`failing`, `store.failed`)."""
-        own = [name for name, value in self.others.items() if value is state and name.startswith(store.HANDED)]
-        backs = (*own, store.HANDED) if own else ()
-        return failing.shown(self.state.get(failing.FAILED), (key, *backs, failing.SHARED))
+        its hand-back, or that of the whole decision of the task (`failing`, `store.failed`). A `state` kept under a
+        malformed key (`store.pull_of`) fails under that key."""
+        own = [name for name, value in self.others.items() if value is state]
+        backs = (store.HANDED,) if any(name.startswith(store.HANDED) for name in own) else ()
+        return failing.shown(self.state.get(failing.FAILED), (key, *own, *backs, failing.SHARED))
 
     def main(self) -> Session | None:
         """The task's main session while it runs."""
@@ -923,10 +1061,17 @@ class Task:
         return None if found is None else (found.id, found.state, None, found.moved)
 
     def counted(
-        self, kept: Kept | None, key: str, lives: Sequence[Work], checks: tuple[bool, datetime | None]
+        self,
+        kept: Kept | None,
+        key: str,
+        lives: Sequence[Work],
+        checks: tuple[bool, datetime | None],
+        *,
+        reviewed: datetime | None = None,
     ) -> Around:
         """The work the machine counts for the pull request `key` in its state `kept`: the one review that holds a first
-        job (`holder`), all of the task (`everywhere`), else what `around` names."""
+        job (`holder`), all of the task (`everywhere`), else what `around` names, with the time `reviewed` of the result
+        of its Review 1."""
         if kept is None:
             return self.around(key, False, lives, checks)
         if kept.held:
@@ -934,7 +1079,7 @@ class Task:
             return Around(None if holder is None else holder[1], checks[0])
         if kept.whole:
             return self.everywhere(lives, checks[0])
-        return self.around(key, kept.rests, lives, checks, reviews=kept.reviews)
+        return self.around(key, kept.rests, lives, checks, reviews=kept.reviews, reviewed=reviewed)
 
     def everywhere(self, lives: Sequence[Work], checking: bool) -> Around:
         """The work of the whole task, whatever pull request it is on, as the machine counts it for a step where the
@@ -972,8 +1117,10 @@ class Task:
     def tied(self, kept: Kept | None, key: str, lives: Sequence[Work]) -> Live | None:
         """The most telling running work tied to the pull request `key`. While a review holds its first job
         (`holder`), that one or none: nothing else is what the machine waits for. Once it ended, until the machine's
-        next pass, other work is `beside` it."""
-        here, held = {key, *([None] if self.alone() else [])}, kept is not None and kept.held
+        next pass, other work is `beside` it. Work the hub can tie to no pull request does not hold a job that comes
+        again when nobody works on it (`Kept.rests`), so it is not named there (`around`)."""
+        untied = self.alone() and not (kept is not None and kept.rests)
+        here, held = {key, *([None] if untied else [])}, kept is not None and kept.held
         holder = self.holder(kept, key) if kept is not None and held else None
         if holder is not None:
             return holder[1] if holder[0] in here else None
@@ -1002,6 +1149,11 @@ class Task:
         found.sort(key=lambda entry: entry[1], reverse=True)
         return [work for _rank, _at, work in sorted(found, key=lambda entry: entry[0])]
 
+    def since_review_1(self, lives: Sequence[Work], reviewed: datetime) -> list[Work]:
+        """`lives` without the reviews created until the result of Review 1 came (`reviewed`): while the machine waits
+        for a delivered Review 2, one of them that runs on is not that review (`machine._of_run`)."""
+        return [work for work in lives if work[1].by != REVIEW or self.sessions[work[1].id].created_at > reviewed]
+
     def around(
         self,
         key: str,
@@ -1010,23 +1162,37 @@ class Task:
         checks: tuple[bool, datetime | None],
         *,
         reviews: bool = False,
+        reviewed: datetime | None = None,
     ) -> Around:
         """The work the machine counts for the pull request `key` though it ties it to none, and, for a job that comes
-        again when nobody works on it (`rests`), the work tied to another one that may be for it and the ends the
-        machine counts from (`store.work_on`); `checks` whether a check run of its head runs and the newest end. For a
+        again when nobody works on it (`rests`), only the work that job began and the ends the machine counts from
+        (`store.work_on`); `checks` whether a check run of its head runs and the newest end. For a
         delivered review job (`reviews`) the task's running turn, which the machine waits for before it orders it
-        again, and the newest end it counts from (`machine._run_ended`)."""
+        again, and the newest end it counts from (`machine._run_ended`); `reviewed` is the time of the result of the
+        head's Review 1, before which no Review 2 was created (`store._lost`)."""
         untied = next((live for pull, live, _reviewer in lives if pull is None), None)
         if not (rests or reviews) or self.working is None:
             return Around(untied, checks[0], tuple(at for at in checks[1:] if at is not None))
-        work = store.work_on(self.working, key, self.newest())
-        if untied is None and ((rests and work.may_work) or self.main() is not None):
-            untied = next((live for _pull, live, reviewer in lives if not reviewer), None)
+        main = self.newest()
+        worked = None if main is None else self.sessions[main[0]].worked
+        work = store.work_on(self.working, key, main, worked, reviewed)
+        if work.lost_at is not None:  # what else the task works on holds nothing (`machine.Facts.lost`)
+            operated = _after(work.operated_at, DELIVERY_BOUND)
+            return Around(None, checks[0], (work.rested_since, checks[1]), operated, work.quiet_since, work.lost_at)
         if reviews:
+            if untied is None and self.main() is not None:
+                untied = next((live for _pull, live, reviewer in lives if not reviewer), None)
             return Around(untied, checks[0], quiet=work.quiet_since)
+        began = {item.id: self.working.touches.may_fix(item.session, key) for item in self.working.fixing(key)}
+        if main is not None and self.working.turned(key, main):
+            began[main[0]] = None
+        bounds = [began[live.id] for _pull, live, _reviewer in lives if live.id in began]
+        unsure = [at for at in bounds if at is not None]  # work that may as well be for another job
+        bound = max(unsure) if unsure and len(unsure) == len(bounds) else None
+        live = next((live for _pull, live, _reviewer in lives if live.id in began), None)
         operated = _after(work.operated_at, DELIVERY_BOUND)
         until = max((at for at in (operated, work.may_until) if at is not None), default=None)
-        return Around(untied, checks[0], (work.quiet_since, checks[1]), until, work.quiet_since)
+        return Around(live, checks[0], (work.rested_since, checks[1]), until, work.quiet_since, bound=bound)
 
     def alone(self) -> bool:
         """The hub knows one open pull request of the task at most, so work it can tie to none is that one's."""
@@ -1108,6 +1274,14 @@ def _checks(connection: Connection, pulls: Sequence[UUID]) -> dict[UUID, tuple[b
     return {ident: (running, ended) for ident, running, ended in rows}
 
 
+def _reviewed(connection: Connection, pulls: Sequence[UUID]) -> dict[UUID, datetime | None]:
+    """When the heads of the pull requests got the result of their Review 1 (`_REVIEWED`)."""
+    if not pulls:
+        return {}
+    rows = connection.execute(_REVIEWED[review_columns.records()], {"ids": list(pulls)}).fetchall()
+    return {row[0]: row[1] for row in rows}
+
+
 @dataclass(frozen=True)
 class Shown:
     """The two answers of one pull request (module docstring)."""
@@ -1162,22 +1336,29 @@ def read(connection: Connection, pulls: Mapping[UUID, Facts], now: datetime) -> 
     states = {row[0]: tasks[row[6]].of(str(row[1]), int(row[2])) for row in rows if row[6] is not None}
     kept = {row[0]: Kept(value, bool(row[9])) for row in rows if (value := states.get(row[0])) is not None}
     checks = _checks(connection, sorted(ident for ident, state in kept.items() if state.checked))
+    # where the hub leads, a wait for a delivered Review 2 leaves out the Review 1 that is left over (`since_review_1`)
+    second = [ident for ident, state in kept.items() if state.hub and state.reviews and state.job == machine.REVIEW_2]
+    reviewed = _reviewed(connection, sorted(second))
     found: dict[UUID, Shown] = {}
     for row in rows:
         ident, repo, number, task_id, state = row[0], row[1], row[2], row[6], kept.get(row[0])
         pull = _pull(row, pulls[ident])
         live, given, main, around, failure = None, None, None, NOTHING, None
         if task_id is not None:
-            task, works = tasks[task_id], lives[task_id]
+            task, result = tasks[task_id], reviewed.get(ident)
+            works = lives[task_id] if result is None else task.since_review_1(lives[task_id], result)
             key, main = store.key_of(str(repo), int(number)), task.main()
             current = None if state is None or state.value.get("head") != row[3] else state
             live = task.tied(current, key, works)
             session = _named_sessions([] if state is None else [state.value])
             given = task.sessions.get(next(iter(session))) if session else None
-            around = task.counted(state, key, works, checks.get(ident, (False, None)))
+            around = task.counted(state, key, works, checks.get(ident, (False, None)), reviewed=result)
             failure = task.failure(key, None if state is None else state.value)
         machine_state = None if state is None else state.value
         work = derive(pull, machine_state, live, now, given=given, main=main, around=around, failure=failure)
+        led = state is not None and pull.leads and state.value.get("head") == pull.head
+        if state is not None and led and work.step != STEP_FAILED:  # of a decision that fails nothing kept is shown
+            work = replace(work, repeats=state.repeats)
         wgs = {wg for wg in (row[7], None if pull.request is None else row[14]) if wg is not None}
         found[ident] = _shown(wgs, pull, work, now)
     return found

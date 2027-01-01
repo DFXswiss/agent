@@ -84,6 +84,9 @@ def test_one_the_hub_cannot_read_is_shown_with_the_reason(
     assert row["work"]["step"] == step
     found = get(desk, counts_path(desk))
     assert (found["total"], found["uncounted"]) == (1, 0)
+    # it stands there for the platform's own pull requests alone: none of the repositories without a current count
+    assert [one["repo"] for one in found["repos"]] == [FREE]
+    assert get(desk, counts_path(desk) + "?show=uncounted")["repos"] == []
     answer = ask(desk, "states")
     assert names(answer["pulls"]) == [(FREE, 1)]
     assert [(one["repo"], one["reader"], one["read_error"]) for one in answer["repos"]] == [(FREE, reader, error)]
@@ -103,7 +106,7 @@ def test_the_page_of_one_person_and_an_age_holds_it(desk: Desk, seed: CoveredSee
     rows, total = every_row(desk, **scope)
     assert (names(rows), rows[0]["task"]["id"], total) == ([(FREE, 1)], task, 1)
     assert ask(desk, "open-counts", writer, form=every.FORM, **scope)["total"] == 1
-    chart = ask(desk, "open-history", writer, days="1", form=every.FORM, **{**scope, "person": "mine"})
+    chart = ask(desk, "open-history", writer, days="1", form=every.FORM_WG, **{**scope, "person": "mine"})
     assert chart["person"] == str(writer.id)
 
 

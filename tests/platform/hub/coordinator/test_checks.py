@@ -146,6 +146,8 @@ def test_a_plain_failure_is_re_run_once_below_the_third_attempt() -> None:
     assert found == {"stale": 0, "red": True, "checks": "failure", "rerun": [[50, 1], [60, 2]], "going": False}
     read.answers[RUNS] = {"workflow_runs": [workflow(50, 1, 3)]}
     assert triage(read, [run_(1)])["rerun"] == []  # the third attempt is left failed (ADR-692)
+    read.answers[RUNS] = {"workflow_runs": [workflow(50, 1), {**workflow(60, 2), "check_suite_id": None}]}
+    assert triage(read, [run_(1)])["rerun"] == [[50, 1]]  # a run GitHub names no suite of stops no other one's re-run
 
 
 def test_a_red_run_whose_workflow_run_is_still_going_waits_for_its_end() -> None:
@@ -186,6 +188,17 @@ def test_a_red_run_whose_workflow_run_is_still_going_waits_for_its_end() -> None
         ({notes(1): [], RUNS: {"workflow_runs": [workflow(50, 1), workflow(51, 1)]}}, [run_(1)], {}),
         ({notes(1): [], RUNS: {"workflow_runs": [{**workflow(50, 1), "id": "x"}]}}, [run_(1)], {}),
         ({notes(1): [], RUNS: {"workflow_runs": [{**workflow(50, 1), "run_attempt": 0}]}}, [run_(1)], {}),
+        # an ID out of form names no workflow run; red before, also for a suite out of form (`hubfacts.ODD_SUITE`)
+        ({notes(1): [], RUNS: {"workflow_runs": [{**workflow(50, 1), "id": True}]}}, [run_(1)], {}),
+        ({notes(1): [], RUNS: {"workflow_runs": [workflow(0, 1)]}}, [run_(1)], {}),
+        ({notes(1): [], RUNS: {"workflow_runs": [workflow(50, 0)]}}, [run_(1, suite=0)], {}),
+        ({notes(1): [], RUNS: {"workflow_runs": [workflow(2**63, 1)]}}, [run_(1)], {}),
+        # a suite out of form equals none of a check run (red before), and its run may be a second one of any suite
+        *(
+            ({notes(1): [], RUNS: {"workflow_runs": [*more, {**workflow(51, 1), **odd}]}}, [run_(1)], {})
+            for odd in ({"check_suite_id": True}, {"check_suite_id": 1.0})
+            for more in ([], [workflow(50, 1)])
+        ),
         ({notes(1): [], RUNS: GitHubAppError("unavailable", 502)}, [run_(1)], {}),
         # something else is red as well: the model has to look anyway
         ({notes(1): []}, [run_(1)], {"merge_runs": [run_(9, suite=None)]}),
@@ -330,6 +343,21 @@ def test_a_run_whose_annotations_fill_the_page_is_not_started_again(first: str, 
     assert ended() == {"time_limit": []}
     read.answers[notes(1)] = page[:-1]  # all of them were read
     assert ended() == named
+
+
+LIMIT = {"message": "The job has exceeded the maximum execution time of 20 minutes."}
+NEWER_RUN = {"message": "Canceling since a higher priority waiting request for 'x' exists"}
+
+
+@pytest.mark.parametrize("cancelled", [BY_A_PERSON, NEWER_RUN])
+@pytest.mark.parametrize("other", [LIMIT, {"message": LOST}])
+def test_a_cancelled_run_is_not_started_again_whatever_else_ended_it(
+    cancelled: dict[str, str], other: dict[str, str]
+) -> None:
+    """Red before for the time limit: it was asked first, so the cancellation beside it did not count."""
+    for page in ([cancelled, other], [other, cancelled]):
+        read = Answers({notes(1): page})
+        assert asyncio.run(checks.ended_outside(read, REPO, [run_(1, "cancelled")], VERDICTS)) == {"time_limit": []}
 
 
 def test_a_plain_failure_whose_annotations_fill_the_page_is_not_re_run() -> None:

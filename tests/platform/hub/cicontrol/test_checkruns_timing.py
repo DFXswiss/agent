@@ -5,9 +5,11 @@ Seeded beside it: a head of the hub's queue for each of the `PULLS` open and `CL
 `CHECKS` checks and `REPORTS` check runs of each name; the open ones are unsettled, one read takes `HEADS` of them, and
 each of their checks waits in the queue with a reason for each of `DEVICES` devices.
 The mirror holds every one of those check runs, `WAITING` entries of the light checks that wait for good, and `LEFT`
-check runs a device's controller left unfinished on heads that are over.
+check runs a device's controller left unfinished on heads that are over; the ledger holds `GAPS` lost deliveries,
+and `BACKLOG` stored ones wait for the projector.
 
-Measured, each call and never an average: the statements of `statuses` and of `checkruns` (their `STATEMENTS`)."""
+Measured, each call and never an average: the statements of `statuses` and of `checkruns` (their `STATEMENTS`), and
+those of the merge bases (`agent_hub.pulls.mergebase`) and of the download links (`store`)."""
 
 from __future__ import annotations
 
@@ -19,9 +21,11 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.cicontrol import checkruns, statuses
+from agent_hub.cicontrol import checkruns, statuses, store
 from agent_hub.dfx_app import ci_checks, display
+from agent_hub.ghmirror import cireports
 from agent_hub.prflow import checkrun, cistatus
+from agent_hub.pulls import mergebase
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.prflow.test_cistatus_timing import CLOSED, FULL_NAME, ORG, PULLS, SEEDED, SHA, _each_call, _seed
 from tests.platform.hub.quiet import quiet
@@ -30,7 +34,11 @@ HEADS = statuses.HEADS
 CHECKS, REPORTS = 2, 3
 WAITING = 50_000
 LEFT = 200
+GAPS = 20_000
+BACKLOG = 50_000
 DEVICES = 50
+PLACED = 200
+"""Checks placed on one device at once: far more than any device has cores for."""
 NAMES = ("agent/check-1", "agent/check-2", "agent/ci")
 HEAD_ID = "('01940000-0000-7000-8000-' || lpad(to_hex({}), 12, '0'))::uuid"
 CI_TABLES = (
@@ -40,6 +48,7 @@ CI_TABLES = (
     "hub.ci_report",
     "hub.core_check",
     "hub.gh_check_run",
+    "hub.gh_delivery_gap",
 )
 
 
@@ -119,6 +128,23 @@ def _controller(owner: psycopg.Connection[Any], repo: UUID, clock: FixedClock) -
         " n * 10 + k, %s FROM generate_series(1, %s::integer) AS n, generate_series(1, 3) AS k",
         (ORG, repo, list(NAMES), now, total),
     )
+    owner.execute(
+        "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
+        " repository_id) SELECT 'app:1', 'lost-' || n, 'check_run', 0, 'failed', %s::timestamptz - make_interval("
+        "secs => n - 1), %s, 70 FROM generate_series(1, %s::integer) AS n",
+        (now, now, GAPS),
+    )
+    owner.execute(
+        "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, repository, headers, body, size,"
+        " digest, received_at) SELECT n, 'waits-' || n, gen_random_uuid(), 'check_run', 'invented-org/other', '{}',"
+        " '\\x7b7d', 2, sha256('\\x7b7d'), %s FROM generate_series(1000001, 1000000 + %s::integer) AS n",
+        (now, BACKLOG),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_hook_health(hook, kind, created_at, updated_at, compared_at)"
+        " VALUES ('app:1', 'app', %s, %s, %s)",
+        (now, now, now),
+    )
 
 
 @pytest.mark.timing
@@ -175,10 +201,17 @@ def test_every_statement_of_the_reports_stays_within_100_ms(
     assert fetched(checkruns._LEFT, none) == []
     _each_call("no check run left", lambda: fetched(checkruns._LEFT, none))
 
-    lost = {"head": heads[0], "app": display.app()[0], "name": NAMES[0], "since": now - checkruns.SKEW}
-    assert fetched(checkruns._ADOPT, lost) == []
-    assert "gh_check_run_head" in plan(checkruns._ADOPT, lost)
-    _each_call("the check run of an unanswered creation", lambda: fetched(checkruns._ADOPT, lost))
+    # behind the projector wait far more deliveries than the statement looks at, and the ledger names lost ones
+    lost = {
+        "head": heads[0], "app": display.app()[0], "name": NAMES[0], "since": now - cireports.SKEW,
+        "phase": "completed", "conclusion": "failure",
+        "sha": writer.execute("SELECT head_sha FROM hub.ci_head WHERE id = %s", (heads[0],)).fetchall()[0][0],
+        **cireports.whole(now),
+    }  # fmt: skip
+    assert [tuple(row) for row in fetched(checkruns._FIND, lost)] == [(None, False, now)]
+    used = plan(checkruns._FIND, lost)
+    assert all(key in used for key in ("gh_check_run_head", "gh_delivery_gap_lost", "github_delivery_raw_pkey")), used
+    _each_call("the check run of an unanswered creation", lambda: fetched(checkruns._FIND, lost))
 
     counter = iter(range(REPORTS + 1, 10_000))
 
@@ -196,3 +229,47 @@ def test_every_statement_of_the_reports_stays_within_100_ms(
 
     _each_call("the three stores of a creation", reported)
     assert timed == {*statuses.STATEMENTS, *checkruns.STATEMENTS}
+
+
+@pytest.mark.timing
+def test_every_statement_of_the_merge_bases_and_links_stays_within_100_ms(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    """The same volume, where every open head lacks its merge base and all their checks wait; `PLACED` checks stand on
+    one device. The read of its orders is the one of `GET /v1/device/state`."""
+    repo = _seed(owner, clock)
+    device, now = UUID(int=1), clock()
+    with migrated_db.admin() as admin, admin.transaction():
+        _controller(admin, repo, clock)
+        admin.execute(
+            "UPDATE hub.ci_check c SET state = 'queued', duration_ms = NULL, ended_at = NULL FROM hub.ci_head h"
+            " WHERE h.id = c.head_id AND h.state = 'open'"
+        )
+        admin.execute(
+            "UPDATE hub.ci_placement SET state = 'placed', target_id = %s, placed_at = %s, memory_mib = 2048,"
+            " waits = NULL"
+            " WHERE id IN (SELECT id FROM hub.ci_placement ORDER BY id LIMIT %s)",
+            (device, now, PLACED),
+        )
+    quiet(migrated_db, *SEEDED, *CI_TABLES)
+
+    found = mergebase.due(writer, [repo])
+    assert len(found) == PULLS
+    _each_call("the heads without a merge base", lambda: mergebase.due(writer, [repo]))
+    heads = iter(found)
+    _each_call("the merge base of a head", lambda: mergebase.keep(writer, next(heads).id, "b" * 40))
+    writer.execute(
+        "UPDATE hub.ci_head h SET base_sha = %s FROM hub.ci_check c JOIN hub.ci_placement p ON p.check_id = c.id"
+        " WHERE c.head_id = h.id AND p.state = 'placed' AND h.base_sha IS NULL",
+        ("b" * 40,),
+    )
+    unlinked = store.without_link(writer, now)
+    assert len(unlinked) == PLACED
+    assert {item.base for item in unlinked} == {"b" * 40}
+    _each_call("the placed checks without a link", lambda: store.without_link(writer, now))
+    checks, links = iter(unlinked), store.Links("https://head.invented.example", "https://base.invented.example")
+    _each_call("the links of a check", lambda: store.keep_link(writer, next(checks), links, now))
+    assert len(store.device_orders(writer, device)) == PLACED
+    _each_call("the orders of a device", lambda: store.device_orders(writer, device))
+    again = iter(found)
+    _each_call("the merge base given up for a new read", lambda: store._renew_base(writer, next(again).id))

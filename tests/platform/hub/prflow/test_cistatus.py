@@ -554,8 +554,17 @@ def test_a_running_review_1_is_named_with_the_time_its_job_reached_the_session_a
         (machine.ASKED, machine.TURN_OPEN, None),
         (machine.ASKED, None, cistatus.ON_PLATFORM),
         (machine.OBSERVE, machine.PERSON_ASKED, cistatus.ON_PLATFORM),
+        (machine.OBSERVE, machine.SESSION_ASKED, cistatus.ON_PLATFORM),
         (machine.OBSERVE, machine.PERSON_WAIT, cistatus.ON_PLATFORM),
         (machine.OBSERVE, machine.REVIEW_RUNNING, "Review 1 runs"),
+        *(
+            (step, wait, said)
+            for step in (machine.OBSERVE, machine.REVIEW_1)
+            for wait, said in (
+                ("review_waits_device", "Review 1 waits for a free device"),
+                ("review_refused", "Review 1 was refused by a limit and comes again"),
+            )
+        ),
     ],
 )
 def test_each_wait_of_the_coordinator_has_its_words_or_no_entry(
@@ -564,6 +573,20 @@ def test_each_wait_of_the_coordinator_has_its_words_or_no_entry(
     lead = cistatus.Lead(clock(), mode="on", head=HEAD, step=step, wait=wait)
     found = cistatus.waiting(_head(lead=lead), clock(), PAGE_URL)
     assert (None if found is None else found.description) == said
+
+
+@pytest.mark.parametrize("wait", [machine.REVIEW_WAITS_DEVICE, machine.REVIEW_REFUSED])
+def test_a_review_1_that_does_not_run_is_never_said_to_run(clock: FixedClock, wait: str) -> None:
+    """Red on the old state: its job had reached the session, so the entry said "Review 1 runs since"."""
+    lead = cistatus.Lead(
+        clock(), mode="on", head=HEAD, step=machine.REVIEW_1, wait=wait, job=machine.REVIEW_1, delivered_at=clock()
+    )
+    found = cistatus.waiting(_head(lead=lead), clock(), PAGE_URL)
+    assert found is not None
+    assert (found.state, found.description) == ("pending", cistatus.REVIEW_WAITS[wait])
+    # the same wait of Review 2 says nothing of Review 1, which is clean
+    second = dataclasses.replace(lead, step=machine.REVIEW_2, job=machine.REVIEW_2)
+    assert cistatus.waiting(_head(lead=second, review1="clean", conflict=True), clock(), PAGE_URL) is None
 
 
 def test_a_head_whose_leader_or_order_is_not_known_gets_no_entry(clock: FixedClock) -> None:

@@ -789,6 +789,8 @@ open, it is recorded here; the sections above stay as accepted.
    In step 4 (#675) the switch gates where a child is
    placed (`child_elsewhere`); the hub always takes the item `child_prompt` and always lists `child_prompts`,
    `remote_children` and `parent_elsewhere`, which list no child while none was placed elsewhere.
+   Since the addendum PR-4761 of [ADR-093](093-workgroup-vms-follow-the-golden.md) the hub also lists `parent_rests`, with which the child's device ends a resting child before its VM moves.
+   Since the addendum PR-5102 there a running job the child's device reports (section 5) keeps `parent_rests` away, and the device asks the child's work VMs again before the end.
 2. **Request identity (section 3).**
    The device item is named `session_release` (outbox item kinds use underscores)
    and carries the device time `at`, like the other session items.

@@ -7,11 +7,15 @@ KOR-50, ADR-081 sections 5 and 6).
 `model_fallback`; the runner then sends none of them (the hub would refuse them).
 
 `child_login(desired)`: the hub's schedule of the continuations of a subagent's turn a refused login ended
-(`model_fallback.child_login`, contracts/changes/CHILD-LOGIN-RETRY.md, ADR-820 section 4), carried out by `model.retry`.
+(`model_fallback.child_login`, contracts/changes/CHILD-LOGIN-RETRY.md, ADR-820 section 4), carried out by `model.retry`
+towards a hub that sends no `retry` (`continuations`).
 
 `logs_read(desired, task_id)`: the hub's mark that the task has read production logs (`logs_read` of an entry of the
 task, ADR-775 section 3) - read by the runner's check of an order outside the permitted provider families
 (`model.ordered.outside`: DFX access), never for a choice.
+
+`continuations(desired)`: the hub's schedule of the continuations after a refusal of the model provider
+(`model_fallback.retry`, ADR-4686), carried out by `model.retry`.
 
 Nothing else is read here any more (KONZEPT E-73, ADR-818 section 10): the owner's access preference, the fallback
 settings and the task's consent of a session's entry, and the stand-ins for a session the hub does not list yet,
@@ -22,13 +26,59 @@ decided the access on this device. The hub decides it now and sends the result a
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import Any
+
+CONTINUATIONS_API = 6
+"""`model_fallback.api` of a hub that sends the schedule `retry` (`continuations`)."""
 
 
 def api(desired: Mapping[str, Any] | None, version: int = 1) -> bool:
     found = None if desired is None else desired.get("model_fallback")
     value = found.get("api") if isinstance(found, Mapping) else None
     return isinstance(value, int) and not isinstance(value, bool) and value >= version
+
+
+@dataclass(frozen=True)
+class Continuations:
+    """The hub's schedule of the continuations after a refusal of the model provider (`continuations`)."""
+
+    waits: tuple[tuple[float, float], ...]
+    """Per attempt the seconds after the refusal and the seconds the sessions are spread over; the last one repeats."""
+    attempts: Mapping[str, int]
+    """The error class of the refused turn -> how many continuations it gets."""
+    worked: float
+    """A continuation whose turn ran at least this many seconds starts the count anew."""
+    answer: float
+    """How long one continuation on an access is waited for before the next one on the same access starts."""
+    refused: float
+    """How long a refusal on an access holds the continuations of the other sessions on it."""
+    within: Mapping[str, float] = field(default_factory=dict)
+    """The error class -> how many seconds after the first of its refusals the platform goes on; the largest one bounds
+    the refusals of all classes together. Empty from a hub that bounds them by their number alone."""
+
+
+def _seconds(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
+        raise ValueError("seconds")
+    return float(value)
+
+
+def continuations(desired: Mapping[str, Any] | None) -> Continuations | None:
+    """`model_fallback.retry` of the desired state (ADR-4686); None from a hub before it and for a malformed one, the
+    schedule this device had before then holds."""
+    if not api(desired, CONTINUATIONS_API):
+        return None
+    try:
+        found = (desired or {})["model_fallback"]["retry"]
+        waits = tuple((_seconds(step["after_s"]), _seconds(step["spread_s"])) for step in found["waits"])
+        attempts = {str(name): int(_seconds(count)) for name, count in found["attempts"].items()}
+        worked = _seconds(found["worked_s"])
+        answer, refused = _seconds(found["pace"]["answer_s"]), _seconds(found["pace"]["refused_s"])
+        within = {str(name): _seconds(bound) for name, bound in found.get("within_s", {}).items()}
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    return Continuations(waits, attempts, worked, answer, refused, within) if waits else None
 
 
 CHILD_LOGIN_WAITS = 9

@@ -1422,6 +1422,88 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release",
+      "name": "org-pull-merge-release",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "query",
+      "request": "api/org-pull-merge-release.request.json",
+      "response": "api/org-pull-merge-release.response.json",
+      "read_resource": "org.pull_merge_release",
+      "streaming": false,
+      "owner": "ADR-1153"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release",
+      "name": "org-pull-merge-release-put",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "body",
+      "request": "api/org-pull-merge-release-put.request.json",
+      "response": "api/org-pull-merge-release-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1153"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/merge-release",
+      "name": "task-merge-release",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-merge-release.request.json",
+      "response": "api/task-merge-release.response.json",
+      "read_resource": "task.merge_release",
+      "streaming": false,
+      "owner": "ADR-1153"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/tasks/{task}/merge-release",
+      "name": "task-merge-release-put",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-merge-release-put.request.json",
+      "response": "api/task-merge-release-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1153"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/merge-owners",
       "name": "org-merge-owners",
       "section": "4.5",
@@ -6448,6 +6530,40 @@
     },
     {
       "method": "GET",
+      "path": "/v1/platform/operations",
+      "name": "platform-operations",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-operations.request.json",
+      "response": "api/platform-operations.response.json",
+      "read_resource": "platform.operations",
+      "streaming": false,
+      "owner": "ADR-4753"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/operations/search",
+      "name": "platform-operations-search",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/platform-operations-search.request.json",
+      "response": "api/platform-operations-search.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-4753"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/subscriptions",
       "name": "subscriptions-list",
       "section": "4.8",
@@ -8451,6 +8567,26 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/core-writer/{owner}/{name}",
+      "name": "device-core-writer",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name"
+      },
+      "request_kind": "query",
+      "request": "api/device-core-writer.request.json",
+      "response": "api/device-core-writer.response.json",
+      "read_resource": "device.core_writer",
+      "streaming": false,
+      "owner": "HOT-33"
+    },
+    {
+      "method": "GET",
       "path": "/v1/device/core-repos",
       "name": "device-core-repos",
       "section": "6.1",
@@ -8587,6 +8723,26 @@
       "request": "api/device-github-mirror-ci-reports.request.json",
       "response": "api/device-github-mirror-ci-reports.response.json",
       "read_resource": "device.github_mirror_ci_reports",
+      "streaming": false,
+      "owner": "ADR-4550"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/github-mirror/{owner}/{name}/ci-reports",
+      "name": "device-github-mirror-ci-reports-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name"
+      },
+      "request_kind": "body",
+      "request": "api/device-github-mirror-ci-reports-post.request.json",
+      "response": "api/device-github-mirror-ci-reports-post.response.json",
+      "read_resource": null,
       "streaming": false,
       "owner": "ADR-4550"
     },

@@ -49,9 +49,9 @@ registration runs in one transaction:
      and only a task's handling the other);
    - H3 the type is known (`agent_hub.operations.types`) - else `rejected` (`unknown_type`);
    - H3a the label `ci` (ADR-983, `agent_hub.operations.labels`): a type that sets labels is `rejected` with
-     `runner_outdated` when its registration names no `label_ci` (fail closed: the hub never sees the parameters; a
-     device that does not know the code reads `params_invalid`, `agent_hub.compat`), and with `label_forbidden` when
-     its facts say the labels would add `ci` while the
+     `runner_outdated` when its registration names no `label_ci` or no `person` in it (fail closed: the hub never sees
+     the parameters; a device that does not know the code reads `params_invalid`, `agent_hub.compat`), and with
+     `label_forbidden` when its facts say the labels name a person to wait for, or would add `ci` while the
      target does not carry it and no defect-free Review 1 names the pull request's current head - before anything is
      forwarded to a device;
    - H3b one review comment of a kind per head (ADR-1145, `agent_hub.operations.reviews`): a type that can write a
@@ -205,8 +205,8 @@ registration runs in one transaction:
    chosen and the requesting device has not announced `task.model`, a subagent of such a parent is refused until the
    device is updated or the model cleared - the request is `denied` with `model_not_allowed` (`CHILD_MODEL_REFUSAL`),
    no child is created and none is placed on another device (ADR-641 section 2 as amended). The
-   hub decides the model access of the child in the same transaction - of a child it places on another device right
-   after the answer (`children.create_child`), of one that waits without a device once it is placed
+   hub decides the model access of the child in the same transaction, on whichever device it places it
+   (`children.create_child`) - of one that waits without a device once it is placed
    (`agent_hub.sessions.child_retry.place`) -, for the model the registration names
    (`child_model`, ADR-818 section 5), and answers the order as `child_access` - only to a device whose runner
    announced `model.access_order`, because the parser of an older runner refuses unknown fields of this answer (null
@@ -244,6 +244,10 @@ registration runs in one transaction:
    (`pull_page`, PR-2279) answers the address of the pull request's page without its number while the switch
    `pull_page_link` is on and the repository is a listed, coordinated repository of the task's organization
    (`agent_hub.operations.pullpage`), also on a repetition; the device puts that line first in the text it writes.
+
+5e. An accepted `github.checkout`, `github.bundle` or `github.merge_base` of a platform device whose registration names
+   its repository (`git_mirror`, ADR-4717) answers a ticket of the Git mirror for a covered repository. The route adds
+   it after the commit, also on a repetition (`agent_hub.gitmirror.grant`): no statement, no lock held for it.
 
 6. The task's state follows its running operations (`agent_hub.sessions.taskstate.settle`, ADR-4581) and its attention
    record is refreshed (`agent_hub.attention.store`, ADR-076; the last lock of the transaction).
@@ -298,6 +302,7 @@ from agent_hub.errors import HubError
 from agent_hub.events.store import append_events, check_events, recheck_events, send_events
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FINDING_CLASSES, OFF, RECORDS_DECIDE, TASK_TODOS, Switches
 from agent_hub.github import identities
+from agent_hub.gitmirror import grant as git_mirror_grant
 from agent_hub.handling import settings as handling_settings
 from agent_hub.macbooking import registration as mac_registration
 from agent_hub.macbooking import store as mac_store
@@ -533,6 +538,10 @@ class RegistrationRequest(Strict):
     review_pull: implementer.ReviewPull | None = None
     """For a `subagent.request` that passed the local checks, only from a runner toward a hub of `limits.api` 23: the
     pull request a Review 1 is for, by its tags (ADR-4487, check H4b, `agent_hub.agents.implementer`)."""
+    git_mirror: git_mirror_grant.GitMirrorFacts | None = None
+    """For a `github.checkout`, `github.bundle` or `github.merge_base` that passed the local checks, only from a runner
+    toward a hub of `limits.api` 24 that publishes `limits.git_mirror` true: the repository in plaintext, for which the
+    hub answers a ticket of the Git mirror (ADR-4717, `agent_hub.gitmirror.grant`)."""
     handover: Literal[True] | None = None
     """For an operation that passed the local checks and whose pre-check the central executor of its route answered,
     only to a hub with `limits.api` 6: the operation is handed over to that executor (ADR-538 section 4b point 1,
@@ -579,6 +588,7 @@ class RegistrationRequest(Strict):
             ("ci_rerun", self.ci_rerun, frozenset({ci_operations.TYPE})),
             (rulesops.FIELD, self.rules_release, frozenset({rulesops.TYPE})),
             ("pull_page", self.pull_page, pullpage.TYPES),
+            (git_mirror_grant.FIELD, self.git_mirror, git_mirror_grant.TYPES),
         ):
             if given is not None and (self.local_check != "passed" or self.type not in types):
                 raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
@@ -701,15 +711,14 @@ def _answer(
     named one (an older runner never does and would not know the field), as the device gets it
     (`profiles.device_state.device_json`: `lookups`, whether it announced `orchestrator.lookups`, ADR-912 §4, and
     `tools`, whether it announced `profile.tools`, rule E-76 - a runner stores this answer and starts the child with it
-    before the next desired state), `child_access` (the child's access
-    order, null without a decision - also for a child on another device, whose access is decided right after this answer
-    and which starts from its own device's state, `children.create_child`) and `child_model` (the model that order was
-    decided for and whether it is required, `access.model_of`) only with `with_access`: for a device whose runner obeys
-    the orders; `child_vm_cpus` (the size of a new VM of the child, its workgroup's `session_vm_cpus`, ADR-1085) only
-    with `with_cpus`: for a device whose runner announced `vm.cpus`; `child_program` (the agent program of a child of
-    another program than the first one that this device starts, `_child_program`, ADR-1027), with whose model
-    `child_model` then agrees, only with `with_program`: for a device whose runner announced `child.program`; the error
-    code in the form the device reads
+    before the next desired state), `child_access` (the child's access order, null without a decision, as for a child
+    that waits for a device; a child on another device starts from its own device's state, never from this answer) and
+    `child_model` (the model that order was decided for and whether it is required, `access.model_of`) only with
+    `with_access`: for a device whose runner obeys the orders; `child_vm_cpus` (the size of a new VM of the child, its
+    workgroup's `session_vm_cpus`, ADR-1085) only with `with_cpus`: for a device whose runner announced `vm.cpus`;
+    `child_program` (the agent program of a child of another program than the first one that this device starts,
+    `_child_program`, ADR-1027), with whose model `child_model` then agrees, only with
+    `with_program`: for a device whose runner announced `child.program`; the error code in the form the device reads
     (`compat.device_code`: `runner_outdated` only with `knows_outdated`, for a device whose runner announced
     `code.runner_outdated`, else the code that device read for the refusal of `request` before)."""
     body: dict[str, Any] = {"state": state}
@@ -2874,8 +2883,7 @@ def _register(
     )
     outcome.effects.org_frame(task.org_id, "operation", operation_row(connection, operation))
     if child is None:
-        # with a child its creation refreshed the task's attention after the decision was written (`refresh_task`), or
-        # its start right after this answer does, for one on another device (`agent_hub.sessions.child_retry.begin`)
+        # with a child its creation refreshed the task's attention after the decision was written (`refresh_task`)
         # ADR-4581: an accepted operation of a session that rests makes its task `working` until the operation ends
         settle(connection, task.id, now, Actor("device", parent.device_id), outcome.effects)
     store_params()  # the workgroup's scope head last: held for this statement and the commit alone

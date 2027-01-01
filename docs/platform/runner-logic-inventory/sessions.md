@@ -904,6 +904,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - names: agent_runner.subagents.turns:Turns.parent_ended, agent_runner.subagents.turns:Turns.rests, agent_runner.subagents.turns:Turns._rests, agent_runner.subagents.turns:Turns.release, agent_runner.subagents.turns:Turns._release, agent_runner.subagents.turns:kept_parents, agent_runner.subagents.turns:continued, agent_runner.subagents.store:parents_ended
 - kind: policy-check, schedule
 - decides: that a child is stopped once its parent ended, and that a suspended child of a resting parent is ended for good when its VM is switched to a new golden (it has no checkpoint and cannot move).
+  For a parent without a session row on the device the hub decides whether it rests (`parent_rests` of the device state, ADR-093 addendum PR-4761).
+  A job running in a work VM the child's end would delete keeps the child (ADR-093 addendum PR-5102).
 - inputs: local session rows of the whole line of ancestors, open prompts and pauses on this device, locks.
 - hub knows today: the outcome (`stopped`); it does not order either end.
 - two devices differ: none in policy; but a subagent is ended because of a maintenance step of the device, which the hub learns only afterwards.
@@ -993,6 +995,32 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - verdict: moves
 - why: the hub should arbitrate with the slot as request metadata, so one rule holds for all devices; for the credential kinds this arrives with the routing to the central executor.
 - adr538: P1, P2 (the login kinds)
+- risk: low
+
+### SE-65  When a child that waits for the next try of a refused turn is suspended
+- where: `src/agent_runner/subagents/turns.py` `Turns.expires`, `rest_waiting`, `_waits`; `src/agent_runner/subagents/controller.py` `Subagents._full`
+- names: agent_runner.subagents.turns:RESTS_AHEAD_S, agent_runner.subagents.turns:RESTS_AT, agent_runner.subagents.turns:Turns.expires, agent_runner.subagents.turns:Turns.rest_waiting
+- kind: schedule, threshold
+- decides: that an idle child whose refused turn waits for its next try is suspended once its unit has used 7 of 8 parts of its runtime, and that it is not suspended when that try is due within 120 s.
+- inputs: the runtime limit of the child's unit (`rules.child_limits` of the hub's subagent limits), the time of the newest resume this daemon made or of the child's creation, the host clock, the due time of the try in `runner.turn_retry`, an attached terminal.
+- hub knows today: the try and its time, which it orders (`model.retry`), and the suspension once it is reported; not when the unit on the device started.
+- two devices differ: no outcome differs; a restarted daemon counts from the child's creation and suspends a waiting child at most once too early.
+- verdict: stays
+- why: the limit is the runtime of the device's own unit, which ends the child with every queued instruction whatever the hub ordered; the device keeps its own process from doing that and changes nothing the hub decided: the turn stays open, and the hub's try resumes the child.
+- adr538: none
+- risk: low
+
+### SE-66  When the end of a resting child for a move is held back for a job
+- where: `src/agent_runner/subagents/turns.py` `Turns._jobs`, asked in `rests` and `_release`
+- names: agent_runner.subagents.turns:JOBS_S, agent_runner.subagents.turns:Turns._jobs
+- kind: local-state, threshold
+- decides: that a resting child is not ended for the move of its VM while a job runs for it on this device, and that no answer of the work VMs within 5 s, or an unreadable one, counts as a running job.
+- inputs: the jobs of this daemon and the sessions that started them (`WorkVms.job_sessions`), the work VMs the child's end would delete (`WorkVms.ending_with`), their answer to the question for running jobs (`WorkVms.jobs_running`).
+- hub knows today: the jobs the device reports for its sessions; not a job from before a restart of the daemon or one started without waiting, and not which work VMs an end deletes.
+- two devices differ: no outcome differs; a child stays only on the device whose work VM runs the job.
+- verdict: stays
+- why: the fact is the state of the device's own work VMs directly before the end, which the hub's word is older than; the device only holds back an end that would destroy running work, and the decision to end the child for the move (SE-58) moves.
+- adr538: none
 - risk: low
 
 ## Notes

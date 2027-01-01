@@ -191,6 +191,14 @@ async def older_guest(found: SKit) -> None:
         await conn.execute("UPDATE runner.vm SET golden_version = 'older' WHERE id = %s", (vm.id,))
 
 
+async def knows_retry(found: SKit) -> None:
+    """The workgroup VM's guest has the contract change `SUBAGENT-RETRY`, as every golden built since it lists it: its
+    answers about a child may carry `reason` and `cause`. The kit's golden lists no change, so without this call the
+    guest counts as an older one and gets neither."""
+    async with found.env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.golden SET guest_changes = array_append(guest_changes, 'SUBAGENT-RETRY')")
+
+
 def run(rig: Any, body: Callable[[Env], Awaitable[None]]) -> None:
     async def main() -> None:
         async with rig.env(standard_world()) as env:
@@ -218,6 +226,7 @@ __all__ = [
     "WG",
     "Book",
     "SKit",
+    "knows_retry",
     "older_guest",
     "run",
     "session_id",

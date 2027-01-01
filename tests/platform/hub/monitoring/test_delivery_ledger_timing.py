@@ -1,6 +1,6 @@
 """U-HUB-delivery-ledger-timing (ADR-1191, ADR-2032 S1a): `GET /v1/platform/github-mirror` and every statement of the
-job `deliveryledger.compare` read by key, on a real PostgreSQL, and stay below 100 ms on each call at the volume of a
-webhook whose secret was wrong for GitHub's whole three days, beside 49 more hooks with open gaps of their own.
+job `deliveryledger.compare` read by key, on a real PostgreSQL, and stay below the maximum on each call at the volume of
+a webhook whose secret was wrong for GitHub's whole three days, beside 49 more hooks with open gaps of their own.
 
 Every test run asserts the plans, on `1 / SHARE` of the volume below: those of the job in
 `test_every_gap_statement_reads_only_the_hook_s_own_rows`, those of the route in `test_delivery_ledger.py`, because
@@ -29,8 +29,8 @@ totals), since the route reads the mirror's figures while the switch `github_mir
 never by counting those rows -, and asserts the plan of each of its statements.
 Each route call is measured as ADR-1191 section 2 says, by the timer around the hub app's whole stack (`Timer` of the
 auto-fix timing test); each statement by the wall clock around it, in its own transaction, as the job runs it.
-Every one of the `CALLS` measured calls stays below 100 ms; the 99th percentile and the median are printed as an aid
-for reports. Before the measurement each gap statement's plan is asserted (`_gap_plans`): every scan of
+Every one of the `CALLS` measured calls stays below the maximum; the 99th percentile and the median are printed as an
+aid for reports. Before the measurement each gap statement's plan is asserted (`_gap_plans`): every scan of
 `hub.gh_delivery_gap` is an index scan of the named index with a condition on `hook` (or on the primary key `id` of a
 row found so), never a sequential scan, so its cost does not grow with the other hooks' gaps; `close_stored` reads
 `hub.github_delivery_raw` by a range of its primary key.
@@ -162,7 +162,7 @@ ASKS_SEED = (
     " attempt_id) SELECT %(measured)s, 'refused-' || g, 'push', 502, 'failed', %(before)s, %(before)s, 8000000 + g"
     " FROM generate_series(1, %(refused)s) g",
 )
-"""The measured hook's asks of `test_every_statement_of_the_job_stays_below_100_ms` (L5 of
+"""The measured hook's asks of `test_every_statement_of_the_job_stays_below_the_maximum` (L5 of
 Review 2): `RECOVERED` pending ones (`pend-`) and `ROUNDS` open due ones (`take-`), each `take`
 call counting one and each `answered` call recording its answer; `ROUNDS` whose content is due (`content-`), each read
 counted and closed once; `redelivery.SPENT_ROWS` with spent asks that are due for nothing (`spent-`), a batch of them
@@ -193,7 +193,7 @@ def _seed(watch: Watch, owner: psycopg.Connection[Any], share: int = 1) -> None:
 
 
 def _seed_asks(owner: psycopg.Connection[Any], now: datetime) -> None:
-    """The measured hook's own asks (`ASKS_SEED`) of `test_every_statement_of_the_job_stays_below_100_ms`."""
+    """The measured hook's own asks (`ASKS_SEED`) of `test_every_statement_of_the_job_stays_below_the_maximum`."""
     seeded = {
         "measured": HOOK,
         "now": now,
@@ -208,7 +208,7 @@ def _seed_asks(owner: psycopg.Connection[Any], now: datetime) -> None:
 
 
 def _assert_asks_changed(pool: Any) -> None:
-    """After the measurement of `test_every_statement_of_the_job_stays_below_100_ms`: every measured `take` counted
+    """After the measurement of `test_every_statement_of_the_job_stays_below_the_maximum`: every measured `take` counted
     its ask, every measured `answered` recorded it and every measured `recover_pending` recorded a full batch."""
     with pool.connection() as connection:
         [[unanswered]] = connection.execute(
@@ -243,6 +243,43 @@ def _attempts(start: int) -> list[tuple[listing.Attempt, str]]:
 
 
 _NOW: list[Any] = [None]
+
+HELD_FROM = 900_000
+"""GitHub's ID of the first of the `listing.PER_PAGE` repositories the mirror holds (`_seed_held`)."""
+HELD = (
+    "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived, default_ref,"
+    " fact_digest, seq, as_of, written_at, source) SELECT %(from)s + g, 'dfx-org', 70, 'dfx-org', 'dfx-org/held-' || g,"
+    " false, false, false, 'main', sha256('r'), g + 1, now(), now(), 'delivery' FROM generate_series(0, %(n)s - 1) g"
+)
+
+
+def _seed_held(owner: psycopg.Connection[Any]) -> None:
+    """The repositories the refusals of `_refusals` name, as the mirror holds them."""
+    owner.execute(HELD, {"from": HELD_FROM, "n": listing.PER_PAGE})
+    owner.execute("ANALYZE hub.gh_repo")
+
+
+def _refusals(start: int, at: Any) -> list[tuple[listing.Attempt, str]]:
+    """One page of attempts GitHub lists as refused for their owner the first time a walk sees them, each a check run
+    of another repository the mirror holds: every one asks the mirror for its repository and closes as a loss."""
+    first, rest = 20_000_000 + start, (at, False, 403, "check_run", "completed", 1)
+    return [
+        (listing.Attempt(first + n, f"refused-{start}-{n}", *rest, HELD_FROM + n), "owner")
+        for n in range(listing.PER_PAGE)
+    ]
+
+
+class _Asked:
+    """A connection that keeps a statement and its parameters instead of running it."""
+
+    asked: tuple[str, Any]
+
+    def execute(self, sql: str, params: Any) -> _Asked:
+        self.asked = (sql, params)
+        return self
+
+    def fetchall(self) -> list[Any]:
+        return []
 
 
 def _measure(statements: dict[str, Callable[[], Any]]) -> dict[str, list[float]]:
@@ -311,7 +348,7 @@ def _route_plans(connection: Any) -> None:
 
 
 @pytest.mark.timing
-def test_the_operator_route_stays_below_100_ms(
+def test_the_operator_route_stays_below_the_maximum(
     watch: Watch, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """With the switch `github_mirror` on (the test hub's state) the route also reads the mirror's figures at the volume
@@ -511,6 +548,13 @@ def _gap_plans(connection: Any, now: Any, share: int = 1) -> None:
         "gh_delivery_gap_unstored",
     ]
     assert all("Index" in kind and "hook" in cond for kind, _, cond in newest), newest  # the route's gaps
+    first = _Asked()
+    store.open_gaps(first, HOOK, _refusals(0, now), now)
+    assert _scans(connection, *first.asked) == []  # a page of refusals first seen opens its gaps and reads none
+    repos = _scans(connection, *first.asked, "gh_repo")  # the repositories the mirror holds, as few as GitHub has
+    assert repos, first.asked
+    # either index that starts with GitHub's ID finds the one repository; the planner may read the small table whole
+    assert {found for kind, found, _ in repos if "Index" in kind} <= {"gh_repo_pkey", "gh_repo_newest"}, repos
 
 
 def test_every_gap_statement_reads_only_the_hook_s_own_rows(watch: Watch, owner: psycopg.Connection[Any]) -> None:
@@ -568,23 +612,26 @@ def _reserve(now: Any) -> dict[str, Callable[[Any], Any]]:
         "close_content (CLOSE_CONTENT)": closed_content,
         "active_hook (ACTIVE_HOOK)": lambda c: webhooks.active_hook(c, uuid.uuid4(), now),
         "repositories (REPOSITORIES)": lambda c: askstore.repositories(c, 7),
+        "ours (OURS)": lambda c: askstore.ours(c, 7),
         "note_hold": lambda c: askstore.note_hold(c, HOOK, None, now),
     }
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_job_stays_below_100_ms(
+def test_every_statement_of_the_job_stays_below_the_maximum(
     watch: Watch, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     _seed(watch, owner)
     pool, now = watch.hub.app.state.hub.pool, watch.hub.clock()
     _seed_asks(owner, now)
+    _seed_held(owner)
     quiet(migrated_db, *SEEDED)
     with pool.connection() as connection:
         _gap_plans(connection, now)
     _NOW[0] = now
     window = now - timedelta(seconds=ledger.WINDOW_SECONDS)
     pages = iter(range(0, 10_000_000, listing.PER_PAGE))
+    refused = iter(range(0, 10_000_000, listing.PER_PAGE))
     cursors = itertools.cycle(range(RAW - FAILED, RAW, store.STORED_BATCH))
     listed = [f"raw-{RAW - n}" for n in range(listing.PER_PAGE // 2)] + [f"none-{n}" for n in range(50)]
     holder = uuid.uuid4()
@@ -666,6 +713,9 @@ def test_every_statement_of_the_job_stays_below_100_ms(
         "claim, hold and release (CLAIM, HOLD)": run(claim_hold_release),
         "stored_of (100 listed IDs)": run(lambda c: store.stored_of(c, listed)),
         "open_gaps (one page of 100)": run(lambda c: store.open_gaps(c, HOOK, _attempts(next(pages)), now)),
+        "open_gaps (one page of 100 refusals first seen, of repositories the mirror holds)": run(
+            lambda c: store.open_gaps(c, HOOK, _refusals(next(refused), now), now)
+        ),
         "close_stored (CLOSE_STORED, 200 stored deliveries)": run(
             lambda c: store.close_stored(c, HOOK, after=next(cursors), settled=now, now=now)
         ),
@@ -735,4 +785,13 @@ def test_every_statement_of_the_job_stays_below_100_ms(
     }
     measured = _measure(statements)
     _assert_asks_changed(pool)
+    with pool.connection() as connection:
+        [[lost, other]] = connection.execute(
+            "SELECT count(*) FILTER (WHERE reason = 'failed' AND closed_by = 'expired'), count(*) FILTER (WHERE reason"
+            " <> 'failed' OR closed_by IS DISTINCT FROM 'expired') FROM hub.gh_delivery_gap WHERE hook = %s"
+            " AND delivery_id LIKE 'refused-%%'",
+            (HOOK,),
+        ).fetchall()
+    assert lost >= listing.PER_PAGE  # every measured page of refusals first seen closed as a loss
+    assert other == 0
     _report(measured)

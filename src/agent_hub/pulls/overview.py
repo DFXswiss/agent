@@ -22,10 +22,11 @@
   the new setting after the save's frame when nobody writes the row: a lock that wrote nothing, or a pass that rolled
   back (Review 2 of #4651, CONTRIBUTING E-105). A row that exists is read as it is, and it may not hold the new
   setting yet: the row a pass stored before any setting, which the first save's insert leaves as it is, and the row
-  a pass that held it commits from its snapshot without the new setting. Then the page reads that row until the end
-  of the first pass of `coordinator.next_steps` that begins after the save's commit: the rest of a pass that runs at
-  the save, the job's interval (`nextstore.INTERVAL_SECONDS`, 5 s) and that next pass's own time (Review 2 of #4672).
-  This gap is open; it is named in ADR-1191 V51 (`V51.PR4810.md`). Its size lies beside its names: the statement that
+  a pass that held it commits from its snapshot without the new setting (Review 2 of #4672). So every save that
+  changed the setting wakes the job `coordinator.saved_settings` after its commit (`nextstore.saved`): it settles
+  that one organization from the stored state of any hub's passes (`nextstore.settle_saved`) and sends
+  the frame `pulls` again, so the page reads the new setting with its counts within one second, pushed by the save
+  and not by a timer (CONTRIBUTING E-105). Its size lies beside its names: the statement that
   writes them sets `size` (the trigger of migration `20261231082400_pull_overview_size`), so these reads count nothing
   either (Review 2 of #4672).
 
@@ -40,7 +41,9 @@ compares a time.
   `uncounted` the repositories whose count is null; `figures` splits the total by kind, state, next actor and task, and
   `counted_at` says when the hub last checked all of it. With `limit` (1 to `MAX_REPOS`,
   contracts/changes/LISTS-OPEN-PULLS.md) the answer holds only the first repositories of the setting, for the preview of
-  a page, and adds `repos_total`; the figures stay those of the whole setting.
+  a page, and adds `repos_total`; the figures stay those of the whole setting. With `show=uncounted`
+  (contracts/changes/PULLS-UNCOUNTED-REPOS.md) `repos` holds only the repositories `uncounted` counts, in the setting's
+  order, as the pass stored them (`shown.UNCOUNTED`); every figure stays that of the whole setting.
 - `open_list(...)`: `GET /v1/orgs/{org}/pulls/open-list` (a member of the organization, owner decision of 2026-12-19 on
   the one entry "Pull Requests"): the open pull requests of one repository of the setting, exactly the rows its count of
   `counts` counts, newest number first, at most `OPEN_LIST_MAX` per page; `after` is the number of the last row of the
@@ -57,12 +60,17 @@ or closed to its App - are in no total: `unreadable_total` says how many they ar
 with its reason, to an admin of the organization only (ADR-3765); every other member gets null there. The same holds
 for `pending_total` and `pending`, the covered ones the hub has not read completely yet (`shown.outside`).
 
-The scope (`scope`, `shown.Scope`): both reads, the full list and the history take an optional `wg` and `person`. A pull
-request belongs to the workgroup of its responsible task (ADR-1137 section 6) and to that task's responsible person -
-the task's person, else its owner, an agent read as its user (`shown.PERSON`). A figure exists for the whole setting,
-for a workgroup and for a person in a workgroup, never for a caller's own set of workgroups: a person without `wg` is
-that person in the organization's default workgroup, and a workgroup the caller does not read is `404 not_found`, so a
-scope reveals nothing of another workgroup.
+The scope: both reads, the full list and the history take an optional `wg` and `person`. A pull request belongs to the
+workgroup of its responsible task (ADR-1137 section 6) and to that task's responsible person - the task's person, else
+its owner, an agent read as its user (`shown.PERSON`).
+
+- With `form=3` (`every.FORM`) a person counts over every workgroup the caller reads (`whose`,
+  `agent_hub.pulls.persons`, ADR-1516 section 16), and `person` may also be `none` (without a responsible person) or
+  `hidden` (the responsible task lies in a workgroup the caller does not read). `counts` answers the bars of the page
+  in `people`: one per person with a pull request, whose numbers add up to `total`.
+- With `form=2` a person without `wg` is that person in the organization's default workgroup (`scope`, `shown.Scope`):
+  the form of a page that was open during the deployment.
+- A `wg` the caller does not read is `404 not_found`, so a scope reveals nothing of another workgroup.
 
 The age (ADR-1516 section 11, the feature `pulls_age_filter`): both reads take an optional `older`, one of
 `agent_hub.pulls.age.AGES`, and then hold only the pull requests whose stored age class reaches it.
@@ -86,7 +94,7 @@ from agent_hub.audit.chain import AuditRow
 from agent_hub.audit.recorder import deferred, unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
-from agent_hub.pulls import age, shown
+from agent_hub.pulls import age, persons, shown
 from agent_hub.pulls.ignores import IGNORED
 
 Connection = psycopg.Connection[Any]
@@ -121,9 +129,20 @@ def readable(connection: Connection, org_id: UUID, user: UUID) -> list[UUID]:
     return sorted(UUID(str(row[0])) for row in connection.execute(READABLE, (org_id, user)).fetchall())
 
 
+def reader(connection: Connection, org_id: UUID, user: UUID) -> persons.Reader:
+    """The caller as the figures per person know them: the workgroups they read at this moment."""
+    return persons.reader(connection, org_id, readable(connection, org_id, user))
+
+
+def whose(connection: Connection, org_id: UUID, user: UUID, who: str) -> persons.Whose:
+    """The scope of a read for `who`, a person's ID or one of `persons.GROUPS`, over every workgroup the caller reads
+    (module docstring)."""
+    return persons.Whose(reader(connection, org_id, user), who)
+
+
 def scope(connection: Connection, org_id: UUID, user: UUID, wg: UUID | None, person: UUID | None) -> shown.Scope:
-    """The scope of a read (module docstring) after the caller's read right was checked: `not_found` for a workgroup the
-    caller does not read, whether or not it exists."""
+    """The scope of a read within one workgroup, or of the whole setting (module docstring), after the caller's read
+    right was checked: `not_found` for a workgroup the caller does not read, whether or not it exists."""
     if wg is None and person is None:
         return shown.WHOLE
     if wg is None:
@@ -238,26 +257,40 @@ def _split(figures: Mapping[tuple[str, str, str], int], kind: str) -> dict[str, 
 def counts(
     connection: Connection,
     org_id: UUID,
-    scope: shown.Scope = shown.WHOLE,
+    scope: persons.Scope = shown.WHOLE,
     older: str | None = None,
     *,
     limit: int | None = None,
     names: bool = False,
+    reader: persons.Reader | None = None,
+    uncounted: bool = False,
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/pulls/open-counts` (module docstring) for the pull requests of `scope`, with
     `older` (one of `age.AGES`) only those older than it; with `limit` only the first repositories of the page beside
-    `repos_total`, the figures still over all of them; with `names` also the names of the repositories outside them."""
-    counted = shown.counted(connection, org_id)
-    figures = shown.read_figures(connection, org_id, scope, older or shown.ALL) if counted.known else {}
+    `repos_total`, the figures still over all of them; with `names` also the names of the repositories outside them.
+    `reader` is the caller, for the bars of the whole setting; a scope within a workgroup has none. With `uncounted`
+    the repositories are only the ones the stored state marks as without a current count (`shown.UNCOUNTED`), so they
+    are as many as the figure `uncounted` beside them, which the same row stores."""
+    counted, aged = shown.counted(connection, org_id), older or shown.ALL
+    figures = persons.read(connection, org_id, scope, aged) if counted.known else None
     repos = [
         {
             "repo": repo["name"],
-            "open": figures.get((shown.ALL, shown.REPO, repo["id"]), 0) if repo["current"] else None,
+            "open": None
+            if figures is None or not repo["current"]
+            else figures.get((shown.ALL, shown.REPO, repo["id"]), 0),
         }
         for repo in counted.repos
+        if not uncounted or repo.get(shown.UNCOUNTED) is True
     ]
-    split = {kind: _split(figures, kind) for kind in (shown.ALL, *shown.KINDS)} if counted.known else None
+    split = None if figures is None else {kind: _split(figures, kind) for kind in (shown.ALL, *shown.KINDS)}
+    people = None
+    if split is not None and isinstance(scope, persons.Whose):
+        people = persons.bars(connection, org_id, scope.reader, aged, scope.who)
+    elif split is not None and scope == shown.WHOLE and reader is not None:
+        people = persons.bars(connection, org_id, reader, aged)
     return {
+        "people": people,
         "repos": repos if limit is None else repos[:limit],
         **({} if limit is None else {"repos_total": counted.size}),
         "total": None if split is None else split[shown.ALL]["open"],
@@ -268,7 +301,7 @@ def counts(
     }
 
 
-def _open_list(scope: shown.Scope, source: shown.Source) -> LiteralString:
+def _open_list(scope: persons.Scope, source: shown.Source) -> LiteralString:
     """One page of the counted rows of a repository of `source`, newest number first, with GitHub's facts of each. Only
     a pull request of a core repository can be ignored (`agent_hub.pulls.ignores`)."""
     return (
@@ -293,7 +326,7 @@ def open_list(
     name: str,
     *,
     after: int | None,
-    scope: shown.Scope = shown.WHOLE,
+    scope: persons.Scope = shown.WHOLE,
     older: str | None = None,
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/pulls/open-list` (module docstring) for the repository `name` (`owner/name`
@@ -307,6 +340,9 @@ def open_list(
     found["counted_at"] = time_of(counted.counted_at)
     if not repo["current"] and not repo.get("covered"):
         return found  # a covered one may hold pull requests the platform created, which count by themselves
+    figures = persons.read(connection, org_id, scope, older or shown.ALL)
+    if figures is None:
+        return found
     connection.execute(NO_JIT)
     rows = connection.execute(
         _open_list(scope, shown.source_of(repo)),
@@ -336,7 +372,6 @@ def open_list(
         for number, title, author, state, base, release, created, updated, ignored in rows[:OPEN_LIST_MAX]
     ]
     more = len(rows) > OPEN_LIST_MAX
-    figures = shown.read_figures(connection, org_id, scope, older or shown.ALL)
     return {
         **found,
         "open": figures.get((shown.ALL, shown.REPO, repo["id"]), 0) if repo["current"] else None,

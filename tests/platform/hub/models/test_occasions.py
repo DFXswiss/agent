@@ -29,7 +29,7 @@ from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.events.support import Json
-from tests.platform.hub.held_lock import brief, held
+from tests.platform.hub.held_lock import brief, held, passes_until, queued
 from tests.platform.hub.models import programs
 from tests.platform.hub.models.pending_support import left
 from tests.platform.hub.models.support import Keys
@@ -620,9 +620,9 @@ def test_a_renewed_record_locks_every_task_row_after_the_audit_lock_before_its_f
 ) -> None:
     """Two sessions of one owner in two tasks kept their order through the block of the own subscription. The row
     `renewed` of the first is written under the lock of the audit chain, which every writer of a task takes right
-    before its task rows (`taskstate.lock_tasks_sent`): the occasion holds both task rows, in the order of their IDs,
-    before it writes the first row - its first task lock takes the audit chain's lock, the second finds it held. The
-    locks are read from `pg_locks`, as `test_reported` reads them."""
+    before its task rows (`taskstate.lock_tasks_sent`): the occasion holds both task rows before it writes the first
+    row - one call takes the audit chain's lock and then both rows in the order of their IDs. The locks are read from
+    `pg_locks`, as `test_reported` reads them."""
     writer = keys.bill.scene.writer.id
     _record(keys, writer, SUBSCRIPTION)
     one, _order = _placed(keys)
@@ -631,22 +631,32 @@ def test_a_renewed_record_locks_every_task_row_after_the_audit_lock_before_its_f
         _mark(keys, OWN(writer), "blocked", session)
     locked: list[tuple[str, bool]] = []
     known: set[tuple[str, str]] = set()
-    lock = taskstate.lock_task
+    lock, lock_all = taskstate.lock_task, taskstate.lock_tasks
+
+    def note(connection: Any, tasks: list[Any]) -> None:
+        audit, transaction = connection.execute(HELD, (AUDIT_LOCK,)).fetchone()
+        for task in sorted(str(task_id) for task_id in tasks):
+            # a row this transaction holds already is only read again: nobody can be waited for
+            if (transaction, task) not in known:
+                known.add((transaction, task))
+                locked.append((task, bool(audit)))
 
     def lock_task(connection: Any, task_id: Any) -> Any:
-        audit, transaction = connection.execute(HELD, (AUDIT_LOCK,)).fetchone()
-        # a row this transaction holds already is only read again: nobody can be waited for
-        if (transaction, str(task_id)) not in known:
-            known.add((transaction, str(task_id)))
-            locked.append((str(task_id), bool(audit)))
+        note(connection, [task_id])
         return lock(connection, task_id)
 
+    def lock_rows(connection: Any, tasks: list[Any]) -> Any:
+        assert _switches(keys, one) == _switches(keys, other) == []  # no row `renewed` before the locks
+        note(connection, tasks)
+        return lock_all(connection, tasks)
+
     monkeypatch.setattr(access, "lock_task", lock_task)
+    monkeypatch.setattr(access, "lock_rows", lock_rows)
     monkeypatch.setattr(occasions, "lock_task", lock_task)
     assert sorted(_stored(keys, writer)) == sorted([one, other])
     tasks = sorted([_task_of(keys, one), _task_of(keys, other)])
     # both task rows before the rows `renewed`; each session is then looked at without a lock, and its order stays
-    assert locked == [(tasks[0], False), (tasks[1], True)]
+    assert locked == [(tasks[0], False), (tasks[1], False)]
     assert [[row["cause"] for row in _switches(keys, session)] for session in (one, other)] == [["renewed"]] * 2
 
 
@@ -682,7 +692,9 @@ def test_a_running_child_is_never_ordered_onto_another_upstream(keys: Keys) -> N
     assert _current(keys, unstarted)[:5] == (2, None, None, None, wait)
     # the running child waits for the release of the subscription its gateway holds
     cause = {"trigger": "reading", "reason": access.QUOTA, "former": _former("exhausted", "operator", until)}
-    assert _current(keys, child)[:6] == (2, None, None, None, wait, cause)
+    waiting = _current(keys, child)
+    cause[access.SINCE] = format_time(waiting[7])  # the wait without an access began with this order (ADR-4686)
+    assert waiting[:6] == (2, None, None, None, wait, cause)
     # the wait keeps what its gateway holds: the next look does not order DFX access either
     _again(keys, child)
     assert _current(keys, child)[0] == 2
@@ -1066,6 +1078,28 @@ def test_a_held_audit_lock_neither_holds_the_review_nor_loses_a_decision(
     assert (occasions.REVIEWED.left(), occasions.TOLD.left()) == ({}, {org: 1})
     occasions.review(hub)
     assert (told, occasions.TOLD.left()) == ([org, org], {})
+
+
+def test_the_review_decides_every_session_while_writers_queue_for_the_audit_lock(keys: Keys) -> None:
+    """ADR-4716 section 7: the audit lock is never free and several writers wait for it; every session whose order
+    changes is decided all the same, each once."""
+    hub = keys.hub
+    _settings(keys, "subscription")
+    first = _further(keys, keys.bill.scene.reader.id, 20)
+    # so much used that the choice (KONZEPT E-73) gives the first one to the third session too: 80 % / 3 is above 25 %
+    second = _further(keys, keys.bill.scene.reader.id, 75)
+    sessions = [_placed(keys)[0] for _ in range(3)]
+    assert {_current(keys, session)[:4] for session in sessions} == {(1, "subscription", SHARED, first)}
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", first)
+
+    def decided() -> bool:
+        return all(_current(keys, session)[0] > 1 for session in sessions)
+
+    with queued(hub.config.database):
+        passes_until(decided, lambda: occasions.review(hub))
+    occasions.review(hub)
+    assert {_current(keys, session)[:4] for session in sessions} == {(2, "subscription", SHARED, second)}
+    assert occasions.REVIEWED.left() == {}
 
 
 def test_the_platform_log_is_verified_once_per_pass(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:

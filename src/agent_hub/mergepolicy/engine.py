@@ -71,12 +71,15 @@ from agent_hub.features import (
     RECORDS_DECIDE,
     Switches,
 )
+from agent_hub.jobs import wake
 from agent_hub.mergepolicy import contract
 from agent_hub.mergepolicy.assess import Inputs, assess
 from agent_hub.mergepolicy.constraints import UNREAD, KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY
 from agent_hub.merging import policy
 from agent_hub.merging.policy import FACTS_PENDING, FROZEN, OUTSIDE, Assessment, Generation, Pinned
+from agent_hub.pulls import frames
+from agent_hub.pulls.review_source import HOLD_JOB
 
 if TYPE_CHECKING:
     from agent_hub.evaluation.decide import Decision
@@ -194,6 +197,11 @@ def failing(found: contract.Assessment) -> tuple[str, ...]:
     """The codes of every rule of the assessment that fails or did not read, in the order of its stage: the first is
     `first_failing`, the request's reason as before; the rest are the further blockers a person is shown (ADR-1822)."""
     return tuple(rule.code for rule in found.rules if rule.outcome in ("fail", "unknown"))
+
+
+def follows(found: contract.Assessment) -> bool:
+    """Whether Review 2 is not there yet and follows the merge (`assess._feature_rules`)."""
+    return any(rule.code == "review2" and rule.outcome == "not_applicable" for rule in found.rules)
 
 
 AUTHORS = ("from_admin", "from_owner")
@@ -332,7 +340,8 @@ def judged(decision: Decision | None, request: Pinned, origin: str, refused: str
     if refused is not None:
         return Assessment(False, "", VERSION, None, (refused,), blockers=(refused, *decision.blockers))
     if decision.assessed_sha == request.head_sha and admitted(decision, origin):
-        return Assessment(True, request.head_sha, VERSION, decision.method, (), owned=decision.owned)
+        owned, after = decision.owned, decision.follows
+        return Assessment(True, request.head_sha, VERSION, decision.method, (), owned=owned, follows=after)
     reason = decision.blockers[0] if decision.blockers else withheld(decision.verdict, _from_admin(decision))
     head = decision.assessed_sha if decision.assessed_sha is not None else ""
     return Assessment(False, head, VERSION, None, (reason,), blockers=decision.blockers or (reason,))
@@ -411,7 +420,8 @@ class HubAssessor:
             return Assessment(False, "", VERSION, None, (refused,), blockers=(refused, *failing(found)))
         if passes(found, request, origin):
             owned = found.provenance.get("from_owner") is True  # the merge owner's exemption was lifted
-            return Assessment(True, request.head_sha, VERSION, found.provenance.get("merge_method"), (), owned=owned)
+            method = found.provenance.get("merge_method")
+            return Assessment(True, request.head_sha, VERSION, method, (), owned=owned, follows=follows(found))
         own = found.stage != "feature" or any(found.provenance.get(name) is True for name in AUTHORS)
         reason = found.first_failing or withheld(found.verdict, own)
         return Assessment(False, found.head_sha or "", VERSION, None, (reason,), blockers=failing(found) or (reason,))
@@ -435,6 +445,9 @@ class HubAssessor:
                 return Assessment(False, "", VERSION, None, ("pull_unknown",))
             refused = self.criteria(connection, request)
             decision = decide.decided(connection, cast(UUID, row[14]), int(row[15]), self.clock(), switches)
+        if decision is not None and decision.tell is not None:
+            frames.send([decision.tell])  # after the commit: the job finds this decision stored and tells nobody
+            wake(HOLD_JOB)  # nor does it begin the job that stores what holds the merge
         generation = None if decision is None else decision.generation
         return replace(judged(decision, request, str(row[0]), refused), generation=generation)
 

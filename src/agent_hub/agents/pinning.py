@@ -10,7 +10,9 @@ worked (`agent_hub.sessions.rechoice`, amendment of 2026-12-29).
   choice) - a `model_id` the request names replaces the default's model and decides the program chosen; where the
   default it got does not run that model, an admin-set default included, the model's family decides the program with
   the default's access kind, exactly as a request naming that combination would get it (`of_model`, for both programs
-  alike). A combination that is not allowed is `400 request_invalid` with the pointers of `combinations.pointers` (all
+  alike); a model of the family `openrouter`, which has DFX access as its one access kind, decides the whole row, so
+  the task is pinned to `claude-code`/`openrouter`/`platform` whatever the default's access kind is. A combination
+  that is not allowed is `400 request_invalid` with the pointers of `combinations.pointers` (all
   three fields or none), a model no row of its family with that access kind runs the pointer `/model_id`; a
   combination whose use waits for the owner (`combinations.OPEN`) `409 combination_unavailable` with the reason
   `owner_decision_open`. Every session type runs the first and the second agent program
@@ -124,19 +126,30 @@ def family_of(catalog: ModelCatalog, model: str) -> str | None:
 
 
 def of_model(
-    catalog: ModelCatalog, default: Combination, model: str | None, among: frozenset[str] | None
+    catalog: ModelCatalog,
+    default: Combination,
+    model: str | None,
+    among: frozenset[str] | None,
+    *,
+    strict: bool = False,
 ) -> Combination:
     """The combination of a new task whose request names `model` and no combination, where the default it got
     (`default`: its workgroup's admin-set default, or the creator's current access) does not run that model: the row of
     the model's family with the default's access kind, as a request that names that combination gets it - the model
-    decides the program for both programs alike (ADR-1027 section 5, amendment of 2026-12-28). `among`: the programs
+    decides the program for both programs alike (ADR-1027 section 5, amendment of 2026-12-28). A family that has one
+    access kind only - `openrouter`, whose models run on DFX access alone - has no row of another kind to look for: its
+    model decides the whole row, whatever access kind the default has, so a person with a subscription or an API key,
+    and a workgroup whose admin set a default of another family, get a task pinned to DFX access by choosing such a
+    model (amendment of 2026-12-31). `strict`: the caller keeps the default's access kind (the hosted orchestrator,
+    which runs on subscriptions only), so that family is refused like any model without a row. `among`: the programs
     the task may run (None: every one). `400 request_invalid` at `/model_id` when the model has no such row, the task
     may not run its program, or the access kind does not run the model."""
     family = None if model is None else family_of(catalog, model)
-    found = next(
-        (row for row in combinations.ALLOWED if row.family == family and row.kind == default.kind),
-        None,
-    )
+    rows = [row for row in combinations.ALLOWED if row.family == family]
+    found = next((row for row in rows if row.kind == default.kind), None)
+    if found is None and len(rows) == 1 and not strict:
+        # a family with one access kind (`openrouter`: DFX access): the model decides the whole row
+        found = rows[0]
     if found is None or (among is not None and found.program not in among):
         raise HubError("request_invalid", detail={"pointers": ["/model_id"]})
     if not combinations.model_allowed(catalog, found, model):
@@ -252,7 +265,7 @@ def _hosted(
         combination = (
             combination
             if combinations.model_allowed(catalog, combination, model_id)
-            else of_model(catalog, combination, model_id, combinations.FULL_PROGRAMS)
+            else of_model(catalog, combination, model_id, combinations.FULL_PROGRAMS, strict=True)
         )
     if combination not in (FIRST, SECOND):
         if model_id is not None:

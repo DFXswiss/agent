@@ -55,11 +55,16 @@ PROOFS = frozenset(
         machine.SILENT,
         machine.PERSON_MERGE,
         machine.EARLIER_OPEN,
+        machine.BASE_RED,
+        machine.ROUNDS_PAUSE,
+        machine.SESSION_ASKED,
+        machine.REVIEW_WAITS_DEVICE,
+        machine.REVIEW_REFUSED,
     }
 )
 """The reasons only `machine.decide` of a hub that leads names (`machine._named`). Not among them: `work_running` and
-`turn_open`, which the coordinator names in either case, `other_job`, which follows a stored job, and `quick_running`,
-which nothing names any more."""
+`turn_open`, which the coordinator names in either case, `other_job`, which follows a stored job, `heavy_queue`, which
+`coordinator.heavyqueue` names after the machine decided, and `quick_running`, which nothing names any more."""
 STARTS_MOST = 1_000
 """The most starts and stops one statement reads; with more of them no time is proven."""
 CHANGES_MOST = 1_000

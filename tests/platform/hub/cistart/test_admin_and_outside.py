@@ -27,7 +27,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.cistart import jobs, store
+from agent_hub.cistart import age, jobs, store
 from tests.platform.hub.cistart.support import ask, device_end, device_open, listed, review_row, reviewed, unled
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch_outcomes import context_of
@@ -84,10 +84,30 @@ def test_an_admin_starts_the_checks_past_a_missing_review_1(checkpoints: Checkpo
     checkpoints.outbox.hub.clock.advance(7)
     status, found = device_open(checkpoints)
     assert (status, found["starts"], found["reruns"], found["automatic"]) == (200, [], [], [])
-    named = {"id": made["id"], "wg_id": str(checkpoints.scene.wg), "head_sha": HEAD, "checks": ["e2e"], "age_ms": 7000}
+    # the 7 s, and the second before each of the three requests since: the duplicate, the list and this one
+    aged = 10_000
+    named = {"id": made["id"], "wg_id": str(checkpoints.scene.wg), "head_sha": HEAD, "checks": ["e2e"], "age_ms": aged}
     assert [{key: item[key] for key in named} for item in found["past_review"]] == [named]
     assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
     assert device_open(checkpoints)[1]["past_review"] == []
+
+
+def test_the_age_of_a_start_does_not_go_back_with_the_hubs_clock(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4562, a security defect at `48174130`: the hub's clock was set back between the start and the
+    answer, and the age was too low by as much. The process that took the start says its age by a clock nobody sets
+    back: here the wall clock says that no time passed, and twenty seconds did. A hub that started again says none."""
+    pull(checkpoints, 48)
+    status, made = ask(checkpoints, checkpoints.scene.admin, 48, past_review=True)
+    assert (status, made["past_review"]) == (200, True), made
+    before = age.TAKEN.clock
+    monkeypatch.setattr(age.TAKEN, "clock", lambda: before() + 20.0)
+    [item] = device_open(checkpoints)[1]["past_review"]
+    assert 20_000 <= item["age_ms"] < 80_000
+    monkeypatch.setattr(store, "TAKEN", age.Taken())
+    [item] = device_open(checkpoints)[1]["past_review"]
+    assert (item["id"], item["age_ms"]) == (made["id"], None)
 
 
 @pytest.mark.parametrize("client", [local_client, hosted_client], ids=["local agent", "hosted orchestrator"])
@@ -461,9 +481,28 @@ def test_a_row_without_a_creation_is_started_in_the_workgroup_of_its_task(checkp
     creation(checkpoints, 551, elsewhere, task, source="member")
     assert ask(checkpoints, scene.writer, 551, repo=OUTSIDE)[0] == 200
     desk.execute("UPDATE hub.pull_record_pull SET wg_id = %s WHERE id = %s", elsewhere, row)
-    # the writer may not read that workgroup, so the answer does not name it; the admin's does
+    # the writer may not read that workgroup, so the answer does not name it
     assert ask(checkpoints, scene.writer, 551, repo=OUTSIDE) == _refusal("other_workgroup")
-    assert ask(checkpoints, scene.admin, 551, repo=OUTSIDE) == _refusal("other_workgroup", wg_id=elsewhere)
+
+
+def test_an_admin_names_the_workgroup_while_the_hub_knows_no_creation(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4405: without a device's word of the creating session the row's task is only the hub's guess of
+    who bears the checks. Where the controller charges another workgroup, a start in the guessed one ended
+    `other_workgroup` there and one in the charged one was refused here, for an admin too, with an answer that led back
+    to the first. The admin now names the workgroup and the controller compares it; a member stays refused, and a
+    known creation decides for everybody as before."""
+    desk, scene = checkpoints.outbox.desk, checkpoints.scene
+    elsewhere = _elsewhere(checkpoints)
+    row = outside(checkpoints, 552, reviewed=True)
+    desk.execute("UPDATE hub.pull_record_pull SET wg_id = %s WHERE id = %s", elsewhere, row)
+    assert ask(checkpoints, scene.writer, 552, repo=OUTSIDE) == _refusal("other_workgroup")
+    assert desk.rows("SELECT count(*) FROM hub.ci_start") == [(0,)]
+    status, made = ask(checkpoints, scene.admin, 552, repo=OUTSIDE, checks=["ci"])
+    assert status == 200, made
+    [item] = device_open(checkpoints)[1]["poll_only"]
+    assert (item["id"], item["wg_id"], item["outside"]) == (made["id"], str(scene.wg), True)
+    outside(checkpoints, 553, reviewed=True, created=elsewhere)
+    assert ask(checkpoints, scene.admin, 553, repo=OUTSIDE) == _refusal("other_workgroup", wg_id=elsewhere)
 
 
 @pytest.mark.parametrize("reason", ["other_workgroup", "not_from_session"])

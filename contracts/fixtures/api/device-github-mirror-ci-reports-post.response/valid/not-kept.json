@@ -1,0 +1,15 @@
+{
+  "kept": false,
+  "settled": false,
+  "creations": [
+    {
+      "id": "01940000-0000-7000-8000-000000000002",
+      "attempts": 1,
+      "decision": "create",
+      "run": null,
+      "reason": "unproven",
+      "report": "in_progress"
+    }
+  ],
+  "refused": null
+}

@@ -1,4 +1,5 @@
-"""ADR-4716: the lane jobs under a load like production's, on a real PostgreSQL, and the rate of the fold.
+"""ADR-4716: the lane jobs under a load like production's, on a real PostgreSQL, the rate of the fold, and that a crash
+of the mirror process loses no report.
 
 `test_the_lanes_keep_up_while_every_other_job_waits_for_a_lock` runs the hub's jobs as the hub does (`HubJobs`), the
 harder of the two cases: the lanes share the interpreter with every other job, as while no mirror process runs.
@@ -6,14 +7,17 @@ For `SECONDS` seconds
 
 - GitHub's deliveries arrive at `DELIVERIES_PER_HOUR` with a burst of `BURST` every `BURST_S`, both kinds of hook;
 - another transaction holds the global audit lock nearly all the time (`HOLD_S` of every `HOLD_S` + `GAP_S`);
-- every registered job beside the lanes and the five of ADR-4716 section 7 runs at its own interval and waits for
-  that lock without a bound, so the job runner's threads and connections are taken;
+- every registered job beside the lanes and the six of `BRIEFLY` runs at its own interval and waits for that lock
+  without a bound, so the job runner's threads and connections are taken;
 - executors report their GitHub budgets, `REPORTS_PER_S` a second, through the real route;
 - GitHub's double answers the reconciliations of `REPOS` repositories, whose pull requests go on changing. The hub's
-  clock runs `SCALE` times as fast as the wall, so every pause of a lane counts `SCALE` times in the ages.
+  clock runs `SCALE` times as fast as the wall, so every pause of a lane counts `SCALE` times in the ages of the
+  reconciliations and of the reports, and the bound of a minute lies well within the run.
 
 The figures are printed (`pytest -s`): the longest time a delivery waited for the projector, the oldest reconciliation
-in the hub's time and the longest time a report waited for its fold.
+and the longest time a report waited for its fold, the last two in the hub's time. Every delivery and every report
+counts, also those still waiting at the end, and a repository counts from the start of the lanes until it was reconciled
+for the first time.
 
 The test is not marked `timing` (ADR-3753): its bounds are no speed of a request, a page or a statement, but the ages at
 which a build of merge facts stops taking the mirror's answer, and jobs that wait behind others exceed them by far."""
@@ -22,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import signal
 import threading
 import time
 from collections.abc import Iterator
@@ -38,7 +43,7 @@ from agent_hub.db.pool import open_pool, transaction
 from agent_hub.github_budgets import jobs as budget_jobs
 from agent_hub.jobs import Job, check_jobs
 from agent_hub.mirror import LANE_JOBS
-from agent_hub.mirror.standin import HubJobs
+from agent_hub.mirror.standin import HubJobs, StandIn, apart
 from agent_hub.pulls import core_repos, reader, store, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.github_app import GitHubApp
@@ -47,6 +52,8 @@ from tests.platform.hub import installation
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.ghmirror.support import both, double, pull, stored
 from tests.platform.hub.held_lock import brief, held
+from tests.platform.hub.mirror.support import until
+from tests.platform.hub.mirror.test_server import Process
 from tests.platform.hub.monitoring.github_capacity_volume import largest_reports
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_github_budgets import item, report
@@ -61,9 +68,16 @@ REPOS = 8
 REPORTS_PER_S = 1.2
 """Twelve devices, each with a report every 10 seconds."""
 BRIEFLY = frozenset(
-    {"pulls.merge_obligations", "attention.recheck", "models.access_pending", "models.access_review", "monitor.sweep"}
+    {
+        "pulls.merge_obligations",
+        "attention.recheck",
+        "models.access_pending",
+        "models.access_review",
+        "monitor.sweep",
+    }
 )
-"""The jobs of ADR-4716 section 7, which run as they are."""
+"""The jobs of ADR-4716 section 7 that run as they are; its sixth, `openpulls.sweep`, waits here like all others, which
+is the harder case."""
 PROJECTED_S = 2.0
 RECONCILED_S = 120.0
 FOLDED_S = 60.0
@@ -127,7 +141,10 @@ class Seen:
         """The deliveries no look saw projected yet, with the time each was stored."""
         self.lags: list[float] = []
         self.ages: list[float] = []
+        self.began: datetime | None = None
+        """When the lanes began, in the hub's time: the age of a repository that was never reconciled counts from it."""
         self.waits: dict[int, float] = {}
+        """How long each report was seen waiting, in the hub's time; one that is never folded goes on counting."""
         self._arrived: dict[int, float] = {}
 
     def __enter__(self) -> Seen:
@@ -158,13 +175,16 @@ class Seen:
         now = time.monotonic()
         there = {int(row[0]) for row in rows}
         for found in there:
-            self.waits[found] = now - self._arrived.setdefault(found, now)
+            self.waits[found] = (now - self._arrived.setdefault(found, now)) * SCALE
 
     def _reconciled(self, connection: psycopg.Connection[Any]) -> None:
+        began = self.began
+        if began is None:
+            return
         now = self._clock()
         rows = connection.execute("SELECT reconciled_at FROM hub.core_repo WHERE org_id = %s", (ORG,)).fetchall()
-        if all(row[0] is not None for row in rows):  # counted once each was reconciled, the first within a minute
-            self.ages.append(max((now - row[0]).total_seconds() for row in rows))
+        # a repository not reconciled yet counts from the start of the lanes, so a late first one breaks the bound too
+        self.ages.append(max((now - (row[0] or began)).total_seconds() for row in rows))
 
 
 def contending(job: Job, passes: list[float]) -> Job:
@@ -179,8 +199,9 @@ def contending(job: Job, passes: list[float]) -> Job:
     return Job(job.name, job.interval_seconds, run, initial_delay_seconds=min(job.initial_delay_seconds, 1.0))
 
 
-def drive(watch: Watch, writer: psycopg.Connection[Any], github: GitHub, seen: Seen, clock: Fast) -> int:
-    """The arrivals of the module docstring for `SECONDS`; the deliveries stored."""
+def drive(watch: Watch, writer: psycopg.Connection[Any], github: GitHub, seen: Seen, clock: Fast) -> tuple[int, int]:
+    """The arrivals of the module docstring for `SECONDS`, and then no longer than `PROJECTED_S` until the last delivery
+    is projected; the deliveries and the reports stored."""
     began = time.monotonic()
     count = bursts = reports = 0
 
@@ -205,7 +226,8 @@ def drive(watch: Watch, writer: psycopg.Connection[Any], github: GitHub, seen: S
             changed = github.repos[f"dfxswiss/load-{reports % REPOS}"].pulls[1]
             changed.title, changed.updated = f"Changed {reports}", clock().strftime("%Y-%m-%dT%H:%M:%SZ")
         time.sleep(0.02)
-    return count
+    until(lambda: not seen.stored, PROJECTED_S)
+    return count, reports
 
 
 def test_the_lanes_keep_up_while_every_other_job_waits_for_a_lock(
@@ -234,11 +256,11 @@ def test_the_lanes_keep_up_while_every_other_job_waits_for_a_lock(
     assert len(jobs) > 90
     pool = open_pool(watch.hub.config.database, min_size=1, max_size=10, name="load")
     context = dataclasses.replace(watch.hub.app.state.hub, pool=pool, clock=clock)
-    count = 0
 
-    async def scene() -> int:
+    async def scene() -> tuple[int, int]:
         runner = HubJobs(jobs, context, lanes=True)
         await runner.prepare()
+        seen.began = clock()
         runner.start()
         try:
             return await asyncio.to_thread(drive, watch, writer, github, seen, clock)
@@ -247,21 +269,25 @@ def test_the_lanes_keep_up_while_every_other_job_waits_for_a_lock(
 
     try:
         with Seen(migrated_db, clock) as seen, lock_held_nearly_always(migrated_db):
-            count = asyncio.run(scene())
+            count, reports = asyncio.run(scene())
     finally:
         pool.close()
-    waited = max(seen.waits.values(), default=0.0)
+    waited = max(seen.waits.values())
+    [(left,)] = watch.desk.rows("SELECT count(*) FROM hub.github_budget_report")
+    [(folded,)] = watch.desk.rows("SELECT COALESCE(sum(waits), 0)::int FROM hub.github_quota_wait")
     print(
         f"deliveries={count} projector_max_s={max(seen.lags):.2f}"
         f" projector_p50_s={sorted(seen.lags)[len(seen.lags) // 2]:.2f} reconciled_max_s={max(seen.ages):.0f}"
-        f" reports={len(seen.waits)} report_max_s={waited:.2f} blocked_passes={len(passes)}"
+        f" reports={reports} reports_left={left} report_max_s={waited:.0f} blocked_passes={len(passes)}"
         f" blocked_max_s={max(passes):.1f}"
     )
     assert max(passes) > HOLD_S / 2  # the other jobs did wait
-    assert len(seen.lags) > count * 0.9
+    assert len(seen.lags) == count  # every delivery was projected, and its wait counted
     assert max(seen.lags) <= PROJECTED_S
     assert max(seen.ages) <= RECONCILED_S
-    assert waited <= FOLDED_S
+    assert SECONDS * SCALE > 2 * FOLDED_S  # the run is long enough to break the bound
+    assert waited <= FOLDED_S  # also of the reports left at the end
+    assert folded == reports - left  # each report holds one wait: every other one was folded once
 
 
 def production_shape(watch: Watch) -> list[dict[str, Any]]:
@@ -346,6 +372,41 @@ def test_the_fold_works_off_a_backlog_beside_a_busy_audit_lock(
     assert waits == part * sum(sum(budget["held"].values()) for budget in budgets)  # each hold of each report once
 
 
+def test_a_crash_of_the_mirror_process_loses_no_report_and_the_hub_answers_meanwhile(
+    watch: Watch, migrated_db: HubDatabase, writer: psycopg.Connection[Any]
+) -> None:
+    """The mirror process is killed in the middle of the fold. While no process runs the lanes, the Agent API answers
+    as before; then the hub's stand-in takes the fold over, and each report is counted exactly once."""
+    count = 2_000
+    first = item(watch, 4000, counted={"read": 5}, held={"read": 1}, longest={"read": 3})
+    assert report(watch, watch.shared, first).status_code == 200
+    writer.execute(
+        "INSERT INTO hub.github_budget_report (device_id, received_at, budgets) SELECT r.device_id, r.received_at,"
+        " r.budgets FROM hub.github_budget_report r, generate_series(1, %s) n",
+        (count - 1,),
+    )
+
+    def left() -> int:
+        [(found,)] = watch.desk.rows("SELECT count(*)::int FROM hub.github_budget_report")
+        return int(found)
+
+    mirror = Process(migrated_db, 27)
+    try:
+        until(lambda: left() < count, 60)
+    finally:
+        mirror.end(signal.SIGKILL)
+    assert 0 < left() < count, "the kill met no running fold"
+    assert watch.member.browser.get("/v1/me").status_code == 200  # nobody runs the lanes now
+    stand_in = StandIn(watch.hub.app.state.hub, apart(check_jobs(concat_sequences(JOBS)))[1])
+    stand_in.start()
+    try:
+        until(lambda: left() == 0, 60)
+        assert watch.member.browser.get("/v1/me").status_code == 200
+    finally:
+        stand_in.stop()
+    assert watch.desk.rows("SELECT sum(waits)::int FROM hub.github_quota_wait") == [(count,)]
+
+
 def test_a_pass_of_the_fold_ends_at_a_held_lock_and_after_its_time(
     watch: Watch, writer: psycopg.Connection[Any]
 ) -> None:
@@ -364,6 +425,7 @@ def test_a_pass_of_the_fold_ends_at_a_held_lock_and_after_its_time(
     times = iter([0.0, 1.0, budget_jobs.FOLD_PASS_S])
     first = budget_jobs.fold_due(watch.hub, timer=lambda: next(times))
     assert 2 <= first < 21  # two steps
-    assert budget_jobs.FOLD.left() == {}
+    assert budget_jobs.FOLD.left() == {budget_jobs.FOLD_JOB: 3}  # reports are left: the longer wait stays
     assert first + budget_jobs.fold_due(watch.hub) == 21
+    assert budget_jobs.FOLD.left() == {}
     assert watch.desk.rows("SELECT sum(waits)::int FROM hub.github_quota_wait") == [(21,)]

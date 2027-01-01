@@ -36,12 +36,12 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from agent_hub import vm_size
 from agent_hub.automerge.rules import guard_config
-from agent_hub.automerge.rules.checks import HUB_STATUSES, checks_state
+from agent_hub.automerge.rules.checks import HUB_STATUSES, checks_state, github_id
 from agent_hub.automerge.rules.read import GitHubRead, is_holding
 from agent_hub.dfx_app import display
 from agent_hub.pulls.github_app import GitHubAppError
@@ -219,9 +219,31 @@ def app_run_of(data: Mapping[str, Any]) -> Status:
     )
 
 
+def unplaced_of(items: list[Mapping[str, Any]]) -> tuple[Status, ...]:
+    """The check runs of a head that did not pass and name no ID in form (`checks.github_id`), each without its digest,
+    so it counts under every definition (the hub's own, no copy)."""
+    found = [app_run_of(item) for item in sorted(items, key=newest_first) if github_id(item.get("id")) is None]
+    return tuple(replace(status, description="") for status in found if status.state != "success")
+
+
 def app_runs_of(items: list[Mapping[str, Any]]) -> tuple[Status, ...]:
-    """Every check run of a head as a status, newest first (`merge.app_runs_of`)."""
-    return tuple(app_run_of(item) for item in sorted(items, key=newest_first))
+    """Every check run of a head as a status, newest first (`merge.app_runs_of`). The first one of a name counts, so one
+    that did not pass and names no ID in form stands in front (`unplaced_of`), where no other one hides it; one that
+    passed without such an ID stands last and hides none (the hub's own, no copy)."""
+    placed = [item for item in items if github_id(item.get("id")) is not None]
+    passed = [app_run_of(item) for item in items if github_id(item.get("id")) is None]
+    return (
+        *unplaced_of(items),
+        *(app_run_of(item) for item in sorted(placed, key=newest_first)),
+        *(status for status in passed if status.state == "success"),
+    )
+
+
+def found_of(statuses: tuple[Status, ...], items: list[Mapping[str, Any]]) -> tuple[Status, ...]:
+    """What `refusal` judges as `found`: the statuses of a head, then its check runs (`merge._decide`). A run that did
+    not pass and has no place in the order stands in front of both, so no green status of its context hides it (the
+    hub's own, no copy)."""
+    return (*unplaced_of(items), *statuses, *app_runs_of(items))
 
 
 def _newest(statuses: tuple[Status, ...], login: str, keep: Any = None) -> dict[str, Status]:
@@ -362,12 +384,12 @@ def labels(pull: Mapping[str, Any]) -> frozenset[str]:
     return frozenset(name for name in (_obj(label).get("name") for label in found) if isinstance(name, str))
 
 
-async def head_runs(read: GitHubRead, repo: str, sha: str) -> tuple[Status, ...]:
-    """Every check run of `sha` as a status, newest first (`merge.app_runs_of`, read with `filter=all`)."""
+async def head_runs(read: GitHubRead, repo: str, sha: str) -> list[Mapping[str, Any]]:
+    """Every check run of `sha` as GitHub names it, read with `filter=all`."""
     items = await read.items(
         f"/repos/{repo}/commits/{sha}/check-runs", key="check_runs", params={"filter": "all"}, max_pages=CHECK_PAGES
     )
-    return app_runs_of([_obj(item) for item in items])
+    return [_obj(item) for item in items]
 
 
 async def head_statuses(read: GitHubRead, repo: str, sha: str) -> tuple[Status, ...]:
@@ -437,7 +459,7 @@ async def light_passes(
             found = light.light_of(database_notice.lifted(config, str(judged)), base_ref, labels(pull))
             if not found.known():
                 return True
-        runs = await head_runs(read, repo, head) if found.checks else ()
+        runs = app_runs_of(await head_runs(read, repo, head)) if found.checks else ()
         return light.refusal(found, workflows, runs) is None
     except GitHubAppError as error:
         if is_holding(error):
@@ -463,7 +485,7 @@ async def gate_passes(
             return False
         text = await read.file(repo, PATH, str(base.get("ref")))
         raw = None if text is None else text.encode("utf-8")
-        found = await head_statuses(read, repo, head) + await head_runs(read, repo, head)
+        found = found_of(await head_statuses(read, repo, head), await head_runs(read, repo, head))
         return refusal(runs, statuses, found, login, raw) is None
     except GitHubAppError as error:
         if is_holding(error):

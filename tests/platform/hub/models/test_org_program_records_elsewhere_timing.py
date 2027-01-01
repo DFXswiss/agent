@@ -1,9 +1,9 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6): the costly case of the question whether a device opens
-an organization's further records of the second program (`shared.TAKES_FURTHER`) answers within 100 ms for every single
-call: `DEVICES` devices of the organization that all announced the feature, each assigned to `WORKGROUPS` workgroups of
-other organizations alone, on the organization's records and the volume of `test_org_program_records_timing` (its
-fixture `devices_elsewhere`). Split from that file so each file fits a run of its own.
-Every statement the hub runs over the bound fails the test by itself
+an organization's further records of the second program (`shared.TAKES_FURTHER`) answers within the maximum for every
+single call: `DEVICES` devices of the organization that all announced the feature, each assigned to `WORKGROUPS`
+workgroups of other organizations alone, on the organization's records and the volume of
+`test_org_program_records_timing` (its fixture `devices_elsewhere`). Split from that file so each file fits a run of its
+own. Every statement the hub runs over the bound fails the test by itself
 (`tests/platform/hub/statement_budget.py`). Marked `timing`: it runs only in a measuring run.
 
 The bound is judged only by a measuring run (ADR-3753). The answer itself is judged in every test run as well, for two
@@ -79,7 +79,7 @@ def test_devices_that_work_elsewhere_or_run_no_session_open_no_further_record(
 
 @pytest.mark.timing
 @pytest.mark.usefixtures("estate")
-def test_the_question_answers_within_100_ms_while_every_device_that_opens_them_works_elsewhere(
+def test_the_question_answers_within_the_maximum_while_every_device_that_opens_them_works_elsewhere(
     keys: Keys, devices_elsewhere: list[str], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The costly case of `shared.TAKES_FURTHER`: every device of the organization announced the feature, so the

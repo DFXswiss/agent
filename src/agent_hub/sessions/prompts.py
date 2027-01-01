@@ -95,7 +95,7 @@ The hub keeps no prompt table: everything is derived from rows it already has (a
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -302,10 +302,13 @@ def delivery_steps(
     return found
 
 
+_STEPS_BY_TIME = "SELECT since FROM hub.prompt_steps_by_time"
+
+
 def steps_since(connection: Connection) -> datetime | None:
     """Since when steps are matched by time (`hub.prompt_steps_by_time`, the time its migration ran); None without the
     row: every step is counted by number."""
-    found = connection.execute("SELECT since FROM hub.prompt_steps_by_time").fetchone()
+    found = connection.execute(_STEPS_BY_TIME).fetchone()
     return None if found is None else cast(datetime, found[0])
 
 
@@ -366,12 +369,11 @@ def main_sessions(connection: Connection, task_ids: Sequence[UUID | str]) -> dic
     rows = connection.execute(
         MAIN_SESSIONS_SQL, (list(UNCOUNTED_TURNS), list(RETRY_REASONS), [UUID(str(task)) for task in task_ids])
     ).fetchall()
-    return _mains(connection, [str(task) for task in task_ids], rows)
+    return _mains(steps_since(connection), [str(task) for task in task_ids], rows)
 
 
-def _mains(connection: Connection, task_ids: Sequence[str], rows: Sequence[tuple[Any, ...]]) -> dict[str, list[Main]]:
-    """The `Main` of each row of `_MAIN_COLUMNS`, by task (`main_sessions`)."""
-    since = steps_since(connection)
+def _mains(since: datetime | None, task_ids: Sequence[str], rows: Sequence[tuple[Any, ...]]) -> dict[str, list[Main]]:
+    """The `Main` of each row of `_MAIN_COLUMNS`, by task (`main_sessions`); `since`: `steps_since`."""
     found: dict[str, list[Main]] = {task: [] for task in task_ids}
     for row in rows:
         again = None if row[6] is None else str(row[6])
@@ -431,6 +433,28 @@ def routing(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[str,
     return found
 
 
+def undelivered_sent(connection: Connection, task_ids: Sequence[UUID]) -> Callable[[], set[UUID]]:
+    """The tasks with a prompt that is not delivered yet, routed as `routing` routes them: an ended session hands its
+    undelivered prompts on, so only the newest main session of a task holds what is still open. The three statements,
+    the same number for one task and for many, are sent now and read by the returned function: in the pipeline of a
+    report they add no wait of their own (`agent_hub.tasks.completion`, ADR-1191)."""
+    ids = list(task_ids)
+    prompts_sent = connection.execute(PROMPTS_SINCE_SQL, (ids, [None] * len(ids)))
+    sessions_sent = connection.execute(MAIN_SESSIONS_SQL, (list(UNCOUNTED_TURNS), list(RETRY_REASONS), ids))
+    since_sent = connection.execute(_STEPS_BY_TIME)
+
+    def read() -> set[UUID]:
+        given: dict[str, list[Prompt]] = {str(task): [] for task in ids}
+        for row in prompts_sent.fetchall():
+            given[row[0]].append(Prompt(row[1], row[2], row[3], row[4], row[5]))
+        rows, since = sessions_sent.fetchall(), since_sent.fetchone()
+        sessions = _mains(None if since is None else cast(datetime, since[0]), list(given), rows)
+        routed = {task: route(given[str(task)], sessions[str(task)], str(task)) for task in ids}
+        return {task for task, items in routed.items() if items and items[-1].pending}
+
+    return read
+
+
 ENDED = frozenset({STOPPED, FAILED})
 """End states after which a main session takes no transition (`record_starts`, module docstring "Starts" check 3)."""
 STILL_A_START = (
@@ -488,6 +512,41 @@ FOLLOWED_SQL = (
 
 Start = tuple[datetime, str]
 """A start of the routing: the `created_at` and the ID of its main session."""
+UNTAKEN_SCAN = 10
+"""How many of a task's newest prompts `untaken_sql` looks at."""
+
+
+def untaken_sql(before: str | None = None) -> str:
+    """SQL, a boolean over a row `t` of `hub.task`: a prompt of the task waits that no step took yet and that was not
+    withdrawn - with `before`, an SQL expression, one the hub received at or before that time (ADR-4783).
+
+    The rule of `delivery_steps` without its loop: every step takes the next prompt received before it (`STEP_SKEW`), so
+    the prompts still waiting are the most by which the prompts from any one on outnumber the steps since it, and they
+    are the newest ones. Read are the `UNTAKEN_SCAN` newest prompts since the newest start of the routing (module
+    docstring, "Starts"), so what a failed session kept is not counted again. Not seen is a prompt handed out a second
+    time after a device failure (`Main.redeliver`): its successor starts by itself."""
+    uncounted = ", ".join(f"'{reason}'" for reason in UNCOUNTED_TURNS)
+    since = f"p.at - interval '{STEP_SKEW.total_seconds():.0f} seconds'"
+    steps = (
+        "(SELECT count(*) FROM hub.session s CROSS JOIN LATERAL (SELECT 1 FROM hub.session_transition x"
+        f" WHERE x.session_id = s.id AND x.state = 'working' AND x.received_at >= {since}"
+        f" AND NOT COALESCE(x.reason IN ({uncounted}), false) UNION ALL SELECT 1 FROM hub.audit f"
+        f" WHERE f.session_id = s.id AND f.action = 'session.prompt_refused' AND f.at >= {since}) y"
+        " WHERE s.task_id = t.id AND s.depth = 0)"
+    )
+    prompts = (
+        "SELECT e.received_at AS at FROM hub.event e WHERE e.task_id = t.id AND e.kind = 'prompt'"
+        " AND e.scope_id = t.wg_id AND e.received_at >= COALESCE((SELECT r.created_at FROM hub.prompt_route_start r"
+        f" WHERE r.task_id = t.id{STILL_A_START} ORDER BY r.created_at DESC, r.session_id DESC LIMIT 1),"
+        " '-infinity'::timestamptz) AND NOT EXISTS (SELECT 1 FROM hub.prompt_withdrawal w WHERE w.event_id = e.id"
+        f" AND w.withdrawn_at IS NOT NULL) ORDER BY e.received_at DESC LIMIT {UNTAKEN_SCAN}"
+    )
+    old = "" if before is None else f" AND q.at <= {before}"
+    return (
+        f"(SELECT true FROM (SELECT p.at, p.n, max(p.n - {steps}) OVER () AS waiting"
+        f" FROM (SELECT at, row_number() OVER (ORDER BY at DESC) AS n FROM ({prompts}) v) p) q"
+        f" WHERE q.n <= q.waiting{old} LIMIT 1) IS NOT NULL"
+    )
 
 
 def _since(starts: Mapping[str, Start | None]) -> dict[str, datetime | None]:
@@ -523,7 +582,7 @@ def _tails(
             [steps_of_unprompted or bool(given[task]) for task in tasks],
         ),
     ).fetchall()
-    sessions = _mains(connection, tasks, rows)
+    sessions = _mains(steps_since(connection), tasks, rows)
     return {task: (sessions[task], route(given[task], sessions[task], task)) for task in tasks}
 
 
