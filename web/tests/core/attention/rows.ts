@@ -21,6 +21,8 @@ const CATEGORY: Readonly<Record<string, Served>> = {
   needs_decision: served('question', 'needs_decision', 'waiting', 'decision'),
   blocked: served('failed', 'blocked', 'no_agent', 'stuck'),
   working: served('working', 'working', 'working', 'working'),
+  pending: served('waits', 'waits', 'pending', 'pending'),
+  unknown: served('unknown', 'unknown', 'unknown', 'unknown'),
   done: served('result', 'done', 'no_agent', 'result'),
 };
 /** The hub's values of the records that differ from their category's. */
@@ -44,8 +46,11 @@ const PAIRS: Readonly<Record<string, Served>> = {
   'blocked/urgency_hold': served('paused', 'paused', 'no_agent', 'paused', 'urgency'),
   'blocked/wake_pending': served('paused', 'paused', 'no_agent', 'paused'),
   'blocked/wake_unknown': served('paused', 'paused', 'no_agent', 'paused'),
-  'working/queued': served('starting', 'starting', 'working', 'working'),
-  'working/starting': served('starting', 'starting', 'working', 'working'),
+  'pending/queued': served('starting', 'starting', 'pending', 'pending'),
+  'pending/starting': served('starting', 'starting', 'pending', 'pending'),
+  'pending/quota_wait': served('paused', 'paused', 'pending', 'pending'),
+  'pending/urgency_hold': served('paused', 'paused', 'pending', 'pending'),
+  'blocked/model_retry': served('paused', 'paused', 'no_agent', 'paused'),
   'working/quota_wait': served('paused', 'paused', 'working', 'working'),
   'done/closed': served('closed', 'done', null, null),
   'done/pull_late_silent': served('pull', 'pull', 'no_agent', 'pull'),

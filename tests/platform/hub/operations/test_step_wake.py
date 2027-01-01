@@ -132,6 +132,17 @@ def record(ops: Ops, task: str) -> tuple[str, str]:
     return found[0], found[1]
 
 
+def waits(ops: Ops, task: str) -> tuple[str, str, Any]:
+    """The stored state of the task with its cause and its beginning."""
+    [found] = ops.desk.rows("SELECT state, state_reason, state_at FROM hub.task WHERE id = %s", task)
+    return found[0], found[1], found[2]
+
+
+def requested(ops: Ops, operation: str) -> Any:
+    """When the session requested the operation: the beginning of the wait for it."""
+    return ops.desk.rows("SELECT created_at FROM hub.operation WHERE id = %s", operation)[0][0]
+
+
 def delivered(ops: Ops, session: str, ping: UUID) -> None:
     """The device acknowledges the delivery of the ping."""
     detail = {"ping_id": str(ping), "kind": steps.OPERATION, "via": "hook"}
@@ -1000,7 +1011,8 @@ def test_a_full_batch_leaves_the_rest_to_the_next_pass(ops: Ops, monkeypatch: py
 
 def test_task_01a2c6b7_is_not_disturbed_while_its_run_executes_and_woken_by_its_end(ops: Ops) -> None:
     """The main session ended its turn 55 s after it started a test run, which ran 42 minutes. In between it was asked
-    why it stood still: its step really ran, so no wake was due. The end of the run woke it."""
+    why it stood still: its step really ran, so no wake was due. The end of the run woke it. The step here waits for
+    checks, so the task waits with it since its request (KONZEPT E-106), and that wait is woken like work."""
     task, session = main_of(ops)
     run = step_of(ops, session)
     later(ops, 55)
@@ -1008,10 +1020,12 @@ def test_task_01a2c6b7_is_not_disturbed_while_its_run_executes_and_woken_by_its_
     for _ in range(4):
         later(ops, 600)
         assert (steps.wake_due(context(ops)), jobs.expire(context(ops))) == (0, 0)
-    assert ops.desk.task(task)["state"] == "working"
+    assert waits(ops, task) == ("pending", "checks", requested(ops, run))
     assert pings(ops, session) == []
     ended(ops, run)
     assert [row[1:3] for row in pings(ops, session)] == [(run, 1)]
+    assert wakes(ops) == [(run, "ended", 1)]
+    assert record(ops, task) == ("blocked", "wake_pending")
 
 
 def stalls(ops: Ops, session: str) -> None:
@@ -1264,7 +1278,8 @@ def test_the_wait_for_the_wake_has_its_cause_and_beginning_and_notifies_nobody(
     task, session = main_of(ops)
     operation = step_of(ops, session)
     rest(ops, session)
-    assert record(ops, task)[0] == "working"  # the step runs
+    # until the step ends the task waits for it, since its request
+    assert (record(ops, task), since(ops, task)) == (("pending", "checks"), requested(ops, operation))
     ended(ops, operation)
     [(began,)] = ops.desk.rows("SELECT created_at FROM hub.session_ping WHERE session_id = %s", session)
     assert (record(ops, task), since(ops, task)) == (("blocked", "wake_pending"), began)

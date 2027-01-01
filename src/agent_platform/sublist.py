@@ -28,6 +28,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
+from agent_platform import refusals
 from agent_platform.account import Account, unverified
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of
@@ -298,6 +299,7 @@ def put_over(account: Account, path: str, put: dict[str, Any], newer: tuple[str,
         except PlatformError as error:
             if not unknown_field(error) or not (left_out or "expected_sig" in put):
                 raise
+            refusals.settled(error)  # the same write goes again without the field, or fails as a whole
         if not left_out:
             raise PlatformError("hub_refused", reason=SIGNATURE_OUTDATED)
         without = left_out.pop(0)
@@ -336,8 +338,10 @@ def discard(
     by_kind: bool = False,
     only: Seen | None = None,
     compared: Compared | None = None,
+    known: bool = True,
 ) -> object:
-    """Remove a record; the kind the hub names of it, None from an older hub or for one that is gone (no failure).
+    """Remove a record; the kind the hub names of it, None from an older hub or for one that is gone (no failure while
+    it was `known`: another one removed it meanwhile; else there was nothing to remove and `not_found` is raised).
     `by_kind`: the record `fetch` marked `BY_KIND`; a hub that does not remove it by its ID either is refused with
     `REMOVAL_OUTDATED`, and nothing is removed (module docstring). `only`: the hub removes the record in this state
     alone (`version_conflict` for any other); an older hub refuses that (`older`) and removes nothing. `compared` (with
@@ -352,12 +356,16 @@ def discard(
         except PlatformError as error:
             if not older(error):
                 raise
+            refusals.settled(error)  # asked again without the compared record, as an older hub takes it
     query = f"?{urlencode(state)}" if state else ""
     try:
         return account.call("DELETE", f"/v1/subscriptions/{segment(record_id)}{query}").get("kind")
     except PlatformError as error:
         if _hub_error(error) != "not_found":
             raise
+        if not known:
+            raise PlatformError("not_found", reason="subscription", subscription_id=record_id) from error
+        refusals.settled(error)  # gone already, as the caller wants it
     if by_kind:
         raise PlatformError("hub_refused", reason=REMOVAL_OUTDATED)
     return None

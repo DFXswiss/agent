@@ -161,7 +161,8 @@ def _publish_log(result: AppendResult) -> None:
 def _publish_after_rows(result: AppendResult) -> None:
     if result.holds_moved:
         frames.send([result.org_id])
-        outside_hold.wake()  # the held pull requests beyond those the append wrote itself
+    if result.admins_changed:
+        outside_hold.wake()  # the held pull requests the append did not write itself, and those held for the role
     for user, agent in result.revoked:
         close_keys(user, [agent_key_id(agent)])
     orchestrator.publish_hints(result.hints)

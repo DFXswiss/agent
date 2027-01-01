@@ -18,6 +18,8 @@ certification of a user's identity keys) and ADR-082 (one entitlement function i
 Section 4
 amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-72](../KONZEPT.md#e-72)): a
 support person's prompt changes neither the reads nor the GitHub identity of the session.
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): section 6 is decided: the agent of a support person acts as support like that person, under the same check of the roster and named in the audit.
+Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, D9).
 
 - [KONZEPT](../KONZEPT.md): [Idee 29](../KONZEPT.md#k-idee-29), [Idee 30](../KONZEPT.md#k-idee-30), [§8 Punkt 4](../KONZEPT.md#k-8-b4), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [A7](../KONZEPT.md#a-7), [A12](../KONZEPT.md#a-12), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
 - Deviates from DESIGN.md: no

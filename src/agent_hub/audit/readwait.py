@@ -132,7 +132,8 @@ So do the write log's first rows of the reads with a body, which write nothing e
 (LISTS-TOOK-PART-MADE; `PR_INVOLVEMENT_ROUTE`: `POST /v1/me/pr-involvement`, the check widened in migration
 `20261229040300_audit_wait_pr_involvement`) and the searches of a list (LISTS-VIEWS; `SEARCH_ROUTES`: `POST
 /v1/workgroups/{wg}/logs/search`, `POST /v1/me/step-confirmations/search` and `POST /v1/platform/invites/search`, the
-check widened in migration `20261230061049_audit_wait_list_search`).
+check widened in migration `20261230061049_audit_wait_list_search`, and `POST /v1/platform/operations/search`, widened
+in migration `20270101103000_audit_wait_operations_search`).
 
 So do those of the question of a device's CI controller for its check runs (ADR-4550; `CI_REPORTS_ROUTE`, the check
 widened in migration `20261231083000_ci_creation`); the route writes no audit row of its own (the record of what it
@@ -275,9 +276,10 @@ SEARCH_ROUTES = (
     ("POST", "/v1/workgroups/{wg}/logs/search"),
     ("POST", "/v1/me/step-confirmations/search"),
     ("POST", "/v1/platform/invites/search"),
+    ("POST", "/v1/platform/operations/search"),
 )
 """The searches of a list by a text in the body, whose write log rows wait here (LISTS-VIEWS, `agent_hub.events.views`,
-migration `20261230061049_audit_wait_list_search`)."""
+migrations `20261230061049_audit_wait_list_search` and `20270101103000_audit_wait_operations_search`)."""
 CI_REPORTS_ROUTE = ("POST", "/v1/device/github-mirror/{owner}/{name}/ci-reports")
 """The question of a device's CI controller for its check runs, whose write log rows wait here (ADR-4550,
 `agent_hub.ghmirror.cireports`, migration `20261231083000_ci_creation`)."""

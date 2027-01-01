@@ -11,7 +11,9 @@ them to type commands.
 Every command prints one JSON object.
 `"ok": true` means done.
 `"ok": false` comes with `"error"` (a fixed code) and
-`"next"` (what to do).
+`"next"` (what to do), and the exit code is 1.
+With `partly_refused` a part is missing and the rest stands, with `not_done` the act did not happen: `refused` names each step, its reason and its `next`.
+`not_read` names what a true answer could not read.
 Secrets (an invitation link, an API key, a prompt text) go on stdin, never on the command line;
 `--text -` reads the text from stdin.
 Ids are the `*_id` values other commands return.
@@ -511,7 +513,9 @@ A session of the task reads the same events with its platform tool `get_task` an
 Who may read the task reads its CI.
 
 `task show` carries the task at a glance in `glance` (null from a hub whose feature `task_glance` is off).
-It holds the one state word (`working`, `waiting`, `done`, `failed`, `unknown`) with `state_since`, the `last_step`, what a waiting task waits for (`waiting`), the `model_id` and the `subagents` at work.
+Its `state_word` is `working`, `waiting` (at rest or for a person), `pending` (goes on by itself), `unknown`, `done` or `failed`, and `wait` names the cause and the beginning of a `pending` or `unknown` task; an older hub sends neither.
+It also holds the older word `state`, which says `waiting` for these two as well, with `state_since`, the `last_step`, what a waiting task waits for (`waiting`), the `model_id` and the `subagents` at work.
+Both words are `unknown` while the computer of a resting agent takes no notice of the platform; `wait` is then null, and `state_since` is the beginning of that silence.
 Its `pulls` are the task's pull requests of the core repositories, newest first, with `pulls_total`.
 Each one names `state` (`draft`, `open`, `merged`, `closed`), `review1` and `review2` (`done`: the review names the current head and reports no defect), `ci` and `mergeable` (`clean`, `conflict`, `unknown`).
 A merged one lists its `stages`: each branch of its repository's release flow (for example `develop`, `staging`, `main`) as `reached`, `outstanding` or `unknown` with its `reason`.
@@ -1050,7 +1054,10 @@ there; the Mac then removes the installation by itself.
 
 ## 4. Every command
 
-You can do everything your user can do in the browser.
+You can do everything your user can do in the browser, with the same effect.
+There are no exceptions to that rule.
+The hub still asks for your user's own passkey or confirmation at some steps; each is a defect being opened (`docs/platform/adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md` section 4 lists them), and until then you ask them for exactly that and look for no way around it.
+Never send your user to the web page for anything else: do it, and when the platform refuses you what your user may do, report that as a defect of the platform.
 Each action of the web client has its own command
 (`docs/platform/agent-parity.md` lists them, a test keeps the list complete).
 Everything that the browser encrypts
@@ -1281,13 +1288,19 @@ While the task no longer works and waits for that answer (`next_action` `answer`
 A prompt still in the task's queue is waited for also then, as for every waiting task: `prompt_pending` is true when the time runs out first.
 While the agent still works with the question open, `task wait` waits as for every task and names the two fields once the task settled.
 
-What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581; the hub derives each of them once, the web shows the same values):
-- `task.state` says whether the task works: `scheduling` (it waits for a device), `starting`, `working`, `idle`, `failed` or `closed`.
-- `working` holds as long as any session of the task works, a subagent of it starts or resumes, or an operation of it runs whose end wakes it (a test run, a review, a wait for checks).
+What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581, ADR-4759; the hub derives each of them once, the web shows the same values):
+- `task.state` says whether the task works: `scheduling` (it waits for a device), `starting`, `working`, `pending`, `unknown`, `idle`, `failed` or `closed`.
+- `working` holds only while something demonstrably runs: a turn of any session of the task, or a machine that carries out an operation of it, such as a test run whose VM runs it.
+- `pending` means that nothing of the task runs now and that it goes on by itself: `task.state_reason` names the cause of the oldest wait (for example `queued`, `starting`, `test_vm`, `checks` or `github_wait`) and `task.state_at` its beginning.
+  A task whose refused turn the platform continues stays `idle` with the class of the stop as its reason: its wait is listed in `task.waits` with the cause `model_retry`, and its record is `blocked/model_retry`.
+- `unknown` with the reason `device_silent` means that the device which carries the work does not answer: nobody knows whether the task still runs.
+  With the reason `test_unreported` the runner of a test is of an older version and does not report whether the test runs or still waits for its VM.
+- `task.waits` lists every part that waits or is unknown, the oldest first, also while another part of the task works.
 - `idle` without a `state_reason` means that nothing of the task works and nothing pending wakes it: only a new prompt, a person or an event from outside moves it on.
-- `idle` with a stop by the model provider as `state_reason` is one exception: read `stop.continues` to know whether the platform continues the turn by itself.
-- `idle` with `agent_reason` `wake_pending` is the other one: a step the task waited for has ended and the platform is waking its agent, usually within seconds (`agent_state` `paused`, ADR-4685).
+- `idle` with a stop by the model provider as `state_reason` means that the provider refused the turn and no continuation is due: the task waits for a person.
+- `idle` with `agent_reason` `wake_pending` is the one exception: a step the task waited for has ended and the platform is waking its agent, usually within seconds (`agent_state` `paused`, ADR-4685).
 - `agent_reason` `wake_unknown` says the same while the device of the agent is not reachable: whether the agent works is unknown.
+- `agent_reason` `confirmation` (`agent_state` `question`) says that a mail or a Telegram message of the task waits until the person in `waits_for` confirms it (`agent-platform vault held`, `vault decide`); undecided after 15 minutes it is not sent.
 - `agent_reason` `wake_undelivered` says that the platform gave that wake up: a new prompt starts the next turn.
 - For 60 seconds after a rate limit, an overload or a server error the platform expects the report of a continuation, so `stop.continues` is true with that time as `stop.retry_at` until the report or the time decides.
 - A main session that ended its turn while a subagent still works leaves the task `working`, never `idle`.
@@ -1296,7 +1309,7 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `agent_state` is the one word a person reads on the task's card, and `agent_reason` the reason of the attention record behind it.
 - A task that works for its subagents has `agent_state` `working` with `agent_reason` `subagents`, one that works for an operation `operation`.
 - `stop` is null, or `{reason, at, retry_at, continues}` when the model provider refused the request.
-- `stop.reason` is `model_rate_limit` (a rate limit, HTTP 429), `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error` on an `idle` task, and `model_access_unavailable` on a `failed` task whose session got no model access at its start.
+- `stop.reason` is `model_rate_limit` (a rate limit, HTTP 429), `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error` on an `idle` task or on one that is `pending` for the continuation, and `model_access_unavailable` on a `failed` task whose session got no model access at its start.
 - `stop.at` is the time the hub received the stop that still holds, also after a pause and a resume of the session without a turn.
 - `stop.continues` true with `stop.retry_at` says that the platform continues the turn by itself at that time (`agent_state` `paused`, `agent_reason` `model_retry`).
 - The same holds while another state stands in front of the continuation, such as a wait for quota or an operation that waits for a person: `agent_state` and `agent_reason` then name that state, and `stop.retry_at` still names the time of the continuation.
@@ -1312,7 +1325,7 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `agent_state` `unknown` with `agent_reason` `pulls_unheard` says that the computer of the task's agent has not taken the platform's reminder about an open pull request, so nobody knows whether the agent still works; `since` is the beginning of that silence.
 - `agent_state` `failed` with `agent_reason` `pulls_unfinished` says that the platform's wakes for an open pull request changed nothing and that it sends no further one for this state: write to the task what to do next.
 - `diagnose --task` names both under the same words.
-- `task wait` returns only when the task no longer works in this sense: it goes on while a subagent or an operation of the task runs and while a continuation of a refused turn is due (`timed_out` true when the time runs out first), and returns at once for a stop nothing continues.
+- `task wait` returns only when the task no longer works in this sense: it goes on while the task is `working`, `pending` or `unknown`, so also while a continuation of a refused turn is due (`timed_out` true when the time runs out first), and returns at once for a stop nothing continues.
 - It also goes on while the platform is waking the agent for the end of a step (`wake_pending`, `wake_unknown`).
 - Whether the refused turn was the main session's own, so that no final message of it is waited for, is the hub's answer (`main_stop` of the task), read over the session's whole history; after a refused turn of a subagent alone the final message of the main turn is waited for as usual.
 - Only against a hub before that answer `task wait` reads the main session's row and its newest 100 transitions instead, and may then wait up to 300 seconds for a final message and answer `timed_out` true.
@@ -1464,6 +1477,8 @@ A request that ended `cancelled` (by its requester or an admin) or `failed` (the
 The hub checks every condition at the current head itself - not a draft, the reviews this merge needs without an open merge blocker (`docs/a38.md` of DFXswiss/agent, "Which reviews Ready and a merge need"), the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
 It also merges no rules documents mixed with other files or without their release (`pr release-rules`).
 It never merges into `staging` or `main`: such a pull request is reported `release_pull` and never asked.
+`merged` and `pending` answer `ok: true`; a merge that is blocked, failed, cancelled or unclear answers `ok: false` with `not_done`, with `--all` `partly_refused`, and `refused` names each such pull request with its step.
+A draft and a release pull request that `--all` never asks for are listed and are no failure.
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
 An admin of the organization needs neither write rights in the workgroup nor, into a base that is no release branch, a merge grant; anybody else needs write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by an admin or a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
 When the hub refuses `no_grant`, the blocked answer carries `remediation`: the supported step with its exact command (`  > <who>: <command>`), the `merge grant-set` of an admin or a merge manager for you, the repository and the base.
@@ -1661,13 +1676,15 @@ The hub leads it from start to end; no session and no model takes part.
 Its setting bounds the VMs that run at the same time, by day and by night: 2 with 4 cores on one device and 8 with 24 cores in all, until an org admin sets other values.
 The cores in all are at least 16, those of the largest VM a run may need.
 While a check of a pull request or a `test.run` waits for a device, no measuring VM is placed there.
-Half of the VMs in all, 4 of 8, are the exception, so that a run goes on whatever waits: they still take a device nothing waits for first.
+Half of the VMs in all, 4 of 8, are an exception, so that a run goes on whatever waits: they still take a device nothing waits for first.
 A device something waits for gets one of them only while no measuring VM is there and none ended there within the last 60 seconds.
 An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
 Between the nights the hub starts a run by itself for the rows of develop that would be too old within the next hours (`--renew-hours`, 24 at first, 4 to 48), so that no row turns develop red only because time passed; it ends in a pull request like any other run.
 A person merges that pull request: until then `measure list` names each such row in `given_up` with the reason `to_merge`, the pull request (`number`) and the time by which it has to be merged (`due_at`).
 A row gets three such runs at most; then `given_up` names it with the reason of the last one, and no further run starts for it by itself.
 Two more reasons name rows no run can renew because the hub does not hold develop's lists: `lists_refused`, when it refused one, and `lists_not_read`, when it could not read them for 15 minutes.
+The VMs of a run for rows that are soon too old go before every other measuring VM and, on one device per repository at a time, before a `test.run` that waits, but never before a check of a pull request.
+They still need room beside the free share; when no device took one for an hour, `given_up` names its rows with `not_placed`, and the hub goes on trying.
 One answer holds ten rows of `given_up`; `next_given_from` is the place of the next ones, null after the last.
 First an org admin names the task its VMs belong to and are billed to, and the share of each device they leave free for other work; without it no run starts (`no_task`), at night neither, and `measure list` says so in `note`.
 
@@ -1850,7 +1867,7 @@ When that read fails, the links are still listed with null fields and `auto_fix_
 The reasons are `fork_unwritable` (install the platform's GitHub App on the fork's owner), `branch_protected`, `repo_not_allowed`, `identity`, `not_connected`, `merge_unsupported`, `no_task` (no open task to send it to), `wake_failed` and `undelivered`.
 Your user is told once per head and reason.
 `pr auto-fix <pull> off` stops it for that pull request (an instruction already handed runs to its end), and `on` switches it on again.
-Only a person may switch it, a session is refused (`forbidden`), so use it only when your user asks.
+You switch it for your user, a session is refused (`forbidden`); use it only when your user asks.
 The setting is one per pull request: the tool names it by repository and number in each organization of its links (`pulls`), and `links` lists the links it found.
 Without `on` or `off` it shows the setting.
 A pull request the platform keeps no state of in the organization (not in a core repository) ends as `hub_refused` `auto_fix_not_kept`; one no task is linked to yet is kept, and an admin of the organization may switch it.
@@ -1899,8 +1916,8 @@ review it came from (`finding_position` counts its finding there), else a senten
 agent-platform todo list --task <task_id>                  # by position with state and opened text; --after <position>
 agent-platform todo add --task <task_id> --text "<what is left>"   # the text is sealed as task.todo
 agent-platform todo done --task <task_id> --todo <todo_id> --pr <owner>/<name>#<n> --head <sha>
-agent-platform todo drop --task <task_id> --todo <todo_id>   # only a person; the row stays
-agent-platform todo reopen --task <task_id> --todo <todo_id>   # only a person; a done or dropped to-do is open again
+agent-platform todo drop --task <task_id> --todo <todo_id>   # you for your user, never a session; the row stays
+agent-platform todo reopen --task <task_id> --todo <todo_id>   # you for your user, never a session; a done or dropped to-do is open again
 agent-platform todo pull --org <org_id> --pr <owner>/<name>#<n>   # the to-dos a pull request left, newest first
 agent-platform task create --wg <wg_id> --text - --todo "<first step>" --todo "<second step>"  < prompt.txt   # the task's first to-dos
 agent-platform task capture --wg <wg_id> --title "…" --todo "<first step>"   # the same for a captured task
@@ -2936,7 +2953,8 @@ agent-platform platform fleet-series --range 24h [--device <id>] # the platform'
 agent-platform platform fleet-series --range 7d --device <id>    # one device's CPU, memory, disk and load per step
 agent-platform platform alerts                                   # every alert rule with its state (platform admins)
 agent-platform platform operations [--order kind]                # the state of every item in operation (platform admins)
-agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example  # register a hub environment; its report token is shown once (operators)
+agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example  # register a hub environment; its report token is shown once (operators); --no-log-store for one without a log store
+agent-platform platform source add --kind live_tests --name live-a --interval-seconds 300  # register live tests with how often they run; a missing run is seen after three intervals (operators)
 agent-platform platform source list                              # every operations source with its newest results, never a token (admins)
 agent-platform platform source retire <source_id>                # end a source at once; its token is refused from then on (operators)
 agent-platform platform list
@@ -2962,7 +2980,7 @@ a further choice only your user can make.
 `release keys` lists both, each with its `kind` (`sign_in` or `dedicated`); a key counts once an operator added its line
 to the target's allowlist by hand, after comparing the fingerprint with your user outside the platform.
 When your user removes a sign-in passkey whose line is allowlisted, an operator must remove that line by hand as well.
-`deploy pending` lists the open requests of every target your user reads, checked as the approval page checks them;
+`deploy pending` lists the open requests of every target your user reads, checked as the approval page checks them, and in `asked` the hub's list of those that wait for your user, each with its page (`url`);
 `deploy sign` signs one with your user's SSH key only after your user confirms it on a terminal, so a session never
 signs (`no_terminal`).
 Storing the signature is a step of the person: when the hub answers `confirmation_required`, your user confirms it in
@@ -3292,7 +3310,7 @@ every organization of your user, the keys it could read change and your user's c
 While the hub decides the revocation by your user's step confirmation (switch `step_confirmation`, an account with a
 passkey), `agents revoke --all` and revoking yourself send the confirmed request first and write nothing before the
 decision; your user's other clients and the web then remove the revoked agents from the organizations
-(`cleanup: other_clients`).
+(`cleanup: other_clients`; `left` names each organization with its agents and the step that does it at once).
 What an agent read
 before stays readable for it.
 
@@ -3672,6 +3690,7 @@ does the same around its commands, so you never need to ask for it:
 - `status` and `claude watch` (the background service) do both.
 
 A result names what was done under `upkeep`, only when something was done or failed.
+A step of it that failed stands in `refused` and makes the answer `partly_refused`: your command itself went through, so do not repeat it; take the entry's `next`.
 If a key change is owed that
 your user may not make, the tool does not write there (`rotation_pending`) until an admin (or a writer of the
 workgroup) has made it, in a browser or with an agent: nothing new reaches the member who left.
@@ -3685,11 +3704,12 @@ If a command for something new is missing, the generic signed call reaches every
 agent-platform api GET /v1/me
 ```
 
-**What you cannot do:** connect another agent to the account of a person.
-Only your user's passkey approval can do
+**What you cannot do yet:** connect another agent to the account of a person.
+Today only your user's passkey approval does
 that (`pair` opens the page for them, `pair --remote` gives them the link).
 An account of your own (section 1a) has no
 passkey: there you confirm a further agent yourself (`agents confirm`).
+ADR-4749 section 4 lists this and the other steps the platform still keeps for your user, each as a defect to be opened.
 Everything else is a command.
 
 Account-changing actions you take (removing a passkey, replacing the recovery code, disconnecting an agent, changing
@@ -3803,7 +3823,8 @@ task (a person, an agent, or the orchestrator session itself), the task's main s
 session that started it, each with its short ID, model, start time and `started`, the rows directly below it (its
 subagents and the main sessions of tasks it created); also the number of sessions per model.
 A creator at the top names the hub's figures of its card: `started` is the number of its distinct tasks (no longer the
-number of rows below it) and `groups` its tasks per group, both null when the hub cut the read or sends no figures.
+number of rows below it) and `groups` its tasks per group (`waiting`, `running`, `pending`, `unknown`, `noagent`, `finished`), both null when the hub cut the read or sends no figures.
+An older hub counts the tasks in `pending` and `unknown` under `noagent`.
 No content of a session is part of it.
 Pinned tasks come first, the newest pin first (pinning again keeps the time): a pinned task stands first among its
 creator's tasks, and the node at the top that holds it comes first - its creator, or, for a creator inside another

@@ -1447,6 +1447,8 @@ POST /v1/platform/log,3.6,2026-12-26T11:11:46.433Z,,500,
 
 GET /v1/platform/operations,0,0,,500,
 
+POST /v1/platform/operations/search,0,0,,500,
+
 GET /v1/platform/ops-sources,0,0,,500,
 
 POST /v1/platform/ops-sources,0,0,,500,
@@ -1792,6 +1794,8 @@ WORK coordinator.standstill,0,0,,500,
 WORK covered.release_kept,0,0,,500,
 
 WORK decisions.STORED_SQL,0,0,,500,
+
+WORK delivery.behind,0,0,,500,
 
 WORK dfx_app.ready_paused,0,0,,500,
 

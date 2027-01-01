@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import vmsize
+from agent_platform import refusals, vmsize
 from agent_platform.account import Account, Names, check_package_head, needs_platform, unverified
 from agent_platform.batch import Built, build_batch, make_wrap
 from agent_platform.deviceretire import retired_devices
@@ -72,6 +72,7 @@ def with_retry[T](account: Account, org: str, attempt: Callable[[], T]) -> T:
         except PlatformError as error:
             if error.fields.get("hub_error") != "seq_conflict" or number == ATTEMPTS:
                 raise
+            refusals.again(error)
         account.forget(org)
         number += 1
 
@@ -148,7 +149,8 @@ def org_list(account: Account) -> dict[str, Any]:
         org = str(item["org_id"])
         try:
             name = account.names(org).org
-        except PlatformError:
+        except PlatformError as error:
+            refusals.not_read("org_name", error, org_id=org)
             name = None
         orgs.append(
             {
@@ -517,12 +519,13 @@ def org_join(account: Account, link: str, given_display_name: str | None) -> dic
         try:
             answer = account.call("POST", f"/v1/orgs/{segment(org)}/log", built.body(events))
             require_head(answer, built.log)
-        except PlatformError:
+        except PlatformError as refusal:
             # an `accept` the hub stored although its answer got lost (also of an earlier attempt) or that won a
             # race: the membership says so and the verified log must hold this invitation accepted by this user
             if not _member(account, org):
                 raise
             joined_log(account, org, secrets.invite_id, cast(dict[str, Any], package["head"]))
+            refusals.settled(refusal)  # the verified log holds the acceptance
             return result
         account.remember(org, built.log)
         return result
@@ -802,21 +805,27 @@ def _admin_log(account: Account, org: str) -> VerifiedLog:
     return log
 
 
-def device_assign(account: Account, wg: str) -> dict[str, Any]:
+def device_candidate(account: Account, wg: str) -> tuple[str, tuple[str, int]]:
+    """The organization of `wg` and the first certified platform candidate not assigned to it, with its entry of the
+    platform log. It only reads; `no_device` or `platform_access_denied` when there is nothing to assign."""
     org = find_org(account, wg)
     log = _admin_log(account, org)
     platform = account.platform()
     if not platform.platform_access(org, log.state.private):
         raise PlatformError("hub_refused", reason="platform_access_denied")
-    chosen: tuple[str, int] | None = None
     for item in _candidates(account, wg):
         found = _certified(platform, item)
-        if found is None or log.state.assigned(found[0], wg):
-            continue
-        chosen = found
-        break
-    if chosen is None:
-        raise PlatformError("no_device")
+        if found is not None and not log.state.assigned(found[0], wg):
+            return org, found
+    raise PlatformError("no_device")
+
+
+def device_assign(account: Account, wg: str) -> dict[str, Any]:
+    return assign_candidate(account, wg, *device_candidate(account, wg))
+
+
+def assign_candidate(account: Account, wg: str, org: str, chosen: tuple[str, int]) -> dict[str, Any]:
+    """Assign what `device_candidate` found."""
     device, seq = chosen
     built = _append(account, org, [{"type": "device_assign", "device": device, "wg": wg, "platform_seq": seq}])
     cred = _cred_wrap(account, device, built.log.state.principals[device].kem)
@@ -995,12 +1004,18 @@ def wg_agent_default(
 
 
 def _cred_wrap(account: Account, device: str, kem: str) -> bool:
-    """Wrap the user's current `CK` for the newly assigned device (W2), `POST /v1/wraps`."""
+    """Wrap the user's current `CK` for the newly assigned device (W2), `POST /v1/wraps`. The assignment stands without
+    it, so a missing key or a refused wrap is named in `refused` (`org catch-up` makes it up)."""
     try:
         epoch, key = account.cred_key()
-    except PlatformError:
+    except PlatformError as error:
+        refusals.refuse("cred_wrap", error, device_id=device)
         print("agent-platform: no verified credential key to share with the device", file=sys.stderr)
         return False
     record = make_wrap(account.signer, WrapSlot(CRED, account.user_id, epoch, device), b64u_decode(kem, 32), key)
-    account.call("POST", "/v1/wraps", {"wraps": [record]})
+    try:
+        account.call("POST", "/v1/wraps", {"wraps": [record]})
+    except PlatformError as error:
+        refusals.refuse("cred_wrap", error, device_id=device)
+        return False
     return True

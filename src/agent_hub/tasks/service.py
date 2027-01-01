@@ -86,6 +86,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.agents import combinations, defaults, hosted, orchestrator, pinning
 from agent_hub.agents.combinations import Combination
 from agent_hub.agents.keys import key_id_of
+from agent_hub.agents.store import full_access
 from agent_hub.analysis import request as analysis_request
 from agent_hub.attention import store as attention_store
 from agent_hub.audit.chain import ACTING_AGENT, AuditRow
@@ -108,7 +109,7 @@ from agent_hub.http.context import HubContext
 from agent_hub.log.events import check_replay
 from agent_hub.models.allowed import check as check_catalog_model
 from agent_hub.models.allowed import check_task as check_model
-from agent_hub.modes.choice import choose, session_agent
+from agent_hub.modes.choice import choose
 from agent_hub.monitorops import notices as monitor_notices
 from agent_hub.notifications import rules
 from agent_hub.orgs import rights
@@ -592,20 +593,28 @@ def _canary_of(
     pointers = [pointer for pointer, holds in refused.items() if holds]
     if pointers:
         raise HubError("request_invalid", detail={"pointers": pointers})
-    if principal is None or session_agent(connection, principal):
+    if principal is None or not full_access(connection, principal):
         raise HubError("mode_needs_instruction")
     return canary.require(connection, cast(UUID, principal.principal_id), wg_id, given.release_request)
 
 
 def _check_review(
-    principal: Principal | None, given: Given, *, captured: bool, handling: str, modes: bool, todos: bool
+    connection: Connection,
+    principal: Principal | None,
+    given: Given,
+    *,
+    captured: bool,
+    handling: str,
+    modes: bool,
+    todos: bool,
 ) -> None:
     """The form of a task that is a review of a release (`review_page`), nothing for every other one: an ordinary task
     with its prompt like a canary (`_canary_of`), which is no canary itself and takes no working mode, whose driver
     would write into it, no to-dos, whose texts its session reads, and no orchestrator session, when the request names
-    one; without a name it is handled by one session (`400 request_invalid` with the pointer). Only a
-    person's own click starts one: every agent - of a platform session, the hosted orchestrator, one connected by a
-    person - is refused (`403 mode_needs_instruction`)."""
+    one; without a name it is handled by one session (`400 request_invalid` with the pointer). A
+    person starts one, and so does the person's agent with full access - connected by the person or the hosted
+    orchestrator - with the person's own grant (`review_page.start`); no agent that acts as a session does (`403
+    mode_needs_instruction`), so that no session orders its own review."""
     if given.release_review is None:
         return
     special = given.start or given.analysis is not None or given.orchestrator or given.release_request is not None
@@ -619,7 +628,7 @@ def _check_review(
     pointers = [pointer for pointer, holds in refused.items() if holds]
     if pointers:
         raise HubError("request_invalid", detail={"pointers": pointers})
-    if principal is None or principal.kind == "agent":
+    if principal is None or not full_access(connection, principal):
         raise HubError("mode_needs_instruction")
 
 
@@ -636,7 +645,7 @@ def _release_of(
 ) -> UUID | None:
     """What the new task has to do with a release: the request it is the canary of (`_canary_of`), after the form of
     a review (`_check_review`); None for every other task."""
-    _check_review(principal, given, captured=captured, handling=handling, modes=modes, todos=todos)
+    _check_review(connection, principal, given, captured=captured, handling=handling, modes=modes, todos=todos)
     return _canary_of(connection, principal, wg_id, given, captured=captured, handling=handling)
 
 
