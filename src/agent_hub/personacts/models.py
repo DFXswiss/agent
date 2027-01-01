@@ -103,6 +103,14 @@ class PullBody(BaseModel):
     """How many of the conditions it passed over each of the newest acts of the answer holds, as of `GET`."""
 
 
+class RulesReleaseBody(BaseModel):
+    """Body of `POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release` (ADR-4767): the head the person
+    releases, which must be the pull request's present one."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    head_sha: Head
+
+
 class AccountBody(BaseModel):
     """Body of `PUT /v1/me/github-account`: the number of the person's connected GitHub account, which the person's
     client - the browser or the person's agent - reads from the sealed record."""

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/measuring_run.standstill.json",
+  "title": "audit detail measuring_run.standstill",
+  "description": "detail of audit rows with action measuring_run.standstill: the hub noticed that a measuring run (target) under way stands still (ADR-2852): why, as far as it knew, and whether a person was told. Metadata only (02-data-model.md section 2.9); every value is flat.",
+  "type": "object",
+  "properties": {
+    "reason": {
+      "type": "string",
+      "enum": [
+        "not_planned",
+        "not_published",
+        "no_task",
+        "no_device",
+        "not_started",
+        "not_placed",
+        "vm_silent",
+        "unknown"
+      ]
+    },
+    "told": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "reason",
+    "told"
+  ],
+  "additionalProperties": false
+}

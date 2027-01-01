@@ -23,6 +23,7 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.automerge import hubdecide, hubfacts, jobs, selfmerge, store
 from agent_hub.contexts import linkstates
 from agent_hub.crypto.encoding import parse_time
+from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import policy
 from agent_hub.operations import readying
 from tests.platform.hub.automerge.support import NUMBER, by_admin, kept_facts
@@ -338,6 +339,64 @@ def test_a_merge_order_covers_a_head_in_no_class_on_the_hubs_path(checkpoints: C
     finished(checkpoints, facts(**UNCLASSED))
     assert hub_pass(checkpoints) == 1
     assert request_of(checkpoints)[1] == "merge_order"
+
+
+def released(checkpoints: Checkpoints, head: str | None = None) -> Any:
+    """A kept release of the pull request's present head (or of `head`) by an admin of the repository (ADR-4767); the
+    repository's row ID."""
+    desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
+    [(repo, present)] = desk.rows("SELECT repo_id, head_sha FROM hub.core_pull WHERE number = %s", NUMBER)
+    desk.execute(
+        "INSERT INTO hub.github_right (repo_id, account_id, org_id, role, read_at) VALUES (%s, 101, %s, 'admin', %s)"
+        " ON CONFLICT DO NOTHING",
+        repo,
+        desk.org,
+        now,
+    )
+    desk.execute(
+        "INSERT INTO hub.rules_release (id, org_id, repo_id, number, head_sha, person_id, account_id, role_read_at,"
+        " released_at) VALUES (%s, %s, %s, %s, %s, %s, 101, %s, %s)",
+        uuid7(),
+        desk.org,
+        repo,
+        NUMBER,
+        head or present,
+        checkpoints.scene.admin.id,
+        now,
+        now,
+    )
+    return repo
+
+
+def test_the_release_of_rules_documents_merges_a_members_pull_request(checkpoints: Checkpoints) -> None:
+    """ADR-4767: an admin decided on exactly this change, so the hub's own pass selects and merges it though its task is
+    a member's and its head in no class. Without the release, and with one of another head, it waits."""
+    task, _session, _identity = ready(checkpoints)
+    core_repo(checkpoints)
+    by_admin(checkpoints, task, admin=False)
+    finished(checkpoints, facts(**UNCLASSED, rules_files="only"))
+    assert hub_pass(checkpoints) == 0
+    assert state_of(checkpoints)[1] == "not_admin"
+    hubdecide.again(repo=released(checkpoints, "e" * 40))
+    assert hub_pass(checkpoints) == 0
+    assert requests(checkpoints) == 0
+    hubdecide.again(repo=released(checkpoints))
+    assert hub_pass(checkpoints) == 1
+    assert request_of(checkpoints)[1] == "auto_merge"
+
+
+@pytest.mark.parametrize("held", ["protected", "mixed"])
+def test_the_release_of_rules_documents_lifts_nothing_else(checkpoints: Checkpoints, held: str) -> None:
+    task, _session, _identity = ready(checkpoints)
+    core_repo(checkpoints)
+    by_admin(checkpoints, task, admin=False)
+    changes: dict[str, Any] = {"rules_files": "mixed"}
+    if held == "protected":
+        changes = {"rules_files": "only", "protected": True}
+    finished(checkpoints, facts(**UNCLASSED, **changes))
+    released(checkpoints)
+    assert hub_pass(checkpoints) == 0
+    assert requests(checkpoints) == 0
 
 
 def test_a_reader_pass_that_builds_finished_facts_hands_the_merge_over_at_once(
