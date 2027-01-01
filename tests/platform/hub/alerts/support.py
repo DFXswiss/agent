@@ -126,12 +126,15 @@ def replay(index: int, item: rules.Rule, minutes: Collection[int]) -> dict[int, 
     servers = ["hub"] if of_devices else sorted({labels["server"] for _, labels, _ in series})
     hubs = {server: Hub(item) for server in servers}
     found: dict[int, list[dict[str, str]]] = {minute: [] for minute in minutes}
+    lost: dict[str, datetime | None] = {}
     for minute in range(max(minutes) + 1):
         at = minute * 60 // INTERVAL
         now = [(name, labels, values[at]) for name, labels, values in series if at < len(values)]
         for server, hub in hubs.items():
             if of_devices:
-                hub.measure(minute, {}, _devices([(n, labels, v) for n, labels, v in now if v is not None]))
+                found_now = _devices([(n, labels, v) for n, labels, v in now if v is not None], minute, lost)
+                lost = dict(found_now.connected)
+                hub.measure(minute, {}, found_now)
             else:
                 measured: dict[str, dict[Labels, float]] = {}
                 for name, labels, value in now:
@@ -147,14 +150,17 @@ def replay(index: int, item: rules.Rule, minutes: Collection[int]) -> dict[int, 
     return found
 
 
-def _devices(now: list[tuple[str, dict[str, str], float]]) -> rules.Devices:
-    connected: dict[str, bool] = {}
+def _devices(
+    now: list[tuple[str, dict[str, str], float]], minute: int, before: Mapping[str, datetime | None]
+) -> rules.Devices:
+    """The inputs of a minute; a device is lost since the first minute it is, which the minute `before` tells."""
+    connected: dict[str, datetime | None] = {}
     set_aside: dict[str, int] = {}
     memory: dict[tuple[str, str, str], bool] = {}
     for name, labels, value in now:
         kind, device = DEVICE_SERIES[name], labels["server"]
         if kind == "connected":
-            connected[device] = value == 1
+            connected[device] = None if value == 1 else before.get(device) or EPOCH + timedelta(minutes=minute)
         elif kind == "set_aside":
             set_aside[device] = int(value)
         else:

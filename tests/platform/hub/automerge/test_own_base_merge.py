@@ -1,0 +1,298 @@
+"""U-HUB-automerge (ADR-1660 section 4, "No model turn"): a base merge the hub makes itself moves the head of a finished
+pull request, and the merge request of the old head ends `stale_head`. That is no refusal: the attempt is `outdated`,
+the task is told nothing, no refusal is counted, the old head is not ordered again and the new one is decided as every
+other. Every other `stale_head` refuses the head as before. While the light checks of the new head run, the gate holds
+it, and the task is told nothing of that either (ADR-695 section 10 point 7).
+
+Red on the old state (#5051): the attempt was `refused` with `rights_denied`, and the session was woken with the text
+that its merge was refused."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+
+from agent_hub.automerge import hubdecide, store
+from agent_hub.crypto.ids import uuid7
+from agent_hub.merging import policy
+from tests.platform.hub.automerge.test_decision import (
+    HEAD,
+    NEW_HEAD,
+    OTHER_FACTS,
+    THIRD_FACTS,
+    THIRD_HEAD,
+    events,
+    facts,
+    full,
+    merge_item,
+    ready,
+)
+from tests.platform.hub.automerge.test_executor_handover import core_repo
+from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, hub_rows, requests, state_of
+from tests.platform.hub.automerge.test_hubdecide_again import end, handed, reported, untold
+from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.test_pr_links import TAG
+
+LAST_HEAD, LAST_FACTS = "K" * 42 + "A", "D" * 42 + "Q"
+REFUSED = ("refused", "rights_denied", False)
+
+
+@pytest.fixture(autouse=True)
+def fresh_memory() -> Iterator[None]:
+    hubdecide.WAITING.clear()
+    yield
+    hubdecide.WAITING.clear()
+    policy.set_hand_over(False)
+    policy.configure()
+
+
+def base_merge(checkpoints: Checkpoints, ident: Any, **changes: Any) -> None:
+    """The row of a base merge the hub sent for the request `ident` and its head (`merging.basetake`), but for
+    `changes`."""
+    values = {"state": "sent", "reason": None, "released": True, "request": ident, "head": None, **changes}
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.base_take (id, org_id, pull_id, request_id, repo, number, base, head_sha, base_tip,"
+        " merge_base, common, own, round, state, reason, taken_at, held_until, sent_at)"
+        " SELECT %s, m.org_id, p.id, %s, m.repo, m.number, m.base, coalesce(%s, m.head_sha), repeat('d', 40),"
+        " repeat('e', 40), ARRAY['a.py'], ARRAY['a.py'], 1, %s, %s, now(), now() + interval '30 minutes',"
+        " CASE WHEN %s THEN now() END FROM hub.merge_request m JOIN hub.core_repo r ON r.org_id = m.org_id"
+        " AND r.full_name = m.repo JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = m.number WHERE m.id = %s",
+        uuid7(),
+        values["request"],
+        values["head"],
+        values["state"],
+        values["reason"],
+        values["released"],
+        ident,
+    )
+
+
+def moved(checkpoints: Checkpoints, ident: Any) -> None:
+    """The hub merged the base into the head of the request `ident`, and the executor ended it."""
+    base_merge(checkpoints, ident)
+    end(checkpoints, ident, "refused", store.STALE_HEAD)
+
+
+def live(checkpoints: Checkpoints) -> Any:
+    [(ident,)] = checkpoints.outbox.desk.rows("SELECT id FROM hub.merge_request WHERE state = 'queued'")
+    return ident
+
+
+def counted(checkpoints: Checkpoints) -> int:
+    [(refusals,)] = checkpoints.outbox.desk.rows("SELECT refusals FROM hub.auto_merge_state WHERE tag = %s", TAG)
+    return int(refusals)
+
+
+def test_the_hubs_own_base_merge_refuses_nothing_and_the_new_head_is_ordered_once(checkpoints: Checkpoints) -> None:
+    """The hub's own pass: no refusal, no notice for the session, nothing counted; the new head waits for its checks
+    and is ordered once when it is finished."""
+    moved(checkpoints, handed(checkpoints))
+    finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, guard="pending"))
+    assert hub_pass(checkpoints) == 0
+    assert state_of(checkpoints)[:2] == ("waiting", "guard")
+    assert (untold(checkpoints), counted(checkpoints)) == (None, 0)
+    finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=THIRD_FACTS))
+    for ordered in (1, 0, 0):
+        hubdecide.WAITING.clear()
+        assert hub_pass(checkpoints) == ordered
+    assert requests(checkpoints) == 2
+    names = [name for name, *_rest in hub_rows(checkpoints)]
+    assert [name for name in names if name != "waiting"] == ["ordered", "outdated", "ordered"]
+    assert reported(checkpoints)["tell"] is None
+
+
+def test_a_report_tells_nothing_of_the_hubs_own_base_merge(checkpoints: Checkpoints) -> None:
+    """The same end taken by a device's report (`Prefetched.executed_of`)."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    assert full(checkpoints, merge_item(facts()))[0]["state"] == "merging"
+    moved(checkpoints, live(checkpoints))
+    [found] = full(checkpoints, merge_item(facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS)))
+    assert (found["state"], found["tell"], counted(checkpoints)) == ("merging", None, 0)
+    assert [event for event in events(checkpoints) if event[0] != "waiting"] == [
+        ("ordered", None, None),
+        ("outdated", "outdated", None),
+        ("ordered", None, None),
+    ]
+
+
+def test_a_persons_push_still_refuses_the_old_head(checkpoints: Checkpoints) -> None:
+    """Without a base merge of the hub nothing changes: refused, kept for the session, told once."""
+    end(checkpoints, handed(checkpoints), "refused", store.STALE_HEAD)
+    finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS))
+    assert hub_pass(checkpoints) == 1
+    assert [name for name, *_rest in hub_rows(checkpoints)] == ["ordered", "refused", "ordered"]
+    first = reported(checkpoints)
+    assert (first["tell"]["event"], first["tell"]["head_key"]) == ("refused", HEAD)
+
+
+def test_three_base_merges_in_a_row_never_stop_the_link(checkpoints: Checkpoints) -> None:
+    """As many as the executor makes until somebody pushes (`basetake.ROUNDS`), and as many as refusals of one head stop
+    a link (`store.MAX_REFUSALS`)."""
+    handed(checkpoints)
+    heads = [(NEW_HEAD, OTHER_FACTS), (THIRD_HEAD, THIRD_FACTS), (LAST_HEAD, LAST_FACTS)]
+    assert len(heads) == store.MAX_REFUSALS
+    for head, key in heads:
+        moved(checkpoints, live(checkpoints))
+        hubdecide.WAITING.clear()
+        assert hub_pass(checkpoints) == 0  # the end is taken before the new head's facts are there
+        assert (counted(checkpoints), untold(checkpoints)) == (0, None)
+        finished(checkpoints, facts(head_key=head, facts_key=key))
+        hubdecide.WAITING.clear()
+        assert hub_pass(checkpoints) == 1
+        assert state_of(checkpoints)[:2] == ("merging", None)
+    names = [name for name, *_rest in hub_rows(checkpoints)]
+    assert names == ["ordered", *["outdated", "ordered"] * 3]
+
+
+HELD: dict[str, dict[str, Any]] = {
+    "checks": {"checks": "failure"},
+    "guard": {"checks": "failure", "guard": "failure", "guard_source": "approval"},
+}
+"""What the gate makes of a head while its checks run or one is red, by the reason the link then shows."""
+
+
+def running(checkpoints: Checkpoints, reason: str) -> dict[str, Any]:
+    """The head of the hub's own base merge while its light checks run: shown, and told by no report. Its facts."""
+    moved(checkpoints, handed(checkpoints))
+    found = facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, checks_running=True, **HELD[reason])
+    finished(checkpoints, found)
+    assert hub_pass(checkpoints) == 0
+    for _ in range(2):
+        answer = reported(checkpoints)
+        assert (answer["state"], answer["reason"], answer["tell"]) == ("waiting", reason, None)
+    return found
+
+
+def told(reason: str) -> dict[str, Any]:
+    source = {"guard_source": "approval"} if reason == "guard" else {}
+    return {"event": "waiting", "reason": reason, "code": None, "head_key": NEW_HEAD, **source}
+
+
+@pytest.mark.parametrize("reason", HELD)
+def test_a_check_that_fails_while_others_run_is_told_once(checkpoints: Checkpoints, reason: str) -> None:
+    """Red on the old state (#5051 at 23c174d): the running checks alone were told as a red check."""
+    found = running(checkpoints, reason)
+    finished(checkpoints, {**found, "facts_key": THIRD_FACTS, "red_checks": True})
+    assert [reported(checkpoints)["tell"] for _ in range(2)] == [told(reason), None]
+
+
+@pytest.mark.parametrize("reason", HELD)
+def test_a_head_still_held_when_nothing_runs_any_more_is_told_once(checkpoints: Checkpoints, reason: str) -> None:
+    """The facts differ in the running check alone, which is no part of the facts key."""
+    found = running(checkpoints, reason)
+    del found["checks_running"]
+    finished(checkpoints, found)
+    assert [reported(checkpoints)["tell"] for _ in range(2)] == [told(reason), None]
+
+
+@pytest.mark.parametrize("reason", HELD)
+def test_a_head_whose_checks_pass_is_ordered_without_a_tell(checkpoints: Checkpoints, reason: str) -> None:
+    running(checkpoints, reason)
+    finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=THIRD_FACTS))
+    hubdecide.WAITING.clear()
+    assert hub_pass(checkpoints) == 1
+    assert (reported(checkpoints)["tell"], requests(checkpoints)) == (None, 2)
+
+
+@pytest.mark.parametrize("restarted", [False, True], ids=["as it is", "after a person's setting"])
+def test_the_old_head_is_not_ordered_again_while_its_facts_are_still_there(
+    checkpoints: Checkpoints, *, restarted: bool
+) -> None:
+    """The facts a report read before the new head came are those of the attempt: neither the hub's pass nor a report
+    orders them again, and the link shows `outdated`, never a refusal. The new head is ordered."""
+    moved(checkpoints, handed(checkpoints))
+    checkpoints.outbox.desk.execute("UPDATE hub.auto_merge_state SET restarted = %s WHERE tag = %s", restarted, TAG)
+    for _ in range(3):
+        hubdecide.WAITING.clear()
+        assert hub_pass(checkpoints) == 0
+        assert state_of(checkpoints)[:3] == ("waiting", "outdated", False)
+        [found] = full(checkpoints, merge_item(facts()))
+        assert (found["state"], found["reason"], found["tell"]) == ("waiting", "outdated", None)
+    assert (requests(checkpoints), counted(checkpoints)) == (1, 0)
+    finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS))
+    hubdecide.WAITING.clear()
+    assert hub_pass(checkpoints) == 1
+    assert requests(checkpoints) == 2
+
+
+@pytest.mark.parametrize(
+    ("row", "reason", "expected"),
+    [
+        ({}, "stale_head", ("outdated", None, True)),
+        (None, "stale_head", REFUSED),
+        ({"released": False}, "stale_head", REFUSED),
+        ({"state": "unsent", "reason": "stale_head"}, "stale_head", REFUSED),
+        ({"state": "refused", "reason": "stale_head"}, "stale_head", REFUSED),
+        ({"request": uuid7()}, "stale_head", REFUSED),
+        ({"head": "f" * 40}, "stale_head", REFUSED),
+        ({}, "github_refused", REFUSED),
+    ],
+    ids=[
+        "the hub's own base merge",
+        "a push",
+        "never released for the send",
+        "not sent",
+        "refused by GitHub",
+        "another request",
+        "another head",
+        "another end",
+    ],
+)
+def test_both_reads_of_an_ended_request_agree(
+    checkpoints: Checkpoints, row: dict[str, Any] | None, reason: str, expected: tuple[Any, ...]
+) -> None:
+    """The one read of a report (`_EXECUTED_MANY`) and the read of a single attempt (`_EXECUTED`)."""
+    ident = handed(checkpoints)
+    if row is not None:
+        base_merge(checkpoints, ident, **row)
+    end(checkpoints, ident, "refused", reason)
+    desk = checkpoints.outbox.desk
+    key = (str(desk.wg), 1, TAG)
+    found = []
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        state, link = store._locked(connection, key), store.links(connection, [key])[key]
+        assert state is not None
+        for known in (store._executed_many(connection, (key,))[key], None):
+            outcome = store._executed(connection, link, state, gone=False, known=known)
+            assert outcome is not None
+            found.append((outcome.outcome, outcome.code, outcome.base_taken))
+    assert found == [expected, expected]
+
+
+def nodes(plan: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    yield plan
+    for each in plan.get("Plans", ()):
+        yield from nodes(each)
+
+
+@pytest.mark.parametrize("reason", ["stale_head", "github_refused"])
+def test_the_base_merges_are_read_by_their_key_and_only_after_a_moved_head(
+    checkpoints: Checkpoints, reason: str
+) -> None:
+    """ADR-1191: among many base merges the probe reads those of the head by `base_take_once`, and a request with any
+    other end reads none."""
+    ident = handed(checkpoints)
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.base_take (id, org_id, pull_id, request_id, repo, number, base, head_sha, base_tip,"
+        " merge_base, common, round, state, taken_at, held_until, sent_at) SELECT gen_random_uuid(), m.org_id, p.id,"
+        " gen_random_uuid(), m.repo, m.number, m.base, lpad(to_hex(g), 40, '0'), repeat('d', 40), repeat('e', 40),"
+        " ARRAY['a.py'], 1, 'sent', now(), now() + interval '30 minutes', now() FROM generate_series(1, 2000) g"
+        " CROSS JOIN hub.merge_request m JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo"
+        " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = m.number WHERE m.id = %s",
+        ident,
+    )
+    base_merge(checkpoints, ident)
+    end(checkpoints, ident, "refused", reason)
+    desk = checkpoints.outbox.desk
+    asked = {"wgs": [str(desk.wg)], "epochs": [1], "tags": [TAG]}
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        row = connection.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + store._EXECUTED_MANY, asked).fetchone()
+    assert row is not None
+    reads = [node for node in nodes(row[0][0]["Plan"]) if node.get("Relation Name") == "base_take"]
+    if reason == "stale_head":
+        assert [(node["Index Name"], node["Actual Rows"]) for node in reads] == [("base_take_once", 1)]
+    else:
+        assert [node["Actual Loops"] for node in reads] == [0]

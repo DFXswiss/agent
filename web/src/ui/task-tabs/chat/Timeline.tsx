@@ -85,7 +85,7 @@ function Row({ item }: { readonly item: TimelineItem }) {
 const key = (item: TimelineItem): string => item.key;
 
 /** The rows that come with the task and not with a page of its events: they stand whatever page is loaded, and older
- *  lines come in below them (`rowBelowInserted`). */
+ *  lines come in below them (`Eye.anchor`, `rowBelowInserted`). */
 const STANDING: ReadonlySet<string> = new Set<ItemSource>(['countdown', 'transition', 'task']);
 
 const standing = (item: TimelineItem): RowAttributes => (STANDING.has(item.source) ? { 'data-standing': true } : {});

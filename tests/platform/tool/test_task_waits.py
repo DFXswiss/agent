@@ -75,8 +75,9 @@ def test_the_stop_of_a_continuation_is_the_one_of_the_session_that_waits_for_it(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
     """Review 2 of #5165: the main session was refused for want of credit earlier, and the task waits for the
-    continuation of a subagent's turn a rate limit ended. The stop names the class of the subagent, whose wait decides
-    the state, and no class at all where the session of that wait is not known."""
+    continuation of a subagent's turn a rate limit ended. The stop names the class of the subagent, whose wait names
+    it, no class where the waits name sessions of different classes or a session that is not known, and without such
+    a wait, as from an older hub, never the want of credit, which nothing continues."""
     task, _write = working_task(tool, hub, account)
     main = hub.tasks[task]["task"]["main_session_id"]
     rows = [
@@ -88,15 +89,18 @@ def test_the_stop_of_a_continuation_is_the_one_of_the_session_that_waits_for_it(
     hub.tasks[task]["task"] |= {"state": "pending", "state_reason": "model_retry", "state_at": STOPPED_AT}
     record(hub, task, "blocked", "model_retry", wait_until=RETRY_AT)
     told = {"at": STOPPED_AT, "retry_at": RETRY_AT, "continues": True}
-    hub.tasks[task]["task"]["waits"] = [WAIT, _retry("child"), _retry(main)]
+    hub.tasks[task]["task"]["waits"] = [WAIT, _retry("child")]
     assert tasks.provider_stop(hub.tasks[task]) == {**told, "reason": "model_rate_limit"}
-    hub.tasks[task]["task"]["waits"] = [_retry(main), _retry("child")]
+    hub.tasks[task]["task"]["waits"] = [_retry(main)]
     assert tasks.provider_stop(hub.tasks[task]) == {**told, "reason": "model_billing_error"}
-    for unknown in ([_retry("another")], [_retry(None)], [WAIT], []):  # a session the answer does not list, or none
+    for unknown in ([_retry(main), _retry("child")], [_retry("another")], [_retry(None)]):  # two classes, or none
         hub.tasks[task]["task"]["waits"] = unknown
         assert tasks.provider_stop(hub.tasks[task]) == {**told, "reason": None}
-    del hub.tasks[task]["task"]["waits"]  # an answer without the list names no session either
-    assert tasks.provider_stop(hub.tasks[task]) == {**told, "reason": None}
+    for unnamed in ([WAIT], []):  # no wait names the continuation: the one stop the platform continues
+        hub.tasks[task]["task"]["waits"] = unnamed
+        assert tasks.provider_stop(hub.tasks[task]) == {**told, "reason": "model_rate_limit"}
+    del hub.tasks[task]["task"]["waits"]
+    assert tasks.provider_stop(hub.tasks[task]) == {**told, "reason": "model_rate_limit"}
 
 
 @pytest.mark.parametrize(

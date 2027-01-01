@@ -1299,7 +1299,7 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `pending` means that nothing of the task runs now and that it goes on by itself: `task.state_reason` names the cause of the oldest wait (for example `queued`, `starting`, `test_vm`, `checks` or `github_wait`) and `task.state_at` its beginning.
   The reason `model_retry` means that the task waits for nothing but the continuation of a turn the model provider refused: its record is `blocked/model_retry`, and `stop` names the class of the refusal.
   That class is the one of the session the `model_retry` entry of `task.waits` names, never the one of another session of the task.
-  `stop.reason` is null where the answer does not show the stop of that session.
+  `stop.reason` is null where the answer does not show the stop of that session, or where such entries name sessions of different classes.
 - `unknown` with the reason `device_silent` means that the device which carries the work does not answer: nobody knows whether the task still runs.
   With the reason `test_unreported` the runner of a test is of an older version and does not report whether the test runs or still waits for its VM.
 - `task.waits` lists every part that waits or is unknown, the oldest first, also while another part of the task works.
@@ -1317,7 +1317,9 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - A task that works for its subagents has `agent_state` `working` with `agent_reason` `subagents`, one that works for an operation `operation`.
 - `stop` is null, or `{reason, at, retry_at, continues}` when the model provider refused the request.
 - `stop.reason` is `model_rate_limit` (a rate limit, HTTP 429), `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error` on an `idle` task or on one that is `pending` for the continuation, and `model_access_unavailable` on a `failed` task whose session got no model access at its start.
+  It is null when the task itself names no class and it is not clear which one holds: no session names one, or the sessions in question name different ones.
 - `stop.at` is the time the hub received the stop that still holds, also after a pause and a resume of the session without a turn.
+  For a stop of a subagent that the task itself does not name it is the `since` of the attention record, or the task's `state_at` when the record has none.
 - `stop.continues` true with `stop.retry_at` says that the platform continues the turn by itself at that time (`agent_state` `paused`, `agent_reason` `model_retry`).
 - The same holds while another state stands in front of the continuation, such as a wait for quota or an operation that waits for a person: `agent_state` and `agent_reason` then name that state, and `stop.retry_at` still names the time of the continuation.
 - It holds as well for a refused turn whose session waits for quota with a known end (`agent_reason` `quota_wait`, or `quota_choice` while the owner may choose another access before it): `stop.retry_at` is then that end, except after a refusal for want of credit.

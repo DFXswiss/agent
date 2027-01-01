@@ -9,6 +9,7 @@ import signal
 import time
 from multiprocessing.context import SpawnProcess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -186,6 +187,20 @@ def test_a_verdict_that_is_there_after_the_bound_is_not_taken(tmp_path: Path, mo
     monkeypatch.setattr(SpawnProcess, "start", slow)
     with pytest.raises(TimeoutError):
         gitwhole.check_apart(tmp_path / "none", ["a" * 40], seconds=1.0)
+    assert multiprocessing.active_children() == []
+
+
+def test_a_verdict_read_after_the_bound_is_not_taken(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5254: time was left when the wait began, but the caller stood still and the clock is past the bound
+    once the verdict (the error of a file that is not there) is read. It is no verdict; the process is collected."""
+    shown = iter([0.0, 0.0])  # at the call and before the wait; afterwards the bound of 60 s is long over
+
+    def clock() -> float:
+        return next(shown, 1000.0)
+
+    monkeypatch.setattr(gitwhole, "time", SimpleNamespace(monotonic=clock))
+    with pytest.raises(TimeoutError):
+        gitwhole.check_apart(tmp_path / "none", ["a" * 40], seconds=60.0)
     assert multiprocessing.active_children() == []
 
 

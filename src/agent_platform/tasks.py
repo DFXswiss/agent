@@ -569,18 +569,16 @@ def _stop_unknown(answer: dict[str, Any], reason: object, *, continues: bool) ->
 
 def _subagent_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
     """The stop of an open task whose own row names none although its record says that a turn was refused, which is a
-    subagent's: `reason` the class the row of a session names (null when none does), `at` the record's `since`, the
-    times as in `provider_stop`. None without such a record."""
+    subagent's: `reason` the class of `_stop_class` (null when no session or not one alone names it), `at` the record's
+    `since`, else the task's `state_at`, the times as in `provider_stop`. None without such a record."""
     row, record = answer["task"], answer.get("attention")
     named = record_field(row, record, "reason")
     if row.get("state") in ("closed", "failed") or named not in (MODEL_RETRY, MODEL_REFUSED):
         return None
-    sessions = [item.get("session") for item in _objects(answer.get("sessions"))]
-    reasons = [session.get("state_reason") for session in sessions if isinstance(session, dict)]
     until = record_field(row, record, "wait_until") if named == MODEL_RETRY else None
     due = answer.get("retry_at")
     retry = until if until is not None else due if isinstance(due, str) else None
-    refusal = next((reason for reason in reasons if reason in MODEL_STOPS), None)
+    refusal = _stop_class(answer, continued=named == MODEL_RETRY)
     unknown = _stop_unknown(answer, refusal, continues=retry is not None)
     return {
         "reason": refusal,
@@ -593,13 +591,14 @@ def _subagent_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
 def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
     """The stop of a task whose model provider refused the request (ADR-4581), None for every other task: `reason` (one
     of `MODEL_STOPS` on an `idle` task or one that is `pending` for its continuation alone, `MODEL_ACCESS_STOP` on a
-    `failed` one; null when no session of such a `pending` task names it), `at` (the time of the stop, the
-    task's `state_at`), `retry_at` (when the platform continues the turn by itself: the `wait_until` of the attention
-    record `model_retry`, and else the task's `retry_at`, which the hub serves whichever record wins; null when nothing
-    continues it) and `continues` (whether something of the task still goes on by itself, the continuation or a wait
-    of the category `pending`). A task that waits for nothing but the continuation is `pending` with the reason
-    `model_retry` (ADR-4759), from an older hub `idle` with the class of its stop; one of which another part waits is
-    `pending` for that part and names no stop.
+    `failed` one; null when the row of the task names none and no class is clear, `_stop_class`), `at` (the time of the
+    stop, the task's `state_at`; of a subagent's the record's `since` first, `_subagent_stop`), `retry_at` (when the
+    platform continues the turn by itself: the `wait_until` of the attention record `model_retry`, and else the task's
+    `retry_at`, which the hub serves whichever record wins; null when nothing continues it) and `continues`
+    (whether something of the task still goes on by itself, the continuation or a wait of the category `pending`). A
+    task that waits for nothing but the continuation is `pending` with the reason `model_retry` (ADR-4759), from an
+    older hub `idle` with the class of its stop; one of which another part waits is `pending` for that part and names
+    no stop.
 
     A record that outranks `blocked/model_retry` in the hub's rules (a quota wait of an operation in `blocked`, an
     operation that waits for a person) carries no time of the continuation: the answer's `retry_at` is that time,
@@ -615,7 +614,7 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
     state, reason = row.get("state"), row.get("state_reason")
     refused = state == "idle" and reason in MODEL_STOPS
     if state == "pending" and reason == MODEL_RETRY:
-        refused, reason = True, _stop_class(answer)
+        refused, reason = True, _stop_class(answer, continued=True)
     if not refused and not (state == "failed" and reason == MODEL_ACCESS_STOP):
         return _subagent_stop(answer)
     record = answer.get("attention")
@@ -645,22 +644,23 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
     return {"reason": reason, "at": row.get("state_at"), "retry_at": retry, "continues": continues}
 
 
-def _stop_class(answer: dict[str, Any]) -> str | None:
-    """The class of the stop behind a continuation, which the row of the `pending` task does not name: the one of the
-    session whose continuation decides the state, which the oldest wait `model_retry` of `task.waits` names. Of the main
-    session it is the hub's `main_stop`, read over its whole history, and else what the row of that session carries.
-    None where the wait names no session, the answer does not list that session or its row names no stop: the refusal
-    of another session is never reported for it."""
-    row = answer["task"]
-    waits = (wait.get("session_id") for wait in _objects(row.get("waits")) if wait.get("cause") == MODEL_RETRY)
-    owner = next(waits, None)
-    if not isinstance(owner, str):
-        return None
-    sessions = [item.get("session") for item in _objects(answer.get("sessions"))]
-    rows = [session for session in sessions if isinstance(session, dict) and session.get("session_id") == owner]
-    classes = [answer.get("main_stop") if owner == row.get("main_session_id") else None]
-    classes += [session.get("state_reason") for session in rows]
-    return next((value for value in classes if isinstance(value, str) and value in MODEL_STOPS), None)
+def _stop_class(answer: dict[str, Any], *, continued: bool) -> str | None:
+    """The class of a stop the row of the task does not name, null when it is not clear. A session's class is the one
+    its row carries, and the main session's also `main_stop`. Behind a continuation (`continued`) it is the class of the
+    sessions the task's waits name for `MODEL_RETRY`, never that of a sibling; without such a wait, as from an older
+    hub, of every session whose stop the platform continues, so never `CREDIT_STOP`. Sessions of different classes
+    leave it open which one the one time of the task belongs to."""
+    row, rows = answer["task"], [item.get("session") for item in _objects(answer.get("sessions"))]
+    named = [(session.get("session_id"), session.get("state_reason")) for session in rows if isinstance(session, dict)]
+    named.append((row.get("main_session_id"), answer.get("main_stop")))
+    stops = [(session, reason) for session, reason in named if reason in MODEL_STOPS]
+    waits = _objects(row.get("waits")) if continued else []
+    waiting = {wait.get("session_id") for wait in waits if wait.get("cause") == MODEL_RETRY}
+    if waiting:
+        classes = {dict(stops).get(session) for session in waiting}
+    else:
+        classes = {reason for _session, reason in stops if not (continued and reason == CREDIT_STOP)}
+    return classes.pop() if len(classes) == 1 else None
 
 
 def main_refused(answer: dict[str, Any]) -> bool:
