@@ -25,6 +25,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub import features
+from agent_hub.contexts import linkstates
 from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
 from agent_hub.pulls import core_repos, derive, handoff, jobs, leftovers, locks, metrics, reader, store, sync
@@ -1086,6 +1087,30 @@ def test_an_ended_pull_request_is_read_and_stored_merged(scene: Scene) -> None:
     pull.state, pull.closed_at = "OPEN", None
     scene.run(60)
     assert ("reopened", "closed", "open", "reconcile") in scene.changes(11)
+
+
+def test_a_read_that_finds_an_opening_or_an_end_begins_the_pass_of_the_links_states(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """contracts/changes/PULLS-LINKS-FRAME.md: a pull request new to the hub, ended or open again; another changed
+    column does not."""
+    woken: list[str] = []
+    monkeypatch.setattr(linkstates, "wake_job", woken.append)
+    scene.run()
+    assert set(woken) == {linkstates.JOB}
+    pull = scene.github.repos[NAME].pulls[12]
+    for minute, state, draft, begun in (
+        (1, "OPEN", False, False),
+        (2, "CLOSED", False, True),
+        (3, "OPEN", False, True),
+        (4, "OPEN", True, False),
+    ):
+        woken.clear()
+        pull.state, pull.draft, pull.updated = state, draft, f"2026-11-21T12:0{minute}:00Z"
+        pull.closed_at = pull.updated if state == "CLOSED" else None
+        scene.run(60)
+        assert scene.pull(12, "state, draft") == (state.lower(), draft)
+        assert woken == ([linkstates.JOB] if begun else []), (state, draft)
 
 
 def test_a_pull_request_first_seen_ended_is_stored_with_its_state(scene: Scene) -> None:

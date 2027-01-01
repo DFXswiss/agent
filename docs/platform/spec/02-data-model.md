@@ -1098,7 +1098,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     partial indexes `pr_link_state_listed` (`wg_id`, `state`, `opened_at` DESC, `epoch` DESC, `tag` byte order DESC) WHERE `counted` AND `state` <> `ended`, `pr_link_state_live` (`wg_id`) WHERE `state` <> `ended` OR `obligated`, `pr_link_state_obligated` (`wg_id`, `opened_at` DESC, `epoch` DESC, `tag` byte order DESC) WHERE `obligated`,
     `pr_link_state_watcher` (`watcher_id`) WHERE `watcher_id` is not null
   - Notes: a link gets its row from the trigger `pr_link_state_new` of `pr_link` (enabled always), as `unknown` with `not_tied` and not counted.
-    The job `contexts.link_states` (`agent_hub.contexts.linkstates`, every 10 s and after a member's change of a link or a device's report that changed one) works out every link that has not ended or owes an obligation and every closed one whose pull request the hub holds as open again.
+    The job `contexts.link_states` (`agent_hub.contexts.linkstates`, every 10 s and at once after the events of `contracts/changes/PULLS-LINKS-FRAME.md`) works out every link that has not ended or owes an obligation and every closed one whose pull request the hub holds as open again.
     The state is the one of the link: one reported closed is `ended` beside another link of the same pull request that goes on and is the counted one.
     It also works out every link a request changed and did not store itself, and 1,000 others of a walk over all, and writes only rows that changed.
     The job `contexts.link_states_fill` makes and works out the rows of the links of before the migration in short transactions before the hub serves its first request (`at_start`); a link without a row, or with `person_id` null, is what it still has to do.
