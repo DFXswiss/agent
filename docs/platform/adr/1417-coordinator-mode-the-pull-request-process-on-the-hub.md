@@ -206,7 +206,7 @@ The session does not decide the next step; it ends its turn after each job.
     A scoped Review 1 ([ADR-1476](1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)) names its scope in its record, so the session posts it as before.
   - **Ready** comes with the open pull request #1939 (WP-29b): there the hub decides and writes the session's `github.update_pull_request` with `draft: false` and auto-merge's Ready of a finished draft.
     Until it is merged, the closing job keeps the session's Ready step of section 5.
-    Amended on 2026-12-31: #1939 is merged since 2026-12-23 ([ADR-1939](1939-the-hub-decides-and-writes-ready.md)), and since #4711 the closing job comes only where Ready is left to its session ([ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md) point 7).
+    Amended on 2026-12-31: #1939 is merged since 2026-12-23 ([ADR-1939](1939-the-hub-decides-and-writes-ready.md)), and since #4711, while the hub leads and its closing record alone counts, the closing job comes only where Ready is left to its session ([ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md) point 7).
   - **Review comments.**
     The reviewer's text and verdict are sealed for the hub (`agent_hub.operations.reviews`) and the hub keeps no text ([E-67](../KONZEPT.md#e-67));
     so the review comment the hub posts is the A38 record of a run without any defect, built from facts.
