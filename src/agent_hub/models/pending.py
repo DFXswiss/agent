@@ -175,7 +175,7 @@ _OPEN = (
 _SNAPSHOT = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
 """One state of the queue for every page of a list (`_list`)."""
 _VERSIONS = "SELECT pos FROM hub.access_pending WHERE decided_at IS NULL AND trigger <> 'child'"
-"""The versions that are open now, by `access_pending_open` (`Reading`, `_forget`)."""
+"""The versions that are open now, by `access_pending_open` (`Reading`)."""
 _DECIDED = "UPDATE hub.access_pending SET decided_at = %s WHERE pos = %s AND decided_at IS NULL"
 """Close the version a drain decided (a later request gave the row a new `pos` and keeps it open)."""
 _FAILED = "UPDATE hub.access_pending SET attempts = attempts + 1, retry_at = %s WHERE pos = %s AND decided_at IS NULL"
@@ -233,9 +233,9 @@ class Part:
 
 
 _PART: dict[tuple[str, str, str], Part] = {}
-"""The begun rows (`Pending.key`). Only the drain that holds the claim of a row works with its part, and a restart
-begins the row anew. A part goes with its row: when this process closes it, when a turn finds it closed by another one,
-or, for a row closed before a drain read its list, by `_forget`."""
+"""The begun rows (`Pending.key`). Only the drain that holds the claim of a row reads or writes its part, and a restart
+begins the row anew. A part goes with its row: when this process closes it, when a turn finds it closed by another
+one, or when the next list of a drain holds the row no more (`_forget`)."""
 
 
 def announce(effects: Effects) -> None:
@@ -637,7 +637,7 @@ def _turn(
             pause=pause,
         )
         if ended == DONE:
-            _PART.pop(row.key, None)  # `_forget` of another drain may have seen the row closed already
+            _PART.pop(row.key, None)  # the list of another drain may have dropped it since the row was closed
         return ended
 
 
@@ -655,20 +655,13 @@ def _list(connection: Connection, upto: datetime | None, now: datetime) -> list[
                 return found
 
 
-def _forget(connection: Connection, listed: Sequence[Pending]) -> None:
-    """Drop the parts of rows that another process closed before this drain read its list: no turn comes to them any
-    more. A version that is closed or replaced never opens again, so a part whose version is not open now is of no use
-    to anybody and goes without the row's claim. The version of a row another drain holds, or whose next try is not due,
-    is open, so its part stays. The parts are read before the open versions, so each of these was open before. Without a
-    part outside the list nothing is asked."""
-    keys = {row.key for row in listed}
-    kept = [(key, part) for key, part in list(_PART.items()) if key not in keys]
-    if not kept:
-        return
-    with connection.transaction():
-        versions = {int(pos) for (pos,) in connection.execute(_VERSIONS).fetchall()}
-    for key, part in kept:
-        if part.pos not in versions and _PART.get(key) is part:
+def _forget(kept: Mapping[tuple[str, str, str], Part], listed: Sequence[Pending]) -> None:
+    """Drop the parts `kept` before a drain read its list of every row that is due, `listed`, where the row is not in
+    it: another hub process closed the row or noted its failure, so no turn of this process may ever come to it again,
+    and a later try decides every session of it. A part begun since the list was read stays."""
+    due = {row.key for row in listed}
+    for key, part in kept.items():
+        if key not in due and _PART.get(key) is part:
             _PART.pop(key, None)
 
 
@@ -700,10 +693,10 @@ def drain(context: Any) -> int:
     signal of its own. A row a held lock left open is tried again after the others (`ROUNDS_MS`), then by the next
     drain or the job. A row whose time was up goes on in the next drain, behind the rows not begun yet."""
     bound.bind(context.config)
-    begun, now = time.perf_counter(), context.clock()
+    begun, now, kept = time.perf_counter(), context.clock(), dict(_PART)
     with context.pool.connection() as connection:
         listed = _list(connection, None, now)
-        _forget(connection, listed)
+        _forget(kept, listed)
         work = Round(reading(context, (row.pos for row in listed)))
         left, more = sorted(listed, key=lambda row: row.key in _PART), 0
         for wait_ms in ROUNDS_MS:
@@ -726,7 +719,6 @@ def left_over(context: Any) -> int:
     begun, now, more = time.perf_counter(), context.clock(), 0
     with context.pool.connection() as connection, LEFT.round() as pass_:
         listed = _list(connection, now - timedelta(seconds=GRACE_SECONDS), now)
-        _forget(connection, listed)
         work, rows = Round(reading(context, (row.pos for row in listed))), {row.key: row for row in listed}
         for key in pass_.turns(rows):
             with pass_.step(key) as wait_ms:

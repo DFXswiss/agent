@@ -31,7 +31,6 @@ from agent_runner.mac.manager import (
     Settings,
 )
 from agent_runner.operations.extensions import OperationFailed
-from agent_runner.store.migrate import migrate
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import NO_CREDIT, CallFailed
 
@@ -43,9 +42,8 @@ PURPOSE = {"purpose": "Build the iOS app with Xcode"}
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MacWorld:
-    assert migrate(runner_dsn).status == "applied"
-    created = MacWorld(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MacWorld:
+    created = MacWorld(dsn=migrated_dsn, tmp=tmp_path)
 
     async def guest_for(env: Any, local: Any) -> Any:
         return created.guest()

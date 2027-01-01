@@ -6,7 +6,6 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -439,43 +438,31 @@ def test_what_is_kept_of_a_row_goes_once_the_row_is_closed_by_another_drain(
         assert turn() == {}
 
 
-@pytest.mark.parametrize("look", [pending.drain, pending.left_over], ids=["the worker", "the job"])
-def test_what_is_kept_of_a_row_goes_also_when_it_was_closed_before_the_list(
-    keys: Keys, sessions: list[UUID], monkeypatch: pytest.MonkeyPatch, look: Callable[[Any], int]
+def test_a_drain_drops_what_is_kept_of_the_rows_another_process_closed(
+    keys: Keys, sessions: list[UUID], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#5348: a drain did a part of three rows. Another process closes the first before the next list is read, so no
-    turn comes to it any more; another drain holds the second, and the next try of the third is not due. Only the part
-    of the closed row goes, and the two others go on where they stopped: their sessions are found once."""
+    """Another process closes rows this one did a part of, and nothing opens them again, so they are in no list any
+    more. The next drain drops their parts; what another drain of this process begins after the list was read stays."""
+    _reported(keys, sessions)
     _looked(monkeypatch)
-    monkeypatch.setattr("agent_hub.models.pending.worker.queue", lambda *_work: None)
-    monkeypatch.setattr(pending, "PIECE_SECONDS", 0.0)
-    monkeypatch.setattr(pending, "_PART", {})
-    finds: list[UUID | None] = []
-    real = pending.asked
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        rows = pending.open_rows(connection, None, keys.hub.clock())
+    closed, begun, *_open = rows
+    monkeypatch.setattr(pending, "_PART", {row.key: pending.Part(row.pos) for row in rows})
+    keys.execute(
+        "UPDATE hub.access_pending SET decided_at = %s WHERE pos = ANY(%s)", keys.hub.clock(), [closed.pos, begun.pos]
+    )
+    again, real = pending.Part(rows[-1].pos + 1), pending.open_rows
 
-    def asked(connection: Any, row: pending.Pending, *rest: Any) -> list[UUID]:
-        finds.append(row.record_id)
-        return real(connection, row, *rest)
+    def open_rows(connection: Any, upto: datetime | None, now: datetime, *, after: int = 0) -> list[pending.Pending]:
+        found = real(connection, upto, now, after=after)
+        pending._PART[begun.key] = again
+        return found
 
-    monkeypatch.setattr(pending, "asked", asked)
-    records = [UUID(uuid7()) for _ in range(3)]
-    for record in records:
-        _stored_again(keys, record)
-    pending.drain(keys.hub)
-    begun = dict(pending._PART)
-    closed, held, later = (next(key for key in begun if str(record) in key[1]) for record in records)
-    keys.execute("UPDATE hub.access_pending SET decided_at = %s WHERE subject = %s", keys.hub.clock(), closed[1])
-    due = keys.hub.clock() + timedelta(seconds=60)
-    keys.execute("UPDATE hub.access_pending SET retry_at = %s WHERE subject = %s", due, later[1])
-    with keys.hub.pool.connection() as other, claimed(other, held, keys.hub.clock()) as claim:
-        assert claim.row is not None
-        look(keys.hub)
-        assert dict(pending._PART) == {held: begun[held], later: begun[later]}
-    keys.hub.clock.advance(60)
-    for _ in range(SESSIONS):
-        look(keys.hub)
-    assert (open_count(keys), pending._PART) == (0, {})
-    assert finds == records
+    monkeypatch.setattr(pending, "open_rows", open_rows)
+    assert pending.drain(keys.hub) == SESSIONS - 2
+    assert {begun.key: again} == pending._PART
+    assert open_count(keys) == 0
 
 
 def test_rows_opened_again_while_the_list_is_read_do_not_keep_it_from_its_end(

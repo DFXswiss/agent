@@ -19,7 +19,6 @@ import pytest
 
 from agent_runner import bulkio
 from agent_runner.github import snapshot
-from agent_runner.store.migrate import migrate
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -78,13 +77,12 @@ class ApplyingHelper(FakeHelper):
 
 
 def test_a_push_of_a_large_workspace_leaves_the_event_loop_responsive(
-    runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    migrated_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert migrate(runner_dsn).status == "applied"
     files = loopprobe.workspace(FILES)
     guest = StreamingGuest(export_tar(files))
     assert len(guest.exported) > 5 * bulkio.PIECE_BYTES
-    world = World(dsn=runner_dsn, tmp=tmp_path / "scratch")
+    world = World(dsn=migrated_dsn, tmp=tmp_path / "scratch")
     world.tmp.mkdir()
     world.helper = helper = ApplyingHelper(world)
 

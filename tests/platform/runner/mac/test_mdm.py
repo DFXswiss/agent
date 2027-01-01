@@ -33,7 +33,6 @@ from agent_runner.mac.mdm import (
     parse_device,
 )
 from agent_runner.mac.records import Box
-from agent_runner.store.migrate import migrate
 
 from ..workvm.kit import session
 from .kit import MacWorld
@@ -400,9 +399,8 @@ def test_after_erase_without_keeping_the_state() -> None:
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MacWorld:
-    assert migrate(runner_dsn).status == "applied"
-    created = MacWorld(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MacWorld:
+    created = MacWorld(dsn=migrated_dsn, tmp=tmp_path)
 
     async def guest_for(env: Any, local: Any) -> Any:
         return created.guest()

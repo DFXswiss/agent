@@ -23,7 +23,6 @@ from agent_runner.admission import CI
 from agent_runner.errors import RunnerError
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationFailed
-from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm import records, service
@@ -52,9 +51,8 @@ WAITED = {"state": "impossible", "reason": "wait", "message": "The start waited 
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    created = World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    created = World(dsn=migrated_dsn, tmp=tmp_path)
     created.workspace = {"repos/o/r/test_calc.py": b"assert 1 + 1 == 2\n"}
 
     async def guest_for(env: Any, local: Any) -> Any:
