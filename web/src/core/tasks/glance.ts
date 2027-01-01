@@ -18,7 +18,7 @@ import type { AttentionRow } from '../store/slices/attention';
 import type { TaskRow } from '../store/slices/tasks';
 import { type TaskUsage, taskUsageOf } from '../store/slices/usage';
 
-export const GLANCE_STATES = ['working', 'waiting', 'done', 'failed'] as const;
+export const GLANCE_STATES = ['working', 'waiting', 'done', 'failed', 'unknown'] as const;
 export type GlanceState = (typeof GLANCE_STATES)[number];
 export const PULL_STATES = ['draft', 'open', 'merged', 'closed'] as const;
 export type PullState = (typeof PULL_STATES)[number];

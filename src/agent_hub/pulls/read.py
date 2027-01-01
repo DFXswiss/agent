@@ -84,7 +84,7 @@ NO_JIT: LiteralString = overview.NO_JIT
 of `core_review_number` per pull request, over every open one for the summary's `merge_ready`, which reads a stored
 column since, and over a page of `PULLS_MAX` for the list) passes `jit_above_cost`, and compiling took 44 of the list's 61 ms in the database at 50
 repositories of 1,000 open pull requests on one core, which put both reads over 100 ms (ADR-1191; as
-`overview.NO_JIT`, `agent_hub.monitoring.capacity._no_jit` and `agent_hub.models.access.NO_JIT` found for theirs)."""
+`overview.NO_JIT` and `agent_hub.monitoring.capacity._no_jit` found for theirs)."""
 PREPARE = False
 """The statement of `summary` and of `pulls` is never prepared (as `agent_hub.scheduler.reach`): PostgreSQL plans it
 with its parameters each time, in less than 1 ms, and never keeps a generic plan. Prepared, a connection changed to the
@@ -216,18 +216,14 @@ ADR-1516 (`coordinated` false) is no row of it, nor of the list, one pull reques
 `r.coordinated`); only `agent_hub.pulls.overview.counts` counts its pull requests."""
 
 MIGRATIONS: LiteralString = (
-    "(SELECT CASE WHEN f.facts ->> 'migrations' = 'failure' THEN 'failed'"
-    " WHEN f.facts ->> 'migrations' = 'pending' THEN 'pending'"
-    " WHEN f.facts ->> 'migration_files' = 'true' THEN"
-    " CASE f.facts ->> 'migrations' WHEN 'success' THEN 'passed' WHEN 'missing' THEN 'pending' END END"
-    " FROM hub.core_pull_facts f WHERE f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha"
-    " AND NOT f.facts ? 'migrations_unread')"
+    "(SELECT f.facts ->> 'migrations_shown' FROM hub.core_pull_facts f"
+    " WHERE f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha)"
 )
-"""The hub's judgement of the migrations of the head (`agent_hub.automerge.rules.migrations`), from the kept facts by
-their key, as the merge takes it: `failed`, `pending` also while a head with a migration has no judgement, `passed` only
-for a head that changes a migration, else null - no declared series, no migration, or no facts of this head. Anybody who
-may write to the repository can post a check of that name; no client judges whose it is, and no foreign one gives a
-`passed` (ADR-4550)."""
+"""What the build of the facts stored to be shown for the migrations of the head
+(`agent_hub.automerge.hubfacts.MIGRATIONS_SHOWN`), by the key of the facts; nothing is judged here (KONZEPT E-101).
+Null, not judged and never passed: no declared series, no migration, no facts of this head, or facts of a build from
+before that field. Anybody who may write to the repository can post a check of that name; no client judges whose it is,
+and no foreign one gives a `passed` (ADR-4550)."""
 PULL_SELECT: LiteralString = (
     "SELECT "
     + PULL_COLUMNS

@@ -15,7 +15,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.attention import jobs, pulls
-from agent_hub.attention.derive import MERGE, PULL_LACKS, PULL_LATE
+from agent_hub.attention.derive import MERGE, PULL_LACKS, PULL_LATE, PULL_REPEATS
 from agent_hub.attention.pulls import GAVE_UP, LINK_HOLDS, Outside, Pull, furthest, lack, lack_outside
 from agent_hub.automerge import conditions, selfmerge
 from agent_hub.coordinator import machine
@@ -51,6 +51,9 @@ def _codes(*codes: str) -> dict[str, Any]:
         # a review or light checks the hub did not start: its own error before everything else
         ({"late": "light_missing", "draft": True, "conflict": True}, "pull_late_light_missing"),
         ({"late": "a_newer_cause"}, "pull_late_silent"),
+        # what repeats without an end stands before the open step itself (ADR-4718)
+        ({"late": "many_rounds", "draft": True}, "pull_many_rounds"),
+        ({"late": "job_again", "conflict": True}, "pull_job_again"),
         # a draft first, then a conflict, then a failed check, whatever else holds
         ({"draft": True, "conflict": True, "ci": "failure", **CLEAN}, "pull_draft"),
         ({"conflict": True, "ci": "failure", **CLEAN}, "pull_conflict"),
@@ -206,6 +209,7 @@ def test_the_task_names_the_pull_request_furthest_from_its_merge() -> None:
 def test_every_cause_of_a_late_start_has_its_reason() -> None:
     assert {lack(Pull(late=cause)) for cause in machine.LATE_CAUSES} == set(PULL_LATE)
     assert {f"pull_late_{cause}" for cause in machine.LATE_CAUSES} == set(PULL_LATE)
+    assert tuple(lack(Pull(late=reason)) for reason in machine.REPEATS) == PULL_REPEATS
 
 
 class Pulls:
@@ -500,6 +504,9 @@ def test_a_review_the_hub_did_not_start_is_named(kept: Pulls) -> None:
     for state, named in (
         ({**late, "late": None}, "pull_draft"),
         ({**late, "head": OLD_HEAD}, "pull_draft"),
+        ({**late, "repeats": "many_rounds"}, "pull_late_merge_unknown"),
+        ({**late, "late": None, "repeats": "many_rounds"}, "pull_many_rounds"),
+        ({**late, "late": None, "repeats": "many_rounds", "head": OLD_HEAD}, "pull_draft"),
         ({"repo": REPO, "number": 2, "head": HEAD, "others": {f"{REPO}#1": late}}, "pull_late_merge_unknown"),
     ):
         kept.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(state), kept.task)

@@ -20,7 +20,7 @@ nobody works on is ordered again is the machine's (`machine.again_at`, ADR-3364;
 4. `ordered`: the hub ordered a job, and either the device has not confirmed it within `DELIVERY_BOUND` yet, or the
    session has not begun its turn within `DELIVERY_BOUND` after the delivery;
 5. `waiting`: the machine waits for a named event (`_wait`), also for the end of work that it counts for the pull
-   request though it cannot tie it to one, or ties it to another: that work may be for the delivered job (`Around`);
+   request though no head it wrote ties it there, such as a subagent started for the delivered job (`Around`);
 6. `waiting` for the checks or for GitHub: nothing else is known to happen, nothing of the work is missing, and the
    checks of the head run or GitHub computes its merge state (`Pull.awaits`) - also where the machine does not lead it;
 7. `idle`: none of these holds, so nothing works on it, or its finished head waits for a person
@@ -120,6 +120,18 @@ STEPS = (
     "silent",
     "person_merge",
     "earlier_open",
+    "heavy_queue",
+    "base_red",
+    "rounds_pause",
+    "session_asked",
+    "review_waits_device",
+    # why a job no session got yet waits (`machine.JOB_REASONS`)
+    "parked",
+    "session_busy",
+    "session_paused",
+    "session_updating",
+    "session_offline",
+    "no_device",
     # the reader's reasons (`reads.READ_REASONS`)
     "read_throttled",
     "read_failed",
@@ -129,7 +141,9 @@ STEPS = (
     *OWN,
 )
 """Every word of `step`, as the contract lists them. Written out on purpose: a word the machine gets later is `unknown`
-here until it is added to this list, the contract and the client's texts, and never an answer outside the contract."""
+here until it is added to this list, the contract and the client's texts, and never an answer outside the contract. A
+page loaded before knows no word added here, so it is answered as `unknown` with its word
+(`agent_hub.pulls.every.LATER_STEPS`)."""
 MAIN = "main"
 
 JOB_BOUNDS: Mapping[str, timedelta] = {
@@ -150,7 +164,9 @@ READING = frozenset({"not_read_yet", "read_failed", "read_throttled"})
 RESTS = frozenset({machine.NO_CHANGE_YET, machine.CHECKS_HELD, machine.TURN_OPEN, machine.SILENT})
 """The reasons nobody works behind: a draft without a change, checks that turn green by nothing, a turn that ended since
 the machine's last pass, and no reason at all."""
-_JOB_REASONS = frozenset({None, *machine._BY_STEP.values(), machine.WORK_RUNNING}) - {
+_JOB_REASONS = frozenset(
+    {None, *machine._BY_STEP.values(), machine.WORK_RUNNING, machine.REVIEW_WAITS_DEVICE, machine.PERSON_ASKED}
+) - {
     machine.READY_PENDING,
     machine.RERUN_PENDING,
 }
@@ -282,6 +298,10 @@ class Next:
     id: UUID | None = None
     since: datetime | None = None
     until: datetime | None = None
+    place: int | None = None
+    """The place in the queue for the heavy runs of the task (`machine.State.queue_place`), only with that step."""
+    repeats: tuple[str, int] | None = None
+    """What repeats without an end on the head, and how often (`Kept.repeats`); the field is left out without one."""
     error: str | None = None
     """The class of the error of `step_failed`."""
 
@@ -305,6 +325,8 @@ class Next:
             "since": None if self.since is None else format_time(self.since),
             "until": None if self.until is None else format_time(self.until),
             "overdue": self.overdue(now),
+            **({} if self.place is None else {"place": self.place}),
+            **({} if self.repeats is None else {"repeats": {"reason": self.repeats[0], "count": self.repeats[1]}}),
         }
 
 
@@ -341,7 +363,7 @@ class Kept:
         """A review that runs already holds the first job of its run (`machine._review_running`), also the one of Review
         2 in the step of Review 1, whose job is still kept (`machine.State.held_run`); any other review step with a job
         waits for the result of that job, with the same reason while the hub leads (`machine._BY_STEP`)."""
-        if self.reason != machine.REVIEW_RUNNING:
+        if self.reason not in (machine.REVIEW_RUNNING, machine.REVIEW_WAITS_DEVICE):
             return False
         return self.value.get("held_run") is not None or self.step not in REVIEWS or self.order is None
 
@@ -367,6 +389,11 @@ class Kept:
         return _at(self.value.get("wait_until"))
 
     @property
+    def place(self) -> int | None:
+        found = self.value.get("queue_place")
+        return found if type(found) is int and found > 0 else None
+
+    @property
     def endless(self) -> bool:
         """The machine says that no time ends its wait (`machine.State.endless`): `derive` shows none for any reason."""
         return self.value.get("endless") is True
@@ -374,6 +401,12 @@ class Kept:
     @property
     def delivered(self) -> datetime | None:
         return None if self.order is None else _at(self.order.get("delivered_at"))
+
+    @property
+    def untaken(self) -> str | None:
+        """Why the hub cannot replace the session that does not take the job yet (`machine.Order.held`)."""
+        found = None if self.order is None or self.delivered is not None else self.order.get("held")
+        return None if found is None else str(found)
 
     @property
     def rests(self) -> bool:
@@ -411,6 +444,17 @@ class Kept:
         return found if isinstance(found, int) else 0
 
     @property
+    def repeats(self) -> tuple[str, int] | None:
+        """What the machine says repeats without an end, and how often (`machine.State.repeats`,
+        `machine.State.repeated`); None for a word this module does not know."""
+        reason = self.value.get("repeats")
+        if not self.hub or reason not in machine.REPEATS:
+            return None
+        rounds = self.value.get("total", self.value.get("rounds"))
+        count = self.rested if reason == machine.JOB_AGAIN else rounds
+        return (str(reason), count) if isinstance(count, int) else None
+
+    @property
     def began(self) -> datetime | None:
         """When the wait of the step began (`machine._began`)."""
         order = self.order
@@ -433,6 +477,8 @@ def _working(live: Live, kept: Kept | None) -> Next:
     works."""
     if kept is None or kept.step in (machine.START, machine.CLOSED):
         return Next(RUNNING, WORK, live.by, live.id, live.since)
+    if kept.reason == machine.REVIEW_WAITS_DEVICE and live.by == REVIEW:
+        return Next(WAITING, kept.reason, live.by, live.id, live.since)
     rerun = _rerun(kept).until if kept.reason == machine.RERUN_PENDING else None
     if kept.job is not None:
         until = rerun if kept.reason == machine.RERUN_PENDING else _bound(kept)
@@ -471,7 +517,8 @@ def _bound(kept: Kept, *, worked: bool = True) -> datetime | None:
 def _ordered(kept: Kept, session: Session | None, main: Session | None, now: datetime) -> Next | None:
     """The job of the kept state while it is on its way (module docstring, 4); None without one, or once its session
     began its turn, ended or had `DELIVERY_BOUND` to begin it (`store._running`). A job that waits for the end of the
-    turn of the main session `main` (`machine.Order.parked`, ADR-3486) is a wait for that session. A kept job beside a
+    turn of the main session `main` (`machine.Order.parked`, ADR-3486) is a wait for that session, and one the session
+    does not take while the hub cannot replace it yet a wait for what holds it (`Kept.untaken`). A kept job beside a
     first review job that is held (`Kept.held`) is done. A job stale facts hide (`machine.State.hidden_since`) is not on
     its way: the machine waits for the reader and names that reason (`_wait`)."""
     order = kept.order
@@ -479,9 +526,11 @@ def _ordered(kept: Kept, session: Session | None, main: Session | None, now: dat
         return None
     kind, at, delivered = str(order.get("kind")), _at(order.get("at")), kept.delivered
     if delivered is None:
-        if order.get("parked") is True and main is not None and main.runs:
-            return Next(WAITING, machine.OTHER_JOB, SESSION, main.id, at)
-        return Next(ORDERED, kind, HUB, None, at, _after(at, DELIVERY_BOUND))
+        turn = main if order.get("parked") is True and main is not None and main.runs else None
+        reason = kept.untaken if turn is None else machine.PARKED
+        if reason is None:
+            return Next(ORDERED, kind, HUB, None, at, _after(at, DELIVERY_BOUND))
+        return Next(WAITING, reason, HUB if turn is None else SESSION, None if turn is None else turn.id, at)
     if session is None or session.state in ("stopped", "failed") or now - delivered >= DELIVERY_BOUND:
         return None
     if session.began is not None and store.in_ms(session.began) > delivered:  # the kept state has milliseconds
@@ -565,7 +614,7 @@ def _unworked(kept: Kept, reason: str | None, around: Around) -> Next:
     if kept.job is not None:
         began, until = kept.began, _bound(kept, worked=False)
         if kept.until is None and kept.reviews and began is not None:
-            until = machine.review_again_at(began, around.quiet)
+            until = machine.review_again_at(began, around.quiet, kept.rested)
         return Next(IDLE, kept.job, since=began, until=until)
     step = reason or (NOT_SEEN if kept.step in machine.STEPS else kept.step)
     return Next(IDLE, step, since=kept.since, until=_bound(kept))
@@ -587,13 +636,17 @@ def _event(kept: Kept, reason: str | None) -> Next:
         machine.MERGE_PENDING: (HUB, kept.since, None),
         machine.OTHER_JOB: (HUB, kept.since, None),
         machine.EARLIER_OPEN: (HUB, kept.since, None),
+        machine.HEAVY_QUEUE: (HUB, _at(kept.value.get("queued_since")) or kept.since, None),
+        machine.BASE_RED: (HUB, _at(kept.value.get("base_since")) or kept.since, machine.CHECKS_WAIT),
+        machine.ROUNDS_PAUSE: (HUB, kept.since, machine.FIX_WAIT),  # the machine names the end itself (`Kept.until`)
         **dict.fromkeys(READING, (HUB, None, None)),
     }
     if reason not in waits:
         # a reason that lasts, or one this module does not know; in `checks` the machine asks after its own time
         return Next(IDLE, reason, since=kept.since, until=kept.until)
     by, since, bound = waits[reason]
-    return Next(WAITING, reason, by, None, since, kept.until or _after(since, bound))
+    place = kept.place if reason == machine.HEAVY_QUEUE else None
+    return Next(WAITING, reason, by, None, since, kept.until or _after(since, bound), place)
 
 
 def _started(kept: Kept) -> Next:
@@ -695,6 +748,9 @@ def derive(
     kept = None if state is None else Kept(state, pull.hub)
     current = kept is not None and kept.value.get("head") == pull.head
     merging = _merging(pull)
+    if kept is not None and current and kept.untaken is not None and live is not None and main is not None:
+        # the session that does not take the job, for example in a turn that hangs, is no work on it
+        live = None if live.id == main.id else live
     if merging is None and live is not None:
         works = _working(live, kept if current else None)
         return replace(works, until=None) if current and kept is not None and kept.endless else works
@@ -719,7 +775,7 @@ def derive(
 
 
 BY_PERSON = frozenset({machine.PERSON_WAIT, machine.PERSON_ASKED, machine.PERSON_MERGE})
-"""The steps only a person ends."""
+"""The steps only a person ends; `person_asked` stands in states of before ADR-4700 only (`machine.SESSION_ASKED`)."""
 MERGING = frozenset({MERGE, MERGE_QUEUED, machine.MERGE_PENDING, machine.READY_PENDING})
 """The steps of the merge itself, and the Ready before it."""
 HELD_BY_PERSON = frozenset(
@@ -866,7 +922,7 @@ Link = tuple[UUID | None, str, int, datetime]
 """A link of a session: the session, the repository, the number and its time."""
 Work = tuple[str | None, Live, bool]
 """Running work of a task: the pull request it is tied to (None: the hub cannot tell), and whether it is that of a
-review (`store.Subagent.reviews`), which never holds another pull request's job (`store._may_work`)."""
+review (`store.Subagent.reviews`), which never holds another pull request's job."""
 
 
 def _worker(item: store.Item) -> Live:
@@ -899,7 +955,9 @@ class Task:
     ) -> Task:
         """The task with its work: `written` the links of what its sessions wrote, `links` of what they read."""
         subagents = {
-            session.id: store.Subagent(session.created_at, session.runs, session.reviews, session.moved, session.lane)
+            session.id: store.Subagent(
+                session.created_at, session.runs, session.reviews, session.moved, lane=session.lane
+            )
             for session in sessions.values()
             if not session.main
         }
@@ -990,8 +1048,10 @@ class Task:
     def tied(self, kept: Kept | None, key: str, lives: Sequence[Work]) -> Live | None:
         """The most telling running work tied to the pull request `key`. While a review holds its first job
         (`holder`), that one or none: nothing else is what the machine waits for. Once it ended, until the machine's
-        next pass, other work is `beside` it."""
-        here, held = {key, *([None] if self.alone() else [])}, kept is not None and kept.held
+        next pass, other work is `beside` it. Work the hub can tie to no pull request does not hold a job that comes
+        again when nobody works on it (`Kept.rests`), so it is not named there (`around`)."""
+        untied = self.alone() and not (kept is not None and kept.rests)
+        here, held = {key, *([None] if untied else [])}, kept is not None and kept.held
         holder = self.holder(kept, key) if kept is not None and held else None
         if holder is not None:
             return holder[1] if holder[0] in here else None
@@ -1030,21 +1090,26 @@ class Task:
         reviews: bool = False,
     ) -> Around:
         """The work the machine counts for the pull request `key` though it ties it to none, and, for a job that comes
-        again when nobody works on it (`rests`), the work tied to another one that may be for it and the ends the
-        machine counts from (`store.work_on`); `checks` whether a check run of its head runs and the newest end. For a
+        again when nobody works on it (`rests`), only the work that job began and the ends the machine counts from
+        (`store.work_on`); `checks` whether a check run of its head runs and the newest end. For a
         delivered review job (`reviews`) the task's running turn, which the machine waits for before it orders it
         again, and the newest end it counts from (`machine._run_ended`)."""
         untied = next((live for pull, live, _reviewer in lives if pull is None), None)
         if not (rests or reviews) or self.working is None:
             return Around(untied, checks[0], tuple(at for at in checks[1:] if at is not None))
-        work = store.work_on(self.working, key, self.newest())
-        if untied is None and ((rests and work.may_work) or self.main() is not None):
-            untied = next((live for _pull, live, reviewer in lives if not reviewer), None)
+        main = self.newest()
+        work = store.work_on(self.working, key, main)
         if reviews:
+            if untied is None and self.main() is not None:
+                untied = next((live for _pull, live, reviewer in lives if not reviewer), None)
             return Around(untied, checks[0], quiet=work.quiet_since)
+        began = {item.id for item in self.working.fixing(key)}
+        if main is not None and self.working.turned(key, main):
+            began.add(main[0])
+        live = next((live for _pull, live, _reviewer in lives if live.id in began), None)
         operated = _after(work.operated_at, DELIVERY_BOUND)
         until = max((at for at in (operated, work.may_until) if at is not None), default=None)
-        return Around(untied, checks[0], (work.quiet_since, checks[1]), until, work.quiet_since)
+        return Around(live, checks[0], (work.rested_since, checks[1]), until, work.quiet_since)
 
     def alone(self) -> bool:
         """The hub knows one open pull request of the task at most, so work it can tie to none is that one's."""
@@ -1196,6 +1261,9 @@ def read(connection: Connection, pulls: Mapping[UUID, Facts], now: datetime) -> 
             failure = task.failure(key, None if state is None else state.value)
         machine_state = None if state is None else state.value
         work = derive(pull, machine_state, live, now, given=given, main=main, around=around, failure=failure)
+        led = state is not None and pull.leads and state.value.get("head") == pull.head
+        if state is not None and led and work.step != STEP_FAILED:  # of a decision that fails nothing kept is shown
+            work = replace(work, repeats=state.repeats)
         wgs = {wg for wg in (row[7], None if pull.request is None else row[14]) if wg is not None}
         found[ident] = _shown(wgs, pull, work, now)
     return found

@@ -481,6 +481,12 @@
       "params": "ops/ci.rerun.params.json",
       "result": "ops/ci.rerun.result.json",
       "dedupe": false
+    },
+    {
+      "type": "github.release_rules",
+      "params": "ops/github.release_rules.params.json",
+      "result": "ops/github.release_rules.result.json",
+      "dedupe": false
     }
   ]
 }

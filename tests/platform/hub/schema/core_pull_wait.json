@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["pull_id", "uuid"],
+    ["org_id", "uuid"],
+    ["head_sha", "text"],
+    ["awaited", "text"],
+    ["since", "timestamp with time zone"],
+    ["outdated_since", "timestamp with time zone"]
+  ],
+  "primary_key": ["pull_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "what the next step of an own pull request waits for and since when the guard sees it: one word or the ID of a",
+      "session or operation, no name and no personal data (ADR-1517 section 10, migration",
+      "20261231071500_core_pull_order_limit); pull_id names a row of core_pull without a foreign key (migration",
+      "20261231233500_core_pull_wait_reference)"
+    ]
+  }
+}

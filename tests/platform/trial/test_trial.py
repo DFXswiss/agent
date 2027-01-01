@@ -7,6 +7,7 @@ import argparse
 import importlib.util
 import json
 import logging
+import os
 import subprocess
 import sys
 import threading
@@ -37,6 +38,7 @@ from tests.platform.trial import disturbances, figures, invariants, jobtext
 from tests.platform.trial import process as trial_process
 from tests.platform.trial.actors import (
     AGAIN,
+    ENDED_CHECKS,
     FOLLOWED,
     MOVED,
     TRIES,
@@ -50,6 +52,7 @@ from tests.platform.trial.actors import (
     Task,
     Times,
     Work,
+    body_of,
     reason_of,
     states_of,
 )
@@ -888,7 +891,7 @@ def test_a_refusal_of_github_explains_a_wait_for_an_ended_run_until_the_hub_can_
 
 @pytest.mark.parametrize(
     ("reason", "lines"),
-    [(machine.RERUN_PENDING, []), (machine.CHECKS_PENDING, ["60 minutes", "60 minutes"])],
+    [(machine.RERUN_PENDING, []), (machine.CHECKS_PENDING, ["60 minutes"])],
     ids=["rerun", "checks"],
 )
 def test_a_lost_device_explains_a_missing_rerun_but_no_missed_end_of_a_run(reason: str, lines: list[str]) -> None:
@@ -896,6 +899,19 @@ def test_a_lost_device_explains_a_missing_rerun_but_no_missed_end_of_a_run(reaso
     crew.lost.add("d")
     crew.wait(60)
     assert _judged(work, repo) == lines
+
+
+def test_a_wait_for_ended_checks_breaks_one_limit_and_other_idle_work_beside_it_its_own() -> None:
+    """Red before: one wait of 25 minutes for ended checks was named twice, as if it had two causes."""
+    work, repo = _merged(CLEAN)
+    work.sampled(25 * 60, 25 * 60, ENDED_CHECKS, idle=True)
+    waits = f"waits for ended checks: t1p1 #{work.number}: 25 minutes"
+    assert _verdict(work, repo) == [waits]
+    found = [str(one) for one in invariants.criteria(_result(), [work], repo)]
+    assert "longest wait for ended checks: 25 min (max 10 min) BROKEN" in found
+    assert "longest wait for work nobody does: 0 min (max 20 min)" in found
+    work.sampled(30 * 60, 5 * 60, f"wait: {machine.RERUN_PENDING}", idle=True)
+    assert _verdict(work, repo) == [f"nobody does the work the hub names: t1p1 #{work.number}: 30 minutes", waits]
 
 
 def test_a_crash_explains_idle_work_for_the_time_the_hub_has_to_replace_the_session() -> None:
@@ -1003,12 +1019,15 @@ JOBS_OF_THE_HUB: dict[str, dict[str, Any]] = {
     "conflict": {"kind": machine.CONFLICT},
     "conflict of paths": {"kind": machine.CONFLICT, "paths": ("a.py",), "overlap": 1},
     "conflict not known": {"kind": machine.CONFLICT, "reason": machine.MERGE_UNKNOWN},
-    "closing": {"kind": machine.CLOSING, "recorded": True},
+    "closing": {"kind": machine.CLOSING, "recorded": True, "comments": (None, None)},
     "rerun": {"kind": machine.RERUN, "runs": ((11, 1),)},
     "ask no_verdict": {"kind": machine.ASK, "reason": machine.NO_VERDICT, "run": 1},
     "ask rounds": {"kind": machine.ASK, "reason": machine.ROUNDS_REASON},
     "ask not_merged": {"kind": machine.ASK, "reason": machine.NOT_MERGED},
     "ask migrations": {"kind": machine.ASK, "reason": machine.MIGRATIONS},
+    "ask migrations before a review": {"kind": machine.ASK, "reason": machine.MIGRATIONS, "run": 1},
+    "ask merge_order_ring": {"kind": machine.ASK, "reason": machine.MERGE_RING},
+    "ask merge_stopped": {"kind": machine.ASK, "reason": machine.MERGE_STOPPED, "code": "unavailable"},
     "hand_back": {"kind": machine.HAND_BACK, "reason": "read_failed"},
     "write_back": {"kind": machine.WRITE_BACK, "reason": machine.LABEL_CI},
 }
@@ -1046,6 +1065,8 @@ def test_the_hubs_own_text_of_each_job_is_right(name: str) -> None:
         ("conflict", "github.merge_base", "nothing", "the text lacks"),
         ("closing", "with draft false", "", "the text lacks"),
         ("ask not_merged", "it was not marked ready or merged", "it waits", "the text lacks"),
+        ("ask merge_order_ring", "correct the line of this one", "look at it", "the text lacks"),
+        ("ask merge_stopped", "push a new head", "wait", "the text lacks"),
         ("ask rounds", "The coordinator stopped at this head: ", "", "the text names no reason of the question"),
         ("rerun", "Do not re-run this", "Look at this", "the text asks for the runs []"),
     ],
@@ -1060,12 +1081,15 @@ def test_a_text_that_says_something_else_than_the_hub_decided_is_wrong(name: str
 def test_a_rerun_names_exactly_the_runs_of_its_job() -> None:
     order, _text = _job("rerun")
 
-    def told(run: int) -> jobtext.Told:
-        asks = f'1. Re-run: re-run its run once with github.rerun, each of: {{"repo": "{REPO}", "run_id": {run}}}.'
+    def told(*runs: int) -> jobtext.Told:
+        each = ", ".join(f'{{"repo": "{REPO}", "run_id": {run}}}' for run in runs)
+        asks = f"1. Re-run: re-run its run once with github.rerun, each of: {each}."
         return jobtext.Told(str(order.id), order.kind, REPO, 5001, "b" * 12, asks)
 
     assert (told(11).runs, jobtext.wrong(told(11), order, REPO, 5001)) == ((11,), None)
     assert jobtext.wrong(told(12), order, REPO, 5001) == "the text asks for the runs [12]"
+    # red before: the runs were compared as sets, so a run named twice passed
+    assert jobtext.wrong(told(11, 11), order, REPO, 5001) == "the text asks for the runs [11, 11]"
     assert jobtext.wrong(None, order, REPO, 5001) == "the text does not have the job"
 
 
@@ -1742,24 +1766,46 @@ def test_only_a_lost_or_late_delivery_explains_a_late_read() -> None:
     assert (_covered(crew, late), _covered(crew, late, 36)) == (True, False)
 
 
-def test_two_pull_requests_wait_for_each_other_only_when_the_hub_says_so_of_both() -> None:
-    """Red before: two open pull requests at minute 120 counted, whatever the hub made of their merge order."""
+def test_only_the_job_of_the_hub_ends_a_ring_of_merge_orders() -> None:
+    """Red before: a person ended the ring after two hours, though the hub gives a session the job for it."""
     crew, github, repo = _disturbed("mutual_order")
+    crew.author = "dev-one"
     works = []
     for name in ("one", "two"):
         _branch(repo, name, {f"{name}.py": "1\n"})
         works.append(Work(name, "task", Plan(), github.open_pull(repo, name, name, "", "dev-one").number, 0.0))
     crew.tasks["task"].works = works
-    first, second = (machine.State(repo=REPO, number=work.number, wait_reason=machine.EARLIER_OPEN) for work in works)
-    effect = "two pull requests waited for each other"
-    crew.hub.kept["task"] = [first, replace(second, wait_reason=machine.CHECKS_PENDING)]
+    [effect] = disturbances.DISTURBANCES["mutual_order"].effects
     crew.driver.run(130 * 60, lambda: False)
-    assert crew.effects[effect] == 0
-    assert f"after #{works[1].number}" in repo.pulls[works[0].number].body
-    crew.hub.kept["task"] = [first, second]
-    crew.driver.run(132 * 60, lambda: False)
-    assert (crew.effects[effect], dict(crew.driver.failures)) == (1, {})
-    assert "after #" not in repo.pulls[works[0].number].body
+    first, second = (repo.pulls[work.number] for work in works)
+    assert (crew.effects[effect], dict(crew.driver.failures)) == (0, {})
+    assert f"after #{second.number}" in first.body
+    assert f"after #{first.number}" in second.body
+    order = machine.Order(UUID(int=1), machine.ASK, "a" * 40, START, reason=machine.MERGE_RING)
+    for worked in (True, False):  # the text has no order left the second time
+        given = Given("one", machine.ASK, machine.MERGE_RING, "a" * 40)
+        crew.decide(crew.sessions["s"], works[1], order, given)
+        assert (given.worked, crew.effects[effect]) == (worked, 1)
+    assert second.body == body_of("two")
+    assert f"after #{second.number}" in first.body
+
+
+def test_a_session_makes_no_draft_ready_that_a_person_holds() -> None:
+    """Red before: it did, though the platform refuses it, so the trial merged against a person's hold."""
+    work, repo = _merged(CLEAN)
+    crew, (_clock, github, _repo) = _Alone(work, repo=repo), _world()
+    crew.github, crew.author = github, "dev-one"
+    pull = repo.pulls[work.number]
+    pull.draft = True
+    github.set_draft(repo, pull, True, "dev-one")  # its own draft holds nothing
+    github.set_draft(repo, pull, True, disturbances.STRANGER)
+    github.set_draft(repo, pull, True, BOT)
+    assert not crew.ready(work)
+    assert pull.draft
+    github.set_draft(repo, pull, False, disturbances.STRANGER)
+    github.set_draft(repo, pull, True, "dev-one")
+    assert crew.ready(work)
+    assert not pull.draft
 
 
 def test_every_gap_of_the_investigation_is_reached_or_named_with_its_reason() -> None:
@@ -1787,6 +1833,9 @@ def test_every_gap_of_the_investigation_is_reached_or_named_with_its_reason() ->
             ["one: exit 0 verdict: pass", "two: exit 0 verdict: pass", "three: exit 0 verdict: pass"],
             ["not expected: three: exit 0 verdict: pass"],
         ),
+        # red before: only the begin of a line was read, so a name alone passed beside its verdict
+        (["one: exit 0 verdict: pass", "two: exit 0 verdict: pass", "one"], ["not expected: one"]),
+        (["one: exit 0 verdict: pass", "two: exit 0 verdict: pass", ""], ["not expected: "]),
     ],
 )
 def test_a_set_passes_only_with_one_verdict_of_each_name(tmp_path: Path, lines: list[str], bad: list[str]) -> None:
@@ -1798,6 +1847,39 @@ def test_a_set_passes_only_with_one_verdict_of_each_name(tmp_path: Path, lines: 
         ["bash", str(script), "judge", str(verdicts), "one", "two"], capture_output=True, text=True, check=False
     )
     assert (found.stdout.splitlines(), found.returncode) == (bad, int(bool(bad)))
+
+
+def _wide(root: Path, trial: str) -> tuple[int, list[str]]:
+    """The exit code and the lines of the judgement of the set `wide` in `root`, whose trial is the shell code
+    `trial`."""
+    script = Path(__file__).resolve().parents[3] / "scripts/coordinator_trial_all.sh"
+    found = subprocess.run(
+        ["bash", str(script), "wide"],
+        cwd=root,
+        env={**os.environ, "BASH_FUNC_python%%": f"() {{ {trial}\n}}"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return found.returncode, found.stdout.partition("== judgement\n")[2].splitlines()
+
+
+def test_a_set_judges_only_lines_it_wrote_itself(tmp_path: Path) -> None:
+    """Red before: a file of verdicts nobody could write kept the success of an earlier run, and the set passed."""
+    out = tmp_path / "trial-out"
+    out.mkdir()
+    verdicts = out / "verdicts"
+    verdicts.write_text("wide: exit 0 verdict: pass\n", encoding="utf-8")
+    verdicts.chmod(0o444)
+    assert _wide(tmp_path, "return 1;") == (1, ["not passed: wide: exit 1 "])
+    assert _wide(tmp_path, "echo 'verdict: pass';") == (0, ["every expected trial and check passed"])
+    # no file can grow any more once the trial ended
+    full = "trap '' XFSZ; ulimit -f 0;"
+    lines = ["not passed: wide has 0 verdicts", "not passed: a verdict or a figure could not be written"]
+    assert _wide(tmp_path, full) == (1, lines)
+    verdicts.unlink()
+    verdicts.mkdir()
+    assert _wide(tmp_path, "echo 'verdict: pass';") == (2, [])
 
 
 def test_a_slow_call_statement_or_pass_fails_unless_the_trial_ran_beside_others() -> None:

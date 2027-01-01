@@ -404,6 +404,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("pull_record_pull_observed",),
             # a registration of the hub before it is compared with the true time of the newest one (the same migration)
             ("pull_record_pull_registered",),
+            # the hold the page shows, in the write that changes it (migration 20261231183000_pull_record_pull_hold)
+            ("pull_record_pull_shown",),
             ("refuse_audit_change",),
             ("refuse_change",),
             ("session_active_at",),  # V57, migration 20261222182519_session_active_order: the order key of a session
@@ -846,6 +848,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "pull_record_pull_left",  # migration 20261229161742_pull_record_pull_head_read
         "pull_record_pull_observed",
         "pull_record_pull_registered",
+        "pull_record_pull_shown",  # migration 20261231183000_pull_record_pull_hold
         "renewal_handover_settled",  # migration 20261229170000_renewal_settled
         "vm_upgrade_shown",  # migration 20261229181000_vm_upgrade_shown
         "list_total_mark",  # migration 20261229204500_list_totals
