@@ -270,7 +270,7 @@ device_load: metrics | device_id:uuid measured_at:time cpu_use_pct:number memory
   free_milli:number free_binding:code free_cpu_milli:number free_memory_milli:number free_disk_milli:number
 device_presence: metrics | device_id:uuid hub_instance:code connected_at:time last_heartbeat_at:time
   inbox_drained:uuids disconnected_at:time
-  runner_reported:flag reported_states:json@tasks worked_at:json@tasks
+  runner_reported:flag reported_states:json@tasks worked_at:json@tasks operations_waiting:json
 device_request: operations | id:uuid user_id:uuid device_id:uuid kind:code state:code envelope:json@ciphertext
   created_at:time expires_at:time org_id:uuid slot:uuid
   credential_id:uuid

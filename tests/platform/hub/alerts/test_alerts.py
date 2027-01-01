@@ -523,21 +523,21 @@ def own_rows(watch: Watch) -> dict[str | None, tuple[Any, ...]]:
     return {row[0]: tuple(row[1:]) for row in watch.desk.rows(stored, DISCONNECTED)}
 
 
-def periods(watch: Watch) -> list[Any]:
-    """The begin of each kept period in which the shared device's row fired."""
+def periods(watch: Watch, device: Actor | None = None) -> list[Any]:
+    """The begin of each kept period in which the row of the device, by default the shared one, fired."""
     kept = (
         "SELECT (old_values ->> 'since')::timestamptz FROM hub.row_history WHERE table_name = 'alert_state'"
         " AND row_key -> 'labels' ->> 'device' = %s ORDER BY changed_at"
     )
-    return [since for (since,) in watch.desk.rows(kept, watch.shared.id)]
+    return [since for (since,) in watch.desk.rows(kept, (device or watch.shared).id)]
 
 
-def reconnect(watch: Watch, ago: float = 0) -> None:
-    """A new connection of the shared device, stamped `ago` seconds ago."""
-    at = watch.now() - timedelta(seconds=ago)
-    watch.desk.online(watch.shared)
+def reconnect(watch: Watch, ago: float = 0, device: Actor | None = None) -> None:
+    """A new connection of the device, by default the shared one, stamped `ago` seconds ago."""
+    at, device = watch.now() - timedelta(seconds=ago), device or watch.shared
+    watch.desk.online(device)
     begins = "UPDATE hub.device_presence SET connected_at = %s, last_heartbeat_at = %s WHERE device_id = %s"
-    watch.desk.execute(begins, at, at, watch.shared.id)
+    watch.desk.execute(begins, at, at, device.id)
 
 
 def test_a_whole_pass_of_the_release_before_never_overwrites_a_recovery(
@@ -729,42 +729,43 @@ ORDERS: dict[str, tuple[str, Steps, Steps, tuple[str, str], tuple[str, str], lis
 }
 
 
-def change(watch: Watch, steps: Steps) -> None:
+def change(watch: Watch, device: Actor, steps: Steps) -> None:
     for what, ago in steps:
         watch.hub.clock.advance(0.001)
         at = watch.now() - timedelta(seconds=ago)
         if what == "begin":
-            reconnect(watch, ago=ago)
+            reconnect(watch, ago, device)
             continue
         column = "disconnected_at" if what == "end" else "last_heartbeat_at"
         query = f"UPDATE hub.device_presence SET {column} = %s WHERE device_id = %s AND disconnected_at IS NULL"
-        watch.desk.execute(query, at, watch.shared.id)
+        watch.desk.execute(query, at, device.id)
 
 
 def around_the_read(
-    watch: Watch, patch: pytest.MonkeyPatch, before: Steps, after: Steps, real: Any = inputs.presences
+    watch: Watch, patch: pytest.MonkeyPatch, device: Actor, before: Steps, after: Steps, real: Any = inputs.presences
 ) -> None:
     """The next read of the presences has these changes right before and right after it, each committed by itself."""
     steps = [before, after]
 
     def presences(connection: Any) -> Any:
-        change(watch, steps.pop(0) if steps else ())
+        change(watch, device, steps.pop(0) if steps else ())
         found = real(connection)
-        change(watch, steps.pop(0) if steps else ())
+        change(watch, device, steps.pop(0) if steps else ())
         return found
 
     patch.setattr(inputs, "presences", presences)
 
 
-def begin_as(watch: Watch, tmp_path: Path, judged: Any, start: str) -> None:
-    """The shared device in the state `start`, as a pass a moment ago stored it."""
+def begin_as(watch: Watch, tmp_path: Path, judged: Any, start: str) -> Actor:
+    """A device in the state `start`, as a pass a moment ago stored it: the shared one, or one that never connected."""
     online, due = watch.hub.config.device_online_seconds, rules.DISCONNECTED.for_seconds
-    watch.desk.execute("DELETE FROM hub.alert_state")
-    watch.desk.execute("DELETE FROM hub.device_presence WHERE device_id = %s", watch.shared.id)
-    if start != "due, never connected":
-        watch.desk.online(watch.shared)
+    forget = "UPDATE hub.alert_state SET state = 'ok', rank = 4, listed = false, seen = NULL WHERE rule = %s"
+    watch.desk.execute(f"{forget} AND labels <> '{{}}'", DISCONNECTED)
+    device = watch.fleet.platform_device()[0] if start == "due, never connected" else watch.shared
+    if device == watch.shared:
+        watch.desk.online(device)
     if start in ("firing", "due"):
-        watch.desk.offline(watch.shared)
+        watch.desk.offline(device)
     if start == "firing and silent":
         watch.hub.clock.advance(online)
     figures(watch, f"{USED} 0.4")
@@ -775,6 +776,7 @@ def begin_as(watch: Watch, tmp_path: Path, judged: Any, start: str) -> None:
         since = watch.now() - timedelta(seconds=due - 1)
         watch.desk.execute("UPDATE hub.alert_state SET since = %s WHERE state = 'pending'", since)
     watch.hub.clock.advance({"nearly silent": online - 0.0005, "silent": online}.get(start, 1))
+    return device
 
 
 @pytest.mark.parametrize("judged", [evaluate, connections])
@@ -785,20 +787,20 @@ def test_every_order_of_a_change_and_a_pass(
     later to the next one, whatever its stamp, and no connection in between is lost."""
     found = {}
     for name, (start, before, after, *_) in ORDERS.items():
-        begin_as(watch, tmp_path, judged, start)
-        kept = len(periods(watch))
-        stored = own_rows(watch).get(watch.shared.id)
+        device = begin_as(watch, tmp_path, judged, start)
+        kept = len(periods(watch, device))
+        stored = own_rows(watch).get(device.id)
         named = {} if stored is None else {stored[2]: "before"}
         rows = []
         for moment in ("pass", "next"):
             named[watch.now()] = moment
             with monkeypatch.context() as patch:
-                around_the_read(watch, patch, *((before, after) if moment == "pass" else ((), ())))
+                around_the_read(watch, patch, device, *((before, after) if moment == "pass" else ((), ())))
                 judged(watch, tmp_path)
-            state, _, since = own_rows(watch).get(watch.shared.id, ("ok", False, None))
+            state, _, since = own_rows(watch).get(device.id, ("ok", False, None))
             rows.append(OK if state == "ok" else (state, named.get(since, str(since))))
             watch.hub.clock.advance(1)
-        found[name] = (*rows, [named.get(since, str(since)) for since in periods(watch)[kept:]])
+        found[name] = (*rows, [named.get(since, str(since)) for since in periods(watch, device)[kept:]])
     assert found == {name: tuple(order[3:]) for name, order in ORDERS.items()}
 
 
@@ -874,7 +876,7 @@ def test_a_loss_committed_late_is_a_missed_event_in_a_full_list_too(
     evaluate(watch, tmp_path)
     watch.hub.clock.advance(1)
     with monkeypatch.context() as patch:
-        around_the_read(watch, patch, (), (LATE_END,))
+        around_the_read(watch, patch, watch.shared, (), (LATE_END,))
         evaluate(watch, tmp_path)
     assert watch.shared.id not in own_rows(watch)
     caplog.clear()
@@ -896,7 +898,8 @@ def test_the_rows_of_the_release_before_end_nothing_and_tell_no_missed_event(
     figures(watch, f"{USED} 0.4")
     evaluate(watch, tmp_path)
     begin = watch.now()
-    watch.desk.execute("DELETE FROM hub.alert_state WHERE state = 'pending' AND NOT listed AND labels <> '{}'")
+    waiting = "state = 'pending' AND NOT listed AND labels <> '{}'"
+    watch.desk.execute(f"UPDATE hub.alert_state SET state = 'ok', rank = 4 WHERE {waiting}")
     watch.desk.execute("UPDATE hub.alert_state SET seen = NULL")
     caplog.clear()
     leave(watch, many[0])
