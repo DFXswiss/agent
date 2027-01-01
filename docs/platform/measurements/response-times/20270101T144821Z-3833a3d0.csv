@@ -23,7 +23,6 @@
 3833a3d0,2027-01-01T14:41:13.606Z,7.2,,PUT /v1/device/model-credentials/{owner}/{kind}
 3833a3d0,2027-01-01T14:41:23.866Z,30.0,,PUT /v1/device/subscriptions/{id}
 3833a3d0,2027-01-01T14:41:32.425Z,5.3,,PUT /v1/mailboxes/{id}/write
-3833a3d0,2027-01-01T14:42:17.847Z,3.4,,PUT /v1/me/agents/{agent_id}/renewal
 3833a3d0,2027-01-01T14:42:31.269Z,4.4,,PUT /v1/me/bundles/{slot}
 3833a3d0,2027-01-01T14:46:44.269Z,17.8,,PUT /v1/vault/items/{id}/confirmations/{operation}
 3833a3d0,2027-01-01T14:46:51.727Z,3.4,,PUT /v1/vault/items/{id}/send

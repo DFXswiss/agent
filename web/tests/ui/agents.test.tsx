@@ -8,7 +8,6 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import { Prefs } from '../../src/core/account/prefs';
 import { loadAgents } from '../../src/core/agents/list';
 import { revokeAgent } from '../../src/core/agents/revoke';
 import { sealLabel } from '../../src/core/crypto/agent';
@@ -59,8 +58,7 @@ function mount(w: World, element: ReactNode, path = '/settings') {
     ],
     { initialEntries: [path] },
   );
-  const tasks = { ...w.context, now: () => Date.parse(T) };
-  const app = appStandIn({ store: w.store, tasks, client: w.client, prefs: new Prefs(null) });
+  const app = appStandIn({ store: w.store, tasks: { ...w.context, now: () => Date.parse(T) }, client: w.client });
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>
@@ -176,7 +174,7 @@ describe('AgentsSection', () => {
     await act(() => loadAgents(w.context));
     await act(() => loadAgents(w.context));
     expect(reads).toBe(1);
-    await act(() => revokeAgent({ ...w.context, refreshLog: async () => true, prefs: new Prefs(null) }, AGENT));
+    await act(() => revokeAgent({ ...w.context, refreshLog: async () => true }, AGENT));
     await waitFor(() => expect(screen.getByTestId('agents.item')).toHaveAttribute('data-state', 'revoked'));
     expect(reads).toBe(2);
     expect(within(screen.getByTestId('agents.history')).getByTestId('agents.item')).toBeInTheDocument();
@@ -321,8 +319,7 @@ describe('AgentsSection', () => {
     const router = createMemoryRouter([{ path: '/settings', element: <AccountCards /> }], {
       initialEntries: ['/settings'],
     });
-    const tasks = { ...w.context, refreshLog, now: () => Date.parse(T) };
-    const app = { store: w.store, tasks, client: w.client, prefs: new Prefs(null) };
+    const app = { store: w.store, tasks: { ...w.context, refreshLog, now: () => Date.parse(T) }, client: w.client };
     render(
       <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>

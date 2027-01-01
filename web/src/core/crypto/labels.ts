@@ -72,7 +72,6 @@ export const LABEL_AGENT_RECOVER = 'agent-recover\0';
 export const LABEL_AGENT_CERT = 'agent-cert\0';
 export const LABEL_AGENT_USER = 'agent-user\0';
 export const LABEL_AGENT_ACT = 'agent-act\0';
-export const LABEL_AGENT_FRESH = 'agent-fresh\0';
 export const LABEL_ORCHESTRATOR_KEY = 'orchestrator-key\0';
 export const LABEL_ORCHESTRATOR_HANDOVER = 'orchestrator-handover\0';
 // The one account model (ADR-563, 04-crypto.md sections 4.16-4.18), without the prefix P.

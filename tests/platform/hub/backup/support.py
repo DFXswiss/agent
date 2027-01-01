@@ -358,8 +358,7 @@ class Estate:
             (
                 "INSERT INTO hub.agent_proof (id, agent_id, user_id, act, target, content_sha256, challenge,"
                 " created_at, expires_at, signed_at, signature, acted_at)"
-                " VALUES (%s, %s, %s, 'deploy_approve', 'target-1', %s, %s,"
-                " %s, %s, %s, %s, %s)",
+                " VALUES (%s, %s, %s, 'deploy_approve', 'target-1', %s, %s, %s, %s, %s, %s, %s)",
                 (
                     new_id(),
                     new_id(),

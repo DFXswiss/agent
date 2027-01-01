@@ -65,7 +65,6 @@ def test_the_list_shows_every_agent_of_the_user_newest_first(hub: HubHarness) ->
         "passkeys": [],
         "cert": None,
         "session_id": None,
-        "renewal": None,
     }
     assert agents[2]["revoked_at"] is not None
     assert agents[2]["replaces"] is None

@@ -16,7 +16,6 @@ from typing import Any
 from uuid import UUID
 
 from agent_core.signing import b64url_encode
-from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto.bundle import passkey_slot, seal_bundle
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -654,29 +653,6 @@ def agent_revoke(stage: Stage) -> None:
     client = stage.actor.browser
     client.delete(victim(stage.hub, stage.person.id))
     client.delete("/v1/me/agents")
-
-
-@case("writer")
-def agent_renewal(stage: Stage) -> None:
-    """The renewal of an agent's full access as the person's identity signed it: no agent can sign one (ADR-4880), and
-    whoever of the person hands it over, the hub stores the same."""
-    agent, now, gen = stored_agent(stage.hub, UUID(stage.person.id)), stage.hub.clock(), 9
-    stage.desk.fleet.execute(
-        "UPDATE hub.agent SET own_identity = true, gen = %s, cert = %s, user_ct = %s, bundle_ct = NULL WHERE id = %s",
-        gen,
-        bytes(64),
-        bytes(140),
-        agent.agent_id,
-    )
-    signed = agent_format.sign_fresh(
-        stage.person.identity.sig,
-        agent_id=str(agent.agent_id),
-        agent_sig=agent.identity.sig_public(),
-        gen=gen,
-        issued_at=now,
-        user_id=stage.person.id,
-    )
-    stage.actor.browser.put(f"/v1/me/agents/{agent.agent_id}/renewal", json=signed)
 
 
 @case("writer", session_refused=True)

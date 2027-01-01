@@ -20,8 +20,6 @@
 - `GET /v1/me/agents`, `DELETE /v1/me/agents/{id}`, `DELETE /v1/me/agents` (user: browser session or agent): list
   (with `state`, `before` or `limit` one page and the total, `agents/listing.py`), revoke one, revoke all.
   Account-changing actions of an agent notify the user (`agents/notify.py`).
-- `PUT /v1/me/agents/{id}/renewal` (user): the renewal of an agent's full access, signed by the user's identity in an
-  open client without a question (`agents/renewal.py`, ADR-4880).
 - `POST /v1/agent/claim` (agent key, `confirmed`): the agent proves the claim from the loopback (or from the
   handover of a remote pairing) and gets its keys.
 - `GET /v1/agent/handover` (agent key, `confirmed`): the handover of a confirmed remote pairing, sealed to the agent
@@ -59,7 +57,7 @@ import psycopg
 from fastapi import Request
 from pydantic import Field, StrictInt, StringConstraints
 
-from agent_hub.agents import accounts, fullaccess, hosted, listing, orchestrator, renewal, steps, store
+from agent_hub.agents import accounts, fullaccess, hosted, listing, orchestrator, steps, store
 from agent_hub.agents.identity import Batch, apply_batches
 from agent_hub.agents.notify import account_change, remote_notice
 from agent_hub.agents.revocation import revoke_agents
@@ -83,12 +81,6 @@ Connection = psycopg.Connection[Any]
 router = HubRouter()
 
 B64u64Sig = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{85}[AQgw]$")]
-Time = Annotated[
-    str,
-    StringConstraints(
-        pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z$"
-    ),
-]
 
 
 class PublicKeys(Strict):
@@ -155,14 +147,6 @@ class AgentConfirm(Strict):
 
 class IdentityConvert(OwnForm):
     """Body of `POST /v1/agent/identity`."""
-
-
-class AgentRenewal(Strict):
-    """Body of `PUT /v1/me/agents/{agent_id}/renewal`."""
-
-    fresh_until: Time
-    issued_at: Time
-    sig: B64u64Sig
 
 
 class AgentClaim(Strict):
@@ -404,20 +388,6 @@ async def revoke_all_agents(principal: CurrentPrincipal, context: Context) -> di
 @router.delete("/v1/me/agents/{agent_id}", auth="browser", right="user")
 async def revoke_agent(agent_id: str, principal: CurrentPrincipal, context: Context) -> dict[str, Any]:
     return await asyncio.to_thread(_revoke, context, principal, agent_id)
-
-
-def _renew(context: HubContext, principal: Principal, agent_id: str, body: AgentRenewal) -> dict[str, Any]:
-    user, key = _session_user(principal), _uuid(agent_id)
-    with transaction(context.pool) as connection:
-        renewal.renew(connection, user, key, body.model_dump(), context.clock())
-    return {}
-
-
-@router.put("/v1/me/agents/{agent_id}/renewal", auth="browser", right="user")
-async def renew_agent(
-    agent_id: str, body: AgentRenewal, principal: CurrentPrincipal, context: Context
-) -> dict[str, Any]:
-    return await asyncio.to_thread(_renew, context, principal, agent_id, body)
 
 
 def _claim(context: HubContext, principal: Principal, body: AgentClaim) -> dict[str, Any]:

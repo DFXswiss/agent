@@ -35,9 +35,6 @@
     ["vm_claim_at", "timestamp with time zone"],
     ["vm_claim_outcome", "text"],
     ["vm_claim_missing_since", "timestamp with time zone"],
-    ["fresh_issued_at", "timestamp with time zone"],
-    ["fresh_until", "timestamp with time zone"],
-    ["fresh_sig", "bytea"],
     ["confirmed_by", "uuid"]
   ],
   "unique": [
@@ -56,7 +53,6 @@
       "KOR-57, migration 0026 (ADR-082)",
       "KOR-57, migration 0032 (ADR-082 section 6)",
       "ADR-320 section 4, migration 20261212103500_orchestrator_vm_claim",
-      "ADR-4880, migration 20270101010000_agent_renewal",
       "ADR-5003, migration 20270101062213_agent_confirmed_by"
     ],
     "unique": [

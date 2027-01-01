@@ -6,6 +6,11 @@
     "challenge": "9UAQoqKajumN6vlCUHrwJXfT1dNIla1uV0PM3eKIpCo",
     "content": "73bePKZlegaiwXs6SUNJRLoDLPI9ETa7Sg43CR5093k",
     "expires": "2026-12-31T12:05:00.000Z",
+    "in_org": {
+      "name": "example/target:1",
+      "org": "01a1ee56-5e00-705b-bf5d-dd00dd6262b7",
+      "target": "01a1ee56-5e00-705b-bf5d-dd00dd6262b7/example/target:1"
+    },
     "person": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2",
     "signature": "zCA9WQoMx_NAGjZFGj_uLBgPe4KiVOWdPJIsF_oijM1mjPydBQhnFzZyZ3DJvtp4yW8LlI97ymvlwjcKFwcOCw",
     "signer": "US95_1AMn2HKYFIbXTGwcV408C16txMItrbvvFWnlao",
@@ -119,20 +124,6 @@
     }
   },
   "fingerprint": "CzOH3lkVGYJwp1q24gW2DQ",
-  "fresh": {
-    "agent_id": "01a1ee56-5e00-7242-9e24-f87629ad2977",
-    "agent_sig": "US95_1AMn2HKYFIbXTGwcV408C16txMItrbvvFWnlao",
-    "gen": 1,
-    "now": "2026-12-31T18:00:00.000Z",
-    "renewal": {
-      "fresh_until": "2027-01-01T12:00:00.000Z",
-      "issued_at": "2026-12-31T12:00:00.000Z",
-      "sig": "Ggp4ErlUDt2Rnifg3sUIesZAw4MkmrN_cB2-J11YqLp1WxxYnjgt11UQ89Kvw1N12DnaHVcSyYG6-JlPM0enAQ"
-    },
-    "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
-    "text": "YWdlbnQuZGZ4LnN3aXNzL3YxL2FnZW50LWZyZXNoAHsiYWNjZXNzIjoiZnVsbCIsImFnZW50IjoiMDFhMWVlNTYtNWUwMC03MjQyLTllMjQtZjg3NjI5YWQyOTc3IiwiZnJlc2hfdW50aWwiOiIyMDI3LTAxLTAxVDEyOjAwOjAwLjAwMFoiLCJnZW4iOjEsImlzc3VlZF9hdCI6IjIwMjYtMTItMzFUMTI6MDA6MDAuMDAwWiIsInNpZyI6IlVTOTVfMUFNbjJIS1lGSWJYVEd3Y1Y0MDhDMTZ0eE1JdHJidnZGV25sYW8iLCJ1c2VyIjoiMDFhMWVlNTYtNWUwMC03N2JlLThjZjMtMWYyN2JiMGU5MmEyIiwidiI6MX0",
-    "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
-  },
   "identity": {
     "ephemeral_sk": "iEiYu9caIY7mPpXSBD5CRWXjYmpwp5dzFy1ewVSR9VE",
     "info": "YWdlbnQuZGZ4LnN3aXNzL3YxL2FnZW50LWJ1bmRsZQB7ImFnZW50IjoiMDFhMWVlNTYtNWUwMC03MjQyLTllMjQtZjg3NjI5YWQyOTc3IiwidXNlciI6IjAxYTFlZTU2LTVlMDAtNzdiZS04Y2YzLTFmMjdiYjBlOTJhMiJ9",
@@ -2027,252 +2018,30 @@
     },
     {
       "args": {
-        "agent_id": "01a1ee56-5e00-7242-9e24-f87629ad2977",
-        "agent_sig": "US95_1AMn2HKYFIbXTGwcV408C16txMItrbvvFWnlao",
-        "gen": 1,
-        "now": "2026-12-31T18:00:00.000Z",
-        "renewal": null,
-        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
-        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
-      },
-      "error": "access_not_fresh",
-      "name": "fresh_missing",
-      "op": "require_fresh"
-    },
-    {
-      "args": {
-        "agent_id": "01a1ee56-5e00-7242-9e24-f87629ad2977",
-        "agent_sig": "US95_1AMn2HKYFIbXTGwcV408C16txMItrbvvFWnlao",
-        "gen": 1,
-        "now": "2027-01-01T12:00:00.000Z",
-        "renewal": {
-          "fresh_until": "2027-01-01T12:00:00.000Z",
-          "issued_at": "2026-12-31T12:00:00.000Z",
-          "sig": "Ggp4ErlUDt2Rnifg3sUIesZAw4MkmrN_cB2-J11YqLp1WxxYnjgt11UQ89Kvw1N12DnaHVcSyYG6-JlPM0enAQ"
-        },
-        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
-        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
-      },
-      "error": "access_not_fresh",
-      "name": "fresh_expired",
-      "op": "require_fresh"
-    },
-    {
-      "args": {
-        "agent_id": "01a1ee56-5e00-7242-9e24-f87629ad2977",
-        "agent_sig": "US95_1AMn2HKYFIbXTGwcV408C16txMItrbvvFWnlao",
-        "gen": 1,
-        "now": "2027-01-03T12:00:00.000Z",
-        "renewal": {
-          "fresh_until": "2027-01-01T12:00:00.000Z",
-          "issued_at": "2026-12-31T12:00:00.000Z",
-          "sig": "Ggp4ErlUDt2Rnifg3sUIesZAw4MkmrN_cB2-J11YqLp1WxxYnjgt11UQ89Kvw1N12DnaHVcSyYG6-JlPM0enAQ"
-        },
-        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
-        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
-      },
-      "error": "access_not_fresh",
-      "name": "fresh_replayed_after_revocation",
-      "op": "require_fresh"
-    },
-    {
-      "args": {
-        "agent_id": "01a1ee56-5e00-7242-9e24-f87629ad2977",
-        "agent_sig": "US95_1AMn2HKYFIbXTGwcV408C16txMItrbvvFWnlao",
-        "gen": 1,
-        "now": "2026-12-31T18:00:00.000Z",
-        "renewal": {
-          "fresh_until": "2027-01-01T12:00:00.001Z",
-          "issued_at": "2026-12-31T12:00:00.000Z",
-          "sig": "ceV7ehLRbrnxMF0IoU86GbwfNccq_vU1GaP_bkkyp_2JM7hvJ2FX5AsQEIP-mlPyRrVwk8mcfAkvbKq_zIgaDA"
-        },
-        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
-        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
-      },
-      "error": "access_not_fresh",
-      "name": "fresh_longer_than_a_day",
-      "op": "require_fresh"
-    },
-    {
-      "args": {
-        "agent_id": "01a1ee56-5e00-7242-9e24-f87629ad2977",
-        "agent_sig": "US95_1AMn2HKYFIbXTGwcV408C16txMItrbvvFWnlao",
-        "gen": 1,
-        "now": "2026-12-31T11:57:59.999Z",
-        "renewal": {
-          "fresh_until": "2027-01-01T12:00:00.000Z",
-          "issued_at": "2026-12-31T12:00:00.000Z",
-          "sig": "Ggp4ErlUDt2Rnifg3sUIesZAw4MkmrN_cB2-J11YqLp1WxxYnjgt11UQ89Kvw1N12DnaHVcSyYG6-JlPM0enAQ"
-        },
-        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
-        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
-      },
-      "error": "access_not_fresh",
-      "name": "fresh_from_the_future",
-      "op": "require_fresh"
-    },
-    {
-      "args": {
-        "agent_id": "01a1ee56-5e00-7242-9e24-f87629ad2977",
-        "agent_sig": "US95_1AMn2HKYFIbXTGwcV408C16txMItrbvvFWnlao",
-        "gen": 1,
-        "now": "2026-12-31T18:00:00.000Z",
-        "renewal": {
-          "fresh_until": "2027-01-01T12:00:00.000Z",
-          "issued_at": "2026-12-31T12:00:00.000Z",
-          "sig": "nRtVxxLT3etnCEwMgSSCQp3XP11ZpSkq8FIQTIpr3xv22hU0bWWeJUv4aDQo8YxaC6WD_1ChB6PtmLsQJ0nkCg"
-        },
-        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
-        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
-      },
-      "error": "signature_invalid",
-      "name": "fresh_by_another_identity",
-      "op": "require_fresh"
-    },
-    {
-      "args": {
-        "agent_id": "01a1ee56-5e00-7242-9e24-f87629ad2977",
-        "agent_sig": "US95_1AMn2HKYFIbXTGwcV408C16txMItrbvvFWnlao",
-        "gen": 1,
-        "now": "2026-12-31T18:00:00.000Z",
-        "renewal": {
-          "fresh_until": "2027-01-01T12:00:00.000Z",
-          "issued_at": "2026-12-31T12:00:00.000Z",
-          "sig": "XQ-hBWBqtNFOLLswXdXgvGMtYYsEcUoDjXT_UUGnKcYIAwwt3_wTi9BiN-6ERC6li2ak1bVF6BDz56r1G_usBg"
-        },
-        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
-        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
-      },
-      "error": "signature_invalid",
-      "name": "fresh_by_the_agent",
-      "op": "require_fresh"
-    },
-    {
-      "args": {
-        "agent_id": "01a1ee56-5e00-7242-9e24-f87629ad2977",
-        "agent_sig": "US95_1AMn2HKYFIbXTGwcV408C16txMItrbvvFWnlao",
-        "gen": 1,
-        "now": "2026-12-31T18:00:00.000Z",
-        "renewal": {
-          "fresh_until": "2027-01-01T12:00:01.000Z",
-          "issued_at": "2026-12-31T12:00:00.000Z",
-          "sig": "Ggp4ErlUDt2Rnifg3sUIesZAw4MkmrN_cB2-J11YqLp1WxxYnjgt11UQ89Kvw1N12DnaHVcSyYG6-JlPM0enAQ"
-        },
-        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
-        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
-      },
-      "error": "signature_invalid",
-      "name": "fresh_later_end",
-      "op": "require_fresh"
-    },
-    {
-      "args": {
-        "agent_id": "01a1ee56-5e00-79bc-ad68-1fafbfc5d917",
-        "agent_sig": "US95_1AMn2HKYFIbXTGwcV408C16txMItrbvvFWnlao",
-        "gen": 1,
-        "now": "2026-12-31T18:00:00.000Z",
-        "renewal": {
-          "fresh_until": "2027-01-01T12:00:00.000Z",
-          "issued_at": "2026-12-31T12:00:00.000Z",
-          "sig": "Ggp4ErlUDt2Rnifg3sUIesZAw4MkmrN_cB2-J11YqLp1WxxYnjgt11UQ89Kvw1N12DnaHVcSyYG6-JlPM0enAQ"
-        },
-        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
-        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
-      },
-      "error": "signature_invalid",
-      "name": "fresh_other_agent",
-      "op": "require_fresh"
-    },
-    {
-      "args": {
-        "agent_id": "01a1ee56-5e00-7242-9e24-f87629ad2977",
-        "agent_sig": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
-        "gen": 1,
-        "now": "2026-12-31T18:00:00.000Z",
-        "renewal": {
-          "fresh_until": "2027-01-01T12:00:00.000Z",
-          "issued_at": "2026-12-31T12:00:00.000Z",
-          "sig": "Ggp4ErlUDt2Rnifg3sUIesZAw4MkmrN_cB2-J11YqLp1WxxYnjgt11UQ89Kvw1N12DnaHVcSyYG6-JlPM0enAQ"
-        },
-        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
-        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
-      },
-      "error": "signature_invalid",
-      "name": "fresh_other_key",
-      "op": "require_fresh"
-    },
-    {
-      "args": {
-        "agent_id": "01a1ee56-5e00-7242-9e24-f87629ad2977",
-        "agent_sig": "US95_1AMn2HKYFIbXTGwcV408C16txMItrbvvFWnlao",
-        "gen": 2,
-        "now": "2026-12-31T18:00:00.000Z",
-        "renewal": {
-          "fresh_until": "2027-01-01T12:00:00.000Z",
-          "issued_at": "2026-12-31T12:00:00.000Z",
-          "sig": "Ggp4ErlUDt2Rnifg3sUIesZAw4MkmrN_cB2-J11YqLp1WxxYnjgt11UQ89Kvw1N12DnaHVcSyYG6-JlPM0enAQ"
-        },
-        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
-        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
-      },
-      "error": "signature_invalid",
-      "name": "fresh_other_gen",
-      "op": "require_fresh"
-    },
-    {
-      "args": {
-        "agent_id": "01a1ee56-5e00-7242-9e24-f87629ad2977",
-        "agent_sig": "US95_1AMn2HKYFIbXTGwcV408C16txMItrbvvFWnlao",
-        "gen": 1,
-        "now": "2026-12-31T18:00:00.000Z",
-        "renewal": {
-          "fresh_until": "2027-01-01T12:00:00.000Z",
-          "issued_at": "2026-12-31T12:00:00.000Z",
-          "sig": "Ggp4ErlUDt2Rnifg3sUIesZAw4MkmrN_cB2-J11YqLp1WxxYnjgt11UQ89Kvw1N12DnaHVcSyYG6-JlPM0enAQ"
-        },
-        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
-        "user_id": "01a1ee56-5e00-7476-87e0-4918c293c341"
-      },
-      "error": "signature_invalid",
-      "name": "fresh_other_user",
-      "op": "require_fresh"
-    },
-    {
-      "args": {
-        "agent_id": "01a1ee56-5e00-7242-9e24-f87629ad2977",
-        "agent_sig": "US95_1AMn2HKYFIbXTGwcV408C16txMItrbvvFWnlao",
-        "gen": 1,
-        "now": "2026-12-31T18:00:00.000Z",
-        "renewal": {
-          "fresh_until": "2027-01-01T12:00:00.000Z",
-          "issued_at": "2026-12-31T12:00:00.000Z",
-          "sig": "Ggp4ErlUDt2Rnifg3sUIesZAw4MkmrN_cB2-J11YqLp1WxxYnjgt11UQ89Kvw1N12DnaHVcSyYG6-JlPM0enAQ",
-          "x": "y"
-        },
-        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
-        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+        "name": "example/target:1",
+        "org": "x"
       },
       "error": "header_invalid",
-      "name": "fresh_extra_key",
-      "op": "require_fresh"
+      "name": "org_target_org_malformed",
+      "op": "act_target"
     },
     {
       "args": {
-        "agent_id": "01a1ee56-5e00-7242-9e24-f87629ad2977",
-        "agent_sig": "US95_1AMn2HKYFIbXTGwcV408C16txMItrbvvFWnlao",
-        "gen": 1,
-        "now": "2026-12-31T18:00:00.000Z",
-        "renewal": {
-          "fresh_until": "2027-01-01T12:00:00Z",
-          "issued_at": "2026-12-31T12:00:00.000Z",
-          "sig": "Ggp4ErlUDt2Rnifg3sUIesZAw4MkmrN_cB2-J11YqLp1WxxYnjgt11UQ89Kvw1N12DnaHVcSyYG6-JlPM0enAQ"
-        },
-        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
-        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+        "name": "a b",
+        "org": "01a1ee56-5e00-705b-bf5d-dd00dd6262b7"
       },
       "error": "header_invalid",
-      "name": "fresh_end_malformed",
-      "op": "require_fresh"
+      "name": "org_target_name_malformed",
+      "op": "act_target"
+    },
+    {
+      "args": {
+        "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "org": "01a1ee56-5e00-705b-bf5d-dd00dd6262b7"
+      },
+      "error": "header_invalid",
+      "name": "org_target_name_long",
+      "op": "act_target"
     }
   ],
   "label": {

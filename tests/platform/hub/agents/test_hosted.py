@@ -571,6 +571,39 @@ def test_a_suspend_keeps_the_hosted_orchestrator_and_its_own_end_parks_it(world:
         ]
 
 
+def test_a_lost_claim_waits_for_the_audit_lock_holding_no_row_of_the_agent(world: World, fleet: Fleet) -> None:
+    """The lock order of `agents.fullaccess`: the audit lock, then the agent's row. An act of the agent holds the audit
+    lock when it asks for the row, so a report that revokes the agent takes the audit lock first as well: while
+    another transaction holds it, the report waits without a lock on the row, and that transaction reads the row at
+    once."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    device, now = uuid.UUID(scene.device.id), world.hub.clock()
+    report = orchestrator.ClaimReport(uuid.UUID(scene.session), agent.agent_id, orchestrator.MISSING, False, None, now)
+    outcomes: list[object] = []
+
+    def reporting() -> None:
+        try:
+            with world.hub.pool.connection() as connection, connection.transaction():
+                outcomes.append(orchestrator.report_claim(connection, device, report, now))
+        except (HubError, psycopg.Error) as error:
+            outcomes.append(repr(error))
+
+    thread = threading.Thread(target=reporting)
+    with world.hub.pool.connection() as acting, acting.transaction():
+        acting.execute("SET LOCAL lock_timeout = '5s'")  # a regression fails, it never hangs
+        acting.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        thread.start()
+        until_waiting(world.hub.pool, 1, what="the report")
+        held = acting.execute("SELECT state FROM hub.agent WHERE id = %s FOR SHARE NOWAIT", (agent.agent_id,))
+        assert held.fetchone() == ("active",)
+    thread.join(20)
+    assert outcomes == [(uuid.UUID(scene.user.id), agent.agent_id)], outcomes
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], row["revoked_reason"], row["vm_claim"]) == ("revoked", "session_ended", "lost")
+
+
 def test_the_next_main_session_on_the_same_device_takes_over_the_parked_orchestrator(
     world: World, fleet: Fleet
 ) -> None:

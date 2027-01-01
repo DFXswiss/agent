@@ -14,11 +14,13 @@
     ["acted_at", "timestamp with time zone"],
     ["voided_at", "timestamp with time zone"]
   ],
+  "plaintext_allowed": ["content_sha256"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "plaintext_allowed": ["content_sha256"],
   "notes": {
     "plaintext_allowed": ["a SHA-256 of what the proof is for, never the content itself (ADR-4880)"],
     "columns": ["the agent's own proofs in place of a passkey (ADR-4880, migration 20261231210000_agent_proof)"],
+    "plaintext_allowed": ["the SHA-256 of the exact content the agent signs, never the content itself (ADR-4880)"],
     "writer": ["signed, acted on or voided, never deleted (E-66, migration 20261231210000_agent_proof)"]
   }
 }

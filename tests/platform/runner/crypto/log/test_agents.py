@@ -5,13 +5,14 @@ U-HUB-rights (ADR-082): agents as sub-principals of their users in the membershi
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
 from agent_runner.crypto import agent as agent_format
-from agent_runner.crypto.encoding import b64u_decode, parse_time
+from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log import catchup, platform, rotation, verify, wraps
 from agent_runner.crypto.log.batch import check_batch
@@ -414,43 +415,137 @@ def test_a_removal_records_whether_the_owner_revoked_the_agent() -> None:
     assert pid("bot4") not in wraps.revoked_agents([removed])
 
 
-def test_a_full_agent_passes_only_with_the_renewal_of_its_user_and_while_no_log_revokes_it() -> None:
-    """ADR-4880: a verifier that does not trust the hub takes the kind of access from the log alone and needs a renewal
-    that is not over."""
-    log = _verify(access_builder().entries)
-    alice, start = pid("alice"), parse_time(ts(60))
+def test_a_full_agent_passes_by_the_log_alone_while_no_log_revokes_it() -> None:
+    """ADR-4880: a verifier that reads the log itself takes the kind of access from it and asks for nothing else of the
+    person; a revocation ends the agent as soon as a log shows it."""
+    log, alice = _verify(access_builder().entries), pid("alice")
 
-    def renewal(name: str, gen: int, signer: str = "alice") -> dict[str, str]:
-        key = b64u_decode(pub(name)["sig"])
-        return agent_format.sign_fresh(
-            identity(signer).sig, agent_id=pid(name), agent_sig=key, gen=gen, issued_at=start, user_id=alice
-        )
-
-    def refusal(state: OrgState, name: str, shown: object, later: int = 0, others: tuple[OrgState, ...] = ()) -> str:
+    def refusal(state: OrgState, name: str, others: tuple[OrgState, ...] = ()) -> str:
         with pytest.raises(CryptoError) as refused:
-            wraps.require_full_agent(state, alice, pid(name), shown, start + timedelta(hours=later), others)
+            wraps.require_full_agent(state, ORG_ID, alice, pid(name), others)
         return refused.value.code
 
     final, before = log.state, log.state_at(4)
-    good = renewal("bot", 1)
-    assert wraps.require_full_agent(final, alice, pid("bot"), good, start).sig == pub("bot")["sig"]
-    assert wraps.require_full_agent(before, alice, pid("bot8"), renewal("bot8", 2), start).id == pid("bot8")
+    assert wraps.require_full_agent(final, ORG_ID, alice, pid("bot")).sig == pub("bot")["sig"]
+    assert wraps.require_full_agent(before, ORG_ID, alice, pid("bot8")).id == pid("bot8")
     # no kind proven yet, the limits of a session, taken back to them, an agent of another person, an unknown one
-    assert refusal(before, "bot", good) == "log_rights"
-    assert refusal(final, "bot9", renewal("bot9", 3)) == "log_rights"
-    assert refusal(final, "bot8", renewal("bot8", 2)) == "log_rights"
-    assert refusal(final, "bot2", renewal("bot2", 1)) == "log_rights"
-    assert refusal(final, "bot11", renewal("bot11", 1)) == "log_rights"
-    # no renewal, one that is over, one of another identity, the renewal of another agent
-    assert refusal(final, "bot", None) == "access_not_fresh"
-    assert refusal(final, "bot", good, later=24) == "access_not_fresh"
-    assert refusal(final, "bot", renewal("bot", 1, signer="bob")) == "signature_invalid"
-    assert refusal(final, "bot", renewal("bot8", 2)) == "signature_invalid"
-    # revoked: in this log or in another one of its user, a renewal that still runs helps nothing
+    assert refusal(before, "bot") == "log_rights"
+    for name in ("bot9", "bot8", "bot2", "bot11"):
+        assert refusal(final, name) == "log_rights"
+    # revoked: in this log or in another one of its user
     other = LogBuilder(pid("org/b"))
     other.genesis(default_wg=pid("wg/b"), agent="bot")
     other.add("remove", "alice", subject=pid("bot"))
-    assert refusal(final, "bot", good, others=(_verify(other.entries).state,)) == "log_rights"
+    assert refusal(final, "bot", others=(_verify(other.entries).state,)) == "log_rights"
     removed = access_builder()
     removed.add("remove", "alice", subject=pid("bot"))
-    assert refusal(_verify(removed.entries).state, "bot", good) == "log_rights"
+    assert refusal(_verify(removed.entries).state, "bot") == "log_rights"
+
+
+def _elsewhere() -> OrgState:
+    """Another organization of alice in which `bot` has full access as well."""
+    other = LogBuilder(pid("org/b"))
+    other.genesis(default_wg=pid("wg/b"), agent="bot")
+    other.add("agent_access", "alice", subject=pid("bot"), access="full")
+    return _verify(other.entries).state
+
+
+def test_only_the_log_of_the_organization_a_verifier_decides_for_counts() -> None:
+    """ADR-4880: the verifier names its one organization itself; the log of another one never stands in for it, also
+    one in which the same agent of the same person has full access."""
+    log, elsewhere, alice, bot = _verify(access_builder().entries), _elsewhere(), pid("alice"), pid("bot")
+    state = log.state
+    assert wraps.require_full_agent(elsewhere, pid("org/b"), alice, bot).id == bot
+    for given, org in ((elsewhere, ORG_ID), (state, pid("org/b"))):
+        with pytest.raises(CryptoError) as refused:
+            wraps.require_full_agent(given, org, alice, bot)
+        assert refused.value.code == "log_rights"
+    # beside the log that counts, another one only ever takes the agent away: it proves no kind the first lacks
+    assert wraps.require_full_agent(state, ORG_ID, alice, bot, (elsewhere,)).id == bot
+    with pytest.raises(CryptoError) as refused:
+        wraps.require_full_agent(log.state_at(4), ORG_ID, alice, bot, (elsewhere,))
+    assert refused.value.code == "log_rights"
+
+
+ACT_NOW = parse_time("2026-12-31T12:00:00.000Z")
+ACT_NAME = "example/target:1"
+
+
+def _signed(org: str = ORG_ID, signer: str = "bot", **changes: Any) -> wraps.SignedAct:
+    """An act `bot` of alice signed for `org`, its end four minutes after `ACT_NOW`; `changes` replace fields of what
+    is handed over after the signature was made."""
+    act = wraps.SignedAct(
+        act="example_act",
+        name=ACT_NAME,
+        content=b"\x01" * 32,
+        person=pid("alice"),
+        agent_id=pid("bot"),
+        challenge=b"\x02" * 32,
+        expires=str(changes.pop("expires", "2026-12-31T12:04:00.000Z")),
+        signature="",
+    )
+    text = agent_format.act_text(
+        act=act.act,
+        agent_id=act.agent_id,
+        challenge=act.challenge,
+        content=act.content,
+        expires=act.expires,
+        person=act.person,
+        target=agent_format.act_target(org, act.name),
+    )
+    return replace(act, signature=agent_format.sign_text(identity(signer).sig, text), **changes)
+
+
+def _act_refusal(signed: wraps.SignedAct, state: OrgState | None = None, **given: object) -> str:
+    used = wraps.UsedChallenges()
+    facts: dict[str, object] = {"now": ACT_NOW, "first_use": used.first_use, **given}
+    with pytest.raises(CryptoError) as refused:
+        wraps.require_full_act(state or _verify(access_builder().entries).state, ORG_ID, signed, **cast(Any, facts))
+    return refused.value.code
+
+
+def test_a_verifier_takes_a_signed_act_of_its_organization_within_its_own_time_and_once() -> None:
+    """ADR-4880: the organization, the time and the single use of a signed act are the verifier's own. The target the
+    verifier builds names its organization, its clock and its maximum bound the signature whatever end the signer
+    wrote, and it takes a challenge once."""
+    state, used = _verify(access_builder().entries).state, wraps.UsedChallenges()
+    signed = _signed()
+    taken = wraps.require_full_act(state, ORG_ID, signed, now=ACT_NOW, first_use=used.first_use)
+    assert taken.id == pid("bot")
+    # once: the same statement again, also from a verifier that kept the challenge elsewhere
+    with pytest.raises(CryptoError) as refused:
+        wraps.require_full_act(state, ORG_ID, signed, now=ACT_NOW, first_use=used.first_use)
+    assert refused.value.code == "signature_invalid"
+    assert _act_refusal(signed, first_use=lambda _challenge, _end: False) == "signature_invalid"
+    # the organization: signed for another one, and the log of that other one handed in
+    assert _act_refusal(_signed(pid("org/b"))) == "signature_invalid"
+    assert _act_refusal(_signed(pid("org/b")), _elsewhere()) == "log_rights"
+    # the time: over, and an end the signer wrote further ahead than the verifier's maximum
+    assert _act_refusal(signed, now=ACT_NOW + timedelta(minutes=4)) == "signature_invalid"
+    assert _act_refusal(_signed(expires="2026-12-31T12:05:00.001Z")) == "signature_invalid"
+    assert _act_refusal(_signed(expires="2027-12-31T12:00:00.000Z")) == "signature_invalid"
+    assert _act_refusal(signed, window=timedelta(minutes=3)) == "signature_invalid"
+    assert _act_refusal(signed, window=timedelta(minutes=6)) == "signature_invalid"
+    assert _act_refusal(signed, window=timedelta(0)) == "signature_invalid"
+    # exactly this act: another name, content or challenge, another signer, and an agent without full access
+    assert _act_refusal(_signed(name="example/target:2")) == "signature_invalid"
+    assert _act_refusal(_signed(content=b"\x03" * 32)) == "signature_invalid"
+    assert _act_refusal(_signed(challenge=b"\x04" * 32)) == "signature_invalid"
+    assert _act_refusal(_signed(signer="alice")) == "signature_invalid"
+    assert _act_refusal(_signed(agent_id=pid("bot8"))) == "log_rights"
+    assert _act_refusal(_signed(name="a b")) == "header_invalid"
+    # a refused statement uses nothing up
+    fresh = wraps.UsedChallenges()
+    with pytest.raises(CryptoError):
+        wraps.require_full_act(state, ORG_ID, _signed(name="example/target:2"), now=ACT_NOW, first_use=fresh.first_use)
+    assert wraps.require_full_act(state, ORG_ID, signed, now=ACT_NOW, first_use=fresh.first_use).id == pid("bot")
+
+
+def test_a_verifier_forgets_a_challenge_only_when_its_time_refuses_it() -> None:
+    used, end = wraps.UsedChallenges(), ACT_NOW + timedelta(minutes=4)
+    assert used.first_use(b"a" * 32, end)
+    assert not used.first_use(b"a" * 32, end)
+    assert used.first_use(b"b" * 32, end + wraps.ACT_WINDOW - timedelta(seconds=1))
+    assert not used.first_use(b"a" * 32, end)
+    assert used.first_use(b"c" * 32, end + wraps.ACT_WINDOW)  # `a` ended before any time that takes `c`
+    assert used.first_use(b"a" * 32, end + wraps.ACT_WINDOW)

@@ -17,7 +17,6 @@ ERROR_STATUSES: Mapping[str, tuple[int, ...]] = {
     "header_invalid": (400,),
     "params_invalid": (400,),
     "account_code_invalid": (400,),
-    "access_not_fresh": (400,),
     "non_ascii": (400,),
     "kind_not_allowed": (400,),
     "epoch_stale": (400,),

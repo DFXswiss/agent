@@ -3,7 +3,6 @@
 // their code, revoking one and all with the log clean-up right after it; the fields of an agent with its own identity
 // (ADR-082).
 import { describe, expect, it } from 'vitest';
-import { Prefs } from '../../../src/core/account/prefs';
 import { agentChanges, fetchAgentRows, loadAgentPage, loadAgents } from '../../../src/core/agents/list';
 import { revokeAgent, revokeAllAgents } from '../../../src/core/agents/revoke';
 import { sealLabel } from '../../../src/core/crypto/agent';
@@ -186,16 +185,8 @@ describe('revoking', () => {
       calls.push(`log ${org}`);
       return true;
     };
-    const items = new Map<string, string>();
-    const prefs = new Prefs({
-      getItem: (key) => items.get(key) ?? null,
-      setItem: (key, value) => void items.set(key, value),
-      removeItem: (key) => void items.delete(key),
-    });
-    const context = { ...w.context, refreshLog, prefs };
+    const context = { ...w.context, refreshLog };
     await revokeAgent(context, AGENT);
-    // this browser remembers it, whatever the hub lists later (ADR-4880)
-    expect(prefs.revokedAgents(USER)).toEqual([AGENT]);
     expect(await revokeAllAgents(context)).toBe(2);
     answer = {};
     expect(await revokeAllAgents(context)).toBe(0);

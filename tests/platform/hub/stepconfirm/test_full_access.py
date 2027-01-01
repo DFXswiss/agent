@@ -22,6 +22,7 @@ from agent_hub.agents import fullaccess, proof, revocation, store
 from agent_hub.auth.keys import Principal
 from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
+from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.keys import Identity
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
@@ -180,8 +181,8 @@ def issued(hub: HubHarness, agent: TestAgent, ask: proof.Ask = ASK) -> dict[str,
         return proof.issue(connection, acting(agent), ask, hub.clock())
 
 
-def signature(agent: TestAgent, asked: dict[str, Any], /, **changes: str) -> str:
-    """The agent's signature over the statement the hub's answer names, with `changes` to it."""
+def signature(signer: TestAgent, asked: dict[str, Any], **changes: str) -> str:
+    """The signature of `signer` over the statement the hub's answer names, with `changes` to it."""
     said = {**asked, **changes}
     text = agent_format.act_text(
         act=said["act"],
@@ -192,7 +193,7 @@ def signature(agent: TestAgent, asked: dict[str, Any], /, **changes: str) -> str
         person=said["person"],
         target=said["target"],
     )
-    return agent_format.sign_text(agent.identity.sig, text)
+    return agent_format.sign_text(signer.identity.sig, text)
 
 
 def prove(
@@ -327,6 +328,44 @@ def test_a_challenge_and_a_proof_end(hub: HubHarness) -> None:
 def test_an_ask_out_of_form_is_refused() -> None:
     for name, target in (("Example", "t"), ("", "t"), ("a" * 65, "t"), ("a", ""), ("a", "a b"), ("a", "t" * 257)):
         assert code(lambda name=name, target=target: proof.Ask.of(name, target, b"")) == "request_invalid"
+    org = uuid7()
+    for name in ("", "a b", "t" * 220):
+        assert code(lambda name=name: proof.Ask.in_org("a", org, name, b"")) == "request_invalid"
+
+
+def test_the_proof_of_an_act_in_an_organization_holds_in_that_organization_alone(hub: HubHarness) -> None:
+    """The statement has no field for the organization: a caller asks with `Ask.in_org`, which puts it into the target,
+    so what the agent signs names the organization and proves nothing in another one."""
+    agent = stored_agent(hub)
+    here, there = uuid7(hub.clock()), uuid7(hub.clock())
+    content = b'{"exact":"content"}'
+    ask, other = (proof.Ask.in_org("example_act", org, "example_target:1", content) for org in (here, there))
+    assert ask.target == f"{here}/example_target:1" == agent_format.act_target(str(here), "example_target:1")
+    asked = issued(hub, agent, ask)
+    assert asked["target"] == ask.target
+    elsewhere = signature(agent, asked, target=other.target)
+    assert code(lambda: prove(hub, agent, asked, elsewhere, ask)) == "signature_invalid"
+    assert code(lambda: prove(hub, agent, asked, ask=other)) == "challenge_mismatch"
+    signed = signature(agent, asked)
+    prove(hub, agent, asked, signed, ask)
+    assert code(lambda: act(hub, agent, asked, other)) == "challenge_mismatch"
+    # whoever verifies it builds the statement from its own organization: the same signature says nothing of another
+
+    def statement(org: UUID) -> bytes:
+        return agent_format.act_text(
+            act=asked["act"],
+            agent_id=asked["agent"],
+            challenge=b64u_decode(asked["challenge"]),
+            content=b64u_decode(asked["content"]),
+            expires=asked["expires"],
+            person=asked["person"],
+            target=agent_format.act_target(str(org), "example_target:1"),
+        )
+
+    agent_format.verify_text(agent.identity.sig_public(), signed, statement(here))
+    with pytest.raises(CryptoError):
+        agent_format.verify_text(agent.identity.sig_public(), signed, statement(there))
+    act(hub, agent, asked, ask)
 
 
 @pytest.mark.parametrize("proven", [False, True], ids=["challenge", "proven act"])

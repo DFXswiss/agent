@@ -211,12 +211,13 @@ def handover(
     return Handover(secret=r, claim=claim, body=body)
 
 
-def certificate(  # noqa: PLR0917 - the fields of one certificate
+def certificate(
     agent: TestAgent,
     user_id: uuid.UUID | str,
     identity: Identity,
     gen: int,
     version: int = agent_format.CERT_VERSION,
+    *,
     access: str | None = None,
 ) -> str:
     """The user's delegation certificate of the agent (ADR-082 section 9.1; ADR-432: `v: 2` unless `version`; with

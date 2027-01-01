@@ -71,8 +71,6 @@ export interface Row {
   readonly session_id?: string | null;
   /** The agent's own passkeys (ADR-5003). */
   readonly passkeys?: readonly unknown[];
-  /** The newest renewal of the agent's full access the hub holds (ADR-4880); only `requireFresh` reads it. */
-  readonly renewal?: unknown;
 }
 
 const isPub = (value: unknown): boolean =>

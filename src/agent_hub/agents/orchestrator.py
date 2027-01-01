@@ -669,6 +669,9 @@ def report_claim(connection: Connection, device: UUID, report: ClaimReport, now:
         # a late report of an ended session (its outbox still held it): its orchestrator was revoked or parked at the
         # end, and a `claimed` must never take a parked one out of the takeover and its bound (step 7)
         return []
+    # before the agent's row (`agents.fullaccess`, Locks): a `lost` claim revokes the agent under the audit lock, and an
+    # act of the agent holds that lock when it asks for the row
+    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     row = connection.execute(
         "SELECT user_id, vm_claim_at, vm_claim, vm_claim_missing_since FROM hub.agent WHERE id = %s"
         " AND session_id = %s AND state = 'active' FOR UPDATE",

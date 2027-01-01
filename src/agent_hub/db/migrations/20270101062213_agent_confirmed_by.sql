@@ -1,5 +1,6 @@
 -- 20270101062213_agent_confirmed_by: the agent that confirmed an agent, so that it ends with it (ADR-5003)
--- requires: 20270101010000_agent_renewal
+-- requires: 20261212103500_orchestrator_vm_claim
+-- requires: 20261210092540_row_history
 --
 -- `hub.agent.confirmed_by` is the agent of the same person that confirmed this one with its own key and certificate
 -- (`v: 4`, 04-crypto.md section 4.7); null where the person confirmed it. The hub follows it upwards for the chain of
@@ -17,4 +18,4 @@ CREATE INDEX agent_confirmed_by ON hub.agent (confirmed_by) WHERE confirmed_by I
 
 DROP TRIGGER agent_history ON hub.agent;
 CREATE TRIGGER agent_history AFTER UPDATE OR DELETE ON hub.agent
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user,session', 'user_id,session_id', 'id', 'bundle_ct,user_ct,handover_ct,handover_sig,claim_hash,nonce', 'user_id,kem_pub,sig_pub,state,label_ct,claim_misses,source,source_net,created_at,expires_at,confirmed_at,claimed_at,revoked_at,replaces,remote,own_identity,held_identity,gen,cert,session_id,revoked_reason,device_id,device_sig,vm_claim,vm_claim_at,vm_claim_outcome,vm_claim_missing_since,fresh_issued_at,fresh_until,fresh_sig,confirmed_by', '');
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user,session', 'user_id,session_id', 'id', 'bundle_ct,user_ct,handover_ct,handover_sig,claim_hash,nonce', 'user_id,kem_pub,sig_pub,state,label_ct,claim_misses,source,source_net,created_at,expires_at,confirmed_at,claimed_at,revoked_at,replaces,remote,own_identity,held_identity,gen,cert,session_id,revoked_reason,device_id,device_sig,vm_claim,vm_claim_at,vm_claim_outcome,vm_claim_missing_since,confirmed_by', '');
