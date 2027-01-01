@@ -486,7 +486,8 @@ def test_a_continuation_the_hub_orders_no_more_still_waits_for_its_access(store_
         async def due(until: float | None) -> datetime:
             async with found.env.pool.connection() as conn:
                 await retry.align(env, conn, child, until)
-            return (await row(found, child) or ())[2]
+            due_at: datetime = (await row(found, child) or ())[2]
+            return due_at
 
         if waited_before:
             assert await due(T0 + 3600) == at(T0 + 3600)

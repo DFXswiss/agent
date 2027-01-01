@@ -404,7 +404,7 @@ def _own_times(env: Any) -> dict[str, tuple[datetime, datetime]]:
     return found
 
 
-async def handed_over(env: Any,conn: AsyncConnection[Any], session_id: str, at: datetime) -> None:
+async def handed_over(env: Any, conn: AsyncConnection[Any], session_id: str, at: datetime) -> None:
     """Another prompt of the platform took the turn on (`model.fallback`, `observe`): the row is no longer due, so the
     turn is never continued twice; a normal end of that turn or the acceptance of a continuation after a pause removes
     the row (`observe`), a new refusal makes it due again."""
@@ -455,7 +455,7 @@ async def align(
         ordered_at = own[1] if own is not None and own[0] == failed_at else found[4]
         due = ordered_at if until is None else max(ordered_at, datetime.fromtimestamp(until, UTC))
     else:
-        not_before = await _provider_time(env, conn, session_id, found[3], found[5], seq)
+        not_before = await _provider_time(env, conn, session_id, found[3], observed_seq=found[5], seq=seq)
         ordered_at = _due_under(env, session_id, error, failed_at, wait, until=None, not_before=not_before)
         due = _due_under(env, session_id, error, failed_at, wait, until=until, not_before=not_before)
     _own_times(env)[session_id] = (failed_at, ordered_at)
@@ -479,6 +479,7 @@ async def _provider_time(
     conn: AsyncConnection[Any],
     session_id: str,
     not_before: datetime | None,
+    *,
     observed_seq: int | None,
     seq: int | None,
 ) -> datetime | None:
