@@ -308,7 +308,8 @@ The hub took such a publication for one of a stranger and refused it (`not_setti
   Settings that name no criterion therefore equal kept defaults.
   On a difference a person with `wg:write` publishes the constraints of the settings; the hub then holds two publications of one event that differ and disputes them: it merges nothing for the workgroup and tells the admins until the settings are saved again.
   A reader publishes nothing and is shown no `current`.
-  Nothing is compared or published for settings the client cannot read, for settings that do not fit their contract and for constraints of another event.- **Cause.**
+  Nothing is compared or published for settings the client cannot read, for settings that do not fit their contract and for constraints of another event.
+- **Cause.**
   Every merge that waits or is refused for it names the cause and the step that repairs it (`agent_hub.mergepolicy.kept`):
   a waiting link in its `detail` (`code`, `message`) and its audit row (`code`), a pull request without a link in `pr.merge_held` (`cause`), a refused merge request in the code behind `merge_criteria` in its `blockers`, and the tree of the merge conditions in the value `state` of `criteria_kept`.
   The reasons themselves keep their names.
