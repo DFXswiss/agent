@@ -1469,7 +1469,7 @@ def test_a_delivered_job_shows_what_the_machine_counts_for_it(desk: Desk, seed: 
     found = works(desk)[3]
     assert (found["kind"], found["step"], found["by"]) == ("waiting", "work_running", by)
     # once it pushed number 8 it works there, and holds this job no longer
-    row ={"id": seed.id(), "org_id": seed.org, "repo_id": world["app"], "number": 8, "task_id": world["led"]}
+    row = {"id": seed.id(), "org_id": seed.org, "repo_id": world["app"], "number": 8, "task_id": world["led"]}
     link = {"operation_id": seed.id(), "role": "pushed", "source": "operation", "at": seed.now, "session_id": helper}
     seed.insert("core_pull_task", {**row, **link})
     rows = works(desk)
