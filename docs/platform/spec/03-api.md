@@ -805,7 +805,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: wg:read
   - Request → Response: `{tasks, since, until}` → `{state, asked_at, computed_at, figures}`: the figures of the pull request process of 1 to 50 tasks of the workgroup in a period of at most 62 days, with the working mode `coordinator` or without it ([coordinator-figures.md](../coordinator-figures.md)).
     The request computes nothing: it shows the newest answer to the same question while that is no older than five minutes, else it stores the question and answers `computing` with `figures` null; the job `coordinator.figures` computes it, and the same request again shows it.
-    A task of another workgroup is `404 not_found`, a period that is empty, reversed or longer `400 request_invalid`; at most 10 questions of a workgroup wait at a time (`429 rate_limited`).
+    A task of another workgroup is `404 not_found`, a period that is empty, reversed or longer `400 request_invalid`; at most 10 questions of a workgroup wait at a time, and one is stored at a time (`429 rate_limited`, at once).
     `hub.github_waits` counts the whole hub, so only a caller with `platform:admin` sees it, read at each answer and never stored with the figures; everybody else gets it as `withheld`
 - Endpoint: `GET /v1/workgroups/{wg}/hub-leads` / `PUT …/hub-leads` **(ADR-1417, addendum "Whether the hub leads is a setting of the workgroup")**
   - Right: wg:read / org:admin

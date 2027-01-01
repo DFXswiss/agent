@@ -5542,6 +5542,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 }
             ],
             "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
+            "cause": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}],
             "number": [{"type": "integer", "minimum": 1}],
             "begun": [{"type": "boolean", "enum": [True]}],
             "mid": [{"type": "boolean", "enum": [True]}],

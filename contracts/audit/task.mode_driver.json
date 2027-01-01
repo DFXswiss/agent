@@ -119,6 +119,11 @@
       "type": "string",
       "pattern": "^[0-9a-f]{40}$"
     },
+    "cause": {
+      "description": "ADR-1417: only with job fix_checks or write_back - what the job is for, so a second one of the head for another cause is no doubled job: the kind of the write a write_back gives back; of a fix_checks rows_open or light, and after it findings, notice and refused with a digest of the refused rows (addendum The figures of named tasks)",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+    },
     "number": {
       "description": "ADR-1417: only on a row of a pull request of the task besides its newest one, also its last row closed once it is merged or closed - that pull request's number (addendum Every open pull request); on a handed_back row only for a pull request the hub ties to a core repository",
       "type": "integer",
