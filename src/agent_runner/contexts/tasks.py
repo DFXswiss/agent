@@ -7,7 +7,8 @@ or a long back-fill never delays an export -
 - uploads: sealed objects to the hub and the cache (`Checkpointer.upload_round`), every `POLL_S` or at once when an
   object was sealed (`ContextEnv.upload_wake`);
 - involvement: the operations that touched a pull request (`involvement.round`, ADR-650; after the update also the
-  older ones of the store), every `POLL_S`;
+  older ones of the store), every `POLL_S` or at once when an operation that opens or finds a pull request ended
+  (`ContextEnv.involved`);
 - outcomes: what became of the pull requests of this device's tasks (`outcomes.round`, HOT-53), every
   `outcomes.ROUND_S`, the first after the conflict watch's first assignment since the start, at most one
   `outcomes.ROUND_S` later (`outcomes.after_first_assignment`).
@@ -77,7 +78,7 @@ async def loop(
     await asyncio.gather(
         _repeat(env, stopping, env.wake, "round", exports, poll=poll),
         _repeat(env, stopping, env.upload_wake, "upload_round", worker.upload_round, poll=poll),
-        _repeat(env, stopping, asyncio.Event(), "involvement_round", involved, poll=poll),
+        _repeat(env, stopping, env.involved, "involvement_round", involved, poll=poll),
         outcome_rounds(),
     )
 

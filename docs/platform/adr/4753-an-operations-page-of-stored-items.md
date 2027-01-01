@@ -83,7 +83,7 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
     A rule without a measure in the hub is measured by a device or by the monitoring of the CI and never has data in the hub.
     Counting these as not judged was the other alternative; the line would then never be green and would say nothing.
     So they decide nothing about the line, by the catalogue and not by the words of a reason, and the line carries their number as a note in every state, also when it is green: the page hides no rule the hub does not watch.
-    Every stored evaluation wakes the job after its commit, and the end of the last one makes a pass due as well.
+    Every pass of `alerts.evaluate` wakes the job after its commit, and so does one of `alerts.connections` that changed the list; the end of the last evaluation makes a pass due as well.
     Here one line per result is right, unlike for a source: each firing series is a thing of its own to act on.
     The lines link to `/platform/alerts`, which shows every rule; that the firing ones stand in both places is the exception of decision 8, extended to them.
 11. **No feature switch.**

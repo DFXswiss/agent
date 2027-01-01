@@ -2,11 +2,13 @@
 // paging and the refresh after a reconnect, placement of changed records between the groups, the counters, and the
 // live `attention` frames applied in batches (at most one store update per frame, nothing after a sign-out).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { reasonKey } from '../../../src/core/attention/view';
 import { applyFrame, frameHandlers } from '../../../src/core/net/frames';
 import { createStore, type Store } from '../../../src/core/store';
 import {
   attentionGroup,
   type AttentionRow,
+  attentionRow,
   before,
   type Category,
   FRAME_MS,
@@ -112,6 +114,20 @@ describe('validation', () => {
     expect(isSummary({ ...summary, open_no_agent: undefined })).toBe(false);
     expect(isSummary({ ...summary, open_waiting: 1.5 })).toBe(false);
     expect(isSummary([])).toBe(false);
+  });
+
+  it('takes a record with a word of a newer hub as not known, and refuses a malformed one (ADR-4759)', () => {
+    const known = record('t');
+    expect(attentionRow(known)).toBe(known);
+    for (const field of ['category', 'agent_state', 'since_kind', 'overview', 'situation', 'work_state'])
+      expect(attentionRow({ ...known, [field]: 'later' })).toEqual({ ...known, [field]: 'unknown' });
+    expect(attentionRow({ ...known, next_action: 'later' })).toEqual({ ...known, next_action: null });
+    expect(attentionRow({ ...known, ref_kind: 'device' })).toEqual({ ...known, ref_kind: null, ref_id: null });
+    // the words such a record is shown with
+    expect(reasonKey('unknown', 'later')).toBe('attention.generic.unknown');
+    for (const bad of [{ category: 1 }, { agent_state: null }, { situation: 'later', seq: -1 }, { task_id: '' }])
+      expect(attentionRow({ ...known, ...bad })).toBeNull();
+    expect(attentionRow(null)).toBeNull();
   });
 });
 
@@ -286,8 +302,14 @@ describe('groups', () => {
 
 describe('the overview of the open tasks', () => {
   it('puts a record into the number the hub names on it (contracts/changes/ATTENTION-STATE.md)', () => {
-    expect(OVERVIEWS).toEqual(['working', 'waiting', 'no_agent']);
-    expect(OVERVIEW_LIST).toEqual({ working: 'working', waiting: 'needs_decision', no_agent: 'no_agent' });
+    expect(OVERVIEWS).toEqual(['working', 'pending', 'unknown', 'waiting', 'no_agent']);
+    expect(OVERVIEW_LIST).toEqual({
+      working: 'working',
+      pending: 'pending',
+      unknown: 'unknown',
+      waiting: 'needs_decision',
+      no_agent: 'no_agent',
+    });
     expect(inList('no_agent', record('t', { category: 'blocked', reason: 'session_failed' }))).toBe(true);
     expect(inList('no_agent', record('t', { category: 'done', reason: 'closed' }))).toBe(false);
     // the hub's `overview` decides, never the client's reading of the category
@@ -490,7 +512,10 @@ describe('live frames', () => {
     setLiveOrg(store, 'private');
     expect(frameOrg(store.getState())).toBe('private');
     queueAttention(store, record('p1', { since: at(2) }));
+    // a word of a newer hub drops no frame
+    applyFrame(store, 'attention', { ...record('p2', { since: at(2) }), category: 'later' }, 0);
     flushAttention(store);
+    expect(store.getState().attention.rows.p2!.category).toBe('unknown');
     expect(store.getState().attention.orgs.p1).toBe('private');
     // never in the active org's start-page groups
     expect(attentionGroup(store.getState().attention, 'acme', 'needs_decision').ids).not.toContain('p1');

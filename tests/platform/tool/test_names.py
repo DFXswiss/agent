@@ -45,9 +45,11 @@ def org_key(tool: Tool, org: str) -> tuple[Account, bytes]:
     return opened, opened.keys(org)[(ORG, org, epoch)]
 
 
-def admit(tool: Tool, org: str, who: str, name: str, *extra: str) -> dict[str, Any]:
+def admit(tool: Tool, org: str, who: str, name: str, *extra: str, refused: str | None = None) -> dict[str, Any]:
+    """The answer of `org admit`; `refused`: the one step of it that did not happen, which makes it no success."""
     code, result = tool.run("org", "admit", "--org", org, "--user", who, "--name", name, *extra)
-    assert code == 0, result
+    steps = [item["step"] for item in result.get("refused", [])]
+    assert (code, steps) == ((0, []) if refused is None else (1, [refused])), result
     return result
 
 
@@ -182,7 +184,7 @@ def test_admit_closes_the_invitation_the_admitted_account_registered_with(
     assert state.invites[for_bob].revoked_seq is not None
     # Carol is admitted by a raw admission without closing: her invitation shows as settled
     undo = intercept(hub, REVOKE, lambda request, body, org, invite: (503, {"error": "unavailable"}))
-    assert admit(tool, org, carol.id, "Carol")["closed_invites"] == []
+    assert admit(tool, org, carol.id, "Carol", refused="close_invitation")["closed_invites"] == []
     undo()
     shown = tool.run("org", "show", "--org", org)[1]
     row = next(item for item in shown["invites"] if item["invite_id"] == for_carol)
@@ -202,11 +204,12 @@ def test_a_name_that_cannot_be_saved_leaves_the_admission_and_the_invitation(
         return 503, {"error": "unavailable"}
 
     undo = intercept(hub, EVENTS, refuse)
-    admitted = admit(tool, org, bob.id, "Bob")
+    admitted = admit(tool, org, bob.id, "Bob", refused="name")
     assert (admitted["name_saved"], admitted["name_error"]) == (False, "hub_refused")
     assert hub.orgs[org].log.state.member(bob.id) is not None
     invited = tool.run("org", "invite", "--org", org, "--name", " Dora ")[1]
-    assert (invited["ok"], invited["name"], invited["name_saved"]) == (True, "Dora", False)
+    assert (invited["ok"], invited["name"], invited["name_saved"]) == (False, "Dora", False)
+    assert [item["step"] for item in invited["refused"]] == ["name"]
     undo()
     intercept(hub, EVENTS, lambda request, body: (200, {"results": []}))
     assert tool.run("org", "member-name", "--org", org, "--user", bob.id, "--name", "Bob")[1]["reason"] == (
@@ -239,7 +242,7 @@ def test_own_name_needs_another_org_and_the_org_key(tool: Tool, hub: HubFake, ac
     intercept(hub, EVENTS, lambda request, body: (403, {"error": "forbidden"}))
     assert tool.run("org", "show", "--org", org)[1]["own_name"] == "present"
     frank, frank_tool = paired(hub, tmp_path, "Frank")
-    admit(tool, org, frank.id, "Frank")
+    admit(tool, org, frank.id, "Frank", refused="name")
     assert frank_tool.run("org", "show", "--org", org)[1]["own_name"] == "failed"
 
 
@@ -301,7 +304,7 @@ def test_naming_without_the_org_key_and_a_wrong_revocation_answer(
     invite = tool.run("org", "invite", "--org", org)[1]["invite_id"]
     hub.invites[invite] |= {"registered": True, "registered_user": bob.id}
     undo = intercept(hub, REVOKE, lambda request, body, org, invite: (200, {"seq": -1}))
-    assert admit(tool, org, bob.id, "Bob")["closed_invites"] == []
+    assert admit(tool, org, bob.id, "Bob", refused="close_invitation")["closed_invites"] == []
     undo()
     # the admin's agent no longer holds the current org key: the name cannot be sealed
     hub.wraps = [wrap for wrap in hub.wraps if not (wrap["scope_id"] == org and wrap["recipient_id"] == account.id)]

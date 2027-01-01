@@ -20,7 +20,8 @@ COLLECT_JOB = "ops.collect"
 SOURCES_JOB = "ops.sources"
 """The wakeable job that stores the items of the registered operations sources: woken by every stored result."""
 ALERTS_JOB = "ops.alerts"
-"""The wakeable job that stores the items of the firing alerts: woken by every stored evaluation of the alert rules."""
+"""The wakeable job that stores the items of the firing alerts: woken by every pass of `alerts.evaluate` and by one of
+`alerts.connections` that changed the list."""
 SPACING_SECONDS = 0.4
 """The least time between the beginnings of two passes of each of these jobs, and of the count of the waiting
 subscriptions before the collection (`agent_hub.jobs.Job.spacing_seconds`): a change that takes the count and the

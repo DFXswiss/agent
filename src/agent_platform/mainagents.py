@@ -3,16 +3,17 @@ web client's grouping "By person" of the home page and of the agent tree, 06-web
 
 - `agents people --org ORG [--after]`: one row per person with open main agents in the workgroups the user can read
   (`GET /v1/orgs/{org}/people/agents`, the caller first): the person's name (verified profile events), the number of
-  main agents, waiting for a decision, stuck, running, active subagents; `next_after` pages on.
+  main agents, waiting for a decision, stuck, running, waiting for something other than a person (`pending`), on a
+  silent device (`unknown`), and the subagents that work now; `next_after` pages on.
 - `agents list --org ORG [--owner me|USER] [--before]`: the open main agents of one person, newest activity first (`GET
   /v1/orgs/{org}/main-agents`), each with handle, name (`agentnames`), workgroup, state and attention, the task's GitHub
   identity (null = automatic: the task owner's own account where released, else a company or the operator's account) and
   its subagents; `next_before` pages on. Without `--org` the command lists the user's connected AI agents as before
   (`security.agents_list`).
 - `agents show --task TASK`: the agent tree of a task (`GET /v1/tasks/{task}`): every session in tree order with its
-  handle, depth, state, GitHub identity (its own, else the task's), the person whose instruction created it
-  (`triggered_by`) and, for a subagent, its purpose where the user can open it (the sealed `operation.params` of the
-  `subagent.request` the session was started for, `origin_operation_id`).
+  handle, depth, state with its `meaning` (ADR-4759), GitHub identity (its own, else the task's), the person
+  whose instruction created it (`triggered_by`) and, for a subagent, its purpose where the user can open it
+  (the sealed `operation.params` of the `subagent.request` the session was started for, `origin_operation_id`).
 - `agents rename --task TASK (--name TEXT | --automatic)`: seals and appends a `task.agent_name` event `{name}` (null
   = back to the automatic name) for the task's workgroup like the web client (`eventio.seal`, `POST /v1/events`);
   checked here first: the name's rule (`agentnames.checked_name`) and the user's write access to the workgroup in the
@@ -47,6 +48,9 @@ from agent_runner.crypto.log.state import WG
 
 PAGE_DEFAULT, PAGE_MAX = 50, 100
 COUNTS = ("agents", "needs_decision", "blocked", "working", "subagents_active")
+WAITS = ("pending", "unknown")
+"""Main agents that wait for something other than a person and those on a silent device (ADR-4759); a hub of an older
+release counts neither, and its row then leaves them out."""
 SUBAGENT_REQUEST = "subagent.request"
 
 
@@ -97,6 +101,7 @@ def people(account: Account, org: str, after: str | None, limit: int | None) -> 
                 "name": names.get(str(row["owner_id"])),
                 "you": row["owner_id"] == account.user_id,
                 **{key: row[key] for key in COUNTS},
+                **{key: row[key] for key in WAITS if _count(row.get(key))},
             }
             for row in rows
         ],
@@ -247,6 +252,8 @@ def agent_show(account: Account, task: str) -> dict[str, Any]:
                 "handle": handle(number) if depth == 0 else (handle(number, path) if isinstance(path, str) else None),
                 "parent_session_id": session.get("parent_session_id"),
                 "state": session.get("state"),
+                # what it does, as the hub stored it (ADR-4759; an older hub sends none)
+                **({"meaning": session["meaning"]} if isinstance(session.get("meaning"), dict) else {}),
                 "purpose": purposes.get(origin) if isinstance(origin, str) else None,
                 "github_identity": session.get("github_identity") or row.get("github_identity"),
                 "triggered_by": person,

@@ -327,13 +327,15 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   The hub's links (`ci.links.HubPulls`) name repository and number only: a link of a session whose creation on this
   device names another ID does not count either, and a link of a session on another device is taken as before.
   A creation found again after a lost answer is the session's own only by the author and time window of
-  `github.pulls._own`, and since the follow-up of #4598 only while no operation of another session of this device for
-  the same repository, head and base may have opened it (`operations.creations.OTHER`); only one that is executing,
-  succeeded or failed counts there, since one the hub answered as a duplicate, denied or rejected, or that expired
-  before its start, sent nothing to GitHub.
-  A failed one counts also where it failed before its start: its row does not tell, and it leaves the find undecided.
-  Since the follow-up of #4875 such a find is undecided instead of an adoption for good (`operations.creations`): it
-  becomes the session's creation once the other operation is excluded, its involvement waits for that as long as an
-  adopted link waits (`store.ADOPTED_WAIT_S`), and an undecided find proves nothing for the other session.
+  `github.pulls._own`, and since the follow-up of #4598 only while no other session of this device may have opened it
+  for the same repository, head and base.
+  Since the follow-up of #5010 both are answered by what was sent (`operations.creations`, `runner.creation_post`): the
+  device keeps every `POST` before it leaves and how it ended, so the final result of an operation is no evidence about
+  an earlier `POST` of it, and an operation without a `POST` claims and excludes nothing.
+  A find another session's `POST` may have opened is undecided: it names those rows, is registered as `adopted` at once
+  (its link waits for the decision as long as every adopted link, `store.ADOPTED_WAIT_S`), and becomes the session's
+  creation as soon as each of them is known to have opened nothing or another pull request.
+  The same operation is then registered again as `created`; the hub takes that one change of a role (03-api.md,
+  `POST /v1/device/pr-involvement`), so nobody waits for the decision to know that the session works on it.
   Otherwise two sessions racing on one head could both end as adopters, or one could claim the creation of the other.
   A session of the same GitHub account on another device is not seen there.

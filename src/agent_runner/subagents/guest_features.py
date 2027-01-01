@@ -431,6 +431,11 @@ WAITING_BOUNDS = Change("E-92-V5-WAITING-LIMITS")
 `get_context.limits` (E-92-V5, ADR-088 section 2): a guest without it gets the limits without them
 (`agent_runner.subagents.limits.context_limits`), as its contract allows no further field."""
 
+WAITS = Change("ADR-4759")
+"""The guest change that knows the task states `pending` and `unknown` and the `meaning` of a session in `get_context`,
+`list_tasks`, `get_task` and `get_usage` (ADR-4759): a guest without it refuses the whole answer, so these reads name
+the state `queries.device_api.older_state` and leave `meaning` out for it (`queries.common.knows_waits`)."""
+
 
 def move_code(code: Any) -> Any:
     """The code a guest without `MOVES` knows; any other value as it is."""
