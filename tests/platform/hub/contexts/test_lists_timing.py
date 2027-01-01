@@ -169,6 +169,12 @@ def test_every_page_of_the_ci_runs_of_a_task_stays_below_100_ms(
     oldest = ops.scene.reader.browser.get(base, params=turned, extensions=NOT_CONTRACT).json()
     largest = f"{base}?limit={ci_runs.PAGE_MAX}&events={ci_runs.EVENTS_MAX}"
     waiting = f"{base}?limit=1&events=1"
+    [(deep,)] = owner.execute(
+        "SELECT p.id::text FROM hub.ci_placement p JOIN hub.ci_check c ON c.id = p.check_id"
+        " JOIN hub.ci_head h ON h.id = c.head_id WHERE h.task_id = %s ORDER BY p.priority, p.created_at, p.id"
+        " OFFSET %s LIMIT 1",
+        (source, volume.WAITING_OWN * volume.WAITING_CHECKS - waits.WAITING_PAGE - 2),
+    ).fetchall()
     found = measure(
         ops,
         monkeypatch,
@@ -178,6 +184,7 @@ def test_every_page_of_the_ci_runs_of_a_task_stays_below_100_ms(
             "the next page": f"{largest}&before={first['next_before']}",
             "the checks that wait": waiting,
             "the next checks that wait": f"{waiting}&waiting_before={first['waiting_next_before']}",
+            "the last checks that wait": f"{waiting}&waiting_before={deep}",
             "the checks of a run that wait": f"{waiting}&waiting_run={first['waiting'][0]['run']}",
             "the oldest first": f"{largest}&sort=oldest",
             "the next page, the oldest first": f"{largest}&sort=oldest&before={oldest['next_before']}",
@@ -193,3 +200,14 @@ def test_every_page_of_the_ci_runs_of_a_task_stays_below_100_ms(
     assert found["the next page"]["runs"][0]["run"] < first["runs"][-1]["run"]
     assert found["the oldest first"]["runs"][0]["run"] < found["the next page"]["runs"][-1]["run"]
     assert found["the next page, the oldest first"]["runs"][0]["run"] > oldest["runs"][-1]["run"]
+    # a task without a waiting check beside the whole queue of the others
+    [(other,)] = owner.execute("SELECT id::text FROM hub.task WHERE id <> %s ORDER BY id LIMIT 1", (source,)).fetchall()
+    none = measure(ops, monkeypatch, {"no check waits": f"/v1/tasks/{other}/ci-runs?limit=1&events=1"}, "ci-runs")
+    assert none["no check waits"]["waiting"] == []
+    for task in (source, other):
+        given: dict[str, Any] = {"task": task, "wg": ops.scene.wg, "count": waits.WAITING_PAGE + 1}
+        given |= {"run": None, "before": None, "priority": None, "asked_at": None}
+        plan = "\n".join(str(row[0]) for row in owner.execute(f"EXPLAIN {waits._PAGE}", given).fetchall())
+        assert "ci_head_open_task" in plan, plan
+        assert "ci_placement_open" not in plan, plan  # never the queue of the whole hub
+        assert "Seq Scan on ci_" not in plan, plan

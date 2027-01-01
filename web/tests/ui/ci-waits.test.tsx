@@ -72,7 +72,9 @@ describe('the checks that wait for a device', () => {
     );
     const [first, second] = screen.getAllByTestId('ci.wait');
     expect(within(first!).getByTestId('ci.wait.head')).toHaveTextContent('example-org/example-repo #7 at aaaaaaaaaaaa');
-    expect(within(first!).getByTestId('ci.wait.why')).toHaveTextContent('No device can take it, judged at');
+    expect(within(first!).getByTestId('ci.wait.why')).toHaveTextContent(
+      'Last stored judgement: no device could take it, at',
+    );
     expect(within(first!).getByTestId('ci.wait.why').querySelector('time')).toHaveAttribute('datetime', lint!.since);
     expect(
       within(first!)
@@ -166,11 +168,18 @@ describe('the checks that wait for a device', () => {
 
 describe('the list page of the checks that wait', () => {
   it('has a row for every check, page by page, those of the run of its address alone', async () => {
+    const cursors: (string | null)[] = [];
+    // an address may still name the order by name this page does not have
     const t = await show((asked) => {
       if (asked.get('waiting_run') !== OTHER) return list([]);
+      cursors.push(asked.get('waiting_before'));
       return asked.get('waiting_before') === NEXT ? list([lint, unit]) : list(TEN, NEXT);
-    }, `/ci/waiting?run=${OTHER}`);
+    }, `/ci/waiting?run=${OTHER}&sort=name`);
     await waitFor(() => expect(entries()).toHaveLength(10));
+    // the order is the hub's alone: nothing reads the whole list to sort it here (E-101)
+    expect(screen.queryByTestId('ci.waiting.all.sort')).toBeNull();
+    expect(screen.queryByTestId('ci.waiting.all.reading')).toBeNull();
+    expect(cursors).not.toContain(NEXT);
     expect(screen.getByTestId('ci.waiting.all.title')).toHaveTextContent('that wait for a device');
     const back = `/o/${t.org}/t/${TASK}?tab=ci&run=${OTHER}`;
     expect(screen.getByTestId('ci.waiting.all.back')).toHaveAttribute('href', back);

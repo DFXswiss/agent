@@ -15,16 +15,17 @@ When one comes back, the hub brings the heads it took to their end: it follows t
 **Events begin the passes** (KONZEPT E-105, `agent_hub.jobs.wake`). The report of a device that a check began or ended
 (`agent_hub.ciplace.routes`) wakes `cicontrol.statuses` after its commit; that pass takes the state of the placements
 into the checks (`store.follow`) and writes the check runs. A start somebody gave (`agent_hub.cistart.routes`) wakes
-`cicontrol.plan`, as does a changed pull request (`agent_hub.pulls.told.announce`), and a plan that changed something
-wakes `cicontrol.statuses` and tells the open pages of the tasks whose waiting checks changed (`waits.tell`). It wakes
-`cicontrol.statuses` once more `statuses.ROOM_AFTER` after checks came into the queue, when the check run of one that
-still waits begins to say why. The intervals are only the net for an event that was lost, as with a restart. The wake
-lives in the process that took the event, which runs these jobs itself."""
+`cicontrol.plan`, as does a changed pull request (`agent_hub.pulls.told.announce`). A plan tells the open pages of a task
+whose waiting checks changed (`waits.tell`) right after the commit of that change, and wakes `cicontrol.statuses` at its
+end, also at one by a failure: that job takes the lock of the heads, so a wake in between could make the plan leave its
+next change to a later pass. It wakes `cicontrol.statuses` once more `statuses.ROOM_AFTER` after checks came into the
+queue, when the check run of one that still waits begins to say why. The intervals are only the net for an event that was
+lost, as with a restart. The wake lives in the process that took the event, which runs these jobs itself."""
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -125,8 +126,7 @@ class Pass:
         for head in self._standing().values():
             reason = self._over(head)
             if reason is not None:
-                if self._change(store.end_head, head.id, reason, now, of=head.key):
-                    self.queued.add(head.id)
+                self._change(store.end_head, head.id, reason, now, of=head.key, waiting={head.id})
             elif self.pulls[head.key].cleared:
                 self._change(store.clear, head.id, of=head.key)
         if not led:
@@ -156,35 +156,42 @@ class Pass:
 
     def queue(self) -> None:
         heads: set[UUID] = set()
-        if self._change(store.queue, self.context.clock(), heads):
-            self.queued |= heads
+        self._change(store.queue, self.context.clock(), heads, waiting=heads)
 
     def _standing(self) -> dict[tuple[UUID, int], store.Head]:
         with transaction(self.context.pool) as connection:
             return {head.key: head for head in store.open_heads(connection)}
 
     def _change(
-        self, work: Any, *args: Any, of: tuple[UUID, int] | None = None, new: bool = False, **named: Any
-    ) -> bool:
+        self,
+        work: Any,
+        *args: Any,
+        of: tuple[UUID, int] | None = None,
+        new: bool = False,
+        waiting: Collection[UUID] = (),
+        **named: Any,
+    ) -> None:
         """One change in a transaction of its own, None from it says there was nothing to do; nothing while another hub
         process makes its changes, and nothing once the pull request `of` moved on since this pass read it. A `new` head
         or start is taken only while the hub still leads (`lead.holds`): a device's controller may have come back since
-        this pass began. A failure is logged and never stops the other heads. Whether it changed something."""
+        this pass began. A failure is logged and never stops the other heads. Once it is committed the pages of the heads
+        `waiting`, whose waiting checks it changed, are told at once: what comes later in the pass may fail."""
         try:
             with transaction(self.context.pool) as connection:
                 if not store.locked(connection) or (new and not lead.holds(connection)):
-                    return False
+                    return
                 if of is not None and store.pull(connection, self.records, of) != self.pulls.get(of):
-                    return False
+                    return
                 told = work(connection, *args, **named)
         except Exception:
             LOG.exception("cicontrol.plan %s failed", work.__name__)
-            return False
+            return
         if told is None:
-            return False
+            return
         self.done += 1
+        self.queued.update(waiting)
+        waits.tell(self.context.pool, heads=waiting)
         _tell(told)
-        return True
 
 
 def plan(context: Any) -> int:
@@ -196,16 +203,17 @@ def plan(context: Any) -> int:
     if idle:
         return 0
     found = Pass(context)
-    found.heads(led=led)
-    found.follow()  # before the starts: a rerun of a check that just ended finds its end
-    if led:
-        found.starts()
-    found.queue()
-    if found.done:
-        wake(STATUSES_JOB)
-        waits.tell(context.pool, heads=found.queued)
-    if found.queued:
-        wake(STATUSES_JOB, after=statuses.ROOM_AFTER.total_seconds())  # one that still waits then says why
+    try:
+        found.heads(led=led)
+        found.follow()  # before the starts: a rerun of a check that just ended finds its end
+        if led:
+            found.starts()
+        found.queue()
+    finally:  # also after a failure: what was changed before it is committed
+        if found.done:
+            wake(STATUSES_JOB)
+        if found.queued:
+            wake(STATUSES_JOB, after=statuses.ROOM_AFTER.total_seconds())  # one that still waits then says why
     return found.done
 
 

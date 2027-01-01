@@ -3335,7 +3335,7 @@ The task list links here
 
 - Sessions, their charges and consumption, operations, history, links, the action record and the versions of a whiteboard entry: newest first or oldest first; the links by name as well.
 - Linked pull requests and the runs of the platform's own checks: newest first or oldest first, both by the hub.
-- The checks that wait for a device: the order of the queue or by name.
+- The checks that wait for a device: the order of the queue alone, without a choice.
 - Watchers, work logs and the runs of the rules: newest first or oldest first, both by the hub, or by name, of the person or of the rule, which only the client knows.
 - The files of a run: newest first, oldest first or by path.
 - The queue: the next one first or last.
@@ -4348,10 +4348,10 @@ The page states no number of the nights, because the hub names none ([E-101](../
 - **Waiting for a device** (contracts/changes/CI-WAITS.md).
   Above the runs a card names the checks of the hub's own queue that no device has yet (`ui/task-tabs/ci/Waits.tsx`, `core/ci/waits.ts`): no event tells of them, and their public check run says nothing about the devices.
   Checks of one run that wait since the same time for the same reason are one entry: pull request and commit, the names with their cores, since when they wait, why, and each device of the workgroup by its name under the first point it fails on.
-  "Why" is that no device can take it with the time of that judgement, that it stands behind an earlier check or that other placements went first, each since when, or that no judgement of the devices is stored: before the first round, and after a device gave the check back.
+  "Why" is the last stored judgement, that no device could take it, with its time and never as a fact of now, that it stands behind an earlier check or that other placements went first, each since when, or that no judgement of the devices is stored: before the first round, and after a device gave the check back.
   The tab shows the first ten checks of the queue, the address of one run the first ten of its own (`waiting_run`), and with more "Show all" leads to the list page `/o/:org/t/:task/ci/waiting`, which keeps the run (`?run=`).
   The link and the page state no number, because the hub stores none of a queue that moves on ([E-101](../KONZEPT.md#e-101)).
-  That page has one row per check, ten a page while scrolling, with a search over pull request, commit and check, in the order of the queue or by name.
+  That page has one row per check, ten a page while scrolling, with a search over pull request, commit and check, always in the order of the queue, which the hub makes.
   The list (`waiting` of the runs' route, read as `?limit=1&events=1`) is read on opening, at every live frame `ci_waits` of the task and after a reconnect; a failed read keeps what was read and offers "Try again".
   While every check of a run waits, its address shows this card in place of "not known".
 - **One head.**
