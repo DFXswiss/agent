@@ -25,6 +25,7 @@ import psycopg
 import pytest
 
 import agent_hub
+from agent_hub.audit import chain
 from agent_hub.automerge import conditions, hubdecide, owners, store, unlinked
 from agent_hub.automerge.conditions import Conditions, Facts, first_missing
 from agent_hub.crypto.ids import uuid7
@@ -1273,7 +1274,7 @@ def test_a_reason_whose_audit_was_rolled_back_is_audited_again(
     switched(checkpoints, facts(**PROTECTED, checks="failure"))
     named(checkpoints, creator(checkpoints))
     unlink(checkpoints)
-    audited = unlinked.append_audit
+    audited = chain.append_audit
 
     def rolled_back(*args: Any, **kwargs: Any) -> None:
         audited(*args, **kwargs)
