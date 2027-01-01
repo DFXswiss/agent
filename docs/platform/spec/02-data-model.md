@@ -475,7 +475,7 @@ Size limits from `04-crypto.md` E8.
     A model that left the catalog keeps its row, so a session that ran on it keeps its name.
   - Writer gets `SELECT`, `INSERT` and `UPDATE`; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`): a restored hub fills it at its start.
 - Table: `org_model_list` (KONZEPT E-101, ADR-5092, hub migration `20270101113202_org_model_list`)
-  - Columns: (`org_id`, `user_id`) PK, `answer` jsonb object, `due_at` null, `computed_at`.
+  - Columns: (`org_id`, `user_id`) PK, `listed` jsonb object, `due_at` null, `computed_at`.
   - Notes: the model list of an organization for one of its members as `GET /v1/orgs/{org}/models` shows it, one row per organization and active human member.
     The job `models.lists` alone writes it (`agent_hub.models.lists`): every 60 s per row, right after a change of the person's settings or records of model access, of a record or its use, of an organization's log or of the platform log, and after the time `due_at`, the earliest `until` the answer names.
     The request shows the row as it is while it is younger than five minutes.

@@ -130,7 +130,7 @@ def test_the_answer_is_the_stored_row_and_the_request_computes_nothing(
     _record(keys, writer.id, "claude_subscription")
     assert _answer(keys) == {**expected, "computed_at": computed}
     other = {**expected, "models": expected["models"][:1]}
-    change = "UPDATE hub.org_model_list SET answer = %s WHERE org_id = %s AND user_id = %s"
+    change = "UPDATE hub.org_model_list SET listed = %s WHERE org_id = %s AND user_id = %s"
     keys.execute(change, Jsonb(other), keys.org, writer.id)
     assert _answer(keys) == {**other, "computed_at": computed}
 
@@ -154,7 +154,7 @@ def test_a_row_of_a_person_who_is_no_member_is_never_answered(keys: Keys) -> Non
     """The right is checked before the row is read."""
     stranger = keys.bill.scene.stranger
     keys.execute(
-        "INSERT INTO hub.org_model_list (org_id, user_id, answer, computed_at) VALUES (%s, %s, %s, %s)",
+        "INSERT INTO hub.org_model_list (org_id, user_id, listed, computed_at) VALUES (%s, %s, %s, %s)",
         keys.org,
         stranger.id,
         Jsonb({"default": {"model_access": "auto", "model_id": None}, "models": [], "withheld": []}),

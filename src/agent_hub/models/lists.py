@@ -94,13 +94,13 @@ DUE = (
 """The next pairs to compute (module docstring), without those that failed within the last `EVERY`. The kept changes
 of a person are found by `access_pending_personal`."""
 KEEP = (
-    "INSERT INTO hub.org_model_list AS l (org_id, user_id, answer, due_at, computed_at)"
-    " VALUES (%(org)s, %(user)s, %(answer)s, %(due)s, %(now)s) ON CONFLICT (org_id, user_id) DO UPDATE"
-    " SET answer = EXCLUDED.answer, due_at = EXCLUDED.due_at, computed_at = EXCLUDED.computed_at"
+    "INSERT INTO hub.org_model_list AS l (org_id, user_id, listed, due_at, computed_at)"
+    " VALUES (%(org)s, %(user)s, %(listed)s, %(due)s, %(now)s) ON CONFLICT (org_id, user_id) DO UPDATE"
+    " SET listed = EXCLUDED.listed, due_at = EXCLUDED.due_at, computed_at = EXCLUDED.computed_at"
     " WHERE l.computed_at <= EXCLUDED.computed_at"
 )
 SERVED = (
-    "SELECT answer, computed_at FROM hub.org_model_list"
+    "SELECT listed, computed_at FROM hub.org_model_list"
     " WHERE org_id = %(org)s AND user_id = %(user)s AND computed_at > %(fresh)s"
 )
 
@@ -195,7 +195,7 @@ def keep(connection: Connection, org: UUID, user: UUID, answer: Mapping[str, Any
     """Store the row; one of a later computation stays. A crash of the database may forget it: the job computes it
     again, so its commit does not wait for the disk."""
     connection.execute(NO_DISK_WAIT)
-    named = {"org": org, "user": user, "answer": Jsonb(dict(answer)), "due": due_at(answer, now), "now": now}
+    named = {"org": org, "user": user, "listed": Jsonb(dict(answer)), "due": due_at(answer, now), "now": now}
     connection.execute(KEEP, named)
 
 

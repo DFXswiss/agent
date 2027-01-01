@@ -2,8 +2,8 @@
 -- requires: 20261218193348_access_pending
 --
 -- KONZEPT E-101 wants what a page shows kept in the hub's database before a page asks for it (ADR-5092). One row per
--- organization and person holds the answer of `GET /v1/orgs/{{org}}/models` as the page shows it - the person's
--- default, every model with its accesses and its result for a picker, the withheld models - and the time of its
+-- organization and person holds, in `listed`, what `GET /v1/orgs/{{org}}/models` shows - the person's default,
+-- every model with its accesses and its result for a picker, the withheld models - and the time of its
 -- computation. The job `models.lists` (`agent_hub.models.lists`) alone writes it, for every active human member of an
 -- organization; the request reads the row by its key.
 --
@@ -25,7 +25,7 @@
 CREATE TABLE hub.org_model_list (
   org_id      uuid        NOT NULL,
   user_id     uuid        NOT NULL,
-  answer      jsonb       NOT NULL CHECK (jsonb_typeof(answer) = 'object'),
+  listed      jsonb       NOT NULL CHECK (jsonb_typeof(listed) = 'object'),
   due_at      timestamptz NULL,
   computed_at timestamptz NOT NULL,
   PRIMARY KEY (org_id, user_id)
