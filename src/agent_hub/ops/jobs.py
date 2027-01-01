@@ -85,14 +85,16 @@ def _first_end(found: Collection[store.Item]) -> datetime | None:
 
 
 def store_sources(context: Any) -> int:
-    """One pass of `ops.sources`; how many sources it stored an item of."""
+    """One pass of `ops.sources`; how many sources it stored an item of. The hub's clock dated the results and their
+    ends, so it also says which have ended and when the first one will."""
     WATCHES[SOURCES_JOB].begin()
     with store.turn(context) as (connection, now):
-        found = sources.items(connection, now)
+        hub_now = context.clock()
+        found = sources.items(connection, hub_now)
         written = store.write(connection, found, now, owns=sources.KINDS)
     WATCHES[SOURCES_JOB].ended(written)
     store.announce(written)
-    _wake_at(SOURCES_JOB, SOURCES_SECONDS, _first_end(found), now)
+    _wake_at(SOURCES_JOB, SOURCES_SECONDS, _first_end(found), hub_now)
     return len(found)
 
 

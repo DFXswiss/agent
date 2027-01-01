@@ -1815,6 +1815,9 @@ Four things reach the page no faster than the hub can notice them:
 
 The regular pass writes the right state whatever became of the event, so a lost one costs at most one interval: 15 seconds for the collection, 60 seconds for the sources and the alerts.
 An older reading never replaces a newer one: each pass has the time of PostgreSQL's clock, taken once it holds the lock of the writers, and `agent_hub.ops.store.write` drops a reading from outside the turn that is older than the stored one.
+The clock that dates a value also judges its age: the hub's for heartbeats, for the results of the sources and for the backup and the subscriptions a process holds.
+Where that cannot be, as for the ends of the stored rows, a value dated after the judging clock counts as new.
+In every environment the platform runs, the hub and PostgreSQL share one machine and read the one clock of its kernel, so the two do not differ and a step of that clock reaches both at once.
 Clocks that are set back or more than a second apart are not provided for.
 
 A change the timed pass finds is logged as a defect of the event path (KONZEPT E-105), with the job and the key of the item (`agent_hub.ops.watch`).

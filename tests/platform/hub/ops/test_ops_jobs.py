@@ -397,6 +397,32 @@ def test_a_database_clock_half_a_second_off_hides_and_loses_nothing(
     assert lost(caplog) == []
 
 
+@pytest.mark.parametrize("ahead", [-0.5, 0.5])
+def test_a_database_clock_half_a_second_off_ends_nothing_too_early(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, ahead: float
+) -> None:
+    """The hub's clock dates the heartbeats and the results of the sources, so it says when they are too old: a device
+    last heard 29.7 s ago is online, and a result counts until its end and no longer."""
+    monkeypatch.setattr(store, "clock", lambda _connection: watch.now() + timedelta(seconds=ahead))
+    context, key = context_of(watch.hub), f"device:{watch.own.id}"
+    assert context.config.device_online_seconds == 30
+    watch.desk.execute("UPDATE hub.device_presence SET last_heartbeat_at = %s", watch.now())
+    jobs.collect_items(context)
+    online = colours(watch.hub)[key]
+    assert online != RED
+    watch.hub.clock.advance(29.7)
+    for _ in range(2):
+        jobs.collect_items(context)
+        assert colours(watch.hub)[key] == online
+    tests = add(admin(watch), "live-a", "live_tests")
+    assert send(watch, tests["token"], live(watch)).status_code == 200
+    for seconds, state_ in ((0, "passed"), (26 * 3600 - 0.3, "passed"), (0.6, "outdated"), (1, "outdated")):
+        watch.hub.clock.advance(seconds)
+        jobs.store_sources(context)
+        assert [line["state"] for line in read(watch.hub)["items"] if line["kind"] == "live_tests"] == [state_]
+    assert lost(caplog) == []
+
+
 def test_time_and_samples_are_no_lost_event(
     watch: Watch, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
