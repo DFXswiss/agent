@@ -458,17 +458,25 @@ def test_a_part_runs_again_after_a_deadlock_once_also_across_the_turn(
 ) -> None:
     items = [outbox.usage(1, outbox.session()[1]), outbox.usage(2, new_id())]
     calls: list[bool] = []
+    answers: list[Any] = []
+    third = threading.Event()
 
     def run(*args: Any, **kwargs: Any) -> Any:
         calls.append(kwargs["turn"])
+        if len(calls) == 3:
+            third.set()
         if len(calls) in (1, 3):
             raise psycopg.errors.DeadlockDetected("a deadlock")
         return process.process(*args, **kwargs)
 
     monkeypatch.setattr(routes, "process", run)
+    pushing = threading.Thread(target=lambda: answers.append(outbox.push(*items)))
     with outbox.hub.pool.connection() as other, other.transaction():
         other.execute(HOLD_AUDIT, (AUDIT_LOCK,))
-        assert outbox.push(*items).status_code == 503
+        pushing.start()
+        assert third.wait(30), calls
+    pushing.join(30)  # the audit row of the failed write needs the lock
+    assert answers[0].status_code == 503
     assert calls == [False, False, True]  # the deadlock, the refused item behind the held lock, the second deadlock
     assert outbox.position() == 0
 
