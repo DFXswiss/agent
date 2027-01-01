@@ -1,3 +1,0 @@
-fbc53704,2026-12-29T18:27:36.430Z,4.4,,GET /v1/platform/fleet
-fbc53704,2026-12-29T18:28:49.655Z,5.5,,GET /v1/workgroups/{wg}
-fbc53704,2026-12-29T18:28:58.050Z,8.9,,POST /v1/workgroups/{wg}/vms/{vm}/switch
