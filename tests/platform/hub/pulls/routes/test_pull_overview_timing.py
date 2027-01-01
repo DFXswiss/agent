@@ -84,19 +84,22 @@ FACTS = ("hub.core_pull_shown", "hub.core_pull_figure", "hub.core_pull_counted")
 BATCH = 1000
 
 
-def settled(pool: Any, org: UUID, now: datetime, worked: list[UUID] | None, whole: list[float] | None = None) -> float:
+def settled(pool: Any, org: UUID, now: datetime, worked: list[UUID], whole: list[float] | None = None) -> float:
     """The end of a pass of the job `coordinator.next_steps` for the organization, as the job runs it: the settlement
-    with every figure counted again; with `worked` None the one of the job `coordinator.saved_settings` after a save
-    (`nextstore.settle_saved`). The longest of its statements in seconds, each measured at the hub
-    (`agent_hub.http.timing`); `whole` gets the seconds of the whole transaction."""
+    with every figure counted again; with `whole` the one of the job `coordinator.saved_settings` after a save
+    (`nextstore.settle_saved`, `after_save`), by the pass that worked out `worked` and ended at `now`. The longest of
+    its statements in seconds, each measured at the hub (`agent_hub.http.timing`); `whole` gets the seconds of the
+    whole transaction."""
     figures = timing.Timings()
-    job = nextstore.JOB.name if worked is not None else nextstore.SAVED_JOB
-    end = timing.owned("job", job, shown.settle)
+    saving = whole is not None
+    end = timing.owned("job", nextstore.SAVED_JOB if saving else nextstore.JOB.name, shown.settle)
     context: Any = SimpleNamespace(pool=pool)
     started = time.perf_counter()
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(timing, "TIMINGS", figures)
-        nextstore._written(context, [org], lambda connection: end(connection, org, now, worked=worked))
+        nextstore._written(
+            context, [org], lambda connection: end(connection, org, now, worked=worked, after_save=saving)
+        )
     if whole is not None:
         whole.append(time.perf_counter() - started)
     found = figures.snapshot()
@@ -184,9 +187,9 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_100_ms(
     """The settlement of the job `coordinator.next_steps` at the volume, every figure counted again: with nothing
     changed, at the first count, which counts each row, and after the setting lost its last repository and got it
     back. Then the settlement of the job `coordinator.saved_settings` after a save of a new order and after a save that
-    added the last repository back, from the stored rows (`shown.PRESENT`): each statement below 100 ms, and the whole
-    settlement below one second, so the page reads the saved setting with its counts within one second of the save
-    (CONTRIBUTING E-105)."""
+    added the last repository back, by the pass and the stored rows (`shown.PRESENT`): each statement below 100 ms,
+    and the whole settlement below one second, so the page reads the saved setting with its counts within one second
+    of the save (CONTRIBUTING E-105)."""
     now, org = desk.hub.clock(), desk.scene.org
     seeded(desk, owner, migrated_db)
     saved = desk.scene.admin.browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": SETTING})
@@ -218,7 +221,7 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_100_ms(
             settled(pool, ident, now, pulls)  # the pass settled the setting without it
             owner.execute("UPDATE hub.core_pull_overview SET repos = repos || 'example-org/repo-50'::text")
         quiet(migrated_db, *FACTS)
-        took[change] = settled(pool, ident, now, None, whole)
+        took[change] = settled(pool, ident, now, pulls, whole)
     [(rows,)] = owner.execute("SELECT count(*) FROM hub.core_pull_shown WHERE counted").fetchall()
     assert rows == len(pulls)
     [(uncounted, at)] = owner.execute(

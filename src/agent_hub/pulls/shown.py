@@ -651,8 +651,9 @@ PRESENT: LiteralString = (
     " AND p.state = 'open' AND p.number > %(after)s ORDER BY p.number LIMIT %(limit)s"
 )
 """`OPENED` with the ID only of a pull request that has a stored row of its present facts, else null: the test of
-`settle` without a pass (`worked` None), as `BEHIND` is the one of a covered repository. A pass works out every open
-core pull request, so such a row is at most one pass old."""
+`settle` after a save (`after_save`), beside the pull requests the last pass worked out. A row alone proves nothing:
+a pass that could not work a pull request out keeps its last row, whose facts may still be the present ones (Review 1
+of #4932)."""
 COUNTED: LiteralString = (
     "INSERT INTO hub.core_pull_counted AS c (org_id, repos, size, uncounted, known, counted_at)"
     " VALUES (%(org)s, %(repos)s, %(size)s, %(uncounted)s, %(known)s, %(at)s)"
@@ -831,14 +832,15 @@ def outside(connection: Connection, org_id: UUID, names: bool) -> dict[str, Any]
     }
 
 
-def _whole(connection: Connection, repo: UUID, worked: Collection[UUID] | None) -> bool:
+def _whole(connection: Connection, repo: UUID, worked: Collection[UUID], *, after_save: bool = False) -> bool:
     """Whether every open pull request of the repository is in `worked`, read `WRITE` per statement (`OPENED`). One is
     not when its page failed or was left to another hub, or when it was opened or reopened after the pass had listed the
-    open ones. With `worked` None: whether every one has a stored row of its present facts (`PRESENT`)."""
-    after, statement = 0, OPENED if worked is not None else PRESENT
+    open ones. `after_save`: and every one still has the stored row of its present facts (`PRESENT`), so none changed
+    since the pass that worked it out."""
+    after, statement = 0, PRESENT if after_save else OPENED
     while True:
         rows = connection.execute(statement, {"repo": repo, "after": after, "limit": WRITE}).fetchall()
-        if any(pull is None or (worked is not None and pull not in worked) for _number, pull in rows):
+        if any(pull is None or pull not in worked for _number, pull in rows):
             return False
         if len(rows) < WRITE:
             return True
@@ -856,11 +858,15 @@ def _flip(connection: Connection, statement: LiteralString, asked: Mapping[str, 
         after = max(row[0] for row in rows)
 
 
-def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Collection[UUID] | None) -> bool:
+def settle(
+    connection: Connection, org_id: UUID, now: datetime, *, worked: Collection[UUID], after_save: bool = False
+) -> bool:
     """Store which repositories of the setting have a current count, which rows count, and the figures; True when any of
-    it changed. `worked` are the pull requests of the core repositories this pass worked out and stored; None when no
-    pass worked out any, after a save of the setting (`agent_hub.coordinator.nextstore.settle_saved`): then a core
-    repository is whole when every open pull request of it has a stored row of its present facts (`PRESENT`).
+    it changed. `worked` are the pull requests of the core repositories this pass worked out and stored. `after_save`:
+    no pass runs, a save of the setting asks for its figures (`agent_hub.coordinator.nextstore.settle_saved`); `worked`
+    and `now` are then those of the last pass that ended, and a core repository is whole only when that pass worked out
+    every open pull request of it and each still has the row of its present facts (`_whole`, `PRESENT`). So a save
+    moves no `worked_at` or `counted_at` past that pass and counts no repository that pass did not count whole.
 
     A repository gets a current count only here, with a current read and every open pull request of it in `worked` - of
     a covered one, which a pass works out only when it is due, with a row of its present facts and none later than
@@ -878,8 +884,10 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
     before = connection.execute("SELECT repos FROM hub.core_pull_counted WHERE org_id = %s", (org_id,)).fetchone()
     kept = {repo["id"]: repo for repo in before[0] if repo["id"] is not None} if before is not None else {}
     read = [(one.repo, one.source) for one in present if one.repo is not None and one.current and not one.only_created]
-    done = None if worked is None else frozenset(worked)
-    behind = {repo for repo, source in read if source is CORE and not _whole(connection, repo, done)}
+    done = frozenset(worked)
+    behind = {
+        repo for repo, source in read if source is CORE and not _whole(connection, repo, done, after_save=after_save)
+    }
     asked = {
         "repos": [repo for repo, source in read if source is COVERED],
         "old": now - timedelta(seconds=LATE_SECONDS),

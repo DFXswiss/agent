@@ -37,8 +37,8 @@ time changes such an answer, so it takes only those that changed or were last wo
 among them (ADR-4675), and one GitHub did not answer for has that as its step.
 
 A save of an organization's setting does not wait for the next pass: it wakes `SAVED_JOB` after its commit (`saved`),
-which settles that organization alone from the rows the passes stored (`settle_saved`) and sends the frame `pulls`, so
-the page reads the saved setting with its counts within one second of the save (CONTRIBUTING E-105).
+which settles that organization alone by what the last pass worked out (`settle_saved`, `LAST`) and sends the frame
+`pulls`, so the page reads the saved setting with its counts within one second of the save (CONTRIBUTING E-105).
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ import time
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
-from typing import Any, LiteralString
+from typing import Any, LiteralString, NamedTuple
 from uuid import UUID
 
 import psycopg
@@ -261,7 +261,24 @@ def run_job(context: Any) -> int:
                 worked[page[pull]].add(pull)
     for org in orgs:
         _settle(context, org, worked[org])
+    first = LAST[0] is None
+    LAST[0] = Pass(context.clock(), frozenset(pull for done in worked.values() for pull in done))
+    if first:
+        wake(SAVED_JOB)  # the saves before the first pass ended wait for it (`settle_saved`)
     return len(changed)
+
+
+class Pass(NamedTuple):
+    """What the last pass of `JOB` in this process that ended worked out: the core pull requests (`Kept`), and when it
+    ended."""
+
+    ended: datetime
+    worked: frozenset[UUID]
+
+
+LAST: list[Pass | None] = [None]
+"""The last pass of `JOB` in this process that ended, None before the first one; a pass that raised leaves the one
+before. Only `settle_saved` reads it (`shown.settle` with `after_save`)."""
 
 
 JOB = Job("coordinator.next_steps", INTERVAL_SECONDS, run_job)
@@ -304,20 +321,26 @@ def saved(org_id: UUID) -> None:
 
 
 def settle_saved(context: Any) -> int:
-    """One pass of `SAVED_JOB`: settle each noted organization from the stored rows (`shown.settle` with `worked`
-    None) and tell its browsers (the frame `pulls`), so the page reads the saved setting with its counts right after
-    the save. The rows are those the passes of `JOB` stored, each at most one pass old; a repository that has an open
-    pull request without a row of its present facts keeps what it had until a pass of `JOB` worked it out. Where
-    another hub holds the organization through every attempt (`shown.Contended`), the organization is noted again and
-    the job woken after `PAUSE_SECONDS`: the holder may have read its snapshot before the save. A lost connection notes
-    every organization not settled yet again for the next pass; any other failure is logged and leaves the organization
-    to the next pass of `JOB`. The number of organizations whose figures changed."""
+    """One pass of `SAVED_JOB`: settle each noted organization by what the last pass of `JOB` worked out (`LAST`,
+    `shown.settle` with `after_save`) and tell its browsers (the frame `pulls`), so the page reads the saved setting
+    with its counts right after the save. A repository counts only when that pass worked out every open pull request of
+    it and none changed since; any other keeps what it had until a pass of `JOB` worked it out, and no time moves past
+    that pass's end (Review 1 of #4932). Before the first pass of this process ended it settles nothing: that pass
+    settles every organization, and the ones noted stay for the wake at its end. Where another hub holds the
+    organization through every attempt (`shown.Contended`), the organization is noted again and the job woken after
+    `PAUSE_SECONDS`, since the holder may have read its snapshot before the save; this ends when the holder's
+    transaction does. A lost connection notes every organization not
+    settled yet again for the next pass; any other failure is logged and leaves the organization to the next pass of
+    `JOB`. The number of organizations whose figures changed."""
     changed, again = 0, []
+    last = LAST[0]
+    if last is None:
+        return 0  # they stay noted: the end of the first pass wakes the job again (`run_job`)
     orgs = SAVED.take()
     for index, org in enumerate(orgs):
 
-        def work(connection: Connection, org: UUID = org) -> bool:
-            return shown.settle(connection, org, context.clock(), worked=None)
+        def work(connection: Connection, org: UUID = org, last: Pass = last) -> bool:
+            return shown.settle(connection, org, last.ended, worked=last.worked, after_save=True)
 
         try:
             moved = _written(context, [org], work)
