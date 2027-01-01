@@ -20,6 +20,7 @@ from uuid import UUID
 from agent_hub.automerge import asked, mergereleases, owners
 from agent_hub.db.pool import transaction
 from agent_hub.evaluation import decide
+from agent_hub.merging import basewait
 from agent_hub.pulls import frames, overview
 
 INTERVAL_SECONDS = 5.0
@@ -88,8 +89,12 @@ def _pages(
 
 
 def _keep(context: Any, key: asked.Key, changed: set[UUID]) -> None:
-    """Store the answers of the pull requests of `key`; the organizations of the changed ones go to `changed`."""
+    """Store the answers of the pull requests of `key`; the organizations of the changed ones go to `changed`. What the
+    mirror stored may be the merge commit a merge request waits for, so the merge executor looks first
+    (`agent_hub.merging.basewait`; memory only)."""
     kind, *of = key
+    if kind == asked.MIRRORED:
+        basewait.moved()
     if kind in _ONE:
         changed |= _page(context, _ONE[kind], of, released=kind in _RELEASED)[1]
     elif kind == asked.TASK:

@@ -271,12 +271,13 @@ _MERGED_KNOWN = (
 GitHub's deliveries names (KONZEPT E-93 point 8, `agent_hub.personacts.settle.DUE` alike): the unique name of a
 listed `hub.core_repo`, the unique key of `hub.core_pull` and of `hub.gh_pull`, at most one row; no read of GitHub."""
 _OUTSIDE_MERGED_KNOWN = (
-    "SELECT state = 'merged' AND head_sha = %(head)s, NULL::text FROM hub.pull_record_pull"
+    "SELECT state = 'merged' AND facts ->> 'head_sha' = %(head)s, facts ->> 'merge_commit' FROM hub.pull_record_pull"
     " WHERE org_id = %(org)s AND repo = %(repo)s AND number = %(number)s AND state IS NOT NULL"
 )
-"""`_MERGED_KNOWN` of a request of origin `requests.OUTSIDE`: the state the hub's own read of a pull request outside
-the core repositories keeps (`requests.OUTSIDE_PULL`, `pull_record_pull_key`, at most one row); no mirror names its
-merge commit, so such a merge is never confirmed `merged` by the facts - after `CONFIRM_SECONDS` it ends `failed`."""
+"""`_MERGED_KNOWN` of a request of origin `requests.OUTSIDE`: the state, the head and the merge commit of the hub's own
+read of a pull request outside the core repositories (`agent_hub.records.outside_read`, `facts_of`), never the head a
+session registered; `pull_record_pull_key`, at most one row. Before the follow-up of #5209 no merge commit was kept, so
+such a merge was never confirmed `merged`."""
 _WAITING_REASONS = ", ".join(f"'{reason}'" for reason in sorted(UNCONFIRMED_WAITING))
 _STOPS = f"cancel_requested AND enqueued_at IS NULL AND coalesce(reason, '') NOT IN ({_WAITING_REASONS})"
 """A running request a cancel marked whose lease runs out outside the merge queue and outside a wait for the hub's
@@ -314,6 +315,9 @@ after a cancel and `failed` without one (the table of ADR-1660 section 4; Review
 3f45d4e5). One in the merge queue (`enqueued_at`) is taken out of it by the writer first, as before. Word for word the
 predicate of the partial index `merge_request_waiting` (migration `20261230013000_merge_request_waiting`), so the
 statements of `_settle_waiting` read only the waiting requests, never the ordinary backlog."""
+_ANY_WAITING = f"SELECT EXISTS (SELECT 1 FROM hub.merge_request q WHERE {WAITING})"
+"""Whether a request waits for the hub's facts, also one another process put back (`basewait.learn`), by the partial
+index `merge_request_waiting`."""
 _WAITING_DUE = f"{WAITING} AND (q.looked_at IS NULL OR q.looked_at < %(recheck)s)"
 """A waiting request (`WAITING`) a pass may take: not one looked at within `RECHECK_SECONDS` (`%(recheck)s`). A look
 whose facts settle nothing yet sets `looked_at` `RECHECK_SECONDS - FACTS_RECHECK_SECONDS` in the past (`_claim`,
@@ -839,17 +843,18 @@ def _running(connection: Connection, row: tuple[Any, ...], now: datetime) -> tup
 
 
 def _claim(
-    pool: Pool, now: datetime, org: UUID, repo: str, base: str, *, waiting: bool = False
+    pool: Pool, now: datetime, org: UUID, repo: str, base: str, *, waiting: bool = False, recheck: datetime | None = None
 ) -> tuple[Any, ...] | None:
     """Claim the oldest queued request of one base of an organization (module docstring), None when none may run;
-    with `waiting` only one that waits for the hub's facts (`WAITING`, `_OLDEST_WAITING`). A request that waits in
+    with `waiting` only one that waits for the hub's facts (`WAITING`, `_OLDEST_WAITING`), due by `recheck` instead of
+    `RECHECK_SECONDS` before `now` where it is given (`_settle_waiting`). A request that waits in
     the merge queue is only looked at: it stays `queued`, and only its `looked_at` moves - a bump column of its row
     history, so waiting adds no version (migration `20261219035921_merge_request_enqueued`)."""
     with pool.connection() as connection, connection.transaction():
         if not _lock_base(connection, org, repo, base):
             return None
-        recheck = now - timedelta(seconds=RECHECK_SECONDS)
-        params = {"org": org, "repo": repo, "base": base, "recheck": recheck}
+        due = now - timedelta(seconds=RECHECK_SECONDS) if recheck is None else recheck
+        params = {"org": org, "repo": repo, "base": base, "recheck": due}
         oldest = _OLDEST_WAITING if waiting else _OLDEST
         for _ in range(PENDING_PER_BASE + 1):
             row = connection.execute(oldest, params).fetchone()  # of a frozen organization only an enqueued one
@@ -2042,6 +2047,7 @@ def _wait_unconfirmed(
     `_wait_queued` puts it back; its wait begins now unless it began before (`unconfirmed_at`, kept). Audited
     `requeued` when its reason changes, or when its wait `begins` with this return (after `PROVEN`, whose reason is
     written already)."""
+    basewait.waits()  # from now on an event that may bring the facts begins a pass
     looked = now - timedelta(seconds=RECHECK_SECONDS - FACTS_RECHECK_SECONDS)
     done = _update(connection, fresh, WAIT_SETS, (waiting, now, looked, now))
     if done is not None and (begins or fresh[REASON] != waiting):
@@ -2151,6 +2157,8 @@ def _expire(pool: Pool, clock: Callable[[], datetime]) -> int:
         for expired in connection.execute(_EXPIRED, {"now": now}).fetchall():
             requests.audit(connection, expired, "lease_expired", now=now, actor=None)
             moved += 1
+    if moved:
+        basewait.waits()  # one of them may wait for the hub's facts now (`_STOPS`)
     return moved
 
 
@@ -2161,14 +2169,18 @@ def _settle_waiting(pool: Pool, clock: Callable[[], datetime]) -> int:
     (`_unconfirmed_waits`), and `_confirmed` ends it `merged`, `cancelled` or `failed` by the hub's own rows alone - no
     assessor, no writer, no read or write at GitHub. So such a request never waits for ever behind a freeze or a missing
     writer, holding its pull request against a new request (`duplicate`). Its statements read the partial index
-    `merge_request_waiting` alone (`_WAITING_BASES`, `_OLDEST_WAITING`). The number of requests it carried to a new
-    state."""
+    `merge_request_waiting` alone (`_WAITING_BASES`, `_OLDEST_WAITING`). Where an event that may have brought the facts
+    began the pass (`basewait.news`: the reader's row, the mirror's merge commit, a new head), each of them looked at
+    before this pass is due, also a moment ago (KONZEPT E-105); else one `FACTS_RECHECK_SECONDS` after its last look,
+    which finds the end of a wait and an event a restart lost. The number of requests it carried to a new state."""
+    began = clock()
+    wait = RECHECK_SECONDS - FACTS_RECHECK_SECONDS if basewait.news() else RECHECK_SECONDS
+    recheck = began - timedelta(seconds=wait)  # a look of this pass is never before it (`_claim`, `_wait_unconfirmed`)
     with pool.connection() as connection:
-        params = {"limit": BASES_PER_PASS, "recheck": clock() - timedelta(seconds=RECHECK_SECONDS)}
-        bases = connection.execute(_WAITING_BASES, params).fetchall()
+        bases = connection.execute(_WAITING_BASES, {"limit": BASES_PER_PASS, "recheck": recheck}).fetchall()
     moved = 0
     for org, repo, base in bases:
-        claimed = _claim(pool, clock(), org, repo, base, waiting=True)
+        claimed = _claim(pool, clock(), org, repo, base, waiting=True, recheck=recheck)
         if claimed is None:
             continue
         try:
@@ -2219,13 +2231,14 @@ def _settle_overdue(pool: Pool, clock: Callable[[], datetime], orgs: frozenset[s
     whatever holds the merges. Each is judged once more under its base's lock (`basetake.OVERDUE_NOW`): one whose wait
     is over by then stays queued. Else it is claimed, gives its place free and ends with the reason found there as a
     claim of the normal way would end it (`_conclude`), by the hub's own rows alone: no assessor, no read or write at
-    GitHub. Without a statement while no request waits, but for a few passes of a new process
-    (`basewait.asks`). How many ended."""
+    GitHub. Without a statement while no request waits, for the base or for the hub's facts (`_ANY_WAITING`), but for a
+    few passes of a new process (`basewait.asks`). How many ended."""
     if not basewait.asks():
         return 0
     with pool.connection() as connection:
         waiting = bool(cast(tuple[bool], connection.execute(basetake.ANY_WAIT).fetchone())[0])
-    basewait.learn(waiting)
+        facts = bool(cast(tuple[bool], connection.execute(_ANY_WAITING).fetchone())[0])
+    basewait.learn(waiting or facts)
     if not waiting:
         return 0
     keys = {

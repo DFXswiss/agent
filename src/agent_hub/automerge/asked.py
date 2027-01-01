@@ -157,5 +157,6 @@ def linked(repo: str, number: int) -> None:
 
 
 def mirrored(keys: Iterable[tuple[int, int]]) -> None:
-    """After the commit of the mirror's new rows of these pull requests, by GitHub's ID of the repository."""
+    """After the commit of the mirror's new rows of these pull requests, or of the merge it stored of them, by GitHub's
+    ID of the repository. A merge changes no answer, but a merge request may wait for its commit (`mergestore._keep`)."""
     ask([(MIRRORED, repository, number) for repository, number in keys])

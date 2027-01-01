@@ -1654,6 +1654,7 @@ def cancel(
         return view(row)
     written = connection.execute(_WRITTEN, (request,)).fetchone() is not None
     if _tried(row):  # an earlier write may have merged: the cancel stops it, the hub's facts settle it
+        basewait.waits()  # from now on an event that may bring the facts begins a pass
         changed = connection.execute(_STOP_TRIED, (now, now, request)).fetchone()
     elif not _marks_only(row) and not written:
         changed = connection.execute(
