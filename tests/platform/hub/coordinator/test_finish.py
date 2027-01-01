@@ -669,7 +669,8 @@ def test_the_job_of_a_finished_head_names_the_one_step_that_is_left(reason: str,
 def test_the_machine_knows_every_hold_of_auto_merge() -> None:
     assert conditions.SESSION_ENDS == machine.SESSION_HOLDS
     kept = {finish.SET_OFF, finish.NO_ACCOUNT, finish.FROZEN, finish.UNJUDGED, finish.NO_EXECUTOR}
-    assert {*machine.PERSON_HOLDS, machine.QUIET_TIME} - kept <= {reason for reason, _test in conditions.CHECKS}
+    named = {conditions.FILES_UNREAD, *(reason for reason, _test in conditions.CHECKS)}
+    assert {*machine.PERSON_HOLDS, machine.QUIET_TIME} - kept <= named
     assert not machine.PERSON_HOLDS & set(machine.JOB_HOLDS)
 
 

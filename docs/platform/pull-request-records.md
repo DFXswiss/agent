@@ -186,6 +186,9 @@ How the first step decides the details (`agent_hub.operations.review_records`, c
   After `not_core` the review stays a comment, as in every repository that is no listed, coordinated core repository.
   After `not_kept` it stays a comment only while `records_decide` is off; while it is on the hub counts no review comment there, so once the hub has read the pull request a new review subagent gives the verdict with its record again, since a second verdict of the same session at the same head is the `duplicate` of its first.
 - A refusal is about the facts the session named: `rejected` with `params_invalid` and its reason, besides the reasons of the section "Shapes", `review_facts`, `finding`, `stale_head`, `not_reviewer` and `no_change_yet`, so the session corrects them.
+  `not_reviewer` stands until the hub knows the task's link, which it learns only when the device has reported the end of the operation that made it, such as `github.get_pull_request` (`POST /v1/device/pr-involvement`).
+  While that report is on its way the runner words the reason so: do not read the pull request again, give the same verdict again in a few minutes.
+  The check is the same, and a verdict without a link still counts for nothing.
   `no_change_yet` refuses the record of either run for a head that changes no file against its base, by the reader's count for exactly that head or by the kept facts of auto-merge for its head and base, which stand against a count only when they are newer (`agent_hub.pulls.unchanged`): there is nothing a review could pass.
   The form allows 100 findings, so the hub refuses more than 50 with its own reason instead of a malformed registration.
 - The same verdict given again under a new operation ID (the runner's dedupe tag of repository, number, head and session) is the `duplicate` of the first: the hub decides the record after the dedupe slot, so it never answers `review_recorded` for it.

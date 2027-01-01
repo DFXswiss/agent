@@ -6366,6 +6366,9 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     Without them the `total` of a person is null as well.
   - Query `limit` (optional, 1 to 50; contracts/changes/LISTS-OPEN-PULLS.md): `repos` holds only the first repositories of the setting, and the answer adds `repos_total`, the number of repositories of the setting; `total` and `uncounted` stay those of the whole setting.
     Any other value is `400 request_invalid` at `/limit`; without it the answer has no `repos_total`.
+  - Query `show` (optional, `uncounted`; contracts/changes/PULLS-UNCOUNTED-REPOS.md): `repos` holds only the repositories `uncounted` counts, in the setting's order and as many as that number, each with `open` null; every other field stays that of the whole setting.
+    The job `coordinator.next_steps` stores with each repository whether it is one of them (`hub.core_pull_counted`), so the request selects stored entries and works out nothing.
+    Any other value is `400 request_invalid` at `/show`.
   - The repositories of this answer are more than the setting's ([ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md), contracts/changes/PULLS-EVERY-REPOSITORY.md).
     After those of the setting, in its order, follow the coordinated core repositories it does not name, then every covered repository: any other one of a GitHub owner with an active webhook into the hub.
     Each of these two kinds is by name and holds only repositories the hub read completely at least once; at most 500 repositories in all.
