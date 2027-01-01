@@ -196,7 +196,8 @@ This is read from the code and from the sum of the waits; who held the lock in a
    `monitor.sweep` looks at each monitored task and at each waiting orchestrator by the same functions that then decide under the lock.
    Its first step, which ends the runs of monitors that may no longer run, needs no look: it changes only rows that are due and never takes the audit lock, unless it was refused a row several times (point 2).
    `models.access_pending` looks at each session of a row, those of a reading when it finds them.
-   Three parts take the lock without a look: the first decision of a subagent and the row of a stored own login, because each is work by itself, and the notice of `models.access_review` to the admins of an organization with a waiting session.
+   Four parts take the lock without a look: the first decision of a subagent and the row of a stored own login, because each is work by itself, the notice of `models.access_review` to the admins of an organization with a waiting session, and `openpulls.sweep` for each open pull request with a responsible task.
+   The last one only tried the lock for a while, so behind a queue it ended each decision as `busy` and did not come back sooner than its interval; it waits by point 2 again.
 2. **Wait briefly.**
    Each step is a transaction whose waits for a lock are bounded (`agent_hub.jobs.turns`, PostgreSQL's `lock_timeout`): to 80 ms in the first two tries, then to 160, 320, 640, 1,280 and at most 2,560 as it is refused again.
    A refused step is rolled back whole.
