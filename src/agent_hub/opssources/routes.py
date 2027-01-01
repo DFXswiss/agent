@@ -106,7 +106,7 @@ async def post_source(body: SourceRequest, context: Context, principal: CurrentP
         return source, token, store.readers(connection)
 
     source, token, users = await _in_transaction(context, work)
-    store.announce(users)
+    store.announce(users, source)
     return {"id": str(source), "kind": body.kind, "name": body.name, "origin": body.origin, "token": token}
 
 
@@ -137,7 +137,7 @@ async def retire_source(id: str, body: EmptyRequest, context: Context, principal
         _audited(connection, now, user, "ops_source.retire", source=source, kind=ended)
         return store.readers(connection)
 
-    store.announce(await _in_transaction(context, work))
+    store.announce(await _in_transaction(context, work), source)
     return {"id": id, "retired": True}
 
 
@@ -160,7 +160,7 @@ async def post_report(request: Request, context: Context) -> dict[str, Any]:
     if token is None:
         raise _refused()
 
-    def work(connection: Any) -> tuple[str, list[UUID] | None]:
+    def work(connection: Any) -> tuple[str, UUID, list[UUID] | None]:
         source = store.by_token(connection, token)
         if source is None:
             raise _refused()
@@ -175,9 +175,9 @@ async def post_report(request: Request, context: Context) -> dict[str, Any]:
         if not in_time(result, now):
             raise HubError("request_invalid")
         if not store.put(connection, source.id, result, now):
-            return "superseded", None
-        return "stored", store.readers(connection)
+            return "superseded", source.id, None
+        return "stored", source.id, store.readers(connection)
 
-    status, users = await _in_transaction(context, work)
-    store.announce(users)
+    status, changed, users = await _in_transaction(context, work)
+    store.announce(users, changed)
     return {"status": status}

@@ -21,7 +21,7 @@ that still holds. `write` puts the rows, removes the owned rows that are not amo
 every expired row of any writer grey - so a writer that stopped leaves no green behind -, and keeps the row `summary`
 (the number of items per colour) in the same transaction: no request and no client counts (KONZEPT E-101). A row that
 says the same as before and would hold less than `RENEW_SECONDS` longer stays as it is, so passes that follow each other
-quickly write and announce nothing new.
+quickly write and announce nothing new; only a later measurement from outside the turn is stored in any case.
 
 **Reading.** A colour holds from `measured_at` until `stale_at`, and every writer and reader compares both with the
 clock: a measurement of the future, as after a clock that was set back, says as little about now as an old one. `read`
@@ -73,6 +73,10 @@ interval of `ops.collect`, so its regular passes renew, and those an event woke 
 WRITE_LOCK = 4753
 """The advisory lock of the writers of `hub.ops_item`, held to the end of their transaction."""
 LISTED_MAX = 500
+NUMBER = "number"
+"""The field of `value` that tells items of one name apart (`agent_hub.platform.fleet.name_numbers`)."""
+QUIET = "quiet"
+"""What a search calls the state `ok` of the evaluation of the alert rules: the page has a word of its own for it."""
 _RANK = "CASE WHEN measured_at > %(now)s OR stale_at <= %(now)s THEN 2 ELSE rank END"
 """The stored rank of the colour, that of grey (2) outside the time the row holds: it stands where it is shown."""
 ORDERS: Mapping[str, str] = {
@@ -99,7 +103,7 @@ class Item:
     """Found outside the writer's turn: a newer stored measurement that still holds stays."""
     connected_at: datetime | None = None
     """Of a device: since when its connection runs that no event has ended yet, whatever its heartbeats say; None
-    without one. It is not stored and only tells what the clock alone did (`Written.clocked`)."""
+    without one. It is not stored and only tells what the clock alone did (`Written.untold`)."""
 
     def __post_init__(self) -> None:
         if self.colour not in COLOURS:
@@ -113,7 +117,8 @@ class Item:
 class Search:
     """What a search asks for: the items whose shown texts hold `text`, whatever its case - the name, and of an alert
     the device and the labels it names -, or whose kind, state or alert rule is among those the client found the text
-    in: the words for them are the client's, in the reader's language."""
+    in: the words for them are the client's, in the reader's language. Of several items of one name the page shows the
+    number too, so a text that ends with a number finds exactly that one, alone or behind the name (`name 501`)."""
 
     text: str
     kinds: Sequence[str] = ()
@@ -142,10 +147,13 @@ PEOPLE_SQL = (
 )
 SEARCH_SQL = (
     " AND (strpos(lower(name), lower(%(text)s::text)) > 0"
+    " OR (value ->> 'number' = substring(%(text)s::text from '[0-9]+$')"
+    " AND strpos(lower(concat_ws(' ', name, value ->> 'number')), lower(%(text)s::text)) > 0)"
     " OR strpos(lower(value ->> 'device_name'), lower(%(text)s::text)) > 0"
     " OR (kind = 'alert' AND EXISTS (SELECT 1 FROM jsonb_each_text(value -> 'labels') l"
     " WHERE l.key NOT IN ('device', 'scope', 'statement') AND strpos(lower(l.value), lower(%(text)s::text)) > 0))"
-    " OR kind = ANY(%(kinds)s::text[]) OR state = ANY(%(states)s::text[])"
+    " OR kind = ANY(%(kinds)s::text[])"
+    f" OR CASE WHEN kind = 'alerts' AND state = 'ok' THEN '{QUIET}' ELSE state END = ANY(%(states)s::text[])"
     " OR (kind = 'alert' AND ref = ANY(%(rules)s::text[])))"
 )
 """The condition of `Search`. It leaves out the labels the page does not show (`SILENT` of
@@ -165,8 +173,11 @@ class Written:
     measurement, and never an item that only has its colour again after its row had ended."""
     kept: frozenset[str] = frozenset()
     """The keys of the items that were left out because a newer stored measurement still holds (`Item.outside`)."""
-    clocked: frozenset[str] = frozenset()
-    """The keys of `moved` whose change the clock alone made, so no event can tell it (`_clocked`)."""
+    gone: frozenset[str] = frozenset()
+    """The keys of `moved` whose item left: its row is removed."""
+    untold: frozenset[str] = frozenset()
+    """The keys of `moved` whose change no event of the item can tell: the clock alone made it (`_clocked`), or another
+    device of its name came or went (`_renumbered`)."""
 
 
 @contextmanager
@@ -211,8 +222,11 @@ def _says(row: tuple[Any, ...], item: Item) -> bool:
 
 
 def _lasts(row: tuple[Any, ...] | None, item: Item, now: datetime) -> bool:
-    """Whether the stored `row` says what `item` says and holds nearly as long."""
+    """Whether the stored `row` says what `item` says and holds nearly as long. One found outside the turn is stored
+    whenever it was measured later: the row is what a delayed older one is compared with (`_superseded`)."""
     if row is None or not _says(row, item):
+        return False
+    if item.outside and item.measured_at is not None and (row[7] is None or item.measured_at > row[7]):
         return False
     end = row[6]
     if item.colour == GREY and end == item.stale_at:  # never measured, or a measurement that has ended for good
@@ -274,6 +288,14 @@ def _clocked(row: tuple[Any, ...] | None, item: Item) -> bool:
     return item.state == OFFLINE or (row[7] is not None and item.connected_at <= row[7])
 
 
+def _renumbered(row: tuple[Any, ...] | None, item: Item) -> bool:
+    """Whether only the number of an item among those of its name changed: the event is that of the other one."""
+    if row is None:
+        return False
+    before, after = ({name: found for name, found in value.items() if name != NUMBER} for value in (row[5], item.value))
+    return bool((*row[:4], before) == (item.kind, item.ref, item.name, item.state, after))
+
+
 def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns: Collection[str]) -> Written:
     """Store the items of a writer that owns the kinds `owns` (module docstring), inside the caller's `turn`."""
     if SUMMARY in owns or any(item.kind not in owns for item in items):
@@ -286,7 +308,9 @@ def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns:
     given = {item.key: item for item in items}
     gone = [key for key, row in stored.items() if row[0] in owns and key not in given and key not in kept]
     moved = _moved(stored, items, gone, now)
-    clocked = frozenset(item.key for item in moved if _clocked(stored.get(item.key), item))
+    rows = ((item, stored.get(item.key)) for item in moved if item.key not in gone)
+    untold = frozenset(item.key for item, row in rows if _clocked(row, item) or _renumbered(row, item))
+    left = frozenset(gone)
     others = {key: row for key, row in stored.items() if key not in given and key not in gone}
     expired = [key for key, row in others.items() if row[4] != GREY and not _current(row, now)]
     puts = [item for item in items if not _lasts(stored.get(item.key), item, now)]
@@ -314,7 +338,7 @@ def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns:
         _put(connection, puts, now)
     changed = bool(gone or expired or puts)
     people = [row[0] for row in connection.execute(PEOPLE_SQL, (list(ADMIN_ROLES),)).fetchall()] if changed else []
-    return Written(changed, tuple(people), min(ends, default=None), moved, kept, clocked)
+    return Written(changed, tuple(people), min(ends, default=None), moved, kept, left, untold)
 
 
 def state_of(connection: Connection, key: str) -> str | None:

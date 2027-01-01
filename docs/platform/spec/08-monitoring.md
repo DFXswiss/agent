@@ -1704,6 +1704,7 @@ The job `ops.sources` writes one item per live source of `hub.ops_source` from t
   So a source with a missing or an old result is grey, or worse, and never green.
 - The line is as old as the result that decided it; a green line is as old as the oldest of its results.
 - A result a reporter dated ahead of the hub's clock counts from its arrival, here too.
+  One that lies in the future all the same, as after the hub's clock was set back, is grey here and on the sources page, so the line is not green.
 - A retired source loses its row with the next pass.
 - The line leads to `/platform/operations/sources`, which shows every result of the source with its values.
 
@@ -1768,9 +1769,12 @@ Wakes that follow each other closely are one pass: two passes of the count, two 
 So many devices that report at once start at most 2.5 passes a second, and a change that takes both jobs still arrives in under a second.
 
 The timed pass of the three woken jobs is the safety net of these events.
-A change it finds that no event told is stored and logged as a defect of the event path, with the job and the key of the item (`agent_hub.ops.watch`).
-It is judged when the next pass begins, so an event that was still on its way counts.
-What no event can tell is left out: the sampled data volume, the version of the hub, a renewed measurement and a state the clock alone brings.
+A change it finds is stored and logged at once with the job and the key of the item, so a restart loses no trace of it (`agent_hub.ops.watch`).
+It is logged as a defect of the event path unless an event about the same item follows within five seconds: that one was still on its way.
+An event names what it is about, a device, a source or a kind of item (`agent_hub.ops.told`), so the event of one item never excuses a lost one of another.
+Two wakes name nothing and count for every item of their job: the one of a production release and the one of an evaluation of the alert rules.
+What no event can tell is left out: the sampled data volume, the version of the hub, a renewed measurement, another number beside an equal name and a state the clock alone brings.
+An item that left is never left out for its last state, since nothing leaves by the clock.
 A device whose heartbeats were late for a while within one connection is such a case: the event is the end of the connection.
 
 How many frames a person gets follows from that:

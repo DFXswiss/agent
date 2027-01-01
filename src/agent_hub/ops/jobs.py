@@ -68,11 +68,11 @@ def _wake_at(job: str, interval: float, end: datetime | None, now: datetime) -> 
 
 def collect_items(context: Any) -> int:
     """One pass of `ops.collect`; how many items it found."""
-    WATCHES[COLLECT_JOB].begin()
+    WATCHES[COLLECT_JOB].begin(context.clock())
     with store.turn(context) as (connection, now):
         found = collect.items(connection, context.config, now)
         written = store.write(connection, found, now, owns=collect.KINDS)
-    WATCHES[COLLECT_JOB].ended(written)
+    WATCHES[COLLECT_JOB].ended(written, now)
     store.announce(written)
     _wake_at(COLLECT_JOB, COLLECT_SECONDS, written.expires_at, now)
     return len(found)
@@ -86,11 +86,11 @@ def _first_end(found: Collection[store.Item]) -> datetime | None:
 
 def store_sources(context: Any) -> int:
     """One pass of `ops.sources`; how many sources it stored an item of."""
-    WATCHES[SOURCES_JOB].begin()
+    WATCHES[SOURCES_JOB].begin(context.clock())
     with store.turn(context) as (connection, now):
         found = sources.items(connection, now)
         written = store.write(connection, found, now, owns=sources.KINDS)
-    WATCHES[SOURCES_JOB].ended(written)
+    WATCHES[SOURCES_JOB].ended(written, now)
     store.announce(written)
     _wake_at(SOURCES_JOB, SOURCES_SECONDS, _first_end(found), now)
     return len(found)
@@ -98,11 +98,11 @@ def store_sources(context: Any) -> int:
 
 def store_alerts(context: Any) -> int:
     """One pass of `ops.alerts`; how many items it stored."""
-    WATCHES[ALERTS_JOB].begin()
+    WATCHES[ALERTS_JOB].begin(context.clock())
     with store.turn(context) as (connection, now):
         found = alerts.items(connection, now)
         written = store.write(connection, found, now, owns=alerts.KINDS)
-    WATCHES[ALERTS_JOB].ended(written)
+    WATCHES[ALERTS_JOB].ended(written, now)
     store.announce(written)
     _wake_at(ALERTS_JOB, ALERTS_SECONDS, _first_end(found), now)
     return len(found)

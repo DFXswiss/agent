@@ -284,6 +284,19 @@ def test_a_figure_from_outside_the_turn_never_replaces_a_newer_one(hub: HubHarne
     assert read(hub)["items"][0]["state"] == "unknown"
 
 
+def test_a_confirmed_state_is_not_replaced_by_what_was_measured_before_it_was_confirmed(hub: HubHarness) -> None:
+    """A failure is found again eight seconds later, too early to renew the row of the collection itself; a good state
+    measured in between arrives last. The page stays red: the row knows when the failure was seen last."""
+    began = hub.clock()
+    write(hub, [item("a", RED, began, outside=True)])
+    hub.clock.advance(store.RENEW_SECONDS - 2)
+    assert write(hub, [item("a", RED, hub.clock(), outside=True)]).changed
+    between = began + timedelta(seconds=store.RENEW_SECONDS / 2)
+    assert write(hub, [item("a", GREEN, between, outside=True)]).kept == frozenset({"a"})
+    assert colours(hub) == {"a": RED}
+    assert not write(hub, [item("a", RED, hub.clock(), outside=True)]).changed  # the same measurement again
+
+
 def test_the_result_names_what_moved(hub: HubHarness) -> None:
     """What `agent_hub.ops.watch` judges: new, changed and gone items, no renewed one and none that only came back."""
 
@@ -296,6 +309,39 @@ def test_the_result_names_what_moved(hub: HubHarness) -> None:
     hub.clock.advance(61)
     assert moved(item("a", GREEN, hub.clock()), item("b", YELLOW, hub.clock(), state="warning")) == {"b"}
     assert moved(item("a", GREEN, hub.clock())) == {"b"}
+    # the last of two items of one name left: the other loses its number, which is no event of its own
+    write(hub, [item(key, GREEN, hub.clock(), name="device", value={"number": n}) for n, key in enumerate("ab", 1)])
+    written = write(hub, [item("a", GREEN, hub.clock(), name="device")])
+    assert {found.key for found in written.moved} == {"a", "b"}
+    assert (written.gone, written.untold) == ({"b"}, {"a"})
+    assert write(hub, [item("a", GREEN, hub.clock(), name="other", value={"number": 1})]).untold == frozenset()
+
+
+def test_every_item_of_one_name_is_found_by_its_number(hub: HubHarness) -> None:
+    """More devices of one name in one state than an answer lists: the page shows their numbers, and each finds its
+    item alone."""
+    now, count = hub.clock(), store.LISTED_MAX + 1
+    items = [item(f"d{n}", GREEN, now, name="device-a", value={"number": n}) for n in range(1, count + 1)]
+    items.append(item("z", GREEN, now, name=None, value={"number": 7}))
+    write(hub, items)
+
+    def keys(text: str) -> list[str]:
+        return [row["key"] for row in read(hub, search=store.Search(text))["items"]]
+
+    assert read(hub, search=store.Search("device-a"))["truncated"] is True
+    for n in (1, 50, count):
+        assert keys(f"Device-A {n}") == [f"d{n}"]
+    assert keys(str(count)) == [f"d{count}"]
+    assert keys("7") == ["d7", "z"]
+    assert keys("device-b 7") == []
+
+
+def test_the_word_for_a_quiet_evaluation_finds_no_other_state_of_it(hub: HubHarness) -> None:
+    now, search = hub.clock(), store.Search("nothing", states=[store.QUIET])
+    for state, found in (("ok", ["alerts"]), ("unknown", []), ("not_judged", [])):
+        write(hub, [item("alerts", GREEN, now, kind="alerts", state=state), item("a", GREEN, now)], owns={PROBE, "alerts"})
+        assert [row["key"] for row in read(hub, search=search)["items"]] == found, state
+        assert [row["key"] for row in read(hub, search=store.Search("nothing", states=["ok"]))["items"]] == ["a"]
 
 
 def test_a_search_selects_among_all_items_before_the_limit(hub: HubHarness) -> None:

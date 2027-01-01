@@ -663,6 +663,7 @@ def test_job_times_the_state_from_the_end_of_its_read(
     monkeypatch.setattr(backup, "read_status", slow)
     health_jobs.refresh_backup_state(job_context(tmp_path, clock))
     assert states.served(tmp_path, clock()) == Served(backup_state(gauges(), clock()), 60)
+    assert states.served(tmp_path, clock()).read_at == NOW  # what tells two reads apart is when each began
 
 
 def test_job_without_setting_reads_nothing(states: StateStore, monkeypatch: pytest.MonkeyPatch) -> None:

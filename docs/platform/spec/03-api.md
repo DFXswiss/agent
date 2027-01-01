@@ -6091,6 +6091,8 @@ The hub makes and keeps each hook's secret; it never reaches a device.
   - Answer: as `GET /v1/platform/operations` over the items that fit the search, chosen among all stored ones before `limit` cuts; `truncated` when more of them fit, `summary` stays that of all items.
     An item fits when its name, or the device or a label of an alert, holds `q` whatever its case, or when its kind, its state or its alert rule is among `kinds`, `states` and `rules`.
     The labels `device`, `scope` and `statement`, which the page does not show, do not count.
+    Items of one name carry a number (`value.number`): `q` that is this number, or the name followed by it, finds that one item.
+    The state `quiet` stands for the line `alerts` in its state `ok`, which the page says in words of its own; `ok` does not find that line.
     These are the codes whose words in the reader's language hold the text, which only the client knows; at most 200 each.
     `q` has 1 to 128 characters, no control character and not blanks alone; anything malformed is `400 request_invalid` with its pointer.
     It reads only; the text stands in the body, so no address and no log holds it (LISTS-VIEWS).
@@ -6670,7 +6672,7 @@ A refused client waits the
 - Frame: `platform_operations`
   - Data: `{}` – an item of the operations page appeared, left, changed or was measured again (ADR-4753, §4.17), to the user channel of each platform admin; the client reads `GET /v1/platform/operations` again
 - Frame: `platform_ops_sources`
-  - Data: `{}`: an operations source was registered or retired, or results were stored, also unchanged ones, or ended (ADR-4755, §4.11c), to the user channel of each person with a platform role; the page reads the list again
+  - Data: `{}`: an operations source was registered or retired, or results were stored, also unchanged ones, or ended (ADR-4755, §4.11c), to the user channel of each platform admin; the page reads the list again
 - Frame: `device_waiting`
   - Data: `{device_id, operations_waiting}`: the operations of the device that wait for their start changed (§4.5), to the browsers of each organization that lists the device and to the user channel of each person who reads the platform overview.
     Of this value and that of a list the newer `at` counts; after a reconnect the client reads its list again

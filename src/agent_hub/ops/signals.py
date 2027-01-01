@@ -14,18 +14,20 @@ from typing import Any
 
 from agent_hub import signals
 from agent_hub.jobs import wake
-from agent_hub.ops import ALERTS_JOB, COLLECT_JOB
+from agent_hub.ops import ALERTS_JOB, COLLECT_JOB, told
 
 
-def on_device(_name: str, _ids: Mapping[str, Any]) -> None:
+def on_device(_name: str, ids: Mapping[str, Any]) -> None:
     """`device.capacity`, `device.reachable`: collect the items again."""
+    told.about(COLLECT_JOB, ids["device_id"])
     wake(COLLECT_JOB)
 
 
-def on_connection(_name: str, _ids: Mapping[str, Any]) -> None:
+def on_connection(_name: str, ids: Mapping[str, Any]) -> None:
     """`device.presence`, `device.renewed`: collect the items and store the lines of the alerts again."""
-    wake(COLLECT_JOB)
-    wake(ALERTS_JOB)
+    for job in (COLLECT_JOB, ALERTS_JOB):
+        told.about(job, ids["device_id"])
+        wake(job)
 
 
 SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {

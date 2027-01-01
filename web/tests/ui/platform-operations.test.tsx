@@ -486,6 +486,9 @@ describe('the list of every item', () => {
     await pass();
     expect(w.client.of(SEARCH)).toHaveLength(2); // the live frame reads the search again
     expect(reads(w)).toHaveLength(1);
+    type('device-a · no. 1,501'); // as the page shows the number of one of several equal names
+    await pass(300);
+    expect(w.client.of(SEARCH).at(-1)!.body).toMatchObject({ q: 'device-a 1501' });
     w.client.on(SEARCH, () => answer([]));
     type('nothing like it');
     await pass(300);

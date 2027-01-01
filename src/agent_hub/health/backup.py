@@ -39,7 +39,7 @@ import os
 import re
 import stat
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -195,6 +195,9 @@ class BackupState:
     last_success_at: datetime | None
     last_dump_at: datetime | None
     generations_fit: float | None
+    read_from: datetime | None = field(default=None, compare=False)
+    """When the read it was judged by began: of two reads the one that began later saw the newer file, whichever ended
+    first."""
 
     @property
     def healthy(self) -> bool:
@@ -312,14 +315,15 @@ UNREADABLE = BackupState(UNKNOWN, (STATUS_UNREADABLE,), None, None, None)
 
 def compute(directory: Path, clock: Clock) -> tuple[datetime, BackupState]:
     """One read of the status file and the rule at the end of that read (the job `health.backup_state`, in a worker
-    thread): the time of the rule and the state. An exception of the read or the rule is a state as well,
-    `UNREADABLE`, so the job never fails for it."""
+    thread): the time of the rule and the state, which names the beginning of the read (`BackupState.read_from`). An
+    exception of the read or the rule is a state as well, `UNREADABLE`, so the job never fails for it."""
+    began = clock()
     try:
         gauges = read_status(directory)
         now = clock()
-        return now, backup_state(gauges, now)
+        return now, replace(backup_state(gauges, now), read_from=began)
     except Exception:
-        return clock(), UNREADABLE
+        return clock(), replace(UNREADABLE, read_from=began)
 
 
 @dataclass(frozen=True)
@@ -329,7 +333,7 @@ class Served:
     state: BackupState
     keep_seconds: int
     read_at: datetime | None = field(default=None, compare=False)
-    """When the read of the state ended; None while no current one is held."""
+    """When the read of the state began; None while no current one is held."""
 
 
 class StateStore:
@@ -362,7 +366,7 @@ class StateStore:
             return Served(UNREADABLE, 0)
         age = (now - entry[0]).total_seconds()
         if 0 <= age < CACHE_SECONDS:
-            return Served(entry[1], math.floor(CACHE_SECONDS - age), entry[0])
+            return Served(entry[1], math.floor(CACHE_SECONDS - age), entry[1].read_from or entry[0])
         return Served(UNREADABLE, 0)
 
 

@@ -2,8 +2,7 @@
 
 `ops.probe` (every `INTERVAL_SECONDS`): reads the public health routes of every live environment
 (`agent_hub.opssources.probe`), stores the results, turns every result whose `stale_at` has passed grey
-(`store.expire`) and tells the open pages of the people with a platform role after the commit whenever it stored or
-turned one, also a result that says the same as before (`store.announce`). No connection and no transaction is held
+(`store.expire`) and tells the open pages of the platform admins after the commit whenever it stored or turned one, also a result that says the same as before (`store.announce`). No connection and no transaction is held
 while the environments are read, so one that does not answer holds up nothing but this pass. Without a registered
 environment the pass reads nothing outside the hub.
 
@@ -44,12 +43,12 @@ def run(context: Any) -> bool:
     with transaction(context.pool) as connection:
         found = store.environments(connection)
     results = asyncio.run(probe.probe([str(source.origin) for source in found], context.clock)) if found else []
-    stored = sum(_stored(context, source, measured) for source, measured in zip(found, results, strict=True))
+    stored = [source.id for source, measured in zip(found, results, strict=True) if _stored(context, source, measured)]
     with transaction(context.pool) as connection:
-        stored += store.expire(connection, context.clock())
-        users = store.readers(connection) if stored else None
-    store.announce(users)
-    return stored > 0
+        changed = bool(store.expire(connection, context.clock()) or stored)
+        users = store.readers(connection) if changed else None
+    store.announce(users, *stored)
+    return changed
 
 
 JOBS = (Job("ops.probe", INTERVAL_SECONDS, run),)

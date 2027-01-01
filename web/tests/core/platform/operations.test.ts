@@ -16,6 +16,7 @@ import {
   kindWord,
   loadOperations,
   nextEnd,
+  numberedText,
   operationsSearch,
   parseOperations,
   stateWord,
@@ -79,7 +80,8 @@ describe('the items of the operations page', () => {
     const search = (text: string) =>
       operationsSearch(text, ['rule-a', 'rule-b'], (key) => (words[key] ?? '').toLowerCase().includes(text));
     expect(search('backup')).toEqual({ text: 'backup', kinds: ['backup'], states: ['failed'], rules: ['rule-a'] });
-    expect(search('no alert')).toEqual({ text: 'no alert', kinds: ['alerts'], states: [], rules: [] });
+    // the word of the evaluation while nothing fires, never its other states
+    expect(search('no alert')).toEqual({ text: 'no alert', kinds: [], states: ['quiet'], rules: [] });
     const request = vi.fn(async () => ANSWER);
     const context = { client: { request } } as unknown as Pick<RequestsContext, 'client'>;
     expect(await loadOperations(context, 'kind', 500, search('backup'))).toEqual(parseOperations(ANSWER, ASKED));
@@ -126,6 +128,26 @@ describe('the items of the operations page', () => {
       expect(colourAt(endless!, ASKED)).toBe('grey');
       expect(isOld(endless!, ASKED)).toBe(false);
     }
+  });
+
+  it('gives no colour and no numbers to what was measured after the answer, or never', () => {
+    const as_of = '2026-12-31T09:59:50.000Z';
+    const now = parseOperations({ ...ANSWER, as_of }, ASKED); // measured at the very moment of the answer
+    expect([now.items[0]!.colour, now.summary?.green]).toEqual(['green', 1]);
+    const future = parseOperations({ ...ANSWER, as_of: '2026-12-31T09:59:49.999Z' }, ASKED);
+    expect([future.items[0]!.colour, future.summary]).toEqual(['grey', null]);
+    const [never] = parseOperations({ ...ANSWER, items: [{ ...ITEM, measured_at: null }] }, ASKED).items;
+    expect(never!.colour).toBe('grey');
+  });
+
+  it('finds the shown number of a name as the bare one', () => {
+    const shown = (text: string) => numberedText(text, ' · no. ');
+    expect(['device-a · no. 501', 'device-a · NO. 1,234', '· no. 7'].map(shown)).toEqual([
+      'device-a 501',
+      'device-a 1234',
+      '7',
+    ]);
+    for (const text of ['device-a', 'device-a 501', 'device-a · no.', 'a · no. one']) expect(shown(text)).toBe(text);
   });
 
   it('names when the first of what is shown in a colour ends', () => {
@@ -190,6 +212,7 @@ describe('the items of the operations page', () => {
       { ...ANSWER, summary: { ...SUMMARY, [name]: -1 } },
     ]),
     ['a summary without an end', { ...ANSWER, summary: { ...SUMMARY, stale_at: null } }],
+    ['a summary without its time', { ...ANSWER, summary: { ...SUMMARY, measured_at: null } }],
     ['an item that is none', { ...ANSWER, items: ['a'] }],
     ...Object.entries({
       key: '',

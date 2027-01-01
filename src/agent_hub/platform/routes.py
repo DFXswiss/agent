@@ -65,7 +65,7 @@ from agent_hub.jobs import wake
 from agent_hub.models import candidate_rows
 from agent_hub.monitoring import capacity
 from agent_hub.notifications.rules import Notification, publish_rows_async
-from agent_hub.ops import COLLECT_JOB
+from agent_hub.ops import COLLECT_JOB, told
 from agent_hub.orgs import logs as org_logs
 from agent_hub.platform import (
     enrollments,
@@ -192,6 +192,9 @@ def user_of(principal: Any) -> UUID:
     return user
 
 
+_DEVICE_ENTRIES = ("device_certify", "device_decertify")
+
+
 @router.post("/v1/platform/log", auth="root", right="root")
 async def append_log(body: AppendRequest, context: Context, request: Request) -> dict[str, Any]:
     now = context.clock()
@@ -217,8 +220,9 @@ async def append_log(body: AppendRequest, context: Context, request: Request) ->
     orchestrator.publish_hints(list(result.hints))
     await publish_rows_async(context, result.notices)
     # last: a slow, failing or cancelled overlay delays and skips nothing above, first of all no end of a revoked key
-    if any(entry["type"] in ("device_certify", "device_decertify") for _seq, entry in result.appended):
-        await _lay_over_fleet(request, context)
+    changed = [entry["device"] for _seq, entry in result.appended if entry["type"] in _DEVICE_ENTRIES]
+    if changed:
+        await _lay_over_fleet(request, context, *changed)
     return {"head": result.head.to_json()}
 
 
@@ -461,13 +465,14 @@ async def get_fleet(
     return Response(body, media_type="application/json")
 
 
-async def _lay_over_fleet(request: Request, context: HubContext) -> None:
+async def _lay_over_fleet(request: Request, context: HubContext, *devices: object) -> None:
     """After the commit of a change of a device (an operator's, or a certification in the platform log): the stored
     answer of `GET /v1/platform/fleet` shows it at once (`fleet_store.lay`). A failure is logged and never turns the
     stored change into an error; the reads then find that the answer misses the change and serve nothing that shows the
     device until the next build has it (`fleet_store.read`). A route calls it last, after everything else that follows
     its commit: the end of revoked keys, hints, signals and notifications never wait for it. The items of the
-    operations page follow in their job, woken here (ADR-4753)."""
+    operations page follow in their job, woken here for the changed `devices` (ADR-4753)."""
+    told.about(COLLECT_JOB, *devices)
     wake(COLLECT_JOB)
     try:
         await asyncio.to_thread(fleet_store.lay, context.pool, fleet_store.copies_of(request.app.state))
@@ -489,7 +494,7 @@ async def put_device_pause(
         # after commit: the waiting sessions of the device's workgroups may go there now
         signals.emit("device.pause", device_id=device_id)
     if answer["changed"]:
-        await _lay_over_fleet(request, context)
+        await _lay_over_fleet(request, context, device_id)
     return answer
 
 
@@ -506,7 +511,7 @@ async def put_device_vm_class(
     if answer["changed"]:
         # after commit: the waiting sessions of the device's workgroups are placed by the new class
         signals.emit("device.pause", device_id=device_id)
-        await _lay_over_fleet(request, context)
+        await _lay_over_fleet(request, context, device_id)
     return answer
 
 
@@ -617,7 +622,7 @@ async def post_device_retire(
         except Exception:
             LOG.error("device retire: the hints could not be published", exc_info=True)
         signals.emit("device.retired", device_id=device_id)
-        await _lay_over_fleet(request, context)
+        await _lay_over_fleet(request, context, device_id)
     return done.answer
 
 

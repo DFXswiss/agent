@@ -31,7 +31,8 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.jobs import wake
-from agent_hub.ops import SOURCES_JOB
+from agent_hub.ops import SOURCES_JOB, told
+from agent_hub.platform.fleet import ADMIN_ROLES
 from agent_hub.stream.publish import Audience, publish
 
 HUB_ENV, LIVE_TESTS = "hub_env", "live_tests"
@@ -208,10 +209,14 @@ LISTED = (
 
 
 def _item(row: Mapping[str, Any], now: datetime, measured: Any, stale: Any, changed: datetime) -> dict[str, Any]:
-    ended = {"state": OUTDATED, "colour": GREY} if stale is not None and stale <= now else {}
+    shown: dict[str, Any] = {}
+    if stale is not None and stale <= now:
+        shown = {"state": OUTDATED, "colour": GREY}
+    elif stale is not None and stale - STALE_AFTER[row["kind"]] > now:  # it counts from the future (`put`)
+        shown = {"colour": GREY}
     return {
         **row,
-        **ended,
+        **shown,
         "measured_at": None if measured is None else format_time(measured),
         "stale_at": None if stale is None else format_time(stale),
         "changed_at": format_time(changed),
@@ -221,7 +226,8 @@ def _item(row: Mapping[str, Any], now: datetime, measured: Any, stale: Any, chan
 def listed(connection: Any, now: datetime) -> dict[str, Any]:
     """`{sources, truncated}`: the sources, live ones first, each with its stored results in the order of `EXPECTED`;
     never a token or its digest. A result whose `stale_at` has passed at `now` is answered `OUTDATED` and grey, also
-    while its row waits for `expire`; its `changed_at` stays the stored one."""
+    while its row waits for `expire`; its `changed_at` stays the stored one. One that counts from the future, as after
+    the hub's clock was set back, is grey as well: it says nothing about now."""
     rows = connection.execute(LISTED, (MAX_LISTED + 1,)).fetchall()
     sources = []
     for source, kind, name, origin, created, retired, results, measured, stale, changed in rows[:MAX_LISTED]:
@@ -241,20 +247,22 @@ def listed(connection: Any, now: datetime) -> dict[str, Any]:
 
 
 def readers(connection: Any) -> list[UUID]:
-    """Everybody who may read the list: the people with a platform role that is not revoked."""
+    """Everybody who may read the list: the platform admins, as the route checks them (`platform.fleet.ADMIN_ROLES`)."""
     rows = connection.execute(
-        "SELECT DISTINCT user_id FROM hub.platform_role WHERE revoked_seq IS NULL ORDER BY user_id"
+        "SELECT DISTINCT user_id FROM hub.platform_role WHERE role = ANY(%s) AND revoked_seq IS NULL ORDER BY user_id",
+        (list(ADMIN_ROLES),),
     ).fetchall()
     return [row[0] for row in rows]
 
 
-def announce(users: Iterable[UUID] | None) -> None:
+def announce(users: Iterable[UUID] | None, *sources: UUID) -> None:
     """Tell the open pages of these people to read the list again (after the commit); the frame names nothing. None says
     that nothing was stored: nobody is told and no job is woken. The line of a source on the operations page follows
-    from the same rows, so its job is woken with them (ADR-4753), also without anybody to tell: what its timed pass
-    finds first counts as a lost wake (`agent_hub.ops.watch`)."""
+    from the same rows, so its job is woken with them for the changed `sources` (ADR-4753), also without anybody to
+    tell: what its timed pass finds first counts as a lost wake (`agent_hub.ops.watch`)."""
     if users is None:
         return
     for user in users:
         publish(Audience("user", user), FRAME, {})
+    told.about(SOURCES_JOB, *sources)
     wake(SOURCES_JOB)

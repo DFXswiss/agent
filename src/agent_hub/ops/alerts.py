@@ -43,20 +43,16 @@ Connection = psycopg.Connection[Any]
 ALERT, EVALUATION = "alert", "alerts"
 KINDS = frozenset({ALERT, EVALUATION})
 """The kinds the job `ops.alerts` owns."""
-FIRING, OK, UNKNOWN, NOT_JUDGED = "firing", "ok", "unknown", "not_judged"
+FIRING, OK, UNKNOWN, NOT_JUDGED, NO_DATA = "firing", "ok", "unknown", "not_judged", "no_data"
 COLOURS = {"critical": RED, "warning": YELLOW}
-FIRING_SQL = (
-    "SELECT a.rule, a.labels, a.reason, a.since, a.evaluated_at, a.stale_at, coalesce(d.host_name, d.name_hint)"
-    f" FROM hub.alert_state a LEFT JOIN hub.device d ON d.id = {DEVICE_ID}"
-    " WHERE a.listed AND a.state = 'firing' ORDER BY a.rank, a.rule, a.labels"
+STATES_SQL = (
+    "SELECT a.rule, a.labels, a.listed, a.state, a.reason, a.since, a.evaluated_at, a.stale_at,"
+    " coalesce(d.host_name, d.name_hint)"
+    f" FROM hub.alert_state a LEFT JOIN hub.device d ON a.state = 'firing' AND d.id = {DEVICE_ID}"
+    " WHERE a.listed OR a.labels = '{}' ORDER BY a.rank, a.rule, a.labels"
 )
-EVALUATED_SQL = (
-    "SELECT rule, bool_or(listed AND state = 'no_data'), bool_or(listed AND state = 'firing'),"
-    " min(evaluated_at) FILTER (WHERE labels = '{}'), min(stale_at) FILTER (WHERE labels = '{}')"
-    " FROM hub.alert_state WHERE listed OR labels = '{}' GROUP BY rule"
-)
-"""Per rule whether it has a listed row without data, whether it fires, and when its own row was evaluated and ends. One
-statement, so the line of the evaluation never mixes two passes of it."""
+"""Every listed row and every rule's own one. One statement, for an evaluation may commit between two: the firing alerts
+and the line of the evaluation are of the same pass of it, so never both missing."""
 _BY_ID = {rule.id: rule for rule in rules.RULES}
 MEASURED = frozenset(rule.id for rule in rules.RULES if rule.measure is not None)
 """The rules the hub measures itself; only they can keep the line of the evaluation from being green."""
@@ -89,7 +85,8 @@ def evaluation_item(
 def items(connection: Connection, now: datetime) -> list[Item]:
     """The firing alerts and the line of the evaluation. A rule that left the catalogue is left out, as on the page of
     the rules."""
-    rows = [row for row in connection.execute(FIRING_SQL).fetchall() if row[0] in _BY_ID]
+    states = [row for row in connection.execute(STATES_SQL).fetchall() if row[0] in _BY_ID]
+    rows = [(row[0], row[1], *row[4:]) for row in states if row[2] and row[3] == FIRING]
     series = [(_key(row[0], row[1]), row) for row in rows if row[2] != rules.MORE_SERIES]
     first: dict[str, str] = {}
     for key, row in series:
@@ -105,12 +102,11 @@ def items(connection: Connection, now: datetime) -> list[Item]:
         found.append(
             Item(key, ALERT, FIRING, colour, name, rule.title, value, measured_at=evaluated_at, stale_at=stale_at)
         )
-    evaluated = [row for row in connection.execute(EVALUATED_SQL).fetchall() if row[0] in MEASURED]
-    judged = {name for name, no_data, _firing, last, _end in evaluated if last is not None and not no_data}
-    firing = bool(found) or any(row[2] for row in evaluated)
-    oldest, end = (min((row[n] for row in evaluated if row[n] is not None), default=None) for n in (3, 4))
-    newest = max((row[3] for row in evaluated if row[3] is not None), default=None)
+    own = [row for row in states if row[0] in MEASURED and not row[1]]  # the rules' own rows, which have no label
+    judged = {row[0] for row in own} - {row[0] for row in states if row[2] and row[3] == NO_DATA}
+    oldest, end = (min((row[n] for row in own), default=None) for n in (6, 7))
+    newest = max((row[6] for row in own), default=None)
     if newest is not None and newest > now:
         oldest = newest  # a rule evaluated in the future says nothing about now, however old the others are
-    line = evaluation_item(oldest, end, len(MEASURED - judged), firing, now)
+    line = evaluation_item(oldest, end, len(MEASURED - judged), bool(rows), now)
     return found if line is None else [*found, line]

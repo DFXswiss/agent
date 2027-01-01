@@ -136,7 +136,7 @@ function timeOf(value: unknown): number {
   return Number.isFinite(at) ? at : malformed();
 }
 
-function itemOf(value: unknown, offset: number): OperationsItem {
+function itemOf(value: unknown, asOf: number, offset: number): OperationsItem {
   if (
     !isRecord(value) ||
     !isText(value.key) ||
@@ -151,26 +151,30 @@ function itemOf(value: unknown, offset: number): OperationsItem {
   const { key, kind, ref, name, state } = value;
   const measuredAt = value.measured_at === null ? null : timeOf(value.measured_at);
   const staleAt = value.stale_at === null ? null : timeOf(value.stale_at) + offset;
-  // a colour without an end would hold for good
-  const colour = staleAt === null ? 'grey' : (value.colour as Colour);
+  // a colour without an end would hold for good, and one measured after the answer says nothing about now (a hub whose
+  // clock was set back; an older one sends it)
+  const colour = staleAt === null || measuredAt === null || measuredAt > asOf ? 'grey' : (value.colour as Colour);
   return { key, kind, ref, name, state, colour, value: value.value, measuredAt, staleAt };
 }
 
-function summaryOf(value: unknown, offset: number): OperationsSummary | null {
+/** The numbers; null for those of a measurement after the answer, as for an item. */
+function summaryOf(value: unknown, asOf: number, offset: number): OperationsSummary | null {
   if (value === null) return null;
   if (!isRecord(value)) return malformed();
   const { total, red, yellow, green, grey } = value;
   if (!isCount(total) || !isCount(red) || !isCount(yellow) || !isCount(green) || !isCount(grey)) return malformed();
-  return { total, red, yellow, green, grey, staleAt: timeOf(value.stale_at) + offset };
+  const staleAt = timeOf(value.stale_at) + offset;
+  return timeOf(value.measured_at) > asOf ? null : { total, red, yellow, green, grey, staleAt };
 }
 
 /** The hub's answer to a request of `askedAt` (Unix ms); a malformed one is `unavailable`. */
 export function parseOperations(body: unknown, askedAt: number): Operations {
   if (!isRecord(body) || !Array.isArray(body.items) || typeof body.truncated !== 'boolean') return malformed();
-  const offset = askedAt - timeOf(body.as_of);
+  const asOf = timeOf(body.as_of);
+  const offset = askedAt - asOf;
   return {
-    summary: summaryOf(body.summary, offset),
-    items: body.items.map((item: unknown) => itemOf(item, offset)),
+    summary: summaryOf(body.summary, asOf, offset),
+    items: body.items.map((item: unknown) => itemOf(item, asOf, offset)),
     truncated: body.truncated,
   };
 }
@@ -183,18 +187,27 @@ export interface OperationsSearch {
   readonly rules: readonly string[];
 }
 
+/** `text` as the hub finds a numbered name: one that ends with what the page shows of the number (`mark` and the number,
+ *  "device-a · no. 1,234") becomes the name and its bare number ("device-a 1234"); every other text stays. */
+export function numberedText(text: string, mark: string): string {
+  const at = text.toLowerCase().lastIndexOf(mark.trim().toLowerCase());
+  if (at < 0) return text;
+  const number = text.slice(at + mark.trim().length);
+  return /^[\d\s.,'’]*\d\s*$/.test(number) ? `${text.slice(0, at)} ${number.replace(/\D/g, '')}`.trim() : text;
+}
+
 /** The search for `text`: `says` tells whether the page's word of a text key holds it, `rules` are the alert rules the
- *  page has names for. The evaluation of the rules has a word of its own while nothing fires. */
+ *  page has names for. `quiet` is the hub's search word for the evaluation of the rules while nothing fires, which has a
+ *  word of its own on the page. */
 export function operationsSearch(
   text: string,
   rules: readonly string[],
   says: (key: string) => boolean,
 ): OperationsSearch {
-  const quiet = says('platform-operations.state.quiet');
   return {
     text,
-    kinds: KINDS.filter((kind) => says(`platform-operations.kind.${kind}`) || (quiet && kind === 'alerts')),
-    states: STATES.filter((state) => says(`platform-operations.state.${state}`)),
+    kinds: KINDS.filter((kind) => says(`platform-operations.kind.${kind}`)),
+    states: [...STATES, 'quiet'].filter((state) => says(`platform-operations.state.${state}`)),
     rules: rules.filter((rule) => says(`platform-alerts.rule.${rule}`)),
   };
 }

@@ -141,7 +141,8 @@ def volume_item(directory: Path | None, now: datetime) -> Item:
 
 def backup_item(directory: Path | None, now: datetime) -> Item:
     """The daily backup as `GET /v1/health/backup` judges it, with the time of the last good one. It is measured when
-    its status file was read, and holds as long as that route serves the read."""
+    the read of its status file began, so of two reads the later begun one counts, however long the other took; it
+    holds from there as long as that route serves a read."""
     if directory is None:
         return not_measured("backup")
     served = backup.STATES.served(directory, now)
