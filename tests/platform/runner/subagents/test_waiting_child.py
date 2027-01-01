@@ -23,7 +23,7 @@ from agent_runner.terminal import attached
 from ..reconcile.rig import Rig
 from ..sessions.kit import PLATFORM
 from ..settle import until
-from .kit import SKit, run
+from .kit import SKit, knows_retry, run
 from .test_restart import instructed
 from .test_turns import controls, failed_at, full_child, guest, result, settle_turn, setup, turn_ends
 
@@ -217,6 +217,7 @@ def test_a_suspended_child_whose_order_waits_takes_an_instruction_once_it_names_
 
     async def body(env: Any) -> None:
         found = await setup(env)
+        await knows_retry(found)
         found.controller.idle_seconds = 60
         parent, child, _first = await full_child(found)
         await turn_ends(found, child)
@@ -266,6 +267,7 @@ def test_a_child_without_a_credential_names_no_next_try(
 
     async def body(env: Any) -> None:
         found = await setup(env)
+        await knows_retry(found)
         scene = Scene(found)
         parent, child, _first = await full_child(found)
         await scene.created(child, 0)
