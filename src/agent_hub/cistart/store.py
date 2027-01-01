@@ -277,7 +277,8 @@ it."""
 OPEN_HEAD = (
     "SELECT wg_id FROM hub.ci_start WHERE org_id = %s AND repo = %s AND number = %s AND head_sha = %s"
     " AND state = 'open' AND created_at > %s AND actor_id IS NOT NULL AND NOT rerun AND (past_review OR NOT %s)"
-    " AND (%s OR NOT (past_review OR by_admin) OR (by_admin AND wg_id = %s)) LIMIT 1"
+    " AND (%s OR NOT (past_review OR by_admin) OR (by_admin AND NOT past_review AND wg_id = %s))"
+    " LIMIT 1"
 )
 """The workgroup of a member's open start of the head, which makes another one a duplicate, also from another workgroup
 the pull request is linked to: one head is started once; the hub's own start is none, since it starts
@@ -287,7 +288,8 @@ workgroup that passes over nothing (the parameter before the last false) one the
 either: it may wait for an hour, and the hub took this one before (module docstring, "A start of a member beside them").
 The last parameter is NULL but for the start an admin gives in the workgroup they name while no creation is known
 (`_borne`), where it is that workgroup: a start given there by the role alone is its repetition and a duplicate, and one
-of another workgroup is none, since that one may be in a workgroup that does not bear the checks."""
+of another workgroup is none, since that one may be in a workgroup that does not bear the checks. One past the review
+rule is no repetition of an ordinary start, there as everywhere: it orders its own checks and may wait for an hour."""
 OPEN_RERUN = (
     "SELECT wg_id FROM hub.ci_start WHERE org_id = %s AND repo = %s AND number = %s AND head_sha = %s"
     " AND state = 'open' AND created_at > %s AND rerun AND checks && %s::text[] AND wg_id = %s"

@@ -525,6 +525,33 @@ def test_an_admin_names_the_workgroup_while_the_hub_knows_no_creation(checkpoint
     assert ask(checkpoints, scene.admin, 553, repo=OUTSIDE) == _refusal("other_workgroup", wg_id=elsewhere)
 
 
+def test_a_named_start_past_the_review_rule_is_no_repetition_of_the_ordinary_one(checkpoints: Checkpoints) -> None:
+    """Review 2 of #5342 at `92353989`: the admin names the workgroup past the review rule for one check, and the Review
+    1 passes while that start is open. The ordinary start of another check in the same workgroup was a duplicate for an
+    hour, since the comparison of the named workgroup took the start past the rule for its repetition; develop takes it.
+    The repetition of the ordinary start stays a duplicate."""
+    desk, scene = checkpoints.outbox.desk, checkpoints.scene
+    row = outside(checkpoints, 554)
+    desk.execute("UPDATE hub.pull_record_pull SET wg_id = %s WHERE id = %s", _elsewhere(checkpoints), row)
+    status, past = ask(checkpoints, scene.admin, 554, repo=OUTSIDE, checks=["ci"], past_review=True)
+    assert (status, past["past_review"]) == (200, True), past
+    [(task,)] = desk.rows("SELECT task_id::text FROM hub.pull_record_pull WHERE id = %s", row)
+    [(session,)] = desk.rows("SELECT id::text FROM hub.session WHERE task_id = %s LIMIT 1", task)
+    desk.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id, at,"
+        " run, passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, %s, 'review', %s, %s, %s, %s, 1, 1,"
+        " ARRAY['model-one'], 0, 0, 0)",
+        *(new_id(), str(scene.org), str(scene.wg), row, 554, HEAD, session, task, checkpoints.outbox.hub.clock()),
+    )
+    status, made = ask(checkpoints, scene.admin, 554, repo=OUTSIDE, checks=["lint"])
+    assert (status, made["past_review"]) == (200, False), made
+    assert desk.rows("SELECT past_review, by_admin FROM hub.ci_start ORDER BY created_at") == [
+        (True, True),
+        (False, True),
+    ]
+    assert ask(checkpoints, scene.admin, 554, repo=OUTSIDE, checks=["lint"]) == _duplicate(checkpoints)
+
+
 @pytest.mark.parametrize("reason", ["other_workgroup", "not_from_session"])
 def test_the_controller_refuses_a_start_whose_workgroup_does_not_bear_the_checks(
     checkpoints: Checkpoints, reason: str
