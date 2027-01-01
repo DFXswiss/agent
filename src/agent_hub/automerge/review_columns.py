@@ -30,7 +30,9 @@ of the two heads, so a later rejection withdraws it at once. The coordinator rea
 
 Apart from these two only a review of exactly the head counts, and nothing stands for a missing Review 2:
 `one_review_authors` waives no Review 2 for a merge (ADR-1153, `agent_hub.automerge.conditions`), and none for
-the approval of a fork's held runs (`prflow.facts.fork_approval_allowed`).
+the approval of a fork's held runs (`prflow.facts.fork_approval_allowed`). One kind of head owes no review at all: one
+whose whole change is result rows of test runs (`agent_hub.pulls.result_rows`, the kept fact of its build), which
+`reviews_of` answers as reviewed unless a record of the head names a defect (`conditions.without_review`).
 
 The same records confirm the auto-merge class (`_CLASS1`, `_CLASS2`, `confirmed_class`;
 docs/platform/pull-request-records.md, "With the record deciding"): while the switch is on no review comment is
@@ -67,7 +69,7 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
-from agent_hub.automerge.conditions import Facts
+from agent_hub.automerge.conditions import Facts, without_review
 from agent_hub.automerge.rules import draft_hold
 from agent_hub.features import RECORDS_DECIDE
 from agent_hub.records.lists import AUTOMERGE_CLASSES, DECIDING
@@ -309,7 +311,8 @@ def released(held_at: object, columns: Sequence[Any] | None) -> bool:
 def reviews_of(facts: Facts, columns: Sequence[Any]) -> Facts:
     """`facts` with Review 1 and Review 2 taken from the review columns (`words`), the class the build owes confirmed
     by the same records (`confirmed_class`) and a person's draft hold ended by the Review 1 record of exactly the head
-    (`released`): the record decides, not the comment the build read."""
+    (`released`): the record decides, not the comment the build read. A head whose whole change is result rows is
+    owed no record (`conditions.without_review`)."""
     first, second = words(columns)
     found = replace(facts, review1=first, review2=second)
     confirmed = confirmed_class(facts.class_owed, columns)
@@ -317,4 +320,5 @@ def reviews_of(facts: Facts, columns: Sequence[Any]) -> Facts:
         found = replace(found, change_class=confirmed, class_check=None)
     if facts.draft_hold == "held" and released(facts.draft_held_at, columns):
         found = replace(found, draft_hold="none")
-    return found
+    # a head of result rows alone needs no review: no record is owed, one that names a defect still holds
+    return without_review(found)
