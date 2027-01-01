@@ -2164,6 +2164,8 @@ the hub's textfile reports it per device (`agent_hub_device_start_failures`, ale
 (9) **Its runner is not delayed while another device delivers** (`agent_hub.scheduler.delivery`): a device on which at
 least three prompts wait longer than 10 seconds for their delivery is no candidate of a new session while a device that
 passed the points before has fewer than three; when every such device has that many, all stay eligible.
+The same holds for a device whose reports run more than 5 minutes behind: the hub time less the device time of the newest transition it reported for one of its open sessions, as the watchdog reads it, within the last 20 minutes.
+A start on such a device waits although no prompt does, since the device creates the session in its VM only once the hub took the report of the VM.
 A move, a child, a placed test run and a placed work VM are tested for their room only after the order, so there such a
 device comes after every other one instead: it still takes the work when no other device has the room for it.
 A move that only evens out idle work (ADR-1452) never goes to such a device.

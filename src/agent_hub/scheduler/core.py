@@ -82,8 +82,9 @@ that fails one point is no candidate, whatever its score:
    one instead (`failing_last`, ADR-4588): it still takes the work when no other device has the room for it.
 9. **no delayed runner while another device delivers** (`agent_hub.scheduler.delivery`): a device on which at least
    `delivery.DELAYED_THRESHOLD` prompts wait longer than `delivery.SLOW_SECONDS` for their delivery
-   (`Candidate.prompts_waiting`, measured by the hub, never reported) is no candidate of a new session (`choose`) while
-   at least one device that passed the points above has fewer; when every such device is delayed, all stay eligible, so
+   (`Candidate.prompts_waiting`, measured by the hub, never reported), or whose reports run more than
+   `delivery.BEHIND_SECONDS` behind (`Candidate.reports_behind`), is no candidate of a new session (`choose`) while
+   at least one device that passed the points above is not delayed; when every such device is delayed, all stay eligible, so
    a workgroup with one device is never stopped by it. The load score does not show it: the runner is one process, so
    the machine can be free while the runner is at its limit. The targets of ADR-631 (a move, a child), a placed test
    run and a placed work VM are tested for their room only after the order, so there such a device comes after every
@@ -144,7 +145,7 @@ from uuid import UUID
 from agent_hub.agents.combinations import CLAUDE_CODE
 from agent_hub.device.runner_version import BELOW_MINIMUM_VERSION
 from agent_hub.scheduler import counters, diskroom, occupancy, sessionroom
-from agent_hub.scheduler.delivery import DELAYED_THRESHOLD
+from agent_hub.scheduler.delivery import BEHIND_SECONDS, DELAYED_THRESHOLD
 from agent_hub.scheduler.health import FAILING_THRESHOLD
 from agent_hub.vm_size import SIZES, SOLD, disk_gib
 
@@ -636,6 +637,8 @@ class Candidate:
     """Start failures on the device in the window of `agent_hub.scheduler.health` (point 8)."""
     prompts_waiting: int = 0
     """Prompts that wait too long for their delivery on the device (`agent_hub.scheduler.delivery`, point 9)."""
+    reports_behind: float = 0.0
+    """The seconds the reports of the device run behind, 0 up to `delivery.BEHIND_SECONDS` (point 9)."""
     runs_model: bool = True
     """False for a device that has not announced `task.model` while the task's model is chosen (point 3)."""
     below_minimum: bool = False
@@ -814,8 +817,16 @@ def _absent(item: Candidate) -> str | None:
 
 
 def delayed(item: Candidate) -> bool:
-    """Too many prompts wait for their delivery on the device (module docstring, point 9)."""
-    return item.prompts_waiting >= DELAYED_THRESHOLD
+    """Too many prompts wait for their delivery on the device, or its reports run behind (module docstring, point 9)."""
+    return item.prompts_waiting >= DELAYED_THRESHOLD or item.reports_behind > BEHIND_SECONDS
+
+
+def _delay(item: Candidate) -> str:
+    """The reason of a delayed device in the placement log: its late prompts, else the seconds its reports run
+    behind."""
+    if item.prompts_waiting >= DELAYED_THRESHOLD:
+        return f"delayed({item.prompts_waiting})"
+    return f"behind({item.reports_behind:.0f}s)"
 
 
 def judge(
@@ -1049,7 +1060,7 @@ def _reason_among(items: list[Candidate], now: datetime) -> str:
 
 
 def _delivering(judged: Judged) -> Judged:
-    """`judged` for a new session (point 9): without the delayed devices, each named `delayed(<n>)`, while another
+    """`judged` for a new session (point 9): without the delayed devices, each named with its `_delay`, while another
     eligible one is not delayed. The others are weighed and ordered among themselves (`order`), so a device left out
     decides neither their weights nor whose turn it is."""
     late = [item for _score, item, _fit in judged.eligible if delayed(item)]
@@ -1059,7 +1070,7 @@ def _delivering(judged: Judged) -> Judged:
     weights = occupancy.weights({row[1].device_id: row[1].cores for row in kept})
     return Judged(
         tuple(order(kept, weights, strain=True)),
-        (*judged.not_eligible, *((item, f"delayed({item.prompts_waiting})") for item in late)),
+        (*judged.not_eligible, *((item, _delay(item)) for item in late)),
         weights,
     )
 
