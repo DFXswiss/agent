@@ -12,7 +12,7 @@
   "loading": "Alarme werden geladen…",
   "failed": "Die Alarme konnten nicht geladen werden: {reason}",
   "empty": "Der Hub hat die Alarmregeln noch nicht geprüft.",
-  "since": "seit {time}",
+  "since": "Geändert {time}",
   "about": "{name}: {value}",
   "device.unnamed": "Gerät ohne lesbaren Namen",
   "state.firing": "Alarm",

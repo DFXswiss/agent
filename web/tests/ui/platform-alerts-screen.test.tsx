@@ -104,7 +104,11 @@ describe('the page of the alert rules', () => {
     // a device by its name, never by its ID
     expect(within(firing!).getByTestId('platform-alerts.about')).toHaveTextContent(/^device-a$/);
     expect(document.body.textContent).not.toContain(DEVICE);
-    expect(within(firing!).getByTestId('platform-alerts.since')).toHaveTextContent(/^since .*\d\d:\d\d/);
+    // how long ago the state began, and the exact time on demand
+    const since = within(firing!).getByTestId('platform-alerts.since');
+    expect(since).toHaveTextContent(/^Changed 1 hr\.? ago$/);
+    fireEvent.click(within(since).getByTestId('platform-alerts.since.time.toggle'));
+    expect(within(since).getByTestId('platform-alerts.since.time.exact')).toHaveTextContent(/\d\d:\d\d/);
     expect(within(hook!).getByTestId('platform-alerts.about')).toHaveTextContent(
       /^Webhook: app:1 · Reason: failing · plain$/,
     );
