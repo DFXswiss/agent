@@ -10,6 +10,7 @@ readings are kept with the record (`subscription_quota`), those of its primary o
 
 - `subscription_meta(identity)`: the `subscription_meta` object, with the provider family of the record's kind
   (`provider_of`; no statement of its own).
+- `device_row(identity)`: that object with the record's signature, a row of `GET /v1/device/subscriptions`.
 - `answer(identity)`: the body of `GET /v1/subscriptions/{id}` and `GET /v1/device/subscriptions/{id}`.
 - `own(connection, record_id, user)`: the caller's record, `404 not_found` for anything else (the existence of
   another person's record does not leak).
@@ -66,7 +67,7 @@ from agent_hub.credentials.records import (
     load_identity,
     record_json,
 )
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.db import kept
 from agent_hub.errors import HubError
 from agent_hub.events import ordered
@@ -102,6 +103,12 @@ def subscription_meta(identity: Identity) -> dict[str, Any]:
         "created_at": format_time(identity.created_at),
         "updated_at": format_time(identity.updated_at),
     }
+
+
+def device_row(identity: Identity) -> dict[str, Any]:
+    """A row of a device's list: the `subscription_meta` object with the record's signature, which tells the device
+    that it holds exactly this login, also one stored again at the same version, without reading the record."""
+    return {**subscription_meta(identity), "sig": b64u_encode(identity.sig)}
 
 
 def answer(identity: Identity) -> dict[str, Any]:

@@ -7064,7 +7064,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
   - Request → Response: `{owner_id,record,expected_version,request_id}` → `{version}`; user records only (a company record is written by an admin, `403 forbidden`)
 - Endpoint: `GET /v1/device/subscriptions`
   - Right: eligible for the user's `CK`
-  - Request → Response: `?owner_id=&kind=` → `{subscriptions:[{id,provider,owner_id,primary,version,epoch,created_at,updated_at}]}`: every record of the owner of `kind`, `claude_subscription` without one; clears the device's notice of `(owner, kind)`; `404` otherwise (KOR-69).
+  - Request → Response: `?owner_id=&kind=` → `{subscriptions:[{id,provider,owner_id,primary,version,epoch,created_at,updated_at,sig}]}`: every record of the owner of `kind`, `claude_subscription` without one, `sig` the signature of the stored record; clears the device's notice of `(owner, kind)`; `404` otherwise (KOR-69).
     `kind=openai_subscription` lists the owner's ChatGPT subscriptions, the primary one included (ADR-1882 as amended on 2026-12-24 for an organization, on 2026-12-27 for a person); another kind is `400 request_invalid`
 - Endpoint: `GET /v1/device/subscription-addresses` **(ADR-1892 §6d)**
   - Right: the device that measures the owner now; any other device `404 not_found`

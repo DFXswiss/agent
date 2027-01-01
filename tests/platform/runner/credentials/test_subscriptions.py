@@ -2734,10 +2734,11 @@ def _asked(env: Env, record: str) -> int:
 
 @EVERY_KIND
 def test_a_notice_finds_a_further_login_stored_again_at_its_version(store_dsn: str, kind: str) -> None:
-    """The list names the version alone, which did not change: only the notice makes the device read the record,
-    once."""
+    """The list of an older hub names the version alone, which did not change: only the notice makes the device read
+    the record, once."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
+        hub.signatures = False
         await env.add_ck()
         record = uuid7()
         _offer(hub, record, kind, 1, at=0, primary=False)
@@ -2755,6 +2756,48 @@ def test_a_notice_finds_a_further_login_stored_again_at_its_version(store_dsn: s
 
 
 @EVERY_KIND
+def test_a_list_with_signatures_finds_a_login_stored_again_without_a_notice(store_dsn: str, kind: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+        _offer(hub, record, kind, 1, at=0, primary=False)
+        assert await _read(env, record, kind, primary=False) == 1
+        _offer(hub, record, kind, 1, at=10, primary=False)
+        present, asked = (record, 1, hub.served[record].record["sig"]), _asked(env, record)
+        for _list in range(2):
+            assert await subscriptions.sync_owner(env.context, ALICE, kind)
+            assert (await _stands(env, present, primary=False), _asked(env, record)) == (True, asked + 1)
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+@pytest.mark.parametrize("signatures", [True, False], ids=["signed", "older-hub"])
+def test_a_notice_reads_only_the_record_that_changed(store_dsn: str, kind: str, signatures: bool) -> None:
+    """One of an owner's records changes: the notice names the owner alone, and the signatures of the list tell which
+    records this device holds already. Towards an older hub every one is read, as before."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        hub.signatures = signatures
+        await env.add_ck()
+        records = [uuid7() for _ in range(4)]
+        for record in records:
+            _offer(hub, record, kind, 1, at=0, primary=False)
+        assert await subscriptions.sync_owner(env.context, ALICE, kind)
+        before = [_asked(env, record) for record in records]
+        _offer(hub, records[2], kind, 2, at=10, primary=False)
+        subscriptions.noticed(env.context, ALICE)
+        for _list in range(2):
+            assert await subscriptions.sync_owner(env.context, ALICE, kind)
+            read = [_asked(env, record) - count for record, count in zip(records, before, strict=True)]
+            assert read == ([0, 0, 1, 0] if signatures else [1, 1, 1, 1])
+        assert await _held(env, records[2], kind, primary=False) == 2
+        assert not cache.owed(env.context).keys() & {(record, kind) for record in records}
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
 def test_what_a_notice_owes_is_repeated_only_while_the_hub_cannot_answer(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
@@ -2766,6 +2809,7 @@ def test_what_a_notice_owes_is_repeated_only_while_the_hub_cannot_answer(
             tried.append(record_id)
             raise answers.pop(0)
 
+        hub.signatures = False  # the version alone: the record this device holds is owed a read
         await env.add_ck()
         record = uuid7()
         _offer(hub, record, kind, 1, at=0, primary=False)
