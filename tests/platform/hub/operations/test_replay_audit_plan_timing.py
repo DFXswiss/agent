@@ -52,7 +52,8 @@ _SEED = """
 INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, target_kind, target_id, detail, prev_hash,
   hash)
 SELECT s.base + k, date_trunc('milliseconds', now() - make_interval(secs => %(n)s - k)), 'hub',
-  CASE WHEN k = 1 THEN 'operation.rejected' ELSE 'operation.transition' END, 'ok', %(org)s::uuid, %(task)s::uuid, 'operation', coalesce(%(target)s, %(task)s || '-' || (k / 4)),
+  CASE WHEN k = 1 THEN 'operation.rejected' ELSE 'operation.transition' END, 'ok',
+  %(org)s::uuid, %(task)s::uuid, 'operation', coalesce(%(target)s, %(task)s || '-' || (k / 4)),
   CASE WHEN k = 1 THEN jsonb_build_object('local_check', %(check)s::text) ELSE '{}'::jsonb END,
   md5(%(task)s || 'p' || k || '-' || s.base) || md5(%(task)s || 'q' || k || '-' || s.base),
   md5(%(task)s || 'h' || k || '-' || s.base) || md5(%(task)s || 'j' || k || '-' || s.base)
