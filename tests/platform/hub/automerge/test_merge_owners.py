@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -25,7 +26,7 @@ import psycopg
 import pytest
 
 import agent_hub
-from agent_hub.audit import chain
+from agent_hub.audit import chain, readwait
 from agent_hub.automerge import conditions, hubdecide, owners, store, unlinked
 from agent_hub.automerge.conditions import Conditions, Facts, first_missing
 from agent_hub.crypto.ids import uuid7
@@ -58,6 +59,8 @@ from tests.platform.hub.automerge.test_selfmerge import (
 )
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch import scene
+from tests.platform.hub.core.test_read_log_wait import audit_lock_held, waiting_rows
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.merging.support import Engine, ask, grant
 from tests.platform.hub.operations.test_readying_register import CLEAN, EveryOrg, Fixed
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
@@ -1495,6 +1498,49 @@ def test_the_route_orders_counts_and_bounds_the_owners_of_its_organization(
     )
     assert put(checkpoints, third, True) == (400, {"error": "params_invalid", "detail": {"pointers": [""]}})
     assert len(shown(put(checkpoints, first, False))) == owners.OWNERS_MAX  # a stored one changes at the bound as well
+
+
+def test_two_first_saves_at_the_bound_store_one_owner(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any]
+) -> None:
+    """Review 2 of #5144, to-do 27: one place is left, and two admins each save another new person at the same moment.
+    Both saves wait for the lock of the organization's new rows (`owners._NEW`), so the one that gets it second counts
+    the other's row: one is stored and one is refused. Without that lock neither would wait here, and both could count
+    before the other's commit."""
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    hub_pool = checkpoints.outbox.hub.pool
+    role = "UPDATE hub.org_member SET role = 'admin' WHERE org_id = %s AND principal_id = %s"
+    owner_role.execute(role, (desk.org, scene_.reader.id))
+    owner_role.execute(FILLED, (desk.org, desk.hub.clock() - timedelta(hours=1), owners.OWNERS_MAX - 1))
+    with ThreadPoolExecutor(2) as callers:
+        with hub_pool.connection() as connection, connection.transaction():
+            connection.execute(owners._NEW, (str(desk.org),))
+            saves = [
+                callers.submit(put, checkpoints, person.id, True, person) for person in (scene_.admin, scene_.reader)
+            ]
+            until_waiting(hub_pool, 2, what="a first save")
+        answers = [save.result(timeout=10) for save in saves]
+    assert sorted(status for status, _body in answers) == [200, 400]
+    assert (400, {"error": "params_invalid", "detail": {"pointers": [""]}}) in answers
+    counted = "SELECT count(*) FROM hub.org_merge_owner WHERE org_id = %s"
+    assert desk.rows(counted, desk.org) == [(owners.OWNERS_MAX,)]
+
+
+def test_a_save_never_waits_for_the_audit_lock(checkpoints: Checkpoints) -> None:
+    """Review 2 of #5144, to-do 27: while another transaction holds the lock of the audit chain, both saves answer and
+    their audit rows are committed with them, waiting for their place (`readwait.record`); the next pass appends them
+    in the order of the saves."""
+    desk, person = checkpoints.outbox.desk, checkpoints.scene.admin.id
+    hub_pool = checkpoints.outbox.hub.pool
+    chained = "SELECT detail ->> 'before_merges', detail ->> 'merges' FROM hub.audit WHERE action = %s ORDER BY seq"
+    with ThreadPoolExecutor(1) as caller, audit_lock_held(hub_pool):
+        for merges in (True, False):
+            status, body = caller.submit(put, checkpoints, person, merges).result(timeout=10)
+            assert (status, [row["merges"] for row in body["owners"]]) == (200, [merges])
+        waits = [(action, seq) for _ident, action, seq in waiting_rows(hub_pool) if action == owners.AUDIT]
+        assert (waits, desk.rows(chained, owners.AUDIT)) == ([(owners.AUDIT, None)] * 2, [])
+    readwait.chain(hub_pool)
+    assert desk.rows(chained, owners.AUDIT) == [("false", "true"), ("true", "false")]
 
 
 def test_a_change_of_the_owners_decides_what_waited_again_at_once(

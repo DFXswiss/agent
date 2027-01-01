@@ -1540,7 +1540,10 @@ a claim on the VM (`vm/claims.py`; a session start waits for it at most 30 s, §
    - an instruction it gave (`subagent.instruct`) is `accepted` or `executing`.
 
    The hub does not name a child to which an open instruction is routed, nor one whose own turn is continued later for the same reasons.
+   It does not name a child either while the child's device reports a job running in one of its work VMs.
    The device likewise keeps a child with an open prompt or a continuation of its own, whatever its parent does.
+   It also keeps every resting child, whatever the hub says, while a job the child started runs, or any job runs in a work VM the child's end would delete: its session VM, and the task VM when no other session of the task is active (ADR-093 addendum PR-5102).
+   It asks those work VMs in `rests` and again in `release`, directly before the end; no answer within 5 s and an unreadable answer count as a running job, and the next pass of task `vm-pool` tries again.
    The device still keeps a named child while an instruction is listed for it or being handed over, and for every reason above that it sees itself.
    Without the field - an older hub, no device state yet - such a child holds the VM as before.
    A resting child does not keep the VM

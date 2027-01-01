@@ -68,7 +68,7 @@
   "charts.about": "What “{title}” shows",
   "github.title": "GitHub quota",
   "github.info.title": "Free GitHub quota",
-  "github.info": "How much of all GitHub requests of this hour is still free now: what every GitHub access of the platform has left together, measured against their common limit. An access is usable while the platform sends requests through it and does not hold them back for the quota; an access whose level GitHub does not report at the moment is not counted.",
+  "github.info": "The free shares of all GitHub accesses of the platform multiplied with each other: with 50% and 80% free on two of them, it is 40%. Every access counts alike, whatever its limit; once one is used up, it is 0%. An access is usable while the platform sends requests through it and does not hold them back for the quota; an access whose level GitHub does not report at the moment is not counted.",
   "github.chart": "Free GitHub quota over time",
   "github.note": "The share of the hourly GitHub requests that is left, per App installation and account. Every point is the lowest level of its step: 0% means the quota was used up. A gap means that no request reported the level in that time. Held back are the requests the platform let wait for the quota.",
   "github.now": "{percent} free",
