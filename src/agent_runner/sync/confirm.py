@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 
@@ -55,6 +56,9 @@ class _Waiting:
     answered: asyncio.Event = field(default_factory=asyncio.Event)
     outcome: str | None = None
     """`CONFIRMED`, or the state the hub ended the session in (`WITHDRAWN` when it named none); None: no answer."""
+    looked: float = 0.0
+    """When the start began to wait, got an answer to its push or last saw a device state: only a read that began later
+    tells it something new (`Confirmations._read`)."""
 
 
 class Confirmations:
@@ -72,15 +76,19 @@ class Confirmations:
         self._ahead = ahead
         self.ask_s = ask_s
         self._waiting: dict[str, _Waiting] = {}
+        self._reading = asyncio.Lock()
+        self._last: tuple[float, Mapping[str, object] | None] | None = None
+        """When the newest read of the device state began, and its answer (None: the hub did not answer)."""
 
     def expect(self, session_id: str) -> None:
         """Before the transition is written: its answer may come before `outcome` is called."""
-        self._waiting.setdefault(session_id, _Waiting())
+        self._waiting.setdefault(session_id, _Waiting(looked=time.monotonic()))
 
     def ask(self, session_id: str) -> None:
         """For a start a restart of the daemon cut off after its `vm_ready` was written (`Starter.take_up`): the hub may
         have answered the daemon before, so `outcome` reads the device state at once."""
         self.expect(session_id)
+        self._waiting[session_id].looked = time.monotonic()
         self._waiting[session_id].answered.set()
 
     def drop(self, session_id: str) -> None:
@@ -96,6 +104,7 @@ class Confirmations:
             waiting.outcome = CONFIRMED
         elif status == "rejected":
             waiting.outcome = _outcome(hub_state)
+        waiting.looked = time.monotonic()
         waiting.answered.set()
 
     async def outcome(self, session_id: str) -> str:
@@ -127,9 +136,10 @@ class Confirmations:
 
     async def _listed(self, session_id: str) -> str | None:
         """What the device state says of the session; None while it says nothing yet or the hub does not answer."""
-        try:
-            state = await self._state()
-        except (HubRefusal, HubTransportError):
+        waiting = self._waiting[session_id]
+        state = await self._read(waiting.looked)
+        waiting.looked = time.monotonic()
+        if state is None:
             return None
         sessions = state.get("sessions")
         if state.get("state") != "active" or not isinstance(sessions, list):
@@ -139,3 +149,17 @@ class Confirmations:
                 found = item.get("state")
                 return None if found in BEFORE else _outcome(found)
         return WITHDRAWN
+
+    async def _read(self, since: float) -> Mapping[str, object] | None:
+        """A device state read after `since`, None when the hub did not answer: the newest read when it began after it,
+        else a new one, one at a time. The starts share the reads, because the state lists every session of the device
+        and is one of the hub's most expensive answers: when each start read its own every `ASK_S`, a device with
+        thirty waiting starts asked three times a second."""
+        async with self._reading:
+            if self._last is None or self._last[0] <= since:
+                began = time.monotonic()
+                try:
+                    self._last = began, await self._state()
+                except (HubRefusal, HubTransportError):
+                    self._last = began, None
+            return self._last[1]

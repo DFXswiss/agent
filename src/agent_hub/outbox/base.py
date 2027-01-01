@@ -83,6 +83,12 @@ class SavepointsFirst(Exception):
     again with a savepoint per item (`process(..., bare=False)`), which rejects exactly that item."""
 
 
+class TurnFirst(Exception):
+    """A push without a turn (`process(..., turn=False)`) has a refused item, whose audit row needs the audit lock, and
+    another transaction holds that lock. Waiting here would hold a worker thread and a connection, so the part is rolled
+    back, and the push gives both back and goes on with that part in its turn (`agent_hub.outbox.copies`)."""
+
+
 @dataclass
 class PushContext:
     """What every item of one push shares: the transaction, the device, the receive time and the device's view."""
@@ -141,6 +147,9 @@ class PushContext:
     """Whether the part runs its items without a savepoint each (`agent_hub.outbox.process`, rule 3): a savepoint costs
     two statements per item while the part holds the audit lock the pushes of all devices wait for, and it is needed
     only for an item that is refused, which ends such a part (`SavepointsFirst`)."""
+    turn: bool = True
+    """Whether the part may wait for the audit lock: its push has its turn (`agent_hub.audit.turns`). One without takes
+    the lock only without waiting (`before_refusal`)."""
     _device_row: DeviceRow | None = None
     _device_read: bool = False
 
@@ -156,13 +165,26 @@ class PushContext:
     def behind_shared_row(self) -> None:
         """What comes next may wait for the audit lock, which a part must not do while it holds a shared row. So the
         part takes the lock here without waiting, or has it already from an earlier item, and goes on; only while
-        another transaction holds it the part ends and runs again with the lock first (`AuditFirst`)."""
-        if self.shared and not self.audited:
-            try:
-                try_audit_lock(self.connection)
-            except AuditHeld as held:
-                raise AuditFirst from held
-            self.audited = True
+        another transaction holds it the part ends and runs again with the lock first (`AuditFirst`), a push without a
+        turn in its turn (`TurnFirst`)."""
+        if self.shared:
+            self._lock_at_once(AuditFirst if self.turn else TurnFirst)
+
+    def before_refusal(self) -> None:
+        """What comes next waits for the audit lock for the audit row of a refused item, which nothing announced before
+        the push began: a push without a turn takes the lock here without waiting, or ends the part (`TurnFirst`)."""
+        if not self.turn:
+            self._lock_at_once(TurnFirst)
+
+    def _lock_at_once(self, otherwise: type[AuditFirst | TurnFirst]) -> None:
+        """The audit lock without waiting, unless the part has it; `otherwise` while another transaction holds it."""
+        if self.audited:
+            return
+        try:
+            try_audit_lock(self.connection)
+        except AuditHeld as held:
+            raise otherwise from held
+        self.audited = True
 
     def view(self) -> DeviceView:
         """What the device may read (`agent_hub.device.access`), loaded once per push from the verified logs, in one
