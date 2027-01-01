@@ -643,9 +643,17 @@ def test_holds_of_one_unnamed_link_among_many_stay_below_100_ms(
                 found, ms = _timed(partial(connection.execute, statement, values))
                 assert found.fetchall() == []  # the one `off` holds them all
                 took.setdefault(f"one unnamed: {case}", []).append(ms)
-        plan = _keyed_plan(connection, requests.RELEASE_LINK, key)
     _within(took)
-    # Review 2 of #4791: the held rows of the link's task by their index, never by a walk of the table
+    # Review 2 of #4791: the held rows of the link's task by their index, never by a walk of the table or of the whole
+    # index; for that the held rows belong to many tasks, as in the running hub, not all to the one of the case above
+    owner.execute(
+        "UPDATE hub.pull_record_pull SET task_id = (%(tasks)s::uuid[])[1 + number / 10 %% %(count)s]"
+        " WHERE merge_failure = 'held:opt_out' AND number %% 200 <> 0",
+        {"tasks": tasks, "count": LINK_TASKS},
+    )
+    owner.execute("ANALYZE hub.pull_record_pull")
+    with ops.hub.pool.connection() as connection:
+        plan = _keyed_plan(connection, requests.RELEASE_LINK, key)
     assert "Seq Scan on pull_record_pull" not in plan, plan
     lines = plan.splitlines()
     entered = [lines[at + 1].strip() for at, line in enumerate(lines[:-1]) if "pull_record_pull_opt_out" in line]
