@@ -206,10 +206,12 @@ class GitHub:
         if rest.startswith("contents/"):
             place = rest.removeprefix("contents/") + "/"
             below: dict[str, dict[str, str]] = {}
-            for name, text in self.commits[params["ref"]].files.items():
+            files = self.commits[params["ref"]].files
+            for name, text in files.items():
                 if name.startswith(place):
                     child, deeper, _ = name.removeprefix(place).partition("/")
-                    sha = _sha("tree", child) if deeper else _blob(text)
+                    held_below = sorted(one for one in files.items() if one[0].startswith(f"{place}{child}/"))
+                    sha = _sha("tree", held_below) if deeper else _blob(text)
                     below[child] = {"path": place + child, "type": "dir" if deeper else "file", "sha": sha}
             file = place.removesuffix("/")
             if file in self.commits[params["ref"]].files:
