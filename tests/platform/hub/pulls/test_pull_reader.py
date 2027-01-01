@@ -29,15 +29,19 @@ from agent_hub.automerge import asked
 from agent_hub.contexts import linkstates
 from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
+from agent_hub.mirror.duty import HUB
+from agent_hub.mirror.link import Link
 from agent_hub.pulls import core_repos, derive, handoff, jobs, leftovers, locks, metrics, reader, store, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError, RateGuard
 from agent_hub.pulls.queue import DirtyQueue, Key
+from agent_hub.pulls.redbranch import told as red_told
 from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.stream.publish import Audience, MemoryPublisher, set_publisher
 from tests.platform.fixtures.a38_review_comments import generate as reviews
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubDatabase
 from tests.platform.hub.installation import ORG_A
+from tests.platform.hub.mirror.support import as_the_mirror
 from tests.platform.hub.pulls import test_a38_review_timing as hostile_reviews
 from tests.platform.hub.pulls.github_double import (
     FakeBranch,
@@ -416,6 +420,20 @@ def test_a_reconciliation_announces_a_repository_whose_branches_changed(
     scene.github.repos[NAME].branches["staging"].rollup = "SUCCESS"
     scene.run(61)
     assert scene.repo().id in told
+
+
+def test_a_branch_reconciled_in_the_mirror_process_reaches_the_judge_in_the_hub(
+    scene: Scene, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-4679 and ADR-4716: the job that judges the branches runs in the hub alone. Red on the old state: the mirror
+    process kept the repository in its own memory, where nobody takes it."""
+    monkeypatch.setattr(red_told, "TOLD", red_told.Told())
+    with as_the_mirror(scene.context, migrated_db, "branches") as said:
+        scene.run()
+    assert red_told.TOLD.take() == set()
+    for text in said:
+        Link(scene.context, HUB).take(text)
+    assert scene.repo().id in red_told.TOLD.take()
 
 
 def test_a_pass_reads_only_what_is_due_and_differs(scene: Scene, frames: MemoryPublisher) -> None:
