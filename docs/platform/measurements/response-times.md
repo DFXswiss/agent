@@ -102,7 +102,8 @@ All requests of these endpoints in the window:
 
 The newest request of `GET /v1/device/credentials/{owner}/{kind}` was answered with 404 and that of `PUT /v1/device/telegram/{owner}`, which its row holds, with 403.
 `GET /v1/device/pr-links/{wg}/{epoch}/{tag}` had no request in the window and keeps its row of 2026-12-24.
-`GET /v1/device/github-events` had 859 of 2,223 requests over 100 ms, the slowest 779.1 ms; its row is still the 3.1 ms of a test VM.
+`GET /v1/device/github-events` had 859 of 2,223 requests over 100 ms, the slowest 779.1 ms and the newest 131.3 ms; its row holds a value of a test VM, and `production-values.csv` keeps the endpoint named.
+The newest request alone is not entered: it is within the maximum of 500 ms, so it would take the endpoint off that list although the same log holds the 779.1 ms.
 
 ## The call is refused in production
 
