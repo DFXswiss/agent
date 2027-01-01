@@ -11,7 +11,9 @@ the merge. Once they are green, or a review is recorded, the pull request is pla
 
 It is known by the hub's own rows (`IS_ONE`): no open task is linked to it as `coordinator.store` drives one, and
 `SETTLE` passed since it was opened, because the link of a task is stored after GitHub told the hub of the pull request.
-"""
+
+Where the platform runs the light checks itself (`light.PLATFORM`) the hub's CI controller runs them for such a pull
+request by the same `IS_ONE` (`agent_hub.cicontrol.store`), so nothing starts here."""
 
 from __future__ import annotations
 
@@ -45,7 +47,7 @@ WANTED = frozenset({"missing", "failed"})
 def waives(view: View, found: Assessment) -> bool:
     """Whether the light checks of an unled pull request go on without its Review 1: never for a fork, whose workflow
     files would run with the repository's secrets, never past a hold or a conflict, and not where the platform runs the
-    light checks itself (`light.PLATFORM`), which starts them on the record."""
+    light checks itself (`light.PLATFORM`), whose controller starts them."""
     if view.fork or view.conflict or found.holds or light.platform_runs(view.repo):
         return False
     return found.review1 in WAIVED and found.light in WANTED

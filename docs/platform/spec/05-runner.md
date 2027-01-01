@@ -5803,6 +5803,7 @@ Pipeline for every `request_operation`:
    repository allows forks; the result names it as `fork`), `github.create_pull_request` comes from that fork, and
    without a usable fork the pre-check fails `repo_read_only` at once with the account, its rights and the next step.
    Before it looks for a fork, the pre-check asks the hub which company account writes the repository itself and acts with that one (`github.branch_home`, `GET /v1/device/core-writer/{owner}/{name}`, HOT-33 addendum of 2026-12-31); the hub names none for a branch that stays in a fork.
+   Without a decision of the hub the operation is `upstream_error`, never a write to a fork, and the device reads nothing at GitHub to decide itself.
    The hold is for what a person can change and the runner then sees by itself (a connection, an installation, an
    approval, an authorisation); a missing right to push is not such a state.
    While the task owner's credential is
@@ -5961,6 +5962,7 @@ Pipeline for every `request_operation`:
    once) until the drain ends.
    A `test.run` is never held by a drain (`drain.UNHELD`): a restart does not end it.
    An operation found `executing` after a restart ends `timeout`, but one of `drain.RESUMABLE` (`test.run`, `subagent.request`, `subagent.instruct`) is taken up again on the attempt it was in ([ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)).
+   Towards a hub with `limits.api` 25 the step of a `test.run` to `executing` says `test_vm: waiting`, and `test_vm: running` follows when its command starts in a VM of this device, or while the run of another operation it joined runs on any device ([ADR-4759](../adr/4759-a-wait-has-a-state-of-its-own.md), `agent_runner.operations.test_vm`).
    `duplicate` → load
    the original's `operation.result` (if the original is not final yet: wait within the MCP wait time, else return
    `pending` with `duplicate_of`), return with `status:"duplicate"`; `denied`/`rejected` → return.

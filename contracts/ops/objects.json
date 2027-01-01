@@ -1014,6 +1014,10 @@
           "$ref": "#/$defs/repo",
           "description": "the fork of the acting identity the branch was pushed to (HOT-33); absent for the repository itself"
         },
+        "fork_of": {
+          "$ref": "#/$defs/repo",
+          "description": "with fork: the repository the operation named, which the fork's branch belongs to (HOT-33 addendum of 2026-12-31, point 12); absent from runners before it"
+        },
         "commits": {
           "type": "array",
           "description": "FIX-03: GitHub's verification of every commit of the task the push brought onto the branch, newest first (empty when the branch was at the commit already); absent from runners before FIX-03",

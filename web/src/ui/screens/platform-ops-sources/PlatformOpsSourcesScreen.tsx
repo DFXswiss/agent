@@ -1,19 +1,24 @@
 // The operations sources (06-web.md section 7.7, ADR-4755; right platform:admin): every result of every registered
 // source, a hub environment or the live tests, in one list - the source and what was measured, its state as a ring with
 // its word, the measured values and when they were measured. The page shows what the hub stored and contacts no
-// environment; a result is grey from the moment its `stale_at` passes (`shownResult`). Sources are registered and
-// retired with a command, so the page has no form and says so with the way to the guide (06-web.md section 12.3c C11).
+// environment; a result is grey from the moment its `stale_at` passes (`shownResult`). The single tests a run named are
+// rows of the same list below their result: the failed ones always, the passed ones once its button asks for them.
+// Sources are registered and retired with a command, so the page has no form and says so with the way to the guide
+// (06-web.md section 12.3c C11).
 import '../../../core/i18n/lazy/platform-ops-sources';
-import { type ReactNode, useMemo } from 'react';
+import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import {
   type Colour,
   type OpsResult,
   type OpsSource,
+  OUTDATED,
   type ResultState,
   shownResult,
+  type SingleTest,
 } from '../../../core/platform/ops-sources';
 import { type ColumnItem, ColumnRow } from '../../calm/ColumnRow';
+import { DisclosureTrigger } from '../../calm/Disclosure';
 import { FullListPage } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
 import { ReadState, type ReadStateProps, StaleFailure } from '../../calm/ReadState';
@@ -34,27 +39,52 @@ export const SOURCES_GUIDE =
 
 const TONE: Readonly<Record<Colour, Tone>> = { green: 'good', yellow: 'warn', red: 'bad', grey: 'neutral' };
 
-/** One result of one source as a row. */
+/** One result of one source as a row, or with `test` one single test of that result. */
 interface Row {
   readonly source: OpsSource;
   readonly item: OpsResult;
   readonly state: ResultState;
   readonly colour: Colour;
+  /** The passed tests of the source stand below its result. */
+  readonly open: boolean;
+  readonly test?: SingleTest;
+  /** What tells the tests of a result apart: two of them may have the same name. */
+  readonly testKey?: string;
 }
 
 type Item = ColumnItem<Row>;
 
-const itemKey = ({ row }: Item) => `${row.source.id}/${row.item.kind}`;
+const itemKey = ({ row }: Item) => `${row.source.id}/${row.item.kind}/${row.testKey ?? ''}`;
 const itemAttributes = ({ row }: Item) => ({
-  'data-testid': 'platform-ops-sources.item',
+  'data-testid': row.test === undefined ? 'platform-ops-sources.item' : 'platform-ops-sources.test',
   'data-kind': row.item.kind,
   'data-state': row.state,
   'data-colour': row.colour,
 });
 
+/** The rows of one result: the result, its failed tests and, asked for, its passed ones. The tests of a result that is
+ *  out of date are out of date as well. */
+function rowsOf(source: OpsSource, item: OpsResult, now: number, open: boolean): readonly Row[] {
+  const shown = shownResult(item, now);
+  const tests = (list: readonly SingleTest[], state: ResultState, colour: Colour) =>
+    list.map((test, index): Row => ({
+      source,
+      item,
+      open,
+      test,
+      testKey: `${state}-${index}`,
+      ...(shown.state === OUTDATED ? shown : { state, colour }),
+    }));
+  return [
+    { source, item, open, ...shown },
+    ...tests(item.failedTests, 'failed', 'red'),
+    ...(open ? tests(item.passedTests, 'passed', 'green') : []),
+  ];
+}
+
 /** The measured values of a result in words, null where it has none; of a backup the age of the last good one, which
- *  the time label counts on in the browser from the stored time. */
-function useValue(): (item: OpsResult) => ReactNode {
+ *  the time label counts on in the browser from the stored time; of a single test how long it took. */
+function useValue(): (row: Row) => ReactNode {
   const { t, locale } = useI18n();
   return useMemo(() => {
     const numbers = (value: OpsResult['value'], ...keys: readonly string[]) => {
@@ -63,7 +93,11 @@ function useValue(): (item: OpsResult) => ReactNode {
         ? Object.fromEntries(keys.map((key, index) => [key, formatNumber(found[index] as number, locale)]))
         : null;
     };
-    return ({ kind, value }) => {
+    return ({ test, item: { kind, value } }) => {
+      if (test !== undefined)
+        return t('platform-ops-sources.value.test', {
+          seconds: formatNumber(Math.round(test.durationMs / 10) / 100, locale),
+        });
       if (kind === 'backup') {
         const last = typeof value.last_success_at === 'string' ? Date.parse(value.last_success_at) : Number.NaN;
         return Number.isNaN(last) ? null : (
@@ -84,7 +118,7 @@ function useValue(): (item: OpsResult) => ReactNode {
   }, [t, locale]);
 }
 
-function useColumns(): readonly Column<Row>[] {
+function useColumns(toggle: (source: string) => void): readonly Column<Row>[] {
   const { t } = useI18n();
   const value = useValue();
   return useMemo(
@@ -93,7 +127,10 @@ function useColumns(): readonly Column<Row>[] {
         id: 'result',
         header: t('platform-ops-sources.column.result'),
         kind: 'title',
-        cell: ({ source, item }) => `${source.name} · ${t(`platform-ops-sources.kind.${item.kind}`)}`,
+        cell: ({ source, item, test }) =>
+          test === undefined
+            ? `${source.name} · ${t(`platform-ops-sources.kind.${item.kind}`)}`
+            : `${source.name} · ${test.group} · ${test.name}`,
       },
       {
         id: 'state',
@@ -112,19 +149,32 @@ function useColumns(): readonly Column<Row>[] {
       {
         id: 'value',
         header: t('platform-ops-sources.column.value'),
-        cell: ({ item }) => value(item),
+        cell: value,
       },
       {
         id: 'measured',
         header: t('platform-ops-sources.column.measured'),
         kind: 'time',
-        cell: ({ item }) =>
-          item.measuredAt === null ? null : (
+        cell: ({ item, test }) =>
+          item.measuredAt === null || test !== undefined ? null : (
             <TimeLabel at={item.measuredAt} testId="platform-ops-sources.item.measured" />
           ),
       },
+      {
+        id: 'tests',
+        header: t('platform-ops-sources.column.tests'),
+        cell: ({ source, item, test, open }) =>
+          item.passedTests.length === 0 || test !== undefined ? null : (
+            <DisclosureTrigger
+              open={open}
+              onToggle={() => toggle(source.id)}
+              testId="platform-ops-sources.item.tests"
+              summary={t('platform-ops-sources.tests.passed')}
+            />
+          ),
+      },
     ],
-    [t, value],
+    [t, value, toggle],
   );
 }
 
@@ -151,13 +201,21 @@ export function PlatformOpsSourcesScreen() {
   const { t } = useI18n();
   const admin = usePlatformAdmin();
   const { sources, error, now, reload } = useOpsSources(admin === true);
-  const columns = useColumns();
+  const [opened, setOpened] = useState<readonly string[]>([]);
+  const toggle = useCallback(
+    (source: string) =>
+      setOpened((ids) => (ids.includes(source) ? ids.filter((id) => id !== source) : [...ids, source])),
+    [],
+  );
+  const columns = useColumns(toggle);
   const items = useMemo(
     () =>
       (sources ?? []).flatMap((source) =>
-        source.items.map((item): Item => ({ row: { source, item, ...shownResult(item, now) }, columns })),
+        source.items
+          .flatMap((item) => rowsOf(source, item, now, opened.includes(source.id)))
+          .map((row): Item => ({ row, columns })),
       ),
-    [sources, now, columns],
+    [sources, now, opened, columns],
   );
   if (admin === null)
     return (

@@ -63,7 +63,7 @@ ACTIONS = ("stop", "interrupt")
 OPERATION_KINDS = "operation.params,operation.result"
 OPERATIONS_LIMIT = 50
 TASK_PAGE = 50
-TASK_STATES = ("scheduling", "starting", "working", "idle", "failed", "closed")
+TASK_STATES = ("scheduling", "starting", "working", "pending", "unknown", "idle", "failed", "closed")
 OVERVIEW_PAGES = 20
 OPEN = "open"
 """The list state of `task overview` for every task state but `closed`."""
@@ -482,10 +482,11 @@ def _counts(
     }
 
 
-OVERVIEW_KEYS = ("working", "waiting", "no_agent")
+OVERVIEW_KEYS = ("working", "pending", "unknown", "waiting", "no_agent")
 OVERVIEW_HELP = (
-    "only open tasks: in progress (working), waiting for a question (waiting), without an agent (no-agent), or one"
-    " situation of the start page (answer, person, merge, decision, stuck, paused, pull, result, todo)"
+    "only open tasks: in progress (working), waiting for something other than a person (pending), on a device that does"
+    " not answer (unknown), waiting for a question (waiting), without an agent (no-agent), or one situation of the"
+    " start page (answer, person, merge, decision, stuck, paused, pull, result, todo)"
 )
 LIST_OVERVIEW_HELP = (
     OVERVIEW_HELP + ", or stalled: idle tasks whose agent announced further work of its own (read in the task's chat)"
