@@ -21,8 +21,9 @@ statement without a lock finds those whose stored value differs, and each is wri
 that fails is left to the next pass. A value the sweep corrects although none of its branches changed with it is a
 missed event as well, and it logs that in the same way.
 
-What a pass committed goes to the pages in any case, also where a later part of it fails. Behind that a pass that changed
-something sends the notices of the phases that began or ended (`notices.deliver`, ADR-4979), and a sweep those left over.
+What a pass committed goes to the pages in any case, also where a later part of it fails. Behind that a pass that
+changed something sends the notices of the phases that began or ended (`notices.deliver`, ADR-4979), and a sweep those
+left over.
 """
 
 from __future__ import annotations
