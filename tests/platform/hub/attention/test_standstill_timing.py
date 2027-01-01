@@ -1,7 +1,7 @@
 """U-HUB-attention (timing, ADR-1191 sections 2 and 6): the statements the count of the standstills added (ADR-4783)
 answer within `BOUND` in every single run and read no table that grows with the platform's history by a sequential scan:
 a page of the search and the confirmation of `agent_hub.attention.standstill`, a page of its look for records without a
-next step, the look for a `task.idle` a wait held back (`agent_hub.notifications.rules`), the searches of
+next step, the two looks for a `task.idle` still to be told (`agent_hub.notifications.rules`), the searches of
 `attention.recheck` and `attention.waits`, the searches of the records that follow a device or an organization
 (`agent_hub.attention.signals`) with every live session of the scene on that device, and the attention inputs of idle
 tasks, which now ask whether a prompt waits and whether the hub is about to book the task.
@@ -159,15 +159,13 @@ def statements(connection: psycopg.Connection[Any], now: datetime) -> dict[str, 
         "told": list(jobs.TOLD),
     }
     [(device, org)] = connection.execute("SELECT id, owner_org FROM hub.device").fetchall()
-    [(owner,)] = connection.execute("SELECT owner_id FROM hub.task WHERE id = %s", (idle[0],)).fetchall()
+    person, turn = store.person_input("%(task)s"), {"task": idle[0], "after": rules.IDLE_AFTER}
     return {
         "standstill search": (standstill._FOUND, counting),
         "standstill confirmation": (standstill._CONFIRMED, {**counting, "task": found[0]}),
         "records without a next step": (standstill._UNDERIVED, counting),
-        "task.idle a wait held back": (
-            rules._UNTOLD_AT.format(person=store.person_input("%(task)s")),
-            {"task": idle[0], "after": rules.IDLE_AFTER, "owner": owner},
-        ),
+        "task.idle of the newest turn": (rules._IDLE_AT.format(person=person), turn),
+        "task.idle a wait held back": (rules._UNTOLD_AT.format(person=person), turn),
         "stored reasons of a batch": (
             "SELECT task_id, reason FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])",
             (idle,),

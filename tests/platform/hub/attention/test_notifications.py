@@ -13,13 +13,14 @@ from uuid import UUID
 import pytest
 
 from agent_hub import signals as hub_signals
-from agent_hub.attention import store
 from agent_hub.attention import signals as attention_signals
+from agent_hub.attention import store
 from agent_hub.attention.derive import QUIET_WAITS
 from agent_hub.notifications import rules, signals
 from agent_hub.sessions.work import RETRY_STARTS
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.attention.support import Situation
+from tests.platform.hub.attention.test_pulls import Pulls
 from tests.platform.hub.orgs.support import new_id
 
 pytestmark = pytest.mark.usefixtures("bound")
@@ -164,6 +165,44 @@ def test_a_wait_that_ends_without_a_turn_tells_the_end_of_the_turn_before_it(sit
     situation.refresh(task)
     hub_signals.emit(store.RESTED, task_id=UUID(task))
     assert len(_notifications(situation, rules.TASK_IDLE)) == 1  # once
+
+
+def test_a_wait_that_ends_beside_an_open_pull_request_tells_the_end_as_well(situation: Situation) -> None:
+    """Red before: the record became `done/pull_*`, which no signal named, and the owner never heard of the end."""
+    task, session = _ends_in_a_retry(situation)
+    kept = Pulls(situation)
+    kept.task, kept.session = task, session
+    kept.pull(1, draft=True)
+    situation.hub.clock.advance(20 * 60 + RETRY_STARTS.total_seconds())
+    assert attention_signals.follow_times(situation.hub.app.state.hub) == 1
+    assert situation.kind(task) == ("done", "pull_draft")
+    assert [row[2] for row in _notifications(situation, rules.TASK_IDLE)] == [task]
+
+
+def _told_at_rest(situation: Situation, task: str) -> list[str]:
+    """Whom the rule tells of the idle task once its wait is over."""
+    situation.desk.execute("UPDATE hub.task_attention SET category = 'done', reason = 'idle' WHERE task_id = %s", task)
+    with situation.hub.pool.connection() as connection, connection.transaction():
+        return [str(found.recipient_id) for found in rules.task_rule(connection, UUID(task), "idle")]
+
+
+def test_a_wait_that_ends_after_a_person_wrote_tells_nobody(situation: Situation) -> None:
+    """Red before: only the end of a shorter turn asked whether a person wrote since."""
+    task, _session = _ends_in_a_retry(situation)
+    situation.prompt(task)
+    assert _told_at_rest(situation, task) == []
+
+
+def test_an_end_told_to_an_earlier_owner_is_not_told_again(situation: Situation) -> None:
+    """Red before: both looks asked for a notice to the present owner alone."""
+    task, session = _ends_in_a_retry(situation)
+    assert _told_at_rest(situation, task) == [situation.scene.writer.id]
+    situation.desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", situation.scene.reader.id, task)
+    assert _told_at_rest(situation, task) == []
+    situation.step(session, "working")
+    situation.step(session, "idle")  # a short turn
+    assert _told_at_rest(situation, task) == []
+    assert [row[0] for row in _notifications(situation, rules.TASK_IDLE)] == [situation.scene.writer.id]
 
 
 def test_a_short_turn_after_a_wait_tells_what_the_wait_held_back(situation: Situation) -> None:

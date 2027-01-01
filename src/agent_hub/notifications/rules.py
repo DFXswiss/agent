@@ -14,8 +14,9 @@ branch. Rules:
   `working` -> `idle` after at least `IDLE_AFTER` of `working` (device times of the two session transitions);
   `created_at` = the hub receive time of the `idle` transition. A turn that long whose end told nobody, because the
   task then waited for something that ends by itself (ADR-4783) or its work went on, is not lost: the rule runs again
-  when such a wait ends without a turn (`attention.rested`), and the end of a shorter turn tells it as well while no
-  input of a person came after the long one (`_untold`).
+  when such a wait ends without a turn (`attention.rested`), and the end of a shorter turn tells it as well
+  (`_idle_end`). Nothing is told once a person wrote to the task after the long turn, and no end twice, also not to
+  another owner later (`_UNTOLD`).
 - `task.failed` (`task_rule`): to the task owner when the task became `failed`; `created_at` = the task transition.
   Both task rules notify an owner only while the owner still reads the task's workgroup. No `task.idle` is written
   while the task's attention record is `needs_decision` or `blocked` (`task.attention` covers it, ADR-076 section 5),
@@ -393,6 +394,15 @@ def whiteboard_rows(connection: Connection, entry_id: UUID) -> list[Notification
     return [row(found) for found in rows]
 
 
+_UNTOLD = (
+    " AND {end} >= COALESCE({person}, '-infinity'::timestamptz)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.notification o WHERE o.recipient_id = ANY(ARRAY("
+    "SELECT m.user_id FROM hub.task k JOIN hub.wg_access m ON m.wg_id = k.wg_id WHERE k.id = %(task)s))"
+    f" AND o.created_at >= {{end}} AND o.kind = '{TASK_IDLE}' AND o.task_id = %(task)s)"
+)
+"""The condition that the end of a turn (`{end}`) is still to be told: no person wrote to the task after it
+(`{person}`), and no `task.idle` named it since, to this owner or to an earlier one. The people with
+access to the workgroup, also a former one, lead each look to the index `notification_recipient`."""
 _IDLE_AT = (
     "SELECT i.received_at FROM hub.session_transition i"
     " JOIN hub.session_transition w ON w.session_id = i.session_id AND w.seq = i.seq - 1"
@@ -400,7 +410,9 @@ _IDLE_AT = (
     " ORDER BY created_at DESC, id DESC LIMIT 1)"
     " AND i.seq = (SELECT max(seq) FROM hub.session_transition WHERE session_id = i.session_id AND state = 'idle')"
     " AND w.state = 'working' AND i.at - w.at >= %(after)s"
+    + _UNTOLD.replace("{end}", "i.received_at")
 )
+"""`_idle_end`: the end of the newest turn, where it worked for `IDLE_AFTER` and its end is still to be told."""
 _UNTOLD_AT = (
     "SELECT n.received_at FROM hub.session_transition n"
     " JOIN hub.session_transition b ON b.session_id = n.session_id AND b.seq = n.seq - 1"
@@ -411,12 +423,11 @@ _UNTOLD_AT = (
     " WHERE n.session_id = (SELECT id FROM hub.session WHERE task_id = %(task)s AND depth = 0"
     " ORDER BY created_at DESC, id DESC LIMIT 1)"
     " AND n.seq = (SELECT max(seq) FROM hub.session_transition WHERE session_id = n.session_id AND state = 'idle')"
-    " AND b.state = 'working' AND e.received_at > COALESCE({person}, '-infinity'::timestamptz)"
-    " AND NOT EXISTS (SELECT 1 FROM hub.notification o WHERE o.recipient_id = %(owner)s"
-    f" AND o.created_at >= e.received_at AND o.kind = '{TASK_IDLE}' AND o.task_id = %(task)s)"
+    " AND b.state = 'working'"
+    + _UNTOLD.replace("{end}", "e.received_at")
 )
-"""`_untold`: the end of the newest turn, where the newest earlier turn of at least `IDLE_AFTER` ended after the last
-input of a person (`{person}`) and no `task.idle` told the owner since."""
+"""`_idle_end`: the end of the newest turn, where the end of the newest earlier turn of at least `IDLE_AFTER` is still
+to be told."""
 ASKED_REASONS = frozenset(reason for _category, reason in QUESTION_TYPES.values())
 """The reasons of an open question or approval: a failed task whose record shows one still gets `task.failed`."""
 _FAILED_AT = (
@@ -440,21 +451,26 @@ def task_rule(connection: Connection, task_id: UUID, state: str) -> list[Notific
     passed = {ASSIGNED[1], *(unproven if state == "idle" else ASKED_REASONS)}
     if _needs_attention(connection, task_id, OCCASIONS if state == "idle" else (NEEDS_DECISION,), passed):
         return []
-    kind, query = (TASK_IDLE, _IDLE_AT) if state == "idle" else (TASK_FAILED, _FAILED_AT)
-    at = connection.execute(query, {"task": task_id, "after": IDLE_AFTER}).fetchone()
-    if at is None and state == "idle":
-        at = _untold(connection, task_id, task[2])
+    if state == "idle":
+        kind, at = TASK_IDLE, _idle_end(connection, task_id)
+    else:
+        kind, at = TASK_FAILED, connection.execute(_FAILED_AT, {"task": task_id}).fetchone()
     if at is None:
         return []
     return _write(connection, task[2], kind, at[0], org_id=task[0], wg_id=task[1], task_id=task_id, once=True)
 
 
-def _untold(connection: Connection, task_id: UUID, owner: UUID) -> tuple[Any, ...] | None:
-    """When the newest, short turn ended, if a long one before it told nobody of its end (`_UNTOLD_AT`)."""
+def _idle_end(connection: Connection, task_id: UUID) -> tuple[Any, ...] | None:
+    """When the newest turn ended, if it was a long one nobody was told of (`_IDLE_AT`) or a short one after such a
+    long one (`_UNTOLD_AT`)."""
     from agent_hub.attention.store import person_input  # noqa: PLC0415 - its areas notify through this module
 
-    query = _UNTOLD_AT.format(person=person_input("%(task)s"))
-    return connection.execute(query, {"task": task_id, "after": IDLE_AFTER, "owner": owner}).fetchone()
+    person = person_input("%(task)s")
+    for query in (_IDLE_AT, _UNTOLD_AT):
+        found = connection.execute(query.format(person=person), {"task": task_id, "after": IDLE_AFTER}).fetchone()
+        if found is not None:
+            return found
+    return None
 
 
 def _needs_attention(
@@ -735,7 +751,7 @@ its own organization and end none of the organization whose subscriptions it use
 def no_access_rule(connection: Connection, org_id: UUID, until: datetime | None, now: datetime) -> list[Notification]:
     """`model.access_none` to every admin of the organization (module docstring): once per outage, read or not;
     `ref` the true release `until`, none while nobody knows it."""
-    if not _untold(connection, org_id):
+    if not _untold_admins(connection, org_id):
         return []  # every admin was told of this outage: a look without locks, nothing is held up
     # one writer of the organization's notice at a time (a decision and the periodic job's check run side by side):
     # the second sees the first's row once it commits and looks again under the locks. The lock of the audit chain
@@ -746,12 +762,12 @@ def no_access_rule(connection: Connection, org_id: UUID, until: datetime | None,
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (NOTICE_LOCK, str(org_id)))
     ref = None if until is None else format_time(until)
     written: list[Notification] = []
-    for admin in _untold(connection, org_id):
+    for admin in _untold_admins(connection, org_id):
         written += _write(connection, admin, MODEL_ACCESS_NONE, now, org_id=org_id, ref=ref)
     return written
 
 
-def _untold(connection: Connection, org_id: UUID) -> list[UUID]:
+def _untold_admins(connection: Connection, org_id: UUID) -> list[UUID]:
     """The admins of the organization not told of its current outage yet (`_SERVED`, `_TOLD`)."""
     served = connection.execute(_SERVED, (org_id,)).fetchone()
     # read once for all admins; never served: every earlier notice belongs to this outage

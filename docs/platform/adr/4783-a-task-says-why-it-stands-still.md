@@ -49,7 +49,7 @@ Builds on [ADR-4759](4759-a-wait-has-a-state-of-its-own.md), whose task states s
 - `needs_decision/quota_choice` says `continues`: its owner may choose DFX access, and without a choice the task goes on when the quota is back.
 - A stuck task (`blocked`) with an open pull request says `person`, not `watches_pull`: the open pull request must not hide that somebody has to act.
 - `nothing` says that the hub starts nothing by itself, not that the task stays open: a resting task whose result counts as delivered is closed by the hub ([ADR-4681](4681-the-hub-closes-delivered-tasks.md)).
-  Whether it will be is known only after a quarter of an hour of rest and by reads the record does not hold, so the record promises no close, and the page names the close as a condition.
+  Whether it will be is known only after a quarter of an hour of rest and by reads the record does not hold, so the record promises no close, and the page names the close as a condition behind the i symbol.
 - A resting task whose session holds a prompt no turn took yet says `continues`, also a stuck one or one whose end is not proven, or `unknown` while the device of its session is silent; and so does one whose pull requests all ended while nothing else keeps it open: the job `contexts.pulls_done` books it within its next passes.
   Reviews the hub read itself as clean count there as in that job.
 - A resting task whose end the hub cannot prove ([ADR-4681](4681-the-hub-closes-delivered-tasks.md)) says `person`, except `result_unread`: the wake for that result may still come, and its bound ends the record, so it says `continues`, or `unknown` while the device of its session is silent.
@@ -61,8 +61,9 @@ Builds on [ADR-4759](4759-a-wait-has-a-state-of-its-own.md), whose task states s
 - `model_retry` stands in `blocked`, and only for a resting task ([ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md) section 4): a task of which something works shows that work.
   It stays quiet like the wakes of [ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md): no notification, no event of an orchestrator, and a task that has one is not finished (`agent_hub.attention.derive.QUIET_WAITS`).
 - The notice `task.idle` is held back while the task waits that way, and decided when the wait ends.
-  A wait that ends without a turn sends the signal `attention.rested`, and the notice follows it.
-  Where a shorter turn follows, its end tells of the long one before it, as long as no person wrote in between and nobody was told since.
+  A wait that ends without a turn sends the signal `attention.rested`, also where the task has an open pull request, and the notice follows it.
+  Where a shorter turn follows, its end tells of the long one before it.
+  Both only as long as no person wrote in between and nobody was told since, neither the owner nor an earlier one.
 - A task whose agent the hub is waking says `continues`, while the agent's device is silent `unknown`, and `person` once the hub gave up; all three keep the end of the step as their `since`, and `diagnose` names them with their own findings.
 - `since` of a wait in `blocked` that ends by itself is the beginning of its own reason, also after another such wait (`quota_wait` to `urgency_hold`), and what follows it begins with its end.
   In `pending` and `unknown` it is the beginning of the wait or of the silence, as ADR-4759 sets it.

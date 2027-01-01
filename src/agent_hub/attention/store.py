@@ -47,7 +47,8 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    subscribes) - not for a row created late for an older task (`since` before `now`), which describes a known state, and
    not for a wait that ends by itself within minutes (`derive.QUIET_WAITS`): nobody has to act on it.
    A record that begins to wait until a time sends the signal `attention.timed` (`TIMED`), and one of an idle task that
-   leaves such a quiet wait, or an unread result after it, for a rest sends `attention.rested` (`RESTED`).
+   leaves such a quiet wait, or an unread result after it, for a rest, also one with an open pull request, sends
+   `attention.rested` (`RESTED`).
    A `need` that starts sends that signal with the need as its `reason`, and the person of the step, who was told when
    the step was recorded, gets no second one. A reason of `derive.UNPROVEN` sends none: the turn that ended was told
    already, and time alone or a device that reports nothing makes it (ADR-4681 section 8);
@@ -86,6 +87,7 @@ from agent_hub.attention.derive import (
     NO_AGENT_STEP,
     OCCASIONS,
     PENDING,
+    PULL_LACKS,
     PULLS_UNFINISHED,
     PULLS_UNHEARD,
     QUESTION_TYPES,
@@ -148,8 +150,9 @@ RESTED = "attention.rested"
 (`agent_hub.notifications.rules.task_rule`)."""
 _HELD_BACK = QUIET_WAITS | {RESULT_UNREAD}
 """The records `RESTED` starts from: an unread result may follow the wait for its wake."""
-_RESTS_NOW = RESTING - {ENDED_EARLY, RESULT_UNREAD}
-"""The records `RESTED` names: the agent has no next step. `blocked/ended_early` tells its own occasion."""
+_RESTS_NOW = (RESTING - {ENDED_EARLY, RESULT_UNREAD}) | {(DONE, reason) for reason in PULL_LACKS}
+"""The records `RESTED` names: the task rests, also with an open pull request (`done/pull_*`), as after a turn that ends
+without a wait. An occasion (`blocked/ended_early`, `needs_decision/merge`) tells itself."""
 ROW_FIELDS = (
     "task_id",
     "category",
