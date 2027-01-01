@@ -565,7 +565,7 @@
   "every.work.step.review_waits_device": "Das Review wartet auf ein freies Gerät",
   "every.work.step.review_refused": "Ein Limit lehnte das Review ab, es kommt erneut",
   "every.work.step.parked": "Der Auftrag wartet, bis die Session ihren Zug beendet",
-  "every.work.step.session_busy": "Die Session nimmt den Auftrag nicht: Eine ihrer Operationen läuft noch",
+  "every.work.step.session_busy": "Die Session nimmt den Auftrag nicht: Ihr Zug oder eine ihrer Operationen läuft noch",
   "every.work.step.session_paused": "Die Session nimmt den Auftrag nicht: Kontingent, Guthaben oder Budget ist aufgebraucht",
   "every.work.step.session_updating": "Die Session nimmt den Auftrag nicht: Ihr Gerät wird aktualisiert",
   "every.work.step.session_offline": "Die Session nimmt den Auftrag nicht: Ihr Gerät ist nicht verbunden",

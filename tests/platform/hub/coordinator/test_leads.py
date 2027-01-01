@@ -486,6 +486,30 @@ def test_work_the_hub_can_tie_to_nothing_holds_a_delivered_job_only_briefly(ops:
         assert (older["order"]["id"] == given["order"]["id"]) is (rested == 0)
 
 
+def test_a_fix_that_may_be_for_either_of_two_jobs_holds_both(ops: Ops) -> None:
+    """ADR-4700 point 11. The conflicts of two pull requests went out in one prompt and a subagent works, so the hub
+    cannot tell for which one. Red on the old state: both came again after 15 minutes, beside the running fix."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    ops.desk.execute("UPDATE hub.core_pull SET mergeable = 'conflict' WHERE number IN (%s, %s)", NUMBER, NUMBER + 1)
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    assert len(job["covers"]) == 2
+    assert _post(ops, job["id"], session, covers=job["covers"]).status_code == 200
+    _turn(ops, session)
+    _helper(ops, session, _now(ops) + timedelta(minutes=1), profile="development")
+
+    def orders() -> list[dict[str, Any]]:
+        driver = _driver(ops, task)
+        return [driver["order"], *(state["order"] for state in driver["others"].values())]
+
+    for minutes in (20, 50, 110):
+        _sweep(ops, now + timedelta(minutes=minutes))
+        assert {order["id"] for order in orders()} == set(job["covers"]), minutes
+    _sweep(ops, now + machine.FIX_WAIT + timedelta(minutes=5))  # but no job is held without an end
+    assert [(order["kind"], order["rested"]) for order in orders()] == [("conflict", 1), ("conflict", 1)]
+
+
 def test_what_may_be_the_work_on_a_delivered_job() -> None:
     now = datetime(2026, 12, 27, 12, tzinfo=UTC)
     main = UUID(int=1)
@@ -543,7 +567,25 @@ def test_what_may_be_the_work_on_a_delivered_job() -> None:
     beside = store.Touch(main, "o/r#2", at(-59), job=True)
     assert may(None, job, beside, moved=at(-50), state="working")
     assert not may(None, job, beside, moved=at(-15))
-    assert not may(subagent(-55), job, beside)
+    assert not may(subagent(-55), job, beside)  # a review answers this job
+    # a subagent started then may be the fix of either, also when the other job came later. Red on the old state: it
+    # held neither, or only the newest one
+    fix = store.Touch(main, "o/r#1", at(-60), job=True, asks=False)
+    assert may(subagent(-55), fix, beside)
+    assert may(subagent(-35), fix, after)
+    assert may(subagent(-55, False, -15), fix, beside)
+    assert not may(subagent(-55, False, -16), fix, beside)
+    assert not may(subagent(-61), fix, beside)  # from before both
+    assert not may(subagent(-55, reviews=True), fix, beside)
+    assert not may(subagent(-35), fix, after, store.Touch(main, "o/r#2", at(-38)))  # the session had turned to it
+    for delivered, expected in ((-120, True), (-121, False)):  # no longer than `FIX_WAIT` after the delivery
+        old = store.Touch(main, "o/r#1", at(delivered), job=True, asks=False)
+        assert may(subagent(-35), old, after) is expected, delivered
+    # the job began a subagent of its own, so the one started after the next job is not for it
+    later = UUID(int=3)
+    both = store.Touches([fix, after], {helper: subagent(-55), later: subagent(-35)})
+    assert both.fixes(helper, "o/r#1")
+    assert (both.may_fix(later, "o/r#1"), both.fixes(later, "o/r#2")) == (None, True)
     # a job handed into a turn on other work waits for the end of that turn, not of a later one
     handed = store.Touch(main, "o/r#1", at(-40), job=True, mid=True)
     assert may(None, pushed, handed, moved=at(-55), state="working")
