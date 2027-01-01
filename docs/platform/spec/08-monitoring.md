@@ -1574,11 +1574,11 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
   A counter that is lower than before restarted with its process, so its new value counts as growth, as in `increase()`.
 - The hub samples once a minute, Grafana's source every 15 s: a condition shorter than a minute can be seen by one of them alone.
 
-**The rules the hub evaluates (32).**
+**The rules the hub evaluates (34).**
 
 | Rules | Input in the hub |
 |---|---|
-| the 29 rules `agent-hub-*` | the metrics of `agent_hub.prom` the rule names |
+| the 31 rules `agent-hub-*` | the metrics of `agent_hub.prom` the rule names |
 | `agent-runner-hub-disconnected` | the connection of each active platform device |
 | `agent-runner-vm-broken` | the VMs set aside in the newest samples of a device |
 | `agent-runner-vm-memory` | the memory alarms of a VM's newest sample |
