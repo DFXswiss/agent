@@ -356,7 +356,7 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   The open rows of `hub.access_pending` are decided in two lanes, each with a thread and a job of its own: the first decisions of subagents, and all others.
   Within a lane the rows keep the order in which they were opened, and the lock order of a decision is unchanged.
   An own login stored until the first decision counts for it, also one stored after the child was requested.
-  When the hub cannot look at such a login, it tries the child once more after 30 seconds and then decides it without that login.
+  Since #4915 a first look at such a login that fails holds the child for one further try after 30 seconds: a login that try can look at counts, otherwise the child is decided without it.
   A decision made again first looks without a lock whether the session's order would change, as the periodic review does, and only then takes the locks.
   A session looked at for one row is not looked at again for a later row of the same read whose fact that look already saw.
   While a child's first decision is open the hub names it: in `access_decisions` of `GET /v1/me`, and as the reason `access_pending` of the child for its parent's device.*
