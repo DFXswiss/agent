@@ -1009,7 +1009,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "per pull request and open step the guard of open pull requests leaves unattended at most `MAX_WAKES`"
             " notices or starts and one `limit`, over all steps at most `MAX_TOTAL`, until its task pushes work of its"
-            " own or a person writes to it, and one `unheard` per head and silence of a device (ADR-1517 section 10),"
+            " own or a person writes to it, one notice more per change of the step while no device took the one before"
+            " (it is retired, `retired_at`), and one `unheard` per head and silence of a device (ADR-1517 section 10),"
             " at most one per `REPEAT_AFTER` (an hour), plus one notice or start per head whose Review 2"
             " names another model (ADR-1517 section 7) and one per row and reason the hub newly refuses there (section"
             " 9), and one `gave_up`, `waits` and `no_task` each; a new head"

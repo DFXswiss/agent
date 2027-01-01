@@ -210,6 +210,9 @@ export interface AttentionRow {
    *  checked again (ADR-081 section 5, HOT-52, FIX-02 amendment 2026-12-11, ADR-1051 addendum of 2026-12-21);
    *  absent otherwise. */
   readonly wait_until?: string | null;
+  /** On the record of a failed task, beside the reason of its failure: the hub used up its wakes for an open pull
+   *  request of the task (ADR-1517 section 10); absent otherwise. */
+  readonly pulls_unfinished?: true;
   /** What the hub derives of the record for every client (contracts/changes/ATTENTION-STATE.md): the one state word,
    *  the words of its "since" line, the overview and the situation of an open task (null for a closed one), the next
    *  step (null: none; the entry's title links to the task) and the person the record waits for (the filter "mine"). */
@@ -368,6 +371,7 @@ export function isAttentionRow(value: unknown): value is AttentionRow {
     isCount(value.subagents_active) &&
     isTime(value.updated_at) &&
     (value.wait_until === undefined || value.wait_until === null || isTime(value.wait_until)) &&
+    (value.pulls_unfinished === undefined || value.pulls_unfinished === true) &&
     oneOf(AGENT_STATES, value.agent_state) &&
     oneOf(SINCE_KINDS, value.since_kind) &&
     (value.overview === null || oneOf(OVERVIEWS, value.overview)) &&

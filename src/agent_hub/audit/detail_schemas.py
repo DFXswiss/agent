@@ -3747,7 +3747,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "step": [
                 {
                     "type": "string",
-                    "enum": ["notice", "start", "gave_up", "delivered", "waits", "no_task", "limit", "unheard"],
+                    "enum": [
+                        "notice",
+                        "start",
+                        "gave_up",
+                        "delivered",
+                        "waits",
+                        "no_task",
+                        "limit",
+                        "unheard",
+                        "retired",
+                    ],
                 }
             ],
             "next_step": [{"type": "string", "pattern": "^[a-z0-9_]{1,40}$"}],

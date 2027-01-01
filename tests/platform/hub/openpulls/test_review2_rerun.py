@@ -267,6 +267,18 @@ def test_a_check_that_runs_holds_the_order_of_the_new_review2(ops: Ops) -> None:
     assert _kinds(ops, scene) == [("notice", "review2_missing")]
 
 
+def test_a_queued_merge_holds_the_first_order_of_the_new_review2(ops: Ops) -> None:
+    """Red before: this order asked only for a step that runs before Review 2, so it woke the session while the merge
+    waited in the queue, which refuses the head and then leaves the step to the session."""
+    scene = _own_with_another_model(ops)
+    _shown(ops, scene, actor="merge", kind="waiting")
+    assert _sweep(ops, scene.ended + LATER) == {"left": 1}
+    assert _kinds(ops, scene) == []
+    _shown(ops, scene)  # the queue let it go
+    assert _sweep(ops, scene.ended + LATER) == {"notice": 1}
+    assert _kinds(ops, scene) == [("notice", "review2_missing")]
+
+
 def test_an_ended_task_gets_a_new_session_for_the_new_review2(ops: Ops) -> None:
     """A task whose session the hub started for the head ended again (`gave_up` would follow): a head whose Review 2
     names another model gets a new main session at once, once, whose notice names the model."""
