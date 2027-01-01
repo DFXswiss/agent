@@ -891,7 +891,8 @@ def test_a_fix_never_reported_replaces_its_session_beside_work_on_another_pull_r
 
     given = order(now)
     assert (given["kind"], given["delivered_at"]) == (machine.FIX_CHECKS, None)
-    assert order(now + timedelta(minutes=16))["told"] == 1
+    # told again once: the job is overdue; `told` counts the times after that one (`machine.retold`)
+    assert order(now + timedelta(minutes=16))["overdue"] is True
     order(now + ABLE)
     assert _main_sessions(ops, task) == [(session, "idle", None)]
     late = order(now + HOUR)
