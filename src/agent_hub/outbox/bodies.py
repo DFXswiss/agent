@@ -1702,10 +1702,18 @@ class TurnChecked(Strict):
 
 class SessionRest(Strict):
     """`session.rest` (ADR-4681 section 8): what a device proves about a main session whose turn ended - whether git
-    holds every file of it (`workspace`) and whether a terminal is attached (`terminal`) - never a path or a name."""
+    holds every file of it (`workspace`), whether a terminal is attached (`terminal`) and how many terminals it had
+    until then (`attaches`) - never a path or a name."""
 
     workspace: Literal["git", "git_unsaved", "unknown"]
     terminal: bool
+    attaches: Annotated[int, Field(ge=0, le=2_147_483_647)] | None = None
+    """Absent from a runner that does not count them (contracts/changes/ADR-4681-session-rest.md), never null."""
+
+    @model_validator(mode="after")
+    def _optional(self) -> SessionRest:
+        _absent_not_null(self, ("attaches",))
+        return self
 
 
 class TaskWiped(Strict):
