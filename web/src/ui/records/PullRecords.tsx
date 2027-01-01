@@ -99,6 +99,8 @@ const LINK = 'inline-flex min-h-11 min-w-0 items-center text-blue-800 underline 
 const SHORT = 12;
 /** How often a visible page reads the head's records again to offer what is new (never applied by itself). */
 export const FRESH_MS = 30_000;
+/** How long after a failed read of a change the page reads it again, one entry per try; then `FRESH_MS` finds it. */
+export const RETRY_MS: readonly number[] = [300, 1_000, 3_000];
 
 /** A task that links the pull request in one organization. */
 interface LinkedTask {
@@ -229,22 +231,42 @@ function usePullRead(org: string, pull: PullRef, wgOf: (task: string | null) => 
   const active = on && visible && shown !== null;
   // the reads since the page shows what it shows: another one, or a hidden page, drops their answers
   const turns = useRef({ started: 0, answered: 0 });
-  const again = useCallback(() => {
-    const reads = turns.current;
-    reads.started += 1;
-    const turn = reads.started;
-    void read().then((value) => {
-      // a failed read keeps the page as it is, and an answer a later read overtook says nothing any more; only a
-      // change is offered, and an offer goes once the hub is back at what the page shows
-      if (reads !== turns.current || turn < reads.answered || value.kind !== 'ready') return;
-      reads.answered = turn;
-      setLoad((now) => holding(now, value.view));
-      setFresh(signature(value.view) === shown ? null : value.view);
-    });
-  }, [read, shown]);
+  const changed = `${usePullChanges(org)} ${useStore((state) => state.connection.round, app.store)}`;
+  // the change the page shows an answer for: one whose read failed or was dropped is still open
+  const followed = useRef(changed);
+  const again = useCallback(
+    (change?: string) => {
+      const reads = turns.current;
+      const ask = (failed: number): void => {
+        reads.started += 1;
+        const turn = reads.started;
+        void read().then((value) => {
+          // an answer a later read overtook says nothing any more
+          if (reads !== turns.current || turn < reads.answered) return;
+          if (value.kind !== 'ready') {
+            // a failed read keeps the page as it is; the one of a change is tried again a few times, since no frame
+            // and no reconnect may follow, unless the page shows another read by then
+            const wait = change === undefined ? undefined : RETRY_MS[failed];
+            if (wait === undefined) return;
+            window.setTimeout(() => {
+              if (reads === turns.current && turn >= reads.answered) ask(failed + 1);
+            }, wait);
+            return;
+          }
+          reads.answered = turn;
+          if (change !== undefined) followed.current = change;
+          setLoad((now) => holding(now, value.view));
+          // only a change is offered, and an offer goes once the hub is back at what the page shows
+          setFresh(signature(value.view) === shown ? null : value.view);
+        });
+      };
+      ask(0);
+    },
+    [read, shown],
+  );
   useEffect(() => {
     if (!active) return undefined;
-    const timer = window.setInterval(again, FRESH_MS);
+    const timer = window.setInterval(() => again(), FRESH_MS);
     return () => {
       turns.current = { started: 0, answered: 0 };
       window.clearInterval(timer);
@@ -254,12 +276,9 @@ function usePullRead(org: string, pull: PullRef, wgOf: (task: string | null) => 
   // reconnect, whose lost frames are not replayed (KONZEPT E-105); what came while it was hidden or still loading, once
   // it is shown
   const outside = load.kind === 'ready' && load.view.outside;
-  const changed = `${usePullChanges(org)} ${useStore((state) => state.connection.round, app.store)}`;
-  const followed = useRef(changed);
   useEffect(() => {
     if (!active || !outside || changed === followed.current) return;
-    followed.current = changed;
-    again();
+    again(changed);
   }, [active, outside, changed, again]);
   // an offer differs from what the page shows: it is set only then, and dropped whenever the page shows another read
   // (`apply`, `retry`, the read of the first effect) or a later read finds what the page shows; the line that applies

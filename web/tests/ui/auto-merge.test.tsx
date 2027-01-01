@@ -2,7 +2,7 @@
 // hub decided it, the settings of a writer (on, off, as the task, the extra conditions), no control for a reader or an
 // ended link, every reason of the closed list in both languages, and the workgroup's switch with its merge account for
 // the organization's admins (read-only for everybody else).
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import de from '../../src/core/i18n/lazy/pulls.de.json';
 import en from '../../src/core/i18n/lazy/pulls.en.json';
@@ -17,6 +17,7 @@ import {
 } from '../../src/core/pulls/autoMerge';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+import { OVERVIEW_LIMIT } from '../../src/ui/calm/Overview';
 import { routes } from '../../src/ui/screens/wg-settings/routes';
 import { PullsTab } from '../../src/ui/task-tabs/pulls/PullsTab';
 import { company, COMPANY, world as identityWorld } from '../core/github/identity-hub';
@@ -299,7 +300,6 @@ describe('the auto-merge of a linked pull request', () => {
   ] as const)(
     'names what holds a draft, and what comes next and who does it (%s)',
     async (locale, rows, summary, again, steps) => {
-      const t = await taskWorld();
       const links = [
         { ...MERGE, reason: 'heavy_rows' },
         { ...MERGE, reason: 'summary_missing' },
@@ -315,20 +315,30 @@ describe('the auto-merge of a linked pull request', () => {
           'merge_method',
         ].map((reason) => ({ ...MERGE, reason })),
       ];
-      const served = [];
-      for (const [at, auto_merge] of links.entries()) {
-        served.push({ ...(await sealedRow(t, { task: TASK, ref: { repo: 'Org/App', number: 7 + at } })), auto_merge });
+      // the tab shows the newest `OVERVIEW_LIMIT` links alone, so more of them are shown one page after the other
+      const words: string[] = [];
+      for (let from = 0; from < links.length; from += OVERVIEW_LIMIT) {
+        cleanup();
+        const t = await taskWorld();
+        const served = [];
+        for (const [at, auto_merge] of links.slice(from, from + OVERVIEW_LIMIT).entries()) {
+          served.push({
+            ...(await sealedRow(t, { task: TASK, ref: { repo: 'Org/App', number: 7 + at } })),
+            auto_merge,
+          });
+        }
+        await tab(t, served, t.wg, locale);
+        for (const state of opened().getAllByTestId('pulls.auto-merge.state')) words.push(state.textContent ?? '');
       }
-      await tab(t, served, t.wg, locale);
-      const [first, second, third, fourth, ...others] = opened().getAllByTestId('pulls.auto-merge.state');
-      expect(first!.textContent).toContain(rows);
-      expect(second!.textContent).toContain(summary);
-      expect(third!.textContent).toContain(again);
+      const [first, second, third, fourth, ...others] = words;
+      expect(first).toContain(rows);
+      expect(second).toContain(summary);
+      expect(third).toContain(again);
       // the words of a refused attempt say themselves what the hub does next
-      expect(fourth!.textContent).not.toMatch(/Next:|Als Nächstes:/);
+      expect(fourth).not.toMatch(/Next:|Als Nächstes:/);
       // true for a review that is missing and one that found defects, and for a draft the hub does not mark ready
       expect(others).toHaveLength(steps.length);
-      for (const [at, step] of steps.entries()) expect(others[at]!.textContent).toContain(step);
+      for (const [at, step] of steps.entries()) expect(others[at]).toContain(step);
     },
   );
 

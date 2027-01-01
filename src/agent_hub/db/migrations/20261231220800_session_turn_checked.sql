@@ -1,0 +1,12 @@
+-- 20261231220800_session_turn_checked: which turn end of a session its guest checked for an early stop
+-- requires: 0001_hub
+--
+-- `hub.session.checked_turn_seq` (ADR-4681 section 7): the `seq` of the newest `idle` transition of a main session for
+-- which its guest reported that it applied the hub's early-stop rule and found nothing (outbox audit
+-- `session.turn_checked`, `agent_hub.earlystop.outbox`). The version of a device's runner does not prove that: the rule
+-- may be switched off, the session may have started without it, or the guest's process may have started again. A turn
+-- whose end is neither checked nor a case of the check counts as unchecked (`agent_hub.tasks.pending`). NULL while no
+-- turn end of the session was reported as checked. The audit rows keep every report (rule E-66).
+--
+-- Additive: the previous hub code reads and writes the table without the column.
+ALTER TABLE hub.session ADD COLUMN checked_turn_seq integer NULL;

@@ -49,7 +49,7 @@
             "failed",
             "unknown"
           ],
-          "description": "the one state word of the glance, derived by the hub: done for a closed task, failed for a failed one, unknown while the computer of its resting agent takes no notice of the hub (ADR-1517 section 10), working while its agent works, waiting for every other open task (a question, an approval, a result to read, a place to run)"
+          "description": "the one state word of the glance, derived by the hub: done for a closed task, failed for a failed one, unknown while the computer of its resting agent takes no notice of the hub (ADR-1517 section 10) or for one whose end the hub cannot prove (ADR-4681), working while its agent works, waiting for every other open task (a question, an approval, a result to read, a place to run)"
         },
         "state_word": {
           "type": "string",
@@ -85,8 +85,7 @@
               "type": "null"
             }
           ],
-          "description": "contracts/changes/TASK-WAITS.md: why a task with the state_word pending or unknown does not work and since when; null for every other word and while state itself is unknown (state_since names the beginning of that silence); absent from an older hub"
-        },
+          "description": "contracts/changes/TASK-WAITS.md: why a task with the state_word pending or unknown does not work and since when; null for every other word and while state itself is unknown (state_since names the beginning of that silence); absent from an older hub"        },
         "state_since": {
           "$ref": "../common.json#/$defs/time",
           "description": "since when the task is in this state: the attention record's since, else the task's state_at"

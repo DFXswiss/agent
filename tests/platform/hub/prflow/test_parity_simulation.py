@@ -619,7 +619,7 @@ class Coordinated(World):
             return
         reasons = [reason for reason, (held, _) in parity_waits.FORBIDS.items() if held.orders - {parity_waits.OWN}]
         reason = self.random.choice(sorted(reasons))
-        steps = {"person_asked": "asked", "auto_fix": "conflict", "conflict_list": "conflict"}
+        steps = {"person_asked": "asked", "session_asked": "asked", "auto_fix": "conflict", "conflict_list": "conflict"}
         at = steps.get(reason, "observe")
         self.waits = at, reason
         self.rows_kept.append(Row(self.now, at, reason))

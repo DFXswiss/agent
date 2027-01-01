@@ -26,7 +26,7 @@ import pytest
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.hookdeliveries import HookLedger
-from agent_hub.deliveryledger import jobs, ledger, listing, sources, store
+from agent_hub.deliveryledger import contents, jobs, ledger, listing, redelivery, sources, store
 from agent_hub.features import (
     FEATURES,
     GITHUB_DELIVERY_LEDGER,
@@ -80,6 +80,31 @@ class DoubleSource:
     """The reads of the webhook's address (`GET /app/hook/config`)."""
     address_failure: str | None = None
     """While set, every read of the webhook's address fails with this code."""
+
+    reads: list[int] = field(default_factory=list)
+    """The attempts whose content was read (ADR-2032, amendment of 2026-12-31)."""
+    content_failure: str | None = None
+    """While set, every read of a content fails with this code (`listing.Failed`)."""
+    content_status: int | None = None
+    """While set, GitHub answers every read of a content with this status and `answer_headers`."""
+    content_change: Callable[[dict[str, Any]], Any] | None = None
+    """Changes what GitHub answers to a read of a content."""
+    on_content: Callable[[], object] | None = None
+    """Called before each answer to a read of a content (another process)."""
+
+    def content(self, attempt_id: int) -> tuple[listing.Answered, bytes]:
+        self.reads.append(attempt_id)
+        if self.content_failure is not None:
+            raise listing.Failed(self.content_failure)
+        if self.on_content is not None:
+            self.on_content()
+        found: Any = self.hooks.content(APP_ID, attempt_id, self.now())
+        status = self.content_status or (404 if found is None else 200)
+        if status != 200:
+            return listing.answered(status, self.answer_headers, float(self.now())), b"{}"
+        if self.content_change is not None:
+            found = self.content_change(found)
+        return listing.answered(200, {}, float(self.now())), json.dumps(found).encode()
 
     def redeliver(self, attempt_id: int) -> listing.Answered:
         self.redeliveries.append(attempt_id)
@@ -216,11 +241,12 @@ class Scene:
 
 @pytest.fixture
 def stats() -> Iterator[ledger.Stats]:
-    """The process's counts, fresh for each test."""
-    previous = ledger.STATS
-    ledger.STATS = ledger.Stats()
+    """The process's counts and what it knows of the hooks, fresh for each test (not by `monkeypatch`, whose `undo` some
+    tests call themselves)."""
+    previous, armed, read = ledger.STATS, redelivery.ARMED, contents.READ
+    ledger.STATS, redelivery.ARMED, contents.READ = ledger.Stats(), set(), {}
     yield ledger.STATS
-    ledger.STATS = previous
+    ledger.STATS, redelivery.ARMED, contents.READ = previous, armed, read
 
 
 @pytest.fixture
@@ -795,6 +821,42 @@ def test_the_ledger_s_own_bound_stands_in_for_a_missing_reading(scene: Scene, mo
     assert scene.source.pages > 4
     health = scene.health()
     assert (health["error"], health["walk_cursor"], health["open_failed"]) == (None, None, 100)
+
+
+def test_a_job_that_changes_hands_sends_no_more_than_the_distance_of_its_passes_allows(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a reading, a walk that never ends and a new holder every 5 seconds for 10 minutes, each with a count of
+    its own that begins at zero while the last one's is at its bound: a pass begins only once the hook rested after the
+    last one, whoever ran it, so the 120 holders send what one process alone would have sent."""
+    monkeypatch.setattr(listing, "PER_PAGE", 1)
+    monkeypatch.setattr(ledger, "WALK_PAGES", 2)
+    monkeypatch.setattr(ledger, "OWN_PER_HOUR", 2)
+    monkeypatch.setattr(sources, "of", lambda config: [scene.source])
+    hub = scene.watch.hub.app.state.hub
+    on = SimpleNamespace(
+        config=SimpleNamespace(features=Switches("prd", frozenset({GITHUB_DELIVERY_LEDGER}))),
+        pool=hub.pool,
+        clock=hub.clock,
+    )
+    scene.push()
+    ledger.run_job(on)
+    scene.down = True
+    for index in range(1, 61):
+        scene.push(after=f"{index:040x}")
+    scene.source.left = None
+    before, at_the_bound = scene.source.pages, 0
+    for _ in range(120):
+        scene.watch.hub.clock.advance(5)
+        ledger.STATS = ledger.Stats()  # the next holder
+        ledger.run_job(on)
+        at_the_bound += ledger.STATS.sent_within_hour(HOOK, hub.clock()) == ledger.OWN_PER_HOUR
+    assert scene.health()["walk_cursor"] is not None  # there was always more to list
+    assert (at_the_bound, scene.source.pages - before) == (20, 40)
+    scene.watch.hub.clock.advance(-10)  # a clock set back keeps no hook from being compared
+    ledger.STATS = ledger.Stats()
+    ledger.run_job(on)
+    assert scene.source.pages - before == 42
 
 
 def test_the_own_requests_are_counted_per_identity_and_forgotten_after_an_hour(stats: ledger.Stats) -> None:

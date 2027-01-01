@@ -1,0 +1,16 @@
+{
+  "head_sha": "0123456789abcdef0123456789abcdef01234567",
+  "age": 340,
+  "creations": [
+    {
+      "id": "01940000-0000-7000-8000-000000000002",
+      "name": "agent/lint",
+      "age": 125,
+      "attempts": 1,
+      "known": 0,
+      "given_up": false,
+      "sent": "queued"
+    }
+  ],
+  "refused": null
+}

@@ -10,13 +10,18 @@ mirror process or in the lane of the hub that stands in for it (`agent_hub.mirro
 - **One quota**: it reads under the reader's rate guard. The client of the one App has the guard of its provider in
   either process; a client of the reader App takes the guard of the hub's reader where that one runs in the same process
   (`_tie`). Between two processes the guards tell each other every reading and hold (`agent_hub.mirror.quota`).
-- **No read twice**: a pull request it finds waits `FOUND_WAIT_SECONDS` before it is read, and is not read at all when
-  the hub's reader read it meanwhile for the event of the same change (`Reader._answered`). In the other direction the
-  hub's reader leaves a queued pull request this job read after its event.
+- **Read at once, and once**: a pull request it finds is read in the same pass, unless the hub's reader reads it at that
+  moment for the event of the same change; then it comes back in the next pass and is done when that read wrote what
+  GitHub listed (`Reader._owned`, `Reader._answered`). In the other direction the hub's reader leaves a queued pull
+  request this job read after its event.
+- **A change without an event is a defect**: what it reads and no delivery had brought is logged as lost by the event
+  path (`Reader._recovered`).
 - **The repositories the installation reaches** come from the database in the mirror process (`scope_kept`): the hub
   keeps GitHub's answer in `hub.installation_reach` (`agent_hub.pulls.linked`), so a second process asks GitHub for that
   list only while the kept answer is older than `REACH_SECONDS` seconds. GitHub's token exchange still refuses a
   repository the installation does not reach.
+- **A process that takes the job back** counts like a new one from the last complete reconciliation in the database, not
+  from the times it remembers: another process may have gone on meanwhile (`taken`, `Reconciler.taken_back`).
 - It sets no reader state (`store.set_reader`) and expires no proof (`heads.expire`): the job `pulls.read` does both in
   every pass, whoever reconciles.
 """
@@ -36,9 +41,6 @@ from agent_hub.pulls.queue import DirtyQueue
 
 NAME = "pulls.reconcile"
 PASS_SECONDS = 1.0
-FOUND_WAIT_SECONDS = 2.0
-"""How long a pull request the reconciliation found waits for the read of its event: the hub's reader takes what an
-event queued within a second."""
 REACH_SECONDS = 900
 """How old the kept answer of GitHub on the installation's repositories may be (`scope_kept`): the job `pulls.linked`
 asks again after 300 seconds and runs every minute, so an older one means that it does not keep the answer now."""
@@ -52,6 +54,13 @@ class Reconciler(reader.Reader):
     """Whether the repositories the installation reaches come from the database (`scope_kept`)."""
     kept_at: datetime | None = None
     """The time of GitHub's answer the scope holds from the database."""
+
+    def taken_back(self) -> None:
+        """This process has the job again: when each repository is due is read from the database anew (`_first_due`),
+        and no repository sooner than this process itself would have read it, so a short loss of the duty costs no
+        request. A hold from before says nothing of now: one that still lasts is seen by the next pass."""
+        self.before = {} if self.was_held else {**self.before, **self.due}
+        self.due, self.was_held = {}, False
 
     async def _pass(self, context: Any) -> set[UUID]:
         """One pass: the due reconciliations, then what they found and the changed lists. A hold ends it as it ends the
@@ -98,6 +107,8 @@ class Reconciler(reader.Reader):
 
 _STATE: dict[str, Reconciler | None] = {"reconciler": None}
 _KEPT_SCOPE = [False]
+_TAKEN = [False]
+"""Whether this process took the job since its last pass began (`taken`)."""
 
 
 def scope_kept(kept: bool) -> None:
@@ -114,6 +125,13 @@ def current() -> Reconciler | None:
 def reset() -> None:
     """Forget the reconciler (tests, and a process's stop)."""
     _STATE["reconciler"] = None
+    _TAKEN[0] = False
+
+
+def taken() -> None:
+    """This process takes the job (`Job.on_duty`): the next pass begins with `Reconciler.taken_back`, on its own thread,
+    so a pass that still runs from before is left alone."""
+    _TAKEN[0] = True
 
 
 def _tie(found: Reconciler) -> None:
@@ -134,7 +152,6 @@ def reconciler_of(context: Any) -> Reconciler:
             github_access.scope_of(context),
             queue=DirtyQueue(),
             beside=True,
-            found_wait=FOUND_WAIT_SECONDS,
         )
         found.kept_scope = _KEPT_SCOPE[0]
         _STATE["reconciler"] = found
@@ -147,10 +164,13 @@ def reconciler_of(context: Any) -> Reconciler:
 def reconcile(context: Any) -> set[UUID]:
     """One pass of the job `pulls.reconcile` (module docstring); the organizations whose stored answer changed."""
     found = reconciler_of(context)
+    if _TAKEN[0]:
+        _TAKEN[0] = False
+        found.taken_back()
     found.entries = {entry.key: entry for entry in core_repos.load()}
     changed = found.loop.run_until_complete(found._pass(context))
     frames.send(changed)
     return changed
 
 
-JOB = Job(NAME, PASS_SECONDS, reconcile, initial_delay_seconds=PASS_SECONDS)
+JOB = Job(NAME, PASS_SECONDS, reconcile, initial_delay_seconds=PASS_SECONDS, on_duty=taken)

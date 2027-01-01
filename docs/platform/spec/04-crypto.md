@@ -2374,13 +2374,16 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: The two lists of a core repository, also of a private one, on `develop` and `staging` (ADR-2784, `hub.core_list`, `hub.core_list_row`): per file its fixed path, blob IDs, times and why it was refused;
   per row the name of the test run or endpoint, its time, duration, cores, result and until when it is ignored; never the file itself
   - Purpose: the overview page of a GitHub owner, what is red, due or ignored
+- Data: The red phases of a listed branch of a core repository, also of a private one (ADR-4679, `hub.core_branch_head`, `hub.core_branch_red`, `hub.core_branch_red_cause`, `hub.core_branch_rule`):
+  the commits the branch had, since when and why it is red, the names of its red checks and of the rows of its lists that do not pass, the numbers of the pull requests in question, and what its check names mean; never a log, a text or code
+  - Purpose: the state of each branch with its cause on the page of the repositories
 - Data: What happens next on an open pull request of a core repository (ADR-3368, `hub.core_pull_shown`; `hub.core_pull_next` of the release before): the kind of its state, the step, the ID of the session or operation that has it, the times since when and until when, and the workgroups it names
   - Purpose: the list of every open pull request, which reads the stored answer
 - Data: What the next step of an own open pull request waits for (ADR-1517 section 10, `hub.core_pull_wait`): the head commit, one word for the step or the ID of the session or operation that has it, and since when the hub sees that; never a title or a text
   - Purpose: the guard of open pull requests, which counts a wait of more than an hour as lost
-- Data: What the page "Pull Requests" shows of the open pull requests (ADR-1516 section 13, `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_pull_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window`):
-  state, blockers, the condition word of the merge that holds one with what was found, next actor, age class, the IDs of the responsible task, its workgroup and person, the names of the setting's repositories, and counts per workgroup and person; never a title or a text
-  - Purpose: the lists, figures and chart of that page, which reads the stored values
+- Data: What the page "Pull Requests" shows of the open pull requests (ADR-1516 sections 13 and 16, `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_pull_figure`, `hub.core_pull_person_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window`):
+  state, blockers, the condition word of the merge that holds one with what was found, next actor, age class, the IDs of the responsible task, its workgroup and person, the names of the setting's repositories, and counts per workgroup and person, also per person over the workgroups a member reads; never a title or a text
+  - Purpose: the lists, figures and charts of that page, which reads the stored values
 - Data: The other repositories of a GitHub owner with an active webhook, also private ones, and their pull requests, and in every further repository the pull requests the platform created (ADR-4518, ADR-4675, `hub.covered_repo`, `hub.covered_pull`, `hub.covered_pull_shown`, `hub.covered_cursor`):
   per repository its name, GitHub ID, visibility, default branch, why it cannot be read and the times of its reads, and per organization the last delivery taken over;
   per pull request its number, title, author, labels, state, branches, head commit, merge state, the result of its checks and reviews, the times, the ID of its responsible task, and what the page shows of it as in the row above; never the text of a comment or a review, and no code
@@ -2535,6 +2538,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
     acceptance figure of ML-20
 - Data: CI checks the hub had no room for (ADR-2852; `hub.ci_wait`): the controller's device, the workgroup, the cores and the time of the last such answer
   - Purpose: no measuring VM beyond the guaranteed share takes the room such a check waits for
+- Data: Check run creations of a device's CI controller whose answer never came (ADR-4550; `hub.ci_creation`): the organization, the device, the repository, the commit, the name of the check run, the times and the number of the attempts, the state of the check the newest one named, how many the hub authorized, why, and for which states of the check without a proof
+  - Purpose: no check run is created twice on GitHub without the hub's authorization
 - Data: The CI checks of the hub's own queue (ADR-1316 P11; `hub.ci_controller`, `hub.ci_head`, `hub.ci_check`, `hub.ci_report`, and the rows of `hub.ci_placement` with `check_id`): the head of the pull request, who bears it, the checks with their commands as `.agent/ci.json` of the base branch names them,
   their states, times, counts and exit codes, the texts of the check runs and commit statuses with GitHub's IDs of the check runs, and GitHub's short-lived download link of the head until a device claimed the check.
   The code of the head and the output of a check never reach the hub

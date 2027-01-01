@@ -25,7 +25,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.agents.hosted_rows import ROWS
-from agent_hub.attention.derive import PENDING, QUIET_WAITS, UNKNOWN, WORKING, agent_state
+from agent_hub.attention.derive import PENDING, PULLS_UNHEARD, QUIET_WAITS, UNKNOWN, WORKING, agent_state
 from agent_hub.sessions.derive import ACTIVE_TASK_SQL
 
 Connection = psycopg.Connection[Any]
@@ -34,6 +34,7 @@ _OF_STATE: Mapping[str, str] = {
     "result": IDLE,
     "merge": IDLE,
     "pull": IDLE,
+    "unknown": IDLE,
     "question": QUESTION,
     "assigned": QUESTION,
     "failed": FAILED,
@@ -41,9 +42,10 @@ _OF_STATE: Mapping[str, str] = {
     "closed": STOPPED,
 }
 """The event of the state word of a record (`attention.derive.AGENT_STATES`); a task that starts, works or was never
-started has none. Neither has one whose computer is silent (`unknown`): whether its agent works is not known, and no
-kind of `hub.orchestrator_watch.event` says that, so it is never told as failed. The next pass by the schedule reads
-the state itself."""
+started has none. `unknown` is the rest of a task whose end the hub cannot prove (`attention.derive.UNPROVEN`,
+ADR-4681): its turn ended like any other. The other records of that word have none (`kind_of`): a task whose computer
+is silent (`attention.derive.PULLS_UNHEARD`) and every record of the category `unknown` (ADR-4759) - whether its agent
+works is not known, and no kind of `hub.orchestrator_watch.event` says that."""
 QUIET = frozenset({WORKING, PENDING, UNKNOWN})
 """The categories whose records are no event (`kind_of`)."""
 EVENTS_MAX = 100
@@ -57,8 +59,10 @@ then a pass by the schedule brings it, since each takes `EVENTS_MAX` of them."""
 def kind_of(category: str, reason: str) -> str | None:
     """The event a new occasion of a record is, None for none. A task that works, that waits and goes on by itself or
     whose state the hub cannot know (ADR-4759 section 5) is none, whatever its state word, and neither is the wait for
-    the wake of an agent (`attention.derive.QUIET_WAITS`)."""
-    if category in QUIET or (category, reason) in QUIET_WAITS:
+    the wake of an agent (`attention.derive.QUIET_WAITS`). Whether the agent of a task whose computer is silent works is
+    not known, and no kind of `hub.orchestrator_watch.event` says that, so it is told neither as idle nor as failed; the
+    next pass by the schedule reads the state itself."""
+    if category in QUIET or (category, reason) in QUIET_WAITS or (category, reason) == PULLS_UNHEARD:
         return None
     return _OF_STATE.get(agent_state(category, reason))
 

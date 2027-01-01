@@ -1691,10 +1691,14 @@ class RunnerPulls:
     link: Link
     config: CiConfig
 
-    async def find(self, repo: str, number: int) -> Owner | None:
+    async def find(self, repo: str, number: int, pull_id: int | None = None) -> Owner | None:
+        """`pull_id`, GitHub's ID of the pull request, goes along only where known (`area.Area.pull`); the link's
+        request keeps its own `id`."""
         repository = self.config.repository(repo)
-        org = {} if repository is None else {"org_id": repository.org_id}
-        answer = await self.link.call("pull", repo=repo, number=number, **org)
+        more: dict[str, Any] = {} if repository is None else {"org_id": repository.org_id}
+        if pull_id is not None:
+            more["pull_id"] = pull_id
+        answer = await self.link.call("pull", repo=repo, number=number, **more)
         value = answer.get("owner")
         if not isinstance(value, dict):
             return None
@@ -1922,11 +1926,15 @@ class Controller:
             self.metrics.link[op] += 1
             raise
 
-    async def mirrored(self, repo: str, sha: str) -> dict[str, Any] | None:
-        """What the hub holds of the controller's own reports on a commit (op `reports`, `ci.reports`); None while the
-        runner or the hub does not say, as an older one never does: `AppGitHub` then waits."""
+    async def mirrored(
+        self, repo: str, sha: str, age: int, creations: list[dict[str, Any]], refused: dict[str, str] | None
+    ) -> dict[str, Any] | None:
+        """What the hub holds of the controller's own reports on a commit and decides on its creations without an answer
+        and on the report GitHub refused as a check run (op `reports`, `ci.reports`); None while the runner
+        or the hub does not say: `AppGitHub` then waits, as it does for an answer without a decision, which is all an
+        older one gives."""
         try:
-            return await self._call("reports", repo=repo, sha=sha)
+            return await self._call("reports", repo=repo, sha=sha, age=age, creations=creations, refused=refused)
         except (LinkDown, LinkRefused) as error:
             self.log(f"ci.reports_unknown error={getattr(error, 'code', type(error).__name__)}")
             return None
@@ -4028,7 +4036,7 @@ class Controller:
             await self._accept(repository, pull, release)
             return
         try:
-            decision = await attribute(repository.repo, pull.number, self.config, self.pulls)
+            decision = await attribute(repository.repo, pull.number, self.config, self.pulls, pull.pull_id)
         except (LinkDown, LinkRefused) as error:
             self.log(f"ci.attribution_failed number={pull.number} error={type(error).__name__}")
             self.missed[key] = (repository, pull)

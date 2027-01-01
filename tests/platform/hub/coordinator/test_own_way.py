@@ -261,6 +261,32 @@ def test_a_withdrawn_second_start_still_counts_the_first_one() -> None:
     assert (order_of(ended).kind, ended.tries) == ("review_2", 1)  # that review gave its result: a new run
 
 
+def test_a_review_the_session_started_itself_has_its_time_from_its_first_turn() -> None:
+    """While it waits for a device it holds the job without an end, as one the hub ordered does (ADR-4700)."""
+    waits = led(helpers_read=True, own_review_since=cases.NOW, review_waits=True)
+    held = cases.step(waits, machine.State())
+    assert (held.order, held.wait_reason) == (None, "review_waits_device")
+    late = machine.REVIEW_WAIT + MINUTE
+    assert cases.step(waits, held, late).order is None
+    began = replace(waits, review_waits=False, review_began=cases.NOW + late)
+    runs = cases.step(began, held, late + MINUTE)
+    assert (runs.order, runs.wait_reason) == (None, "review_running")
+    assert order_of(cases.step(began, runs, late + machine.REVIEW_WAIT + MINUTE)).kind == "review_1"
+
+
+def test_a_lane_that_waits_for_a_device_is_no_waiting_review() -> None:
+    now, main, review, lane, number = cases.NOW, UUID(int=1), UUID(int=2), UUID(int=3), 7
+    subagents = {
+        review: store.Subagent(now - 2 * MINUTE, runs=True, reviews=True, worked=now - MINUTE),
+        lane: store.Subagent(now, runs=True, reviews=True, waits=True, lane=True),
+    }
+    written = [(main, cases.REPO, number, now - 3 * MINUTE)]
+    read = [(session, cases.REPO, number, now) for session in (review, lane)]
+    working = store.attributed(subagents, [], written, read, None, now=now)
+    work = store.work_on(working, store.key_of(cases.REPO, number))
+    assert (work.review_waits, work.review_began) == (False, now - MINUTE)
+
+
 def test_a_lane_of_a_review_is_no_review_the_session_started(ops: Ops) -> None:
     """A review subagent starts its lanes with the same profile: they hold no other pull request's first review."""
     now = _now(ops)

@@ -63,6 +63,9 @@ from agent_hub.sessions import work
 from agent_hub.sessions.work import Parts, parts_sql
 
 STARTUP, RESUMING, MODEL_STOPS = work.STARTUP, work.RESUMING, work.MODEL_STOPS
+RUNNING_OPERATIONS = work.RUNNING_OPERATIONS
+"""The states of an operation that is not decided or not ended; its end wakes the session that requested it. Whether
+one of them is work says `agent_hub.sessions.work` alone."""
 WORKING, IDLE, SUSPENDED = "working", "idle", "suspended"
 STOPPING, STOPPED, FAILED = "stopping", "stopped", "failed"
 STATES = (*STARTUP, WORKING, IDLE, SUSPENDED, RESUMING, STOPPING, STOPPED, FAILED)
@@ -94,6 +97,12 @@ INTERRUPTED_SQL = (
 """SQL over a `hub.session` row: it is interrupted now (ADR-087 section 2)."""
 
 
+CUT_REASONS = frozenset({"device_restart", "vm_lost"})
+"""Reasons with which the runner ends a running turn because the session's VM stopped or vanished under it
+(`working` -> `idle` -> `suspended`, `agent_runner.sessions.service.vms_stopped` and `vm_lost`): the turn did not end,
+the platform cut it off."""
+OPEN_OPERATIONS = ("received", "accepted", "executing")
+"""Operation states that are not final (`hub.operation.state`)."""
 MODEL_STOP_REASONS = frozenset(MODEL_STOPS.values())
 
 

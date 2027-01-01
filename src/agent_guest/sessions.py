@@ -1779,15 +1779,17 @@ class SessionManager:
             raise OSError("Codex turn failed")
         moved: int | None = None
         early: dict[str, Any] | None = None
+        checked: int | None = None
         if result.failure is None:  # an interrupted turn has no final text to read
             # a successful turn's final text against the hub's rules, as the first program's `Stop` reads it, only for
             # a session whose start carried the early-stop rule: without it the turn ends as before #2194
-            meta = self._meta(session_id)
-            moved, early = turn_rules.piped_turn_ended(self.context, meta, session_id, _final_text(result))
+            meta, final = self._meta(session_id), _final_text(result)
+            moved, early = turn_rules.piped_turn_ended(self.context, meta, session_id, final)
+            checked = turn_rules.checked(self.context, meta, session_id, final, (moved, early))
         if isinstance(protocol, CodexStdioSession):
             self._codex_used(session_id, completed=result.failure is None)
         with self._lock:  # a next worker starts after both: it never loses its own turn file here
-            self._codex_idle(session_id, moved, early, record=result.record)
+            self._codex_idle(session_id, moved, early, checked=checked, record=result.record)
             with contextlib.suppress(OSError):  # the state says that no turn runs: nothing reads it any more
                 Path(self._turn_file(session_id)).unlink(missing_ok=True)
 
@@ -1820,12 +1822,13 @@ class SessionManager:
         moved: int | None = None,
         early: dict[str, Any] | None = None,
         *,
+        checked: int | None = None,
         record: Record | None = None,
     ) -> None:
         """``working`` -> ``idle`` after a turn of a piped program, with the version of the moved-target rule its final
-        text matched (``moved_target``) and the early stop it ended with (``early_stop``), as ``control.mark_idle``
-        names them for the first program. ``record``: the turn's output, journaled in the same transaction, also when
-        the session is no longer ``working``."""
+        text matched (``moved_target``), the early stop it ended with (``early_stop``) and the version of the rule that
+        found none (``early_stop_checked``), as ``control.mark_idle`` names them for the first program. ``record``: the
+        turn's output, journaled in the same transaction, also when the session is no longer ``working``."""
         with self.context.journal.transaction() as db:
             if record is not None:
                 self.context.journal.insert(db, record.kind, record.body, session_id)
@@ -1838,6 +1841,8 @@ class SessionManager:
                 body["moved_target"] = moved
             if early is not None:
                 body["early_stop"] = early
+            if checked is not None:
+                body["early_stop_checked"] = checked
             self.context.journal.insert(db, "session.state", body, session_id)
 
     def submit_codex(self, session_id: str, prompt_id: str, text: str) -> bool:

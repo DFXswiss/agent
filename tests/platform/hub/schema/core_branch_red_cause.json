@@ -1,0 +1,29 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["red_id", "uuid"],
+    ["kind", "text"],
+    ["reason", "text"],
+    ["since", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"],
+    ["entries", "jsonb"],
+    ["entries_total", "integer"],
+    ["first_red_sha", "text"],
+    ["last_good_sha", "text"],
+    ["unjudged", "integer"],
+    ["pulls", "ARRAY"],
+    ["pulls_unnamed", "integer"],
+    ["checks", "ARRAY"],
+    ["before_lists", "boolean"],
+    ["late_checks", "ARRAY"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "one cause of a red phase with its own begin and end, the commit that brought it, the last one without it and the",
+      "numbers of the pull requests between them; `entries` names rows of the lists by list and entry (ADR-4679, migration",
+      "20261231070500_core_branch_red)"
+    ]
+  }
+}

@@ -28,7 +28,7 @@ from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import assess, constraints, tree
 from agent_hub.mergepolicy.contract import Rule
 from agent_hub.merging.policy import REVIEW_PENDING
-from agent_hub.merging.requests import REASON_TEXTS
+from agent_hub.merging.requests import BASE_ENDS, BASE_WAITS, REASON_TEXTS
 from agent_hub.personacts.outcomes import REFUSALS
 from agent_hub.release import exception, merge_word, review
 from tests.platform.hub.mergepolicy.corpus import HEAD, NOW
@@ -519,6 +519,24 @@ def test_a_pull_request_moved_to_another_base_shows_nothing_of_the_decision_for_
         assert path_of(found, tree.PLACES[code])[-1]["state"] == tree.MET, "the hub's own rows say it"
 
 
+@pytest.mark.parametrize(("stage", "base"), [(tree.FEATURE, "main"), (tree.MAIN, "develop")])
+def test_a_new_decision_on_the_facts_of_the_old_base_shows_nothing_of_them(stage: str, base: str) -> None:
+    """Review 2 of #4664. Red before: the decision after the move names the new base while the facts it used were built
+    for the old one, so its rules, its stage and their time showed as those of the new base. The background says so with
+    a view that has no time (`evaluation.decide.view_of`)."""
+    rules = {**rules_of(stage), "base": base}
+    nothing = tree.view(tree.of_branches((), HEAD), base)
+    found = answer(source(stage, base=base, rules=rules, shown_rules=nothing, shown_at=None))
+    assert_shape(found)
+    assert (found["stage"], found["facts_built_at"]) == (tree.guessed(base), None)
+    hidden = set(tree.STAGE_RULES[tree.guessed(base)]) - {*OF_THE_ROW, *OF_THE_LINK, "merge_blockers", "merge_criteria"}
+    for code in hidden:
+        entry = path_of(found, tree.PLACES[code])[-1]
+        assert (entry["state"], entry["found"]["code"], entry["read_at"]) == (tree.UNKNOWN, "never_read", None), code
+    assert path_of(found, "path")[-1]["state"] == tree.UNKNOWN
+    assert path_of(found, "fresh_facts")[-1]["state"] == tree.RUNNING, "the facts of the new base are still to come"
+
+
 def test_a_decision_from_before_the_base_was_kept_counts_by_the_base_of_its_view() -> None:
     bare = {key: value for key, value in rules_of(tree.FEATURE).items() if key != "base"}
     given = source(rules=bare, shown_rules=tree.view(bare, "develop"), shown_at=AGED)
@@ -661,6 +679,28 @@ def test_a_release_that_waits_for_its_facts_shows_the_wait_and_another_request_l
     assert other[-1]["state"] == tree.MET
 
 
+@pytest.mark.parametrize("reason", sorted(BASE_WAITS | BASE_ENDS))
+def test_what_the_base_holds_back_shows_its_one_reason(reason: str) -> None:
+    """ADR-1660 section 4, "The base is taken in": a wait runs, an end is open, each with its reason at the entry."""
+    waits = reason in BASE_WAITS
+    attempt = tree.Attempt(HEAD, "auto_merge", "queued" if waits else "refused", reason, NOW)
+    found = answer(source(attempt=attempt))
+    assert_shape(found)
+    entry = path_of(found, tree.PLACES[reason])[-1]
+    code = "attempt_waits" if waits else "attempt_failed"
+    assert (entry["state"], entry["found"]) == (
+        tree.RUNNING if waits else tree.OPEN,
+        {"code": code, "values": {"reason": reason}},
+    )
+
+
+@pytest.mark.parametrize("reason", ["superseded", "cancelled", None])
+def test_a_cancelled_request_names_the_merge_that_took_its_place(reason: str | None) -> None:
+    attempt = tree.Attempt(HEAD, "auto_merge", "cancelled", reason, NOW)
+    entry = path_of(answer(source(attempt=attempt)), "last_attempt")[-1]
+    assert entry["found"] == {"code": "attempt_failed", "values": {"reason": reason or "cancelled"}}
+
+
 @pytest.mark.parametrize("code", constraints.REASONS)
 def test_a_constraint_of_the_workgroup_that_does_not_hold_opens_its_entry(code: str) -> None:
     clean = source()
@@ -685,11 +725,15 @@ def test_the_tree_knows_every_job_and_every_wait_of_the_coordinator() -> None:
         (None, tree.NOT_NEEDED, "driver_none"),
         (tree.Driver("review_1"), tree.RUNNING, "driver_job_review_1"),
         (tree.Driver("review_1", "review_running"), tree.RUNNING, "driver_waits_review_running"),
-        (tree.Driver("ask"), tree.OPEN, "driver_job_ask"),
+        (tree.Driver("ask"), tree.RUNNING, "driver_job_ask"),
         (tree.Driver("ask", "person_asked"), tree.OPEN, "driver_waits_person_asked"),
+        (tree.Driver("ask", "session_asked"), tree.RUNNING, "driver_waits_session_asked"),
+        (tree.Driver("review_1", "review_waits_device"), tree.RUNNING, "driver_waits_review_waits_device"),
         (tree.Driver(None, "person_wait"), tree.OPEN, "driver_waits_person_wait"),
         (tree.Driver(None, "person_merge"), tree.OPEN, "driver_waits_person_merge"),
         (tree.Driver(None, "earlier_open"), tree.RUNNING, "driver_waits_earlier_open"),
+        (tree.Driver(None, "heavy_queue"), tree.RUNNING, "driver_waits_heavy_queue"),
+        (tree.Driver(None, "base_red"), tree.RUNNING, "driver_waits_base_red"),
         (tree.Driver(None, "a_reason_of_a_newer_hub"), tree.RUNNING, "driver_waits"),
         (tree.Driver(), tree.NOT_NEEDED, "driver_idle"),
         (tree.Driver(None, "merge_unknown", "merge_unknown"), tree.OPEN, "driver_late_merge_unknown"),
@@ -1147,7 +1191,8 @@ def test_nothing_the_pull_request_does_not_touch_is_needed_and_still_counts_as_m
     found = answer(source(rules=rules_of(tree.FEATURE, migrations=("pass", "untouched"))))
     entry = path_of(found, "migrations")[-1]
     assert (entry["state"], entry["found"]["code"]) == (tree.NOT_NEEDED, "migrations_untouched")
-    assert path_of(found, "files")[-1]["found"]["values"] == {"done": 3, "total": 3}
+    # the migrations, the protected paths, the two entries on rules documents (ADR-4767) and the class
+    assert path_of(found, "files")[-1]["found"]["values"] == {"done": 5, "total": 5}
 
 
 @pytest.mark.parametrize("stage", [tree.MAIN, tree.DIRECT])

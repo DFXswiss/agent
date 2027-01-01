@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -21,8 +22,9 @@ from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Pull, Repo
 from agent_hub import github_access
 from agent_hub.agents import review2_fallback
+from agent_hub.automerge import hubfacts, review_columns
 from agent_hub.automerge.rules import policy
-from agent_hub.coordinator import basehold, carry, machine, scope, store
+from agent_hub.coordinator import basehold, carry, machine, scope, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import COORDINATOR_REVIEW1_SCOPE, COORDINATOR_REVIEW_CARRY, RECORDS_DECIDE, Switches
 from agent_hub.pulls import review_carry
@@ -31,6 +33,7 @@ from agent_hub.records import store as records
 from agent_hub.tasks import obligations
 from tests.platform.fixtures.a38_review_comments import generate as reviews
 from tests.platform.hub import installation
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
     NUMBER,
@@ -48,8 +51,10 @@ from tests.platform.hub.coordinator.test_coordinator import (
 )
 from tests.platform.hub.ghmirror import support as mirrored
 from tests.platform.hub.installation import ORG_B
+from tests.platform.hub.measured import measured
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.pulls.test_github_app import NOW, Clock, GitHub
+from tests.platform.hub.quiet import quiet
 
 OLD = "b" * 40
 JUDGED = (REPO, NUMBER, HEAD)
@@ -808,7 +813,7 @@ def test_an_approved_change_of_baselines_keeps_the_reviews_in_the_coordinator_un
     assert _counted(ops, task, now) == [None, ("no_defect", now)]  # nothing would start the light checks
     _checks(ops, repo, "pending", built=now, more=carried)
     assert _counted(ops, task, now) == [("no_defect", now), ("no_defect", now)]
-    _set(ops, repo, head_sha="c" * 40)
+    _set(ops, repo, head_sha="d" * 40)
     assert _counted(ops, task, now) == [None, None]  # a later head the approval does not name
     _set(ops, repo, head_sha=HEAD)
     _session(ops, session, "idle")
@@ -835,6 +840,182 @@ def test_a_review_of_the_head_itself_counts_instead_of_the_carry_of_the_baseline
     _record(ops, ids, 2, HEAD, blockers=1, at=earlier, row=False)  # a blocker without its review row holds as well
     _checks(ops, repo, "pending", built=now, more={"visual_carried": [{"base": OLD, "record": approval}]})
     assert _counted(ops, task, now) == [("defects" if blockers else "no_defect", earlier), None]
+
+
+def _baselines(ops: Ops) -> tuple[tuple[str, str, str], datetime, dict[str, Any]]:
+    """A head that changes only approved baselines after clean reviews of `OLD`: its task, session and repository, the
+    time of the approval and the kept fact that names it."""
+    task, session, repo, now = _observed(ops)
+    ids = (task, session, repo)
+    for run in (1, 2):
+        _record(ops, ids, run, OLD, blockers=0, at=now - timedelta(minutes=9))
+    return ids, now, {"visual_carried": [{"base": OLD, "record": _visual(ops, ids, "approved", now)}]}
+
+
+def _merged_reviews(ops: Ops, repo: str) -> tuple[str, str]:
+    """Review 1 and Review 2 of the head as every merge reads them (`review_columns.COLUMNS`)."""
+    with ops.hub.pool.connection() as connection:
+        row = connection.execute(
+            f"SELECT {review_columns.COLUMNS} FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s",
+            (repo, NUMBER),
+        ).fetchone()
+    assert row is not None
+    return review_columns.words(row)
+
+
+def test_a_failed_build_of_the_same_head_keeps_the_carry_of_the_baselines_for_the_coordinator(ops: Ops) -> None:
+    """Review 1 of #4833: a build that fails later leaves the facts of the head's last build that worked, so the
+    coordinator still counts both reviews; red before, it ordered a full Review 1. A merge counts none beside the
+    failure, a later head none of them, and a rejection still withdraws both at once."""
+    (task, session, repo), now, carried = _baselines(ops)
+    _checks(ops, repo, "pending", built=now, more=carried)
+    assert _merged_reviews(ops, repo) == ("clean", "clean")
+    _checks(ops, repo, "pending", built=now, failure="unavailable", more=carried)
+    assert _counted(ops, task, now) == [("no_defect", now), ("no_defect", now)]
+    assert _merged_reviews(ops, repo) == ("missing", "missing")
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    assert (_state(ops, task).step, _state(ops, task).order) == ("checks", None)
+    _set(ops, repo, head_sha="d" * 40)
+    assert _counted(ops, task, now) == [None, None]
+    _set(ops, repo, head_sha=HEAD)
+    later = now + timedelta(minutes=1)
+    _visual(ops, (task, session, repo), "rejected", later)
+    assert _counted(ops, task, later) == [None, None]
+
+
+def test_workflow_runs_that_did_not_read_only_make_the_head_wait_for_the_next_build(ops: Ops) -> None:
+    """ADR-1468, amendment of 2026-12-31: such a build keeps `light_missing` false with `light_unread` and checks that
+    are no `success`. The carried Review 1 counts, the coordinator orders nothing, and the next build that reads that
+    no light check ran gives the head its own Review 1."""
+    (task, session, repo), now, carried = _baselines(ops)
+    _checks(ops, repo, "failure", built=now, more={**carried, hubfacts.LIGHT_UNREAD: True})
+    assert _counted(ops, task, now) == [("no_defect", now), ("no_defect", now)]
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    assert (_state(ops, task).step, _state(ops, task).order) == ("checks", None)
+    later = now + timedelta(seconds=hubfacts.REBUILD_S)
+    _checks(ops, repo, "pending", built=later, light_missing=True, more=carried)
+    _sweep(ops, later)
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.head) == ("review_1", HEAD)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("model-a", 0, True, True),
+        ("model-a", 1, True, False),  # a merge blocker holds whoever recorded it
+        ("model-a", 0, False, False),  # nobody knows yet whether the head's own one counts
+        ("model-c", 0, True, False),  # the carried one is of no model that counts either
+        (None, 0, True, False),  # no model named for the base: the head's own one counts
+    ],
+)
+def test_a_review_2_of_a_model_that_does_not_count_hides_no_carried_one(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, case: tuple[str | None, int, bool, bool]
+) -> None:
+    """Review 1 of #4833: the head has a Review 2 of `model-b` of its own, the carried one is of `model-a`. The merge
+    counts the carried one where only that model counts; red before, the coordinator ordered another Review 2. `case`:
+    the policy's model, the merge blockers of the head's own one, whether its model was read, and whether the carried
+    one counts."""
+    policy_model, blockers, read, counts = case
+    monkeypatch.setattr(texts, "review2_model", lambda _repo, _base: policy_model)
+    (task, session, repo), now, carried = _baselines(ops)
+    own = now + timedelta(seconds=30)
+    record = _record(ops, (task, session, repo), 2, HEAD, blockers=blockers, at=own)
+    ops.desk.execute(
+        "UPDATE hub.core_review SET model = %s, model_read = %s WHERE record_id = %s",
+        "model-b" if read else None,
+        read,
+        record,
+    )
+    _checks(ops, repo, "pending", built=now, more=carried)
+    with ops.hub.pool.connection() as connection:
+        found = store.facts(connection, UUID(task), RECORDS_ON, now)
+    assert found is not None
+    assert found[0].review1 is not None
+    second = found[0].review2
+    if policy_model is None:
+        assert second is not None
+        assert second.at == own
+    else:
+        assert (second is not None and second.at == now) is counts
+        assert counts or second is None
+    assert found[0].review2_unread is not read
+
+
+VOLUME_PULLS, VOLUME_HEADS, OWN_HEADS, VISUALS = 5_000, 20, 200, 100
+"""Other pull requests of the repository and the reviewed heads of each, reviewed heads of the measured pull request and
+visual records of its head: 200,000 review records with their review rows beside the measured ones."""
+READS = 50
+
+
+def _many_reviews(ops: Ops, owner: psycopg.Connection[Any], ids: tuple[str, str, str], now: datetime) -> None:
+    """The review records and review rows of `VOLUME_PULLS` other pull requests and of `OWN_HEADS` further heads of the
+    measured one, the kept facts of the others, and earlier visual records of the measured head."""
+    task, session, repo = ids
+    ids_of = {"org": ops.desk.org, "wg": ops.desk.wg, "repo": repo, "session": session, "task": task}
+    named: dict[str, Any] = {name: UUID(value) for name, value in ids_of.items()}
+    named |= {"at": now, "own": NUMBER, "head": HEAD, "base": OLD}
+    for pulls, heads in ((f"generate_series(1001, {1000 + VOLUME_PULLS})", VOLUME_HEADS), ("(SELECT 1)", OWN_HEADS)):
+        number = "%(own)s" if heads == OWN_HEADS else "n.n"
+        owner.execute(
+            "WITH r AS (INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id,"
+            " task_id, at, run, passes, models, blockers, todos, hints) SELECT gen_random_uuid(), %(org)s, %(wg)s,"
+            f" %(repo)s, {number}, 'review', lpad(to_hex(h), 40, '0'), %(session)s, %(task)s,"
+            " %(at)s::timestamptz - h * interval '1 minute', k, 1, ARRAY['model-a'], 0, 0, 0"
+            f" FROM {pulls} AS n(n), generate_series(1, {heads}) AS h, generate_series(1, 2) AS k"
+            " RETURNING id, number, run, head_sha, at)"
+            " INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects,"
+            " model, model_read, author, at, read_at) SELECT gen_random_uuid(), %(org)s, %(repo)s, r.number, r.id,"
+            " r.run, r.head_sha, 'no_defect', 0, CASE WHEN r.run = 2 THEN 'model-a' END, true, 'dev-one', r.at, r.at"
+            " FROM r",
+            named,
+        )
+    owner.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT %(repo)s, n, %(org)s, %(head)s, 'develop', jsonb_build_object('checks', 'pending',"
+        " 'text', repeat('x', 4000)), true, %(at)s, %(at)s"
+        f" FROM generate_series(1001, {1000 + VOLUME_PULLS}) AS n",
+        named,
+    )
+    owner.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at,"
+        " visual_base_sha, visual_result, visual_defects, visual_files, visual_digest) SELECT gen_random_uuid(),"
+        " %(org)s, %(wg)s, %(repo)s, %(own)s, 'visual_review', %(head)s, %(session)s, %(task)s,"
+        " %(at)s::timestamptz - n * interval '1 second', %(base)s, 'approved', 0, 2, repeat('e', 64)"
+        f" FROM generate_series(1, {VISUALS}) AS n",
+        named,
+    )
+
+
+@pytest.mark.timing
+def test_the_read_of_the_carried_reviews_is_measured_at_volume(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """ADR-1191: the coordinator's read of the reviews the baselines carry (`review_columns.CARRIED_REVIEWS`) beside
+    200,000 review records of other pull requests, 200 reviewed heads of its own and 100 visual records of its head
+    reads by key; its slowest call is the row `WORK coordinator.carried_reviews` of the response times, judged there
+    alone (ADR-3753)."""
+    ids, now, carried = _baselines(ops)
+    _many_reviews(ops, owner, ids, now)
+    _checks(ops, ids[2], "pending", built=now, more=carried)
+    quiet(migrated_db, "hub.pull_record", "hub.core_review", "hub.core_pull_facts", "hub.core_pull")
+    head = (UUID(ids[2]), NUMBER, HEAD)
+    spent: list[float] = []
+    with ops.hub.pool.connection() as connection:
+        lines = connection.execute(f"EXPLAIN (ANALYZE, BUFFERS) {review_columns.CARRIED_REVIEWS}", head).fetchall()
+        for _ in range(READS):
+            started = time.perf_counter()
+            rows = connection.execute(review_columns.CARRIED_REVIEWS, head).fetchall()
+            spent.append(time.perf_counter() - started)
+            assert [(row[0], row[1], row[3]) for row in rows] == [(1, "no_defect", now), (2, "no_defect", now)]
+    plan = "\n".join(str(line) for (line,) in lines)
+    print(f"\n{plan}")
+    assert "Seq Scan on pull_record" not in plan
+    assert "Seq Scan on core_review" not in plan
+    measured("coordinator.carried_reviews", max(spent), f"200,000 review records, the slowest of {READS}")
 
 
 def test_a_newest_record_without_its_review_row_leaves_its_run_without_a_candidate(ops: Ops) -> None:

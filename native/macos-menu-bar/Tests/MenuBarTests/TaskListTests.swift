@@ -128,6 +128,8 @@ final class TaskListTests: XCTestCase {
         await lists.lengthen(30)
         let (store, state) = make(lists)
         defer { store.stop() }
+        // The first agent a check names drops the list, so it is known before.
+        await store.refreshAll()
         state.load()
         await store.tasksJob?.value
         store.moreTasks("b")

@@ -74,6 +74,17 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the computer of the agent's session does not take the platform's reminder of an open pull request (ADR-1517
     // section 10): whether the agent still works is unknown; the "since" line names how long the computer is silent
     'pulls_unheard',
+    // the early-stop check found that the last turn ended with a question, an announced step or open work, and nothing
+    // continued it (ADR-4681): the hub does not close the task
+    'ended_early',
+    // the hub cannot prove that the work is finished or that closing the task loses nothing, so the task stays open and
+    // its state word is `unknown` (ADR-4681): the end of its last turn was not checked, or one of the causes after it
+    'end_unchecked',
+    'result_unread',
+    'pull_missing',
+    'terminal_open',
+    'files_unsaved',
+    'files_unknown',
   ],
   // the causes of a wait that ends by itself (ADR-4759, `common.json#/$defs/wait_cause`): nothing of the task works now.
   // `github_wait`: an operation waits for the GitHub account's quota and is checked again at a time, when it goes on

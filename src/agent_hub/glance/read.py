@@ -7,7 +7,8 @@ responsible for with their stages and reverts - a few statements over indexes, n
 
 **The state word** (`state_word`): `done` for a closed task, `failed` for a failed one or one whose attention record
 says `failed`, `unknown` for a resting one whose record says so (`blocked/pulls_unheard`: the computer of its agent
-takes no notice of the hub), `working` while the attention record's category is `working` (or, without a record, while
+takes no notice of the hub; `attention.derive.UNPROVEN`: the hub cannot prove its end, ADR-4681), `working` while the
+attention record's category is `working` (or, without a record, while
 the task is working), `waiting` for every other open task. A client of before ADR-4759 refuses a word it does not know,
 so `state` stays `waiting` for the states of that decision; `state_word` beside it is the same word, except `pending`
 for a task that waits for something other than a person and `unknown` for one the hub cannot know about, and `wait`
