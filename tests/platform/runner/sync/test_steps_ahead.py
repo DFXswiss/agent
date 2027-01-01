@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import psycopg
+import pytest
 
 from agent_runner.sessions import records
 from agent_runner.sync import outbox
@@ -121,6 +122,88 @@ def test_without_older_items_the_queue_alone_brings_the_steps(harness: Harness) 
             await advance(env, sid, *ALL)
             await asyncio.sleep(0.1)
             assert sent_ahead(env) == []
+
+    run(body)
+
+
+@pytest.mark.parametrize("first", [0, 2])
+def test_items_between_the_steps_hold_none_of_them_back(harness: Harness, first: int) -> None:
+    """The queue stands directly before the first step that waits, and the backlog lies behind that step."""
+
+    async def body() -> None:
+        async with harness.env() as env, following(env, older=0) as sid:
+            env.sync.take({"starts_ahead": True})
+            await advance(env, sid, *ALL[:first])
+            if first:
+                await env.sync.pusher.drain()
+            await advance(env, sid, ALL[first])
+            await enqueue_many(env, "metrics", [fixture_body("metrics")] * OLDER)
+            await advance(env, sid, *ALL[first + 1 :])
+            env.sync.take(BOTH)
+            await until(lambda: tuple(told(env)) == ALL[first:])
+
+    run(body)
+
+
+def prompt_end(action: str, task: str | None, session: str | None) -> dict[str, Any]:
+    """The audit item of a prompt the device withdrew or the guest refused."""
+    named = {"task_id": task, "session_id": session}
+    body = {"action": action, "result": "ok", "target_kind": "event", "target_id": uuid(), "detail": {}}
+    return {**body, **{key: value for key, value in named.items() if value is not None}}
+
+
+def refused_instruction(session: str) -> dict[str, Any]:
+    at = "2027-01-01T12:00:00.000Z"
+    return {"operation_id": uuid(), "session_id": session, "step": "refused", "at": at, "code": "not_found"}
+
+
+async def task_of(env: Env, session: str) -> str:
+    async with env.pool.connection() as conn:
+        found = await records.get(conn, session)
+    assert found is not None
+    return found.task_id
+
+
+@pytest.mark.parametrize("last", ["working", "failed"])
+@pytest.mark.parametrize("report", ["withdrawn", "of another session", "of no session", "refused", "instruction"])
+def test_the_first_turn_never_passes_the_end_of_a_prompt(harness: Harness, last: str, report: str) -> None:
+    """The hub counts the oldest prompt it knows of as the one the turn began with: it must know first that the prompt
+    is gone. The steps before go ahead all the same."""
+
+    async def body() -> None:
+        async with harness.env() as env, following(env) as sid:
+            task = await task_of(env, sid)
+            withdrawn = "session.prompt_withdrawn"
+            kind, item = {
+                "withdrawn": ("audit", prompt_end(withdrawn, task, sid)),
+                "of another session": ("audit", prompt_end(withdrawn, task, uuid())),
+                "of no session": ("audit", prompt_end(withdrawn, None, None)),
+                "refused": ("audit", prompt_end("session.prompt_refused", task, sid)),
+                "instruction": ("child_prompt", refused_instruction(sid)),
+            }[report]
+            await advance(env, sid, "vm_assigning", "vm_ready", "sandbox_ready")
+            await env.enqueue(kind, item)
+            await advance(env, sid, "agent_starting", "prompt_delivering", last)
+            await until(lambda: sid not in env.sync.pusher.starts._told)
+            assert tuple(told(env)) == ALL[:5]
+            await env.sync.pusher.drain()
+            sent = [entry["body"].get("state") for entry in env.hub.items() if entry["item_kind"] != "metrics"]
+            assert sent == [*ALL[:3], None, *ALL[3:5], last]
+
+    run(body)
+
+
+def test_the_prompts_of_others_and_a_later_report_hold_nothing_back(harness: Harness) -> None:
+    async def body() -> None:
+        async with harness.env() as env, following(env) as sid:
+            env.sync.take({"starts_ahead": True})
+            await env.enqueue("audit", prompt_end("session.prompt_withdrawn", uuid(), uuid()))
+            await env.enqueue("audit", prompt_end("session.prompt_read", await task_of(env, sid), sid))
+            await env.enqueue("child_prompt", refused_instruction(uuid()))
+            await advance(env, sid, *ALL)
+            await env.enqueue("audit", prompt_end("session.prompt_withdrawn", await task_of(env, sid), sid))
+            env.sync.take(BOTH)
+            await until(lambda: tuple(told(env)) == ALL)
 
     run(body)
 

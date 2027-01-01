@@ -10,7 +10,9 @@ The steps after them come the same way: `sandbox_ready`, `agent_starting`, `prom
 a backlog a session that had long worked stood `vm_ready` for hours, and one whose start had failed kept its parent
 waiting. They name no event and no operation, and the hub takes a session's older events also after its end
 (`agent_hub.events.store.session_device`). The end of a turn or of a session that worked is no step of a start: its
-readers need the outputs before it, so it stays in the queue.
+readers need the outputs before it, so it stays in the queue. Which prompt a first turn began with the hub reads from
+the order of the reports (`agent_hub.sessions.prompts`, "Withdrawal"), so the runner leaves `working` and `failed` in
+the queue while a withdrawal or a refusal of a prompt waits there before them (`agent_runner.sync.outbox.start_steps`).
 
 - **Nothing of the queue changes.** The push neither reads nor moves the stream position, writes no receipt and never
   asks for an item that is missing before it: the order check of `agent_hub.outbox.process` (rule 1) holds for the

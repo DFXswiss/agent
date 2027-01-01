@@ -947,8 +947,8 @@ class Pusher:
     async def steps_ahead(self, session_id: str) -> bool:
         """Send the steps of a start the hub has not acknowledged, up to its first turn or its failure, before the
         items in front of them (`agent_runner.sync.starts`), like `start_ahead`. Nothing is sent when the hub has them
-        all, or when no older item waits before the first: then the next push brings them. False when they have to go
-        again: without a usable answer, and while the position is not known."""
+        all, or when they are the very next items of the outbox: then the next push brings them. False when they have to
+        go again: without a usable answer, and while the position is not known."""
         if self.fatal is not None:
             return False
         try:
@@ -958,7 +958,7 @@ class Pusher:
                     return False
                 after = max(pushed, self._acked or 0)
                 items = await outbox.start_steps(conn, self.storage_key, after, session_id)
-            if items and items[0].origin_seq > after + 1:
+            if items and items[-1].origin_seq > after + len(items):
                 await self._send_ahead(session_id, items)
         except (HubRefusal, HubTransportError, psycopg.Error, CryptoError) as error:
             self._ahead_failed(session_id, error)

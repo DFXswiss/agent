@@ -9,7 +9,9 @@ the outbox ran behind, and the parent of a child whose start had failed waited a
 woken by every commit (`notify`, with the push loop), reads the states of the followed sessions in one statement and has
 the steps of each that moved on sent (`Pusher.steps_ahead`), one request per session at a time. The steps keep their
 numbers and stay in the outbox; what the hub answers decides nothing here, since the copy in the outbox is answered as
-well. Without an answer the steps go again after `AGAIN_S`, until the hub has them one way or the other.
+well. Without an answer the steps go again after `AGAIN_S`, until the hub has them one way or the other. The first turn
+or the failure goes with the outbox alone while an older item there takes a prompt of the task out of the hub's queue
+(`outbox.start_steps`): the hub reads from the order of the two which prompt the turn began with.
 
 A daemon that starts takes up the starts whose steps an earlier one left in the outbox (`outbox.begun`), once the hub
 says that it takes them (`AHEAD`).

@@ -8399,6 +8399,7 @@ A step the hub has already - the same session, state, device time and device - c
 `replayed` says nothing of the session's present state, which the runner reads from `GET /v1/device/state`.
 A step the state machine refuses names the hub's state as in the outbox; its audit row comes with the item of the outbox.
 To a hub that sends `start_steps_ahead` the push may also hold the steps after `vm_ready`: `sandbox_ready`, `agent_starting`, `prompt_delivering` and last `working` or the `failed` that ends the start.
+A runner leaves `working` and `failed` to the outbox while an item that reports a prompt as withdrawn or refused waits there before them, since the hub reads from that order which prompt was delivered (§4.6.3).
 A repeated push that comes after the outbox brought the same `working` and the end of that turn is `replayed` and sets nothing back.
 A `failed` ahead of a session the hub does not read in the start chain is `rejected` and comes with the outbox.
 An `event` item of kind `workvm.run` or `workvm.state` from an older runner is acknowledged (`ok`) and gets its receipt, but the hub stores no event and writes no audit row for it (rule 3a of `agent_hub.outbox.process`, [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).

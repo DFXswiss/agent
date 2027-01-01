@@ -206,7 +206,10 @@ Decision:
 1. The steps after `vm_ready` go ahead as well: `sandbox_ready`, `agent_starting`, `prompt_delivering` and `working`, or the `failed` that ends a start at any step.
    They name no event and no operation, and the hub takes the older events of a session also after its end.
 2. Nothing on the device waits for their answer.
-   The runner sends them while an older item waits in front of them, again after 10 s without an answer, and keeps them in the outbox.
+   The runner sends them while any other item waits in front of one of them, again after 10 s without an answer, and keeps them in the outbox.
+   `working` and `failed` stay in the outbox alone while an item before them reports a prompt of the task as withdrawn or refused, or an instruction of the session as refused.
+   The hub gives a first turn the oldest prompt it knows of and hands the prompts of a failed start on, so an early step would count a withdrawn prompt as delivered and leave the one that ran waiting.
+   The steps before them still go ahead.
 3. The hub looks a step that comes ahead up before it applies it, not only when the state machine refuses it: a late repeat of `working` would otherwise set a session back whose turn has ended.
 4. A `failed` comes ahead only for a session the hub reads in the start chain.
 5. The hub names `start_steps_ahead` in the device state, since a hub of the amendment above refuses these steps.
@@ -216,5 +219,6 @@ Rejected:
 
 - The end of a turn ahead, so that a parent is woken at once: the parent's device closes the turn by the child's end mark and last outputs, which are events of the queue, so an early `idle` would wake nobody and name a turn as over whose result is missing.
   That delay ends only with the backlog.
+- The withdrawal or the refusal ahead together with the steps: the hub would have to recognise a repeated audit item as well, for a case that is rare.
 - Shorter limits of the watchdog: on a device with a late queue they end sessions that work.
 - Only reading the heartbeat's state for the display: the state of a session would then have two sources.

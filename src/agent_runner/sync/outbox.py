@@ -559,16 +559,23 @@ async def _transitions(
     conn: AsyncConnection[Any], storage_key: bytes, after: int, batch: int = 256
 ) -> AsyncGenerator[StoredItem]:
     """Every session transition after `after`, opened, ascending."""
+    async for item in _waiting(conn, storage_key, after, (SESSION_TRANSITION,), batch):
+        yield item
+
+
+async def _waiting(
+    conn: AsyncConnection[Any], storage_key: bytes, after: int, kinds: Sequence[str], batch: int = 256
+) -> AsyncGenerator[StoredItem]:
+    """Every item of `kinds` after `after`, opened, ascending; no kind of `kinds` is `event`."""
     async with conn.transaction(), conn.cursor(name="outbox_starting") as cur:
         await cur.execute(
-            "SELECT origin_seq, body_ct FROM runner.outbox WHERE origin_seq > %s AND item_kind = %s"
+            "SELECT origin_seq, item_kind, body_ct FROM runner.outbox WHERE origin_seq > %s AND item_kind = ANY(%s)"
             " ORDER BY origin_seq",
-            (after, SESSION_TRANSITION),
+            (after, list(kinds)),
         )
         while rows := await cur.fetchmany(batch):
-            for seq, blob in rows:
-                body = open_item(storage_key, int(seq), SESSION_TRANSITION, bytes(blob))
-                yield StoredItem(int(seq), SESSION_TRANSITION, body, None)
+            for seq, kind, blob in rows:
+                yield StoredItem(int(seq), str(kind), open_item(storage_key, int(seq), kind, bytes(blob)), None)
 
 
 def _session(item: StoredItem) -> object:
@@ -601,10 +608,41 @@ def leading_steps(waiting: Sequence[StoredItem]) -> list[StoredItem]:
 
 
 async def start_steps(conn: AsyncConnection[Any], storage_key: bytes, after: int, session_id: str) -> list[StoredItem]:
-    """The steps of a start the hub has not acknowledged (`leading_steps`), for `sync.push.Pusher.steps_ahead`."""
-    return leading_steps(
+    """The steps of a start the hub has not acknowledged (`leading_steps`), for `sync.push.Pusher.steps_ahead`. Without
+    the last one, the first turn or the failure, while an older item says what became of a prompt (`_prompt_waits`)."""
+    steps = leading_steps(
         [item async for item in _transitions(conn, storage_key, after) if _session(item) == session_id]
     )
+    if not steps or steps[-1].body.get("state") in STEPS:
+        return steps
+    held = await _prompt_waits(conn, storage_key, after, steps[-1].origin_seq, session_id)
+    return steps[:-1] if held else steps
+
+
+PROMPT_ENDS = frozenset({"session.prompt_refused", "session.prompt_withdrawn"})
+"""The audit actions that take a prompt out of the hub's queue of a task."""
+
+
+async def _prompt_waits(
+    conn: AsyncConnection[Any], storage_key: bytes, after: int, before: int, session_id: str
+) -> bool:
+    """Whether the hub still has to learn, from an item between `after` and `before`, that a prompt of the session's
+    task was withdrawn or refused, or an instruction of the session refused. The hub gives a first turn the oldest
+    prompt it knows of, and hands the prompts of a failed start to the next session, so such an item must come first. A
+    withdrawal may name another session of the task, or none, hence the task."""
+    cur = await conn.execute("SELECT task_id::text FROM runner.session WHERE id = %s", (session_id,))
+    row = await cur.fetchone()
+    task_id = None if row is None else row[0]
+    async for item in _waiting(conn, storage_key, after, ("audit", "child_prompt")):
+        if item.origin_seq > before:
+            return False
+        body = item.body
+        if item.item_kind == "audit":
+            if body.get("action") in PROMPT_ENDS and body.get("task_id") in (task_id, None):
+                return True
+        elif body.get("step") == "refused" and _session(item) == session_id:
+            return True
+    return False
 
 
 async def begun(conn: AsyncConnection[Any], storage_key: bytes, after: int) -> list[str]:
