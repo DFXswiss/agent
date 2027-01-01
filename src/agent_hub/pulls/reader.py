@@ -197,7 +197,8 @@ class Answer:
     give (none and None before the first one). `awaited` are the stored runs a read was ordered for, until one answer
     settles all of them (`_awaiting`, `_left`), `missed` the answers since the last of them came that left one out or
     gave another CI than the stored one, `at` when the read of the answer began, `ended` the check runs it lists with
-    a result (`_taken_back`)."""
+    a result (`_taken_back`), `unordered` whether a run of the head was seen with two results whose ends have no order
+    (`_unordered`)."""
 
     head: str
     checks: frozenset[derive.CheckState] = frozenset()
@@ -206,6 +207,7 @@ class Answer:
     missed: int = 0
     at: datetime | None = None
     ended: frozenset[derive.CheckRow] = frozenset()
+    unordered: bool = False
 
 
 def _row(check: Check) -> derive.CheckRow:
@@ -276,6 +278,19 @@ def _taken_back(ended: frozenset[derive.CheckRow], checks: Collection[Check]) ->
         and row.conclusion not in (None, run.conclusion)
         and _ended_last(row, run).conclusion == run.conclusion
     ]
+
+
+def _unordered(known: Collection[derive.CheckRow], rows: Collection[derive.CheckRow]) -> bool:
+    """Whether one of the check runs `rows` has another result than the same run in `known`, and their ends, at the same
+    time or without one, do not say which is the later: either may be the outdated one, also once it is settled."""
+    told = {row.github_id: row for row in rows}
+    return any(
+        (row := told.get(run.github_id)) is not None
+        and None not in (row.conclusion, run.conclusion)
+        and row.conclusion != run.conclusion
+        and (None in (row.completed_at, run.completed_at) or row.completed_at == run.completed_at)
+        for run in known
+    )
 
 
 def _left(awaited: frozenset[derive.CheckRow], checks: Collection[Check]) -> frozenset[derive.CheckRow]:
@@ -836,16 +851,19 @@ class Reader:
         the superseding runs (`Stored.superseded_by`) it does until an answer gave this CI and one answer listed all of
         them as stored; an awaited run orders reads also when its row is gone. After `TRIES` answers without one, and
         after the one that settled the last, a read is ordered once the newest answer is `AGAIN_SECONDS` old, so no
-        answer keeps a wrong CI for good. A green CI is judged only while a run that failed is awaited: an outdated
-        answer named another result of no later end (`_taken_back`), and GitHub's rollup, red by the heavy check, does
-        not show it."""
+        answer keeps a wrong CI for good. So it is for the rest of a head on which a run had two results without an
+        order (`_unordered`), whichever of them is settled. A green CI is judged only then and while a run that failed
+        is awaited: an outdated answer named another result of no later end (`_taken_back`), and GitHub's rollup, red by
+        the heavy check, does not show it."""
         if stored is None:
             return stored
         last = self._last(key, stored.head_sha)
         hidden = stored.ci == "success" and any(run.conclusion in derive.FAILURE for run in last.awaited)
-        if not stored.judged and not hidden:
+        if not stored.judged and not hidden and not last.unordered:
             return stored
         rows = [row for row in stored.judged if row.kind == "check_run"]
+        if not last.unordered and _unordered(last.awaited | last.ended, rows):
+            last = self.answers[key] = replace(last, unordered=True)
         runs = [row for row in rows if row.github_id in stored.superseded_by]
         shown = runs or (rows if stored.miscounted else [])
         awaited = _awaiting(last.awaited, [row for row in shown if _said(row) not in last.checks])
@@ -853,7 +871,7 @@ class Reader:
             last = self.answers[key] = replace(last, awaited=awaited, missed=0)
         open_run = bool(awaited) or (bool(runs) and last.ci != stored.ci)
         old = last.at is not None and now - last.at >= timedelta(seconds=AGAIN_SECONDS)
-        ordered = (open_run and last.missed < TRIES) or (old and (open_run or bool(runs)))
+        ordered = (open_run and last.missed < TRIES) or (old and (open_run or bool(runs) or last.unordered))
         return replace(stored, miscounted=stored.miscounted or ordered)
 
     def _answer(self, key: Key, pull: Pull, ci: str | None, began: datetime) -> None:
@@ -871,7 +889,8 @@ class Reader:
             ended = frozenset(
                 _row(check) for check in pull.checks if check.kind == "check_run" and check.conclusion is not None
             )
-            self.answers[key] = Answer(pull.head_sha, checks, given, awaited, missed, began, ended)
+            unordered = last.unordered or _unordered(last.awaited | last.ended, ended)
+            self.answers[key] = Answer(pull.head_sha, checks, given, awaited, missed, began, ended, unordered)
 
     def _find(self, repo: store.Repo, number: int, found: Found) -> Key:
         """Queue a pull request the reconciliation found, due at once: the pass that found it reads it."""

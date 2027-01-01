@@ -472,16 +472,17 @@ class Model:
             return not any(result in derive.FAILURE for result in results)
         return self.ci == "pending" and all(result in derive.SUCCESS for result in results)
 
-    def reconcile(self, found: reader.Reader | None) -> bool:
-        """One reconciliation, whether it read the pull request in full: it takes the stored rows, writes the listing of
-        the branch and then reads. Without a reader `found` only develop's rule orders a read."""
+    def reconcile(self, found: reader.Reader | None, after: float = 0) -> bool:
+        """One reconciliation `after` seconds, whether it read the pull request in full: it takes the stored rows,
+        writes the listing of the branch and then reads. Without a reader `found` only develop's rule orders a read."""
         wanted = self.miscounted()
         if found is not None:
             judged: frozenset[derive.CheckRow] = frozenset()  # the statement gives none for another CI
             if self.ci in ("failure", "pending"):
                 judged = frozenset(row_of(check) for check in self.rows.values())
             newer = derive.superseding(self.ci, judged) if judged else frozenset()
-            pull = found._judged(KEY, stored(ci=self.ci, miscounted=wanted, superseded_by=newer, judged=judged), AT)
+            row = stored(ci=self.ci, miscounted=wanted, superseded_by=newer, judged=judged)
+            pull = found._judged(KEY, row, AT + timedelta(seconds=after))
             wanted = pull is not None and pull.miscounted
         self.write(self.listed)
         if wanted:
@@ -836,6 +837,62 @@ def test_a_result_whose_end_has_no_order_replaces_no_known_one(
         found.loop.close()
     awaited = frozenset({row_of(last)})
     assert reader._awaiting(awaited, [row_of(failure)]) == awaited, "nor does a row"
+
+
+@pytest.mark.parametrize("ends", [(2, 2), (2, None), (None, 2), (None, None)], ids=str)
+@pytest.mark.parametrize("results", [("success", "failure"), ("failure", "success")], ids="-".join)
+@pytest.mark.parametrize("first", [True, False], ids=["first_page", "second_page"])
+def test_a_settled_result_whose_end_had_no_order_is_read_again_after_ten_minutes(
+    first: bool, results: tuple[str, str], ends: tuple[int | None, int | None]
+) -> None:
+    """Review 1 of #5296: re-run 22 had one result and then really the other one, without an order of their ends. One
+    outdated answer with the former settled it, and the CI kept it for good."""
+    found = reader.Reader(None)
+    former, real = (run_of(22, "CI", result, ended=end) for result, end in zip(results, ends, strict=True))
+    try:
+        model = Model([(run_of(21, "CI", "failure"), first)])
+        model.remember(found)
+        for answer in (former, real):  # a delivery orders the read of each
+            model.answer([(answer, first)])
+            model.read()
+            model.remember(found)
+        assert model.ci == results[1]
+        model.answer([(former, first)])
+        assert model.reconcile(found), "the former result is awaited"
+        assert model.ci == results[0]
+        assert not found.answers[KEY].awaited, "and settled"
+        assert not model.reconcile(found, reader.AGAIN_SECONDS - 1)
+        model.answer([(real, first)])
+        assert model.reconcile(found, reader.AGAIN_SECONDS)
+        assert model.ci == results[1]
+    finally:
+        found.loop.close()
+
+
+def test_a_stored_row_without_an_order_is_read_again_after_ten_minutes() -> None:
+    """The stored row names the failure at the time the awaited pass ended, and no answer has named it."""
+    found = reader.Reader(None)
+    passed, failed = run_of(22, "CI", "success", ended=2), run_of(22, "CI", "failure", ended=2)
+    try:
+        found.answers[KEY] = reader.Answer(SHA, awaited=frozenset({row_of(passed)}))
+        pull = found._judged(KEY, stored(ci="failure", judged=frozenset({row_of(failed)})), AT)
+        assert pull is not None
+        assert pull.miscounted
+        found._answer(KEY, answer_of(passed), "success", AT)
+        assert not found.answers[KEY].awaited
+        green = found._judged(KEY, stored(ci="success"), AT + timedelta(seconds=reader.AGAIN_SECONDS))
+        assert green is not None
+        assert green.miscounted
+        other = stored(ci="success", head_sha="d" * 40)
+        assert found._judged(KEY, other, AT + timedelta(seconds=reader.AGAIN_SECONDS)) is other, "a new head"
+    finally:
+        found.loop.close()
+    known = [row_of(passed)]
+    assert reader._unordered(known, [row_of(failed)])
+    for run in (passed, run_of(22, "CI", None), run_of(23, "CI", "failure", ended=2)):
+        assert not reader._unordered(known, [row_of(run)])
+    for ended in (1, 3):
+        assert not reader._unordered(known, [row_of(run_of(22, "CI", "failure", ended=ended))]), "ends with an order"
 
 
 @pytest.mark.parametrize("first", [True, False], ids=["first_page", "second_page"])
