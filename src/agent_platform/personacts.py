@@ -22,10 +22,11 @@ The tool never calls GitHub and decides nothing (KONZEPT E-58):
   (`POST /v1/orgs/{org}/person-acts`), for a merge also its method: the one named, else the one the hub proposes; one
   that only a rule of the base excludes is a condition more (`METHOD_RULED`): GitHub judges it.
 - **Who signs it** (`_signed`, ADR-4749). An agent with full access seals the act to the central executor and signs it
-  with its own key, with the person's running renewal of that access inside (ADR-4880): the executor proves the access
-  from its own verified logs, and the person is told of the act. Where that is not possible - no running renewal, or no
-  executor that takes such a request - the order goes with `request` null and is a step of the person: the hub shows
-  them exactly this act, their browser signs it with the confirmation, and only then the same request goes through. A
+  itself: with its own key, whose access the executor proves from its own verified logs, or with the person's identity
+  when it holds that one. It needs no browser, no sign-in and no passkey of the person, who is told of the act. Where
+  that is not possible - no log names the agent's full access yet, or no executor takes such a request - the order goes
+  with `request` null and is a step of the person: the hub shows them exactly this act, their browser signs it with the
+  confirmation, and only then the same request goes through. A
   local agent and the hosted orchestrator act alike; an agent acting as a session is refused
   (`mode_needs_instruction`).
 - **The outcome.** The tool reads the page until the act ended. A merge or a Ready that GitHub took is `verified` once
@@ -43,8 +44,10 @@ from urllib.parse import urlencode
 from agent_platform import creds, devicereq, refusals
 from agent_platform.account import Account, unverified
 from agent_platform.errors import ACT_BLOCKED, ACT_UNCLEAR, PlatformError
-from agent_platform.eventio import rows_of
 from agent_platform.hub import segment
+from agent_runner.crypto import agent as agent_format
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.log.wraps import require_full_agent
 
 ACTS = "/v1/orgs/{org}/person-acts"
 PULLS = "/v1/orgs/{org}/person-pulls"
@@ -58,9 +61,9 @@ SEALED = ("number", "base", "head_sha", "method", "run_id", "workflow", "branch"
 """The fields of the sealed body beside `act`, `repo` and `failed_only`; null where they are not of the act."""
 READIES = frozenset({"merge", "ready"})
 """The acts that may take a draft out of draft: only they name the pull request's node ID."""
-ASKS_PERSON = frozenset({"access_not_fresh", "peer_outdated"})
-"""Why the hub takes no request the agent signed although the person may still confirm the same act: their renewal ran
-out meanwhile, or the executor was replaced by an older one."""
+ASKS_PERSON = frozenset({"peer_outdated"})
+"""Why the hub takes no request the agent signed although the person may still confirm the same act: the executor was
+replaced by an older one."""
 UNPROVEN = frozenset({"account_unknown", "account_unconfirmed"})
 """Why the hub reads nothing for the person yet: no account named, or GitHub did not name it yet."""
 METHOD = "squash"
@@ -124,8 +127,9 @@ TEXTS = {
     "account_changed": "Another GitHub account of yours is connected by now; run the command again to confirm it.",
     "conditions_changed": "More is open than you were shown; run the command again to confirm the new list.",
     "human_only": (
-        "The hub takes this act only with your confirmation by passkey in the browser; without a passkey, give it on"
-        " the pull request's page."
+        "No log of your organizations names this agent's full access yet, or no executor takes its signature. Confirm"
+        " the full access once in the web client (Settings, Agents); the agent then signs such an act itself. This one"
+        " act you can also confirm with a passkey, or give on the pull request's page."
     ),
     "confirmation_declined": "The person declined it.",
     "confirmation_required": "The person has not confirmed it in time; run the command again.",
@@ -355,37 +359,38 @@ def named(result: dict[str, Any], act: str, *, part: bool = False) -> dict[str, 
     return result
 
 
-def _renewal(account: Account) -> dict[str, Any] | None:
-    """The person's renewal of this agent's full access as the hub holds it, None without one: the executor judges it,
-    and one that ended the hub refuses (`ASKS_PERSON`). An agent that holds the person's identity has no key of its own
-    that signs for it."""
-    if account.identity is not None:
-        return None
-    try:
-        rows = rows_of(account.call("GET", "/v1/me/agents"), "agents")
-    except PlatformError as error:
-        refusals.not_read("agent_access", error)  # the person confirms the act then
-        return None
-    own = next((row for row in rows if row.get("agent_id") == account.agent_id), {})
-    renewal = own.get("renewal")
-    return renewal if isinstance(renewal, dict) else None
+def _full(account: Account) -> bool:
+    """Whether the executor will take this agent's own signature: one verified log of its person names the agent's full
+    access, and none names it a session's or says it is revoked (the executor's rule,
+    `agent_runner.github.person_act._full`)."""
+    states = [log.state for log in account.user_logs()]
+    members = [found for state in states if (found := state.member(account.agent_id)) is not None]
+    if any(found.access == agent_format.ACCESS_SESSION for found in members):
+        return False
+    for state in states:
+        try:
+            require_full_agent(state, account.user_id, account.agent_id, states)
+        except CryptoError:
+            continue
+        return True
+    return False
 
 
 def _signed(account: Account, order: dict[str, Any]) -> dict[str, Any] | None:
     """The act sealed to the central executor and signed by this agent (module docstring, "Who signs it"); None where
     the person signs it."""
-    renewal = _renewal(account)
-    if renewal is None:
+    own = account.identity is None
+    if own and not _full(account):
         return None
     try:
-        device, keys, _can = devicereq.serving_device(account, None, "person_act", feature=SIGNS)
+        # the person's own signature every executor takes
+        device, keys, _can = devicereq.serving_device(account, None, "person_act", feature=SIGNS if own else None)
     except PlatformError as error:
         if error.code == "no_device":
             return None
         raise
     act = {name: value for name, value in order.items() if name != "account_id"}
-    body = {**dict.fromkeys(SEALED), **act, "renewal": renewal}
-    return devicereq.sealed(account, (device, keys), KIND, body)[1]
+    return devicereq.sealed(account, (device, keys), KIND, {**dict.fromkeys(SEALED), **act})[1]
 
 
 def _ordered(account: Account, org: str, order: dict[str, Any], given: list[str]) -> dict[str, Any]:

@@ -1139,7 +1139,7 @@ release_review: deploys | release_id:uuid org_id:uuid wg_id:uuid request_id:uuid
 person_act: corepulls | id:uuid request_id:uuid org_id:uuid person_id:uuid account_id:number act:code repo:clear
   number:number base:clear head_sha:code method:code node_id:code run_id:number workflow:clear branch:clear
   passed_over:clear role:code role_read_at:time release_id:uuid created_at:time written_at:time outcome:code
-  outcome_at:time failed_only:flag state:code passed_over_total:number
+  outcome_at:time failed_only:flag state:code passed_over_total:number agent_id:uuid
 person_pull: corepulls | person_id:uuid org_id:uuid repo:clear number:number asked_at:time read_at:time outcome:code
   account_id:number role:code state:code draft:flag base:clear head:clear head_sha:code node_id:code conflict:flag
   word:code author_id:number waiting:flag stale:flag frozen:flag methods:codes method:code acts:json

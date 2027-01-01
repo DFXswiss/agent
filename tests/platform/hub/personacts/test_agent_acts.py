@@ -4,7 +4,7 @@ orchestrator - signs an act on GitHub with its own key, and the hub takes it lik
 Red on the old state: the hub took a request of the person's own key alone, so an agent waited for the person's browser.
 
 Attacks: an agent of an ordinary session, one that became a session's or was revoked between the order and the write,
-one without the person's running renewal, another user's agent, a request signed by somebody else, one sent twice, the
+another user's agent, a request signed by somebody else, one sent twice, the
 merge of a release. Each ends without an act, without a write and without a notice."""
 
 from __future__ import annotations
@@ -19,20 +19,19 @@ from agent_hub.device.features import PERSON_ACT_AGENT
 from tests.platform.hub.agents.route_parity_stage import Side, Stage, paired, session_agent, staged
 from tests.platform.hub.agents.test_orchestrator import insert_session
 from tests.platform.hub.contexts.support import error
-from tests.platform.hub.personacts.support import ACCOUNT, NUMBER, Acts, reason, renew
+from tests.platform.hub.personacts.support import ACCOUNT, NUMBER, Acts, reason
+from tests.platform.hub.personacts.test_every_repository import OTHER, PULL, GitHub, Outside, into
 
 SIDES: tuple[Side, ...] = ("local", "hosted")
 
 
 class AgentActs(Acts):
-    """The writer's acts, asked by their agent: the executor takes such a request, and the person renewed the agent's
-    full access."""
+    """The writer's acts, asked by their agent: the executor takes such a request."""
 
     def __init__(self, stage: Stage) -> None:
         super().__init__(stage.checkpoints, sealer=stage.desk)
         self.stage, self.agent = stage, stage.agent
         self.announce([*self.announced, PERSON_ACT_AGENT])
-        renew(stage.hub, stage.person, stage.agent.id)
 
     def own(self, act: str = "merge", *over: str, **options: Any) -> tuple[int, Any]:
         """The agent asks for `act` with a request it signed itself, unless `options` say otherwise."""
@@ -165,16 +164,85 @@ def test_a_revoked_agent_orders_nothing() -> None:
         acts.nothing()
 
 
-@pytest.mark.parametrize("until", ["NULL", "over"])
-def test_an_agent_without_the_persons_running_renewal_orders_nothing(until: str) -> None:
+def holds_the_identity(acts: AgentActs) -> None:
+    """The agent holds its person's identity and no key of its own that signs for it (paired before ADR-082)."""
+    acts.desk.execute(
+        "UPDATE hub.agent SET own_identity = false, gen = NULL, cert = NULL, user_ct = NULL, bundle_ct = %s"
+        " WHERE id = %s",
+        b"b" * 140,
+        acts.agent.id,
+    )
+
+
+def without_passkey(acts: AgentActs) -> None:
+    acts.desk.execute("UPDATE hub.passkey SET removed_at = %s WHERE removed_at IS NULL", acts.hub.clock())
+
+
+@pytest.mark.parametrize("side", SIDES)
+def test_an_agent_that_holds_its_persons_identity_acts_without_a_passkey(side: Side) -> None:
+    """Red before: such an agent could only ask for the act, which an account without a passkey never confirms
+    (`human_only`). It signs with the identity it holds; the act and every audit row name the agent all the same."""
+    with scene(side) as acts:
+        holds_the_identity(acts)
+        without_passkey(acts)
+        envelope = acts.sealed()  # signed by the person's identity
+        status, answer = acts.own(sealed=envelope)
+        assert status == 200, answer
+        request = str(envelope["header"]["id"])
+        assert acts.notices() == [f"agent_act:{acts.agent.id}:github_merge:{answer['act']['id']}"]
+        assert acts.may(request)[1]["state"] == "write"
+        assert acts.answer(request, "done") == (200, {})
+        found = acts.desk.rows(
+            "SELECT actor_id::text, agent_id::text, detail->>'proof' FROM hub.audit WHERE action = 'pr.person_act'"
+        )
+        assert found == [(acts.writer.id, acts.agent.id, "agent_key")] * 2
+
+
+@pytest.mark.parametrize("change", [made_from_session, revoked, removed])
+def test_an_agent_with_the_persons_identity_that_lost_its_access_writes_nothing(
+    change: Callable[[AgentActs], None],
+) -> None:
+    """The signature is the person's, so only the act itself says whose agent gave it."""
     with scene("local") as acts:
-        if until == "NULL":
-            acts.desk.execute("UPDATE hub.agent SET fresh_issued_at = NULL, fresh_until = NULL, fresh_sig = NULL")
-        else:
-            acts.desk.execute("UPDATE hub.agent SET fresh_until = %s WHERE id = %s", acts.hub.clock(), acts.agent.id)
-        status, refused = acts.own()
-        assert (status, refused["error"]) == (400, "access_not_fresh")
-        acts.nothing()
+        holds_the_identity(acts)
+        envelope = acts.sealed()
+        assert acts.own(sealed=envelope)[0] == 200
+        change(acts)
+        assert acts.may(str(envelope["header"]["id"]))[1].get("state") != "write"
+        assert acts.desk.rows("SELECT written_at FROM hub.person_act") == [(None,)]
+
+
+class AgentOutside(AgentActs, Outside):
+    """The same in a repository the hub keeps no facts of."""
+
+
+@pytest.mark.parametrize("own_key", [True, False], ids=["its own key", "the person's identity"])
+@pytest.mark.parametrize("side", SIDES)
+@pytest.mark.parametrize("act", ["ready", "merge"])
+def test_an_agent_acts_where_the_hub_keeps_no_facts_and_the_work_goes_to_main(
+    act: str, side: Side, own_key: bool
+) -> None:
+    """The two refusals that held an agent up: `not_coordinated` for Ready without facts, and the release base for a
+    merge into `main` where `main` is the working branch. Red before for the agent: `human_only` without a passkey."""
+    found = into("main", "main") | ({"draft": True, "mergeable_state": "draft"} if act == "ready" else {})
+    with staged("writer", side) as stage:
+        acts = AgentOutside(stage)
+        acts.seen(GitHub(found, branches=["main"]))
+        if not own_key:
+            holds_the_identity(acts)
+        without_passkey(acts)
+        envelope = acts.sealed(by=acts.agent if own_key else None)
+        status, answer = acts.own(act, sealed=envelope, repo=OTHER, number=PULL, base="main")
+        assert status == 200, answer
+        written = acts.may(str(envelope["header"]["id"]))[1]
+        assert (written["state"], written["act"]["base"]) == ("write", "main")
+        assert acts.notices() == [f"agent_act:{acts.agent.id}:github_{act}:{answer['act']['id']}"]
+
+
+def test_an_account_without_a_passkey_needs_none() -> None:
+    with scene("local") as acts:
+        without_passkey(acts)
+        assert acts.own()[0] == 200
 
 
 def test_an_executor_from_before_gets_no_such_request() -> None:

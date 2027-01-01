@@ -745,7 +745,7 @@ Requests from a user to one device (GitHub connect, Claude login, credential and
 with HPKE to the device X25519 key, `info = P‖"request-wrap\0"‖canonical(header)`, signature by the user
 identity over `P‖"request-sig\0"‖canonical(header)‖ct_raw`.
 A person's own act on GitHub, `github.person_act` of ADR-3726 and ADR-3819, is such a request as well: it goes to a central executor only, and the person's own identity signs it, or the person's agent with full access with its own key ([ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) group C).
-The agent's sealed body then carries the person's `renewal` (§4.20), and the executor takes it only when its own verified logs name that key's access `full`, none names it `session`, and the renewal is not over.
+The executor takes the agent's request only when its own verified logs name that key's access `full` and none names it `session` or says the agent is revoked.
 When an agent asks for the act instead of signing it, the person's browser seals and signs it for the act its confirmation shows, and the hub keeps the envelope with that confirmation until the agent repeats its request.
 Responses use the same format, encrypted to the user
 identity X25519 key and signed by the device, with the exact header key set

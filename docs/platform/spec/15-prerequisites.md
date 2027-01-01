@@ -1411,7 +1411,7 @@ packages that add them.
 - Code: `label_forbidden`
   - Where: operation (`github.update_pull_request`, `github.update_issue`, `github.create_issue`, `web.request`; hub, check H3a)
   - Class: `rights`
-  - Why it is needed: the operation would add the label `ci` (any case, trimmed) to a pull request without a defect-free Review 1 comment of its current head, or to an issue (ADR-983); a registration that names no facts `label_ci` is refused with `runner_outdated` instead
+  - Why it is needed: the operation would add the label `ci` (any case, trimmed) to a pull request without a defect-free Review 1 comment of its current head, or to an issue (ADR-983), and the session is not the main session of a hosted orchestrator (ADR-4749); a registration that names no facts `label_ci` is refused with `runner_outdated` instead
   - Handling: the step the platform starts (E-05): the session posts Review 1 for the current head and sets `ci` only then, or leaves the label to a person on GitHub
   - Started by: agent, person
 - Code: `review_duplicate`

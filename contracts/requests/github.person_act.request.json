@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/requests/github.person_act.request.json",
   "title": "device request body github.person_act",
-  "description": "Plaintext body of the device request kind github.person_act inside the HPKE ciphertext (04-crypto.md section 4.5, ADR-3726): the act the person decided on, or their agent with full access for them (ADR-4749), whose request alone carries renewal; every field that is not of the act is null, and failed_only stands only, and only as true, in a rerun of the failed jobs alone. node_id is the pull request's GraphQL ID as the page showed it, only of a merge and ready and never null for ready: the one draft the executor may mark ready. approval goes only with the merge of a release of DFXswiss/agent: the release text the person approved, its armored WebAuthn SSHSIG and the key's point, as in github.release_review; the central executor verifies it and merges only exactly the text's head. Only a central executor takes the request, and it writes the act only when the hub names the same one (api/device-request-person-act.response.json).",
+  "description": "Plaintext body of the device request kind github.person_act inside the HPKE ciphertext (04-crypto.md section 4.5, ADR-3726): the act the person decided on, or their agent with full access for them (ADR-4749), whose request has the same form; every field that is not of the act is null, and failed_only stands only, and only as true, in a rerun of the failed jobs alone. node_id is the pull request's GraphQL ID as the page showed it, only of a merge and ready and never null for ready: the one draft the executor may mark ready. approval goes only with the merge of a release of DFXswiss/agent: the release text the person approved, its armored WebAuthn SSHSIG and the key's point, as in github.release_review; the central executor verifies it and merges only exactly the text's head. Only a central executor takes the request, and it writes the act only when the hub names the same one (api/device-request-person-act.response.json).",
   "type": "object",
   "properties": {
     "act": {
@@ -149,27 +149,6 @@
           "type": "null"
         }
       ]
-    },
-    "renewal": {
-      "type": "object",
-      "properties": {
-        "fresh_until": {
-          "$ref": "../common.json#/$defs/time"
-        },
-        "issued_at": {
-          "$ref": "../common.json#/$defs/time"
-        },
-        "sig": {
-          "$ref": "../common.json#/$defs/b64u_64"
-        }
-      },
-      "required": [
-        "fresh_until",
-        "issued_at",
-        "sig"
-      ],
-      "additionalProperties": false,
-      "description": "only in a request the person's agent with full access signed itself (ADR-4749): the person's renewal of that access (04-crypto.md section 4.20), which the executor checks with the agent's kind in its own verified log"
     }
   },
   "required": [

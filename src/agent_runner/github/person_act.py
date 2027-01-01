@@ -10,9 +10,10 @@ neither the hub nor the body alone and writes only when every check holds, in th
 
 1. the request was signed by the person's own identity (`Flow.person`), which is also so for what an agent asked and the
    person confirmed in their browser (`agent_hub.stepconfirm.gate.ACT`), or by the person's agent with full access
-   (ADR-4749, `_of_agent`): the verified logs of this device prove that kind for the key that signed, and the sealed
-   body carries the person's renewal of it, at most a day old. The hub's word alone admits no agent, so the agent of a
-   session stays refused even by a hub that lies, and so does a revoked one once its renewal is over;
+   (ADR-4749, `_of_agent`): the verified logs of this device prove that kind for the key that signed. Nothing else of
+   the person is asked for. The hub's word alone admits no agent, so the agent of a session stays refused even by a hub
+   that lies, and a revoked one from the moment the logs show it. An agent that holds the person's identity signs with
+   it, as the person does; the hub names it in the act and judges its access there;
 2. the body has the form of its act (`_formed`), a re-run of the failed jobs alone with `failed_only`; the merge
    of a release of DFXswiss/agent carries the approval of the release text, which verifies as in
    `release_review` and names exactly this pull request and head, and no other act carries one (`_governed`);
@@ -95,9 +96,6 @@ FIELDS = ("act", "repo", "number", "base", "head_sha", "method", "run_id", "work
 """The act as the body and the hub's answer name it."""
 ONLY = "failed_only"
 """A re-run of the failed jobs alone: beside `FIELDS`, in a `rerun` alone, and never any other value than true."""
-RENEWAL = "renewal"
-"""The person's renewal of the full access of the agent that signed the request: in its body alone, never in a
-person's."""
 PULL = frozenset({"number", "base", "head_sha"})
 NEEDS: dict[str, frozenset[str]] = {
     "merge": PULL | {"method"},
@@ -167,19 +165,18 @@ def _formed(body: dict[str, Any]) -> dict[str, Any]:
     return {name: body[name] for name in FIELDS} | only
 
 
-def _full(flow: Flow, renewal: object) -> bool:
+def _full(flow: Flow) -> bool:
     """Whether this device's own verified logs prove that the agent that signed the request has full access now
-    (`require_full_agent`): one of them names it `full` under the very key the request was verified with, none names it
-    a session's, and the renewal is the person's for that key and not over."""
+    (`require_full_agent`): one of them names it `full` under the very key the request was verified with, and none names
+    it a session's or says it is revoked."""
     book = book_for(flow.context)
     states = [log.state for org in book.acting_orgs() if (log := book.log(org)) is not None]
     members = [found for state in states if (found := state.member(flow.requester)) is not None]
     if any(found.access == agent_format.ACCESS_SESSION for found in members):
         return False
-    now = datetime.fromtimestamp(flow.service.sync.wall(), UTC)
     for state in states:
         try:
-            found = require_full_agent(state, flow.user, flow.requester, renewal, now, states)
+            found = require_full_agent(state, flow.user, flow.requester, states)
         except CryptoError:
             continue
         if b64u_decode(found.sig) == flow.request.user_sig:
@@ -188,18 +185,16 @@ def _full(flow: Flow, renewal: object) -> bool:
 
 
 async def _of_agent(flow: Flow) -> dict[str, Any]:
-    """The body of a request the person's agent signed (check 1), without its renewal; `act_invalid` for every agent
-    but one with full access, and for an act with an approval, which only the person signs. The logs are read anew once,
-    since the person may have just given the access."""
-    body = dict(flow.body)
-    renewal = body.pop(RENEWAL, None)
-    if renewal is None or body.get("approval") is not None:
+    """The body of a request the person's agent signed (check 1); `act_invalid` for every agent but one with full
+    access, and for an act with an approval, which only the person signs. The logs are read anew once, since the person
+    may have just given the access."""
+    if flow.body.get("approval") is not None:
         raise Ended(INVALID)
-    if not _full(flow, renewal):
+    if not _full(flow):
         await flow.service.refresh()
-        if not _full(flow, renewal):
+        if not _full(flow):
             raise Ended(INVALID)
-    return body
+    return flow.body
 
 
 def _governed(flow: Flow, act: dict[str, Any]) -> None:

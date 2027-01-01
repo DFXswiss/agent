@@ -306,7 +306,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/log/wraps.py",
-      "sha256": "ac45eda6755dd94073a155cdf26479e0d354553295c3a5e109395155d32cc869",
+      "sha256": "109d210df7856b44533175689123858c77f49632890ff92d8529eb96b4782309",
       "source": "src/agent_hub/log/wraps.py"
     },
     {
@@ -472,8 +472,8 @@
     },
     {
       "copy": "tests/platform/runner/crypto/log/test_agents.py",
-      "copy_sha256": "f3ace0e3d749cbef11c3a12815c2b7a4c6bce6c2cbb5485e3156a92e1cc326f0",
-      "sha256": "e3ae1019ce05cfbfa734e65b7e840387218ea566d54993af4724cea1c899e8e0",
+      "copy_sha256": "63b9a40aeabc60e6364d6b5d71d8808e2efb18e6a87cd41c435f167f44b109a1",
+      "sha256": "d3789d72c1b7f525cf2f030678e6a2f28da0bf109bf6973912440587e8d9007a",
       "source": "tests/platform/hub/log/test_agents.py"
     },
     {

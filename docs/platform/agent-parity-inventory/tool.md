@@ -296,7 +296,7 @@ A passkey is never copied and a gesture never imitated; the audit names the agen
 ### Group C: acts on GitHub with the person's own account
 
 - D10, the person's own acts on GitHub (`personacts.py`).
-  **Repaired** by #4990 (`personacts.py` `_signed`): the agent signs the act itself, and asks for the confirmation only while no renewal of its full access runs or no executor takes its signature.
+  **Repaired** by #4990 (`personacts.py` `_signed`): the agent signs the act itself, and asks for the confirmation only while no log names its full access or no executor takes its signature.
   Blocked before: the act needs the person's passkey for exactly this act; a base for releases in a repository the hub does not keep is refused.
   Decision: ADR-3726, ADR-3819, `agents.scope.ORCHESTRATOR_EXCEPTIONS`; it protects the person's name on GitHub.
   Opened: `pr merge|ready --own-account` and `workflow-run rerun --own-account` send the act once with a request the agent signs itself.

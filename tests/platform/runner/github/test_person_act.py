@@ -5,7 +5,7 @@ names the same act. GitHub's refusal, also of a right the account does not have,
 Red on the old state: the platform had no such request; what it refused, a person could do only on github.com.
 
 The person's agent with full access signs such a request itself (ADR-4749). The attacks: the agent of a session, one
-whose kind no log proves, one without the person's running renewal, one that brings the approval of a release."""
+whose kind no log proves, a revoked one, one that brings the approval of a release."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ import asyncio
 import inspect
 import json
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -23,7 +22,6 @@ import pytest
 
 import agent_runner
 from agent_hub.personacts import outcomes
-from agent_runner.crypto import agent as agent_format
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.log import vectors as v
 from agent_runner.github import person_act, ready_shapes
@@ -33,7 +31,7 @@ from agent_runner.requests.service import service_for
 from agent_runner.sync.http import HubTransportError
 
 from ..central.kit import DEVICE, central
-from ..credentials.kit import ALICE, WALL, Env, github_body, kit_env, make_record, ms, seal_request
+from ..credentials.kit import ALICE, WALL, Env, github_body, kit_env, make_record, seal_request
 from ..reconcile.rig import HUB_URL, World
 from ..requests.test_agents import agent_world
 from ..settle import settle
@@ -341,66 +339,54 @@ def proven(access: str = "full") -> World:
     return agent_world(lambda log: log.add("agent_access", "alice", subject=v.pid("bot"), access=access))
 
 
-def renewal(*, at: float = WALL, signer: str = "alice", agent: str = "bot", key: str = "bot") -> dict[str, str]:
-    """The person's renewal of the full access of `agent` with the signing key of `key`, signed by `signer`."""
-    return agent_format.sign_fresh(
-        v.identity(signer).sig,
-        agent_id=v.pid(agent),
-        agent_sig=v.identity(key).sig_public(),
-        gen=1,
-        issued_at=datetime.fromtimestamp(at, UTC),
-        user_id=ALICE,
-    )
-
-
 @pytest.mark.parametrize("name", sorted(ACTS))
 def test_the_persons_agent_with_full_access_acts_like_the_person(store_dsn: str, name: str) -> None:
     """ADR-4749, C1. Red before: every agent was `act_invalid`."""
     act, node = act_of(name), NODE if name == "ready" else None
     theirs, own, asked = GitHub(), GitHub(), list[Any]()
     person = run(store_dsn, theirs, sealed(act), write(act, node))
-    body = {**sealed(act), "renewal": renewal()}
-    agent = run(store_dsn, own, body, write(act, node), asked=asked, world=proven(), **BY_BOT)
+    agent = run(store_dsn, own, sealed(act), write(act, node), asked=asked, world=proven(), **BY_BOT)
     assert agent == person == ({"step": "done", "outcome": "done", "login": "octo-user"}, "done")
     assert own.calls == theirs.calls
     assert [sent["account_id"] for sent in asked] == [101]
 
 
+def removed() -> World:
+    """The person gave the agent full access and revoked it since."""
+    return agent_world(
+        lambda log: log.add("agent_access", "alice", subject=v.pid("bot"), access="full"),
+        lambda log: log.add("remove", "alice", subject=v.pid("bot")),
+    )
+
+
 @pytest.mark.parametrize(
     ("world", "changes"),
     [
-        pytest.param(agent_world, {"renewal": renewal()}, id="no kind proven, whatever the hub says"),
-        pytest.param(lambda: proven("session"), {"renewal": renewal()}, id="the agent of a session"),
-        pytest.param(proven, {}, id="no renewal"),
-        pytest.param(proven, {"renewal": renewal(at=WALL - 24 * 3600)}, id="a renewal that is over"),
-        pytest.param(proven, {"renewal": renewal(at=WALL + 3600)}, id="a renewal from the future"),
-        pytest.param(proven, {"renewal": renewal(signer="bot")}, id="a renewal the agent signed itself"),
-        pytest.param(proven, {"renewal": renewal(signer="bob")}, id="a renewal of another person"),
-        pytest.param(proven, {"renewal": renewal(agent="bot2")}, id="the renewal of another agent"),
-        pytest.param(proven, {"renewal": renewal(key="bot2")}, id="the renewal of another key"),
-        pytest.param(proven, {"renewal": {**renewal(), "fresh_until": ms(WALL + 7200)}}, id="an altered renewal"),
-        pytest.param(proven, {"renewal": "text"}, id="a renewal of no form"),
-        pytest.param(proven, {"renewal": renewal(), "approval": {"text": "x"}}, id="with an approval"),
+        pytest.param(agent_world, {}, id="no kind proven, whatever the hub says"),
+        pytest.param(lambda: proven("session"), {}, id="the agent of a session"),
+        pytest.param(proven, {"approval": {"text": "x"}}, id="with an approval"),
+        pytest.param(proven, {"renewal": {}}, id="with a field no act has"),
     ],
 )
 def test_no_other_agent_of_the_person_acts(store_dsn: str, world: Callable[[], World], changes: Json) -> None:
-    """The hub names the act and would let it be written: the executor's own logs and the person's renewal decide."""
+    """The hub names the act and would let it be written: the executor's own logs decide."""
     github, act, asked = GitHub(), act_of("merge"), list[Any]()
     body = {**sealed(act), **changes}
     ends(run(store_dsn, github, body, write(act), asked=asked, world=world(), **BY_BOT), "act_invalid")
     assert (github.calls, asked) == ([], [])
 
 
+def test_an_agent_revoked_in_the_log_is_not_even_heard(store_dsn: str) -> None:
+    github, act, asked = GitHub(), act_of("merge"), list[Any]()
+    sent, outcome = run(store_dsn, github, sealed(act), write(act), asked=asked, world=removed(), **BY_BOT)
+    assert (sent["step"], outcome) == ("failed", None)
+    assert (github.calls, asked) == ([], [])
+
+
 def test_an_agent_merges_no_release_with_the_approval_of_its_person(store_dsn: str) -> None:
     """A release keeps its own way (group B of ADR-4749)."""
-    github, body = GitHub(), {**sealed(released(), approval_of(release())), "renewal": renewal()}
+    github, body = GitHub(), sealed(released(), approval_of(release()))
     ends(run(store_dsn, github, body, write(released()), world=proven(), **BY_BOT), "act_invalid")
-    assert github.calls == []
-
-
-def test_a_person_sends_no_renewal(store_dsn: str) -> None:
-    github, act = GitHub(), act_of("merge")
-    ends(run(store_dsn, github, {**sealed(act), "renewal": renewal()}, write(act)), "act_invalid")
     assert github.calls == []
 
 

@@ -488,9 +488,10 @@ The client end of a VNC tunnel
 Every other key of the user is closed before anything is relayed unless it presents the person's unused one-time pass to that one screen (ADR-106 section 3a), and an agent paired to a platform session, also the hosted orchestrator's, gets none (`human_only`); for the person's own agents, the hosted orchestrator included, both are defects to be opened (ADR-4749 D2 and D3).
 `POST /v1/vnc/{request}/passes` (the pass for the helper on the person's computer, ADR-106 section 3a) is refused to an agent like every other route of this list.
 A person's own act on GitHub ([ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md), [ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)) is given by an agent with full access with its own signature (ADR-4749 group C).
-It sends the device request `github.person_act` it sealed and signed itself (`POST /v1/orgs/{org}/person-acts`, `SELF_SIGNED`), with the person's renewal of its access inside.
+It sends the device request `github.person_act` it sealed and signed itself (`POST /v1/orgs/{org}/person-acts`, `SELF_SIGNED`): with its own key once a log names its full access, or with the person's identity when it holds that one.
 The hub checks the agent in the transaction of the act, the audit names agent and person, and the person is told (`agent_act`).
-Without a renewal (`400 access_not_fresh`) or an executor that takes it (`409 peer_outdated`) the agent asks instead: `request` is null, the person confirms exactly this act, and their browser signs it; without that confirmation the hub answers `403 forbidden` (`human_only`).
+It needs no open browser, no sign-in and no passkey of the person.
+While no log names its full access, or without an executor that takes its key (`409 peer_outdated`), the agent asks instead: `request` is null, the person confirms exactly this act, and their browser signs it; without that confirmation the hub answers `403 forbidden` (`human_only`).
 `POST /v1/orgs/{org}/person-pulls`, `GET /v1/orgs/{org}/person-acts/{act}` and `PUT /v1/me/github-account` are admitted to the person's own agents.
 An agent's name of an account proves nothing: for a repository the hub does not keep, GitHub names the account to the central executor before anything is read or shown.
 The three that change something refuse an agent paired to a session (`mode_needs_instruction`).

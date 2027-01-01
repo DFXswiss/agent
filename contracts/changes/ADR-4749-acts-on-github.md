@@ -5,14 +5,15 @@ Additive: every request that was valid before is valid and means the same.
 
 - `api/org-person-acts-post.request.json`: `request` may also be a `github.person_act` the person's agent with full access signed itself.
   Such an agent names `account_id`.
-  New refusals of it: `409 peer_outdated` (the executor does not take it yet), `400 access_not_fresh` (no renewal that still runs), `401 key_revoked`.
+  New refusals of it: `409 peer_outdated` (the executor does not take it yet), `401 key_revoked`.
   With `request` null the person confirms the act as before, and an agent of a session is refused as before.
-- `requests/github.person_act.request.json`: the optional `renewal`, only in a request an agent signed; an executor from before refuses such a body (`act_invalid`), so the hub asks for the runner feature first.
+- `requests/github.person_act.request.json`: the form is unchanged; an executor from before refuses an agent's signature (`act_invalid`), so the hub asks for the runner feature first.
 - `audit/pr.person_act.json`: the optional field that says an agent signed the act; the row names that agent.
 - The notification `agent.account_change` with `agent_act` names the act as `github_<act>`.
 - `api/me-agents-list.response.json`: the optional `full_access`; a hub from before leaves it out, and the client then offers nothing.
 - `release_base` no longer refuses an act in a repository the hub does not keep when its base is GitHub's default branch and neither `develop` nor `staging` exists; the codes stay.
-- Hub migration `20270101061500_person_pull_working_base` adds the nullable column `hub.person_pull.working_base`.
+- Hub migration `20270101061500_person_pull_working_base` adds the nullable column `hub.person_pull.working_base`, and `20270101120000_person_act_agent` the nullable column `hub.person_act.agent_id`.
+- `label_forbidden` is no longer answered to the main session of a hosted orchestrator for the label `ci`.
 
 ## Runner version
 

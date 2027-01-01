@@ -11,6 +11,7 @@ Red on the old state: every one of these commands answered `not_kept`. Nothing h
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -21,6 +22,8 @@ from agent_platform.errors import PlatformError
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.keys import Identity
+from agent_runner.crypto.log import vectors as v
+from agent_runner.crypto.log.verify import VerifiedLog, verify_log
 from agent_runner.crypto.request import open_request, verify_request
 from agent_runner.github import person_act
 
@@ -539,24 +542,30 @@ def test_an_act_that_is_refused_or_unknown_orders_nothing(tool: Tool, hub: HubFa
 
 # --- who signs the act -----------------------------------------------------------------------------------------------
 
-RENEWAL = {"fresh_until": "2027-01-02T00:00:00.000Z", "issued_at": "2027-01-01T00:00:00.000Z", "sig": "A" * 86}
 ORDER = {"act": "merge", "repo": OTHERS, "number": 172, "base": "develop", "head_sha": HEAD, "method": "squash"}
 
 
-class Agent:
-    """An agent with an identity of its own: its row at the hub and the orders it sent."""
+def log_until(count: int = v.ACCESS_COUNT) -> VerifiedLog:
+    """Alice's organization after `count` entries: `bot` has full access from the sixth on, `bot8` is a session's from
+    the seventh on, `bot2` is another person's."""
+    return verify_log(v.access_builder().entries[:count], v.pid("alice"))
 
-    def __init__(self, renewal: Any = None, *refusals_of: str) -> None:
+
+class Agent:
+    """An agent of alice with an identity of its own, the verified logs it reads, and the orders it sent."""
+
+    def __init__(self, *refusals_of: str, name: str = "bot", logs: list[VerifiedLog] | None = None) -> None:
         self.identity: Identity | None = None
-        self.signer, self.agent_id = Identity.generate(), uuid7()
+        self.signer, self.agent_id, self.user_id = v.identity(name), v.pid(name), v.pid("alice")
         self.actor = self.agent_id
-        self.rows: Any = [{"agent_id": uuid7(), "renewal": RENEWAL}, {"agent_id": self.agent_id, "renewal": renewal}]
+        self.logs = [log_until()] if logs is None else logs
         self.refusals = list(refusals_of)
         self.sent: list[dict[str, Any]] = []
 
+    def user_logs(self) -> list[VerifiedLog]:
+        return self.logs
+
     def call(self, method: str, path: str, body: Any = None) -> dict[str, Any]:
-        if path == "/v1/me/agents":
-            return {"agents": self.rows}
         with refusals.recorded(method, path, body):
             self.sent.append(body)
             if self.refusals:
@@ -576,7 +585,7 @@ def central(monkeypatch: pytest.MonkeyPatch) -> Identity:
     device = Identity.generate()
 
     def serving(_account: Any, _named: Any, purpose: str, *, feature: str | None = None) -> Any:
-        assert (purpose, feature) == ("person_act", PERSON_ACT_AGENT)
+        assert (purpose, feature) in (("person_act", PERSON_ACT_AGENT), ("person_act", None))
         return uuid7(), (device.kem_public(), device.sig_public()), [purpose]
 
     monkeypatch.setattr(devicereq, "serving_device", serving)
@@ -594,14 +603,13 @@ def central(monkeypatch: pytest.MonkeyPatch) -> Identity:
 )
 def test_an_agent_with_full_access_signs_the_act_itself(central: Identity, order: dict[str, Any]) -> None:
     """Red on the old state: every act waited for the person's browser. The executor reads exactly the act ordered."""
-    agent = Agent(RENEWAL)
+    agent = Agent()
     [envelope], answer = agent.order(order)
     assert answer == {"ok": True}
     assert envelope is not None
     header = verify_request(envelope, agent.signer.sig_public())
     assert (header["user"], header["kind"]) == (agent.agent_id, "github.person_act")
     body: Any = parse_json(open_request(central.kem, envelope, agent.signer.sig_public()))
-    assert body.pop("renewal") == RENEWAL
     act = person_act._formed(body)
     assert {name: value for name, value in act.items() if value is not None} == {
         name: value for name, value in order.items() if name != "node_id"
@@ -609,34 +617,63 @@ def test_an_agent_with_full_access_signs_the_act_itself(central: Identity, order
     assert body["node_id"] == order.get("node_id")
 
 
-@pytest.mark.parametrize("error", ["access_not_fresh", "peer_outdated"])
-def test_the_person_confirms_what_the_agent_may_not_sign_any_more(central: Identity, error: str) -> None:
-    requests, answer = Agent(RENEWAL, error).order()
+def test_an_agent_that_holds_the_persons_identity_signs_with_it(
+    central: Identity, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: it asked for a confirmation, which an account without a passkey never gives. No log has to name it,
+    and every executor takes the person's signature, so none is asked for the feature."""
+    asked: list[str | None] = []
+    serving = devicereq.serving_device
+
+    def named(*args: Any, feature: str | None = None) -> Any:
+        asked.append(feature)
+        return serving(*args, feature=feature)
+
+    monkeypatch.setattr(devicereq, "serving_device", named)
+    holder = Agent(logs=[])
+    holder.identity = holder.signer = v.identity("alice")
+    holder.actor = holder.user_id
+    [envelope], _answer = holder.order()
+    assert envelope is not None
+    assert verify_request(envelope, v.identity("alice").sig_public())["user"] == holder.user_id
+    assert asked == [None]
+
+
+def test_the_person_confirms_what_an_older_executor_does_not_take(central: Identity) -> None:
+    requests, answer = Agent("peer_outdated").order()
     assert requests[0] is not None
     assert requests[1:] == [None]
     assert answer == {"ok": True}  # the same order went through
 
 
-def test_an_agent_without_a_renewal_or_an_executor_asks_the_person(
+@pytest.mark.parametrize(
+    "agent",
+    [
+        pytest.param(lambda: Agent(logs=[log_until(5)]), id="no log names its access yet"),
+        pytest.param(lambda: Agent(logs=[]), id="no log at all"),
+        pytest.param(lambda: Agent(name="bot8"), id="the agent of a session"),
+        pytest.param(lambda: Agent(name="bot2"), id="another person's agent"),
+    ],
+)
+def test_an_agent_whose_full_access_no_log_proves_asks_the_person(
+    central: Identity, agent: Callable[[], Agent]
+) -> None:
+    """The executor would not take its signature, so the tool sends none."""
+    assert agent().order()[0] == [None]
+
+
+def test_an_agent_without_an_executor_that_takes_it_asks_the_person(
     central: Identity, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert Agent(None).order()[0] == [None]
-    holder = Agent(RENEWAL)
-    holder.identity = Identity.generate()  # it holds the person's identity, whose signature the hub takes from no agent
-    assert holder.order()[0] == [None]
-    unlisted = Agent(RENEWAL)
-    unlisted.rows = unlisted.rows[:1]  # only the renewal of another agent
-    assert unlisted.order()[0] == [None]
-
     def missing(*_args: Any, **_options: Any) -> Any:
         raise PlatformError("no_device", reason="device_outdated")
 
     monkeypatch.setattr(devicereq, "serving_device", missing)
-    assert Agent(RENEWAL).order()[0] == [None]
+    assert Agent().order()[0] == [None]
 
 
 def test_any_other_refusal_of_the_signed_act_is_no_reason_to_ask_again(central: Identity) -> None:
-    agent = Agent(RENEWAL, "mode_needs_instruction")
+    agent = Agent("mode_needs_instruction")
     with pytest.raises(PlatformError):
         agent.order()
     assert len(agent.sent) == 1

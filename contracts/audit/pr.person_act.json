@@ -121,7 +121,7 @@
       "enum": [
         "agent_key"
       ],
-      "description": "the person's agent with full access signed the act with its own key (ADR-4749); the row names that agent. Absent for an act the person signed"
+      "description": "the person's agent with full access signed the act itself, never with a gesture of the person (ADR-4749); the row names that agent. Absent for an act the person signed"
     }
   },
   "required": [

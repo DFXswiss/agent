@@ -6,7 +6,7 @@
 - `GET /v1/orgs/{org}/person-acts/{act}` (`org:member`): `store.of_act`, one act of the caller and what came of it;
   `404` for anybody else's.
 - `POST /v1/orgs/{org}/person-acts` (`org:member`): `store.create`. The person's browser sends the request it sealed,
-  and so do the person's local agent and the hosted orchestrator, with the agent's own signature (ADR-4749,
+  and so do the person's local agent and the hosted orchestrator, signed by the agent (ADR-4749,
   `agents.scope.SELF_SIGNED`); the person is told of it after the commit. One of them that sends no request asks for
   the act instead: the person confirms exactly it, and the request comes from that confirmation
   (`stepconfirm.gate.envelope_of`). An agent with neither is refused `403 forbidden` `human_only`, a session always.
@@ -122,9 +122,9 @@ async def get_person_act(context: Context, principal: CurrentPrincipal, org: str
 
 def _sealed(
     connection: Any, principal: Principal, body: PersonActBody, used: UUID | None
-) -> tuple[dict[str, Any], UUID | None]:
-    """The sealed request and the agent that signed it, None for the person's own identity: the browser's request, the
-    agent's own (`agents.scope.SELF_SIGNED`), or that of the confirmation an agent used."""
+) -> tuple[dict[str, Any], store.Signer | None]:
+    """The sealed request and the agent that signed it, None for the person: the browser's request, the agent's own
+    (`agents.scope.SELF_SIGNED`), or that of the confirmation an agent used."""
     if principal.kind != "agent":
         if body.request is None:
             raise HubError("request_invalid", detail={"pointers": ["/request"]})
@@ -132,7 +132,8 @@ def _sealed(
     if session_agent(connection, principal):
         raise HubError("mode_needs_instruction")
     if body.request is not None:
-        return body.request, cast(UUID, principal.attributes["agent_id"])
+        own = principal.attributes.get("own_identity") is True
+        return body.request, store.Signer(cast(UUID, principal.attributes["agent_id"]), own_key=own)
     found = gate.envelope_of(connection, cast(UUID, principal.principal_id), used)
     if found is None:
         raise HubError("forbidden", detail={"reason": "human_only"})
@@ -148,7 +149,7 @@ def _create(
     scope = _scope(context, person, org)
     with context.pool.connection() as connection, connection.transaction():
         org_rights.require(connection, person, org_rights.ORG_MEMBER, org_id=org)
-        envelope, agent = _sealed(connection, principal, body, used)
+        envelope, signer = _sealed(connection, principal, body, used)
         made, request = store.create(
             connection,
             scope,
@@ -158,10 +159,10 @@ def _create(
             root_key=context.config.platform_root_key,
             signed=body.node_id,
             account=body.account_id,
-            agent=agent,
+            signer=signer,
         )
-        if agent is not None:  # the person is told of it, and waits for nothing
-            notices = agent_act(connection, person, agent, f"github_{body.act}", made["id"], scope.now)
+        if signer is not None:  # the person is told of it, and waits for nothing
+            notices = agent_act(connection, person, signer.agent, f"github_{body.act}", made["id"], scope.now)
     hint(request.device_id, "request", {"request_id": str(request.id)})  # after the commit
     publish_rows(notices, context.pool)
     return {"act": made}
@@ -261,8 +262,7 @@ def _ask(context: HubContext, device: UUID, request: UUID, body: AskBody) -> dic
     kept = switches(context.config.features)
     with context.pool.connection() as connection, connection.transaction():
         row = device_requests.asked_write(connection, device, request, now, kinds=(store.KIND,), root_key=root)
-        agent = None if row.sender == row.user_id else row.sender
-        answer = store.ask(connection, row.id, body.account_id, record, switches=kept, now=now, agent=agent)
+        answer = store.ask(connection, row.id, body.account_id, record, switches=kept, now=now)
     asked.every()  # after the commit: the executor may have confirmed the account (`rights.confirm`)
     return answer
 

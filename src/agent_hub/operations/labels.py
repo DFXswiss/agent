@@ -21,7 +21,10 @@ in the audit row `operation.rejected` like every refusal (`refusal`):
   after ten minutes (the production incident of 2026-12-14, 08:03-09:20 UTC: every `github.update_pull_request` and
   `github.update_issue` of the outdated runners expired that way) -, so it gets `params_invalid`, a code of the closed
   list every runner knows;
-- `label_ci` with `requested` not `false`, `present` not `true` and `review1` not `true`: `label_forbidden` (`CODE`);
+- `label_ci` with `requested` not `false`, `present` not `true` and `review1` not `true`: `label_forbidden` (`CODE`),
+  for every session but the main session of a hosted orchestrator. That one acts for its person with full access, and
+  the person sets `ci` at any time (ADR-4749, group C): the hub refuses it nothing here (`full_access`). Whether it sets
+  the label without an order is a working rule of its mission, not a refusal;
 - `label_ci` with `person` `true`: `label_forbidden` as well, whatever the other facts say. `person` says that the
   labels name `waits-for:<login>` (any case, with surrounding whitespace), so the operation would write on GitHub who
   waits for whom. That stands only on agent.dfx.swiss (`agent_hub.personwaits`, #3317), so no operation sets such a
@@ -42,6 +45,8 @@ instead of the comments, and names it unknown when that read fails; this check s
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 from agent_hub import compat
 from agent_hub.auth.fields import Strict
@@ -68,17 +73,23 @@ class LabelFacts(Strict):
 
 
 def refused(operation_type: str, facts: LabelFacts | None) -> bool:
-    """Whether the hub refuses the operation for a label (module docstring)."""
+    """Whether the hub refuses the operation of an ordinary session for a label (module docstring)."""
     return refusal(operation_type, facts) is not None
 
 
-def refusal(operation_type: str, facts: LabelFacts | None) -> str | None:
+def refusal(
+    operation_type: str, facts: LabelFacts | None, *, full_access: Callable[[], bool] = lambda: False
+) -> str | None:
     """The error code of the hub's refusal for a label, None when it does not refuse (module docstring):
-    `OUTDATED_CODE` without the facts or without `person`, `CODE` on facts that would add `ci` or name a person."""
+    `OUTDATED_CODE` without the facts or without `person`, `CODE` on facts that would add `ci` or name a person.
+    `full_access` says whether the session is the main session of a hosted orchestrator; it is asked only when `ci`
+    would be refused otherwise."""
     if operation_type not in LABEL_TYPES:
         return None
     if facts is None or "person" not in facts.model_fields_set:
         return OUTDATED_CODE
     if facts.person:
         return CODE
-    return None if facts.requested is False or facts.present is True or facts.review1 is True else CODE
+    if facts.requested is False or facts.present is True or facts.review1 is True or full_access():
+        return None
+    return CODE

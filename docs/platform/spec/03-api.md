@@ -1055,8 +1055,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
     One open check among them covers every check of the head in every state, except `checks_unread`, which has to be named itself, and once the act is ordered neither holds it.
     `request` is the sealed device request `github.person_act` (§4.10), stored in the same transaction, one per act (`id_conflict` for a used one);
     a second order of the same act on the same thing replaces the open one nothing was written for, one that has its permission stays open for its result, and different acts run side by side; audit `pr.person_act {event, act, pull, head, count, passed_over, part, parts, role, role_read_at, outcome}`, `event` `ordered` or `ended`.
-    An agent with full access sends the `request` it sealed and signed with its own key, with the person's `renewal` inside, and names `account_id`: the audit rows name agent and person, and the person gets the notification `agent_act` after the commit.
-    `409 peer_outdated` while the chosen executor has not announced `github.person_act_agent`, `400 access_not_fresh` while the hub holds no renewal that still runs, `401 key_revoked` for an agent revoked before the act.
+    An agent with full access sends the `request` it sealed and signed with its own key, or with the person's identity when it holds that one, and names `account_id`: the audit rows name agent and person, and the person gets the notification `agent_act` after the commit.
+    `409 peer_outdated` while the chosen executor has not announced `github.person_act_agent` (only for the agent's own key), `401 key_revoked` for an agent revoked before the act.
     An agent that only asks sends `request` null: the confirmation shows the person this act, their browser signs it, and the hub takes the request from the confirmation; the conditions of such an act hold at most 8192 characters together (`400 request_invalid`)
 - Endpoint: `GET /v1/orgs/{org}/person-acts/{act}` **(new, ADR-3819, contracts/changes/ADR-3726-ANY-REPOSITORY.md)**
   - Right: org:member; the caller's own act only
@@ -4691,7 +4691,7 @@ Every field that is not of the act is null; `failed_only` is there only as `true
 `node_id`, the pull request's GraphQL ID as the page or the confirmation showed it, goes only with a merge and `ready` and is the one draft the executor may mark ready; `approval {text, signature, key}` goes only with the merge of a release of DFXswiss/agent and is verified as in `github.release_review`.
 `POST /v1/device-requests` never takes it (`400 header_invalid`): it comes only as `request` of `POST /v1/orgs/{org}/person-acts` or of `act` of a release approval, sealed to the preferred device of the purpose `person_act`.
 It goes to a valid central executor only, under the rules of `github.release_review` with the feature `github.person_act`, and only a request the person's own identity or the person's agent with full access signed is carried out, never one of a session.
-The agent's body carries `renewal` beside the fields of the act, which the executor checks with its own verified logs (`05-runner.md`).
+An agent's request has the same body; the executor checks the agent with its own verified logs (`05-runner.md`).
 For an act an agent only asked for, the person's browser signs it with the step confirmation (`request` of `POST /v1/me/step-confirmations/{confirmation_id}/confirm`).
 Before its one write the central executor names the account and the signature of the record it opened and asks the hub (`POST /v1/device/requests/{id}/person-act`); it writes only the act the hub names, which must equal the sealed one, and reads nothing of a repository at GitHub.
 While GitHub named no account for this record, it has GitHub name it first (`POST /v1/device/requests/{id}/github-account`).
@@ -8912,7 +8912,7 @@ now; H3 type known and enabled; H3a the label `ci` (ADR-983): a type that can se
 `label_ci` or no `person` in it (the facts the device read at GitHub, in plaintext, sent only to a hub with `limits.api` 2: the hub never
 sees the parameters, so it fails closed; a device that did not announce `code.runner_outdated` reads `params_invalid`, a code every runner knows, `agent_hub.compat`) and with `label_forbidden` when
 `requested` is not `false`, `present` is not `true` and `review1` is not `true`, or when `person` is `true` (the
-labels name `waits-for:<login>`, sent only to a hub with `limits.api` 19: who waits for whom never stands on GitHub, ADR-1517 section 8); H3b one review comment of a kind per
+labels name `waits-for:<login>`, sent only to a hub with `limits.api` 19: who waits for whom never stands on GitHub, ADR-1517 section 8); the main session of a hosted orchestrator may add `ci` whatever these three facts say (ADR-4749); H3b one review comment of a kind per
 head (ADR-1145): a type that can write a review comment (`github.comment`, `web.request`) is `rejected` with
 `params_invalid` when its registration names no `review_once` (`{review,run,head,defects,blocks_merge,model?,posted,pull}`, read at GitHub,
 sent only to a hub with `limits.api` 3; the optional `model` of a second run and of each posted review - the `model_number` every pass lane of its block names alike, else null - only to a hub with `limits.api` 7) and its device announced the feature `review.once` (a runner older than

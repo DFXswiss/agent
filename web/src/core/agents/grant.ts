@@ -1,12 +1,12 @@
 // The person confirms the full access of an agent (ADR-4749 group C, ADR-4880): the entry `agent_access {subject,
 // access: full}` in the verified log of every organization that names the agent and no kind of access for it, signed by
 // the person's own key. Receivers that do not trust the hub (the executor of acts on GitHub with the person's own
-// account) take an act of the agent only with it and with the renewal the job `agents` signs afterwards.
+// account) take an act of the agent's own key only with it; once given, nothing of the person is needed again.
 //
 // - `grantable(store, agentId)`: whether a log still names no kind for this active agent of the person. A log that says
 //   `session` is never changed here, and neither is an agent the person disconnected in this browser or that any log
 //   calls revoked, whatever the hub lists.
-// - `grantFullAccess(context, agentId)`: appends the entry log by log and then runs the log job of each, which renews.
+// - `grantFullAccess(context, agentId)`: appends the entry log by log and then runs the log job of each.
 //   An organization that refuses (a device that does not know the entry yet: `peer_outdated`) does not keep the others
 //   from it; the first refusal is thrown at the end, and asking again goes on where it stopped.
 //

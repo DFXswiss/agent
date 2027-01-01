@@ -195,17 +195,23 @@ Paths without a directory of their own lie in `src/agent_hub/`, and line numbers
 Opened on 2027-01-01 by pull request #4990; no entry of this group is left.
 
 - C1, the person's own act on GitHub: an agent with full access signs it itself.
-  It seals `github.person_act` to the central executor with its own key and sends it to `POST /v1/orgs/{org}/person-acts` (`agents.scope.SELF_SIGNED`).
+  It seals `github.person_act` to the central executor, signs it with its own key and sends it to `POST /v1/orgs/{org}/person-acts` (`agents.scope.SELF_SIGNED`).
   The hub checks the agent in the transaction of the act (`agents.fullaccess`), every audit row names the agent and its person, and the person is told after the commit.
-  The central executor does not trust the hub for it: its own verified logs must name the agent's access `full`, and the sealed body must carry the person's renewal of at most one day ([ADR-4880](4880-a-full-access-agent-proves-an-act-with-its-own-key.md) section 7).
+  The central executor does not trust the hub for it: its own verified logs must name the agent's access `full`, and a revocation ends it there as soon as they show it.
+  No open browser, no sign-in and no passkey of the person is needed, also not once a day.
+  An agent that holds its person's identity (paired before [ADR-082](082-agent-own-identity.md), or still on that form) signs with that identity; the act names the agent (`hub.person_act.agent_id`), and the hub judges its access again before the write.
   It writes with the person's GitHub token, which the agent never receives.
-  For an agent paired before, the person states that access once under "Connected agents"; until then, and while the renewal is over, the agent asks for the confirmation as before.
+  For an agent with a key of its own that was paired before certificates named a kind, the person states that access once under "Connected agents"; until then it asks for the confirmation as before.
+  The executor does not take such an agent on the hub's word, because of one attack: the certificate of a session's agent from before looks the same, so a compromised hub together with the key of any session's agent would act on GitHub with the person's account.
+  The statement is one signature, like the pairing itself; nothing recurs, and it needs no passkey.
 - C2, the acts the command line did not offer: `pr approve`, `pr close`, `pr reopen` and `workflow-run start --own-account` give them.
 - C3, Ready in a repository the hub keeps no facts of: the agent reaches it as its person does, with the person's own act (`pr ready`, `pr merge`), which it signs itself since C1.
   The operations `github.update_pull_request` and `github.merge` keep their refusals (`not_coordinated`, `merge_unsupported`), because they are what a session asks for, and a session gains nothing here.
 - C4, a merge into `main` where `main` is the working branch: the hub reads at GitHub whether the repository works on that branch (`personacts.outside.working_base`).
   It does when the base is GitHub's default branch and neither `develop` nor `staging` exists; anything unread keeps the refusal `release_base`, for the person and the agent alike.
   The operation of a session and the hub's own merges still go by the name of the branch.
+- C5, the label `ci`: the hub no longer refuses it to the main session of the hosted orchestrator (`operations/labels.py`), which sets it with `github.update_pull_request` as its person may on GitHub at any time.
+  Every other session and every subagent keep the refusal of [ADR-983](983-label-ci-only-after-a-defect-free-review-1.md), and the mission's rule, the label only after Review 1 unless the person orders it, stays.
 
 The working rules on who merges into `main` without an order stay as they are (section 2).
 

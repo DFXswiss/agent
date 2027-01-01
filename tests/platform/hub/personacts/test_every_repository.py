@@ -26,6 +26,7 @@ from agent_hub.errors import HubError
 from agent_hub.personacts import jobs, outside, rights, store
 from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform.hub.contexts.support import Checkpoints, error
+from tests.platform.hub.credentials.support import Desk as Sealer
 from tests.platform.hub.merging.support import HEAD, hosted_client, local_client, session_client
 from tests.platform.hub.personacts.support import ACCOUNT, KEPT, NUMBER, REPO, Acts, named, reason
 from tests.platform.hub.personacts.test_person_acts import freeze, workflow_run
@@ -117,8 +118,8 @@ class Outside(Acts):
     """The scene's writer with an account GitHub named as theirs unless it is not `proven`, and the pull request `PULL`
     of a repository the hub does not keep."""
 
-    def __init__(self, checkpoints: Checkpoints, *, proven: bool = True) -> None:
-        super().__init__(checkpoints)
+    def __init__(self, checkpoints: Checkpoints, *, proven: bool = True, sealer: Sealer | None = None) -> None:
+        super().__init__(checkpoints, sealer=sealer)
         named(checkpoints, self.writer.id, confirmed=proven)
 
     def name(self, actor: Any = None, **body: Any) -> tuple[int, Any]:
@@ -1285,8 +1286,6 @@ def test_an_agent_without_a_confirmation_and_a_session_order_nothing(checkpoints
     acts.desk.execute("UPDATE hub.passkey SET removed_at = %s WHERE removed_at IS NULL", acts.hub.clock())
     agent = local_client(checkpoints, acts.writer.id)
     assert reason(acts.merge(actor=agent, request=None, node_id=NODE)) == (403, "forbidden", "human_only")
-    # an agent never brings the request of its person: it signs its own (`test_agent_acts`)
-    assert acts.merge(actor=agent, account_id=ACCOUNT)[0] in (401, 403)
     assert acts.merge(actor=session_client(checkpoints, acts.writer.id), request=None)[0] == 403
     assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
 

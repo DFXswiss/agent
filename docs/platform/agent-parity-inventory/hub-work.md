@@ -183,7 +183,7 @@ It rests on searches over every package named below and on reading the code of t
 - `operations/register.py:1159`, `operations/readying.py`, `operations/releases.py:39`, `operations/dispatch.py:67`, `operations/labels.py:48`, `records/operations.py:100`
   - They judge operations that a platform session requests.
   - A person and a connected agent have no such operation; they use the routes of the hub.
-  - Verdict: `not full access`, but for the next two entries, which also keep an agent with full access from an act its person can do.
+  - Verdict: `not full access`, but for the next three entries, which also keep an agent with full access from an act its person can do.
 - `operations/readying.py:754` `outside_decision` (`github.update_pull_request` with `draft` false)
   - Agent: in a repository the hub keeps no facts of, the hub refuses Ready with `rights_denied` and the reason `not_coordinated`.
     The session reads it as `ready_rule=not_coordinated` (`src/agent_runner/github/ready_target.py:117`).
@@ -191,6 +191,11 @@ It rests on searches over every package named below and on reading the code of t
   - Person: marks the pull request ready and merges it on GitHub, with the same GitHub account.
   - Effect: a finished pull request stays a draft until the person takes both steps.
   - Verdict: `unintended`, group C (C3), **repaired** by #4990 through the person's own act, see [Unintended restrictions](#unintended-restrictions).
+- `operations/labels.py:69` `refusal` (the label `ci`)
+  - Agent: the hosted orchestrator, whose profile has `github.update_pull_request`, is refused the label before a defect-free Review 1 (`label_forbidden`).
+  - Person: sets it on GitHub at any time.
+  - Effect: the light checks of a draft start only after the review, or when the person sets the label.
+  - Verdict: `unintended`, group C (C5), **repaired** by #4990 for its main session; a connected agent has no such operation.
 - `operations/releases.py:44` and `:89` `refusal` (`github.merge`)
   - Agent: a merge into `main` is refused `merge_release_base`, also in a repository that has no `develop` and works on `main` directly.
   - Person: merges there on GitHub, with the same GitHub account.

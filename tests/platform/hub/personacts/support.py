@@ -180,12 +180,6 @@ def renewal(hub: Any, person: Actor, agent_id: str) -> dict[str, str]:
     )
 
 
-def renew(hub: Any, person: Actor, agent_id: str) -> None:
-    """The person's client renews the full access of their agent (ADR-4880)."""
-    sent = person.browser.put(f"/v1/me/agents/{agent_id}/renewal", json=renewal(hub, person, agent_id))
-    assert sent.status_code == 200, sent.text
-
-
 class Acts:
     """The scene's writer with a connected account of role `write` in `REPO`, which GitHub named for their record
     (`record`, the one the executor opens), its open pull request `NUMBER` with no condition, and a central executor
