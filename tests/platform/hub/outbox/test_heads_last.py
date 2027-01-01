@@ -16,15 +16,20 @@ from __future__ import annotations
 import json
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.credentials import records
+from agent_hub.errors import HubError
 from agent_hub.events import notify, store
 from agent_hub.http import timing
 from agent_hub.models import limits
+from agent_hub.orgs import logs
 from agent_hub.outbox import process, routes
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import new_id
@@ -98,7 +103,7 @@ def test_the_locks_are_taken_in_the_one_order_and_nothing_runs_between_the_heads
     assert runs.last == [True, True]  # without savepoints, then with them for the refused item (#5136)
     heads = runs.at("INSERT INTO hub.scope_head")
     assert runs.all[heads] == store.HEADS_AND_EVENTS
-    organization = max(at for at, text in enumerate(runs.all) if "FOR SHARE" in text)
+    organization = max(at for at, text in enumerate(runs.all) if "FROM hub.org" in text and "FOR KEY SHARE" in text)
     audit = next(at for at, text in enumerate(runs.all) if "pg_advisory_xact_lock" in text)
     # the audit lock before the heads: no push of the workgroup waits behind this one for another scope's writer
     assert organization < audit < heads < runs.at(process.RECEIPTS) < runs.at("INSERT INTO hub.usage_counter")
@@ -358,6 +363,37 @@ def test_a_refused_item_before_a_shared_row_never_waits_for_the_audit_lock_behin
     assert runs.last == [True, True]
 
 
+def test_stored_events_hold_up_a_log_append_but_no_credential_write_of_the_organization(outbox: Outbox) -> None:
+    """A push holds the organization's row (`logs.org_row_shared`, `test_push_start.py`) while it waits for the audit
+    lock. Pushes overlap without a gap on a busy hub, so a claim or write of an organization's login that waited for
+    them waited for minutes. Two of those writes still exclude each other, and so do a push and an append to the
+    organization's log, and such a write and an append."""
+    org, pool = UUID(outbox.desk.org), outbox.hub.pool
+
+    def refused(take: Callable[[Any], object]) -> None:
+        with pool.connection() as other, other.transaction(force_rollback=True):
+            other.execute("SET LOCAL lock_timeout = '100ms'")
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                take(other)
+
+    with pool.connection() as push, push.transaction():
+        assert logs.org_row_shared(push, org)() is not None
+        refused(lambda other: logs.org_row(other, org, lock=True))
+        with pool.connection() as writer, writer.transaction():
+            writer.execute("SET LOCAL lock_timeout = '2s'")
+            records.lock_owner(writer, org, records.ORG)  # at once
+            refused(lambda other: records.lock_owner(other, org, records.ORG))
+            assert logs.org_row_shared(push, org)() is not None  # and the next event is not held up either
+    with pool.connection() as writer, writer.transaction():
+        records.lock_owner(writer, org, records.ORG)
+        refused(lambda other: logs.org_row(other, org, lock=True))
+        refused(lambda other: logs.org_row(other, org, share=True))
+    with pool.connection() as append, append.transaction():
+        assert logs.org_row(append, org, lock=True) is not None
+        refused(lambda other: logs.org_row_shared(other, org)())
+        refused(lambda other: records.lock_owner(other, org, records.ORG))
+
+
 def test_a_refused_event_waits_for_the_row_of_the_organization_without_the_audit_lock(outbox: Outbox) -> None:
     """A writer of the organization's log holds its row and then takes the audit lock. A push without a turn that tries
     the lock for the audit row of a refused event has the organization's row by then (rule 2d)."""
@@ -375,6 +411,53 @@ def test_a_refused_event_waits_for_the_row_of_the_organization_without_the_audit
     push.join(30)
     assert free == (True,), "the push holds the audit lock while it waits for the organization's row"
     assert [result["status"] for result in answers[0].json()["results"]] == ["rejected", "ok"], answers[0].text
+
+
+def test_a_push_without_a_turn_that_gave_the_audit_lock_back_with_a_savepoint_never_waits_for_it(
+    outbox: Outbox, runs: Runs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The events are refused behind the lock the push took for the audit row of a refused one, and the end of the
+    savepoint gives the lock back. Another writer takes it before they are stored again: the push goes on in its
+    turn (rule 2d), it does not wait as if it had the lock."""
+    session = outbox.session()[1]
+    refused = outbox.output(1, session)
+    refused["body"]["more"] = 1  # no body of its kind: refused before the events are checked together
+    items = [refused, outbox.output(2, session)]
+    turns: list[bool] = []
+    held_at: list[bool] = []
+    original, stored, alone = vars(routes)["process"], store._store, store.check_alone
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        turns.append(kwargs["turn"])
+        return original(*args, **kwargs)
+
+    def once(connection: Any, *args: Any, **kwargs: Any) -> Any:
+        held_at.append(connection.execute(AUDIT_HELD, (AUDIT_LOCK,)).fetchone()[0])
+        if len(held_at) == 1:
+            raise HubError("forbidden")  # as an event refused only under the locks
+        return stored(connection, *args, **kwargs)
+
+    answers: list[Any] = []
+    push = threading.Thread(target=lambda: answers.append(outbox.push(*items, extensions=NOT_CONTRACT)))
+    with outbox.hub.pool.connection() as writer, writer.transaction():
+
+        def taken(*args: Any, **kwargs: Any) -> None:
+            writer.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))  # free: the savepoint gave it back
+            alone(*args, **kwargs)
+
+        monkeypatch.setattr(routes, "process", run)
+        monkeypatch.setattr(store, "_store", once)
+        monkeypatch.setattr(process, "check_alone", taken)
+        push.start()
+        until = time.monotonic() + 10
+        while len(turns) < 2:
+            assert time.monotonic() < until, "the push waited for the audit lock without a turn"
+            time.sleep(0.005)
+        _waits_for_a_lock(outbox)
+    push.join(30)
+    assert [result["status"] for result in answers[0].json()["results"]] == ["rejected", "ok"], answers[0].text
+    assert turns == [False, True]
+    assert held_at == [True, False]  # the second run stores the events once it has its turn
 
 
 def test_a_part_that_has_the_audit_lock_from_an_earlier_item_runs_once(

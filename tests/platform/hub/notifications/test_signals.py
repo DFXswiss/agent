@@ -25,6 +25,7 @@ def test_the_extensions_are_registered() -> None:
         "event.appended",
         "task.state",
         "task.attention",
+        "attention.rested",
         "invite.accepted",
         "device.presence",
         "notification.written",
@@ -121,8 +122,74 @@ def test_the_last_work_of_a_lane_runs_once_behind_everything_else(lane: threadin
     signals.wait()
     assert ran[:-2] == ["drain"] * 5
     assert sorted(ran[-2:]) == ["last", "other"]
-    assert signals._last == set()
-    assert set(signals._waiting.values()) == {0}
+    assert signals._last == {}
+    assert signals._begun == signals._queued
+
+
+def _elsewhere(work: signals.Work) -> None:
+    """`work` queued by another thread, as a request does it while the lane works."""
+    other = threading.Thread(target=signals.queue, args=(work, signals.DECISIONS))
+    other.start()
+    other.join()
+
+
+def test_later_work_never_puts_the_last_work_off(lane: threading.Event) -> None:
+    """New work arrives with every piece, so the lane never empties: the last work runs right after the pieces that
+    waited when it was queued."""
+    ran: list[str] = []
+
+    def unrelated(_context: Any) -> None:
+        ran.append("unrelated")
+        if len(ran) < 40:
+            _elsewhere(unrelated)
+
+    def last(_context: Any) -> None:
+        ran.append("last")
+
+    for _piece in range(3):
+        signals.queue(unrelated, signals.DECISIONS)
+    signals.queue_last(last, signals.DECISIONS)
+    lane.set()
+    signals.wait()
+    assert ran.index("last") == 3
+    assert (ran.count("last"), len(ran) > 40) == (1, True)
+
+
+def test_work_that_always_goes_on_puts_the_last_work_off_for_some_rounds_only(lane: threading.Event) -> None:
+    """Then it runs all the same, and again behind what went on: its last run is after the last piece."""
+    ran: list[str] = []
+
+    def drain(_context: Any) -> None:
+        ran.append("drain")
+        if ran.count("drain") < 20:
+            signals.queue(drain, signals.DECISIONS)
+
+    def last(_context: Any) -> None:
+        ran.append("last")
+
+    signals.queue(drain, signals.DECISIONS)
+    signals.queue_last(last, signals.DECISIONS)
+    lane.set()
+    signals.wait()
+    assert ran.index("last") == 1 + signals.LAPS_MAX
+    assert (ran[-1], ran.count("drain")) == ("last", 20)
+    assert signals._last == {}
+
+
+def test_last_work_asked_for_behind_later_work_runs_after_it_as_well(lane: threading.Event) -> None:
+    """One run answers every call until it begins, but none that came behind a piece it did not wait for."""
+    ran: list[str] = []
+
+    def piece(name: str) -> signals.Work:
+        return lambda _context: ran.append(name)
+
+    last = piece("last")
+    for name in ("first", "second", "third"):
+        signals.queue(piece(name), signals.DECISIONS)
+        signals.queue_last(last, signals.DECISIONS)
+    lane.set()
+    signals.wait()
+    assert ran == ["first", "last", "second", "third", "last"]
 
 
 def test_last_work_asked_for_while_it_runs_runs_again(lane: threading.Event) -> None:
@@ -142,4 +209,4 @@ def test_last_work_asked_for_while_it_runs_runs_again(lane: threading.Event) -> 
 def test_no_last_work_is_queued_without_a_context() -> None:
     signals.bind(None)
     assert signals.queue_last(lambda _context: None) is False
-    assert signals._last == set()
+    assert signals._last == {}

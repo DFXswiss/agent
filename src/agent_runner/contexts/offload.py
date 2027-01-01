@@ -86,12 +86,14 @@ def export_body_of(
     dirs_max: int,
     files_max: int,
     exclude: Mapping[str, Any] | None = None,
+    executable: Mapping[str, bytes] | None = None,
 ) -> bytes | None:
     """The JSON body of the guest's export request with the `trees` (`(dir, stored tree, object format)` each, decoded
     here) and, for a guest with `CHECKPOINT-EXCLUDE`, the hub's rule `exclude` (ADR-072 addendum 2026-12-12) - built
     once, here, and sent as these bytes; None when the trees are above the request's limits (`dirs_max` directories,
-    `files_max` paths in all). Runs in the worker process: decoding and encoding up to 100 000 paths holds the
-    interpreter lock for tens of milliseconds (module docstring)."""
+    `files_max` paths in all). `executable` (a guest with `CONTEXT-TREE-MODES`): per directory whose modes are known its
+    executable files in their stored form (`gittree.encode_executable`). Runs in the worker process: decoding and
+    encoding up to 100 000 paths holds the interpreter lock for tens of milliseconds (module docstring)."""
     if len(trees) > dirs_max:
         return None
     found: list[dict[str, Any]] = []
@@ -101,7 +103,10 @@ def export_body_of(
         paths += len(files)
         if paths > files_max:
             return None
-        found.append({"dir": directory, "files": files, "format": object_format})
+        tree: dict[str, Any] = {"dir": directory, "files": files, "format": object_format}
+        if executable is not None and directory in executable:
+            tree["executable"] = list(gittree.decode(executable[directory]))
+        found.append(tree)
     body: dict[str, Any] = {
         "workspace_max_bytes": workspace_max_bytes,
         "transcript_max_bytes": transcript_max_bytes,
@@ -192,13 +197,16 @@ async def export_body(
     dirs_max: int,
     files_max: int,
     exclude: Mapping[str, Any] | None = None,
+    executable: Mapping[str, bytes] | None = None,
 ) -> bytes | None:
-    """`export_body_of` in a worker process: the export request's body as bytes (with the hub's rule `exclude` when
-    given), None above the request's limits."""
+    """`export_body_of` in a worker process: the export request's body as bytes (with the hub's rule `exclude` and the
+    `executable` files of the trees when given), None above the request's limits."""
     rule = None if exclude is None else dict(exclude)
+    modes = None if executable is None else dict(executable)
     return await _run(
         export_body_of, list(trees), workspace_max_bytes=workspace_max_bytes,
         transcript_max_bytes=transcript_max_bytes, dirs_max=dirs_max, files_max=files_max, exclude=rule,
+        executable=modes,
     )  # fmt: skip
 
 

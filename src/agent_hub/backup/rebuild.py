@@ -114,6 +114,8 @@ NOT_PROJECTED = frozenset(
         "pr_link_figure",
         "pr_link_state",
         "pr_link_task_total",
+        "release_total",
+        "release_total_due",
         "session_figure",
         "session_figure_delta",
         "session_open_count",
@@ -163,6 +165,8 @@ Nor is `org_model_list`: the job `models.lists` computes the model list of each 
 time with the hub clock (migration `20270101113202_org_model_list`).
 Nor are the totals of the device lists `list_total` and their marks `list_total_due`: a rebuild leaves marks through the
 triggers as every writer does, and the job `workgroups.list_totals` counts (migration `20261229204500_list_totals`).
+Nor are those of the releases `release_total` and their marks `release_total_due`, for the same reason (the job
+`release.totals`, migration `20270101203000_release_total`).
 The same holds for the counts of the audit `audit_count_open`, `audit_count_closed` and `audit_prefix_count` and their
 cursor `audit_count_cursor` (the job `audit.counts`, migrations `20261226113000_audit_counts` and
 `20261227073011_audit_count_closed`), derived from the append-only `hub.audit` by the owner's functions.

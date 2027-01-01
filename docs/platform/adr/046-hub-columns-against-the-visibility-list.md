@@ -68,10 +68,12 @@ Status: Accepted (2026-11-22)
     - `subscription_transfer`, `subscription_transfer_item` → **credentials**: a job that moves subscriptions between a person and an organization (ADR-1892); `subscription_transfer.filter` is the filter of the job as text in the clear, such as a mail domain.
     - `topic_move`, `topic_move_scan` → **workflows**: the move of a topic's tasks to another workflow.
     - `step_wake_cursor` → **notifications**: how far the hub looked for the ends of steps nobody told (ADR-4685).
+    - `device_ping_turn` → **notifications**: which pings left out of a device's full page the hub shows it now (ADR-4685 section 4).
     - `ci_handover` → **cichecks**: the hand-over of a check to another device (ADR-631 section 8).
     - `vault_send` → **vault**: the messages the hub held or allowed for an item (ADR-904 stage S2b).
     - `release_approval*`, `release_exception`, `release_request`, `release_review`, `release_todos_due` and `deploy_*` → **deploys**: also `release_fact` and `release_overview`, the facts of the release pull request and what its page shows of it (ADR-1821).
     - Section 7 also names these tables in its row on deploy approvals, but the map holds them by what they are: `release_canary` → **placement** (the canary task of a release request), `release_update` → **placement** (the update of a runner device in a release), `release_review_run` → **operations** (a review a person starts), `approval_passkey` → **auth** (a passkey).
+    - `release_total*` → **corepulls**: how many organizations of a person keep a release, and in how many workgroups the person has a grant for it.
     - `<table>_removed` → the row of its table: an archive holds the columns of its table with the order and time of the removal; `event_removed` holds a record of the removed event without its content.
     - `core_list`, `core_list_row`, `core_skip`, `core_skip_read` → **corelists**.
     - `ci_wait` → **cichecks**: per controller's device, workgroup and VM size, when the hub last had no device with room for a CI check (ADR-2852).

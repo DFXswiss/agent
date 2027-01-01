@@ -3,7 +3,7 @@
 // this session's outputs only, subagent output indented in the task chat), Children and Browser.
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
-import { childSession, sessionEvents } from '../helpers/sessions.ts';
+import { childSession, sessionEvents, workingChild } from '../helpers/sessions.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 
 const output = (text: string) => ({
@@ -16,7 +16,7 @@ test('shows the session tree and the detail of a subagent', async ({ page, baseU
   const task = await sendPrompt(page, 'Split the work');
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
-  const child = await childSession(main.session_id, { model: 'claude-sonnet' });
+  const child = await workingChild(main.session_id, { model: 'claude-sonnet' });
   const grandchild = await childSession(child, { state: 'idle' });
   await sessionEvents(main.session_id, [output('Main says hello')]);
   await sessionEvents(child, [output('Child reports')]);

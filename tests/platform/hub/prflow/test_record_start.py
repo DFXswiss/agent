@@ -885,6 +885,106 @@ def test_a_run_its_time_limit_ended_is_started_exactly_once_more(
     assert sent() == [("ci_dispatch", None), ("ci_recover", "time_limit")]
 
 
+OTHER_RUN = ".github/workflows/other.yml"
+
+
+@pytest.mark.parametrize("ended", ["time_limit", "runner"])
+@pytest.mark.parametrize(
+    ("named", "begun"),
+    [
+        ({"running": [OTHER_RUN]}, ("other.yml",)),
+        ({"passed": [OTHER_RUN]}, ("other.yml",)),
+        ({"first_loss": True}, ()),
+        ({}, ()),
+    ],
+    ids=["the other still runs", "the other passed", "both were lost", "older facts"],
+)
+def test_a_second_start_leaves_out_the_workflow_that_passed_or_still_runs(  # noqa: PLR0917 - fixtures and parameters
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    named: dict[str, Any],
+    begun: tuple[str, ...],
+    ended: str,
+) -> None:
+    """The time limit or its runner ended one of two light workflows. Red before for the one that still runs: the second
+    start sent both, so it ran twice (`CONTRIBUTING.md` allows only the ended run). Where both were lost, and by facts
+    built before they named the others (`check_details.PASSED`, `RUNNING`), every workflow is sent."""
+    on = features.Switches("local", frozenset({features.RECORDS_DECIDE, features.HUB_PR_ORCHESTRATION}))
+    monkeypatch.setitem(globals(), "FLOW", on)  # the passes of this module read it
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, WALLET)
+    led(owner, scene)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), on, now=now)
+    dispatcher = Dispatching(listed=LISTED)
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=60)
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " VALUES (%s, %s, %s, %s, 'check_run', 'unit', 'completed', 'cancelled', 41, now())",
+        (uuid7(), scene.org, scene.repo, HEAD),
+    )
+    _facts(owner, scene, checks="failure", red_checks=True, light_missing=False)
+    details: dict[str, Any] = {"not_started": [], "helpers": [], "time_limit": [], ended: [41], **named}
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s",
+        (json.dumps({"check_details": details}), scene.repo),
+    )
+    at = now + timedelta(seconds=120)
+    jobs.sweep(SimpleNamespace(pool=hub_pool, clock=lambda: at, config=SimpleNamespace(features=on)))
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=150, last=300)
+    assert [(write.kind, write.begun) for write in dispatcher.writes] == [("ci_dispatch", ()), ("ci_recover", begun)]
+
+
+@pytest.mark.parametrize("first_loss", [True, False], ids=["its first loss", "it was started again already"])
+def test_a_workflow_that_still_ran_at_the_second_start_and_is_lost_later_is_started_once_more(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    first_loss: bool,
+) -> None:
+    """The second start leaves out the workflow that still runs; later its runner is lost as well. Red before: the
+    head's one second start was spent, so that workflow stayed behind. It is started once, without the other one, whose
+    second run passed meanwhile, and no later pass starts either of them again."""
+    on = features.Switches("local", frozenset({features.RECORDS_DECIDE, features.HUB_PR_ORCHESTRATION}))
+    monkeypatch.setitem(globals(), "FLOW", on)  # the passes of this module read it
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, WALLET)
+    led(owner, scene)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), on, now=now)
+    dispatcher = Dispatching(listed=LISTED)
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=60)
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " VALUES (%s, %s, %s, %s, 'check_run', 'unit', 'completed', 'cancelled', 41, now())",
+        (uuid7(), scene.org, scene.repo, HEAD),
+    )
+
+    def lost(check: int, **named: Any) -> None:
+        """The facts of the head whose one red check run `check` lost its runner, proven an hour from now."""
+        owner.execute("UPDATE hub.core_check SET github_id = %s WHERE repo_id = %s", (check, scene.repo))
+        _facts(owner, scene, checks="failure", red_checks=True, light_missing=False)
+        details: dict[str, Any] = {"not_started": [], "helpers": [], "time_limit": [], "runner": [check], **named}
+        owner.execute(
+            "UPDATE hub.core_pull_facts SET facts = facts || %s, proven_at = %s WHERE repo_id = %s",
+            (json.dumps({"check_details": details}), now + timedelta(hours=1), scene.repo),
+        )
+
+    lost(41, running=[OTHER_RUN], first_loss=True)
+    at = now + timedelta(seconds=120)
+    jobs.sweep(SimpleNamespace(pool=hub_pool, clock=lambda: at, config=SimpleNamespace(features=on)))
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=150, last=150)
+    started = [("ci_dispatch", ()), ("ci_recover", ("other.yml",))]
+    assert [(write.kind, write.begun) for write in dispatcher.writes] == started
+    lost(42, passed=LIGHT, **({"first_loss": True} if first_loss else {}))
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=1200, last=3000)
+    further = [("ci_recover", ("ci.yml",))] if first_loss else []
+    assert [(write.kind, write.begun) for write in dispatcher.writes] == [*started, *further]
+
+
 @pytest.mark.parametrize("change", ["off", "unled"])
 def test_a_second_start_planned_while_the_hub_led_is_stale_once_it_no_longer_leads(
     writer: psycopg.Connection[Any],
@@ -1206,6 +1306,49 @@ def test_a_recovery_sends_nothing_when_its_missing_workflow_appears_while_it_is_
         (scene.repo,),
     ).fetchall()
     assert [row[0] for row in ended] == ["stale"]  # the next pass judged it on the new facts
+
+
+@pytest.mark.parametrize("weaker", [timedelta(seconds=-1), timedelta(0), timedelta(seconds=59)])
+def test_a_recovery_waits_while_a_mirror_answer_proves_less_than_it_was_planned_on(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    weaker: timedelta,
+) -> None:
+    """The recovery is planned on a build that asked GitHub and saw the run of one of two workflows. Before it is
+    claimed, a later build the mirror answered replaces it: it proves only an earlier time, also one that is enough for
+    the start (`weaker`, from `runs.KNOWN_AFTER` on), and lacks that run. Nothing is sent until a build proves as much
+    again. Red before: the recovery started both workflows, one of them beside its run."""
+    now, other = datetime.now(UTC), ".github/workflows/other.yml"
+    seen = now + runs.KNOWN_AFTER + timedelta(seconds=60)
+    scene = _scene(writer, owner, AGENT)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    dispatcher = Refusing(WriteRefused("github_502"))
+    _one_of_two(owner, scene, LIGHT[0], other)
+    _built(owner, scene, now + timedelta(seconds=1))
+    assert _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=900) == {}
+    _built(owner, scene, seen)  # GitHub itself was asked
+    at = now + timedelta(seconds=960)
+    jobs.sweep(SimpleNamespace(pool=hub_pool, clock=lambda: at, config=SimpleNamespace(features=FLOW)))
+    assert _kinds(owner) == {"ci_dispatch": 1, "ci_recover": 1}  # planned, not claimed yet
+    lacks = {checks.LIFECYCLE_OPEN: {"missing": [LIGHT[0], other], "running": [], "read": True, "ran": []}}
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s", (json.dumps(lacks), scene.repo)
+    )
+    _keep(owner, scene, seen + WALK + timedelta(seconds=30), now + runs.KNOWN_AFTER + weaker)
+    assert _passes(hub_pool, now, monkeypatch, dispatcher, first=990, last=1200) == {}
+    ended = owner.execute(
+        "SELECT r.outcome FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run r ON r.key = i.key"
+        " WHERE i.repo_id = %s AND i.kind = 'ci_recover'",
+        (scene.repo,),
+    ).fetchall()
+    assert (ended, _kinds(owner)) == ([], {"ci_dispatch": 1, "ci_recover": 1})  # put off, not spent
+    _one_of_two(owner, scene, LIGHT[0], other)
+    _keep(owner, scene, seen + WALK + timedelta(seconds=60), seen)
+    assert list(_passes(hub_pool, now, monkeypatch, dispatcher, first=1230, last=1290)) == [scene.org]
+    assert [(write.kind, write.begun) for write in dispatcher.writes] == [("ci_recover", ("other.yml",))]
 
 
 def test_a_second_start_sends_nothing_when_another_run_appears_while_it_is_judged(

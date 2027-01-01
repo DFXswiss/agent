@@ -287,7 +287,8 @@ TABLES = {
     # 20261231221100_workvm_unheard: the failures of a work VM its session did not get, for the next call
     "workvm_unheard": ["workvm_id", "kind", "message", "failed_at"],
     # 0043 (HOT-37, ADR-111): what of a session's repository directories is already in git
-    "git_tree": ["session_id", "dir", "commit_sha", "repo", "branch", "files", "pushed", "updated_at"],
+    # 20270101173843_git_tree_executable (ADR-4681) adds executable, NULL where the modes are not known
+    "git_tree": ["session_id", "dir", "commit_sha", "repo", "branch", "files", "pushed", "updated_at", "executable"],
     # 0006 (RUN-09): the last response number of a device request
     "device_request": ["id", "kind", "user_id", "state", "updated_at", "last_seq"],
     # 0002 (RUN-04): latest profile events for the harness context of a session; 0009 (KOR-03): keyed per scope
@@ -413,6 +414,7 @@ TABLES = {
         "notice_not_before",
         "notice_registered_vm",
         "notice_attempt",
+        "notice_unreported",  # 20270101233000_platform_prompt_unreported (#5303): its `delivered` is not taken yet
     ],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": [
@@ -509,6 +511,7 @@ TABLES = {
         "due_seq",  # 20261214134542_checkpoint_request_seq
         "rest_reported",  # 20261231150500_rest_reported (ADR-4681)
         "workspace_state",
+        *("terminal_attaches", "terminal_open"),  # 20270101120500_terminal_attaches (ADR-4681)
     ],
     # 0031 (KOR-57, ADR-082 section 6): the main orchestrator in a session of this device
     "orchestrator": [
@@ -735,6 +738,11 @@ TABLES = {
         "ended_at",
         # 20261215151501_subagent_retry (#1310): the first child of the chain of a subagent's attempts
         "retry_of",
+        # 20270101220501_remote_child_end_ping (#5218): the ID its end was told with, and the parent's own stop
+        "end_ping",
+        "stop_asked",
+        # 20270101220502_remote_child_end_release (#5338): whether that end was told as a release
+        "end_release",
     ],
     "remote_child_event": [
         "event_id",
@@ -970,6 +978,52 @@ def test_the_wrapper_migration_drops_platform_keys_without_a_wrapper(runner_dsn:
     assert rows == [(2, "wrap", None)]
 
 
+def test_the_terminal_migration_checks_every_session_at_rest_again(runner_dsn: str, tmp_path: Path) -> None:
+    """`20270101120500_terminal_attaches` (ADR-4681 section 8): the runner before may have forgotten a terminal, so a
+    rest is checked again while the VM has files; without one only its report is made again, and a turn keeps all."""
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "20270101120500_":
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    resting, gone, working = uid(), uid(), uid()
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        for vm, state in (("vm-00000001", "stopped"), ("vm-00000002", "deleted")):
+            conn.execute(
+                "INSERT INTO runner.vm (id, lima_name, golden_version, state, control_token_hash, cpus, memory_mib)"
+                " VALUES (%s, %s, 'g1', %s, 'x', 2, 4096)",
+                (vm, f"lima-{vm}", state),
+            )
+        for session, vm, ended in (
+            (resting, "vm-00000001", True),
+            (gone, "vm-00000002", True),
+            (working, "vm-00000001", False),
+        ):
+            ids = (session, uid(), uid(), uid())
+            conn.execute(
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, state)"
+                " VALUES (%s, %s, %s, %s, %s, 'idle')",
+                (*ids, vm),
+            )
+            conn.execute(
+                "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, turn_ended, workspace_state,"
+                " rest_reported) VALUES (%s, %s, %s, %s, %s, 'git', 'git')",
+                (*ids, ended),
+            )
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows = conn.execute(
+            "SELECT session_id, terminal_open, rest_reported, workspace_state, terminal_attaches"
+            " FROM runner.context_session"
+        ).fetchall()
+    assert {str(row[0]): row[1:] for row in rows} == {
+        resting: (True, None, "git", 0),
+        gone: (False, None, "git", 0),
+        working: (False, "git", "git", 0),
+    }
+
+
 def test_the_skill_settings_migration_pulls_the_org_scopes_again(runner_dsn: str, tmp_path: Path) -> None:
     """`0076_skill_settings` (ADR-433 section 1): an older runner moved its cursor past `settings.skills` events it had
     no consumer for; the org scopes start again from 0, a workgroup scope keeps its cursor."""
@@ -992,16 +1046,21 @@ def test_the_skill_settings_migration_pulls_the_org_scopes_again(runner_dsn: str
 
 
 def test_the_creation_migration_keeps_what_older_operations_may_have_sent(runner_dsn: str, tmp_path: Path) -> None:
-    """`20270101094500_creation_post`: a creation of before is the `POST` that opened its pull request, and an
-    operation that may have sent one without its answer is `unknown`; one that found the pull request open at its first
-    attempt, or never ran, sent none. The head is GitHub's label, also of a fork."""
+    """`20270101094500_creation_post` and `20270101124537_creation_post_repeated`: a creation of before is the `POST`
+    that opened its pull request, and an operation that may have sent one without its answer is `unknown`, whatever its
+    failure or its result says; one that found the pull request open at its first attempt, or that its checks refused,
+    sent none. Repository, head and base are those its checks passed on; the head is GitHub's label, also of a fork."""
     early = tmp_path / "early"
     early.mkdir()
     for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
         if path.name < "20270101094500_":
             (early / path.name).write_bytes(path.read_bytes())
     migrate(runner_dsn, early)
-    forked = json.dumps({"data": {"fork": {"head": "Fork:fix"}}})
+    fork = {"fork": {"head": "Fork:fix"}}
+    forked = json.dumps({"data": fork})
+    params = {"repo": "Octo/Hello", "head": "fix", "base": "main"}
+    plain, routed = json.dumps({"params": params}), json.dumps({"params": params, "data": fork})
+    refused = json.dumps({"error": {"code": "rights_denied"}})
     existing = '{"number": 8, "id": 80, "existing": true}'
     cases: list[tuple[str, int, str | None, str | None, str | None, list[tuple[str, int | None]]]] = [
         ("succeeded", 1, None, '{"number": 7, "id": 70}', None, [("opened", 70)]),
@@ -1011,7 +1070,14 @@ def test_the_creation_migration_keeps_what_older_operations_may_have_sent(runner
         ("executing", 1, None, None, None, [("unknown", None)]),
         ("failed", 1, "timeout", None, None, [("unknown", None)]),
         ("failed", 3, "upstream_error", None, None, [("unknown", None)]),
-        ("failed", 1, "rights_denied", None, None, []),
+        ("failed", 1, "rights_denied", None, refused, []),
+        # a step after the `POST` failed, or GitHub's answer named no ID
+        ("failed", 1, "size_exceeded", None, plain, [("unknown", None)]),
+        ("succeeded", 1, None, '{"number": 7}', plain, [("unknown", None)]),
+        ("succeeded", 1, None, '{"number": 7, "id": 72}', routed, [("opened", 72)]),
+        # an earlier attempt failed so that a retry was worth it: its answer may have been lost
+        ("failed", 2, "rights_denied", None, None, [("unknown", None)]),
+        ("failed", 3, "repo_not_accessible", None, forked, [("unknown", None)]),
         ("duplicate", 1, None, None, None, []),
     ]
     idents = [uid() for _ in cases]
@@ -1020,7 +1086,7 @@ def test_the_creation_migration_keeps_what_older_operations_may_have_sent(runner
             conn.execute(
                 "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, attempt,"
                 " error_code, result, checked) VALUES (%s, %s, %s, %s, %s, 'github.create_pull_request', %s,"
-                """ '{"repo": "Octo/Hello", "head": "fix", "base": "main"}', %s, %s, %s, %s)""",
+                """ '{"repo": "Octo/Hello", "head": "refs/heads/fix", "base": "refs/heads/main"}', %s, %s, %s, %s)""",
                 (ident, uid(), uid(), uid(), uid(), state, attempt, error, result, checked),
             )
         conn.execute(
@@ -1035,10 +1101,39 @@ def test_the_creation_migration_keeps_what_older_operations_may_have_sent(runner
                 " WHERE operation_id = %s ORDER BY outcome",
                 (ident,),
             ).fetchall()
-            head = "octo:fix" if checked is None else "fork:fix"
+            head = "fork:fix" if checked in {forked, routed} else "octo:fix"
             assert rows == [(*post, "octo/hello", head, "main", True) for post in posts]
         kept = conn.execute("SELECT count(*) FROM runner.operation WHERE result ? 'undecided_at'").fetchone()
     assert kept == (0,)
+
+
+def test_the_second_creation_migration_leaves_what_ran_after_the_table(runner_dsn: str, tmp_path: Path) -> None:
+    """`20270101124537_creation_post_repeated` on a store that used the table already: an operation from after it sent
+    what its rows say, so a failed one without a row sent none, and a kept row stays as it is."""
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "20270101124537_":
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    none, lost = uid(), uid()
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        for ident in (none, lost):
+            conn.execute(
+                "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, attempt,"
+                " error_code) VALUES (%s, %s, %s, %s, %s, 'github.create_pull_request', 'failed',"
+                """ '{"repo": "Octo/Hello", "head": "fix", "base": "main"}', 2, 'upstream_error')""",
+                (ident, uid(), uid(), uid(), uid()),
+            )
+        conn.execute(
+            "INSERT INTO runner.creation_post (id, operation_id, session_id, repo, head, base, sent_at)"
+            " VALUES (%s, %s, %s, 'octo/hello', 'octo:fix', 'main', now())",
+            (uid(), lost, uid()),
+        )
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows = conn.execute("SELECT operation_id::text, outcome, ended_at FROM runner.creation_post").fetchall()
+    assert rows == [(lost, "sent", None)]
 
 
 def test_the_agent_program_migration_keeps_production_logs_readable_for_the_first_program(

@@ -48,10 +48,13 @@ TEXTS = {
     "account_unconfirmed": personacts.TEXTS["account_unconfirmed"],
     "right_unread": personacts.TEXTS["right_unread"],
     "right_missing": "GitHub does not name your account an admin of the repository, so you cannot release it.",
-    "facts_missing": personacts.TEXTS["facts_missing"],
+    "facts_missing": (
+        "The hub does not know all changed files of this head: it has not read them yet, or could not read all of them."
+        " Run the command again in a few minutes; a pull request of 3,000 files or more stays unread, so split it."
+    ),
     "rules_mixed": (
-        "The pull request changes rules documents and other files, or the hub could not read all its files; no release"
-        " helps: put the rules documents into a pull request of their own."
+        "The pull request changes rules documents and other files; no release helps: put the rules documents into a"
+        " pull request of their own."
     ),
     "rules_unchanged": "The pull request changes no rules document, so there is nothing to release.",
     "led_by_other": prmerge.LOCAL_TEXTS["led_by_other"],

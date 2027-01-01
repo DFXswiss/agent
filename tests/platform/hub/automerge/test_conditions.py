@@ -21,6 +21,7 @@ from agent_hub.automerge.conditions import (
     DISPATCH_AFTER,
     DRAFT_HOLDS,
     DRAFT_NAMED,
+    FILES_UNREAD,
     HAND_OVER,
     METHODS,
     NO_READY_WRITER,
@@ -223,9 +224,12 @@ CASES = [
     ("merge_criteria", {"criteria": False}),
     # ADR-695 section 4: the gate itself stays with a person
     ("protected_path", {"protected": True}),
-    # ADR-4767: rules documents with other files, or a list of files the hub did not read whole; and without a release
+    # ADR-4767: rules documents with other files and without a release; a list of files the hub did not read whole holds
+    # as strictly and names what is true, also where the unknown list counts as a protected path
     ("rules_mixed", {"rules_files": "mixed"}),
-    ("rules_mixed", {"rules_files": None}),
+    ("files_unread", {"rules_files": None}),
+    ("files_unread", {"rules_files": None, "protected": True}),
+    ("files_unread", {"rules_files": "later"}),
     ("rules_mixed", {"rules_files": "mixed", "rules_released": True}),
     ("rules_release", {"rules_files": "only"}),
     ("rules_release", {"rules_files": "only", "rules_released": None}),
@@ -497,7 +501,27 @@ def test_no_start_before_every_earlier_condition_holds(missing_reason: str | Non
 
 def test_the_reasons_are_the_closed_list_of_the_contract(repo_root: Path) -> None:
     listed = json.loads((repo_root / "contracts/enums/auto-merge-reasons.json").read_text(encoding="utf-8"))
-    assert listed["reasons"] == [*REASONS, *DRAFT_HOLDS, *HAND_OVER, *OUTCOMES]
+    assert listed["reasons"] == [*REASONS, FILES_UNREAD, *DRAFT_HOLDS, *HAND_OVER, *OUTCOMES]
+
+
+def test_unknown_files_hold_as_before_and_every_place_names_them() -> None:
+    """ADR-4767: a head whose changed files the hub does not know is held by the same conditions as ever - only the name
+    is the true one: for the first missing condition, beside the author, on a draft and for the next job."""
+    unread = broken(rules_files=None, protected=True)
+    held = {reason for reason, test in CHECKS if test(unread, NONE, NOW)}
+    assert held == {"protected_path", "rules_mixed"}
+    assert missing(unread) == FILES_UNREAD
+    assert beside_author(replace(unread, from_admin=False), NONE, NOW, "not_admin") == FILES_UNREAD
+    assert holding(unread, NONE, NOW) == FILES_UNREAD
+    draft = replace(unread, draft=True)
+    assert ready_wanted(draft, NONE, NOW, missing(draft)) is False
+    assert draft_reason(draft, NONE, NOW) == FILES_UNREAD
+    # an owner lifts the protected path and nothing of the rules documents
+    assert missing(replace(unread, from_owner=True)) == FILES_UNREAD
+    # another condition keeps its own name, and known files keep theirs
+    assert missing(replace(unread, wording=False)) == "pr_text"
+    assert missing(replace(unread, rules_files="none")) == "protected_path"
+    assert missing(replace(unread, rules_files="mixed", protected=False)) == "rules_mixed"
 
 
 # --------------------------------------------------------------------- what a draft shows (addendum of 2026-12-31)
@@ -528,7 +552,9 @@ def test_every_hold_of_a_draft_names_itself() -> None:
     """Red before: every one of them showed `draft`, whatever held it. The two left out say why the hub does not mark
     a draft ready although nothing on its head holds it, as `ready_unread` also does: they are the store's
     (`store._not_marked`, `test_name_wait.py`)."""
-    assert {name for name, _changes in HOLDS} | {NO_READY_WRITER, READY_ENDED} == DRAFT_NAMED
+    store_only = {NO_READY_WRITER, READY_ENDED}
+    # `files_unread` stands for a protected path of files nobody knows (`test_unknown_files_hold_as_before...`)
+    assert {name for name, _changes in HOLDS} | store_only | {FILES_UNREAD} == DRAFT_NAMED
     assert draft_reason(DRAFT, NONE, NOW) == "draft"
     for name, changes in HOLDS:
         held = replace(DRAFT, **changes)
@@ -615,6 +641,10 @@ def test_the_shown_reason_changes_no_decision() -> None:
             assert (shown == "draft") is ready_wanted(facts, given, NOW, first), facts
             assert shown == "draft" or shown in DRAFT_NAMED, facts
             assert _decisions(facts, given) == _decisions(replace(facts, light_open=not facts.light_open), given)
+            running = replace(facts, checks_running=True)  # only the tell reads it (`store._told`)
+            assert (_decisions(running, given), draft_reason(running, given, NOW)) == (_decisions(facts, given), shown)
+            red = replace(running, workflow_red=True)  # the tell's alone as well
+            assert (_decisions(red, given), draft_reason(red, given, NOW)) == (_decisions(facts, given), shown)
             unread = replace(facts, rows_unread=True)
             assert _decisions(facts, given) == _decisions(unread, given)
             unread_shown = draft_reason(unread, given, NOW)

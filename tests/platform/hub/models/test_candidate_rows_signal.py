@@ -20,7 +20,7 @@ from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.db.pool import transaction
 from agent_hub.models import candidate_rows, jobs
 from agent_hub.orgs.logs import platform_state
-from agent_hub.platform import log as platform_log_module
+from agent_hub.platform import rules as platform_rules
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import verdict
 from tests.platform.hub.models.candidate_support import key_of, owners, seed
@@ -194,7 +194,7 @@ def test_a_committed_platform_log_append_has_the_platform_lists_built_right_afte
     """The route of the platform log (`POST /v1/platform/log`) announces the moved lists after its commit; a refused
     append announces nothing. The scene's devices announce no feature of the platform log; its feature check is not
     what this test is about."""
-    monkeypatch.setattr(platform_log_module, "_require_feature", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(platform_rules, "_require_feature", lambda *_args, **_kwargs: None)
     seed(keys, owners(keys, 1), 2)
     log = PlatformLog()
     log.add("root", pub=b64u_encode(log.root.public_key().public_bytes_raw()))

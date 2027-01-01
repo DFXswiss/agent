@@ -861,7 +861,7 @@
     },
     "data_community": {
       "type": "object",
-      "description": "community change (14-community.md section 5): new or removed message (its seq), new key request, my key, my mute",
+      "description": "community change (14-community.md section 5): new or removed message (its seq), new key request, my key, my mute, my moved read position",
       "properties": {
         "change": {
           "type": "string",
@@ -870,7 +870,8 @@
             "delete",
             "request",
             "key",
-            "mute"
+            "mute",
+            "read"
           ]
         },
         "seq": {

@@ -360,6 +360,32 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["step", "reason", "red_id", "before", "causes"],
     },
+    "branch.repair": {
+        "properties": {
+            "step": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "waiting",
+                        "rerun",
+                        "measuring",
+                        "ordered",
+                        "paused",
+                        "shared",
+                        "person",
+                        "ended",
+                        "delivered",
+                    ],
+                }
+            ],
+            "reason": [{"type": "string", "pattern": "^[a-z][a-z_]{0,63}$"}],
+            "repair_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "attempt": [{"type": "integer", "minimum": 0, "maximum": 3}],
+        },
+        "required": ["step", "reason", "repair_id", "attempt"],
+    },
     "build_rule.put": {
         "properties": {
             "result": [{"type": "string", "enum": ["stored"]}],
@@ -2919,6 +2945,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["before", "after"],
     },
+    "org.repair_owner": {
+        "properties": {"step": [{"type": "string", "enum": ["set", "cleared"]}]},
+        "required": ["step"],
+    },
     "org.task_handling": {
         "properties": {
             "orchestrator_model": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}],
@@ -3308,6 +3338,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "approvals",
                         "named_checks",
                         "quiet_time",
+                        "files_unread",
                         "heavy_rows",
                         "summary_missing",
                         "ready_writer_unavailable",
@@ -3938,6 +3969,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.pr_involvement": {"properties": {}, "required": []},
     "read.me.push_subscriptions": {"properties": {}, "required": []},
     "read.me.quotas": {"properties": {}, "required": []},
+    "read.me.release_reviews": {"properties": {}, "required": []},
     "read.me.step_confirmations": {"properties": {}, "required": []},
     "read.me.subscriptions": {"properties": {}, "required": []},
     "read.me.subscriptions.summary": {"properties": {}, "required": []},
@@ -4955,6 +4987,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "workspace": [{"type": "string", "enum": ["git", "git_unsaved", "unknown"]}],
             "terminal": [{"type": "boolean"}],
+            "attaches": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
         },
         "required": ["workspace", "terminal"],
     },
@@ -5343,7 +5376,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "task.close": {
         "properties": {
             "by": [{"type": "string", "enum": ["user", "hub", "system", "agent"]}],
-            "reason": [{"type": "string", "enum": ["pulls_done", "agent_done", "result_delivered"]}],
+            "reason": [
+                {"type": "string", "enum": ["pulls_done", "agent_done", "result_delivered", "order_undelivered"]}
+            ],
             "pulls": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
             "tag": [{"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"}],
@@ -5371,7 +5406,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "task.create": {
         "properties": {
-            "origin": [{"type": "string", "enum": ["browser", "device"]}],
+            "origin": [{"type": "string", "enum": ["browser", "device", "hub"]}],
             "analysis": [{"type": "string", "enum": ["org", "wg"]}],
             "captured": [{"type": "boolean", "enum": [True]}],
             "imported": [{"type": "boolean", "enum": [True]}],

@@ -5,29 +5,45 @@ sections 1, 2 and 4; KOR-39)."""
 
 from __future__ import annotations
 
+import re
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from itertools import pairwise
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.pq import TransactionStatus
 
+import agent_hub
 from agent_hub import signals
-from agent_hub.attention import store
+from agent_hub.attention import jobs, standstill, store
+from agent_hub.attention import signals as attention_signals
 from agent_hub.attention.derive import Attention, derive
+from agent_hub.features import PULL_SUPERVISION, Switches
+from agent_hub.http.timing import TimedCursor
 from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import Audience, MemoryPublisher, Published
 from agent_hub.stream.sse import UNKNOWN, frame_wg
+from agent_hub.supervision import jobs as supervision_jobs
+from agent_hub.supervision import store as supervision_store
 from tests.platform.hub.attention import test_inputs_timing
 from tests.platform.hub.attention.support import Situation, attention_frames
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import new_id
+
+OWN_LINKS = re.compile(
+    r"Subquery Scan on (\w+) .*(?:\n +Filter: .*)?\n +->  Limit .*"
+    r"\n +->  Index Scan.* using pr_link_task_ended on .*\n +Index Cond: \(task_id = t\.id\)"
+)
+"""In a text plan, the alias of a subquery that is a limited read of the ended links of the task `t` itself."""
 
 
 @pytest.fixture
@@ -527,12 +543,137 @@ def test_concurrent_refreshes_of_one_task_serialize_on_the_row(situation: Situat
     assert (record.kind, record.seq) == (("done", "idle"), 3)
 
 
+def test_the_inputs_of_a_record_are_read_without_compilation(situation: Situation) -> None:
+    """The estimate of the statement passes the limits of the JIT compilation by a part most tasks never read, and the
+    compilation took about two seconds under the audit lock: every way that reads the inputs turns it off first. The
+    rehearsal alone does not: its transaction begins without it (`agent_hub.operations.rehearsal.BEGIN`)."""
+    task, _session = situation.working()
+    hub, key = situation.hub, UUID(task)
+    ways: dict[str, Callable[[Any], object]] = {
+        "refresh": lambda connection: store.refresh(connection, task, hub.clock(), Effects()),
+        "moved": lambda connection: store.moved(connection, [key], hub.clock()),
+        "read": lambda connection: store.read_inputs_all(connection, [key], hub.clock()),
+    }
+    for name, way in ways.items():
+        with hub.pool.connection() as connection, connection.transaction():
+            connection.execute("SET LOCAL jit = on")
+            way(connection)
+            assert connection.execute("SHOW jit").fetchone() == ("off",), name
+
+
+def _watched_reads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[bool, str]]:
+    """Of every read of the inputs on a connection of the hub's pool from now on: whether a transaction was open, and
+    the setting `jit` the server had just before the statement."""
+    begins = store._INPUTS_ALL.partition("{")[0]
+    reads: list[tuple[bool, str]] = []
+    execute = TimedCursor.execute
+
+    def watched(cursor: TimedCursor, query: Any, *args: Any, **kwargs: Any) -> TimedCursor:
+        if isinstance(query, str) and query.startswith(begins):
+            connection = cursor.connection
+            # without autocommit the statement itself opens the transaction when none is open yet
+            inside = not connection.autocommit or connection.info.transaction_status != TransactionStatus.IDLE
+            # a plain cursor: the question is the test's own, no statement of the hub
+            found = psycopg.Cursor(connection).execute("SHOW jit").fetchone()
+            assert found is not None
+            reads.append((inside, str(found[0])))
+        return execute(cursor, query, *args, **kwargs)
+
+    monkeypatch.setattr(TimedCursor, "execute", watched)
+    return reads
+
+
+def test_every_reader_of_the_inputs_has_a_transaction_without_compilation(
+    situation: Situation, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`pulls.NO_JIT` holds for the transaction alone: in autocommit it ends before the statement it is for. The writers
+    of a task, each job that reads the inputs and the supervision, run as the hub runs them, have both the transaction
+    and the setting when the statement is sent. `test_inputs_timing.py` measures the reads that way. A job that looks
+    for its tasks itself gets one right before it runs: the scheduler's pass after a new task derives the record of
+    every waiting one, so a task inserted earlier may have nothing left to read."""
+    context = situation.hub.app.state.hub
+    wg, owner = situation.desk.wg, situation.scene.writer.id
+    task, session = situation.working()
+    key = UUID(task)
+    monkeypatch.setattr(supervision_store, "candidates", lambda *_args: [key])
+    monkeypatch.setattr(supervision_jobs, "_after", [supervision_store.FIRST])
+    supervised = SimpleNamespace(
+        pool=context.pool,
+        clock=context.clock,
+        config=SimpleNamespace(features=Switches("dev", frozenset({PULL_SUPERVISION}))),
+    )
+
+    def backfill() -> None:
+        situation.insert_task(wg, owner)  # without a record
+        jobs.backfill(context)
+
+    def recheck() -> None:
+        situation.insert_task(wg, owner, state="scheduling")  # waits for a device
+        jobs.recheck(context)
+
+    def standstill_count() -> None:
+        underived = situation.insert_task(wg, owner)
+        # a record without a next step of the hub (`hub_next`)
+        situation.insert_record(underived, wg, owner, ("working", "working"), situation.hub.clock())
+        standstill.count(context)
+
+    ways: dict[str, Callable[[], object]] = {
+        "a new task": situation.working,
+        "a transition": lambda: situation.step(session, "idle"),
+        "a prompt": lambda: situation.prompt(task),
+        "attention.backfill": backfill,
+        "attention.recheck": recheck,
+        "the events of the pull requests": lambda: jobs.follow(context, [key]),
+        "the signals": lambda: attention_signals.follow(context, [key]),
+        "attention.standstill": standstill_count,
+        "supervision.sweep": lambda: supervision_jobs.sweep(supervised),
+    }
+    reads = _watched_reads(monkeypatch)
+    for name, way in ways.items():
+        reads.clear()
+        way()
+        assert reads, f"{name} read no inputs"
+        assert set(reads) == {(True, "off")}, name
+
+
+def test_no_module_with_an_autocommit_connection_reads_the_inputs() -> None:
+    """The readers the test above does not run: a module that opens a connection in autocommit, where `pulls.NO_JIT`
+    would be lost, imports nothing of the attention area. One that needs both hands the read a transaction and is
+    named here with it."""
+    root = Path(agent_hub.__file__).parent
+    autocommit = re.compile(r'autocommit ?= ?True|"autocommit": True|\bsingle\(')
+    attention = re.compile(r"(?:from|import) agent_hub\.attention\b|from agent_hub import [^\n]*\battention\b")
+    texts = {path.relative_to(root).as_posix(): path.read_text(encoding="utf-8") for path in root.rglob("*.py")}
+    opening = {name for name, text in texts.items() if autocommit.search(text)}
+    reading = {name for name, text in texts.items() if attention.search(text)}
+    # both searches find what they are for
+    assert "db/pool.py" in opening
+    assert {"supervision/facts.py", "sessions/taskstate.py"} <= reading
+    assert sorted(opening & reading) == []
+
+
+def test_a_sequential_scan_is_found_by_the_whole_name_of_its_table(migrated_db: HubDatabase) -> None:
+    """Real plans of the server: each listed table is found alone, with an alias and without one, also where its name is
+    the beginning of another one's, and a table that is not listed is not found as one whose name begins it."""
+    with migrated_db.admin() as admin:
+        for setting in ("enable_indexscan", "enable_indexonlyscan", "enable_bitmapscan"):
+            admin.execute(f"SET {setting} = off")
+        for table in (*test_inputs_timing.SCANNED, "pr_link_pull"):
+            for alias in ("", " x"):
+                rows = admin.execute(f"EXPLAIN SELECT * FROM hub.{table}{alias}").fetchall()
+                plan = "\n".join(str(line) for (line,) in rows)
+                assert f"Seq Scan on {table}" in plan, plan
+                expected = [table] if table in test_inputs_timing.SCANNED else []
+                assert test_inputs_timing.scanned(plan) == expected, plan
+
+
 def test_the_inputs_of_a_task_are_read_beside_many_rows_of_another_one(
     migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Another task holds 20,000 links and operations. Whether the planner knows the task or not (its custom and its
-    generic plan), the statement finds an open link, one that is not closed and a running operation by the indexes that
-    lead with the task and scans neither table. The other task's rows are never read as this task's."""
+    """Another task holds 20,000 links, a watch row of each and as many operations. Whether the planner knows the task
+    or not (its custom and its generic plan), the statement finds an open link, one that is not closed and a running
+    operation by the indexes that lead with the task and scans none of these tables (`test_inputs_timing.scanned`).
+    The other task's rows are never read as this task's."""
     monkeypatch.setattr(test_inputs_timing, "ROWS", 20_000)
     task, other = test_inputs_timing._seed(migrated_db)
     now = datetime.now(UTC)
@@ -545,15 +686,22 @@ def test_the_inputs_of_a_task_are_read_beside_many_rows_of_another_one(
             admin.execute(f"SET plan_cache_mode = {mode}")
             found = psycopg.ClientCursor(admin).execute("EXPLAIN EXECUTE inputs(%s, %s)", ([task], now)).fetchall()
             plan = "\n".join(str(line) for (line,) in found)
-            assert not [scan for scan in test_inputs_timing.SCANNED if scan in plan], (mode, plan)
-            for index in ("pr_link_task_open", "pr_link_task_kept", "operation_task_running"):
+            assert not test_inputs_timing.scanned(plan), (mode, plan)
+            # the links whose merge the hub booked while their review facts are missing (`obligations.FACTS_PENDING`, at
+            # most `completion.CLOSES_LINKS` of the task) name their task themselves: only the alias of a subquery the
+            # plan reads from the task's own links
+            own_links = OWN_LINKS.findall(plan)
+            for index in ("pr_link_task_open", "pr_link_task_kept", "pr_link_task_ended", "operation_task_running"):
                 # an index named without this condition would be walked over the rows of every task
                 keys = {key.strip() for scan, key in pairwise(plan.splitlines()) if index in scan}
                 if index == "operation_task_running":
                     # an instruction to a subagent of the task is found through that subagent (ADR-4686)
                     keys.discard("Index Cond: (task_id = c.task_id)")
+                    # what still runs in the task of such a link (`pending.pending_sql`)
+                    keys -= {f"Index Cond: (task_id = {alias}.task_id)" for alias in own_links}
                 assert keys == {"Index Cond: (task_id = t.id)"}, (mode, index, plan)
-        reads = store.read_inputs_all(admin, [task, other], now)
+        with admin.transaction():
+            reads = store.read_inputs_all(admin, [task, other], now)
     # no link of the other task is named, so nothing is known of its pull requests
     assert (reads[task].inputs.pull, reads[task].inputs.operation_running) == (None, False)
     assert (reads[other].inputs.pull, reads[other].inputs.operation_running) == ("pull_unread", True)

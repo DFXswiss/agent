@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import type { WorkState } from '../../src/core/tasks/workStates';
 import { I18nProvider } from '../../src/ui/i18n';
-import { TaskCardTable } from '../../src/ui/screens/tasks/TaskCardTable';
+import { TaskCardList, TaskCardTable } from '../../src/ui/screens/tasks/TaskCardTable';
 import { TaskItem, type TaskItemData, TaskPreview, TaskPreviewDialog } from '../../src/ui/screens/tasks/TaskItem';
 import { TasksFilterCard } from '../../src/ui/screens/tasks/TasksFilterCard';
 import { record } from '../core/attention/rows';
@@ -69,6 +69,22 @@ describe('the card table of the tasks', () => {
     expect(order()).toEqual(['c', 'b', 'a', 'd']);
     sortBy('status');
     expect(order()).toEqual(['b', 'c', 'a', 'd']);
+  });
+
+  it('orders all loaded tasks of a list page by a head, also those its window does not show', async () => {
+    const t = await taskWorld();
+    const groups = ['Edit', 'Billing', 'Default', 'Research', 'Accounts'];
+    const paging = { hasMore: false, loading: false, failed: false, loadMore: vi.fn() };
+    const items = groups.map((workgroup, at) => item(`t${at}`, 'working', { workgroup }));
+    mountTable(
+      t,
+      <TaskCardList listId="tasks.overview" items={items} page={1} maxRows={2} paging={paging} showWorkgroup />,
+    );
+    expect(order()).toEqual(['t0', 't1']);
+    sortBy('workgroup');
+    expect(order()).toEqual(['t4', 't1']);
+    sortBy('workgroup');
+    expect(order()).toEqual(['t3', 't0']);
   });
 
   it('shows the figure a list is ordered by in the rows that have one', async () => {

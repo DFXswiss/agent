@@ -16,15 +16,28 @@ A read asks one page of 100 pull requests per request, so one point of GitHub's 
 rules of the reader of the covered repositories (`agent_hub.pulls.covered.reader.Budget`): beside core repositories it
 stops below `FLOOR` remaining points, far above where the core reader slows down, also between two pages of one
 repository. Since when the budget holds the read of a repository stands in its row (`held_since`), so a page that waits
-for its past names the cause and its beginning (`waits`).
+for its past names the cause and its beginning (`waits`). The same row keeps since when its reads fail, also beside a
+past that is known: the course shown from it says so (KONZEPT E-101 point 3), and the next read that succeeds tells the
+pages that it is over.
+
+GitHub names the newest 100 closings and reopenings of a pull request with it. Where there are more, the read asks for
+the ones before them, page by page within the same budget, until they reach back to the beginning of the window.
 
 **Another repository under the name.** A read asks by name, and GitHub answers its ID of the repository (`github_id`).
 An answer of another repository than the hub's own row names is refused. Once that row names another one than the past
 was read of, the past is not known any more (`note`), and the next read starts it anew: nothing of the repository that
 had the name before counts.
 
-**The order of the rows.** Whoever writes the times of a repository holds its row of `hub.pull_life_repo` first and then
-takes the pull requests by their number, so the two jobs never wait for each other.
+**Who writes.** Every transaction that writes these tables first takes the organization with a lock nobody waits for
+(`lock`): a count of the course holds it for seconds, and a statement that waited for its rows would pass the time a
+statement has (KONZEPT E-87). Where it is held, the reader asks again after `WAIT_SECONDS`, outside any transaction, and
+the course leaves its pass (`course.run_job`). No statement of such a transaction waits longer than `ROW_WAIT_MS` for a
+row either, which a hub of a release without this lock can hold during a deployment; it is tried again the same way.
+
+**The newest question counts.** Two hubs of a deployment can read one repository at once, and the one that asked first
+can finish last. So under the lock a read compares the time it asked with the stored one (`read_at`): an older answer,
+failure or hold than the stored answer changes nothing and tells nobody, and so does an older failure or hold than the
+stored failure. An older answer after a newer failure is kept, and so are that failure and its next try.
 
 **The responsible task**: where the hub keeps the pull request, that row's (`responsible_task`), as in every figure of
 the page. For one that ended before the hub kept its repository, the read stores the task the platform's records, a link
@@ -33,6 +46,7 @@ or the title name, by the same rule; the title itself is not stored."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
@@ -47,13 +61,13 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
-from agent_hub.jobs import wake
 from agent_hub.pulls import frames, shown
 from agent_hub.pulls.covered import repos as covered_repos
 from agent_hub.pulls.covered import store as covered_store
 from agent_hub.pulls.covered.reader import Budget, Refused, failure_of
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, GraphQLAnswer
 from agent_hub.pulls.graphql import (
+    LIFE_QUERY,
     LIVES_QUERY,
     AnswerInvalid,
     Life,
@@ -61,6 +75,7 @@ from agent_hub.pulls.graphql import (
     parse_lives,
     repository_error,
     variables,
+    with_older,
 )
 
 Connection = psycopg.Connection[Any]
@@ -88,8 +103,31 @@ PAGE = 500
 """The pull requests one statement reads."""
 WRITE = 200
 """The pull requests one statement writes."""
+REMOVE = 1000
+"""The pull requests one statement removes."""
+WAIT_SECONDS = 0.2
+STORE_TRIES = 100
+"""How often a read that is complete asks for the organization: for 20 seconds. After that it stays due."""
+ROW_WAIT_MS = 100
 OTHER = "other_repository"
 """The failure of a read GitHub answered for another repository than the hub's own row names."""
+
+
+LOCK: LiteralString = (
+    "SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('pull_course:' || %s::uuid, 0))"
+)
+BRIEF: LiteralString = "SELECT pg_catalog.set_config('lock_timeout', %s, true)"
+HELD_BY_OTHER = (shown.Contended, psycopg.errors.LockNotAvailable)
+"""What a transaction ends with where another one holds the organization (`lock`) or one of its rows."""
+
+
+def lock(connection: Connection, org_id: UUID) -> None:
+    """Hold the times and the course of the organization until the transaction ends; `shown.Contended` at once where
+    another transaction holds them (module docstring, "Who writes")."""
+    connection.execute(BRIEF, (f"{ROW_WAIT_MS}ms",))
+    row = connection.execute(LOCK, (org_id,)).fetchone()
+    if row is None or not row[0]:
+        raise shown.Contended(str(org_id))
 
 
 # ----------------------------------------------------------------------------------------------- the repositories
@@ -115,11 +153,17 @@ TAKEN: LiteralString = (
 )
 """The past of a repository whose name another one took is not known."""
 NAMED_ID: LiteralString = "SELECT x.github_id FROM " + _NAMED + " x"
-HOLD: LiteralString = "SELECT r.github_id FROM hub.pull_life_repo r WHERE r.repo_id = %s FOR NO KEY UPDATE"
-FORGET: LiteralString = "DELETE FROM hub.pull_life WHERE repo_id = %s"
+HOLD: LiteralString = (
+    "SELECT r.github_id, r.failed_at IS NOT NULL OR r.held_since IS NOT NULL, r.read_at, r.failure IS NOT NULL,"
+    " r.due_at FROM hub.pull_life_repo r WHERE r.repo_id = %s FOR NO KEY UPDATE"
+)
+FORGET: LiteralString = (
+    "DELETE FROM hub.pull_life WHERE repo_id = %(repo)s AND number IN (SELECT l.number FROM hub.pull_life l"
+    " WHERE l.repo_id = %(repo)s ORDER BY l.number LIMIT %(page)s)"
+)
 WAITS: LiteralString = (
-    "SELECT min(r.failed_at), min(r.held_since) FROM hub.pull_life_repo r WHERE r.repo_id = ANY(%s)"
-    " AND r.read_at IS NULL"
+    "SELECT min(r.failed_at), min(r.held_since) FROM hub.pull_life_repo r WHERE r.repo_id = ANY(%(repos)s)"
+    " AND (r.read_at IS NULL OR %(known)s)"
 )
 READ_TIMES: LiteralString = (
     "SELECT r.repo_id, r.read_at FROM hub.pull_life_repo r WHERE r.repo_id = ANY(%s) AND r.read_at IS NOT NULL"
@@ -134,19 +178,26 @@ SOON: LiteralString = (
 )
 """A repository whose newest read failed waits for its next try (`RETRY`), whatever asks for it meanwhile."""
 READ: LiteralString = (
-    "UPDATE hub.pull_life_repo SET read_at = %(asked)s, due_at = %(due)s, github_id = %(github_id)s, failure = NULL,"
-    " failed_at = NULL, held_since = NULL WHERE repo_id = %(repo)s"
+    "UPDATE hub.pull_life_repo SET read_at = %(asked)s, github_id = %(github_id)s, held_since = NULL,"
+    " due_at = CASE WHEN %(failing)s THEN due_at ELSE %(due)s END, failure = CASE WHEN %(failing)s THEN failure END,"
+    " failed_at = CASE WHEN %(failing)s THEN failed_at END WHERE repo_id = %(repo)s"
 )
+"""The repository was read; `failing`: a try that asked later failed meanwhile, which stays said and due."""
 FAILED: LiteralString = (
     "UPDATE hub.pull_life_repo SET due_at = %(due)s, failure = %(code)s, failed_at = coalesce(failed_at, %(now)s),"
-    " held_since = NULL WHERE repo_id = %(repo)s"
+    " held_since = NULL WHERE repo_id = %(repo)s AND (read_at IS NULL OR read_at <= %(asked)s)"
+    " AND (failure IS NULL OR due_at <= %(due)s) RETURNING repo_id"
 )
+"""The read that asked at `asked` failed; no row where a later one succeeded or failed. `due_at` is `RETRY` after
+`asked`, so it names the newest try that failed (`Reader.read`)."""
 HELD: LiteralString = (
     "WITH due AS (SELECT r.repo_id FROM hub.pull_life_repo r WHERE r.repo_id = ANY(%(repos)s) AND r.held_since IS NULL"
-    " ORDER BY r.repo_id FOR NO KEY UPDATE) UPDATE hub.pull_life_repo r SET held_since = %(now)s FROM due"
-    " WHERE r.repo_id = due.repo_id RETURNING r.read_at IS NULL"
+    " AND (r.read_at IS NULL OR r.read_at <= %(asked)s) AND (r.failure IS NULL OR r.due_at <= %(retry)s)"
+    " ORDER BY r.repo_id FOR NO KEY UPDATE)"
+    " UPDATE hub.pull_life_repo r SET held_since = %(now)s FROM due WHERE r.repo_id = due.repo_id RETURNING r.repo_id"
 )
-"""The budget holds the read of these repositories from now on; of each one held newly whether its past is not known."""
+"""The budget holds the read of these repositories from now on; the ones it did not hold before. None of which a read
+succeeded or failed that asked after this one wanted to (`asked`; `retry` is `RETRY` after it, as in `FAILED`)."""
 
 
 CREATED: LiteralString = (
@@ -198,7 +249,7 @@ def note(connection: Connection, org_id: UUID, repos: Collection[UUID], now: dat
 
 
 class Waits(NamedTuple):
-    """Why the past of a repository is not known yet beyond the read itself, each with the longest one's beginning."""
+    """What keeps GitHub's newest answer for a repository away, each with the longest one's beginning."""
 
     failed_since: datetime | None = None
     """Its read fails."""
@@ -206,9 +257,10 @@ class Waits(NamedTuple):
     """The budget of GitHub holds its read."""
 
 
-def waits(connection: Connection, repos: Collection[UUID]) -> Waits:
-    """Since when the read of a repository of `repos` whose past is not known fails or is held."""
-    row = connection.execute(WAITS, (list(repos),)).fetchone()
+def waits(connection: Connection, repos: Collection[UUID], *, known: bool) -> Waits:
+    """Since when the read of a repository of `repos` fails or is held: of any of them (`known`), else only of one whose
+    past is not known yet."""
+    row = connection.execute(WAITS, {"repos": list(repos), "known": known}).fetchone()
     return Waits() if row is None else Waits(*row)
 
 
@@ -218,6 +270,8 @@ Owner = tuple[UUID, UUID] | None
 """The workgroup and the responsible person of a pull request's task, None without a task."""
 Key = tuple[UUID, int]
 """The repository and the number of a pull request."""
+Whose = tuple[UUID | None, Owner]
+"""The task the read of GitHub stored for a pull request, None where the hub's own row names it, and its owner."""
 
 
 class Times(NamedTuple):
@@ -244,7 +298,7 @@ class Kept(NamedTuple):
 LIVES: LiteralString = (
     "SELECT l.number, l.created_at, l.opened, l.closed, tt.wg_id, "
     + shown.PERSON
-    + " FROM (SELECT q.number, q.created_at, q.opened, q.closed, q.task_id FROM hub.pull_life q"
+    + ", l.task_id FROM (SELECT q.number, q.created_at, q.opened, q.closed, q.task_id FROM hub.pull_life q"
     " WHERE q.repo_id = %(repo)s AND q.number > %(after)s AND (q.ended_at IS NULL OR q.ended_at >= %(since)s)"
     " ORDER BY q.number LIMIT %(page)s) l LEFT JOIN hub.task tt ON tt.id = l.task_id ORDER BY l.number"
 )
@@ -334,22 +388,43 @@ def _store(connection: Connection, statement: LiteralString, rows: Sequence[Mapp
         connection.execute(statement, {**asked, "rows": Jsonb(rows[start : start + WRITE])})
 
 
-def merged(times: Times | None, kept: Kept, read_at: datetime) -> tuple[Times, bool]:
+SECOND = timedelta(seconds=1)
+"""GitHub names every time in whole seconds: what happened at a time it names can lie up to this much after it."""
+
+
+def _alone(times: Times, kept: Kept) -> Times:
+    """`merged` where GitHub names no times: the row is the only source, so the pull request is open exactly when the
+    row is, also where it ended and was reopened within one second."""
+    last, ended = times.ended_at, kept.ended_at
+    if last is None and ended is not None:
+        return times._replace(closed=(*times.closed, max(ended, times.opened[-1])))
+    if last is not None and ended is None:
+        return times._replace(opened=(*times.opened, max(kept.updated_at, last)))
+    return times
+
+
+def merged(times: Times | None, kept: Kept, read_at: datetime | None) -> tuple[Times, bool]:
     """The times of a pull request with what the hub's own row says since GitHub was last asked for its repository
-    (`read_at`), and whether GitHub is to be asked again, since the row alone does not name them all.
+    (`read_at`, None where it was not: `_alone`), and whether GitHub is to be asked again, since the row alone does not
+    name them all. An event in the second GitHub was asked in may be missing in its answer, so it counts as one since
+    then (`SECOND`).
 
     - A new one is open since its creation, up to its end.
     - One that ended ends with the row's time.
     - A reopened one is open again since the row's last change, until GitHub names the exact time. So is one the hub did
       not know though it is older than that read: it had ended before the window.
     - One that was reopened and ended again keeps its times until GitHub names the others.
+    - An end before the reopening GitHub named last, or at the end before it, is that one: the row has not heard of the
+      reopening yet, also where both happened in one second.
+    - A last change in the second of the end is the end or a reopening right after it, which the row does not tell
+      apart: GitHub's answer holds where it was asked later, else the row, until GitHub is asked again.
     - One the platform created is first known with the time of its registration (ADR-4675); GitHub's earlier creation
       replaces it."""
     ended = kept.ended_at
-    changed = kept.updated_at > read_at
+    changed = read_at is not None and kept.updated_at + SECOND > read_at
     if times is None:
         start = kept.created_at
-        unknown = changed and start < read_at
+        unknown = read_at is not None and changed and start + SECOND <= read_at
         if unknown:
             start = kept.updated_at if ended is None else min(kept.updated_at, ended)
         closed = () if ended is None else (max(ended, start),)
@@ -357,9 +432,14 @@ def merged(times: Times | None, kept: Kept, read_at: datetime) -> tuple[Times, b
     if kept.created_at < times.created_at == times.opened[0]:
         times = Times(kept.created_at, (kept.created_at, *times.opened[1:]), times.closed)
     last = times.ended_at
+    if read_at is None or (last is None and ended is None):
+        return _alone(times, kept), False
     if last is None:
-        return (times if ended is None else times._replace(closed=(*times.closed, max(ended, times.opened[-1])))), False
-    if ended is None and kept.updated_at > last:
+        assert ended is not None  # both None returned above
+        if times.closed and (ended <= times.closed[-1] or ended < times.opened[-1]):
+            return times, ended + SECOND > read_at  # in that second it may have ended once more
+        return times._replace(closed=(*times.closed, max(ended, times.opened[-1]))), False
+    if ended is None and (kept.updated_at > last or (kept.updated_at == last and changed)):
         return times._replace(opened=(*times.opened, kept.updated_at)), changed
     return times, ended is not None and ended > last and changed
 
@@ -378,6 +458,8 @@ class Past(NamedTuple):
     pulls: list[Open]
     asks: bool
     """GitHub is to be asked again now for a repository: its pull request was reopened (`merged`)."""
+    ended: dict[Key, Whose]
+    """Whose the ones are that are not open now."""
 
 
 def follow(
@@ -396,35 +478,41 @@ def follow(
     One GitHub answered as open that the hub does not keep as open or ended since is left out: it is in no figure of the
     page either. Of any other repository the pull requests the platform created count (`CREATED`), from the hub's own
     rows alone: its reader asks GitHub for each of them."""
-    lives: dict[Key, tuple[Times, Owner]] = {}
+    lives: dict[Key, tuple[Times, Whose]] = {}
     kept: dict[Key, Kept] = {}
     repos = whole(page)
     asked = {"org": org_id, "repos": list(repos), "core": _core_names(page)}
     others = [row[0] for row in connection.execute(CREATED, asked).fetchall()]
     sources = {repo: shown.source_of(entry) for repo, entry in repos.items()} | dict.fromkeys(others, shown.CREATED)
     for repo, source in sources.items():
-        for number, created, opened, closed, wg, person in _pages(connection, LIVES, repo, since):
+        for number, created, opened, closed, wg, person, task in _pages(connection, LIVES, repo, since):
             times = Times(created, tuple(opened), tuple(closed))
-            lives[repo, number] = times, None if wg is None else (wg, person)
-        for number, created, updated, ended, wg, person in _pages(connection, _kept(source), repo, since):
-            kept[repo, number] = Kept(created, updated, ended, None if wg is None else (wg, person))
+            lives[repo, number] = times, (task, None if wg is None else (wg, person))
+        for number, created, updated, end, wg, person in _pages(connection, _kept(source), repo, since):
+            kept[repo, number] = Kept(created, updated, end, None if wg is None else (wg, person))
     lives = {key: life for key, life in lives.items() if key[0] in repos or key in kept}
     found: list[Open] = []
+    ended: dict[Key, Whose] = {}
     changed: list[dict[str, Any]] = []
     again: set[UUID] = set()
     for key, row in kept.items():
         before = lives[key][0] if key in lives else None
-        times, unsure = merged(before, row, read.get(key[0], now))
+        times, unsure = merged(before, row, read.get(key[0]))
         if times != before:
             changed.append(_row(key, times, None))
         if unsure:
             again.add(key[0])
         found.append(Open(times, row.owner))
-    found += [Open(times, owner) for key, (times, owner) in lives.items() if key not in kept and times.ended_at]
+        if times.ended_at is not None:
+            ended[key] = None, row.owner
+    for key, (times, whose) in lives.items():
+        if key not in kept and times.ended_at is not None:
+            found.append(Open(times, whose[1]))
+            ended[key] = whose
     if again:  # before the pull requests: the order of the rows (module docstring)
         connection.execute(SOON, {"repos": sorted(again), "now": now})
     _store(connection, _write("NULL::uuid"), changed, org=org_id, now=now)
-    return Past(found, bool(again))
+    return Past(found, bool(again), ended)
 
 
 # ----------------------------------------------------------------------------------------------- the read of GitHub
@@ -440,7 +528,7 @@ class Reader:
 
     async def run(self, context: Any) -> int:
         """One pass: the repositories that are due, those whose past is not known first; how many were read."""
-        ends = self.monotonic() + PASS_LIMIT_SECONDS
+        ends, began = self.monotonic() + PASS_LIMIT_SECONDS, context.clock()
         self.scope.refresh_installed()
         with transaction(context.pool) as connection:
             repos = counted(connection, UUID(self.scope.org_id))
@@ -460,17 +548,29 @@ class Reader:
                 continue
             admits = partial(self._admits, context, budget, name)
             done += await self._guarded(context, repo, name, shown.source_of(repos[repo]), admits=admits)
-        self._hold(context, held)
+        with contextlib.suppress(shown.Contended):  # the repositories stay due, so the next pass keeps it
+            await self._hold(context, held, began)
         return done
 
-    def _hold(self, context: Any, repos: Collection[UUID]) -> None:
-        """Keep since when the budget holds the read of `repos`, which stay due, and tell the pages that wait for the
-        past of one of them."""
+    async def _written[T](self, context: Any, write: Callable[[Connection], T]) -> T:
+        """`write` in a transaction that holds the organization (`lock`); `shown.Contended` where it was held all the
+        time (`STORE_TRIES`). The wait holds no connection and no row."""
+        for _try in range(STORE_TRIES):
+            try:
+                with transaction(context.pool) as connection:
+                    lock(connection, UUID(self.scope.org_id))
+                    return write(connection)
+            except HELD_BY_OTHER:
+                await asyncio.sleep(WAIT_SECONDS)
+        raise shown.Contended(self.scope.org_id)
+
+    async def _hold(self, context: Any, repos: Collection[UUID], asked: datetime) -> None:
+        """Keep since when the budget holds the read of `repos`, which stay due, and tell the pages when that is new.
+        `asked` is when the reads began."""
         if not repos:
             return
-        with transaction(context.pool) as connection:
-            new = connection.execute(HELD, {"repos": list(repos), "now": context.clock()}).fetchall()
-        if any(unknown for (unknown,) in new):
+        held = {"repos": list(repos), "now": context.clock(), "asked": asked, "retry": asked + RETRY}
+        if await self._written(context, lambda connection: connection.execute(HELD, held).fetchall()):
             frames.send([self.scope.org_id])
 
     @staticmethod
@@ -480,46 +580,72 @@ class Reader:
             raise GitHubAppError("throttled")
 
     async def _guarded(self, context: Any, repo: UUID, name: str, source: shown.Source, *, admits: Admits) -> int:
-        """Read one repository; 1 when it was stored. A hold of the budget leaves it due (`_hold`); any other failure is
-        kept with it, told to the pages, which wait for its past, and tried again after `RETRY`."""
+        """Read one repository; 1 when it was stored. One whose organization was held all the time stays due."""
         try:
-            await self.read(context, repo, name, source, admits=admits)
-            wake(frames.COURSE)
+            return await self._tried(context, repo, name, source, admits=admits)
+        except shown.Contended:
+            LOG.warning("pulls.lives repo=%s waits: its organization is being counted", repo)
+            return 0
+
+    async def _tried(self, context: Any, repo: UUID, name: str, source: shown.Source, *, admits: Admits) -> int:
+        """`_guarded` while nobody holds the organization. A hold of the budget leaves the repository due (`_hold`); any
+        other failure is kept with it, told to the pages and tried again after `RETRY`. The read that ends a failure or
+        a hold is told to them as well, whether or not it changes their chart. One that finished after a later one
+        leaves what that one stored as it is (module docstring)."""
+        asked = context.clock()
+        try:
+            over = await self.read(context, repo, name, source, admits=admits, asked=asked)
+            if over is None:
+                return 0
+            frames.tell([UUID(self.scope.org_id)], frames.READ)
+            if over:
+                frames.send([self.scope.org_id])
             return 1
+        except shown.Contended:
+            raise
         except Refused as refusal:
             code: str | None = str(refusal)
         except Exception as error:
             code = failure_of(error)
         if code is None:
-            self._hold(context, [repo])
+            await self._hold(context, [repo], asked)
             return 0
         LOG.warning("pulls.lives repo=%s failed: %s", repo, code)
-        now = context.clock()
-        with transaction(context.pool) as connection:
-            connection.execute(FAILED, {"due": now + RETRY, "code": code, "now": now, "repo": repo})
-        frames.send([self.scope.org_id])
+        failed = {"due": asked + RETRY, "code": code, "now": context.clock(), "repo": repo, "asked": asked}
+        if await self._written(context, lambda connection: connection.execute(FAILED, failed).fetchall()):
+            frames.send([self.scope.org_id])
         return 0
 
-    async def read(self, context: Any, repo: UUID, name: str, source: shown.Source, *, admits: Admits) -> None:
-        """Read and store the repository's pull requests changed within `WINDOW`; `admits` raises where no further page
-        may be asked for. Those of another repository that had the name before are removed (module docstring)."""
-        asked = context.clock()
+    async def read(
+        self, context: Any, repo: UUID, name: str, source: shown.Source, *, admits: Admits, asked: datetime
+    ) -> bool | None:
+        """Read and store the repository's pull requests changed within `WINDOW` before `asked`, which is now; `admits`
+        raises where no further page may be asked for. Those of another repository that had the name before are removed
+        (module docstring). Whether this ends a failure or a hold; None where a read that asked later is stored."""
         github_id, found = await self._lives(name, asked - WINDOW, admits)
         rows = [
-            _row((repo, life.number), Times(life.created_at, life.opened, life.closed), life.title)
+            _row((repo, life.number), Times(life.created_at, *life.spans), life.title)
             for _number, life in sorted(found.items())
         ]
         task = _TASK_CORE if source is shown.CORE else _TASK_COVERED
-        with transaction(context.pool) as connection:
-            read_of = connection.execute(HOLD, (repo,)).fetchone()
+
+        def write(connection: Connection) -> bool | None:
+            row = connection.execute(HOLD, (repo,)).fetchone() or (None, False, None, False, asked)
+            read_of, over, read_at, failed, due_at = row
+            if read_at is not None and read_at > asked:
+                return None
+            failing = failed and due_at - RETRY > asked  # the try that failed asked later (`FAILED`)
             named = connection.execute(NAMED_ID, {"repos": [repo]}).fetchone()
             if named is not None and not covered_store.same(named[0], github_id):
                 raise Refused(OTHER)
-            if read_of is not None and not covered_store.same(read_of[0], github_id):
-                connection.execute(FORGET, (repo,))
+            if not covered_store.same(read_of, github_id):
+                forget(connection, repo)
             _store(connection, _write(task), rows, org=self.scope.org_id, now=context.clock(), name=name)
-            values = {"asked": asked, "due": asked + AGAIN, "github_id": github_id, "repo": repo}
+            values = {"asked": asked, "due": asked + AGAIN, "github_id": github_id, "repo": repo, "failing": failing}
             connection.execute(READ, values)
+            return bool(over) and not failing
+
+        return await self._written(context, write)
 
     async def _lives(self, name: str, since: datetime, admits: Admits) -> tuple[int, dict[int, Life]]:
         """GitHub's ID of the repository and its pull requests changed since `since`, by their number. One that changes
@@ -532,26 +658,57 @@ class Reader:
                 admits()
             github_id, lives, cursor = await self._page(name, cursor)
             answered.add(github_id)
-            found |= _since(lives, since)
+            found |= await self._whole(name, _since(lives, since), since, admits, answered)
             if cursor is None or lives[-1].updated_at < since:
                 if page > 0:
                     admits()
                     github_id, lives, _cursor = await self._page(name, None)
                     answered.add(github_id)
-                    found |= _since(lives, since)
+                    found |= await self._whole(name, _since(lives, since), since, admits, answered)
                 if len(answered) > 1:
                     raise Refused(OTHER)
                 return github_id, found
         raise AnswerInvalid("pages")
 
+    async def _whole(
+        self, name: str, lives: Mapping[int, Life], since: datetime, admits: Admits, answered: set[int]
+    ) -> dict[int, Life]:
+        """`lives` with every event since `since`: of one with more than GitHub named at once the ones before them, each
+        request admitted like a page. `answered` gets GitHub's ID of the repository of each answer."""
+        found = dict(lives)
+        for number, life in lives.items():
+            for _page in range(PAGES_MAX):
+                if life.reaches(since):
+                    break
+                admits()
+                answer = await self._ask(LIFE_QUERY, name, number=number, cursor=life.older)
+                answered.add(lives_repository(answer))
+                life = with_older(life, answer)  # noqa: PLW2901 - the same one with more of its events
+            else:
+                raise AnswerInvalid("events")
+            found[number] = life
+        return found
+
     async def _page(self, name: str, cursor: str | None) -> tuple[int, tuple[Life, ...], str | None]:
+        answer = await self._ask(LIVES_QUERY, name, cursor=cursor)
+        lives, following = parse_lives(answer)
+        return lives_repository(answer), lives, following if lives else None
+
+    async def _ask(self, query: str, name: str, **values: Any) -> GraphQLAnswer:
+        """GitHub's answer for the repository; `Refused` where it does not answer for it."""
         owner, _, short = name.partition("/")
-        answer = await self.app.graphql(LIVES_QUERY, variables(owner, short, cursor=cursor))
+        answer = await self.app.graphql(query, variables(owner, short, **values))
         error = repository_error(answer)
         if error is not None:
             raise Refused(error)
-        lives, following = parse_lives(answer)
-        return lives_repository(answer), lives, following if lives else None
+        return answer
+
+
+def forget(connection: Connection, repo: UUID) -> None:
+    """Remove the stored times of the repository, `REMOVE` pull requests per statement."""
+    asked = {"repo": repo, "page": REMOVE}
+    while connection.execute(FORGET, asked).rowcount == REMOVE:
+        pass
 
 
 def _since(lives: Iterable[Life], since: datetime) -> dict[int, Life]:

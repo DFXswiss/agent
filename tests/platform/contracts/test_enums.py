@@ -766,6 +766,9 @@ ADR849_DEPLOY_AUDIT = "deploy.target deploy.entry deploy.auth_refused"
 device request (ADR-849 sections 3, 4 and 8, contracts/changes/ADR-849.md)."""
 ADR4679_AUDIT = "branch.red"
 """The hub opened, changed or closed the red phase of a listed branch (ADR-4679, contracts/changes/ADR-4679.md)."""
+ADR4983_AUDIT = "branch.repair org.repair_owner"
+"""A step of the repair the hub orders for a cause of a red branch, and who owns the tasks it creates for it (ADR-4983,
+contracts/changes/ADR-4983.md)."""
 ADR4979_AUDIT = "branch.notice"
 """The hub told people that a listed branch is red or green again (ADR-4979, contracts/changes/ADR-4979.md)."""
 ADR1914_AUDIT = "github.quota_wait"
@@ -1034,7 +1037,7 @@ SPEC_AUTO_MERGE_REASONS = (
     "workgroup_off no_merge_account read_throttled read_failed not_tied not_core not_read_yet unread not_admin"
     " not_eligible closed waits_for earlier_open no_change_yet draft fork release_base base_not_allowed draft_hold"
     " guard review1 review2 checks migrations not_mergeable changes_requested pr_text merge_criteria"
-    " protected_path rules_mixed rules_release merge_method approvals named_checks quiet_time heavy_rows"
+    " protected_path rules_mixed rules_release merge_method approvals named_checks quiet_time files_unread heavy_rows"
     " summary_missing ready_writer_unavailable ready_stopped ready_unread executor_unavailable out_of_scope"
     " constraints_unjudged refused outdated stopped"
 )
