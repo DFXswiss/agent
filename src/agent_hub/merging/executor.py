@@ -1218,11 +1218,22 @@ def _exhausted(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) 
     not answer (`requests.PASSING_ENDS`): `UNCLEAR` after its last write, `READ_FAILED` where the reads before this one
     failed, so the automatic merge counts neither against the head. Else it is `attempts_exhausted`: a merge queue that
     dropped it, or workers that stopped. The last counted attempt alone names the end: two drops of the merge queue and
-    then one failed read (`_unread`) end `read_failed` and are not counted, although GitHub dropped the head twice."""
-    reason = str(row[REASON]) if row[REASON] in requests.PASSING_ENDS else "attempts_exhausted"
+    then one failed read (`_unread`) end `read_failed` and are not counted, although GitHub dropped the head twice.
+    The cancel is read from the request as it stands now (`_fresh`), not from the claim, as in `_unread`: one that came
+    while that read ran stops the request, which waits for the hub's facts (`_unsettled_end`: `merged` with them,
+    `cancelled` after `CONFIRM_SECONDS`) - before, it ended `failed` with a reason the automatic merge does not count,
+    which ordered the cancelled head again (Review 2 of #4825)."""
     with pool.connection() as connection, connection.transaction():
-        ended = _end(connection, row, "failed", reason, clock())
-    return reason if ended else "lost"
+        now = clock()
+        fresh = _fresh(connection, row)
+        if fresh is None:
+            return "lost"
+        if fresh[CANCEL]:
+            ended = _unsettled_end(connection, fresh, now, MERGE_UNCONFIRMED, begins=True)
+        else:
+            ended = str(fresh[REASON]) if fresh[REASON] in requests.PASSING_ENDS else "attempts_exhausted"
+            _end(connection, fresh, "failed", ended, now)
+    return _proven(pool, clock, row, ended)
 
 
 def _wait_in_queue(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> str:

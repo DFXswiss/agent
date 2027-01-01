@@ -234,6 +234,7 @@ What existed before this decision:
   | `L` | no writer is available, no cancel, no proof | waits like every ordinary request; the proof ends it `merged` (first row, note 12) |
   | `L` not marked, without proof | the claim's read of GitHub fails at the third attempt or later | `failed` with `read_failed` at once, no wait; at an earlier attempt back with `read_failed` |
   | `L` marked by a cancel, also while the read runs | the claim's read of GitHub fails, or the writer does not know the scope yet (`scope_unknown`) | `merged` where the proof is there; else `S`, from then (notes 12 and 16) |
+  | `L` marked by a cancel, also while the read runs | the claim's read of GitHub at the third attempt or later finds no merge | `merged` where the proof is there; else `S`, from then (note 18) |
   | `R` | the lease is taken back, with or without a writer | `S`: it waits from then for the facts, `merged` with them, `cancelled` after the wait, never read at GitHub (note 12) |
   | a request a cancel marked while it ran | the write's answer is unclear | `S` with one more attempt, from then; never written again (note 12) |
   | any | the reader shows the merge at the pinned head, the mirror a merge commit of another head | no proof: nothing ends `merged` from it (note 7) |
@@ -314,13 +315,15 @@ What existed before this decision:
     A lease holds 120 seconds (`executor.LEASE_SECONDS`) from its claim, and its worker sets it anew before its write, so a working request can hold its base for more than one lease, 120 seconds per lease; a crashed one holds it at most until its last lease ran out.
   An approval reads at most `approvals.UNPARSED_BOUND` (16) stored signatures of the key the database could not read and refuses the key `key_used` beyond them.
   The record of a merge at a head is read by `merge_request_merged_head`; `tests/platform/hub/merging/test_volume_timing.py` measures all three at volume.
+  Note 18: new with Review 2 of #4825; before, `executor._exhausted` judged the claim's row from before the cancel and ended the request `failed`.
+  With `unclear` or `read_failed` auto-merge counts that end nowhere, so it ordered the head again although it was cancelled.
 
   Properties that hold for every order of these events:
 
   - a merge proven before the request ended is recorded `merged` on exactly one request of the pull request, at exactly its pinned head, also where the proof arrives before the settlement and the person approves again, and where the settlement and the approval run at the same moment;
   - without proof no request is ever recorded `merged`;
   - the uncertainty of a request ends only by the proof, by GitHub's own answer read at a claim (`executor._retried`), by its deadline or by the person's next own order, never at once by a cancel alone, also one that came while its worker ran, with or without a writer;
-    after GitHub's answer showed no merge, an `L` without a cancel mark goes on as an ordinary request and may end at once: `failed` with `attempts_exhausted` (or `unclear`) at its last attempt (`_exhausted`), or `cancelled` by a cancel;
+    after GitHub's answer showed no merge, an `L` without a cancel mark goes on as an ordinary request and may end at once: `failed` with `attempts_exhausted` (or `unclear` or `read_failed`) at its last attempt (`_exhausted`), or `cancelled` by a cancel that comes before that last attempt;
     without proof and without GitHub's answer, an `L` without a cancel mark whose claim's read of GitHub fails at its third attempt or later ends `failed` with `read_failed` at once, without a wait (`executor._unread`, the rule of `read_failed` above; Review 2 of #4464);
   - every state of `W`, `S`, `R`, `P`, `P+c` and `Pw`, and every marked `L`, ends within its wait once no lease that holds blocks it, without a writer and through a freeze; the exceptions, none of which ends without a writer and without proof:
     - an `L` without a cancel mark: it waits like every ordinary request (the row of `L` without a writer above) until the proof ends it `merged` (`_settle_tried`) or a writer's claim reads GitHub;

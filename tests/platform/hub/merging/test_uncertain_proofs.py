@@ -1229,6 +1229,46 @@ def test_a_cancel_during_a_retry_whose_scope_is_unknown_ends_by_proof_or_deadlin
     assert (len(first.calls), reading.calls, off.reads, off.calls) == (1, [], [], [])
 
 
+@pytest.mark.parametrize("ending", ["proof", "window"])
+def test_a_cancel_during_the_last_answered_read_ends_by_proof_or_deadline(
+    checkpoints: Checkpoints, ending: str
+) -> None:
+    """Review 2 of #4825: at its third attempt the claim's read of GitHub finds no merge, and the cancel comes while
+    that read runs. The request waits for the hub's facts from then like `S`: `merged` with the proof, `cancelled` after
+    the wait without it. Red before: `_exhausted` judged the claim's row from before the cancel, and it ended `failed`
+    at once."""
+    engine, desk = Engine(), checkpoints.outbox.desk
+    number = 3114 if ending == "proof" else 3116
+    ident = queued(checkpoints, number, engine)
+    desk.execute(
+        "UPDATE hub.merge_request SET attempts = %s, reason = 'lease_expired' WHERE id = %s",
+        executor.MAX_ATTEMPTS,
+        ident,
+    )
+
+    @dataclass
+    class CancelledWhileAnswered(Counted):
+        """A read of GitHub that finds no merge, during which the person cancels the request."""
+
+        def merged_at(self, request: Pinned) -> str | None:
+            desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", ident)
+            return super().merged_at(request)
+
+    reading = CancelledWhileAnswered()
+    run(checkpoints, engine, reading)
+    assert state(checkpoints, ident) == ("queued", UNCONFIRMED, executor.MAX_ATTEMPTS)
+    if ending == "proof":
+        merged_in_facts(checkpoints, number, commit="e" * 40)
+        later(checkpoints, DUE_AGAIN)
+    else:
+        later(checkpoints, CONFIRM_SECONDS + 1)
+    off = Counted(on=False)
+    run(checkpoints, engine, off)
+    wanted = ("merged", None) if ending == "proof" else ("cancelled", "cancelled")
+    assert state(checkpoints, ident)[:2] == wanted
+    assert (len(reading.reads), reading.calls, off.reads, off.calls) == (1, [], [], [])
+
+
 def test_the_model_of_the_table_takes_nothing_from_the_code() -> None:
     """Finding 6: the model of `test_uncertain_table.py` writes every deadline, reason and state of the table as its own
     literal, so a changed deadline or reason of the code fails there instead of moving the expectation along. Red

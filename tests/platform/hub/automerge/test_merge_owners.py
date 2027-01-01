@@ -35,7 +35,12 @@ from agent_hub.operations import readying
 from agent_hub.prflow import live, plan
 from tests.platform.hub.automerge.support import NUMBER, creation, sha_of
 from tests.platform.hub.automerge.test_decision import HEAD, NEW_HEAD, OTHER_FACTS, facts, setting
-from tests.platform.hub.automerge.test_executor_handover import Outage, outlast, request_of
+from tests.platform.hub.automerge.test_executor_handover import (
+    Outage,
+    cancelled_at_the_last_read,
+    outlast,
+    request_of,
+)
 from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, requests
 from tests.platform.hub.automerge.test_merge_orders import admin_session_agent, owner
 from tests.platform.hub.automerge.test_selfmerge import (
@@ -670,6 +675,29 @@ def test_a_write_and_reads_that_failed_use_up_none_of_the_head(checkpoints: Chec
         assert ("owner", key_of(attempt), "queued") in owner_requests(checkpoints)
         assert outlast(checkpoints, judge, writer) == ("failed", "read_failed", executor.MAX_ATTEMPTS)
     assert len(owner_requests(checkpoints)) == store.MAX_REFUSALS + 2
+
+
+def test_a_cancel_during_the_last_answered_read_stops_the_head(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4825, without a link: two requests of the head ended counted, and the third one is cancelled while
+    its last read runs (`cancelled_at_the_last_read`). Red before: it ended `read_failed`, which counts nothing, and
+    the next pass asked for the cancelled head again."""
+    judge, writer = Engine(), Outage(answer="unclear")
+    policy.configure(assessor=judge)
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    for attempt in range(1, store.MAX_REFUSALS + 1):
+        again()
+        assert hub_pass(checkpoints) == 1
+        assert ("owner", key_of(attempt), "queued") in owner_requests(checkpoints)
+        if attempt < store.MAX_REFUSALS:
+            ended(checkpoints, "failed", "attempts_exhausted")
+    cancelled_at_the_last_read(checkpoints, judge, writer)
+    on_line(checkpoints)  # the reader went on meanwhile: its answers and facts are fresh
+    finished(checkpoints, facts(**PROTECTED))
+    again()
+    assert hub_pass(checkpoints) == 0
+    assert len(owner_requests(checkpoints)) == store.MAX_REFUSALS
 
 
 @pytest.mark.parametrize("reason", ["policy_changed", "assessment_unavailable", "assessment_failed", "switch_off"])
