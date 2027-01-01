@@ -17,7 +17,7 @@ Amended on 2026-12-31 ([#4689](https://github.com/DFXswiss/agent/pull/4689)): th
 Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): half of the measuring VMs an organization may have are placed also while CI checks and test runs wait, so what waits never stops a run (point 12).
 Amended on 2026-12-31 ([#4811](https://github.com/DFXswiss/agent/pull/4811)): a device something waits for gets such a VM only when no measuring VM is there and none ended there within 60 seconds, so two of them never hold it in turns (point 12).
 Amended on 2026-12-31 ([#4804](https://github.com/DFXswiss/agent/pull/4804)): a run with a list the hub refused ends at once with a reason of its own (point 1).
-Amended on 2026-12-31 ([#4819](https://github.com/DFXswiss/agent/pull/4819)): a row that a line of develop the hub cannot read holds back, or that left the list on develop, is named as not finished with this reason, not as newer on develop; below a header it does not know nothing is entered, and a CRLF is an ordinary line end (points 7 and 8).
+Amended on 2026-12-31 ([#4819](https://github.com/DFXswiss/agent/pull/4819)): a row that a line of develop the hub cannot read holds back, or that left the list on develop, is named as not finished with this reason, not as newer on develop; below a header it does not know nothing is entered, a CRLF is an ordinary line end, and only another run makes a row newer on develop, not another change of its line (points 7 and 8).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -86,6 +86,9 @@ Amended on 2026-12-31 ([#4819](https://github.com/DFXswiss/agent/pull/4819)): a 
    The ignore a row had is the one of develop's list with its entries, because an entry may set one or take it back beside the line of the file ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md)).
    An ignore somebody sets or extends while the run measures takes no result away: the line comes with the ignore it had and lengthens none.
    A line somebody renewed on develop meanwhile stays, so the commit never takes a newer result back.
+   A row counts as renewed there only when a column of the run differs from the line as it was: `duration_ms` and `measured_at` of a response time, `last_run`, `duration_seconds`, `cpu_cores` and `result` of a test run.
+   When anything else of the line changed on develop, such as new columns of the list, the new values of the run enter develop's line, which keeps its name, its maximum with the reason and its number of columns.
+   An ignore somebody changed in that line meanwhile ends with a good result and otherwise stays as develop has it.
    The hub reads the two files from GitHub for that moment and keeps neither.
 9. Only the hub of production opens a real pull request, the first one from a run an administrator starts by hand (owner's decision).
    No other environment gets a real credential for it: there a run ends with its results and the reason `github_not_configured`, at once, and only tests write against the stand-in for GitHub.

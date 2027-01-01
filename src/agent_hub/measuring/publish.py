@@ -66,7 +66,6 @@ AGAIN = timedelta(minutes=10)
 than a request to GitHub can last (`dfx_app.provider.TIMEOUT_SECONDS`)."""
 ASKED: dict[UUID, datetime] = {}
 """When this process last looked at the conflict of a run."""
-BOUND_MS = 100.0
 ROUNDED_MS = 1.0
 """Less than this a repository's script may round a duration it enters."""
 _RUN = (
@@ -138,12 +137,6 @@ class Run:
     conflict: bool = False
 
 
-def _good(row: lists.Row | None) -> bool:
-    if row is None or row.state != lists.RUN:
-        return False
-    return row.result == "pass" if row.duration is None or row.result else row.duration <= BOUND_MS
-
-
 def _develop(entry: str, held: Sequence[Any]) -> lists.Row | None:
     """The row of develop's list from the columns `_HELD`, None when the hub has none."""
     state, at, duration, result, until, unreadable = held
@@ -166,7 +159,7 @@ def _ignore(before: lists.Row, after: lists.Row, develop: lists.Row | None) -> b
     one keeps it as it was. A measuring run neither sets nor extends one. As it was is what develop's list says with
     its entries, because one may set an ignore or take it back beside the line of the file (ADR-3245). Where develop
     has this run already, or a newer one, the line of the file may say it as well."""
-    if _good(after):
+    if rules.good(after):
         return _ignored(after) == (None, False)
     if develop is None:
         return _ignored(after) == _ignored(before)
@@ -215,7 +208,7 @@ def returned(
         return False
     if lists.NEVER not in (before.state, None if develop is None else develop.state):
         return False
-    return after.duration > BOUND_MS and after.at < begun and _faster(verdict, milliseconds, after.duration)
+    return after.duration > rules.BOUND_MS and after.at < begun and _faster(verdict, milliseconds, after.duration)
 
 
 def _fixed(name: str, line: str) -> tuple[str, ...] | None:
@@ -257,7 +250,7 @@ def sound(
     if change.list == lists.TESTS:
         same = after.result == verdict
     elif milliseconds is None:
-        same = _good(after) == (verdict == "pass")
+        same = rules.good(after) == (verdict == "pass")
     else:
         same = after.duration is not None and abs(after.duration - milliseconds) < ROUNDED_MS
     back = begun is not None and returned(change, verdict, milliseconds, begun, develop)
@@ -293,19 +286,20 @@ def facts(
         if change is None or returned(change, verdict, milliseconds, run.created_at, develop):
             holds = develop if change is None else lists.row_of(name, becomes)
             value = holds.duration if holds is not None and name == lists.TIMES else None
-            if entered and value is not None and value > BOUND_MS and _faster(verdict, milliseconds, value):
+            if entered and value is not None and value > rules.BOUND_MS and _faster(verdict, milliseconds, value):
                 kept.append(text.Row(entry, f"kept {_ms(value)}, test VM {_ms(milliseconds) or 'faster'}"))
             else:
                 reasons = text.WHY if verdict is None else text.WHY_ENTER  # `why` is that of the job `_ROWS` names
                 unfinished.append(text.Row(entry, out.get((name, entry)) or reasons.get(why, "")))
             continue
         now = lists.row_of(name, becomes)
-        if _good(now):  # a duration by the bound, whatever the verdict beside it says; `sound` compared both otherwise
+        # a duration by the bound, whatever the verdict beside it says; `sound` compared both otherwise
+        if rules.good(now):
             good[name] += 1
             continue
         row = text.Row(entry, _ms(now.duration if now is not None else milliseconds) if name == lists.TIMES else "")
         bad[name].append(row)
-        if _good(develop if develop is not None and _before(develop, now) else lists.row_of(name, was)):
+        if rules.good(develop if develop is not None and _before(develop, now) else lists.row_of(name, was)):
             worse.append(row)
     own = {(name, entry) for name, entry, *_ in rows}
     unfinished += [text.Row(one[1], out[one]) for one in sorted(set(out) - own)]

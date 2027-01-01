@@ -228,6 +228,103 @@ def test_below_a_header_that_is_none_of_the_list_nothing_is_entered(
     assert carried.unreadable == (new, whole, held)
 
 
+OLD, AT = "2026-12-20T01:00:00Z", "2026-12-27T01:00:00Z"
+SOON, LATER = "2026-12-30T00:00:00Z", "2027-01-10T00:00:00Z"
+FULL = TIME_HEAD.strip() + ",max_ms,max_reason"
+
+
+@ENDS
+@pytest.mark.parametrize(
+    ("header", "was", "held", "becomes"),
+    [
+        (FULL, "", ",500,", ",500,"),  # the list got the columns of the maximum
+        (FULL, "", ',900,"It waits, long."', ',900,"It waits, long."'),
+        (FULL, ",500,", ",900,It waits.", ",900,It waits."),  # a person set another maximum
+        (FULL, ",500,", "", ""),
+        (TIME_HEAD.strip(), ",500,", "", ""),
+    ],
+)
+def test_a_line_that_only_changed_around_its_run_gets_the_new_values_of_the_run(
+    end: str, header: str, was: str, held: str, becomes: str
+) -> None:
+    old, new = f"GET /a,10.0,{OLD},", f"GET /a,11.0,{AT},"
+    other = f"GET /b,20.0,{OLD},{held}"
+    change = Change("response-times", "GET /a", old + was, new + was)
+    carried = carry(end.join([header, old + held, other, ""]), [change], entries=True)
+    assert carried.text == end.join([header, new + becomes, other, ""])
+    assert (carried.newer, carried.refused, carried.unreadable, carried.gone) == ((), (), (), ())
+
+
+@ENDS
+@pytest.mark.parametrize("run", [f"10.0,{AT}", f"12.0,{OLD}", "0,0"])
+def test_only_another_run_makes_a_response_time_newer_on_develop(end: str, run: str) -> None:
+    text = f"{FULL}{end}GET /a,{run},,500,{end}"
+    renewed = Change("response-times", "GET /a", f"GET /a,10.0,{OLD},", f"GET /a,11.0,{AT},")
+    carried = carry(text, [renewed], entries=True)
+    assert (carried.text, carried.newer) == (text, ("GET /a",))
+
+
+@ENDS
+@pytest.mark.parametrize(
+    "run", [f"{AT},1.5,2,pass", f"{OLD},1.6,2,pass", f"{OLD},1.5,4,pass", f"{OLD},1.5,2,fail", "0,0,,"]
+)
+def test_only_another_run_makes_a_test_run_newer_on_develop(end: str, run: str) -> None:
+    text = f'{HEAD.strip()}{end}"a",{run},{end}'
+    carried = carry(text, [change("a", f"a,{OLD},1.5,2,pass,", f"a,{AT},1.7,2,pass,")], entries=True)
+    assert (carried.text, carried.newer) == (text, ("a",))
+
+
+@ENDS
+@pytest.mark.parametrize(
+    ("was", "held", "becomes", "result", "kept"),
+    [
+        ("", "", "", "fail", ""),
+        (SOON, SOON, SOON, "fail", SOON),
+        (SOON, SOON, "", "fail", ""),  # an entry took it back, so the new line has none
+        ("", SOON, "", "fail", SOON),  # somebody set, extended or took back the one in the line
+        (SOON, LATER, SOON, "fail", LATER),
+        (SOON, "", SOON, "fail", ""),
+        ("", SOON, "", "pass", ""),  # a good result ends it
+        (SOON, LATER, "", "pass", ""),
+    ],
+)
+def test_the_ignore_of_such_a_line_is_the_one_develop_has_now(
+    end: str, was: str, held: str, becomes: str, result: str, kept: str
+) -> None:
+    """The name is written in another way, so the line is never the one from before."""
+    renewed = change("a", f"a,{OLD},1.5,2,pass,{was}", f"a,{AT},1.7,4,{result},{becomes}")
+    carried = carry(f'{HEAD.strip()}{end}"a",{OLD},1.5,2,pass,{held}{end}', [renewed], entries=True)
+    assert carried.text == f'{HEAD.strip()}{end}"a",{AT},1.7,4,{result},{kept}{end}'
+    assert (carried.newer, carried.refused, carried.unreadable) == ((), (), ())
+
+
+@pytest.mark.parametrize(("until", "kept"), [("", ""), (SOON, f",{SOON}")])
+def test_a_line_from_before_the_ignore_keeps_its_columns_without_one(until: str, kept: str) -> None:
+    renewed = Change("response-times", "GET /a", f"GET /a,10.0,{OLD},", f"GET /a,130.0,{AT},{until}")
+    carried = carry(f"{TIME_HEAD}GET /a,10.0,{OLD}\n", [renewed], entries=True)
+    assert carried.text == f"{TIME_HEAD}GET /a,130.0,{AT}{kept}\n"
+
+
+@ENDS
+def test_such_a_line_follows_the_rules_of_every_other_one(end: str) -> None:
+    """Nothing enters below another header, into a line without a known form, or from a line nobody can take apart; a
+    row that stands twice has no line of its own."""
+    old, new = f"GET /a,10.0,{OLD},", f"GET /a,11.0,{AT},"
+    renewed = Change("response-times", "GET /a", old, new)
+    for header, held in (("<<<<<<< HEAD", ",500,"), (FULL, ",500"), (FULL, ",500,why,more"), (FULL, ',5"0,')):
+        text = end.join([header, old + held, ""])
+        carried = carry(text, [renewed], entries=True)
+        assert (carried.text, carried.newer, carried.refused, carried.unreadable) == (text, (), (), (renewed,))
+    text = end.join([FULL, f"{old},500,", ""])
+    for becomes in (f'"{new}', f'GET /a,1"1,{AT},', f"{new},500,why,more", "GET /a,11.0", ""):
+        odd = Change("response-times", "GET /a", old, becomes)
+        carried = carry(text, [odd], entries=True)
+        assert (carried.text, carried.newer, carried.refused, carried.unreadable) == (text, (), (odd,), ())
+    text = end.join([FULL, f"{old},500,", f"{old},900,", ""])
+    carried = carry(text, [renewed], entries=True)
+    assert (carried.text, carried.newer) == (text, ("GET /a",))
+
+
 @ENDS
 @WIDTHS
 def test_a_new_line_whose_form_cannot_be_compared_stays_out(end: str, columns: str, fixed: str) -> None:

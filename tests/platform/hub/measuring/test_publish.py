@@ -398,6 +398,33 @@ def test_only_below_a_header_of_the_list_its_rows_are_entered(
     assert not any("Newer on develop" in line for line in body)
 
 
+@pytest.mark.parametrize("end", ["\n", "\r\n"], ids=["LF", "CRLF"])
+def test_new_columns_on_develop_make_no_row_newer(scene: Scene, end: str) -> None:
+    """Another change gave every line its maximum while the run went on; only the row somebody renewed stays."""
+    names = ("GET /a", "GET /b", "GET /c")
+    was, becomes = ([took(name, at, ms) for name in names] for at, ms in ((OLD, "10.0"), (AT, "11.0")))
+    fixed = [",500,", ',900,"It waits, long."', ",500,"]
+    renewed = took("GET /c", NEWER, "12.0") + fixed[2]
+    held = [was[0] + fixed[0], was[1] + fixed[1], renewed]
+    tests = end.join([RUNS.strip(), ran("red", OLD, "pass") + SOON, ran("green", NEWER, "pass"), ""])
+    scene.github.develop({TIMES: end.join([MAXIMA, *held, ""]), TESTS: tests})
+    scene.run(
+        result("red", "fail", "pass"),
+        result("green", "pass", "fail"),
+        *(
+            (store.Report(TIME, name, "a line", "pass", 11.0), old, new)
+            for name, old, new in zip(names, was, becomes, strict=True)
+        ),
+    )
+    assert scene.publish() == 1
+    assert scene.github.branch().files == {
+        TIMES: end.join([MAXIMA, becomes[0] + fixed[0], becomes[1] + fixed[1], renewed, ""]),
+        TESTS: end.join([RUNS.strip(), ran("red", AT, "fail") + SOON, ran("green", NEWER, "pass"), ""]),
+    }
+    body = scene.body()
+    assert {"**Newer on develop: 2**", "| `GET /c` |", "| `green` |", "- Not finished: 0"} <= set(body)
+
+
 @pytest.mark.parametrize("open_rows", [[], ["red"]])
 def test_a_row_of_an_earlier_run_such_a_line_holds_back_is_not_finished_either(
     scene: Scene, open_rows: list[str]
@@ -571,7 +598,7 @@ def test_a_row_of_develop_nobody_measured_excuses_no_other_line(
 ) -> None:
     develop = lists.Row("x", state, datetime.fromisoformat(OLD) if state == "run" else None)
     change = store.Change(TIME, "x", took("x", OLD, "20.0"), took("x", *becomes))
-    verdict = "pass" if milliseconds <= publish.BOUND_MS else "fail"
+    verdict = "pass" if milliseconds <= rules.BOUND_MS else "fail"
     assert publish.sound(change, verdict, milliseconds, develop, NOW + timedelta(hours=1)) == sound
     ignored = store.Change(TIME, "x", change.was, change.becomes + SOON)  # it brings no ignore of its own
     assert not publish.sound(ignored, verdict, milliseconds, develop, NOW + timedelta(hours=1))
