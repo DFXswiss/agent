@@ -14,7 +14,8 @@ way: a find is kept for `QUEUED` and dropped when the repository is announced in
 
 A pass reads all its branches in the same few statements without a lock and judges them in the process. Only a branch
 whose verdict differs from what is stored is judged again under its lock and written, in a transaction of its own. One
-that fails is logged and the pass goes on; the next sweep judges it again.
+that fails is logged and the pass goes on; the next sweep judges it again. At its end a pass that changed something
+sends the notices of the phases that began or ended (`notices.deliver`, ADR-4979), and a sweep those left over.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ from uuid import UUID
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.pulls import frames
-from agent_hub.pulls.redbranch import rules, store, told
+from agent_hub.pulls.redbranch import notices, rules, store, told
 
 LOG = logging.getLogger("agent_hub.pulls")
 SWEEP_SECONDS = 60.0
@@ -91,6 +92,8 @@ class Passes:
                 self.finds[one.id] = Find(one.repo_id, one.head, now)
         if changed:
             frames.send(sorted(changed, key=str))
+        if sweep or changed:
+            notices.deliver(context.pool, context.clock())
         return len(found)
 
     def _report(self, announced: set[UUID], now: datetime) -> None:

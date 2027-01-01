@@ -63,6 +63,9 @@ const EXPECTED: readonly (readonly [string, string, string])[] = [
   ['measuring.standstill', 'notifications.text.measuring.standstill', `/o/${O}/repos/measuring`],
   // the hub keeps no current merge rules of a workgroup: its settings page, which offers the repair (ADR-1316 D-7)
   ['workgroup.merge_constraints', 'notifications.text.workgroup.merge_constraints.stale', `/o/${O}/w/${W}/settings`],
+  // a listed branch turned red, and it is green again: everything behind the red branches (ADR-4979)
+  ['branch.red', 'notifications.text.branch.red.causes', `/o/${O}/repos/dfxswiss/agent/branches`],
+  ['branch.green', 'notifications.text.branch.green.causes', `/o/${O}/repos/dfxswiss/agent/branches`],
 ];
 
 describe('the shared fixture of every kind', () => {

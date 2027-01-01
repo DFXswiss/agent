@@ -1,6 +1,8 @@
 """In-app notifications (03-api.md section 4.9, 02-data-model.md section 2.6, ADR-020): the rules that create them.
 
-A `notification` row is content-free: recipient, kind, org, workgroup, task, a reference ID and two times. Rules:
+A `notification` row holds no content of a task: recipient, kind, org, workgroup, task, a reference and two times. The
+reference is made of IDs and fixed words; only that of `branch.red` and `branch.green` also names a repository and a
+branch. Rules:
 
 - `whiteboard.entry` (`notify_whiteboard`, inside the transaction that stores and projects a new entry sent with
   `notify:true`): one row for every user who reads the entry's level - org level: the active user members of the org;
@@ -101,6 +103,11 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   runs of an organization belong to when one of its runs stands still, only while that person reads the task's
   workgroup; `ref` = the run. Once per standstill: the job that notices it (`agent_hub.measuring.standstill`) writes
   the row in the transaction that keeps the standstill, and sends it after its commit.
+- `branch.red` and `branch.green` (`branch_rule`, ADR-4979): to the admins of the organization and the people
+  responsible for the pull requests in question when a listed branch of a core repository turned red, and to the same
+  when it is green again; `ref` = `<red phase>:<causes>:<owner>/<name>:<branch>`, no task. Each once per red phase:
+  `agent_hub.pulls.redbranch.notices` writes the rows in the transaction that opens or ends the phase, and sends them
+  after its commit.
 - `rotation.required` is no longer created (KOR-34, ADR-058 section 3: owed rotations run silently in the admins'
   browsers, 06-web.md section 11 job 4); the kind stays valid so that existing rows still list and render.
 
@@ -279,6 +286,23 @@ def _wg_reader(connection: Connection, wg_id: UUID, user_id: UUID) -> bool:
         (wg_id, user_id),
     ).fetchone()
     return found is not None
+
+
+def branch_rule(
+    connection: Connection, kind: str, people: Iterable[UUID], at: datetime, *, org_id: UUID, ref: str
+) -> None:
+    """One row of `branch.red` or `branch.green` to each of `people` (module docstring); the caller asks for each once
+    per red phase."""
+    for person in people:
+        _write(connection, person, kind, at, org_id=org_id, ref=ref)
+
+
+def branch_rows(connection: Connection, kind: str, ref: str) -> list[Notification]:
+    """The rows of one notice of a red phase (sent after the commit)."""
+    found = connection.execute(
+        f"SELECT {COLUMNS} FROM hub.notification WHERE kind = %s AND ref = %s ORDER BY recipient_id", (kind, ref)
+    ).fetchall()
+    return [row(item) for item in found]
 
 
 MEASURING_STANDSTILL = "measuring.standstill"
@@ -785,7 +809,7 @@ def closed_rule(connection: Connection, task_id: UUID) -> list[Notification]:
     return _reply(connection, task_id, found[1], found[0], COMPLETED_REF)
 
 
-def publish_rows(rows: Iterable[Notification], pool: Any) -> None:
+def publish_rows(rows: Iterable[Notification], pool: Any) -> bool:
     """The stream frame `notification` of every row to its recipient's browsers, after the commit of the rows.
 
     The recipient's unread count is read here, after the commit, once per recipient (`agent_hub.push.store.unread`),
@@ -795,20 +819,22 @@ def publish_rows(rows: Iterable[Notification], pool: Any) -> None:
     rows of the pushed kinds also go to the recipient's installed apps as push notifications (`agent_hub.push.sender`).
     It reads the database: call it off the event loop (`publish_rows_async`). The rows are committed already, so a count
     that cannot be read is logged and the frames and pushes are left out (a frame needs the count; the rows stay in the
-    list and the bell's next `GET /v1/me`): it never turns the committed request into an error."""
+    list and the bell's next `GET /v1/me`): it never turns the committed request into an error. Whether the frames went
+    out, for a caller that sends them again."""
     listed = list(rows)
     if not listed:
-        return
+        return True
     try:
         with pool.connection() as connection:
             counts = {recipient: store.unread(connection, recipient) for recipient in {n.recipient_id for n in listed}}
     except Exception:  # after the commit: a failing announcement never turns the request into an error
         LOG.error("notification frames not sent: the unread count could not be read", exc_info=True)
-        return
+        return False
     counted = [replace(notification, unread=counts[notification.recipient_id]) for notification in listed]
     for notification in counted:
         publish(Audience("user", notification.recipient_id), "notification", notification.frame())
     sender.deliver(counted)
+    return True
 
 
 async def publish_rows_async(context: Any, rows: Iterable[Notification]) -> None:
