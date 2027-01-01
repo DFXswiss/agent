@@ -169,6 +169,10 @@ def require_full_act(
     - the use: `first_use(challenge, end)` is the verifier's memory, or that of the one who drew the challenge. It
       answers True once per challenge and keeps it until `end`.
 
+    What this function cannot know stays with the caller: it compares the act, the name, the content and the person of
+    `signed` with its own values before it carries the act out, and the key of the person in `state` with the one it
+    has pinned.
+
     `log_rights` for the agent or the organization, `signature_invalid` for the signature, the time or a second use."""
     found = require_full_agent(state, org, signed.person, signed.agent_id, others)
     end = parse_time(signed.expires)

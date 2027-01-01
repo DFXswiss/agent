@@ -50,7 +50,8 @@ Everybody else gets the refusals of today: `401 key_revoked` for a revoked agent
 
 The order of the locks is fixed: the rows of the act, the audit lock, the agent's row, the rows of the proof.
 A revocation takes the same order, so it comes either before the act, which is then refused, or after it.
-Every way an agent is revoked keeps it, also the report of a device that its orchestrator is lost (`agents.orchestrator.report_claim`).
+The revocation by the person and the report of a device that its orchestrator is lost (`agents.orchestrator.report_claim`) keep it.
+Two other ways that revoke an agent, `platform.log.append` and `tasks.service._end_parked`, do not take the locks in this order yet; they are brought into it before the first step is opened.
 
 ### 3. The agent's own signature
 
@@ -129,10 +130,12 @@ The rule of [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-wit
 
 **What the deploy gate of the other repository has to check** before it accepts an agent's act in place of a passkey; nothing of it is built there yet:
 
-1. The identity key of the person and the organization whose log counts are pinned in the gate's own configuration, as the passkeys are, and never taken from the hub's answer.
+1. The identity key of the person and the organization whose log counts, with a head of its log the operator has checked, are pinned in the gate's own configuration, as the passkeys are, and never taken from the hub's answer.
 2. The certificate names exactly this agent, its key and its generation with `access: full`, signed by that identity key.
 3. The signed log of that organization, which the gate reads and verifies, shows the agent with full access and no revocation of it.
    The gate keeps the highest head it has verified and refuses an older log or a fork.
+   It stores that head permanently.
+   If it is lost, the gate accepts no act until the operator has pinned a checked head again.
 4. The agent's signature verifies over the statement the gate builds itself from its organization, the act, the target and the content it is about to carry out.
 5. The gate takes the statement only on its own clock, within its own maximum before the statement's end, and it remembers the challenge, so a signature counts once.
 
@@ -164,7 +167,8 @@ A step that production depends on should not rest on this proof alone before the
 **What limits a stolen key.**
 Sections 2 and 4 end it: after the revocation the hub refuses every act and voids what was open.
 At a receiver that reads the log itself it ends only when that log shows the revocation, which is later than at the hub (section 7 and O2).
-Section 5 makes its use visible to the person, and section 3 stops a replay and attributes the act to the agent; neither of the two stops a thief who holds the key.
+At the hub, section 5 makes its use visible to the person; at a receiver outside the hub nothing does.
+Section 3 stops a replay and attributes the act to the agent; neither of the two stops a thief who holds the key.
 Until the person revokes the agent, nothing here stops the thief.
 
 ### O2: a receiver outside the hub learns of a revocation only from the log (severity high, accepted)
@@ -187,11 +191,14 @@ The check of section 2 refuses a revoked agent inside every act (`401 key_revoke
    A receiver gets the log from the hub.
    Whoever controls the hub, or the way the log reaches the receiver, and also holds the key of a revoked agent can keep that agent accepted there.
    The hub alone can neither sign an act nor state a kind of access.
+   The same attacker can also give the agent access in an organization where it had none.
 3. **A copy of the person's identity key.**
    The receiver's trust rests on the identity key of the person, and an identity never rotates ([ADR-082](082-agent-own-identity.md)).
    An agent paired before ADR-082 held a copy of that key.
+   The agent that registered an account without a passkey holds the key itself, and so does one that recovered such an account (ADR-082 section 7).
    Whoever kept such a copy can still sign in the person's name what the log takes from the person alone, a certificate and a kind of access included, and revoking that earlier agent does not change it.
-   The hub takes a log entry only from a principal it accepts as active, so the copy alone writes nothing there; together with control of the hub it is enough.
+   They can also certify a new agent with full access, which a log that already shows the revocation does not prevent.
+   The hub takes a log entry only from a principal it accepts as active, so the copy alone writes nothing there; together with control of the hub, or of the way the log reaches the receiver, it is enough.
 
 **None of the three has an end of its own.**
 The first ends when the receiver has verified the entry of the revocation.
@@ -200,9 +207,13 @@ The second and the third end only when the operator of the receiver takes the pe
 What limits them:
 
 - A receiver that has verified the revocation once never forgets it, because it refuses a log that goes back or forks.
-- A receiver counts only the log of its own organization, so nothing written elsewhere gives an agent access there (section 7).
+- A receiver counts only the log of its own organization.
+  This does not stop whoever controls the log it is given and holds the key and the `full` certificate of a revoked agent: they can add the agent to that log, also where it never was, as long as no log the receiver has verified shows its removal.
+  A receiver without a remembered head also accepts a forged log with the same organization ID.
 - Each signature holds for one organization, one act, one target and one content, once, and only within the receiver's own time, so an old one cannot be used again or for something else.
-- The person is told of every act (section 5) and sees it in the audit.
+
+An act a receiver outside the hub accepts may never reach the hub.
+The person is then not told, and it is not in the hub's audit.
 
 An end by time would close these only by asking the person again and again.
 It would refuse an agent nobody revoked whenever no browser of its person was open, whenever their last sign-in was too long ago, and always on an account without a passkey.

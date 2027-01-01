@@ -109,11 +109,11 @@ A session pairing's claim deadline is the confirmation + 120 s.
     Opening needs the agent's private key **and** `r`
 - Item: Certificate **(ADR-082)**
   - Definition: `cert = b64u(Ed25519_user(P‖"agent-cert\0"‖canonical({"agent","gen","pub":{kem,sig},"user","v"})))`; `gen` ≥ 1 counted by the hub per user (one more than every earlier agent of the user); checked by every reader under the user's key from its verified log.
-    `v` is 2 for every certificate issued since ADR-432 (the hub accepts only it for a new pairing); in a membership log a `v: 2` certificate is valid only in an entry with `alongside`, a `v: 1` one (ADR-082) in both forms.
+    `v` is 2 for every certificate issued since ADR-432; for a new pairing the hub accepts `v: 2`, or `v: 3` with exactly the kind of access it gives the agent; in a membership log a `v: 2` certificate is valid only in an entry with `alongside`, a `v: 1` one (ADR-082) in both forms.
     A `v: 3` certificate ([ADR-4880](../adr/4880-a-full-access-agent-proves-an-act-with-its-own-key.md)) also carries `access` (`full` or `session`) in its text; hub, runner, web client and tool read it, and no page issues it yet.
     A certificate of an older form names no kind, and nobody reads that as `full`
 - Item: Act of an agent **(ADR-4880)**
-  - Definition: `Ed25519_agent(P‖"agent-act\0"‖canonical({"act","agent","challenge","content","expires","person","target"}))`; `challenge` = 32 random bytes the hub drew for this act, `content` = SHA-256 of its exact content, `expires` = five minutes later (`agent_hub/agents/proof.py`).
+  - Definition: `Ed25519_agent(P‖"agent-act\0"‖canonical({"act","agent","challenge","content","expires","person","target","v"}))`; `v` is 1; `challenge` = 32 random bytes the hub drew for this act, `content` = SHA-256 of its exact content, `expires` = five minutes later (`agent_hub/agents/proof.py`).
     The target of an act that belongs to an organization is `<org>/<name>` (`act_target`), so its signature holds in no other organization
 - Item: Sealed user anchor **(ADR-082)**
   - Definition: as the sealed identity, with `info = P‖"agent-user\0"‖ids` and the plaintext `canonical({"cert","kem","sig"})` (the user's public keys and the certificate): `user_ct`.

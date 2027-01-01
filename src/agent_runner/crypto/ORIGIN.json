@@ -306,7 +306,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/log/wraps.py",
-      "sha256": "d2142d19474f653f65ee281515c1e364c1093dd4d164ee70dad006bd8705f82b",
+      "sha256": "a7e70956a522d4371e2c9bfadf08ac9ed68b261ebfd8aaceb1af4b2dce154d93",
       "source": "src/agent_hub/log/wraps.py"
     },
     {

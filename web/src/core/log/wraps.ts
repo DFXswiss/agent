@@ -183,8 +183,10 @@ export interface ActFacts {
  * that bounds the signature is the verifier's own: the organization (the target is `actTarget(org, signed.name)`, so a
  * signature made for another organization does not verify), the time (the statement counts only while
  * `now < expires <= now + windowMs`, whatever end the signer wrote) and the use (`firstUse` answers true once per
- * challenge). `log_rights` for the agent or the organization, `signature_invalid` for the signature, the time or a
- * second use.
+ * challenge). What this function cannot know stays with the caller: it compares the act, the name, the content and the
+ * person of `signed` with its own values before it carries the act out, and the key of the person in `state` with the
+ * one it has pinned. `log_rights` for the agent or the organization, `signature_invalid` for the signature, the time or
+ * a second use.
  */
 export async function requireFullAct(
   state: OrgState,
