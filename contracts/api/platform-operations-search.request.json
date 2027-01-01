@@ -12,6 +12,13 @@
       "pattern": "^[^\u0000-\u001f\u007f-\u009f]*[^\u0000- \u007f-\u009f][^\u0000-\u001f\u007f-\u009f]*$",
       "description": "only the items whose name, device or alert labels hold this text, whatever its case, and those of the codes below: 1 to 128 characters, not of spaces alone and no control character"
     },
+    "numbered": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\u0000-\u001f\u007f-\u009f]*[0-9]$",
+      "description": "`q` as a name and its bare number, or the number alone, where `q` reads like the client's label of a numbered name: also the items of that name and number"
+    },
     "order": {
       "type": "string",
       "enum": [

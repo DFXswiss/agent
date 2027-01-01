@@ -22,7 +22,8 @@
     ["reason", "text"],
     ["created_at", "timestamp with time zone"],
     ["claimed_at", "timestamp with time zone"],
-    ["ended_at", "timestamp with time zone"]
+    ["ended_at", "timestamp with time zone"],
+    ["red_cause_id", "uuid"]
   ],
   "plaintext_allowed": [
     "repo",
@@ -31,7 +32,8 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "hub migration 20261226100904_workflow_run_request: a user's start or re-run of a permitted workflow (ADR-1259)"
+      "hub migration 20261226100904_workflow_run_request: a user's start or re-run of a permitted workflow (ADR-1259)",
+      "`red_cause_id` instead of a user: the hub's own re-run of a red branch (ADR-4983, 20270101035000_core_branch_repair)"
     ],
     "plaintext_allowed": [
       "the core repository and the branch a request names, which the hub keeps in the clear (ADR-1137) - names, never a",

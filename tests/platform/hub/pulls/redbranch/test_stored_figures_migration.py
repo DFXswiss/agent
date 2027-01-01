@@ -25,8 +25,10 @@ NEWEST = "20270101161500_session_unsettled"
 """The newest migration of the release before the one that brings `NAME`."""
 PENDING = (
     "20270101030300_core_branch_notice_lock_order",
+    "20270101030400_core_branch_repair_lock_order",
     "20270101030500_core_branch_lock_order",
     "20270101030518_auto_merge_files_unread",
+    "20270101035000_core_branch_repair",
     f"20270101073000_{NAME}",
     "20270101115900_merge_constraints_kept_rows_first",
     "20270101124500_ci_check_base",
@@ -41,11 +43,13 @@ PENDING = (
     "20270101180000_device_ping_turn",
     "20270101183500_pull_record_pull_no_checks",
     "20270101185500_ci_placement_task",
+    "20270101202500_step_wake_given_up_listed",
 )
 """The migrations of `develop` that release does not have; one transaction runs them in this order. Those that run
 outside a transaction come after it has ended."""
 FIRST = {
     "row_history": "LOCK TABLE hub.row_history IN ROW EXCLUSIVE MODE",
+    "task": "LOCK TABLE hub.task IN ROW EXCLUSIVE MODE",
     "core_branch_notice": "UPDATE hub.core_branch_notice SET attempts = attempts + 1 WHERE state = 'open'",
     "ci_placement": "UPDATE hub.ci_placement SET priority = priority WHERE state = 'requested'",
     "pull_record_pull": "UPDATE hub.pull_record_pull SET state = state WHERE state = 'open'",
@@ -127,6 +131,8 @@ def _released(hub_db: HubDatabase, tmp_path: Path) -> None:
         ("core_branch_notice", "core_branch_red"),
         ("ci_placement", "ci_check"),
         ("pull_record_pull", "core_repo"),
+        ("workflow_run_request", "core_repo"),
+        ("task", "core_repo"),
     ],
     ids=" then ".join,
 )
@@ -136,8 +142,9 @@ def test_the_pending_migrations_end_in_no_deadlock_with_a_running_hub(
     """A hub of the release before takes the tables in any order while the pending migrations run on its schema. Red
     before for every order but the second: the transaction of the migrations held the later table and waited for the
     earlier one, which that hub held. `row_history` is held as every write of a table with a history holds it, for
-    example the one of a new assignee of a pull request; `core_branch_notice` as the claim of a notice holds it, which
-    then reads the red phase, and `ci_placement` as the end of a check does."""
+    example the one of a new assignee of a pull request, and `task` as every change of a task holds it;
+    `core_branch_notice` as the claim of a notice holds it, which then reads the red phase, and `ci_placement` as the
+    end of a check does."""
     _released(hub_db, tmp_path)
     first = FIRST.get(tables[0], f"SELECT count(*) FROM hub.{tables[0]}")
     waiting = (
@@ -158,6 +165,30 @@ def test_the_pending_migrations_end_in_no_deadlock_with_a_running_hub(
                 assert not running.done()
                 time.sleep(0.01)
             reader.execute(f"SELECT count(*) FROM hub.{tables[1]}")
+        assert running.result(60) == (f"applied {len(migrate.load_migrations())}", 0)
+
+
+def test_the_pending_migrations_queue_for_a_vacuum(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """PostgreSQL ends an automatic vacuum only for somebody who queues for its table. Red before: the run only tried
+    again and again, so it failed beside a vacuum of more than a minute."""
+    _released(hub_db, tmp_path)
+    queued = (
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+        " AND cardinality(pg_catalog.pg_blocking_pids(pid)) > 0"
+    )
+    with (
+        hub_db.admin() as admin,
+        hub_db.connect(hub_db.owner_role) as vacuum,
+        ThreadPoolExecutor(max_workers=1) as threads,
+    ):
+        with vacuum.transaction():
+            vacuum.execute("LOCK TABLE hub.row_history IN SHARE UPDATE EXCLUSIVE MODE")
+            running = threads.submit(run_migrate, hub_db.migrate_env())
+            end = time.monotonic() + 30
+            while admin.execute(queued).fetchone() == (0,):
+                assert time.monotonic() < end
+                assert not running.done()
+                time.sleep(0.01)
         assert running.result(60) == (f"applied {len(migrate.load_migrations())}", 0)
 
 
