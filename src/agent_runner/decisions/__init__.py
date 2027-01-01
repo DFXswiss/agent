@@ -9,8 +9,10 @@ max_size_by_person}`, `context` `{interval_s, workspace_mib, transcript_mib, wai
 default models, decisions/CLI-355.md decision 9; `agent_runner.sessions.start.model_body`) and `model_guest_changes`
 `{model_id: change}` (the guest change
 a VM's golden must hold for the first program to know a model, the amendment of decision 9 of 2026-12-23; one leaf,
-the whole object, `{}` when no model needs one). The device holds no default for any of them: `require(field)`
-names the value of the last verified device state, by its dotted name (`idle.session_s`), and raises `DecisionMissing`
+the whole object, `{}` when no model needs one) and `vm_held_warn_s` (from when `agent-runner doctor` names a stopped
+VM that is held, `agent_runner.doctor.storage`; nothing else reads it).
+The device holds no default for any of them: `require(field)` names the value of the last verified device state, by its
+dotted name (`idle.session_s`), and raises `DecisionMissing`
 (`decision_missing <field>`) when the hub named none - for the whole section (`decision_missing decisions`: no device
 state yet, or one without the field from an older hub) or for one leaf. A value outside the form the hub's contract
 names (`LEAVES`) counts as none.
@@ -97,6 +99,7 @@ LEAVES: Mapping[str, Leaf] = {
     "default_models.opus": Leaf("model_id"),
     "default_models.sonnet": Leaf("model_id"),
     "model_guest_changes": Leaf("model_changes"),
+    "vm_held_warn_s": _integer(3600, 2_592_000),
 }
 """Every leaf the device reads, with the form of the contract (`contracts/api/device-state.response.json`)."""
 TOGETHER = (
@@ -105,10 +108,11 @@ TOGETHER = (
 )
 """Leaves that count only together: a size is its cores with their RAM and disk, never one of them alone; the first
 program's default models are its Opus and its Sonnet model, never one alone (decisions/CLI-355.md decision 9)."""
-READ_AT_USE = frozenset({"idle.session_s", "idle.vm_s"})
+READ_AT_USE = frozenset({"idle.session_s", "idle.vm_s", "vm_held_warn_s"})
 """The leaves every area reads at each use and none when it starts (`Config.session_idle_seconds`,
-`Config.vm_idle_seconds`), so a new value needs no restart (`reconcile.decisions_step`). The hub shortens exactly these
-while sessions wait for room (ADR-4588), and only for a runner that announces `idle.live`."""
+`Config.vm_idle_seconds`, `doctor.cli.held_after`), so a new value needs no restart (`reconcile.decisions_step`). The
+hub shortens the two idle times while sessions wait for room (ADR-4588), and only for a runner that announces
+`idle.live`."""
 _MODEL_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 """A model ID of the contract (`contracts/common.json#/$defs/model_id`)."""
 MODEL_CHANGES_MAX = 64
