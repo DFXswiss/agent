@@ -27,6 +27,8 @@ import asyncio
 import dataclasses
 import importlib
 import sys
+import threading
+import time
 from collections.abc import Iterator
 from datetime import timedelta
 from types import SimpleNamespace
@@ -38,9 +40,11 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub import features, github_access
+from agent_hub.audit.chain import AUDIT_LOCK, wait_audit_lock
 from agent_hub.automerge import hubfacts
 from agent_hub.automerge import store as automerge
 from agent_hub.automerge.conditions import Conditions, method_of
+from agent_hub.db.pool import transaction
 from agent_hub.mergepolicy import assess as merge_assess
 from agent_hub.mergepolicy import engine
 from agent_hub.mergepolicy import inputs as merge_inputs
@@ -188,7 +192,7 @@ def shown(ops: Ops) -> tuple[Any, Any] | None:
     with ops.hub.pool.connection() as connection:
         row = store.outside_of(connection, org, REPO.lower(), NUMBER)
         assert row is not None
-        hold = row.api(outside_merge.merger_of(connection, org, row))["hold"]
+        hold = row.api(holds=True)["hold"]
     return None if hold is None else (hold["reason"], hold["merged_by"])
 
 
@@ -1140,6 +1144,7 @@ def test_master_is_a_release_base_of_the_hubs_merge_outside_the_core_list() -> N
         "held:person",
         "held:stage",
         "held:asked",
+        "held:rules_release",
     }
 
 
@@ -1270,13 +1275,15 @@ def test_a_fork_or_a_protected_path_is_left_to_a_person_while_the_file_does_not_
 def test_a_build_whose_facts_do_not_read_still_names_who_can_merge(
     ops: Ops, facts: dict[str, Any], admin: bool, merger: str
 ) -> None:
-    """Red before: a time of another form is an error of its own kind, and the page of the records failed."""
+    """Red before: a time of another form is an error of its own kind, and whoever asked who can merge failed."""
     kept(ops, admin=admin)
     read(ops, READ)
     built(ops)
     whole = {**stored(guardless(), config=NO_FILE), **facts} if facts else {}
     ops.desk.execute("UPDATE hub.pull_record_pull SET merge_facts = %s, merge_failure = 'held:pr_text'", Jsonb(whole))
-    assert shown(ops) == ("pr_text", merger)
+    org = UUID(str(ops.desk.org))
+    with ops.hub.pool.connection() as connection:
+        assert outside_merge.merger_at(connection, org, REPO.lower(), NUMBER, "held:pr_text") == merger
 
 
 def test_a_hold_the_job_kept_while_github_answered_is_audited_once(
@@ -1300,6 +1307,54 @@ def test_a_hold_the_job_kept_while_github_answered_is_audited_once(
     assert build(ops) == 1
     assert marks(ops) == [(None, "held:pr_text")]
     assert holds_audited(ops) == [("pr_text", "hub")]
+
+
+@pytest.mark.parametrize("writer", ["build", "job"])
+def test_a_hold_waits_for_the_audit_lock_before_it_locks_the_row(
+    ops: Ops, answered: dict[str, Any], writer: str
+) -> None:
+    """A registration and a refused write hold the audit lock when they write the row. Before, the build and the job
+    locked the row first and then waited for the audit lock, so both waited for each other and the hold or the refusal
+    could be lost."""
+    answered["facts"] = guardless(wording=False)
+    if writer == "job":
+        ready(ops, guardless(wording=False))
+    else:
+        kept(ops)
+        read(ops, READ)
+    results: list[Any] = []
+    step = threading.Thread(target=lambda: results.append(merged(ops) if writer == "job" else build(ops)))
+    waiting = "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = %s AND NOT granted"
+    with transaction(ops.hub.pool) as registration:
+        wait_audit_lock(registration)
+        step.start()
+        deadline = time.monotonic() + 10
+        while not ops.desk.rows(waiting, AUDIT_LOCK):
+            assert time.monotonic() < deadline, "the writer never waited for the audit lock"
+            time.sleep(0.002)
+        # refused at once where the waiting writer holds the row
+        assert registration.execute("SELECT id FROM hub.pull_record_pull FOR UPDATE NOWAIT").fetchall()
+    step.join(timeout=10)
+    assert results == [{"pr_text": 1} if writer == "job" else 1]
+    assert holds_audited(ops) == [("pr_text", "hub")]
+
+
+def test_an_ask_gives_up_while_another_work_holds_the_pull_requests_queue(ops: Ops) -> None:
+    """The job holds the audit lock when it asks; the executor and a person's cancel hold the lock of the pull request
+    and then wait for the audit lock. Without a bound both waited for each other until PostgreSQL ended one of them."""
+    ready(ops)
+    results: list[Any] = []
+    job = threading.Thread(target=lambda: results.append(merged(ops)), daemon=True)
+    with transaction(ops.hub.pool) as cancel:
+        requests._lock(cancel, UUID(str(ops.desk.org)), REPO.lower(), NUMBER)
+        job.start()
+        job.join(timeout=5)
+        assert results == [{outside_merge.BUSY: 1}]  # it ended while the other work still holds the lock
+        wait_audit_lock(cancel)
+    assert asked(ops) == []
+    assert marks(ops) == [(None, None)]
+    assert holds_audited(ops) == []
+    assert merged(ops) == {"asked": 1}
 
 
 def test_a_judgement_that_fails_keeps_the_build_for_the_job(

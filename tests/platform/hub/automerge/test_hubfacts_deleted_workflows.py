@@ -131,6 +131,25 @@ def workflow(path: Any, suite: int | None, conclusion: str | None = "skipped", n
             "pull_requests": [{"number": number}]}  # fmt: skip
 
 
+def jobs_at(run: int, attempt: int = 1) -> str:
+    return f"/repos/{built.REPO}/actions/runs/{run}/attempts/{attempt}/jobs"
+
+
+def job(ident: int, run: int, conclusion: str | None = "skipped", **change: Any) -> dict[str, Any]:
+    """A job as GitHub lists it: its address names the workflow run and the job, whose ID is that of its check run (job
+    159388083975 of run 51570587480 of DFXswiss/agent, read on 2026-12-31)."""
+    address = f"https://github.com/{built.REPO}/actions/runs/{run}/job/{ident}"
+    return {"id": ident, "run_id": run, "run_attempt": 1, "name": "cancel older run", "html_url": address,
+            "status": "in_progress" if conclusion is None else "completed", "conclusion": conclusion,
+            **change}  # fmt: skip
+
+
+def written(ident: int, run: int, **change: Any) -> dict[str, Any]:
+    """A check run a workflow wrote with its token, as GitHub lists it among the jobs of the run whose suite it was
+    added to (159388167555 of run 51566923268 of DFXswiss/agent, written by the run 51570587480; ADR-2111)."""
+    return {**job(ident, run), "html_url": f"https://github.com/{built.REPO}/runs/{ident}", "steps": [], **change}
+
+
 def head(*paths: str, conclusion: str | None = "skipped", number: int = NUMBER) -> Noted:
     """A head whose light checks passed, with one run of each of `paths` whose only job has the same conclusion."""
     found, base = built.world(), f"/repos/{built.REPO}"
@@ -146,6 +165,8 @@ def head(*paths: str, conclusion: str | None = "skipped", number: int = NUMBER) 
     read.answers[f"{base}/actions/runs"] = {"workflow_runs": [workflow(PR_YML, 1, "success"), *flows]}
     read.answers[f"{base}/pulls/{NUMBER}/files"] = [dict(item) for item in FILES]
     read.answers.update({f"{base}/check-runs/{run['id']}/annotations": [] for run in runs})
+    for at, _ in enumerate(paths):
+        read.answers[jobs_at(1100 + at)] = {"total_count": 1, "jobs": [job(100 + at, 1100 + at, conclusion)]}
     read.answers[tip_at()] = {"object": {"sha": TIP}}
     read.answers[listing_at()] = [entry(name) for name in PRESENT]
     for tip in (TIP, MOVED):
@@ -196,6 +217,14 @@ def test_a_finished_head_is_not_held_by_the_deleted_cancellers(app: Rules, paths
     # one listing and one comparison for all of them, at the commit the base points to, read again at the end
     judged = [(tip_at(), None), (listing_at(), {"ref": TIP}), (compare_at(), None)]
     assert read.of_base() == [*judged, (tip_at(), None)]
+    # and the jobs of each run once, which prove its check run, though the lists of the head and of the merge commit
+    # both name the run here
+    assert of_jobs(read) == [(jobs_at(1100 + at), {"per_page": 100}) for at, _ in enumerate(paths)]
+
+
+def of_jobs(read: Noted) -> list[tuple[str, Any]]:
+    """The reads of the jobs of workflow runs."""
+    return [ask for ask in read.asked if ask[0].endswith("/jobs")]
 
 
 def test_a_head_without_such_a_run_asks_nothing_more(app: Rules) -> None:
@@ -203,6 +232,7 @@ def test_a_head_without_such_a_run_asks_nothing_more(app: Rules) -> None:
         read = head(*paths)
         assert built.build(read).facts["checks"] == "success"
         assert read.of_base() == []
+        assert of_jobs(read) == []
 
 
 def test_a_run_linked_only_to_a_stacked_pull_request_is_left_out_as_well(app: Rules) -> None:
@@ -823,16 +853,192 @@ def test_another_check_run_in_the_suite_of_a_skipped_run_is_never_hidden(
     assert facts["check_details"]["helpers"] == []
 
 
+# ------------------------------------------------------------------ a skipped check run that is no job of the run
+
+
+@pytest.mark.parametrize("release", [False, True], ids=["feature", "release"])
+def test_a_skipped_check_run_another_workflow_wrote_is_never_hidden(
+    app: Rules, monkeypatch: pytest.MonkeyPatch, release: bool
+) -> None:
+    """The suite of the deleted canceller is the only one of GitHub Actions on the head, so GitHub adds the check run a
+    workflow writes from elsewhere to it and lists it among the jobs of its run. Red before: all check runs of the
+    suite were skipped, so it was left out, and `checks` was `success`."""
+    if release:
+        monkeypatch.setattr(built, "REPO", "dfxswiss/agent")
+    read, root = head(GONE), f"/repos/{built.REPO}"
+    read.answers[f"{root}/commits/{HEAD}/check-runs"]["check_runs"].append(run_("deployed", "skipped", 100, ident=300))
+    read.answers[f"{root}/check-runs/300/annotations"] = []
+    if release:
+        as_release(read)
+    for listed in ([job(100, 1100), written(300, 1100)], [job(100, 1100)]):  # the list may be of before it was written
+        read.answers[jobs_at(1100)] = {"total_count": len(listed), "jobs": listed}
+        facts = built.build(read).facts
+        assert facts["checks"] == "failure"
+        assert checks.IGNORED not in facts
+        assert facts["check_details"]["helpers"] == []
+
+
+NO_JOBS: dict[str, Any] = {
+    "written with a token": {"jobs": [written(100, 1100)]},
+    "written beside the job": {"jobs": [job(100, 1100), written(300, 1100)]},
+    "another check run": {"jobs": [job(101, 1100)]},
+    "the address of another job": {"jobs": [job(100, 1100, html_url=job(101, 1100)["html_url"])]},
+    "the address of another run": {"jobs": [job(100, 1100, html_url=job(100, 1101)["html_url"])]},
+    "the address in another repository": {
+        "jobs": [job(100, 1100, html_url="https://github.com/o/fork/actions/runs/1100/job/100")]
+    },
+    "another host": {"jobs": [job(100, 1100, html_url="https://example.com/o/r/actions/runs/1100/job/100")]},
+    "a longer address": {"jobs": [job(100, 1100, html_url=f"{job(100, 1100)['html_url']}?x")]},
+    "no address": {"jobs": [job(100, 1100, html_url=None)]},
+    "a job of another run": {"jobs": [job(100, 1100, run_id=1101)]},
+    "a job of another attempt": {"jobs": [job(100, 1100, run_attempt=2)]},
+    "a job that failed": {"jobs": [job(100, 1100, "failure")]},
+    "a job that runs": {"jobs": [job(100, 1100, None)]},
+    "an ID out of form": {"jobs": [job(100, 1100, id="100")]},
+    "an entry out of form": {"jobs": [job(100, 1100), None]},
+    "no job": {"total_count": 0, "jobs": []},
+    "no list": {"jobs": None},
+    "no object": [],
+    "it does not read": GitHubAppError("unavailable", 502),
+    "it is not found": GitHubAppError("not_found", 404),
+}
+"""Answers for the jobs of the run 1100 that do not prove the check run 100 to be one of them."""
+
+
+@pytest.mark.parametrize("name", NO_JOBS)
+def test_a_check_run_not_proven_to_be_a_job_of_the_run_stays_a_check(app: Rules, name: str) -> None:
+    """Red before for every one of them: the jobs were not read. The answer is asked again by the next build and kept
+    once it proves the job."""
+    read, kept, path = head(GONE), KeptAnswers(), jobs_at(1100)
+    whole, read.answers[path] = read.answers[path], NO_JOBS[name]
+    for number in (1, 2):
+        facts, faults = one_pass(read, kept)
+        assert facts["checks"] == "failure"
+        assert hubfacts.UNFIT in faults
+        assert of_jobs(read) == [(path, {"per_page": 100})] * number  # one for each build, also where it fails
+    read.answers[path] = whole
+    for _ in range(2):
+        facts, faults = one_pass(read, kept)
+        assert facts["checks"] == "success"
+        assert hubfacts.UNFIT not in faults
+    assert len(of_jobs(read)) == 3  # one more for the answer that proves the job, none for the build after it
+
+
+def test_each_attempt_of_a_run_is_asked_once_however_often_the_lists_name_it() -> None:
+    """Red before: one request for each time a list named the run."""
+    read, run = head(), workflow(GONE, 9)
+    read.answers[jobs_at(2000)] = {"jobs": []}
+    assert left_out(read, run, run, {**run, "id": 2000}) == frozenset({9})
+    assert of_jobs(read) == [(jobs_at(1009), {"per_page": 100}), (jobs_at(2000), {"per_page": 100})]
+
+
+@pytest.mark.parametrize("change", [{"id": 0}, {"id": None}, {"run_attempt": 0}, {"run_attempt": None}])
+def test_a_workflow_run_without_an_id_or_attempt_in_form_proves_no_job(change: dict[str, Any]) -> None:
+    read = head()
+    assert left_out(read, {**workflow(GONE, 9), **change}) == frozenset()
+    assert of_jobs(read) == []
+
+
+def test_a_re_run_is_judged_by_the_jobs_of_its_last_attempt() -> None:
+    read, again = head(), {**workflow(GONE, 9), "run_attempt": 2}
+    read.answers[jobs_at(1009, 2)] = {"jobs": [job(11, 1009, run_attempt=2)]}
+    assert left_out(read, again) == frozenset({9})
+    assert of_jobs(read) == [(jobs_at(1009, 2), {"per_page": 100})]
+
+
+def test_the_jobs_of_a_skipped_run_are_asked_ahead_for_no_other_pull_request(app: Rules) -> None:
+    ask, light = hubfacts.Ask("one", jobs_at(1100), (("per_page", 100),)), hubfacts.Ask("one", "/repos/o/r")
+    hubfacts.learn("o/r", NUMBER, pulled(), [ask, light])
+    assert hubfacts.SHAPES["o/r"] == (light,)
+    assert hubfacts._fixed(jobs_at(1100), (("per_page", "100"),))
+    assert not hubfacts._fixed(jobs_at(1100), ())  # the read of `heavyrows`, asked of GitHub as before
+
+
+# ----------------------------------------------------------------------- a check suite that is there but out of form
+
+
+ODD_SUITES: tuple[Any, ...] = ({"id": 0}, {"id": -1}, {"id": "7"}, {"id": True}, {"id": 1.0}, {"id": 2**63}, "7", 7, [])
+
+
+@pytest.mark.parametrize("suite", ODD_SUITES, ids=repr)
+@pytest.mark.parametrize("name", ["nothing to run", "cancel / nothing to run"])
+def test_a_check_suite_out_of_form_is_no_absent_one(app: Rules, name: str, suite: Any) -> None:
+    """The exception for the skipped job of the cancellers is for a check run GitHub names no suite of. Red before: the
+    out-of-form one counted as none, so the run was left out and `checks` was `success`."""
+    read = head()
+    runs = read.answers[f"/repos/{built.REPO}/commits/{HEAD}/check-runs"]["check_runs"]
+    runs.append({**run_(name, "skipped", ident=300), "check_suite": suite})
+    read.answers[f"/repos/{built.REPO}/check-runs/300/annotations"] = []
+    facts = built.build(read).facts
+    assert (facts["checks"], facts["check_details"]["helpers"]) == ("failure", [])
+    assert read.of_base() == []
+
+
+@pytest.mark.parametrize("suite", [None, {}, {"id": None}], ids=repr)
+def test_a_check_run_github_names_no_suite_of_keeps_the_exception(app: Rules, suite: Any) -> None:
+    read = head()
+    runs = read.answers[f"/repos/{built.REPO}/commits/{HEAD}/check-runs"]["check_runs"]
+    runs.append({**run_("nothing to run", "skipped", ident=300), "check_suite": suite})
+    read.answers[f"/repos/{built.REPO}/check-runs/300/annotations"] = []
+    assert built.build(read).facts["checks"] == "success"
+
+
+@pytest.mark.parametrize("ident", [None, 0, -1, "7", 2**63])
+def test_a_run_whose_id_does_not_read_is_never_hidden_by_an_older_green_one(ident: Any) -> None:
+    """Of the App's own runs of one name, and of two workflow runs of the same second, the newest by ID decides."""
+    failed = {**hubfacts._runs_in([run_("agent/migrations", "failure", ident=ident)])[0], checks.OWN: True}
+    green = {**hubfacts._runs_in([run_("agent/migrations", ident=9)])[0], checks.OWN: True}
+    assert failed["id"] is None
+    for runs in ([failed, green], [green, failed]):
+        assert checks.with_own_run("agent/migrations", runs, [])[0]["state"] == "failure"
+        assert not asyncio.run(hubfacts._own_success(head(), built.REPO, HEAD, "agent/migrations", runs))
+    other = [{**failed, "conclusion": "success"}, {**green, "conclusion": "failure"}]  # nor does it hide a known one
+    assert checks.with_own_run("agent/migrations", other, [])[0]["state"] == "failure"
+    read = head()
+    flows = [{**workflow(PR_YML, 1, "failure"), "id": ident}, workflow(PR_YML, 1, "success")]
+    read.answers[f"/repos/{built.REPO}/actions/runs"] = {"workflow_runs": flows}
+    listed = asyncio.run(hubfacts.workflow_runs(read, built.REPO, HEAD, NUMBER))
+    assert checks.workflows_state((PR_YML,), listed) == "failure"
+
+
+@pytest.mark.parametrize("turn", [1, -1], ids=["as listed", "turned"])
+@pytest.mark.parametrize(
+    ("first", "second", "state"),
+    [
+        (("failure", 5), (None, None), "failure"),
+        (("failure", 5), ("success", None), "failure"),
+        (("success", 5), (None, None), "pending"),
+        (("failure", None), ("success", None), "failure"),
+        ((None, None), ("success", None), "pending"),
+        (("success", 5), ("success", None), "success"),
+    ],
+)
+def test_the_worst_of_two_workflow_runs_no_order_tells_apart_decides(
+    first: tuple[str | None, int | None], second: tuple[str | None, int | None], state: str, turn: int
+) -> None:
+    """Two runs of one workflow in the same second, one of them or both without an ID: none replaces the other."""
+    read = head()
+    flows = [{**workflow(PR_YML, 1, conclusion), "id": ident} for conclusion, ident in (first, second)]
+    read.answers[f"/repos/{built.REPO}/actions/runs"] = {"workflow_runs": flows[::turn]}
+    listed = asyncio.run(hubfacts.workflow_runs(read, built.REPO, HEAD, NUMBER))
+    assert checks.workflows_state((PR_YML,), listed) == state
+
+
 def test_a_budget_that_holds_the_reader_holds_the_build(app: Rules) -> None:
-    read = head(GONE)
-    fails(listing_at, "rate_limited", 403)(read)
-    with pytest.raises(GitHubAppError, match="rate_limited"):
-        built.build(read)
+    paths: list[Callable[[], str]] = [listing_at, lambda: jobs_at(1100)]
+    for path in paths:
+        read = head(GONE)
+        fails(path, "rate_limited", 403)(read)
+        with pytest.raises(GitHubAppError, match="rate_limited"):
+            built.build(read)
 
 
 def left_out(read: Noted, *flows: dict[str, Any], **change: Any) -> frozenset[int]:
-    """`_left_out` of these workflow runs as the build reads them, each suite with one skipped check run."""
+    """`_left_out` of these workflow runs as the build reads them, each suite with one skipped check run, which is the
+    one job of its run where `read` does not say otherwise."""
     read.answers[f"/repos/{built.REPO}/actions/runs"] = {"workflow_runs": list(flows)}
+    for one in flows:
+        read.answers.setdefault(jobs_at(one["id"]), {"jobs": [job(11, one["id"])]})
 
     async def trusted(_ref: str) -> dict[str, Any]:
         return {"lifecycle": LIFECYCLE}
@@ -1033,6 +1239,8 @@ OLDER = State(
     flows=[DONE, flow(1, "completed", 4, conclusion="skipped", suite=730, run_id=930, path=GONE)],
 )
 """A finished head of a branch that still has the canceller."""
+CANCELLED_JOBS = f"/repos/{requests.REPO}/actions/runs/930/attempts/1/jobs"
+"""The jobs of its run: the hub's own rows, which answer the lists of the head here, hold no address of a check run."""
 CLEAN = {
     "review1_on_head": True,
     "review1_result": "no_defect",
@@ -1050,6 +1258,8 @@ def base_has(lane: Lane, tip: str, *names: str) -> None:
     world.answers[f"{root}/compare/{tip}...{requests.HEAD}"] = world.answers[requests.COMPARE]
     config = guard_config.CONFIG_PATH
     world.files[(config, requests.BASE)] = world.files[(config, "main")]
+    address = f"https://github.com/{requests.REPO}/actions/runs/930/job/30"
+    world.answers[CANCELLED_JOBS] = {"jobs": [job(30, 930, html_url=address)]}
 
 
 def held_lane(stored: Desk, monkeypatch: pytest.MonkeyPatch, *, current: bool) -> Lane:
@@ -1091,8 +1301,22 @@ def test_the_push_that_deletes_the_workflow_makes_the_held_pull_request_due_at_o
     lane = held_lane(stored, monkeypatch, current=True)
     assert handoff.Read(Key.pull(stored.repo, requests.NUMBER), "base_moved") in deleted(lane)
     assert due(lane) == [requests.NUMBER]
+    lane.github.spent()
     assert lane.build() > 0
     assert lane.kept()[0]["checks"] == "success"
+    assert lane.github.spent().count(CANCELLED_JOBS) == 1
+
+
+def test_a_check_run_written_into_the_suite_holds_a_head_the_hub_s_rows_answer(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: the rows show a skipped check run of the suite and nothing that tells it from a job."""
+    lane = held_lane(stored, monkeypatch, current=True)
+    deleted(lane)
+    address = f"https://github.com/{requests.REPO}/runs/30"
+    lane.github.world.answers[CANCELLED_JOBS] = {"jobs": [job(30, 930, html_url=address)]}
+    assert lane.build() > 0
+    assert lane.kept()[0]["checks"] == "failure"
 
 
 @pytest.mark.parametrize("answer", [{"status": "ahead", "files": []}, None], ids=["incomplete", "404"])

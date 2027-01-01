@@ -55,7 +55,6 @@ from tests.platform.hub.capacity.test_run_placement import placed as run_placed
 from tests.platform.hub.capacity.test_work_start import PATH, waits
 from tests.platform.hub.capacity.test_work_start_disk import M6_WITH_POOL, MINI_FULL, rollout, sized
 from tests.platform.hub.capacity.test_work_start_placed import CANCEL, REPORT, announced
-from tests.platform.hub.capacity.test_work_start_room_elsewhere import started_run
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World, new_id
@@ -350,29 +349,23 @@ def test_a_start_of_a_session_that_ended_is_closed_without_the_lock(scene: Moves
         assert found.post().json() == {"state": "closed"}
 
 
-@pytest.mark.parametrize("state", ["suspended", "vm_assigning"])
+@pytest.mark.parametrize("lock", ["free", "held"])
+@pytest.mark.parametrize(
+    "state", ["requested", "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "suspended"]
+)
 @pytest.mark.parametrize("kind", ["work", "placed"])
-def test_a_suspended_session_keeps_its_waiting_test_vm_without_the_lock(scene: Moves, kind: str, state: str) -> None:
-    """The rule of the judged path (`starts.over`) holds for a request that leaves its judgement to the worker, and for
-    the worker: while a `test.run` of the session runs its start waits and is granted, whatever the session's state."""
+def test_a_new_start_waits_for_no_late_report_of_its_session(scene: Moves, kind: str, state: str, lock: str) -> None:
+    """The refusals of production on 2026-12-31: the session works and asks for its first VM, while the hub still holds
+    it as starting or suspended, because the reports of its device come late. The start is judged and granted all the
+    same, in its request and by the worker."""
     found = start(scene, kind)
-    started_run(scene, found.session)
     scene.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, found.session)
-    with held(scene):
-        assert found.post().json() == LEFT
-    later.wait()
-    assert found.row("target IS NOT NULL, closed_at") == (True, None)
+    if lock == "held":
+        with held(scene):
+            assert found.post().json() == LEFT
+        later.wait()
+        assert found.row("target IS NOT NULL, closed_at") == (True, None)
     assert found.post().json()["state"] == GRANTED[kind]
-
-
-@pytest.mark.parametrize("kind", ["work", "placed"])
-def test_a_suspended_session_whose_test_run_ended_is_closed_without_the_lock(scene: Moves, kind: str) -> None:
-    found = start(scene, kind)
-    started_run(scene, found.session, state="succeeded")
-    scene.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", found.session)
-    with held(scene):
-        assert found.post().json() == {"state": "closed"}
-    assert scene.desk.rows("SELECT count(*) FROM hub.work_start") == [(0,)]
 
 
 def test_the_checks_of_a_judged_request_hold_without_the_lock(scene: Moves) -> None:

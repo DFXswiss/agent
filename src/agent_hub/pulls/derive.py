@@ -79,7 +79,8 @@ class CheckRow(NamedTuple):
     conclusion: str | None
 
 
-def _superseded(row: CheckRow, other: CheckRow) -> bool:
+def superseded_by(row: CheckRow, other: CheckRow) -> bool:
+    """Whether `other` is a newer run of the check `row`, which then counts no more (module docstring)."""
     return (
         row.kind == other.kind == "check_run"
         and row.name == other.name
@@ -89,6 +90,12 @@ def _superseded(row: CheckRow, other: CheckRow) -> bool:
     )
 
 
+def newest(rows: Iterable[CheckRow]) -> list[CheckRow]:
+    """Every one of the `rows` but a run a newer run of its name among them supersedes."""
+    found = list(rows)
+    return [row for row in found if not any(superseded_by(row, other) for other in found)]
+
+
 def counted_results(rows: Iterable[CheckRow], answer: Iterable[CheckRow] = ()) -> list[str | None]:
     """The results of the rows of one head that count in the rollup: every row but a run a newer run of its name
     supersedes (module docstring). The checks of GitHub's `answer` count beside the rows: GitHub has left out itself
@@ -96,8 +103,8 @@ def counted_results(rows: Iterable[CheckRow], answer: Iterable[CheckRow] = ()) -
     found, named = list(rows), list(answer)
     both = [*named, *found]
     return [
-        *(row.conclusion for row in named if not any(_superseded(row, other) for other in found)),
-        *(row.conclusion for row in found if not any(_superseded(row, other) for other in both)),
+        *(row.conclusion for row in named if not any(superseded_by(row, other) for other in found)),
+        *(row.conclusion for row in found if not any(superseded_by(row, other) for other in both)),
     ]
 
 

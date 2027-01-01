@@ -91,9 +91,13 @@ This holds for every kind of start, since the cause is the same; each of them re
 key.
 
 The test VM of a `test.run` on the session's own device has the kind `work` while `placed_test_runs` is off. Its running
-operation keeps the task from a move (`marks.busy`), so it waits for that device alone. A session suspended for being
-idle meanwhile, or resuming, keeps the ticket (`_live`), as a placed run is kept (`runplace.SESSION_ENDED`): the runner
-goes on with the run, and ending the ticket failed it with "The central VM request ended." (production 2026-12-26).
+operation keeps the task from a move (`marks.busy`), so it waits for that device alone.
+
+Only the end of its session or task ends a start before its time (`over`), whatever else the hub holds of the session: a
+device asks only for a session it runs, and its reports of that session come later than its request, by more than half
+an hour in production on 2026-12-31. Until then the hub reads a session that works as starting or suspended, and ending
+the ticket for it refused every work VM with "The central VM request ended.". A session suspended for being idle keeps
+its waiting start as well, as it keeps a placed run.
 
 Several grants per device (ML-15 of docs/platform/runner-host-inventory.md, defect b): a device whose free room the hub
 knows - it reports its measured disk (`disk.CONTAINER_FREE`, DISK-MEASURED.md) and its free RAM (`memory_free_mib`),
@@ -1127,11 +1131,6 @@ def _beside(
     return room.covers(capacity, reserved, need, room.booked_many(db, [device], now)[device])
 
 
-LIVE = ("working", "idle", "prompt_delivering", "resuming")
-"""The session states in which a work start of the session is judged; in any other the ticket is closed, except that of
-a test VM while its session has not ended (`_live`)."""
-
-
 class Held(Exception):
     """Another transaction holds the placement lock or a row this start needs (its task, its session, its ticket):
     nothing is decided, the caller's savepoint is rolled back, and the start is judged later
@@ -1284,14 +1283,10 @@ def first(
     return int(row[0]), row
 
 
-def over(db: room.Connection, device: UUID, req: Request, *, task_id: UUID, state: str, task_state: str) -> bool:
-    """Whether the session or its task ended for a start of this kind, so its ticket is closed; a suspended session
-    keeps its run and its waiting test VM (`_live`)."""
-    return (
-        task_state == "closed"
-        or (req.kind == "work" and not _live(db, device, req, task_id, state))
-        or (req.kind == "run" and state in runplace.SESSION_ENDED)
-    )
+def over(kind: str, *, state: str, task_state: str) -> bool:
+    """Whether the session or its task ended for a start of this kind, so its ticket is closed. No other state of the
+    session closes it, because the hub may hold an old one (module docstring); a CI check needs its task alone."""
+    return task_state == "closed" or (kind != "ci" and state in runplace.SESSION_ENDED)
 
 
 def _none_opens(db: room.Connection, key: tuple[Any, ...]) -> None:
@@ -1526,8 +1521,8 @@ as literals so the partial index of the running operations of a task (`operation
 
 def _test_running(db: room.Connection, device: UUID, req: Request, task_id: UUID) -> bool:
     """A start of the kind `work` may be the test VM of a `test.run` on the session's own device, which the one-core
-    rule does not cap and which a suspended session keeps (module docstring). Read only for a start above the cap or of
-    a session outside `LIVE`; every other start runs no statement more."""
+    rule does not cap (module docstring). Read only for a start above the cap; every other start runs no statement
+    more."""
     return db.execute(TEST_RUNNING, (task_id, req.session_id, device)).fetchone() is not None
 
 
@@ -1546,14 +1541,6 @@ def _exempt(db: room.Connection, device: UUID, req: Request, task_id: UUID) -> b
     if req.scope is not None and req.scope != TEST_VM_SCOPE:
         return False
     return _test_running(db, device, req, task_id)
-
-
-def _live(db: room.Connection, device: UUID, req: Request, task_id: UUID, state: str) -> bool:
-    """Whether a start of the kind `work` of a session in `state` is judged: in the states of `LIVE`, and in every other
-    state but an ended one (`runplace.SESSION_ENDED`) while a `test.run` of the asking device runs (`_test_running`):
-    a session suspended for being idle, or resuming, keeps its waiting test VM as it keeps a placed run. Outside `LIVE`
-    each check of a request reads `TEST_RUNNING` once, at most three times in a request."""
-    return state in LIVE or (state not in runplace.SESSION_ENDED and _test_running(db, device, req, task_id))
 
 
 def _owner(db: room.Connection, device: UUID, req: Request) -> tuple[UUID, str | None]:
@@ -1739,7 +1726,7 @@ def _unjudged_locked(
     judged after all."""
     _task, session = _lock_owner(db, device, req, task_id)
     _task_id, state, task_state, _depth, _moved, held = session
-    if task_state == "closed" or (req.kind == "work" and not _live(db, device, req, task_id, state)):
+    if over(req.kind, state=state, task_state=task_state):
         return close_ended(db, key, now)
     if vm_class is None or vm_class not in CLASSES or req.cpus not in CLASSES[vm_class].cpus:
         raise HubError("request_invalid")
@@ -1841,7 +1828,7 @@ def _unjudged_run(  # noqa: PLR0911 - a new, due, ended, answered and held ticke
         with db.transaction():
             task, session = _lock_owner(db, device, req, task_id)
             _task_id, state, task_state, _depth, _moved, _held = session
-            if state in runplace.SESSION_ENDED or task_state == "closed":
+            if over(req.kind, state=state, task_state=task_state):
                 return close_ended(db, key, now, operation=req.operation_id, items=req.vault)
             try:
                 return _dispatch_run(db, device, req, now, online, task=task, key=key, judge=False)
@@ -1990,7 +1977,7 @@ def _under_lock(
     """The judgement of `dispatch` under the placement lock; `Held` when a row of the start is held."""
     task, session = _lock_owner(db, device, req, task_id)
     _task_id, state, task_state, _depth, _moved, _held = session
-    if over(db, device, req, task_id=task_id, state=state, task_state=task_state):
+    if over(req.kind, state=state, task_state=task_state):
         return _close(db, key, now, operation=req.operation_id, items=req.vault)
     if placed:
         # the session's device is one candidate among the others: no `stay()`, no move of the task, a subagent's start
