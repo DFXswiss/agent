@@ -22,10 +22,11 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    transaction that holds its scope head, so no item may wait for a lock - the audit lock above all, which the writers
    of every other scope hold - while the push holds a head. A part that holds events and items therefore takes the
    heads last (rule 2a), and the push ends a transaction where an event meets an item that cannot stand before them.
-   What a device reports of its operations and sessions - events, steps, transitions, audit rows - alternates all the
-   time and shares a part (`JOINING_KINDS`, `REPORTS`, at most `REPORTS_MOST` of these): a part for each change of the
-   kind stored a few items a push, and a busy device fell minutes behind. Each part is a small push of its own, in
-   request order: it holds the device's stream row, claims its work VMs, stores its events, runs its items and
+   What a device reports of its operations and sessions - events, steps, transitions, audit rows, instructions of
+   children on another device (`child_prompt`) - alternates all the time and shares a part (`JOINING_KINDS`,
+   `REPORTS`, at most `REPORTS_MOST` of these): a part for each change of the kind stored a few items a push, and a
+   busy device fell minutes behind. Each part is a small push of its own, in request order: it holds the device's
+   stream row, claims its work VMs, stores its events, runs its items and
    writes its receipts and the stream position, and commits all of that together. So an event is stored exactly when
    its receipt is (a second push of the device finds both, whatever it carries), and nothing behind the item a push
    ends at is stored. The route runs at most `PARTS` parts a push, then answers what they stored: `acked_through` =
@@ -532,9 +533,11 @@ PARTS = 4
 """The most parts one push runs (rule 2). A part costs about ten statements, so the time of a push that alternates
 between events and items that may wait stays bounded; what is left comes with the runner's next push. Eight parts took
 up to 130.3 ms in an idle test VM, over the 100 ms of a request."""
-REPORTS = frozenset({"audit", "operation_transition", "session_transition"})
-"""The items that write audit rows and share a part with events all the same (rule 2a): the part takes the audit lock
-before the first of them and the scope heads last."""
+REPORTS = frozenset({"audit", "child_prompt", "operation_transition", "session_transition"})
+"""The items that lock rows behind the audit lock and share a part with events all the same (rule 2a): the part takes
+that lock before the first of them and the scope heads last. A `child_prompt` locks the instruction's row, which the
+next attempt of a refused child writes behind the audit lock as well (`agent_hub.sessions.child_retry`), and a routed
+one the child's task and session."""
 REPORTS_MOST = 16
 """The most `REPORTS` of a part with events: the part holds the audit lock, which is one for the whole hub, for their
 statements."""
@@ -749,15 +752,15 @@ def _leave_rows(item: ItemContext) -> None:
         item.push.batches.setdefault(write, []).extend(rows)
 
 
-FREE_KINDS = frozenset({"event", "metrics", "runtime", "usage"}) | REPORTS
+FREE_KINDS = frozenset({"event", "job_memory", "metrics", "runtime", "usage"}) | REPORTS
 """The kinds that may share a part with an event (`_free`)."""
 
 
 def _free(push: PushContext, item: RawItem, body: object) -> bool:
     """The item may share its part with events (rule 2a). It takes no lock other writers wait for before the end of the
-    part - a `metrics` item, a `runtime` item that runs no statement (`PushContext.quiet`) and a `usage` item that
-    books no charge and no cost of a device's key - or only locks behind the audit lock, which the part takes before
-    the first of them (`REPORTS`)."""
+    part - a `metrics` item, a `job_memory` item (it adds a row of the pushing device alone), a `runtime` item that
+    runs no statement (`PushContext.quiet`) and a `usage` item that books no charge and no cost of a device's key - or
+    only locks behind the audit lock, which the part takes before the first of them (`REPORTS`)."""
     if item.item_kind not in FREE_KINDS:
         return False
     if isinstance(body, Unparsed):  # refused in its place, by nothing but its rejection

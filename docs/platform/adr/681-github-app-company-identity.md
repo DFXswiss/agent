@@ -162,7 +162,7 @@ both):
   expire;
 - the installation of the repository's owner from the record's `installations`, else `GET /repos/{repo}/installation`;
   a repository the App is not installed on is `repo_not_accessible` with the next step "install the App on the
-  repository";
+  repository", and only GitHub's `404` of that lookup says so, also after a refused token (amendment of 2026-12-31);
 - every client of the record keeps the rate gate of its installation (`installation:<id>`, HOT-52);
 - the identity check of ADR-078 section 4 is `GET /app` with the JWT naming the record's `app_id` (instead of `GET
   /user`), once per record version.
