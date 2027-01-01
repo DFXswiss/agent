@@ -141,6 +141,12 @@ def _made_for(identity: Identity, made_for: str | None, at: datetime) -> tuple[s
     return "newer", identity.updated_at
 
 
+def _version(key: str, made_for: str | None) -> str | None:
+    """The record version a limit under `key` was made for; None under the key of an own subscription, where the column
+    `identity` of a block names the record and no version (`limits._LIMITED`)."""
+    return None if key.startswith(limits.OWN) else made_for
+
+
 def end_of(
     identity: Identity,
     key: str,
@@ -161,7 +167,7 @@ def end_of(
     (`updated_at`), so it wins over every end after that write; an end at or before it may have come first and is
     named instead. A limit made for a version the record does not hold (`_made_for`: `other`) does not hold whatever
     else happened: `other_version` without a time."""
-    kind, at, until, ended_at, ended_by, made_for = row[1], row[2], row[3], row[4], row[5], row[8]
+    kind, at, until, ended_at, ended_by, made_for = row[1], row[2], row[3], row[4], row[5], _version(key, row[8])
     stands, written = _made_for(identity, made_for, at)
     if stands == "other":
         return {"cause": OTHER_VERSION, "at": None}
@@ -189,7 +195,7 @@ def _item(identity: Identity, row: tuple[Any, ...], now: datetime, readable: boo
         "status": status,
         "model": model,
         "reason": reason,
-        "identity": made_for,
+        "identity": _version(key, made_for),
         "until": None if until is None else format_time(until),
         "session_id": None if session is None else str(session),
         "task_id": None if task is None else str(task),

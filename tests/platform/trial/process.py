@@ -238,7 +238,7 @@ class HubProcess:
         self.leads = github.leads = leads
         self.audit_lock = AuditLock(timing.statement_done)
         self.statements, self.calls, self.builds = Statements(), Calls(), Builds()
-        driver.on_death = self.restart
+        driver.on_death, driver.on_pass = self.restart, self.builds.passed
         self.notes = Notes(clock)
         self.published = publish.MemoryPublisher()
         self.restarts = 0

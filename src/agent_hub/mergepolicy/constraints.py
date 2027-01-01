@@ -37,11 +37,13 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
     constraints, in the form of the publication, in the signed header field `ref` (`mc1:` and the SHA-256 of their
     canonical JSON, 04-crypto.md section 1), which the hub verified with the event and stores in the clear
     (`hub.event.ref`). The hub sets the row of such an event only for a publication with exactly that digest; any
-    other one sets nothing and is `409 conflict` `constraints_mismatch`. An event without the digest is one of a client
-    from before it: a person's own one is set as the person publishes it. An agent's one is not taken any more
+    other one sets nothing, disputes nothing and is `409 conflict` `constraints_not_of_event`: the author, or their
+    agent, publishes the constraints of the saved settings. An event without the digest is one of a client from
+    before it: a person's own one is set as the person publishes it. An agent's one is not taken any more
     (`409 client_outdated` at `POST /v1/events`, `agent_hub.events.store` check 6b, so the event selected before and
-    its kept row stay); one stored before sets nothing (`not_settings_author`) - the person saves the settings again
-    with a current client, and a row kept for such an event before stays as it is;
+    its kept row stay); one stored before sets nothing (`settings_event_unbound`) - the person, or their agent with
+    full access, saves the settings again with a current client, and a row kept for such an event before stays as
+    it is;
   - the same rule holds at any later time, without a new settings event: the author, or their agent, publishes the
     newest event again to repair a publication that was lost or refused;
   - the same constraints again change nothing; other constraints for the same event, from anyone, dispute the row
@@ -141,6 +143,13 @@ MAX_PATTERNS = 100
 STALE = "settings_stale"
 MISMATCH = "constraints_mismatch"
 NOT_AUTHOR = "not_settings_author"
+NOT_OF_EVENT = "constraints_not_of_event"
+"""A publication with other constraints than the digest its settings event names: nothing is kept and nothing is
+disputed, and the publication with the constraints of the saved settings is taken (`MISMATCH` is a dispute, which
+only a new settings event ends)."""
+UNBOUND = "settings_event_unbound"
+"""A publication for an agent's settings event that names no digest of its constraints: nobody sets its row, whoever
+asks, and the settings saved again by a current client are published (`NOT_AUTHOR` is the event of somebody else)."""
 CRITERIA = "merge_criteria"
 PROTECTED = "branch_protected"
 VERDICTS = "merge_verdicts_unread"
@@ -463,11 +472,11 @@ def publish(
         raise HubError("conflict", detail={"reason": NOT_AUTHOR})
     if found.bound is None:
         if found.author_kind == "agent":
-            # an agent's event that names no digest of its constraints sets nothing: the person saves again
-            raise HubError("conflict", detail={"reason": NOT_AUTHOR})
+            # an agent's event that names no digest of its constraints sets nothing: the settings are saved again
+            raise HubError("conflict", detail={"reason": UNBOUND})
     elif found.bound != reference(constraints):
-        # not the constraints the event was signed with: nothing is set for it
-        raise HubError("conflict", detail={"reason": MISMATCH})
+        # not the constraints the event was signed with: nothing is set for it, and nothing is disputed
+        raise HubError("conflict", detail={"reason": NOT_OF_EVENT})
     # the audit lock before the row of the stored state, which the write below takes (its trigger): a transaction that
     # takes a settings event holds the audit lock when its own trigger asks for that row, so the other order would close
     # a circle
