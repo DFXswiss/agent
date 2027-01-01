@@ -159,33 +159,38 @@ def run(github_id: int, conclusion: str | None, workflow: str = "", name: str = 
 
 
 @pytest.mark.parametrize(
-    ("ci", "rows", "newest"),
+    ("ci", "rows", "newer"),
     [
-        # a failed run and its re-run that passed; the highest run counts where several supersede it
-        ("failure", [run(1, "failure", "CI"), run(9, "success")], 9),
-        ("pending", [run(1, None, "CI"), run(9, "success")], 9),
-        ("failure", [run(1, "failure"), run(8, "success", "CI"), run(9, "success", "Nightly")], 9),
-        ("failure", [run(1, "failure", "CI"), run(9, "success"), run(10, "success", "Nightly")], 9),
-        # two failures, each superseded; and one of them superseded by none
-        ("failure", [run(1, "failure", "CI"), run(3, "failure", "Nightly"), run(9, "success")], 9),
-        ("failure", [run(1, "failure", "CI"), run(9, "success"), run(2, "failure", name="lint")], None),
+        # a failed run and its re-run that passed; each run counts where several supersede it
+        ("failure", [run(1, "failure", "CI"), run(9, "success")], {9}),
+        ("pending", [run(1, None, "CI"), run(9, "success")], {9}),
+        ("failure", [run(1, "failure"), run(8, "success", "CI"), run(9, "success", "Nightly")], {8, 9}),
+        ("failure", [run(1, "failure", "CI"), run(9, "success"), run(10, "success", "Nightly")], {9}),
+        # two failures, each superseded, of one name and of two; and one of them superseded by none
+        ("failure", [run(1, "failure", "CI"), run(3, "failure", "Nightly"), run(9, "success")], {9}),
+        (
+            "failure",
+            [run(1, "failure", "CI"), run(8, "success"), run(2, "failure", name="a"), run(9, "success", "CI", "a")],
+            {8, 9},
+        ),
+        ("failure", [run(1, "failure", "CI"), run(9, "success"), run(2, "failure", name="lint")], set()),
         # a re-run that failed gives the red CI itself
-        ("failure", [run(1, "success", "CI"), run(9, "failure")], None),
-        ("failure", [run(1, "failure", "CI"), run(9, "failure")], None),
+        ("failure", [run(1, "success", "CI"), run(9, "failure")], set()),
+        ("failure", [run(1, "failure", "CI"), run(9, "failure")], set()),
         # runs of one name in two named workflows supersede each other never, nor does one that contradicts itself
-        ("failure", [run(1, "failure", "CI"), run(9, "success", "Nightly")], None),
-        ("failure", [run(1, "failure", derive.apart(1)), run(9, "success")], None),
+        ("failure", [run(1, "failure", "CI"), run(9, "success", "Nightly")], set()),
+        ("failure", [run(1, "failure", derive.apart(1)), run(9, "success")], set()),
         # no row gives the state (`Stored.miscounted`)
-        ("failure", [run(1, None, "CI"), run(9, "success")], None),
-        ("failure", [], None),
+        ("failure", [run(1, None, "CI"), run(9, "success")], set()),
+        ("failure", [], set()),
     ],
 )
-def test_the_newest_run_that_supersedes_what_stands_behind_the_ci(
-    ci: str, rows: list[derive.CheckRow], newest: int | None
+def test_the_runs_that_supersede_what_stands_behind_the_ci(
+    ci: str, rows: list[derive.CheckRow], newer: set[int]
 ) -> None:
     """Review 2 of #4599: the order of the rows says nothing."""
-    assert derive.newest_superseding(ci, rows) == newest
-    assert derive.newest_superseding(ci, rows[::-1]) == newest
+    assert derive.superseding(ci, rows) == newer
+    assert derive.superseding(ci, rows[::-1]) == newer
 
 
 def test_the_status_of_a_heavy_check_is_no_check() -> None:

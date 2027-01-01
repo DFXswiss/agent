@@ -8,7 +8,7 @@ slots of the newest `CK` epoch for devices the verified logs entitle to it; for 
 of every epoch the actor opens, for the admins of the verified log and their agents and never for a device (ADR-1892,
 KM-35), so an admin added later reads the organization's subscriptions and its KAS login. Recipient keys come from the
 verified log, never from the hub. The wraps go out one `POST /v1/wraps` after another, at most
-`WRAPS_PER_REQUEST` each, so the hub answers each within 100 ms (ADR-1191); nothing is sent when nothing is left.
+`WRAPS_PER_REQUEST` each, so the hub answers each within its maximum (ADR-1191); nothing is sent when nothing is left.
 
 `--trust "<org name>"` (ADR-082 section 9.1 as amended, `trust.org_trust`): first the person's explicit confirmation of
 the org, by its exact verified name - the `trust` entry, only while the org waits for it because the agent that joined

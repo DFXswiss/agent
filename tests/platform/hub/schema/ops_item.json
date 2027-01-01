@@ -1,0 +1,26 @@
+{
+  "columns": [
+    ["key", "text"],
+    ["kind", "text"],
+    ["ref", "text"],
+    ["name", "text"],
+    ["state", "text"],
+    ["colour", "text"],
+    ["value", "jsonb"],
+    ["measured_at", "timestamp with time zone"],
+    ["stale_at", "timestamp with time zone"],
+    ["changed_at", "timestamp with time zone"],
+    ["rank", "smallint"]
+  ],
+  "primary_key": ["key"],
+  "closed": [
+    ["colour", ["green", "yellow", "red", "grey"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the state of every item of the operations page, stored by the jobs ops.collect, ops.sources, ops.alerts and ops.log_access",
+      "(KONZEPT E-101, ADR-4753, migration 20261231113500_ops_item)"
+    ]
+  }
+}

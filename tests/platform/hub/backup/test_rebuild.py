@@ -238,7 +238,7 @@ def test_a_held_lock_makes_the_rebuild_give_up(
     estate: Estate, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # a short wait of the test's own: the held lock ends the rebuild's LOCK TABLE after 50 ms, within the statement
-    # budget of 100 ms, so the run proves the give-up and waits no longer than it must
+    # budget, so the run proves the give-up and waits no longer than it must
     monkeypatch.setattr(rebuild, "LOCK_TIMEOUT_MS", 50)
     with migrated_db.connect(migrated_db.writer_role) as holder:
         holder.execute("LOCK TABLE hub.task IN ROW EXCLUSIVE MODE")

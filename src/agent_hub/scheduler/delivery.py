@@ -276,7 +276,7 @@ STATE = State()
 def _pending(connection: Connection, mains: Mapping[str, Sequence[str]]) -> dict[str, datetime]:
     """When the hub received the oldest undelivered prompt of each main session of `mains` (sessions by device); a
     session without one is missing. Read per device, as `GET /v1/device/state` reads it, so each statement stays within
-    100 ms (ADR-1191) however many devices are connected."""
+    its maximum (ADR-1191) however many devices are connected."""
     from agent_hub.sessions import prompts  # noqa: PLC0415 - the sessions area imports the scheduler
 
     return {

@@ -1,5 +1,5 @@
 """E-87 / ADR-1191 for `GET /v1/platform/github-capacity/breakdown` over 24 hours with the top 25 (ADR-1914 addendum):
-every single request holds the bound of 100 ms at a volume above production's.
+every single request holds the maximum at a volume above production's.
 
 The tables the route reads are seeded and quieted first at the volume of `github_capacity_volume`:
 `hub.github_call_hour` (`BUDGETS` budgets with `LABELS` callers, endpoints and outcomes in each of `CALL_HOURS` hours),
@@ -69,4 +69,4 @@ def test_every_request_of_the_breakdown_holds_the_bound(
     volume.figures(f"GET {BREAKDOWN}", hub_time.seconds)
     assert len(hub_time.seconds) == volume.RUNS
     over = volume.over(hub_time.seconds)
-    assert not over, f"GET {BREAKDOWN}: {len(over)} requests over 100 ms: {over}"
+    assert not over, f"GET {BREAKDOWN}: {len(over)} requests over the maximum: {over}"

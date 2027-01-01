@@ -505,6 +505,60 @@ def test_an_adoption_waits_so_a_late_creator_keeps_its_link(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_an_undecided_find_is_registered_as_created_once_the_other_session_is_excluded(rig: Rig) -> None:
+    """Review 2 of #4875: session 1 found its own creation again after a lost answer while another session ran for the
+    same head. Its link and its involvement wait for the decision and say created once the other session is excluded;
+    undecided for longer than `ADOPTED_WAIT_S`, they say adopted as before."""
+    from psycopg.types.json import Jsonb  # noqa: PLC0415
+
+    async def undecided(env: Any, op_id: str, n: int) -> None:
+        """Make `op_id` an undecided find, with the operation `n` of another session running for the same head. That one
+        has no organization here, so no round registers it."""
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.operation SET result = result || %s WHERE id = %s",
+                (Jsonb({"undecided_at": NOW.isoformat()}), op_id),
+            )
+            await conn.execute(
+                "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params, created_at,"
+                " updated_at) SELECT %s, %s, task_id, wg_id, type, 'executing', params, %s, %s"
+                " FROM runner.operation WHERE id = %s",
+                (f"01930007-0000-7000-8000-{n:012d}", session_id(2), NOW, NOW, op_id),
+            )
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        mine = await succeeded_pull(env, existing=True, age_s=60.0)
+        late = await succeeded_pull(env, 2, repo="Owner/Late", existing=True)  # past the wait
+        await undecided(env, mine, 3)
+        await undecided(env, late, 4)
+        assert await prlinks.round(ck.contexts) == 1
+        assert await involvement.round(ck.contexts) == 1
+        assert {key: sent["role"] for key, sent in ck.store.involved.items()} == {late: "adopted"}
+        async with env.pool.connection() as conn:  # the other session ends: it only found the pull request open
+            await conn.execute(
+                "UPDATE runner.operation SET state = 'succeeded', result = %s WHERE id = %s",
+                (Jsonb({"number": 7, "id": 1, "existing": True}), f"01930007-0000-7000-8000-{3:012d}"),
+            )
+        assert await prlinks.round(ck.contexts) == 1
+        assert any("pr_link_creations_decided count=1" in line for line in ck.lines)
+        assert await involvement.round(ck.contexts) == 1
+        assert ck.store.involved[mine]["role"] == "created"
+        wk = scope_key("wg", WG, 1)
+        opened = {}
+        for repo in ("owner/repo", "owner/late"):
+            tag = crypto.pr_link_tag(crypto.pr_link_key(wk), repo, 7)
+            origin = f"device:{session_id(1)}"
+            binding: dict[str, Any] = {"wg_id": WG, "epoch": 1, "tag": tag, "task_id": TASK, "origin": origin}
+            sealed = ck.store.stored[(1, tag)]["sealed"]
+            opened[repo] = crypto.open_pr_link_body(
+                crypto.pr_link_body_key(wk), crypto.pr_link_key(wk), **binding, sealed=sealed
+            )
+        assert opened == {"owner/repo": ("Owner/Repo", 7, False), "owner/late": ("Owner/Late", 7, True)}
+
+    run(rig, body)
+
+
 def test_an_older_hub_gets_the_registration_without_the_sealed_body(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck = await ckit(env)

@@ -1,6 +1,6 @@
 """U-HUB-pull-overview-locks (timing, ADR-1191 sections 2, 3 and 6, rule E-87, V51): a save of the open pull request
 overview of the core organization - the list changing from 8 to 9 entries and back, and an unchanged list - answers
-within 100 ms, each single request and each single statement measured at the hub (`agent_hub.http.timing`), while
+within the maximum, each single request and each single statement measured at the hub (`agent_hub.http.timing`), while
 another transaction holds either lock the save took before: the global audit lock (`AUDIT_LOCK`) or the lock of the
 reader's list (`agent_hub.pulls.sync.LOCK_KEY`). Both locks are taken with the same statement shape
 (`SELECT pg_advisory_xact_lock(%s)`), so a figure of production alone does not tell which one a save waited for; the
@@ -17,7 +17,7 @@ Phases, each measured with its own figures:
 2. The lock of the list held the same way (a pass of the list that takes long): `CALLS` changing saves.
 3. No holder, the background work beside the saves: the job `pulls.sync_overview` and the read log's passes over the
    waiting rows (`readwait.chain_all`) run again and again in a thread while `CALLS` changing saves run; their
-   statements stay within 100 ms as well.
+   statements stay within the maximum as well.
 
 Afterwards the background work runs once more without a holder: every audit row of a save is in the chain in the
 order of the saves, every unchanged and refused save is in it once (a first row or a counted repeat), the chain
@@ -56,17 +56,18 @@ from agent_hub import github_access
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK, verify_chain
 from agent_hub.coordinator import nextstore
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.pulls import frames, overview, shown, sync
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.timing_links import job_summary
 
-BOUND = 0.100
-"""ADR-1191 section 1: every call and every statement within 100 ms, each single one."""
-HOLD_SECONDS = 0.500
-"""How long another transaction holds a lock at a time: five times the bound, so a save that waits for it is seen."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call and every statement within the maximum, each single one."""
+HOLD_SECONDS = 2 * maximum.DEFAULT_SECONDS
+"""How long another transaction holds a lock at a time: twice the default maximum, so a save that waits for it is
+seen."""
 GAP_SECONDS = 0.020
 """How long the holder lets go between two holds."""
 CALLS = 20
@@ -168,7 +169,7 @@ class Report:
         route = routes[0]
         expected = CALLS if saves is None else saves
         assert route.count == expected, (route.count, expected)
-        lines = [f"{title}: {route.count} saves, slowest {route.largest * 1000:.1f} ms, {route.over} over 100 ms"]
+        lines = [f"{title}: {route.count} saves, slowest {route.largest * 1000:.1f} ms, {route.over} over the maximum"]
         self.over += route.over
         self.slowest = max(self.slowest, route.largest * 1000)
         for item in sorted(snapshot.statements, key=lambda statement: -statement.largest):
@@ -499,8 +500,8 @@ def test_concurrent_saves_of_one_organization_wait_for_each_other_within_100_ms(
     earlier one commits. `WRITERS` threads save `CALLS` times each as the same admin, all at once; the first changing
     save holds its transaction until another save waits for it (`FirstHold`), so the wait happens in every run, not
     only when the scheduler lets two saves meet. Every single request and every statement of the route stays within
-    100 ms, measured at the hub; the slowest run of `_LOCKED` and `_FIRST` is the figure of the wait, and a sampler's
-    count of seen waits is printed beside it. Afterwards the audit chain verifies and holds the saves' rows
+    the maximum, measured at the hub; the slowest run of `_LOCKED` and `_FIRST` is the figure of the wait, and a
+    sampler's count of seen waits is printed beside it. Afterwards the audit chain verifies and holds the saves' rows
     `org.pull_overview` each once, in the order of the saves: the kept versions of the setting (`hub.row_history`,
     in the order of their updates under the row's lock) and the setting now give the entries before and after each
     change, and the rows' `before_count` and `count` are exactly those, in the chain's order."""
@@ -813,8 +814,8 @@ def test_the_first_save_beside_a_pass_that_holds_the_counted_row_is_answered_wit
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     """The figure of the first save's wait for a pass (Review 2 of #4622, ADR-1191 V51): the pass holds the
-    organization's row of `hub.core_pull_counted` `HOLD_SECONDS` after its settlement, five times the bound, so a save
-    that waits for it shows it; the request and every statement of the route within 100 ms, measured at the hub, the
+    organization's row of `hub.core_pull_counted` `HOLD_SECONDS` after its settlement, twice the bound, so a save that
+    waits for it shows it; the request and every statement of the route within the maximum, measured at the hub, the
     insert of that row (`shown.FIRST`) named with its own figure."""
     org = _no_setting_yet(desk, kind)
     found = _measured(monkeypatch)

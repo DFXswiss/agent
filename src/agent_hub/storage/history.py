@@ -1445,6 +1445,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the totals of the device lists and of a workgroup's outdated VMs, counted from device, org_member,"
             " wg_device and vm by the job workgroups.list_totals (20261229204500_list_totals)",
         ),
+        "wg_merge_constraints_state": (
+            "3c",
+            "what the kept merge constraints of a workgroup are worth now, written by the triggers of event and"
+            " wg_merge_constraints from the two (20261231214800_merge_constraints_state); what the admins were told is"
+            " in notification, what was taken up again in merge_request",
+        ),
         "list_total_due": (
             "3c",
             "the marks of the totals a change moved, removed by the job workgroups.list_totals with its count; the"
@@ -2082,6 +2088,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the identity with the smallest current share of a GitHub quota left and the free share of all of them,"
             " computed anew from the kept words by the job github_budgets.quota (20261227150750_github_quota_shares,"
             " 20261228161000_github_quota_free)",
+        ),
+        "ops_item": (
+            "3c",
+            "the state of each item of the operations page, found anew by its writer from what the hub knows elsewhere;"
+            " what only the row held, whether the log store answers the hub, is in the audit on each change"
+            " (ops.log_access); the row of an item that is gone is removed (20261231113500_ops_item)",
         ),
         "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
         "github_budget_hour": (

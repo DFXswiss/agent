@@ -16,7 +16,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from agent_hub.automerge.rules.checks import check_matches, required_lifecycle, time_of, workflows_state
+from agent_hub.automerge.rules.checks import check_matches, github_id, required_lifecycle, time_of, workflows_state
 from agent_hub.automerge.rules.gate import Status
 
 PREFIX = "checks_rule="
@@ -105,9 +105,9 @@ def refusal_text(found: str, names: Iterable[str] = ()) -> str:
 
 def workflow_run_of(item: Mapping[str, Any]) -> dict[str, Any]:
     """One workflow run of `GET /actions/runs?head_sha=` in the form `checks.workflows_state` reads. Its `id` is the
-    hub's own, no copy: None where GitHub names none in form, so no newer run hides this one (`checks.latest`)."""
-    ident = item.get("id")
-    known = ident if type(ident) is int and ident > 0 else None
+    hub's own, no copy: None where GitHub names none in form (`checks.github_id`), so no newer run hides this one and
+    it hides none (`checks.latest`)."""
+    known = github_id(item.get("id"))
     return {
         "path": item.get("path"),
         "status": item.get("status"),
