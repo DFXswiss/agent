@@ -2042,6 +2042,7 @@ D-2020-15, `core.free_share`): the smallest of the free shares of CPU, memory an
 thousandths, the disk share being the container's room for a new session VM (measured free space less the growth of
 every disk less the hub's reservations on the device) over the container's size `disk_container_size_mib`; null without
 those figures.
+It is null as well for a measurement recorded after its connection ended whose disk figures are not those of the stored `device.capacity`, because the reservations are counted against that one ([ADR-4674](../adr/4674-data-between-two-devices-passes-a-process-of-its-own.md)).
 The device lists serve it in `load` (below, with the capacity fields of every device row).
 While the feature `placement_free_figure` is on (package ML-22), every placement reads the stored figure of each candidate (`device.free_milli`, `agent_hub.scheduler.load._with_free`).
 Among devices of equal occupancy the **higher free figure** then comes first in the place of the lower score, while every eligible device of the decision has one: a device without one keeps the score's order for the whole decision, nothing is guessed (`core.free_ordered`).
@@ -2372,7 +2373,7 @@ three decimals, the smallest of the three `free_shares` `{cpu, memory, disk}` (e
 `1 - memory_pct/100`, and the room a new session VM may still be promised in the device's container less the hub's
 reservations, relative to the container's size), and `free_binding` the resource that binds it (`cpu`, `memory` or
 `disk`); `free` and `free_binding` are null, and `free_shares.disk` too, for a device that reports no disk figures or
-no container size (no fallback), and all of them for a measurement from before the figure; the hub computes the figure
+no container size (no fallback) and for a late measurement beside other disk figures (ADR-4674), and all of them for a measurement from before the figure; the hub computes the figure
 with every heartbeat and the request reads it stored; `agent_hub.scheduler.load.load_json`).
 The former `cpu_use` (the load
 average against the admission's bound) is removed; a row that carries it is invalid.

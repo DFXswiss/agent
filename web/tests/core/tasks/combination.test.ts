@@ -513,6 +513,7 @@ describe('the models of a family', () => {
       null,
       { ...summary('available'), state: 'unknown' },
       { state: 'available', until: null },
+      { state: 'available', selectable: true },
       { ...summary('available'), until: 'soon' },
     ]) {
       const parsed = parseOrgModels({ ...MODELS, models: [dfx('broken', unpinned as object)] });
