@@ -2,10 +2,10 @@
 `ahead`, the steps `vm_assigning` and `vm_ready` of a start, and the same steps with the queue beside it.
 
 The audit chain is seeded with `AUDIT_ROWS` rows and `hub.session_transition` with `TRANSITIONS` rows of other sessions,
-both quieted. Each form runs `CALLS` pushes of both steps, each of a session set back to `requested`, measured at the hub
-from the request handed to the application to its last byte. The second copies are those of steps that came ahead, with
-the queue once the session works: each is looked up among the transitions (`transitions.TAKEN`). Every push is held to the
-maximum of the endpoint; the suite's guard judges the statements. The figures are printed (`pytest -s`)."""
+both quieted. Each form runs `CALLS` pushes of both steps, each of a session set back to `requested`, measured at the
+hub from the request handed to the application to its last byte. The second copies are those of steps that came ahead,
+with the queue once the session works: each is looked up among the transitions (`transitions.TAKEN`). Every push is held
+to the maximum of the endpoint; the suite's guard judges the statements. The figures are printed (`pytest -s`)."""
 
 from __future__ import annotations
 

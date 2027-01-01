@@ -128,8 +128,8 @@ def test_an_answer_that_comes_while_the_state_is_read_counts() -> None:
     [("stopping", "stopping"), ("failed", "failed"), (None, WITHDRAWN), ("requested", CONFIRMED)],
 )
 def test_a_late_ok_never_confirms_a_session_the_hub_ended(late: str, state: str | None, outcome: str) -> None:
-    """Review 2 of #5026: the hub took the steps that went ahead and its `ok` was late; it stopped the session, the queue
-    got `replayed`, and the `ok` came while the device state was read: the start was confirmed."""
+    """Review 2 of #5026: the hub took the steps that went ahead and its `ok` was late; it stopped the session, the
+    queue got `replayed`, and the `ok` came while the device state was read: the start was confirmed."""
 
     async def body() -> None:
         reading, read, sent = asyncio.Event(), asyncio.Event(), asyncio.Event()
