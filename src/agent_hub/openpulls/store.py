@@ -100,6 +100,13 @@ orders of the responsible task alone, and what it orders next asks only what tha
 another task becomes responsible at the same head, the pass retires the orders nobody took yet of the former one, also
 while the new one works, and records each on the former task (`_retire_former`).
 
+**Told again** (rule E-105; `_told_again`). A notice may be kept back for a moment when its device asks after the hint
+of the order (`wakes.WITHHELD`), and the end of that moment makes no new order. So each decision that finds the notice
+of an own pull request on offer and not taken names the device again (`Step.device`): the event or the deadline that
+ends the wait brings the notice to the session, not the device's next look by itself. It names none while the notice is
+kept back. Nothing is written for it, so a restart or another hub loses nothing, and a device that took the notice
+already only asks once more.
+
 **A silent device** (section 10). A notice the session's device did not take within `REPEAT_AFTER` woke nobody, so it
 does not count, and it says nothing about the agent: the order `unheard` once per silence, audited `pr.unattended`,
 keeps since when the device is silent, and the attention record says that it is unknown whether the agent works. The
@@ -384,7 +391,8 @@ def _notice_record(
 class Step:
     """What the rule decided for one pull request: `kind` one of `left` (rules 1 to 6, or nothing to decide),
     `busy` (another writer holds the task), `told` (ordered before), `notice`, `start`, `gave_up`, `limit` or `unheard`;
-    `device` the device to tell of a notice (the hint `notice_now`), `why` the rule that left it alone."""
+    `device` the device to tell of a notice, a new one or one it did not take yet (the hint `notice_now`), `why` the
+    rule that left it alone."""
 
     kind: str
     device: UUID | None = None
@@ -1047,6 +1055,18 @@ def _unheard(
     return Step(wakes.UNHEARD)
 
 
+def _told_again(pull: Pull, waits: Step, device: UUID, now: datetime, review2_model: str | None) -> Step:
+    """The step `waits` of a pull request whose newest notice no device took yet, after the orders that hold no longer
+    were retired (module docstring, "Told again"): with the `device` to hint while that notice is on offer, else due at
+    the latest when what keeps it back counts as lost (`wakes.runs`)."""
+    if not pull.own:  # its notice is never kept back
+        return waits
+    until = wakes.runs(_known(pull, review2_model), now)
+    if until is None:
+        return replace(waits, device=device)
+    return replace(waits, due=until if waits.due is None else min(waits.due, until))
+
+
 def _notice(
     connection: Connection,
     pull: Pull,
@@ -1064,7 +1084,8 @@ def _notice(
     at_once = _told_at_once(connection, pull, newest)
     order = None if at_once else _newest_order(connection, pull, (NOTICE, START), newest[0])
     if order is not None and not _due(order, now, delivered=True):
-        return _unheard(connection, pull, task, newest, now, order=order, effects=effects, review2_model=review2_model)
+        waits = _unheard(connection, pull, task, newest, now, order=order, effects=effects, review2_model=review2_model)
+        return waits if order[1] else _told_again(pull, waits, newest[2], now, review2_model)
     found = _known(pull, review2_model)
     rests = _rests(connection, pull, task, now, found=found, effects=effects, beyond=at_once)
     if rests is not None:

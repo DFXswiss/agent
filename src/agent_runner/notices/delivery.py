@@ -208,6 +208,9 @@ class Memory:
     waits: dict[str, Wait] = field(default_factory=dict)
     """The ID of a prompt a listed notice waited for -> how long its session rested since (`pending`); it ends once the
     guest accepted or refused the prompt or the session ended (`observed`)."""
+    unstored: dict[tuple[str, str], list[str]] = field(default_factory=dict)
+    """The ID of a prompt and its session -> the jobs of the text the guest took (`2xx`), until they are stored: when
+    that fails, the next fetch stores them before it hands anything (`_store_taken`)."""
     tried: set[Key] = field(default_factory=set)
     """What this fetch reported already, whatever became of it: each report goes at most once per fetch."""
     told: list[Notice] = field(default_factory=list)
@@ -380,6 +383,7 @@ async def hand(context: Any, notice: Notice) -> str:
         )
     finally:
         RETRIES.pop(notice.prompt_id, None)  # the registration is over, with or without an answer (`_keeping`)
+    memory(context).unstored.pop((notice.prompt_id, notice.session_id), None)  # no failure: what it took is stored
     if not handed:
         if carried:
             await unbind(context, notice)
@@ -392,7 +396,8 @@ def _keeping(context: Any, notice: Notice) -> dict[str, Any]:
     guest never replaces the text of a prompt ID (`agent_guest.prompts.PromptRegistry.register`), so its answer tells
     which text it holds:
 
-    - `2xx`: the one of this registration, so exactly the notice's jobs.
+    - `2xx`: the one of this registration, so exactly the notice's jobs. Until that is stored the daemon keeps it itself
+      (`Memory.unstored`): the row may still name fewer jobs, and one it lacks would be handed under another ID too.
     - `state_conflict`: it accepted that same text before, or its session is not active: nothing new is known.
     - Any other refusal, as `id_conflict` for another text than the one it holds: nothing of this registration, so
       what was kept before stays.
@@ -453,6 +458,7 @@ def _keeping(context: Any, notice: Notice) -> dict[str, Any]:
             return
         before, both, bound, refused = earlier[0]
         if refusal is None:
+            memory(context).unstored[notice.prompt_id, notice.session_id] = covers  # until the commit (`hand`)
             await conn.execute(_KEEP, (covers, notice.prompt_id, notice.session_id))
         else:
             held = both if before and refusal == "state_conflict" else before
@@ -939,6 +945,7 @@ async def run_once(context: Any) -> int:
     listed = {notice.key for notice in notices}
     prompts = {notice.prompt_id for notice in notices if notice.kind in IDLE_ONLY}
     try:
+        await _store_taken(context, kept)
         held_over = await bound(context, prompts)
     except Exception as exc:  # the runner's store: nothing is handed this round, the next fetch reads it again
         _line(context, f"bound_failed error={type(exc).__name__}")
@@ -961,6 +968,19 @@ async def run_once(context: Any) -> int:
     await _report_unlisted(context, kept, listed)
     _follow(context, kept, notices)
     return len(notices)
+
+
+async def _store_taken(context: Any, kept: Memory) -> None:
+    """Store the jobs of the prompts the guest took whose storing failed (`Memory.unstored`). It comes before the
+    notices of a fetch, and its failure ends that fetch (`run_once`), so none of these jobs is handed under another
+    prompt ID."""
+    deliverer = deliverer_for(context) if kept.unstored else None
+    if deliverer is None:
+        return
+    async with deliverer.env.transaction() as conn:
+        for (prompt, session), covers in kept.unstored.items():
+            await conn.execute(_KEEP, (covers, prompt, session))
+    kept.unstored.clear()
 
 
 def _follow(context: Any, kept: Memory, notices: Collection[Notice]) -> None:

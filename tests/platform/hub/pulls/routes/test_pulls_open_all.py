@@ -49,6 +49,18 @@ def seed(desk: Desk) -> Seed:
     return Seed(desk.hub.pool, desk.scene.org, desk.hub.clock())
 
 
+def sending(told: list[Any]) -> Callable[[Any], list[UUID]]:
+    """`frames.send` that notes the organizations in `told` instead of publishing, and names them like `frames.send`, so
+    that `frames.counted` hands them on to the course."""
+
+    def send(org_ids: Any) -> list[UUID]:
+        found = sorted({UUID(str(org)) for org in org_ids}, key=str)
+        told.extend(found)
+        return found
+
+    return send
+
+
 def path(desk: Desk) -> str:
     return f"/v1/orgs/{desk.scene.org}/pulls/open-all"
 
@@ -781,8 +793,8 @@ def test_a_hub_that_waited_for_another_one_writes_no_older_facts_over_newer_ones
     order: list[str] = []
 
     @contextmanager
-    def locked(connection: Any, orgs: Any) -> Iterator[None]:
-        with held(connection, orgs):
+    def locked(connection: Any, orgs: Any, *, wait_ms: int = 0) -> Iterator[None]:
+        with held(connection, orgs, wait_ms=wait_ms):
             # nothing of the lock's own transaction is left, so the snapshot of the next one is younger than the lock
             assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
             order.append("lock")
@@ -1024,7 +1036,7 @@ def test_the_page_shows_what_the_job_stored_and_works_out_nothing(
     browsers are told of it."""
     world = work_world(desk, seed, counted=False)
     told: list[Any] = []
-    monkeypatch.setattr(frames, "send", told.extend)
+    monkeypatch.setattr(frames, "send", sending(told))
     nothing: Json = {"total": None, "uncounted": 1, "pulls": [], "more": False, "next": None, "counted_at": None}
     assert read(desk) == nothing
     assert store(desk) == 8
@@ -1246,7 +1258,7 @@ def test_a_row_the_hub_cannot_work_out_again_is_shown_for_ten_minutes_only(
     assert later(1) == (3, 0, 3, format_time(desk.hub.clock()))
     # a pass that only moves the time of the last check is no news for a page
     told: list[Any] = []
-    monkeypatch.setattr(frames, "send", told.extend)
+    monkeypatch.setattr(frames, "send", sending(told))
     assert later(5) == (3, 0, 3, format_time(desk.hub.clock()))
     assert told == []
 
@@ -1294,7 +1306,7 @@ def test_an_organization_whose_figures_cannot_be_settled_keeps_its_last_ones(
     work_world(desk, seed)
     before = read(desk)
     told: list[Any] = []
-    monkeypatch.setattr(frames, "send", told.extend)
+    monkeypatch.setattr(frames, "send", sending(told))
 
     def refused(*_args: Any, **_named: Any) -> Any:
         raise error

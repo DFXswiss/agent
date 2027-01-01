@@ -169,6 +169,8 @@ How these waits stand to the bounds of the turns and of the rounds is decided in
   Such a report is sent at most once per fetch, and never before the hub's `Retry-After` has passed, however often something else wakes the fetch.
 - Limit: while no such answer tells it - the one to the repeated registration is lost as well, or is `state_conflict` - the runner keeps only the jobs both lists name.
   A job only one of them names is then handed again, so the session can do it twice; to report it could lose a job the session never got.
+- When the guest took the repeated registration and storing its jobs fails, the runner keeps them in its memory and stores them with the next fetch before it hands anything (`agent_runner.notices.delivery._store_taken`, added on 2027-01-01).
+  Only a restart of the runner in between leaves the jobs both lists name, as in the limit above.
 - Limit: when the answers to two registrations of a prompt are lost and the third is answered `id_conflict`, the guest holds the first text with the first attempt, while the runner keeps the second attempt bound.
   The guest's refusal then names an attempt the runner does not wait for and releases no job.
   Jobs listed under another ID by then wait for the acceptance or for the 15 minutes of rest.

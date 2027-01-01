@@ -194,6 +194,9 @@ Nobody saw that these wakes changed nothing.
   What the guard orders next asks only what the responsible task was given: the starts, the refused rows (section 9) and the model of a new Review 2 (section 7) told to another task do not count for it.
   `gave_up`, `waits` and `no_task` stay once per head, and so does the lead of the head between guard and supervision (section 5).
   While the stored step is outdated, or the end of the work waits again after a push to the base, an order of that end is only kept back: the same step follows, so a busy base does not replace it each time.
+  When it is on offer again, the pass that follows the event or the deadline tells the device with the hint `notice_now`, as every pass does while the notice is on offer and not taken (amendment of 2027-01-01, rule [E-105](../KONZEPT.md#e-105)).
+  Before, only a new order sent the hint, so a notice kept back while the device asked waited for the device's own tick of up to two minutes.
+  Not chosen: a hint only when a pass sees the wait end, since a short wait may begin and end between two passes, and only the device's request met it.
 - **It waits**: while the main session goes on by itself at a known time (model quota, GitHub's quota, the repetition after a model error), the guard orders nothing until then.
   A session suspended for model quota without a known end is left alone while the attention record of its task names that wait.
 - **Stopped**: after a person stopped the newest main session of an open task or interrupted its last turn, the guard orders nothing until the next turn a person starts.

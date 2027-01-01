@@ -100,6 +100,7 @@ What exists and what this concept builds on:
   Outside the core repositories an `off` of any link holds the pull request in the same way (`agent_hub.merging.requests.OUTSIDE_OFF`, #4723).
   [Pull request records](../pull-request-records.md#the-hub-acts-outside-the-core-repositories) say how its links are found and which `off` a person's `inherit` takes back there.
   The setting row keeps its link's core pull request (`repo_id`, `number`, migration `20261222193551_pr_link_auto_merge_pull`), kept current by the database at every new task link, so the check is one index probe of the pull request.
+  A link that only its watch row and its task tie to the pull request keeps none there; the check finds its setting through the watch row (index `pr_link_watch_pull`, migration `20270101174000_pr_link_watch_pull`), so its `off` and its conditions hold as well, and a person's `inherit` or `on` takes that `off` back.
 - **Workgroup switch:** a workgroup setting `auto_merge_enabled` stops every auto-merge of the workgroup at once; task
   and pull request settings stay as they are.
 - The setting is a record of the platform, not a GitHub label: anyone with triage rights sets a label, also the
@@ -641,7 +642,8 @@ Then the hub orders the merge at once, with the head and the method in the attem
 7. **Told and shown.**
    The link shows `merged` after the hub's merge, and every reason it waits for.
    The answer tells the task (`tell`): `merged` at its head, each refusal with its code, `stopped` after three refusals, and the reason that holds a head whose reviews are clean (a red check, the gate's red verdict, the migration status, a conflict, a review requesting changes, the text, the merge criteria, a protected path, no merge method).
-   While a check of the head still runs and none failed (`checks_running`, `red_checks` false), the gate holds the head, so `checks` and the gate's verdict are `failure` although nothing is red: neither is told then.
+   While a check of the head still runs and none failed (`checks_running`, `red_checks` and `workflow_red` false), the gate holds the head, so `checks` and the gate's verdict are `failure` although nothing is red: neither is told then.
+   A required workflow that ended red counts as failed also without a red check of its own (`workflow_red`), and facts of a build that does not say so are told.
    A check that fails is told at once, also while others run, and a head still held when nothing runs any more is told as well.
    The device writes that notice and hands it to the link's live session as a notice of the platform; this builds the notice that §10 point 8 listed as open.
 8. **Ready.**

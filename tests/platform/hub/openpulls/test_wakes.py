@@ -30,6 +30,7 @@ from agent_hub.openpulls import jobs, store, wakes
 from agent_hub.pulls import shown
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.prompts import TYPED_TURN
+from agent_hub.sessions.taskstate import read_task
 from agent_hub.supervision import facts, rules
 from tests.platform.hub import person_waits
 from tests.platform.hub.held_lock import brief, held, passes_until, queued
@@ -1319,6 +1320,12 @@ def _adopted(ops: Ops, scene: Scene, wg: str | None = None) -> tuple[str, str]:
     return str(task), str(session)
 
 
+def _closed(ops: Ops, task: str) -> None:
+    """A person closes the task: the one its pull request names by the title is responsible again."""
+    answer = ops.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert answer.status_code == 200, answer.text
+
+
 def _second_workgroup(ops: Ops) -> str:
     wg = str(uuid7())
     ops.desk.execute(
@@ -1399,6 +1406,52 @@ def test_the_start_of_a_formerly_responsible_task_is_not_the_one_of_the_next(ops
     own = _main_sessions(ops, task)[-1][0]
     places = [("start", started), ("retired", started), ("start", own)]
     assert _audited(ops) == [(step, of, True, True) for step, of in places]
+
+
+def _row_told_to_another_task(ops: Ops) -> tuple[Scene, str, datetime]:
+    """Two tasks at one unchanged head. The session the hub started for the first one ended again, then another task
+    adopted the head and was told of a refused row. The first task, the other one and the time. Any author's pull
+    request will do, so no stored next step is needed."""
+    ended = _now(ops)
+    task, session = ops.session()
+    scene = Scene(task, session, _pull(ops, task, role=None), ended)
+    _session(ops, session, "stopped", ended)
+    at = ended + LATER
+    assert _sweep(ops, at) == {"start": 1}
+    _session(ops, _main_sessions(ops, task)[-1][0], "stopped", ended)
+    at += LATER
+    assert _sweep(ops, at) == {"gave_up": 1}
+    other, adopting = _adopted(ops, scene)
+    _session(ops, adopting, "idle", ended)
+    _refused(ops, scene.repo, ("web", ignores.UNNAMED))
+    at += timedelta(minutes=1)
+    assert _sweep(ops, at) == {"notice": 1}
+    _delivered(ops, adopting, ended)
+    return scene, other, at + timedelta(minutes=1)
+
+
+def test_a_refused_row_another_task_was_told_of_still_starts_a_session(ops: Ops) -> None:
+    """Red without the task in the question of `store._takeover`: the row counted as told, so the task that is
+    responsible again waited for the hour of its own last start."""
+    scene, other, at = _row_told_to_another_task(ops)
+    _closed(ops, other)
+    assert _sweep(ops, at) == {"start": 1}
+    assert _steps(ops, scene.task) == ["start", "gave_up", "start"]
+
+
+def test_a_refused_row_is_owed_to_each_task_of_the_head(ops: Ops) -> None:
+    """Asked of `store._owes_row` itself: a pass asks it only for a head of the supervision the guard ordered nothing
+    for (`store._rule_5`), so no pass shows the difference between two tasks."""
+    scene, other, _at = _row_told_to_another_task(ops)
+    with ops.hub.pool.connection() as connection:
+        found = store.read_pull(connection, UUID(scene.repo), NUMBER)
+        assert found is not None
+        owed = []
+        for task in (scene.task, other):
+            row = read_task(connection, task)
+            assert row is not None
+            owed.append(store._owes_row(connection, found, row, None))
+    assert owed == [True, False]
 
 
 def test_a_start_that_was_taken_back_still_counts_as_a_wake(ops: Ops) -> None:
