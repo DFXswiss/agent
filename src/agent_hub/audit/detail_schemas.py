@@ -3323,6 +3323,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "approvals",
                         "named_checks",
                         "quiet_time",
+                        "files_unread",
                         "heavy_rows",
                         "summary_missing",
                         "ready_writer_unavailable",
