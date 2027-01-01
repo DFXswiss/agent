@@ -2765,9 +2765,11 @@ def test_a_push_says_where_its_branch_is_whatever_else_fails(
 
 def test_a_push_and_a_deletion_of_every_branch_say_whether_it_is_there(writer: Connection) -> None:
     """`hub.core_branch_place` (HOT-33 addendum of 2026-12-31): also of a branch that is not listed, in the order GitHub
-    made the pushes in, whatever order they are delivered in."""
+    made the pushes in, whatever order they are delivered in. A push counts as later than one without GitHub's time
+    once GitHub made it after the delivery of that one."""
     listed(writer)
     gone = "0" * 40
+    start = int(FIXED_NOW.timestamp())
 
     def moved(name: str, after: str, seconds: int, pushed: int | None = None) -> None:
         payload = gh.push(double(), f"refs/heads/{name}", HEAD, after, 1000)
@@ -2779,29 +2781,33 @@ def test_a_push_and_a_deletion_of_every_branch_say_whether_it_is_there(writer: C
         rows = writer.execute("SELECT name, present, at FROM hub.core_branch_place").fetchall()
         return {name: (present, int((when - FIXED_NOW).total_seconds())) for name, present, when in rows}
 
-    moved("work", NEW_HEAD, 1, 5000)
+    moved("work", NEW_HEAD, 1, start)
     moved("develop", DEVELOP_NEXT, 2)
     assert places() == {"work": (True, 1), "develop": (True, 2)}
-    moved("work", gone, 3, 5100)
+    moved("work", gone, 3, start + 2)
     assert places()["work"] == (False, 3)
-    moved("work", NEW_HEAD, 4, 5050)  # a push from before the deletion, delivered after it
+    moved("work", NEW_HEAD, 4, start + 1)  # a push from before the deletion, delivered after it
     assert places()["work"] == (False, 3)
     moved("work", NEW_HEAD, 5)  # no time of GitHub: nothing says which of the two was later
     assert places()["work"] == (None, 5)
-    moved("work", NEW_HEAD, 6, 5100)  # nor in the second of the deletion
-    assert places()["work"] == (None, 6)
-    moved("work", gone, 7, 5200)
-    assert places()["work"] == (False, 7)
+    moved("work", NEW_HEAD, 6, start + 4)  # nor for one GitHub made before that delivery
+    assert places()["work"] == (None, 5)
+    moved("work", NEW_HEAD, 7, start + 5)  # nor in the same second
+    assert places()["work"] == (None, 7)
+    moved("work", gone, 8, start + 6)
+    assert places()["work"] == (False, 8)
     hand(writer, "push", gh.push(double(), "refs/tags/v1", HEAD, NEW_HEAD, 1000))
     hand(writer, "push", gh.push(double("Other"), "refs/heads/elsewhere", HEAD, NEW_HEAD, 1000))
     assert set(places()) == {"work", "develop"}
 
 
-@pytest.mark.parametrize("pushed", [5000, None], ids=["in the same second", "without GitHub's time"])
-def test_a_deletion_delivered_late_does_not_erase_a_branch_made_again(writer: Connection, pushed: int | None) -> None:
+@pytest.mark.parametrize("timed", [True, False], ids=["in the same second", "without GitHub's time"])
+def test_a_deletion_delivered_late_does_not_erase_a_branch_made_again(writer: Connection, timed: bool) -> None:
     """Review 2 of #4995: the branch was deleted and made again at once, and its deletion is delivered last. Nothing
     proves the order, so the place is not known; the same twice and the next second are."""
     listed(writer)
+    start = int(FIXED_NOW.timestamp())
+    pushed = start if timed else None
 
     def moved(before: str, after: str, seconds: int, at: int | None) -> bool | None:
         payload = gh.push(double(), "refs/heads/work", before, after, 1000)
@@ -2819,6 +2825,23 @@ def test_a_deletion_delivered_late_does_not_erase_a_branch_made_again(writer: Co
     assert moved(HEAD, gone, 3, pushed) is None
     assert moved(HEAD, gone, 4, pushed) is None
     if pushed is None:  # a delivery that names a time does not prove the order with one that named none
-        assert moved(HEAD, gone, 5, 5000) is None
-    assert moved(HEAD, gone, 6, 4999) is None
-    assert moved(NEW_HEAD, gone, 7, 5001) is False
+        assert moved(HEAD, gone, 5, start + 4) is None
+    assert moved(HEAD, gone, 6, start - 1) is None
+    assert moved(NEW_HEAD, gone, 7, start + 5) is False
+
+
+@pytest.mark.parametrize("late", [False, True], ids=["the deletion is the later one", "the push names its time last"])
+def test_an_order_nobody_knows_keeps_the_latest_time_it_can_have(writer: Connection, late: bool) -> None:
+    """Review 2 of #5185: a deletion without GitHub's time can have been made until its delivery, whichever of the two
+    is delivered first. A write of a task from before that proves nothing (`device_writer.READ`)."""
+    listed(writer)
+    start = int(FIXED_NOW.timestamp())
+    pushed = gh.push(double(), "refs/heads/work", HEAD, NEW_HEAD, 1000)
+    deleted = gh.push(double(), "refs/heads/work", HEAD, "0" * 40, 1000)
+    untimed = {name: value for name, value in deleted["repository"].items() if name != "pushed_at"}
+    first = ({**pushed, "repository": {**pushed["repository"], "pushed_at": start + 10}}, 30 if late else 10)
+    second = ({**deleted, "repository": untimed}, 20)
+    for payload, seconds in sorted((first, second), key=lambda item: item[1]):
+        hand(writer, "push", payload, at=seconds)
+    row = writer.execute("SELECT present, pushed_at FROM hub.core_branch_place").fetchone()
+    assert row == (None, FIXED_NOW + timedelta(seconds=20))

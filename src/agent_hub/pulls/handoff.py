@@ -995,16 +995,21 @@ PLACE = (
     "INSERT INTO hub.core_branch_place AS b (repo_id, name, org_id, present, at, pushed_at)"
     " SELECT r.id, %(name)s::text, r.org_id, %(present)s, %(now)s, %(pushed)s::timestamptz FROM hub.core_repo r"
     " WHERE r.full_name = %(full_name)s ORDER BY r.id ON CONFLICT (repo_id, name) DO UPDATE"
-    " SET present = CASE WHEN EXCLUDED.pushed_at > b.pushed_at OR EXCLUDED.present = b.present THEN EXCLUDED.present"
-    " END, at = EXCLUDED.at, pushed_at = GREATEST(EXCLUDED.pushed_at, b.pushed_at)"
+    " SET (present, at, pushed_at) = (SELECT CASE WHEN o.known THEN EXCLUDED.present END, EXCLUDED.at,"
+    " CASE WHEN o.known THEN EXCLUDED.pushed_at"
+    " ELSE GREATEST(COALESCE(EXCLUDED.pushed_at, EXCLUDED.at), COALESCE(b.pushed_at, b.at)) END"
+    " FROM (SELECT COALESCE(EXCLUDED.pushed_at > b.pushed_at, false) OR (EXCLUDED.present = b.present"
+    " AND EXCLUDED.pushed_at IS NOT DISTINCT FROM b.pushed_at) AS known) o)"
     " WHERE COALESCE(EXCLUDED.pushed_at >= b.pushed_at, true)"
 )
 """The place of a branch after a delivered push (hub migration `20270101060000_core_branch_place`) in every row of the
 repository's name, listed now or not: a repository listed again knows what moved in between. `at` is the hub's time,
 the clock of `hub.core_head_write.at`. A push GitHub made before the kept one changes nothing, whenever it is delivered.
-A push and a deletion of the same second, or one without GitHub's time, have no order the deliveries prove: a branch
-made again would be lost to the late delivery of its deletion, so `present` is null, the place is not known, until a
-push of a later second (hub migration `20270101150500_core_branch_place_unknown`)."""
+A push and a deletion of the same second, or two of which only one names GitHub's time, have no order the deliveries
+prove: a branch made again would be lost to the late delivery of its deletion, so `present` is null, the place is not
+known, until a push of a later second (hub migration `20270101150500_core_branch_place_unknown`). `pushed_at` is then
+the latest time either of them can have happened, for one without GitHub's time that of its delivery: a write of a task
+from before it proves nothing (Review 2 of #5185), and a push GitHub made later is later than both."""
 
 
 def _pushed_at(payload: Mapping[str, Any]) -> datetime | None:

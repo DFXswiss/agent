@@ -20,7 +20,7 @@ Hub migration `20270101060000_core_branch_place` adds the table the answer reads
 - `agent_hub.pulls.device_writer` answers from the database with one statement after the device's view; it writes nothing and asks GitHub nothing.
 - It names the platform's own App in every repository its installation is known to reach, coordinated or not; `installed` is always true, and a runner takes no account without it.
 - The hand-off of a delivered push keeps whether the branch is there or deleted (`hub.core_branch_place`), and a task's write counts only until a later deletion, by GitHub's time of it.
-- A push and a deletion of the same second, or one of them without GitHub's time, leave the place unknown until the next push.
+- A push and a deletion of the same second, or one of them without GitHub's time, leave the place unknown until the next push; a task's write from before the latest time they can have happened proves nothing then.
 - It keeps it also when the rest of the hand-off fails and while the repository is not listed; after a push GitHub lists and the hub never stored the kept place counts as unknown.
 
 ## Runner
@@ -37,3 +37,4 @@ Hub migration `20270101060000_core_branch_place` adds the table the answer reads
 - `api/device-core-writer.response/valid/writer.json`, `valid/no-writer.json`, `valid/unknown.json`, `valid/unread.json`, `invalid/missing-installed.json`, `invalid/missing-reason.json`, `invalid/unknown-reason.json`, `invalid/person-login.json`.
 - `ops/github.push.result/valid/fork-of.json`.
 - `audit/read.device.core_writer/valid/basic.json`, `invalid/extra-field.json`, `invalid/wrong-type.json`.
+- `api/device-core-writer.request/valid/largest-number.json`, `invalid/number-too-large.json`: a pull request number is at most 2147483647, as the route takes it.
