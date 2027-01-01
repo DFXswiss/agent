@@ -141,9 +141,10 @@ describe('the checks that wait for a device', () => {
 
   it('say at the address of a run that their read failed, and read them again with the run', async () => {
     let fail = true;
-    await show(() => {
+    let waits = [{ ...lint, run: OTHER }];
+    const t = await show(() => {
       if (fail) throw new HubError('unavailable', 503);
-      return list([{ ...lint, run: OTHER }]);
+      return list(waits);
     }, `?tab=ci&run=${OTHER}`);
     expect(await screen.findByTestId('ci.waits.failed')).toBeInTheDocument();
     // the run may be one whose checks all wait, so it is not called unknown
@@ -152,6 +153,14 @@ describe('the checks that wait for a device', () => {
     fail = false;
     fireEvent.click(screen.getByTestId('load-error.retry'));
     await waitFor(() => expect(entries()).toEqual([[OTHER, 'room', 'lint (2 CPU)']]));
+    // the same holds for a list that was read as empty before
+    waits = [];
+    frame(t);
+    expect(await screen.findByTestId('ci.empty')).toBeInTheDocument();
+    fail = true;
+    frame(t);
+    expect(await screen.findByTestId('ci.waits.failed')).toBeInTheDocument();
+    expect(screen.queryByTestId('ci.empty')).toBeNull();
   });
 });
 
