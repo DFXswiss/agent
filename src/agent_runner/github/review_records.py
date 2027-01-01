@@ -32,11 +32,11 @@ applies its answer (KONZEPT E-76):
   named by the hub from its setting and only while its switch `hub_self_merge` is on; ADR-1153, amendments of
   2026-12-24, 2026-12-26 and 2026-12-27): the approval gate then holds no merge for a missing Review 2, only for one
   with a merge blocker (`approval_gate.record_reasons`). `Reviews.follows` says the same of the read pull request alone,
-  as the setting is at the read: a hub of `limits.api` `FOLLOWS_API` is asked with `follows=1` and answers
-  `review2_follows`, and its answer wins over the pairs, which are as old as the last device state. A hub of
-  `BASE_API` is also told the base GitHub names (`base=<base>`), and answers true only when it keeps the pull request
-  with that base: one retargeted since the hub's last read is never judged by the rule of its old base. An older hub
-  is not asked (None), and the pairs alone say it.
+  as an admin's releases and the setting are at the read: a hub of `limits.api` `FOLLOWS_API` is asked with
+  `follows=1` and answers `review2_follows`, and its answer wins over the pairs, which are as old as the last device
+  state. A hub of `BASE_API` is also told the base GitHub names (`base=<base>`), and answers true only when it keeps the
+  pull request with that base: one retargeted since the hub's last read is never judged by the rule of its old base. An
+  older hub is not asked (None), and the pairs alone say it.
 - `Reviews.review1_at()`: the time of the clean, counting Review 1 record of the head (`at` of `review1`), '' without
   one; the approval gate gives it the guard for the order of the local CI report to Review 1 while the records decide
   (`approval_gate.read_facts`), in the place of the first defect-free Review 1 comment's time.

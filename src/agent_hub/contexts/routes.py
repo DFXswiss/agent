@@ -54,6 +54,7 @@ from agent_hub import features, github_access
 from agent_hub.audit.chain import StoredAudit
 from agent_hub.audit.readwait import Waiting
 from agent_hub.audit.recorder import unchanged
+from agent_hub.automerge import asked as merge_asked
 from agent_hub.automerge import hubdecide, metrics
 from agent_hub.automerge import store as automerge
 from agent_hub.automerge.models import ReportModel
@@ -1129,6 +1130,8 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
     if not replayed:
         linkstates.wake()  # the row may have made a link or named its pull request
         outside_hold.wake()  # and its task worked on it
+        if pull is not None:
+            merge_asked.linked(*pull)  # the task's release and its person count for the pull request from now on
         if body.role in created_pulls.ROLES:
             created_pulls.wake()  # the hub keeps the state of a pull request the platform created, in every repository
     return {"replayed": replayed}

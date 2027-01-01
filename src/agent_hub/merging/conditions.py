@@ -6,6 +6,7 @@ It reads the hub's own tables only, in at most five statements, each by a key or
 
 - `PULL`: the reader's row of the pull request, its kept facts, the stored decision with the outcome of every rule
   (`hub.core_pull_decision.rules`) and the view the background stored for this page with its time (`shown_rules`),
+  each with the admin's release it was taken with (`tree.stored`), the view
   with the entries of its reviews (`tree.reviewed`), the draft flag, the hub's newest start of its light checks, the
   organization's freeze and the job or wait of the coordinator that leads it for a task of the workgroup; no row,
   `404 not_found`, unless a task of the workgroup is linked to it (as `agent_hub.merging.requests.PULL`);

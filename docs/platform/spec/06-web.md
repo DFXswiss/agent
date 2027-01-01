@@ -1794,7 +1794,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     - When (the hub's record): `blocked/quota_wait` (waiting for model quota, continues by itself; a stored `working/quota_wait` of before 2026-12-01 as well)
     - When (the hub's record): also `blocked/urgency_hold`, held by the urgency rule, which continues by itself (ADR-1148).
     - When (the hub's record): also `blocked/wake_pending` and `blocked/wake_unknown`, whose agent the hub is waking for the end of a step (ADR-4685).
-    - When (the hub's record): also `working/model_retry`, a turn a model refusal ended that the platform continues by itself at its time; nothing runs until then (P1 of 2026-12-22).
+    - When (the hub's record): also `blocked/model_retry`, a turn a model refusal ended that the platform continues by itself at its time; nothing runs until then (P1 of 2026-12-22, ADR-4686).
   - State: `closed`
     - English: Closed
     - Deutsch: Abgeschlossen
@@ -1845,10 +1845,10 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
   quota – continues at 14:05") and needs nobody (ADR-081 §5); `github_wait` (category `working`, HOT-52: an operation
   waits for the GitHub account's quota) names the time of its next check ("Waiting for GitHub quota – checks again at
-  00:34"; ADR-1051 addendum of 2026-12-21: the operation may be held again then) and needs nobody; `model_retry` (category `working`, FIX-02 amendment 2026-12-11: the platform continues by itself
+  00:34"; ADR-1051 addendum of 2026-12-21: the operation may be held again then) and needs nobody; `model_retry` (category `blocked` since ADR-4686, FIX-02 amendment 2026-12-11: the platform continues by itself
   a turn a model rate limit, an overload or a server error ended) names its time the same way ("Model provider busy –
   continues by itself at 00:34") and needs nobody; the title of every entry is the link to its task (`attention.open`; there is no control "Open task").
-  `model_refused` (category `blocked`, ADR-4581) says that the model provider refused the request that ended the agent's last turn and that the platform continues nothing by itself; its "since" is the time of the stop, and it offers nothing but the link to its task.
+  `model_refused` (category `needs_decision` since ADR-4686, ADR-4581) says that the model provider refused the request that ended the agent's last turn and that no continuation is known; its "since" is the time of the stop, and it offers nothing but the link to its task.
   `ended_early` (category `blocked`, ADR-4681 section 7) says that the agent's last turn ended with a question in plain text, an announced step or open work and that nothing continued it for 15 minutes; its "since" is the end of that turn, and it offers nothing but the link to its task.
   `end_unchecked` (category `blocked`, the same section) says that nobody knows whether the work is finished, because the end of the agent's last turn was not checked.
   `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` and `files_unknown` (category `blocked`, sections 2 and 8) say why the hub leaves a task open whose close may lose something, and what ends that.
@@ -4458,6 +4458,15 @@ The page states no number of the nights, because the hub names none ([E-101](../
   A read of such a change that fails is tried again after 300 ms, 1 s and 3 s (`RETRY_MS`); after that the next 30 seconds find it.
   For a core pull request that interval in the place of a live frame is a defect against [E-105](../KONZEPT.md#e-105), and so is the one of the notes below.
   The volume gate keeps measuring both routes with the switches off; with them on, the routes of the records are measured with their rows of the hub call inventory before the switches are turned on.
+- "Merge after Review 1" (ADR-1153, amendment of 2026-12-30, `ui/merges/MergeAfter.tsx`): one card per organization of the user that keeps the pull request, read from `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release`.
+  It says by whose word Review 2 follows the merge now - the pull request's release, its task's or the organization's setting - or that the hub waits for both reviews, and for a release who gave it and when.
+  An admin of the organization releases or takes back with one button; everybody else only reads.
+  A pull request that takes no release and one the hub does not keep have no card; only an organization that links or names the pull request says that its first read failed.
+  The card of a pull request the hub just learned of appears with its first stored state, which the hub stores and tells by the frame `pulls` as soon as it keeps the pull request.
+  When reading again fails, the card keeps its last answer and says beside it that it could not be read, with "Try again", until a read or a change succeeds; an answer `not_found` hides the card.
+  The tab "Details" of the task page shows the same card for the task (`GET /v1/tasks/{task}/merge-release`).
+  Both are live: every frame `pulls` of the organization, which the hub sends after every change of what the card shows and only once the new state is stored, and every reconnect read the card again.
+  Test IDs: `merge.after`, `.org`, `.info`, `.line`, `.by`, `.person`, `.at`, `.release`, `.take_back`, `.failed`, `.unread`, `.retry`.
 - The notes of tasks ([ADR-2925](../adr/2925-notes-about-a-pull-request-stay-on-the-platform.md), `ui/records/PullNotes.tsx`): below the records, one card per organization of the user, read from `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes`; without a note, or for a pull request the hub keeps no row of, there is no card.
   Only an organization that links or names the pull request says that its read failed.
   Each note shows its class, its head, a link to its author's task, its time and its text; a text longer than its first line, or than 280 characters, shows its beginning and folds the whole.

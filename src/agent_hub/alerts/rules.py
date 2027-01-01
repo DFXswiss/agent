@@ -146,6 +146,8 @@ FACTS_WAIT = "agent_hub_pull_facts_wait_seconds"
 UNHEALTHY = "agent_hub_github_hook_unhealthy"
 START_FAILURES = "agent_hub_device_start_failures"
 PROMPT_WAIT = "agent_hub_device_prompt_wait_seconds"
+START_UNDECIDED = "agent_hub_start_undecided_seconds"
+ACCESS_STILL = "agent_hub_access_pending_still_seconds"
 OPERATIONS_WAITING = "agent_hub_device_operations_waiting"
 UNCLEAN = "agent_hub_unclean_starts"
 BUDGET_LIMIT = "agent_hub_github_budget_limit"
@@ -187,6 +189,8 @@ WANTED = frozenset(
         UNHEALTHY,
         START_FAILURES,
         PROMPT_WAIT,
+        START_UNDECIDED,
+        ACCESS_STILL,
         OPERATIONS_WAITING,
         UNCLEAN,
         BUDGET_LIMIT,
@@ -697,6 +701,24 @@ RULES = (
         10,
         2 * MINUTE,
         _wrong_only(PROMPT_WAIT, ("device",)),
+    ),
+    _hub(
+        "start-undecided",
+        "The start of a session waits for a decision of the hub",
+        "critical",
+        "gt",
+        10,
+        0,
+        _latest(START_UNDECIDED, ("kind",)),
+    ),
+    _hub(
+        "access-queue-still",
+        "The queue of the access decisions stands still",
+        "warning",
+        "gt",
+        180,
+        0,
+        _latest(ACCESS_STILL),
     ),
     _hub(
         "device-operations-waiting",

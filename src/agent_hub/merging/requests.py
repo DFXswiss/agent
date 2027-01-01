@@ -115,6 +115,7 @@ REASON_TEXTS: dict[str, str] = {
     "link_conditions": "A link of the pull request has conditions of its own, which auto-merge judges.",
     "link_opened": "A task link of the pull request is open again; auto-merge of that link decides it.",
     "owner_changed": "The merge owner's exemption no longer holds; the hub assesses the head again.",
+    "review_rule_changed": "Review 2 no longer follows the merge; the hub assesses the head again.",
     "pull_unknown": "The hub no longer keeps the pull request linked to the workgroup.",
     "not_open": "The pull request is not open.",
     "base_mismatch": "The base of the pull request changed.",
@@ -167,8 +168,9 @@ REASON_TEXTS: dict[str, str] = {
         " run again before the merge."
     ),
     "base_place": (
-        "The hub merges the base into another pull request that changes one of the same files; this one follows. Each"
-        " such place is held for 30 minutes at most."
+        "Another pull request that changes one of the same files goes first: the hub ordered the merge of the base into"
+        " it, and its light checks have to pass again. This one follows by itself; each such place is held for 30"
+        " minutes at most."
     ),
     "base_session": (
         "The base changed files this pull request changes too; the hub merges the base into it once the session or the"
@@ -176,8 +178,9 @@ REASON_TEXTS: dict[str, str] = {
     ),
     "base_unread": "The hub could not read whether the base changed the same files; it reads again every minute.",
     "base_unconfirmed": (
-        "The hub ordered the merge of the base into this pull request, but no new head came within 10 minutes; the hub"
-        " goes on once the pull request or its base moves, for 30 minutes from the order at most."
+        "The hub ordered the merge of the base into this pull request, but no new head came within 10 minutes. It"
+        " orders nothing more until the pull request or its base moves; 30 minutes after the order the merge request"
+        " ends, and the base has to be merged into the pull request."
     ),
     "base_rounds": (
         "The base changed the same files again after the hub merged it into this pull request three times; the merge"
