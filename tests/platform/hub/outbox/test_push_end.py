@@ -376,24 +376,16 @@ def test_a_push_run_again_for_a_refused_value_waits_for_the_row_of_its_first_ite
     assert free == (True,), f"the push holds the audit lock while it waits for the row of {table}"
 
 
-@pytest.mark.parametrize("first", ["vm_state", "access_observation"])
-def test_a_push_run_again_with_the_audit_lock_first_takes_the_row_of_its_first_item_before_that_lock(
-    outbox: Outbox, sent: Sent, monkeypatch: pytest.MonkeyPatch, first: str
-) -> None:
-    """A malformed item is refused, and behind it a `usage` item writes the limit of an access while another
-    transaction holds the audit lock (rule 2c): the run after that takes the first item alone, without the lock."""
-    good, _full_one = _full(outbox)
-    begun, (table, key) = _first(outbox, first, good)
-    at = begun[-1]["origin_seq"]
-    malformed = outbox.audit(at + 1, "runner.alert", {"alert": "vm_budget_exceeded", "value": 2}, target_kind="device")
-    malformed["body"]["more"] = 1  # no body of its kind
-    used = outbox.usage(at + 2, good)
-    used["body"]["at"] = outbox.now()
+def _until_the_row(
+    outbox: Outbox, sent: Sent, monkeypatch: pytest.MonkeyPatch, items: list[Json], row: tuple[str, str]
+) -> tuple[list[str], int]:
+    """Push `items` while another transaction holds the audit lock. Before the second run that one ends and a further
+    one holds `row`, until the push has waited for it without the audit lock. The items' statuses and the number of
+    the run that waited."""
+    table, key = row
     monkeypatch.setattr(limits, "worked", lambda *_args, **_kwargs: new_id())  # it ended the block of an access
     answers: list[Any] = []
-    pushing = threading.Thread(
-        target=lambda: answers.append(outbox.push(*begun, malformed, used, extensions=NOT_CONTRACT))
-    )
+    pushing = threading.Thread(target=lambda: answers.append(outbox.push(*items, extensions=NOT_CONTRACT)))
     with outbox.hub.pool.connection() as auditor, outbox.hub.pool.connection() as writer:
 
         def swap() -> None:
@@ -419,10 +411,50 @@ def test_a_push_run_again_with_the_audit_lock_first_takes_the_row_of_its_first_i
     pushing.join(30)
     assert answers[0].status_code == 200, answers[0].text
     assert free == (True,), f"the push holds the audit lock while it waits for the row of {table}"
-    assert runs_then == 2  # the run that found the lock held, then the one that waits for the row
-    assert [result["status"] for result in answers[0].json()["results"]] == ["ok", "rejected", "ok"]
+    return [result["status"] for result in answers[0].json()["results"]], runs_then
+
+
+def _limiting(outbox: Outbox, seq: int, session: str) -> Json:
+    """A `usage` item that writes the limit of an access, a shared row (rule 2c), under `_until_the_row`."""
+    used = outbox.usage(seq, session)
+    used["body"]["at"] = outbox.now()
+    return used
+
+
+@pytest.mark.parametrize("first", ["vm_state", "access_observation"])
+def test_a_push_run_again_with_the_audit_lock_first_takes_the_row_of_its_first_item_before_that_lock(
+    outbox: Outbox, sent: Sent, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    """A malformed item is refused, and behind it a `usage` item writes the limit of an access while another
+    transaction holds the audit lock (rule 2c): the run after that takes the first item alone, without the lock."""
+    good, _full_one = _full(outbox)
+    begun, row = _first(outbox, first, good)
+    at = begun[-1]["origin_seq"]
+    malformed = outbox.audit(at + 1, "runner.alert", {"alert": "vm_budget_exceeded", "value": 2}, target_kind="device")
+    malformed["body"]["more"] = 1  # no body of its kind
+    items = [*begun, malformed, _limiting(outbox, at + 2, good)]
+    statuses, waited = _until_the_row(outbox, sent, monkeypatch, items, row)
+    assert waited == 2  # the run that found the lock held, then the one that waits for the row
+    assert statuses == ["ok", "rejected", "ok"]
     assert sent.runs == [WHOLE] * 3  # the first item, then the two behind it in a part of their own
     assert [detail["origin_seq"] for detail in outbox.rejected_audit()] == [at + 1]
+
+
+@pytest.mark.parametrize("later", ["vm_state", "access_observation"])
+def test_a_push_run_again_with_the_audit_lock_first_ends_its_part_before_a_later_item_with_a_row_of_its_own(
+    outbox: Outbox, sent: Sent, monkeypatch: pytest.MonkeyPatch, later: str
+) -> None:
+    """The `usage` item that wrote the limit comes first: the run with the lock takes it alone, and the item behind it
+    takes its row in the next part, without the lock and without a further run."""
+    good, _full_one = _full(outbox)
+    [behind], row = _first(outbox, later, good)
+    at = behind["origin_seq"]
+    behind["origin_seq"] = at + 1
+    statuses, waited = _until_the_row(outbox, sent, monkeypatch, [_limiting(outbox, at, good), behind], row)
+    assert waited == 3  # the run that found the lock held, the `usage` item's, then the one that waits for the row
+    assert statuses == ["ok", "ok"]
+    assert sent.runs == [WHOLE] * 3
+    assert outbox.rejected_audit() == []
 
 
 def test_an_item_refused_behind_the_shared_row_it_wrote_runs_once_with_its_savepoint(
