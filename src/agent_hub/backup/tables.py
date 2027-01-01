@@ -127,7 +127,7 @@ HISTORY_EXPORT: Mapping[str, str] = {
         "CASE WHEN table_name = 'device_vm_queue' AND old_values ? 'entries'"
         f" THEN jsonb_set(old_values, '{{entries}}', {_KEPT_ENTRIES})"
         " WHEN table_name = 'device_presence' THEN old_values - 'inbox_drained' - 'reported_states'"
-        " - 'worked_at'"
+        " - 'worked_at' - 'operations_waiting'"
         " ELSE old_values END"
     ),
 }
@@ -165,6 +165,7 @@ PRESENCE_EXPORT: Mapping[str, str] = {
     "inbox_drained": "NULL::uuid[]",
     "reported_states": "NULL::jsonb",
     "worked_at": "NULL::jsonb",
+    "operations_waiting": "NULL::jsonb",
     "disconnected_at": "COALESCE(disconnected_at, %(now)s)",
 }
 """A device's last contact leaves the hub as ended at the latest at the export: a restored hub counts the device as
@@ -173,7 +174,8 @@ offline until it connects to the restored hub (as without the row). The workgrou
 export of every such org, which the restore compares; the column is read only while the connection lasts
 (`agent_hub.scheduler.load`) and a connect clears it, so the ended restored row needs none. The same holds for the
 session states of its last heartbeat (`reported_states`) and the times its sessions were last named at work
-(`worked_at`): a platform device runs sessions of every org it serves."""
+(`worked_at`): a platform device runs sessions of every org it serves. Its waiting operations (`operations_waiting`) are
+those of every org as well, and the restored hub counts its own."""
 
 
 @dataclass(frozen=True)
@@ -554,6 +556,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("moved_target_event", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the cases of the early-stop check, every step append-only (#2194, 20261223084500_early_stop_event)
     TableRule("early_stop_event", "wg_id = ANY(%(wgs)s)", append_only=True),
+    # the hub's continuations after a refusal of the model provider (ADR-4686, 20261231081500_model_wake)
+    TableRule("model_wake", "wg_id = ANY(%(wgs)s)", append_only=True),
     TableRule("merge_freeze", "org_id = %(org)s"),
     # the merge managers of the organization (ADR-1660, owner decision of 2026-12-18)
     TableRule("merge_manager", "org_id = %(org)s"),
@@ -1135,6 +1139,10 @@ EXCLUDED: Mapping[str, str] = {
         "the starts and orderly stops of the hub process (agent_hub.health.restarts), no org's data: a restored hub"
         " starts its own record anew; the hub's backup of its database holds them"
     ),
+    "hub_wait": (
+        "what the hub's own work waited for in the database (agent_hub.db.lockwatch), a ring of 2,000 rows, no org's"
+        " data: a restored hub starts its own ring anew"
+    ),
     # the mirror of ADR-2032 S3a (20261222201947_github_mirror): facts of every hooked owner, each row bound to a
     # GitHub owner, none to an organization (S3b, 20261223224127_github_mirror_owner; O-2 decided yes on
     # 2026-12-23), all of it rebuilt from github_delivery_raw
@@ -1164,6 +1172,10 @@ EXCLUDED: Mapping[str, str] = {
     "gh_total": (
         "the running totals of gh_count, gh_compare and the open reasons (ADR-2032 S3a): no org's data; like the rows"
         " they total no export carries them, so a restored hub starts at none against empty tables"
+    ),
+    "ops_item": (
+        "the items of the operations page (ADR-4753, migration 20261231113500_ops_item): no org's data, derived from"
+        " the devices, the hub's own environment and what other writers report; a restored hub's jobs store them again"
     ),
     "github_budget_word": (
         "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"
@@ -1370,6 +1382,11 @@ EXCLUDED: Mapping[str, str] = {
         "the totals of the device lists and of a workgroup's outdated VMs (KONZEPT E-101, migration"
         " 20261229204500_list_totals), derived from the devices, their assignments and VMs: a restored hub holds none"
         " and its job workgroups.list_totals counts them"
+    ),
+    "wg_merge_constraints_state": (
+        "what the kept merge constraints of a workgroup are worth now (KONZEPT E-101, migration"
+        " 20261231214800_merge_constraints_state), derived from event and wg_merge_constraints: a restore's triggers"
+        " fill it, and the admins of a workgroup that is not current are told once more"
     ),
     "list_total_due": (
         "the scopes whose totals wait for that job (same migration): a restore's triggers mark every restored scope"

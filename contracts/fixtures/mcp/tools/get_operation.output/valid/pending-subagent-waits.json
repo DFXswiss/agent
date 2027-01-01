@@ -1,0 +1,8 @@
+{
+  "operation_id": "01a1ee56-5e00-700a-8f1b-340691d99f0a",
+  "status": "pending",
+  "waiting": {
+    "reason": "subagent_waits",
+    "message": "Every model access the subagent may use is used up (model_quota_exhausted) since 2026-12-31T12:00:00.000Z; the platform hands it its next instruction once one is free again. Its instructions stay in the queue."
+  }
+}

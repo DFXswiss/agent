@@ -40,8 +40,9 @@ counts for an open head: a review stays valid then by the review record `agent_h
 - **Due** (`due`, `judge_due`): in the reader's pass, on its loop and budget, at most every `PASS_SECONDS` and
   `PER_PASS` tasks at a time, while the switch is on and `records_decide` is off: the tasks with the mode on whose
   state is at the pull request's current head and lacks a judgement of a comment for a run that has a candidate and no
-  review comment of the head; one that names a review record is no such judgement. Each pass goes on after the last
-  task the pass before looked at, so every task is looked at in turn.
+  review comment of the head; one that names a review record is no such judgement. A pass reads the driver states of at
+  most `LOOKED` tasks, also when all of them are judged already. Each pass goes on after the last task the pass before
+  looked at, so every task is looked at in turn.
 - **Counted** (`covered`): a merge obligation of ADR-1153 counts a carried run as the review of the merged head
   (`agent_hub.tasks.obligations`): a judgement the hub kept keeps counting for the head it names, whatever the switches
   say later, also one that names a review record from before this module left those to `review_carry`, in the driver
@@ -91,6 +92,10 @@ Connection = psycopg.Connection[Any]
 MAX_FILES = 300
 """GitHub's comparison lists at most this many files: a list that long may be cut."""
 PER_PASS = 5
+LOOKED = 200
+"""The tasks whose driver states a pass reads at most (`due`, `agent_hub.coordinator.scope.due`): finding what a state
+lacks reads its whole JSON, so the cost of a pass does not grow with the tasks in the mode (ADR-1191). A thousand tasks
+are looked at within 150 seconds, well inside `machine.CARRY_WAIT`."""
 PASS_SECONDS = 30.0
 TRANSIENT = frozenset({"unavailable", "timeout", "unreachable"})
 """Failures that record nothing: the next pass reads again (module docstring, "Judged")."""
@@ -149,10 +154,11 @@ _DUE = (
     TASK_PULL + " AND NOT x.private AND tm.driver_state->>'step' NOT IN ('done', 'closed')"
     " AND (SELECT count(*) FROM jsonb_array_elements(coalesce(tm.driver_state->'carry', '[]'::jsonb)) c"
     " WHERE c->>'record_id' IS NULL) < 2"
-    " ORDER BY tm.task_id LIMIT %s"
+    " AND tm.task_id = ANY(%s) ORDER BY tm.task_id LIMIT %s"
 )
-"""The tasks of `due` (the pull request of `store.facts`), in turn by their IDs after the last one looked at. Only the
-judgements of comments count: one that names a review record is history here (`machine.State.judged`)."""
+"""The tasks of `due` (the pull request of `store.facts`) among those of the pass (`LOOKED`), in turn by their IDs after
+the last one looked at. Only the judgements of comments count: one that names a review record is history here
+(`machine.State.judged`)."""
 
 
 def _carried(repo: str, number: str) -> str:
@@ -267,9 +273,11 @@ class Due:
 
 def due(connection: Connection, limit: int = PER_PASS, after: UUID = store.FIRST) -> tuple[list[Due], UUID]:
     """The due tasks among at most `limit` tasks with the mode from the one after `after` on (module docstring, "Due"),
-    and where the next pass goes on: after the last task looked at when `limit` were looked at, else from the first."""
+    and where the next pass goes on: after the last task looked at when `limit` were looked at, else after the last of
+    the `LOOKED` tasks of the pass, and from the first when no more follow."""
     found: list[Due] = []
-    rows = connection.execute(_DUE, (store.MODE, after, limit)).fetchall()
+    looked = store.following(connection, LOOKED, after)
+    rows = connection.execute(_DUE, (store.MODE, after, looked, limit)).fetchall() if looked else []
     for row in rows:
         task_id, state, repo, repo_id, number, head, base, author, org_id = row
         judged = readable(state)
@@ -300,7 +308,9 @@ def due(connection: Connection, limit: int = PER_PASS, after: UUID = store.FIRST
                     fell_back,
                 )
             )
-    return found, cast(UUID, rows[-1][0]) if len(rows) == limit else store.FIRST
+    if len(rows) == limit:
+        return found, cast(UUID, rows[-1][0])
+    return found, looked[-1] if len(looked) == LOOKED else store.FIRST
 
 
 class Reads:

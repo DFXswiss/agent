@@ -47,7 +47,7 @@ Trigger arguments of `hub.keep_row()` (each a comma-separated list, empty for no
    its new user); a row without any owner is kept as `none`, which no export selects (it belongs to no org and may
    carry a network address or another org's IDs: KONZEPT part D, E-66 (f));
 2. the key columns (`row_history.row_key`);
-3. the excluded columns (secrets): never written;
+3. the excluded columns (secrets, and what the hub derives from other kept rows): never written;
 4. the watched columns: an update writes a row only when one of them changed (empty: every column);
 5. the digested columns: written as `<column>_sha256`, the hex SHA-256 of the UTF-8 text, instead of the value;
 6. optional (migration `20261212095639_row_history_bumps`, task 01a2699c): the bump columns, a time the writer sets
@@ -907,8 +907,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "measuring_row": (Kept(ORG, ("run_id", "list", "entry")),),
         # 20261227073000_measuring_sources: a link opens a private repository for some minutes, so it is never kept
         "measuring_source": (Kept(ORG, ("job_id", "placement"), excluded=("links",)),),
-        # 20261226190000_measuring_placements: the setting is overwritten by an admin's next change
-        "measuring_setting": (Kept(ORG, ("org_id",)),),
+        # 20261226190000_measuring_placements: the setting is overwritten by an admin's next change; the rows the hub
+        # stores beside it for the pages (20261231184500_measuring_renewal) follow from tables with a history of their
+        # own, and each change would copy the whole list
+        "measuring_setting": (Kept(ORG, ("org_id",), excluded=("given_up", "given_up_at")),),
         # 20261230102058_measuring_nights: a night is opened, gets what its passes found and is closed
         "measuring_night": (Kept(ORG, ("id",)),),
         # the notes of tasks about a pull request (ADR-2925, 20261226153000_pull_note): only their delivery to the
@@ -1227,6 +1229,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " decision; the decisions are in session_access and the audit chain (models.pending, migration"
             " 20261218193348_access_pending)",
         ),
+        "hub_wait": (
+            "3c",
+            "a measurement of the running process: which lock or queue its own work waited for, and which work held it;"
+            " a ring that overwrites its oldest row, as the log of the process does (agent_hub.db.lockwatch, migration"
+            " 20261231143000_hub_wait)",
+        ),
         "access_candidate": (
             "3c",
             "derived from the records, uses and logs (ADR-1963, job access.candidate_rows): a rebuild overwrites a"
@@ -1438,6 +1446,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the totals of the device lists and of a workgroup's outdated VMs, counted from device, org_member,"
             " wg_device and vm by the job workgroups.list_totals (20261229204500_list_totals)",
+        ),
+        "wg_merge_constraints_state": (
+            "3c",
+            "what the kept merge constraints of a workgroup are worth now, written by the triggers of event and"
+            " wg_merge_constraints from the two (20261231214800_merge_constraints_state); what the admins were told is"
+            " in notification, what was taken up again in merge_request",
         ),
         "list_total_due": (
             "3c",
@@ -2076,6 +2090,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the identity with the smallest current share of a GitHub quota left and the free share of all of them,"
             " computed anew from the kept words by the job github_budgets.quota (20261227150750_github_quota_shares,"
             " 20261228161000_github_quota_free)",
+        ),
+        "ops_item": (
+            "3c",
+            "the state of each item of the operations page, found anew by its writer from what the hub knows elsewhere;"
+            " what only the row held, whether the log store answers the hub, is in the audit on each change"
+            " (ops.log_access); the row of an item that is gone is removed (20261231113500_ops_item)",
         ),
         "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
         "github_budget_hour": (

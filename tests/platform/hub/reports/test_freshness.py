@@ -116,7 +116,7 @@ def test_a_reset_waits_for_a_step_and_a_step_skips_a_reset(desk: Desk) -> None:
 
         runner = threading.Thread(target=reset)
         runner.start()
-        # the reset waits for the step that holds the lock (briefly: the run judges every statement against 100 ms)
+        # the reset waits for the step that holds the lock (briefly: the run judges every statement against the maximum)
         assert not done.wait(0.03)
         with desk.hub.pool.connection() as connection:
             assert projection.step(connection, desk.hub.clock()) is False  # a second step skips

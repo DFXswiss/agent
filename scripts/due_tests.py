@@ -19,7 +19,7 @@ pass. A central file touches no run; it is named as a hint. A row whose `ignored
 holds nothing back: it is counted in the first line and named with its state and that time. One further ahead or
 unreadable is refused, in any row (`scripts/last_test_results.py` sets and takes it back). So is a time the branch set
 or moved further ahead, in any row, more than 3 days ahead or without the ID of the task that repairs it, unless its
-entry names the overrun of 100 ms the row is red for (`unrepaired`, ADR-3374); a time develop has stays valid until it
+entry names the overrun the row is red for (`unrepaired`, ADR-3374); a time develop has stays valid until it
 comes, but one for an overrun only for the run it was given for and while the row still names an overrun.
 
 `check` is the same comparison with `origin/develop` (`--base` names another commit, `base_of`): it fails while a

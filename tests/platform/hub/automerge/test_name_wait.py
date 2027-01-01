@@ -8,6 +8,7 @@ changed only with a device's report, and a finished draft showed `draft`, whatev
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from functools import partial
 from types import SimpleNamespace
 from typing import Any
@@ -21,6 +22,7 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.automerge import check_details, hubdecide, hubfacts, ignores, selfmerge, store
 from agent_hub.automerge.rules import checks
 from agent_hub.contexts import linkstates
+from agent_hub.mergepolicy import kept as wg_kept
 from agent_hub.merging import policy
 from agent_hub.operations import readying
 from agent_hub.stream import publish
@@ -1051,6 +1053,17 @@ def test_the_same_draft_without_facts_uses_the_marks_of_the_name_up() -> None:
     store._without_facts(decision, state, "draft", {})
     assert decision.state is not None
     assert (decision.state.noted, decision.events, decision.waiting) == (["checks"], [], None)
+
+
+@pytest.mark.parametrize("cause", ["stale", "disputed"])
+def test_the_mark_beside_a_wait_for_the_constraints_is_found_with_its_cause(cause: str) -> None:
+    """The wait is noted with its cause, so the mark right behind it says what the last decision left: an order taken
+    back stays one while the hub's name shows why the workgroup's constraints hold the merge."""
+    noted = store._with_mark(["checks"], store._wait_key(store.CONSTRAINTS_UNJUDGED, cause))
+    state = store.State(store.WAITING, store.CONSTRAINTS_UNJUDGED, detail=wg_kept.told(cause), noted=noted)
+    assert store._taken_back(state)
+    assert not store._taken_back(replace(state, noted=["checks"]))
+    assert not store._taken_back(replace(state, reason="checks", detail=None))
 
 
 def test_a_marked_wait_for_the_hand_over_is_never_remembered(checkpoints: Checkpoints) -> None:

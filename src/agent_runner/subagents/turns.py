@@ -11,11 +11,12 @@ answers of `get_subagent_result`.
   it and waits for its turn: it is handed over only when every earlier live instruction of the child was accepted and
   its turn ended and the child is not working (`HANDABLE`; one instruction per turn, in the order of creation). A
   suspended child is resumed first (`prompts.resume.Resumer`, with the child's limits and harness line,
-  `controller.Subagents.resume_request`). The prompt is registered at the child's guest with the child's sender line
-  (`speaker.for_child`: written by the parent, which works on an instruction of the operation's acting user) and
-  prompt ID = operation ID, so a repeated delivery never types twice (`state_conflict` = registered before), also
-  after a restart of the daemon, which takes the operation up again (PR 3021). One that failed for good is not handed
-  over and holds back no later one (`hand_over_waiting`). The
+  `controller.Subagents.resume_request`); while its order waits and names no access the instruction waits with it,
+  because a resume without an access ends the child (ADR-4686). The prompt is registered at the child's guest with the
+  child's sender line (`speaker.for_child`: written by the parent, which works on an instruction of the operation's
+  acting user) and prompt ID = operation ID, so a repeated delivery never types twice (`state_conflict` = registered
+  before), also after a restart of the daemon, which takes the operation up again (PR 3021). One that failed for good
+  is not handed over and holds back no later one (`hand_over_waiting`). The
   result is `{session_id, instruction_id}` once registered. A child that ended (or is stopping) while the instruction
   waited fails it `not_found`; a guest that cannot be reached, or a resume to try again, fails it retryable
   (`upstream_error`: the pipeline retries); a resume that ended the child fails it `not_found`. An instruction to a
@@ -35,6 +36,9 @@ answers of `get_subagent_result`.
   an instruction is waiting or being handed over (the same per-child lock), and never while a person's terminal is on
   its pane (KONZEPT E-56, `terminal.attached`; the idle time counts from when the last one left,
   `controller.Subagents.on_pane_at`). Opening a window on a suspended child wakes it (`wake_child`).
+- **Waiting child** (ADR-4686): a child whose refused turn `model.retry` still continues keeps that turn open, and its
+  wait may outlast the 8 hours its unit runs. It is suspended before that (`expires`, `rest_waiting`) and resumed in a
+  new unit once its try is due (`wake_child` with `PLATFORM_WAKE`), so neither it nor a queued instruction is lost.
 - **End**: `stop` (the executor of `subagent.stop`) stops the child (`sessions.stop.stop_session`) and answers
   `{session_id, state}`; a child whose parent ended (`stopped`/`failed`) is stopped by the tick (`parent_ended`).
   The end of a child pings its parent with the ping ID of its newest instruction (`final_ping_id`).
@@ -54,20 +58,31 @@ from typing import Any
 from agent_runner.billing import pause
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
+from agent_runner.model import ordered
 from agent_runner.model import pauses as model_pauses
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.prompts import queue, speaker
-from agent_runner.prompts.resume import RESUMED, RETRY, Resumer, vm_running
+from agent_runner.prompts.resume import (
+    PLATFORM_WAKE,
+    RESUMED,
+    RETRY,
+    TERMINAL_WAKE,
+    Resumer,
+    desired_of,
+    vm_running,
+)
 from agent_runner.sessions import records
 from agent_runner.sessions.events import fail
 from agent_runner.sessions.records import FINAL, START_CHAIN, LocalSession, time_text
 from agent_runner.sessions.stop import stop_guest, stop_session
 from agent_runner.store.pool import reader
 from agent_runner.subagents import instructions, remote, results, retries, store, texts
+from agent_runner.subagents import limits as subagent_limits
 from agent_runner.subagents.guest_features import current_guest
 from agent_runner.subagents.instructions import Instruction
+from agent_runner.subagents.rules import child_limits
 from agent_runner.terminal import attached
 
 KIND = "subagent.finished"
@@ -86,6 +101,11 @@ REFUSED = texts.REFUSED
 """`NOT_CHILD`, `ENDED` and `REFUSED` live in `texts`, shared with a child placed on another device (`remote`, which
 cannot import this module: this module imports it)."""
 WAIT_S = 1.0
+RESTS_AT = 7 / 8
+"""The part of its unit's runtime after which a child that waits for the next try of a refused turn is suspended: at
+7 of 8 hours, so the wait of a try (at most 30 minutes) always leaves room for the suspension (`Turns.expires`)."""
+RESTS_AHEAD_S = 120.0
+"""A child whose next try is due sooner is not suspended for its wait: the try would resume it at once."""
 TASK_LOCK = "task:"
 """Prefix of the lock key that serialises resuming children of one task (one resume at a time per task)."""
 
@@ -156,6 +176,8 @@ class Turns:
         self.seen: dict[str, float] = {}
         self.heads: dict[str, int] = {}
         self.texts: dict[str, str] = {}
+        self.resumed: dict[str, float] = {}
+        """When this daemon resumed a child last (`controller.Subagents.wall`): its unit runs since then (`expires`)."""
         self.changed = asyncio.Event()
 
     def lock(self, child_id: str) -> asyncio.Lock:
@@ -174,7 +196,7 @@ class Turns:
         return found
 
     def prune(self, watched: set[str]) -> None:
-        for kept in (self.current_of, self.locks):
+        for kept in (self.current_of, self.locks, self.resumed):
             for child_id in [key for key in kept if key not in watched]:
                 del kept[child_id]
         for keyed in (self.seen, self.heads, self.texts):
@@ -278,9 +300,13 @@ class Turns:
         if not delivered and (blocked or (child.state not in HANDABLE and child.state not in SUSPENDED)):
             return None
         if child.state in SUSPENDED:
+            order = ordered.current(self.env, desired_of(self.env, child))
+            if order is not None and order.kind is None and order.until is not None:
+                return None  # the order waits and names no access (ADR-4686): a resume now would end the child
             async with self.lock(TASK_LOCK + child.task_id):
                 # without room on its VM the resume waits (`retry`, ADR-364 addendum 1): the instruction is retryable
                 outcome = await self.resumer.resume(child, self.c.resume_request)
+            self._resumed(child_id, outcome)
             if outcome == RETRY:
                 message = NO_ROOM if child.id in self.resumer.waiting else UNREACHABLE
                 raise OperationFailed("upstream_error", retryable=True, message=message)
@@ -576,7 +602,30 @@ class Turns:
         """The end of a turn whose last records arrived (`controller.Subagents.settled_since`)."""
         return bool(await self.c.settled_since(key, vm_id, self.seen, self.heads))
 
-    async def _suspend(self, child: LocalSession) -> None:
+    def expires(self, child: LocalSession) -> bool:
+        """The child's unit has used `RESTS_AT` of its runtime (`RuntimeMaxSec` of `rules.child_limits`), counted from
+        its newest resume this daemon made, else from the child's creation: a restarted daemon suspends a waiting child
+        at most once too early."""
+        limit = child_limits(subagent_limits.of(self.env.desired)).runtime_max_sec
+        since = self.resumed.get(child.id, child.created_at.timestamp())
+        return bool(self.c.wall() - since >= limit * RESTS_AT)
+
+    async def rest_waiting(self, child: LocalSession) -> None:
+        """Suspend a child whose refused turn waits for its next try, before its unit reaches the runtime limit and
+        ends it with every queued instruction (ADR-4686); its turn stays open, and `model.retry` resumes it in a new
+        unit once the try is due. One whose try is due within `RESTS_AHEAD_S` is left to that try."""
+        await self._suspend(child, waits=True)
+
+    async def _waits(self, conn: Any, child_id: str) -> bool:
+        """The platform continues the child's refused turn, and not within `RESTS_AHEAD_S` (`runner.turn_retry`)."""
+        cursor = await conn.execute(
+            "SELECT 1 FROM runner.turn_retry WHERE session_id = %s AND continued_at IS NULL AND due_at > %s",
+            (child_id, datetime.fromtimestamp(self.env.wall() + RESTS_AHEAD_S, UTC)),
+        )
+        return await cursor.fetchone() is not None
+
+    async def _suspend(self, child: LocalSession, *, waits: bool = False) -> None:
+        """Suspend an idle child whose newest turn ended, or with `waits` one whose open turn waits (`rest_waiting`)."""
         env = self.env
         async with self.lock(child.id):
             if child.id in attached.sessions():
@@ -584,7 +633,8 @@ class Turns:
             async with store_session(env.db) as conn:
                 current = await records.get(conn, child.id)
                 newest = (await instructions.newest(conn, [child.id])).get(child.id)
-            if current is None or current.state != "idle" or (newest is not None and newest.ended_at is None):
+                rests = await self._waits(conn, child.id) if waits else newest is None or newest.ended_at is not None
+            if current is None or current.state != "idle" or not rests:
                 return
             row = await vm_running(env, current)
             if row is None:
@@ -604,6 +654,11 @@ class Turns:
             self.c.idle_since.pop(child.id, None)
             self.c.line(f"suspended child_session_id={child.id}")
 
+    def _resumed(self, child_id: str, outcome: str) -> None:
+        """The child runs in a new unit from now (`expires`)."""
+        if outcome == RESUMED:
+            self.resumed[child_id] = self.c.wall()
+
     async def rest(self, resuming: list[LocalSession], newest: Mapping[str, Instruction]) -> None:
         """The `resuming` children without an open instruction - the guest refused the one they were resumed for, at
         once or later (`session_state`), or its operation ended before the hand-over - leave that state, like a main
@@ -615,11 +670,15 @@ class Turns:
         ]
         await self.resumer.rest(unneeded)
 
-    async def wake_child(self, child_id: str) -> str | None:
+    async def wake_child(
+        self, child_id: str, reason: str = TERMINAL_WAKE, *, waits_for_room: bool = False
+    ) -> str | None:
         """Resume a suspended child for a person's terminal without an instruction (KONZEPT E-56, change of 2026-12-04;
-        `terminal.requests.wake`), as the hand-over of its next instruction would: under the child's lock and the
+        `terminal.requests.wake`), or with `PLATFORM_WAKE` for the continuation of its refused turn (`model.retry`,
+        which leaves one that is `resuming` already to that resume), as the hand-over of its next instruction would:
+        under the child's lock and the
         task's resume lock, with its limits and harness line (`controller.Subagents.resume_request`). Its `resuming`
-        transition carries `TERMINAL_WAKE`; once its agent is ready it is `idle` (`sessions.journal`, a resumed agent
+        transition carries `reason`; once its agent is ready it is `idle` (`sessions.journal`, a resumed agent
         without a prompt) and this controller suspends it again after the idle time once nobody is on it. The resume's
         outcome; None when there is nothing to wake (no child, not `suspended`/`resuming`) or when it must stay paused
         - the organization's credit is used up or a model pause holds it (`billing.pause.deferred`, as for a main
@@ -631,8 +690,13 @@ class Turns:
                 child = await records.get(conn, child_id)
             if child is None or child.depth == 0 or child.state not in SUSPENDED or pause.deferred(self.env, child):
                 return None
+            if reason == PLATFORM_WAKE and child.state != "suspended":
+                return None
             async with self.lock(TASK_LOCK + child.task_id):
-                outcome = await self.resumer.wake(child, self.c.resume_request)
+                outcome = await self.resumer.wake(
+                    child, self.c.resume_request, reason=reason, waits_for_room=waits_for_room
+                )
+            self._resumed(child_id, outcome)
         self.c.line(f"woken child_session_id={child_id} outcome={outcome}")
         self.c.wake()
         return outcome

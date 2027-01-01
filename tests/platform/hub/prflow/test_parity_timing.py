@@ -1,5 +1,5 @@
-"""U-HUB-prflow parity (timing, ADR-1191): every statement of the job `prflow.parity` stays within 100 ms on each single
-call, on a real PostgreSQL, at a volume above the core repositories' real one.
+"""U-HUB-prflow parity (timing, ADR-1191): every statement of the job `prflow.parity` stays within the maximum on each
+single call, on a real PostgreSQL, at a volume above the core repositories' real one.
 
 Seeded: `ENDED` closed pull requests of which `RECENT` ended within the days a pass goes back, with `CHANGED` kept
 changes, a page of the others with intents of their own, those of `MOVING` with `MOVES` moves between two heads and
@@ -33,11 +33,12 @@ from agent_hub.automerge import holds
 from agent_hub.crypto.ids import uuid7
 from agent_hub.ghmirror import ci
 from agent_hub.ghmirror import runs as mirror_runs
+from agent_hub.http import maximum
 from agent_hub.prflow import dispatch, parity, parity_led, parity_store
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
 
-BOUND = 0.100
+BOUND = maximum.DEFAULT_SECONDS
 CALLS = 20
 ENDED, RECENT, OPEN = 20_000, 1_000, 1_000
 ROWS = parity_store.ROWS - 100
@@ -408,7 +409,7 @@ def _page(repo: UUID, numbers: list[int], after: datetime = parity.EVER) -> tupl
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_comparison_stays_within_100_ms(
+def test_every_statement_of_the_comparison_stays_within_the_maximum(
     migrated_db: HubDatabase, writer: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
     repo = _seed(migrated_db, clock)

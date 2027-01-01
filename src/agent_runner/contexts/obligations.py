@@ -373,12 +373,14 @@ async def _waits(deliverer: Any, session_id: str) -> bool:
 async def _vm(deliverer: Any, session_id: str) -> Any:
     """The running VM of the session when the instruction may be handed over now - resumed for it when it was
     suspended, and `notify` hands a session it resumed nothing before it is `idle` (`prompts.wake.wake_aside`) -, else
-    None: a session not `idle` or `suspended`, one a credit or model pause holds, or a person's waiting prompt (the
-    delivery resumes the session for it and hands it over first; the instruction follows in a later round)."""
+    None: a session not `idle` or `suspended`, one a credit or model pause holds, one whose refused
+    turn the platform still continues (`queue.continuation_due`), or a person's waiting prompt (the delivery resumes
+    the session for it and hands it over first; the instruction follows in a later round)."""
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
-    if session is None or session.state not in ACTIVE or credit.deferred(env, session):
+        refused = await queue.continuation_due(conn, session_id)
+    if session is None or session.state not in ACTIVE or refused or credit.deferred(env, session):
         return None
     if await _waits(deliverer, session_id):
         return None

@@ -16,6 +16,7 @@ Amended 2026-12-26 by pull request #2861: an idle task with an open pull request
 Amended 2026-12-31 by [ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md): rule 6 gets the reason `blocked/wake_undelivered` (ref: the main session), before `conflict_untold`, for an idle task whose agent the hub could not wake for the end of a step.
 Right after it come `blocked/wake_pending` and `blocked/wake_unknown` (ref: the main session, `since`: the end of the step, state word and situation `paused`) while the hub is still waking that agent, the second one while its device is away; neither notifies anybody.
 Changed 2026-12-31 by rule [E-106](../KONZEPT.md#e-106): the category `working` of sections 1 and 2 loses every reason that names a wait, among them `model_retry`, `github_wait`, `starting` and `queued`; until the code pull request lands, the hub still sorts them as described here.
+[ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md) section 4 has done it for `model_retry` (now `blocked`) and moved `model_refused` to `needs_decision`.
 Amended 2026-12-31 by [ADR-4681](4681-the-hub-closes-delivered-tasks.md) section 7: rule 6 gets the reasons `blocked/ended_early` and `blocked/end_unchecked` (ref: the main session) in place of `done/idle`, for a turn that stopped before its work was finished and for one nobody could check.
 Its sections 2 and 8 add `blocked/result_unread`, `blocked/pull_missing`, `blocked/terminal_open`, `blocked/files_unsaved` and `blocked/files_unknown`, for a task the hub leaves open because a close may lose something.
 These five and `end_unchecked` have the state word `unknown`, count as `stuck` and start no notification.
@@ -157,7 +158,8 @@ A turn the platform starts itself (`platform_prompt`) is no input of a person.
       A release base there is a person's merge only once no such condition is open.
       What the row itself says is missing, a wait for a person the hub keeps as well, is named at once.
       A check of GitHub's merge commit that is newer than the facts of the decision and did not pass ends the decision; a failed check of that commit is named also beside a newer one that runs.
-      The row and the decision change without an event of the task, so the job `attention.recheck` compares them with the stored records every minute.
+      The row and the decision change without an event of the task, so the event that changed the pull request brings the record up to it (`attention.jobs.follow`, [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 12).
+      The job `attention.recheck` compares them with the stored records every minute as the safety net.
 
 A follow-up prompt is a new human input: everything before it no longer counts, so answering a question moves the
 task out of `needs_decision` in the same transaction that stores the prompt.
