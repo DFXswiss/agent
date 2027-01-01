@@ -54,7 +54,7 @@ def test_every_read_of_the_continuations_stays_below_100_ms(
     situation.hub.clock.advance(30)
     now = situation.hub.clock()
     before = {"tasks": tasks, "reasons": list(model_wake.REASONS), "before": now - model_wake.GRACE}
-    page = (list(model_wake.REASONS), model_wake._FIRST, model_wake.PAGE_LIMIT)
+    page = {"reasons": list(model_wake.REASONS), "after": model_wake._FIRST, "page": model_wake.PAGE_LIMIT}
     reads: dict[str, tuple[str, Any, int]] = {
         "stopped": (model_wake.STOPPED_SQL, page, STOPPED),
         "stops": (model_wake._STOPS, before, STOPPED),

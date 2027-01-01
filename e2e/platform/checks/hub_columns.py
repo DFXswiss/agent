@@ -235,6 +235,7 @@ community_member: community | user_id:uuid joined_at:time last_read_seq:number m
 community_message: community | seq:number id:uuid author_id:uuid epoch:number created_at:time ct_bytes:number
   header:json ct:bytes@ciphertext sig:bytes deleted_at:time deleted_as:code deleted_by:uuid
 community_moderator: community | user_id:uuid granted_at:time
+community_reader: community | reader_id:uuid joined:flag posted:flag last_read_seq:number unread:number
 community_reject: community | wrapper_id:uuid user_id:uuid rejected_at:time
 community_request: community | user_id:uuid id:uuid kem_pub:bytes sig:bytes created_at:time offered_at:time
   epoch:number wrap:bytes@ciphertext wrapped_by:uuid wrap_sig:bytes wrapped_at:time
@@ -470,7 +471,7 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   turn_failed_at:time turn_finished_at:time answered_at:time context_fact_received_at:time retry_wait_until:time
   retry_wait_at:time requested_by_role:flag@profiles retry_of:uuid active_at:time parent_device_id:uuid
   join_vm_id:code meaning:json checked_turn_seq:number rest_seq:number rest_workspace:code rest_terminal:flag
-  rest_at:time worked_turn_seq:number
+  rest_at:time worked_turn_seq:number terminal_attaches:number rest_attaches:number
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time attempts:number next_at:time gave_up_at:time gave_up_reason:code step_ended_at:time
 step_wake_cursor: notifications | id:number looked_at:time

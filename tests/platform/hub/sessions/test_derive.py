@@ -20,6 +20,7 @@ from agent_hub.sessions.derive import (
     MainSession,
     TaskState,
     resync_step,
+    stands_still,
     step,
     task_state,
 )
@@ -168,11 +169,17 @@ def test_a_stop_by_the_model_provider_is_the_reason_of_an_idle_task_only(stop: s
     assert derived(NOTHING, main("stopped")) == stopped  # the stop holds a subagent that still lives
     assert derived(WORKS, main("idle", stop)) == TaskState("working")
     assert derived(WAITS, main("idle", stop)) == PENDING
-    # the continuation of the refused turn is a wait of the task and leaves it its state and its reason (ADR-4686):
-    # the hub's own continuation finds the task by them
+    # the continuation of the refused turn is a wait like any other, named when nothing else waits; the hub's own
+    # continuation finds the task in that state as well (`stands_still`)
     continued = Parts(waits=(Wait("model_retry", BEGUN, BEGUN + timedelta(minutes=10)),))
-    assert derived(continued, main("idle", stop)) == stopped
-    assert derived(continued, main("idle"), None) == TaskState("idle")
+    retrying = TaskState("pending", "model_retry", BEGUN)
+    assert derived(continued, main("idle", stop)) == retrying
+    assert derived(continued, main("idle"), None) == retrying
+    assert derived(continued, main("failed", "oom")) == retrying  # a subagent's turn goes on
+    assert stands_still("pending", "model_retry")
+    assert stands_still("idle", stop)
+    assert not stands_still("pending", "quota_wait")
+    assert not stands_still("working", None)
     beside = Parts(waits=(*continued.waits, *WAITS.waits))
     assert derived(beside, main("idle", stop)) == PENDING
     assert derived(NOTHING, main("resuming")) == TaskState("starting")
