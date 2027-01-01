@@ -401,6 +401,7 @@ PERSON_HOLDS = frozenset(
         "protected_path",
         "rules_mixed",
         "rules_release",
+        "files_unread",
         "merge_method",
         "approvals",
         "named_checks",
