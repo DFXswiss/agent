@@ -30,7 +30,7 @@ from agent_runner.model import (
     session_request,
     tasks,
 )
-from agent_runner.prompts.resume import desired_of
+from agent_runner.prompts.resume import RESUMED, desired_of
 from agent_runner.reconcile.engine import Run
 from agent_runner.sessions.records import time_text
 from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
@@ -46,6 +46,8 @@ from .test_operator import token
 from .test_orders import NEXT_S, POLL_S, case, obeying, ran_on, secret, started, waiting
 
 VM = "vm-00000001"
+FAMILY = SUBSCRIPTIONS[0].family
+"""The provider family of the kit's sessions, which run the first program."""
 EXHAUSTED = {"billing": {"api": 1, "active": True, "orgs": {ORG: {"exhausted": True}}}}
 """`billing` of a device state whose organization has no credit left (`billing.state.exhausted`)."""
 
@@ -181,8 +183,42 @@ def test_a_guest_that_cannot_be_reached_is_asked_again_by_the_next_run(store_dsn
         await fallback.run_once(found.deliverer)
         assert await found.pause_row(sid) is None
         assert (await found.stored(sid)).model_access == "api_key"
-        expected = fallback.ORDERED.format(source=fallback.NAMES["operator"], target=fallback.NAMES["api_key"])
+        names = fallback.names(FAMILY)
+        expected = fallback.ORDERED.format(source=names["operator"], target=names["api_key"])
         assert found.guest.texts() == [expected]
+
+    case(store_dsn, tmp_path, body)
+
+
+@each_kind()
+def test_the_continued_session_reads_the_names_of_its_own_provider(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subscription_kind: str
+) -> None:
+    """The sentence names the subscription behind the program this device provisioned the session for. The move itself is
+    the first program's: the session is suspended and woken by a stand-in, only the sentence is looked at."""
+    entry = BY_KIND[subscription_kind]
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_entry("a"))
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET agent_program = %s WHERE id = %s", (entry.program, sid))
+
+        async def resumed(session: Any) -> str:
+            await found.state(session.id, "idle")
+            async with found.env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.session SET model_access = 'platform' WHERE id = %s", (sid,))
+            return RESUMED
+
+        monkeypatch.setattr(found.deliverer.resumer, "resume", resumed)
+        monkeypatch.setattr(fallback, "label_of", moved_label)
+        found.set_desired(obeying(listed(1, order(2, "platform", None))))
+        await fallback.run_once(found.deliverer)
+        [told] = found.guest.texts()
+        assert told == fallback.sentence("operator", "platform", None, family=entry.family)
+        assert f"from the organization's {entry.name} subscription to" in told
+
+    async def moved_label(_env: Any, session: Any) -> tuple[str, str | None]:
+        return ("platform" if session.model_access == "platform" else "operator"), None
 
     case(store_dsn, tmp_path, body)
 
@@ -286,7 +322,7 @@ def test_a_continuation_waits_for_its_vm_its_guest_and_its_resume(
         del found.guest.fail["create_session"]
         await fallback.run_once(found.deliverer)
         assert await found.pause_row(other) is None
-        assert found.guest.texts()[-1] == fallback.sentence("operator", "api_key", pauses.stamp(until))
+        assert found.guest.texts()[-1] == fallback.sentence("operator", "api_key", pauses.stamp(until), family=FAMILY)
         assert secret(found.credentials()[-1][1]) != token(2)
         # ... and one whose resume fails ends the pause without a sentence: the ordered record is gone, the runner's
         # check refuses the order, and no other access is taken. The first run keeps the pause open for the hub's
@@ -366,7 +402,7 @@ def test_the_step_never_waits_for_the_next_order_of_a_refused_resume(
         await fallback.run_once(found.deliverer)
         assert await found.pause_row(sid) is None
         assert (await found.stored(sid)).model_access == "platform"
-        assert found.guest.texts() == [fallback.sentence("operator", "platform", None)]
+        assert found.guest.texts() == [fallback.sentence("operator", "platform", None, family=FAMILY)]
         assert orders.memory(context).refusals == {}
         assert not pauses.held(context, sid)
 

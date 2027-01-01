@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -41,7 +42,9 @@ from agent_runner.sessions import records as session_records
 from agent_runner.sessions.records import time_text
 from agent_runner.sessions.start import Starter
 from agent_runner.subagents import controller, guest_features
+from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
 from agent_runner.vm import records as vm_records
+from tests.platform.kind_cases import each_kind
 
 from ..credentials.continued import continued_audits, continued_request, set_turn
 from ..credentials.kit import BOB
@@ -84,6 +87,8 @@ from .kit import (
 from .test_operator import token
 from .test_program_provision import OWNER, _purge_world
 
+FAMILY = SUBSCRIPTIONS[0].family
+"""The provider family of the kit's sessions, which run the first program."""
 RECORD = "01930060-0000-7000-8000-000000000060"
 SHARED = orders.SHARED_PREFIX + RECORD
 SHARED_TOKEN = token(7)
@@ -2840,7 +2845,8 @@ def test_another_kind_suspends_and_resumes_the_session_on_the_ordered_access(sto
         assert ("suspended", fallback.SWITCH_REASON) in await found.kit.transitions(sid)
         assert orders.memory(found.context).held == {sid: 3}
         assert await found.pause_row(sid) is None
-        expected = fallback.ORDERED.format(source=fallback.NAMES["operator"], target=fallback.NAMES["api_key"])
+        names = fallback.names(FAMILY)
+        expected = fallback.ORDERED.format(source=names["operator"], target=names["api_key"])
         assert found.guest.texts() == [expected]
         assert env.desired is not None
         # a wait: suspended with the hub's `until`, continued when an order without a wait arrives
@@ -2866,16 +2872,27 @@ def test_another_kind_suspends_and_resumes_the_session_on_the_ordered_access(sto
     case(store_dsn, tmp_path, body)
 
 
-def test_the_sentences_of_a_pause() -> None:
-    names = fallback.NAMES
-    assert fallback.sentence("operator", "operator", None) == fallback.AVAILABLE
-    moved = fallback.sentence("subscription", "platform", None)
-    assert moved == fallback.ORDERED.format(source=names["subscription"], target=names["platform"])
-    removed = fallback.sentence("subscription", "platform", None, removed=True)
-    assert removed == fallback.REMOVED.format(source=names["subscription"], target=names["platform"])
-    assert "is used up until" in fallback.sentence("operator", "platform", pauses.stamp(AT))
+@each_kind()
+def test_the_sentences_of_a_pause_name_the_subscription_of_the_sessions_provider(subscription_kind: str) -> None:
+    entry = BY_KIND[subscription_kind]
+    sentence = partial(fallback.sentence, family=entry.family)
+    assert sentence("operator", "operator", None) == fallback.AVAILABLE
+    assert sentence("subscription", "platform", None) == (
+        f"The platform switched this session's model access from the own {entry.name} subscription to DFX model access."
+        " Continue the interrupted work."
+    )
+    assert sentence("api_key", "operator", None, removed=True) == (
+        f"The platform switched this session's model access from the own {entry.company} API key to the organization's"
+        f" {entry.name} subscription because the own {entry.company} API key was removed. Continue the interrupted work."
+    )
+    used_up = f"because the organization's {entry.name} subscription is used up until"
+    assert used_up in sentence("operator", "platform", pauses.stamp(AT))
     # a release time the order names wins over the reason: the sentence says until when
-    assert "is used up until" in fallback.sentence("operator", "platform", pauses.stamp(AT), removed=True)
+    assert used_up in sentence("operator", "platform", pauses.stamp(AT), removed=True)
+    # no other provider is ever named
+    told = " ".join(fallback.names(entry.family).values())
+    others = [other for other in SUBSCRIPTIONS if other.kind != subscription_kind]
+    assert [name for other in others for name in (other.name, other.company) if name in told] == []
 
 
 def test_a_move_is_told_with_the_fields_of_its_order_and_reported_by_nobody_but_the_hub(
@@ -2887,7 +2904,7 @@ def test_a_move_is_told_with_the_fields_of_its_order_and_reported_by_nobody_but_
 
     async def body(found: FKit) -> None:
         env = found.kit.session_env
-        names = fallback.NAMES
+        names = fallback.names(FAMILY)
         store_record(found.env, "anthropic_api_key", api_key_body())
         sid = await started(found, 1, on_entry("a"))
         await set_turn(found.env.pool, sid, BOB)
@@ -2896,7 +2913,7 @@ def test_a_move_is_told_with_the_fields_of_its_order_and_reported_by_nobody_but_
         found.set_desired(obeying(listed(1, order(2, "api_key", former=ran_on("operator", "exhausted", release)))))
         await fallback.run_once(found.deliverer)
         assert (await found.stored(sid)).model_access == "api_key"
-        assert found.guest.texts() == [fallback.sentence("operator", "api_key", pauses.stamp(release))]
+        assert found.guest.texts() == [fallback.sentence("operator", "api_key", pauses.stamp(release), family=FAMILY)]
         assert found.guest.speakers() == [fallback.LINE]
         # the continued turn acts for the person of the interrupted one
         (prompt_id,) = found.guest.sent()
@@ -2924,7 +2941,7 @@ def test_a_move_is_told_with_the_fields_of_its_order_and_reported_by_nobody_but_
         assert (pause.kind, pause.until) == (pauses.SWITCH, None)
         found.set_desired(obeying(listed(2, order(3, "api_key", former=ran_on("operator", "exhausted", release)))))
         await fallback.run_once(found.deliverer)
-        assert found.guest.texts()[-1] == fallback.sentence("operator", "api_key", pauses.stamp(release))
+        assert found.guest.texts()[-1] == fallback.sentence("operator", "api_key", pauses.stamp(release), family=FAMILY)
         # nothing of all this is reported as a wait or a switch: the hub wrote both with its orders
         assert await found.kit.of_kind("session_wait") == []
         assert [row for row in await found.env.audits() if row["action"] == "session.model_switched"] == []

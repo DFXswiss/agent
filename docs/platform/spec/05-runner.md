@@ -2555,6 +2555,7 @@ An
 `interrupt` ends the turn: the guest types the held prompt `INTERRUPT_SETTLE_SECONDS` (1.5 s) later, and the runner
 wakes its delivery for the next one.
 A credit or model pause interrupts and suspends the session within that time; a held prompt without a turn whose session stays suspended loses its unused registration without a refusal, and like a held prompt after a device restart (`typed` + `suspended`) the runner hands it over again with the resume.
+The worker of the second program holds and drops its waiting prompts the same way (`sessions.SessionManager.suspend_piped`): for the same time after an `interrupt` a suspend comes first, otherwise a waiting prompt becomes the next turn and the suspend is `state_conflict`.
 A held continuation of an early stop (a registration that holds a turn, #2335) is refused `delivery_failed` instead, settled `held` by the runner and handed over anew by the hub's next listing, because the resume never hands a continuation again.
 Each registration of such a continuation carries the runner's identity of its attempt (`attempt`), which the guest names in the row's refusal and acceptance.
 The runner settles the continuation `held` by a refusal only when it names the attempt bound with it or none, so a refusal of an earlier registration never settles one the guest created anew (Review 2 of #2335 at 25f020d, finding 3).
@@ -2685,6 +2686,7 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   resume after the idle rule's suspend runs the model the session is bound to (§10.1).
   The new model serves the task's
   next main session.
+  The guest suspends the sessions of the first and the second program; the third program's, and an older guest's of the second, it refuses.
   A suspend the guest refused counts the idle time again; one that did not reach the guest (its VM
   does not run, or the guest did not answer) is tried again by the idle rule's next round.
   The runner announces `task.model` (`Agent-Features`): it reads `model_required` and runs a
@@ -4765,7 +4767,7 @@ what the runner does: it carries the order out and reports facts.
   ends when the order names an access without a wait; the runner computes no release time of its own.
   A session that
   was interrupted then receives one fixed continuation sentence, rendered from the order's `cause.former` and nothing
-  else: "The platform switched this session's model access from <from> to <to> because <from> is used up until
+  else, with the subscription and the API key named as the registry names those of the session's provider family (`model.fallback.names`): "The platform switched this session's model access from <from> to <to> because <from> is used up until
   <time>.
   Continue the interrupted work."
   (`why: exhausted`, the hub's release time), "… because <from> was removed.
@@ -4830,6 +4832,7 @@ what the runner does: it carries the order out and reports facts.
   turn ended early.
   Continue the interrupted work where you stopped." and the platform's sender line
   (`runner.turn_retry`).
+  A turn the second program ended as failed has the same error classes, read from the error its app server names (`agent_guest.codex_stdio.stop_error`), and the same `StopFailure` record; only a program that ended or broke its protocol fails the session (`agent_exited`).
   Towards a hub with `model_fallback.api` ≥ 6 the hub's schedule `model_fallback.retry` holds instead of these waits and counts (ADR-4686).
   Each attempt waits `after_s` and the session's own part of `spread_s`, added after the provider's `Retry-After` and the end the order names; the last wait repeats until `attempts` of the error class.
   A class counts its own continuations since another class refused the turn (`runner.turn_retry.attempts_before`), and the largest of the numbers bounds all of them together.

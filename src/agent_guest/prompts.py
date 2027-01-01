@@ -213,7 +213,7 @@ def _unused(
 def withdraw(db: sqlite3.Connection, session_id: str, prompt_id: str) -> bool:
     """The unused row withdrawn and the turn it held dropped; True only when an unused row was removed. The one place
     every withdrawal goes through (``_superseded``, ``withdraw_stale``, the stale row of ``decide``, the refusal and
-    the drop of ``agent_guest.delivery``): a refusal is journaled only when this returned True, so a row that is
+    ``drop``): a refusal is journaled only when this returned True, so a row that is
     already accepted or gone - its outcome journaled when it went - is never refused (again). Nothing of the row is
     kept but its newest attempt, which refuses only an older registration (``_older``): a registration again finds it
     gone (module docstring); a caller that journals the refusal reads the row's attempt (``attempt_of``)."""
@@ -223,6 +223,23 @@ def withdraw(db: sqlite3.Connection, session_id: str, prompt_id: str) -> bool:
     ).rowcount
     db.execute("DELETE FROM guest_meta WHERE key = ?", (_hold_key(session_id, prompt_id),))
     return removed > 0
+
+
+def drop(journal: Journal, session_id: str, prompt_id: str) -> None:
+    """A registered prompt whose session is suspended before the prompt's turn began (a credit or model pause
+    interrupts and suspends it; ``agent_guest.delivery``, ``agent_guest.sessions``): its unused registration is
+    withdrawn without a refusal, so the runner hands it over again with the resume (``agent_runner.prompts.deliver``: a
+    ``typed`` row of a suspended session); a refusal would end the instruction for good. A continuation (a row that
+    holds a turn) is no instruction a resume hands again, and its registration again finds no row (module docstring): it
+    is refused ``delivery_failed`` instead, so the runner settles it ``held`` and the hub's next listing hands it over
+    anew (Review 1 of #2335 at 820195a, finding 2)."""
+    at = iso_ms(journal.clock.now())
+    with journal.transaction() as db:
+        held = holds_turn(db, session_id, prompt_id)
+        attempt = attempt_of(db, session_id, prompt_id)  # named in its refusal (module docstring, #2335)
+        if withdraw(db, session_id, prompt_id) and held:
+            body = prompt_record("prompt_refused", prompt_id, at, attempt, "delivery_failed")
+            journal.insert(db, "session.state", body, session_id)
 
 
 def _still_held(db: sqlite3.Connection, session_id: str, prompt_id: str, digest: str, turn: int) -> bool:

@@ -26,7 +26,7 @@ from agent_guest.codex_stdio import (
     ProtocolFailure,
     ThreadConfig,
 )
-from agent_guest.policy import Policy
+from agent_guest.policy import STOP_ERRORS, Policy
 
 THREAD = "thread-1"
 TURN_1 = "turn-1"
@@ -701,6 +701,7 @@ def test_not_started_closed_busy_and_starting_states_are_typed(monkeypatch: pyte
         (delta(THREAD, TURN_1, 7), FailureCode.PROTOCOL_ERROR, True),
         (completed(THREAD, TURN_1, "failed"), FailureCode.TURN_FAILED, False),
         (completed(THREAD, TURN_1, "interrupted"), FailureCode.INTERRUPTED, False),
+        (completed(THREAD, TURN_1, "inProgress"), FailureCode.PROTOCOL_ERROR, True),
     ],
 )
 def test_turn_notifications_return_typed_failures(
@@ -712,6 +713,71 @@ def test_turn_notifications_return_typed_failures(
     assert code(result.failure) == expected
     assert "secret" not in repr(result)
     assert transport.closed == (1 if terminal else 0)
+
+
+def http(name: str, status: object) -> dict[str, Any]:
+    return {name: {"httpStatusCode": status}}
+
+
+@pytest.mark.parametrize(
+    ("info", "expected"),
+    [
+        ("usageLimitExceeded", "rate_limit"),
+        ("rateLimitExceeded", "rate_limit"),
+        ("serverOverloaded", "overloaded"),
+        ("flexUnavailable", "overloaded"),
+        ("policyCapacityUnavailable", "overloaded"),
+        ("internalServerError", "server_error"),
+        ("unauthorized", "authentication_failed"),
+        ("modelNotFound", "model_not_found"),
+        ("badRequest", "invalid_request"),
+        ("contextWindowExceeded", "invalid_request"),
+        ("sandboxError", "unknown"),
+        ("nameOfALaterVersion", "unknown"),
+        (http("responseTooManyFailedAttempts", 429), "rate_limit"),
+        (http("httpConnectionFailed", 529), "overloaded"),
+        (http("responseStreamConnectionFailed", 502), "server_error"),
+        (http("responseStreamDisconnected", None), "server_error"),
+        (http("httpConnectionFailed", 402), "billing_error"),
+        (http("httpConnectionFailed", 418), "unknown"),
+        ({"responseStreamDisconnected": None}, "server_error"),
+        ({"activeTurnNotSteerable": {"turnKind": "review"}}, "unknown"),
+        ({**http("httpConnectionFailed", 429), "another": {}}, "unknown"),
+        (None, "unknown"),
+    ],
+)
+def test_a_failed_turn_names_its_error_class_and_the_next_turn_runs(info: object, expected: str) -> None:
+    error = {"message": "private provider text", "codexErrorInfo": info}
+    turn = {"id": TURN_1, "status": "failed", "error": error}
+    transport = FakeTransport(
+        [
+            *opening(),
+            response(3, {"turn": {"id": TURN_1}}),
+            encoded({"method": "turn/completed", "params": {"threadId": THREAD, "turn": turn}}),
+            response(4, {"turn": {"id": TURN_2}}),
+            delta(THREAD, TURN_2, "ok"),
+            completed(THREAD, TURN_2),
+        ]
+    )
+    session = opened(transport)
+    failed = session.turn("first", "text")
+    assert failed.failure == ProtocolFailure(FailureCode.TURN_FAILED, expected)
+    assert expected in STOP_ERRORS
+    assert "private" not in repr(failed)
+    assert transport.closed == 0
+    following = session.turn("second", "text")
+    assert following.failure is None
+    assert following.record is not None
+    assert following.record.body["text"] == "ok"
+
+
+@pytest.mark.parametrize("error", [None, "text", {}])
+def test_a_failed_turn_without_error_information_is_unknown(error: object) -> None:
+    assert codex.stop_error({"error": error}) == codex.stop_error({}) == "unknown"
+
+
+def test_every_class_of_a_failed_turn_is_one_the_platform_knows() -> None:
+    assert {*codex.TURN_ERRORS.values(), *codex.HTTP_STATUS_ERRORS.values(), codex.UNKNOWN_ERROR} <= STOP_ERRORS
 
 
 @pytest.mark.parametrize(
