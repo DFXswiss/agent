@@ -1863,6 +1863,59 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
     await waitFor(() => expect(shown()).toEqual(all.slice(0, 50)));
   });
 
+  const places = (t: TaskWorld, from: number) =>
+    t.client
+      .of(`GET /v1/orgs/${t.org}/attention`)
+      .slice(from)
+      .map((call) => new URLSearchParams(call.target.split('?')[1]).get('before'));
+
+  it.each([
+    { left: 'a part of the list', search: '?show=answer', held: '50' },
+    { left: 'the whole list', search: '?show=answer&sort=title', held: '60' },
+  ])('repeats a failed first page over $left an earlier visit left', async ({ search, held }) => {
+    const t = await taskWorld();
+    paged(t, ids(60), 50);
+    serve(t, () => SUMMARY);
+    mount(t, `/o/${t.org}/situation${search}`);
+    await waitFor(() => expect(group()).toHaveAttribute('data-total', held));
+    cleanupAll();
+    const route = `GET /v1/orgs/${t.org}/attention`;
+    const pages = t.client.routes.get(route)!;
+    t.client.on(route, () => {
+      throw new HubError('unavailable', 503);
+    });
+    const earlier = t.client.of(route).length;
+    mount(t, `/o/${t.org}/situation?show=answer`);
+    const reload = await within(group()).findByTestId('attention.reload');
+    expect(group()).toHaveAttribute('data-total', held);
+    t.client.on(route, pages);
+    fireEvent.click(reload);
+    await waitFor(() => expect(within(group()).queryByTestId('attention.error.load')).toBeNull());
+    await waitFor(() => expect(group()).toHaveAttribute('data-total', '50'));
+    expect(places(t, earlier)).toEqual([null, null]);
+  });
+
+  it('starts over when opened again while a further page of the earlier visit still loads', async () => {
+    const t = await taskWorld();
+    const all = ids(60);
+    paged(t, all.slice(1), 50);
+    serve(t, () => SUMMARY);
+    const release = holdFurther(t);
+    mount(t, `/o/${t.org}/situation?show=answer&sort=title`);
+    await waitFor(() => expect(further(t)).toHaveLength(1));
+    cleanupAll();
+    // meanwhile the hub lists one more task on the first page
+    paged(t, all, 50);
+    const earlier = t.client.of(`GET /v1/orgs/${t.org}/attention`).length;
+    mount(t, `/o/${t.org}/situation?show=answer&sort=title`);
+    await waitFor(() => expect(group()).toHaveAttribute('data-total', '60'));
+    expect(places(t, earlier)).toEqual([null, '50']);
+    // the answer of the earlier visit's page, late, changes nothing
+    await release('fails');
+    expect(group()).toHaveAttribute('data-total', '60');
+    expect(within(group()).queryByTestId('attention.error.load')).toBeNull();
+  });
+
   it('keeps the window of the sub-page and reads every page of the hub while ordered by title', async () => {
     const t = await taskWorld();
     paged(t, ids(60), 50);
