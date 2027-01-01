@@ -849,16 +849,31 @@ def list_agents(connection: Connection, user: UUID, now: datetime) -> list[dict[
     another computer (the web client's banner, ADR-067 section 4.4); `own_identity`, `held_identity` (it held a copy
     of the user's identity: the honest revocation dialog, ADR-082 section 4), `pub`, `gen` and `cert` (the user's
     clients add the active agent to a log that does not name it yet, ADR-082 section 4), `revoked_reason`,
-    `session_id` (the orchestrator session of stage b, null until then) and `renewal` (the newest renewal of its full
-    access, which the user's clients sign again before it is over, ADR-4880)."""
+    `session_id` (the orchestrator session of stage b, null until then), `full_access` (`listed`) and `renewal` (the
+    newest renewal of its full access, which the user's clients sign again before it is over, ADR-4880)."""
     rows = connection.execute(
         f"SELECT {LISTED_COLUMNS} FROM hub.agent WHERE user_id = %s ORDER BY created_at DESC, id DESC", (user,)
     ).fetchall()
-    return listed(rows, now)
+    return listed(connection, rows, now)
 
 
-def listed(rows: Sequence[Sequence[Any]], now: datetime) -> list[dict[str, Any]]:
-    """The agents of rows of `LISTED_COLUMNS` as the list shows them (`list_agents`)."""
+def _hosted(connection: Connection, rows: Sequence[Sequence[Any]]) -> frozenset[UUID]:
+    """The active agents of `rows` that run in a session and are the hosted orchestrator (`_FULL_ACCESS`); no statement
+    when no active one runs in a session."""
+    bound = [row[0] for row in rows if row[1] == "active" and row[18] is not None]
+    if not bound:
+        return frozenset()
+    found = connection.execute(
+        f"SELECT a.id FROM hub.agent a WHERE a.id = ANY(%s) AND {_FULL_ACCESS}", (bound, ORCHESTRATOR)
+    ).fetchall()
+    return frozenset(row[0] for row in found)
+
+
+def listed(connection: Connection, rows: Sequence[Sequence[Any]], now: datetime) -> list[dict[str, Any]]:
+    """The agents of rows of `LISTED_COLUMNS` as the list shows them (`list_agents`). `full_access` is true for an
+    active local agent and the active hosted orchestrator: the user's client offers only for them to state the kind of
+    access in the logs. It decides nothing at the hub (`agents.fullaccess` reads the rows itself)."""
+    hosted = _hosted(connection, rows)
     agents = []
     for row in rows:
         agent_id, state, label_ct, created, confirmed, claimed, used, revoked, expires, replaces, remote = row[:11]
@@ -882,6 +897,7 @@ def listed(rows: Sequence[Sequence[Any]], now: datetime) -> list[dict[str, Any]]
                 "pub": _public_json((bytes(row[15]), bytes(row[16]))),
                 "cert": None if row[17] is None else b64u_encode(bytes(row[17])),
                 "session_id": None if row[18] is None else str(row[18]),
+                "full_access": state == "active" and (row[18] is None or agent_id in hosted),
                 "renewal": _renewal_json(row[19], row[20], row[21]),
             }
         )

@@ -154,6 +154,10 @@
             ],
             "description": "the orchestrator session the agent runs in (stage b of ADR-082 section 6), null otherwise"
           },
+          "full_access": {
+            "type": "boolean",
+            "description": "the agent is active and has full access: a local agent or the hosted orchestrator, never an orchestrator made from a session (ADR-4749, ADR-4880); an older hub leaves it out"
+          },
           "renewal": {
             "anyOf": [
               {

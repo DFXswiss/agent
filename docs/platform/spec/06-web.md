@@ -5945,6 +5945,10 @@ read names no source and says so).
   It also has an order by name and a search over the name and the computer of an agent, both made in the browser, because the hub holds them only sealed (E-58).
   Both are of the whole list: while one is chosen the page reads on to the last page, and until then it keeps the hub's order, shows no result of a search, never says that nothing matches, and names what it waits for.
   Card and list page read again as soon as the client learns that the live agents changed, for example by "Disconnect" of the shell's banner.
+- "Confirm full access" (ADR-4749 group C): the menu of an agent the hub lists with `full_access` offers it while one of the person's verified logs names no kind of access for the agent.
+  Its dialog says what the agent may then do and how to end it; its confirm button alone appends `agent_access` with `full` to each of these logs with the person's own key, and the renewal follows.
+  It never changes a kind a log already names, and refuses an agent that was disconnected in this browser or removed from any verified log.
+  An organization whose devices do not know the entry yet refuses it (`peer_outdated`); the others keep theirs, and asking again goes on with the rest.
 - Renewal of full access (ADR-4880): the job `agents` signs a new renewal (`04-crypto.md` §4.20) without a question when less than 20 hours are left, and sends it with `PUT /v1/me/agents/{id}/renewal`.
   It does so only for an agent that the verified log names active with the kind `full`, that the hub lists as active, and that this browser did not disconnect.
   "Disconnect" notes the agent in this browser as soon as the hub took the request, so this browser never renews it again, whatever the hub lists later.

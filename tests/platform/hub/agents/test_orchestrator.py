@@ -354,6 +354,17 @@ def hosted_agent(scene: Scene) -> SignedClient:
     return agent.client(scene.hub)
 
 
+def test_the_list_says_which_agents_have_full_access(scene: Scene) -> None:
+    """A local agent and the hosted orchestrator have it, an orchestrator made from a session never (ADR-4749)."""
+    made = orchestrator_of(scene)
+    hosted_agent(scene)
+    agent_client(scene.hub, scene.user_id)
+    for path in ("/v1/me/agents", "/v1/me/agents?state=live"):
+        listed = scene.user.browser.get(path).json()["agents"]
+        assert sorted(item["full_access"] for item in listed) == [False, True, True]
+        assert [item["agent_id"] for item in listed if not item["full_access"]] == [str(made.agent_id)]
+
+
 @pytest.mark.parametrize("hosted", [False, True], ids=["local", "hosted"])
 def test_an_agent_with_full_access_reads_the_state_like_its_person(scene: Scene, hosted: bool) -> None:
     """Before and after the keys of the session are there. Red on the state before: every agent was refused."""

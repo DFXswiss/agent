@@ -69,6 +69,8 @@ export interface Row {
   readonly cert?: string | null;
   /** The orchestrator session of an agent on DFX hardware (ADR-082 section 6), else null. */
   readonly session_id?: string | null;
+  /** Whether the agent is active and has full access (ADR-4749); only offers the dialog, and only `true` counts. */
+  readonly full_access?: unknown;
   /** The newest renewal of the agent's full access the hub holds (ADR-4880); only `requireFresh` reads it. */
   readonly renewal?: unknown;
 }
@@ -133,6 +135,7 @@ async function openRows(context: Context, rows: () => Promise<readonly Row[]>): 
       gen: row.gen ?? null,
       revokedReason: row.revoked_reason ?? null,
       sessionId: row.session_id ?? null,
+      ...(row.full_access === true && { fullAccess: true }),
     });
   }
   return entries;

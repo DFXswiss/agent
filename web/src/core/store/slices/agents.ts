@@ -35,6 +35,9 @@ export interface AgentEntry {
   readonly revokedReason: string | null;
   /** The platform session the agent runs in (the orchestrator on DFX hardware, ADR-082 section 6), else null. */
   readonly sessionId: string | null;
+  /** The hub's word that this active agent has full access (a local agent or the hosted orchestrator, never one made
+   *  from a session); absent when the hub does not say. */
+  readonly fullAccess?: boolean;
 }
 
 export interface AgentsState {

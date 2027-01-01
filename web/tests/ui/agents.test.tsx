@@ -29,6 +29,13 @@ import { readOn, toEnd } from './reach';
 // the passkey flows run real WebCrypto: allow them time on a loaded machine
 configure({ asyncUtilTimeout: 10_000 });
 
+// the entry itself is tested in `tests/core/agents/grant.test.ts`
+const grant = vi.hoisted(() => ({
+  grantable: vi.fn((_store: unknown, _agentId: string) => false),
+  grantFullAccess: vi.fn(async (_context: unknown, _agentId: string) => undefined),
+}));
+vi.mock('../../src/core/agents/grant', () => grant);
+
 const T = '2026-11-23T12:00:00.000Z';
 const THIRD = '01a1ee56-5e00-7aaa-8d68-1fafbfc5d917';
 
@@ -452,6 +459,39 @@ describe('AgentsSection', () => {
       'data-agent',
       OTHER,
     );
+  });
+
+  it('offers to confirm full access only for an agent with it whose log names no kind, and says why it failed', async () => {
+    grant.grantable.mockImplementation((_store, agentId) => agentId !== THIRD);
+    grant.grantFullAccess.mockRejectedValueOnce(new HubError('peer_outdated', 409)).mockResolvedValueOnce(undefined);
+    const row = (agent_id: string, extra: Record<string, unknown>) => ({
+      ...{ agent_id, state: 'active', label_ct: '', created_at: T, confirmed_at: T, claimed_at: T, last_used_at: T },
+      ...{ revoked_at: null, replaces: null, own_identity: true, gen: 1, ...extra },
+    });
+    const agents = [
+      row(AGENT, { full_access: true }),
+      row(OTHER, { full_access: false, session_id: THIRD }), // made from a session
+      row(THIRD, { full_access: true }), // its logs name the kind already
+    ];
+    const w = await world({
+      'GET /v1/me/agents': (_m, target) => answerOf(agents, target),
+      'GET /v1/me/audit': () => ({ rows: [], next_before: null }),
+    });
+    mount(w, <AccountCards />);
+    const items = await screen.findAllByTestId('agents.item');
+    for (const item of items) disconnectIn(item);
+    expect(items.map((item) => within(item).queryByTestId('agents.item.full-access') !== null)).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    fireEvent.click(within(items[0]!).getByTestId('agents.item.full-access'));
+    expect(screen.getByTestId('agents.full.body')).toHaveTextContent('with your own account');
+    fireEvent.click(screen.getByTestId('agents.full.confirm'));
+    expect(await screen.findByTestId('agents.full.failed')).toHaveAttribute('data-code', 'peer_outdated');
+    fireEvent.click(screen.getByTestId('agents.full.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('agents.full')).toBeNull());
+    expect(grant.grantFullAccess.mock.calls.map(([, agentId]) => agentId)).toEqual([AGENT, AGENT]);
   });
 
   it('shows the history without an orchestrator', async () => {
