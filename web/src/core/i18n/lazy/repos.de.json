@@ -145,6 +145,8 @@
   "open.figure.total": "Offene Pull Requests",
   "open.figure.uncounted": "Repositories ohne aktuelle Zahl",
   "open.all.title": "Alle Repositories mit ihren offenen Pull Requests",
+  "open.uncounted.title": "Repositories ohne aktuelle Zahl",
+  "open.uncounted.every": "Alle Repositories anzeigen",
   "open.history.title": "Offene Pull Requests im Verlauf",
   "open.history.series": "Offene Pull Requests",
   "open.history.intro": "Wie viele Pull Requests zu jeder Zeit offen waren, immer in den Repositories, die diese Seite heute zählt, und mit der gewählten Person und dem gewählten Alter. Der letzte Punkt ist das Total der Seite. Zählen andere Repositories, rechnet der Hub die Vergangenheit neu.",
