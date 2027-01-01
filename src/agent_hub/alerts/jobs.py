@@ -99,7 +99,8 @@ def run(context: Any) -> bool:
         rows = evaluate.evaluate(rules.RULES, found, {**before, **over}, now)
         evaluate.store(connection, over.values())
         evaluate.store(connection, rows)
-        missed = _missed(connection, before, over, rows, now, context.config.device_online_seconds)
+        online = context.config.device_online_seconds
+        missed = _missed(connection, before, over, rows, now, online_seconds=online)
         admins = connection.execute(ADMINS, (list(ADMIN_ROLES),)).fetchall()
     wake(ALERTS_JOB)
     for device in missed:
@@ -150,7 +151,8 @@ def _over(connection: Any, before: Rows, now: datetime) -> dict[evaluate.Key, ev
     docstring)."""
     lost = {device: row for row in _lost(before.values()) if (device := _device(row)) is not None}
     begun = inputs.begun(connection, lost.keys())
-    return {row.key: evaluate.over(row, now) for device, row in lost.items() if begun.get(device, row.since) > row.since}
+    ended = [row for device, row in lost.items() if begun.get(device, row.since) > row.since]
+    return {row.key: evaluate.over(row, now) for row in ended}
 
 
 def _tell(admins: Collection[tuple[Any, ...]], before: Rows, rows: Collection[evaluate.Row], *, changed: bool) -> None:
@@ -188,7 +190,7 @@ def _device(row: evaluate.Row) -> str | None:
 
 
 def _missed(
-    connection: Any, before: Rows, over: Rows, rows: Collection[evaluate.Row], now: datetime, online_seconds: int
+    connection: Any, before: Rows, over: Rows, rows: Collection[evaluate.Row], now: datetime, *, online_seconds: int
 ) -> list[str]:
     """The devices that changed without an event (module docstring)."""
     if (rules.DISCONNECTED.id, evaluate.RULE_ROW) not in before:

@@ -21,8 +21,8 @@ from agent_hub.alerts.evaluate import STALE_SECONDS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.monitoring.read import STALE_SECONDS as SAMPLE_SECONDS
-from agent_hub.ops import alerts as shown
 from agent_hub.ops import ALERTS_JOB
+from agent_hub.ops import alerts as shown
 from agent_hub.storage import textfile
 from agent_hub.stream import publish
 from tests.platform.hub.monitoring.support import Watch
