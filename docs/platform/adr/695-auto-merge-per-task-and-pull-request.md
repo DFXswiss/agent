@@ -644,9 +644,11 @@ Then the hub orders the merge at once, with the head and the method in the attem
    The answer tells the task (`tell`): `merged` at its head, each refusal with its code, `stopped` after three refusals, and the reason that holds a head whose reviews are clean (a red check, the gate's red verdict, the migration status, a conflict, a review requesting changes, the text, the merge criteria, a protected path, no merge method).
    While a check of the head still runs and none failed (`checks_running`, `red_checks` and `workflow_red` false), the gate holds the head, so `checks` and the gate's verdict are `failure` although nothing is red: neither is told then.
    A required workflow that ended red counts as failed also without a red check of its own (`workflow_red`), and facts of a build that does not say so are told.
-   So does a check that ended skipped or neutral without being a documented skip, and a head whose workflow runs did not read although the lifecycle requires or ignores some: `checks` stays `failure` there whatever the running checks bring.
+   So does a check that ended skipped or neutral without being a documented skip: `checks` stays `failure` there whatever the running checks bring.
+   Checks or workflow runs that did not read are no failure: while `checks` is `failure` for that alone (`checks_unread`), the head stays held and the link shows the reason, but neither `checks` nor the gate's verdict is told, whether a check runs or not.
+   So an unread result never takes the one notice of the head from a real failure, which is told once it is read.
    This changes only the notice, no merge condition.
-   No time bounds the silence: while a check never ends, its task is told nothing of `checks` and the gate's verdict.
+   No time bounds the silence: while a check never ends or a read always fails, the task is told nothing of `checks` and the gate's verdict.
    A check that fails is told at once, also while others run, and a head still held when nothing runs any more is told as well.
    The device writes that notice and hands it to the link's live session as a notice of the platform; this builds the notice that §10 point 8 listed as open.
 8. **Ready.**

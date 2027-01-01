@@ -413,6 +413,7 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "red_checks": True,
         "heavy_rows_v2": "pending",  # nobody knows a verdict without the lists
         "light_unread": True,
+        "checks_unread": True,  # nothing that read is red
         "migrations_unread": True,
         "review2_model_read": False,  # the policy did not load: no Review 2 model decided (WP-29b)
     } | {"migrations": "failure"}
@@ -661,6 +662,9 @@ def test_the_lifecycle_decides_the_checks(rules: Rules, change: dict[str, Any], 
     # unread workflow runs leave `light_missing` false: only this fact tells it from light checks that ran
     required = change.get("lifecycle", CONFIG["lifecycle"]).get("required_workflows")
     assert found.get(hubfacts.LIGHT_UNREAD, False) is ("runs" in change and bool(required))
+    # they hold the head, also where they are only ignored, and are no failure of it
+    assert found.get(checks.UNREAD, False) is ("runs" in change)
+    assert found[checks.WORKFLOW_RED] is False
 
 
 @pytest.mark.parametrize(

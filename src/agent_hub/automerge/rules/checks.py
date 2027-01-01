@@ -390,11 +390,15 @@ def running(
 
 
 WORKFLOW_RED = "workflow_red"
-"""The kept fact whether `checks` stays `failure` whatever the running checks bring (`workflow_red`): a required
-workflow or a check run ended without `success`, or the workflow runs did not read. `red_checks` counts neither a
-workflow without a failed check run nor a check run that ended `skipped` or `neutral`, so only this fact tells such a
-head from one whose checks only run (`agent_hub.automerge.store._told`). Absent in the facts of a build before it:
-nobody knows."""
+"""The kept fact whether a required workflow or a check run really ended without `success` (`workflow_red`), so `checks`
+stays `failure` whatever the running checks bring. `red_checks` counts neither a workflow without a failed check run nor
+a check run that ended `skipped` or `neutral`, so only this fact tells such a head from one whose checks only run
+(`agent_hub.automerge.store._told`). What did not read is no failure (`UNREAD`). Absent in the facts of a build before
+it: nobody knows."""
+UNREAD = "checks_unread"
+"""The kept fact, only ever `True`, of a build whose checks or workflow runs did not read while nothing it did read is
+red: `checks` is `failure` for that alone, which holds the merge, and the task is told nothing of it
+(`agent_hub.automerge.store._told`)."""
 
 
 def workflow_red(
@@ -408,16 +412,14 @@ def workflow_red(
 ) -> dict[str, bool]:
     """The fact `WORKFLOW_RED` (the hub's own, no copy). True when a required workflow (`workflows`) ended red, and when
     a check run of `runs` ended without `success`: one `ran_state` counts, or one of a required check (`names`) as
-    `required_state` counts it, but none of `verdicts`, which the gate posts itself. True as well when the workflow runs
-    did not read although the lifecycle requires some or ignores some (`ignored` None), since `checks` is `failure` for
-    that alone."""
-    if ignored is None or (workflow_runs is None and workflows):
-        return {WORKFLOW_RED: True}
+    `required_state` counts it, but none of `verdicts`, which the gate posts itself. Workflow runs that did not read
+    (`workflow_runs` None) are no failure. Without them nobody knows which check runs the lifecycle ignores (`ignored`
+    None), so only those of a required check count then."""
     rest = [run for run in runs if run["name"] not in verdicts]
     states = (
         workflows_state(workflows, workflow_runs or []),
         required_state(names, rest, []),
-        worst(run_state(run) for run in rest if not documented_skip(run, ignored)),
+        worst(run_state(run) for run in rest if ignored is not None and not documented_skip(run, ignored)),
     )
     return {WORKFLOW_RED: "failure" in states}
 

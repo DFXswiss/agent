@@ -2659,9 +2659,9 @@ async def _check_facts(
     state of the rows of the heavy runs, by the run that judged them where the head owes that (`heavyrows`,
     `verified_rows` the organization's setting), `checks.LIGHT_ALONE` while it is not green,
     `leftovers.KEY`, the heavy checks of the base, where there are any (`_heavy`),
-    `checks.WORKFLOW_RED`, whether something holds `checks` red for good, where the lists of checks read,
-    and `checks.RUNNING` while a check has no result; with `triage` (module docstring, "Triage") also `triage`, the
-    view of the red checks the coordinator and the planner decide on
+    `checks.WORKFLOW_RED`, whether something really ended red, where the lists of checks read, `checks.UNREAD` while
+    `checks` is `failure` only for what did not read, and `checks.RUNNING` while a check has no result; with `triage`
+    (module docstring, "Triage") also `triage`, the view of the red checks the coordinator and the planner decide on
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
     merge_sha = pull.get("merge_commit_sha")
     other = merge_sha if isinstance(merge_sha, str) and SHA_RE.fullmatch(merge_sha) else head
@@ -2745,6 +2745,16 @@ async def _check_facts(
             own_runs,
             both[0],
         )
+    # what did read is red, also where the lists of the head or of the merge commit alone did
+    red = (
+        rows == "failure"
+        or alone.get(checks.WORKFLOW_RED) is True
+        or any(
+            checks.red_checks(lists[0], checks.without_rows(lists[1]), verdicts)
+            for lists in (head_lists, merge_lists)
+            if lists is not None
+        )
+    )
     facts: dict[str, Any] = {
         check_details.KEY: details,
         "checks": checks_fact,
@@ -2769,6 +2779,7 @@ async def _check_facts(
             else {}
         ),
         **({LIGHT_UNREAD: True} if unread else {}),
+        **({checks.UNREAD: True} if (unread or left.ignored is None) and not red else {}),
         **({leftovers.KEY: sorted(heavy)} if heavy else {}),
     }
     if triage and head_lists is not None and merge_lists is not None:
@@ -5685,6 +5696,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
         checks.ROWS,
         checks.RUNNING,
         checks.WORKFLOW_RED,
+        checks.UNREAD,
         GITHUB_MERGE,
         holds.AFTER_PULLS,
         mergerules.KEY,
@@ -5739,5 +5751,6 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
             "light_open": light_open(found.facts),  # shown only, so no part of the key
             "checks_running": found.facts.get(checks.RUNNING) is True,  # the tell's alone, so no part of the key
             "workflow_red": found.facts.get(checks.WORKFLOW_RED),  # the tell's alone, so no part of the key
+            "checks_unread": found.facts.get(checks.UNREAD) is True,  # the tell's alone, so no part of the key
         }
     )
