@@ -14,6 +14,7 @@ from typing import Any
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_runner.sync import outbox, resync
 from agent_runner.sync.http import HubTransportError
@@ -22,7 +23,7 @@ from agent_runner.sync.push import PushOutcome, SyncFatal
 from .conftest import Env, Harness, run, uuid
 from .test_outbox import recording
 from .test_push import METRICS, adopt
-from .test_push_conflict import restart, state
+from .test_push_conflict import power_cut, restart, state
 from .test_resync import combined_runtime
 
 LOST = "unsigned"
@@ -212,6 +213,94 @@ def test_an_item_stored_behind_the_named_position_is_charged_once(
             assert log.count("runner.sync runtime_undivided ") == (2 if late == 3 else 1)
             assert "conflict_recovered" not in log
             assert await state(env) == (env.hub.last, None)
+
+    run(body)
+
+
+@pytest.mark.parametrize("behind", [0, 2], ids=["alone", "with-others"])
+@pytest.mark.parametrize("answered", [False, True], ids=["new", "answered-before"])
+def test_a_division_lost_in_a_power_cut_charges_nothing_twice(harness: Harness, answered: bool, behind: int) -> None:
+    """The hub has the first tick, the store lost the commit that divided the item: the combined item meets a conflict,
+    which is no lost tail of other items."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            charged = book(env)
+            env.hub.takes_ticks = False
+            sent = combined_runtime(session_id=uuid())
+            await env.enqueue("runtime", sent)
+            for _ in range(behind):
+                await env.enqueue("metrics", METRICS)
+            env.hub.tamper = ["", "", LOST]
+            with pytest.raises(HubTransportError):
+                await env.sync.pusher.drain()
+            assert charged() == expected(sent)[:1]
+            async with env.pool.connection() as conn:
+                await outbox.undivide(conn, env.sync.storage_key, 1)  # what the store had before that commit
+            restart(env)
+            env.sync.pusher.conflict_repairable = not answered
+            await env.sync.pusher.drain()
+            assert charged() == expected(sent)
+            log = env.log()
+            assert log.count("runner.sync runtime_divided_again origin_seq=1\n") == 1
+            assert "conflict_recovered" not in log
+            assert await state(env) == (env.hub.last, None)
+
+    run(body)
+
+
+def test_a_combined_item_behind_a_lost_tail_is_still_repaired(harness: Harness) -> None:
+    """The number of the combined item holds another item of the hub: its first tick meets the conflict as well."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            charged = book(env)
+            for _ in range(2):
+                await env.enqueue("metrics", METRICS)
+            await env.sync.pusher.drain()
+            await power_cut(env, keep=1)
+            restart(env)
+            sent = combined_runtime(session_id=uuid())
+            await env.enqueue("runtime", sent)
+            await env.sync.pusher.drain()
+            assert charged() == expected(sent)
+            assert sent in [item["body"] for item in env.hub.items()]  # combined, as it was written
+            assert "runner.alert outbox_conflict_recovered pushed=1 hub=2 lost=1\n" in env.log()
+            assert (await state(env))[1] is None
+
+    run(body)
+
+
+def test_ticks_lost_with_their_commit_are_not_charged_twice(harness: Harness) -> None:
+    """The store lost the commit that wrote the other ticks after an item behind the first was pushed. Nothing proves
+    which of them the hub has, so none is sent: a measured loss, and never a double charge."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            charged = book(env)
+            env.hub.takes_ticks = False
+            sent = combined_runtime(session_id=uuid())
+            await env.enqueue("runtime", sent)
+            await env.enqueue("metrics", METRICS)
+            for _ in range(2):
+                await env.sync.pusher.push_once()  # refused and divided, then the first tick
+            env.hub.stores = 1
+            await env.sync.pusher.push_once()
+            env.hub.stores = None
+            assert env.hub.last == 2
+            await power_cut(env, keep=2, acked=0)
+            async with env.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE runner.outbox SET sealed = %s WHERE origin_seq = 1", (Jsonb(sent),)
+                )  # divided, its other ticks not written yet
+            restart(env)
+            await env.sync.pusher.drain()
+            assert charged() == expected(sent)[:1]
+            assert "runner.sync runtime_undivided origin_seq=1\n" in env.log()
+            assert await state(env) == (2, None)
 
     run(body)
 
