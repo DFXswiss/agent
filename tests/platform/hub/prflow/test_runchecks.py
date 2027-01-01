@@ -1011,6 +1011,9 @@ def test_a_check_run_is_created_on_its_commit_and_changed_by_its_id() -> None:
     [
         (201, None, None, ("unclear:no_id", None)),
         (201, {"id": True}, None, ("unclear:no_id", None)),
+        (201, {"id": 2**63 - 1}, None, ("done", 2**63 - 1)),
+        (201, {"id": 2**63}, None, ("unclear:no_id", None)),
+        (200, {"id": 2**63}, 7, ("done", 7)),
         (200, None, 7, ("done", 7)),
         (404, None, 7, ("refused:http_404", 7)),
         (422, None, None, ("refused:http_422", None)),

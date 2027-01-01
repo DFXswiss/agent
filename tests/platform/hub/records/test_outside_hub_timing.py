@@ -662,6 +662,9 @@ def test_the_opt_out_of_any_link_outside_the_core_repositories_stays_below_100_m
             setting = {"setting": "inherit", "user": ops.scene.writer.id, "now": now}
             _cursor, ms = _timed(partial(connection.execute, store._TAKE_BACK_NAMED, {**setting, **key}))
             took.setdefault("take back", []).append(ms)
+    # Review 2 of #4791: the two statements of the owner's case above, here past the links' settings and no row due
+    measured_work("outside_hold.opt_out_build_due", max(took["build due, all held"]) / 1000, "outside_merge.BUILD_DUE")
+    measured_work("outside_hold.opt_out_row", max(took["row"]) / 1000, "outside_merge.ROW")
     _within(took)
 
 

@@ -43,7 +43,8 @@
         "id": "0193000a-0000-7000-8000-00000000000a",
         "session": null
       },
-      "group": "running"
+      "group": "running",
+      "state_group": "running"
     }
   ],
   "more": 0,
@@ -88,6 +89,14 @@
       "groups": {
         "waiting": 0,
         "running": 1,
+        "noagent": 0,
+        "finished": 0
+      },
+      "state_groups": {
+        "waiting": 0,
+        "running": 1,
+        "pending": 0,
+        "unknown": 0,
         "noagent": 0,
         "finished": 0
       }
