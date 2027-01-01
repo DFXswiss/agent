@@ -41,7 +41,12 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
   A refused login of a subagent is judged by all of its refusals until its turn ends normally: another error between them gives none of them back.
   All refusals of a chain together end after 8 days, so classes that take turns do not go on without end.
   The wait before the next try follows the whole chain and does not start at the shortest one again when the class changes; only a refused login of a subagent follows its own count (section 3).
-- A continued turn that ran 15 minutes had answers again: the next refusal starts the count anew.
+- The number of tries alone does not hold these bounds, because a provider may name a longer wait for each.
+  The runner therefore stores the end of the class and of the chain with the refusal that begins them (`model_fallback.retry.within_s`, `runner.turn_retry`), so a restart moves none.
+  Neither a wait nor the provider's `Retry-After` puts a try behind such an end: the last try starts there, and its refusal ends the continuations.
+  The end an access order names is the hub's own and is followed past it.
+  Towards a hub that sends no `within_s` the number alone bounds them, as before.
+- A continued turn that ran 15 minutes had answers again: the next refusal starts the count and the times anew.
 - After a rate limit the sessions of a device on one access share one answer instead of asking one by one.
   One continuation is waited for 60 seconds, a refusal holds the others for 5 minutes, the time a rate limit defers an access for new placements, and one that goes on frees them, spread over a minute.
   A refusal holds a session at most 15 minutes past its own time, and a person's prompt is never held.
@@ -61,8 +66,10 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - It needs no working mode and no setting of the workgroup, and it leaves a task in the working mode `coordinator` to its mode.
 - It never starts a continuation before the known end of a limit of the session's access, also when that limit is seen only once the continuation is due.
 - Of several sessions on one access the device gets one continuation per listing.
+  The listing reads on past the held ones until it has as many free ones as the device asked for, so a blocked access never hides the continuations behind its own.
 - The refusals since the last answered turn or the last turn a person started are one chain, and its length is the attempt of the schedule.
   The `idle` a session reports after a pause, once its agent is ready again, ends no chain.
+  The chain is read as far back as its longest bound of 8 days, in pages and without a limit of their number: a session that pauses in every wait writes five transitions per try, and a chain cut short would never reach its bound.
 - The first continuation of the hub waits as the third of the runner, which had its tries before.
 - Each stop is decided once: a row `planned` or `exhausted` in the append-only table `hub.model_wake`, unique per stop.
 - `exhausted` ends the chain at its bound: the task keeps the class of the refusal as its reason and the attention record `needs_decision/model_refused`.
@@ -71,15 +78,21 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 
 ### 3. A refused login
 
-- The session goes on once its access may work again: the hub ordered another access after the stop, the login of the access was written after it, or a `blocked` limit of it ended after it, and no `blocked` limit holds it.
+- The session goes on once its access may work again: the hub ordered another access after the stop, the login of the access was written after it, or a reading or an answered request ended a `blocked` limit of it after it, and no `blocked` limit holds it.
+- A write of the record that keeps the login is no renewal: a new name, a new key of its envelope or a transfer.
+  The record keeps the time its login was written beside the time of its last write (`login_at`, `login_kept_version` of `hub.credential`, `agent_hub.credentials.records.LOGIN_AT`).
+  A new order for the record the provider refused is no renewal either.
+  A renewal a device stores without naming it as one counts as a write that keeps the login; then a reading or an answered request shows that the login works.
 - The rules that choose an access stay those of `agent_hub.models.access`.
-- The notification worker looks at the waiting tasks after every change of an access, so a renewed login continues them without waiting for a job.
-  The job `models.refused_logins` (every 300 seconds) is the safety net.
+- The notification worker looks at the waiting tasks after the changes of accesses, so a renewed login continues them without waiting for a job.
+  It looks once for all changes until then, and only after the last of their decisions, because a look before it would read the former orders.
+  The job `models.refused_logins` (every 300 seconds) is the safety net, and both go round the same tasks page by page (Bounds).
 - The hub continues such a session 330 seconds after the stop at the earliest, because the runner tries a renewed login itself within 300 seconds.
 - The person who can renew the login gets one notification `subscription.attention` with the cause `provider_refused`, however many tasks wait for it: the owner of the subscription, or the admins of the organization that owns it.
 - The notification goes out when the hub counts the access as `blocked`, or with the first look of the job 330 seconds after the stop when the login is still the refused one.
 - None is written while one was written since the login became usable last: since it was stored, or since a reading or an answered request ended its block.
 - Once the login works again its unread notification is marked read, after every change of an access and with the job.
+  An open page hears it at once: the same frame that brought the notification comes again with `read_at`, after the commit, and the page takes it out of its count.
   A later refusal of that login gives one new notification, and an unread one of the former login does not hold it back.
 - An access without a subscription record, such as an API key, gives one notification per workgroup to the owner of the task.
 - A subagent whose login was refused keeps the turn of its instruction, so the instructions behind it stay in the queue and nothing fails it.
@@ -103,6 +116,7 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
   Its runner continues nothing while the gateway is empty, delivers the access of a later order in place, and then continues the turn before the instructions behind it (`agent_runner.model.gateways._rests`, `agent_runner.model.retry._emptied`).
   An instruction to a suspended subagent whose order waits without an access waits too.
 - The refusal of a subagent's login tells the person at once (`session.login_refused`, `agent_hub.sessions.model_wake.tell_child`), because its task may go on working and then no job finds it standing still.
+  The signal carries the time of the stop, so a worker that runs late still tells the owner of the refused login, not the one of an order that replaced it meanwhile.
 
 ### 4. A wait for the provider is not work
 
@@ -121,7 +135,9 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - When every pull request of a task ended, the hub does not book the task as completed while its record is `blocked/model_retry` or `needs_decision/model_refused`: the refused turn is not finished (`agent_hub.tasks.completion`).
 - `stop.continues` of the CLI follows the reason of the record, not its category.
 - `diagnose --task` names such a task `task_continues` or `task_needs_person` with the cause and the next step, never `task_running`.
+  A refused turn whose record waits for a quota with a known end is `task_continues` with that time: it goes on by itself.
 - `get_subagent_result` answers `idle` with the cause and the beginning of the wait for a subagent whose refused turn is still continued.
+  The next try it names is the one in force, the end of a hold included, on the same device as on another one; 60 seconds after it none is named.
 - For a subagent on another device the hub names the wait to the parent's device from its own record (`remote_children[].wait`, `agent_hub.sessions.child_wait`).
   It hints that device to read its state when the turn is refused and when the access order begins or ends to name no access.
 - A subagent on another device that rests with an open instruction and without a named wait is answered `unknown`, never `working`.
@@ -148,9 +164,14 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 ## Bounds
 
 - The job reads at most 100 tasks per pass from the partial index `task_model_stopped`, and decides each stop in a transaction of its own.
+- A look at the tasks that wait for a login takes 25 tasks per pass, each in transactions of its own, and goes on after a second or behind the decisions queued meanwhile until it saw all of them.
+  A change of an access during that adds one more circle, however many changes come.
+  A restart of the hub loses the position alone; the next pass begins anew and writes nothing twice.
+- A session with a refused turn counts for its subscription after a further order for as long as the longest wait of the schedule, 30 minutes, and until 60 seconds after the time its continuation names (`agent_hub.models.assigned`).
 - No step of the two jobs and of their event paths waits long for a lock (`agent_hub.jobs.turns`, [ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7).
   A step that finds a lock held longer is rolled back, the pass ends after three of them, and the job runs again after 1 to 8 seconds with that step first.
-- The listing of the device's notices reads its live sessions by lookups per session.
+- The listing of the device's notices reads its live sessions by lookups per session, 500 due continuations per statement.
+- A last try starts up to the spread of its attempt, at most 15 minutes, after the end of its class or chain.
 - A runner before ADR-4581 reports no reason for the stop, so the hub cannot recognise it and shows a plain `idle`.
 - A subagent is continued by its runner alone; when the runner gives up, its turn ends and its parent is told.
 - A subagent that works when its unit reaches 8 hours is still ended in the middle of its turn; only a waiting one is suspended before.
@@ -164,8 +185,9 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - A restarted runner no longer knows which credential was refused, so it tries the one it finds once.
 - The parent's device knows the wait of a subagent on another device as of its last read of the device state; a new time of the next try reaches it with the next read.
 - A turn on another device whose end arrived counts as running until its last outputs settled, at most 30 seconds.
-- The stored state of the task stays `idle` with the class of the refusal while the continuation is due; the record says that it waits.
-  The storage of waits in `task.state` and the record `working/github_wait` belong to the code pull request of E-106.
+- The stored state of the task is `pending` with the reason `model_retry` while the continuation is due and nothing else of the task waits ([ADR-4759](4759-a-wait-has-a-state-of-its-own.md) section 5).
+  Once nothing continues it, the state is `idle` with the class of the refusal; the continuation finds the task in both forms.
+  The record `working/github_wait` belongs to the code pull request of E-106.
 - The record for a silent device of a task without an open pull request (unknown instead of waiting for a person) belongs to the same code pull request.
 - A runner shares an answer only among its own sessions, so each device asks for itself.
 - An access without a key, such as an API key, shares no answer.

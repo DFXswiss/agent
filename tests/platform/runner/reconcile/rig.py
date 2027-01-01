@@ -130,7 +130,7 @@ def seal(
     target = scope_id or (org.default_wg if scope == "wg" else org.org)
     wg = target if scope == "wg" else extra.pop("wg", "")
     header = event_format.new_header(
-        id=pid(f"event/{org.label}/{label}"),
+        id=extra.pop("event_id", "") or pid(f"event/{org.label}/{label}"),
         org=org.org,
         scope=scope,
         scope_id=target,

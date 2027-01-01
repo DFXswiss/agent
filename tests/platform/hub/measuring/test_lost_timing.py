@@ -41,11 +41,23 @@ _JOBS = (
     " gen_random_uuid(), r.created_at, CASE WHEN n %% 10 = 0 THEN r.created_at END, (n %% 10 = 0)::integer,"
     " r.created_at, r.ended_at FROM hub.measuring_run r, generate_series(1, %(jobs)s) AS n WHERE r.repo_id = %(repo)s"
 )
+_SOURCES = (
+    "INSERT INTO hub.measuring_source (org_id, job_id, placement, wanted, asked_at)"
+    " SELECT org_id, id, 1, false, started_at FROM hub.measuring_job WHERE session_id = %(repo)s"
+)
 _ROWS = (
     "INSERT INTO hub.measuring_row (org_id, run_id, list, entry, job_id, report, verdict, at)"
     " SELECT j.org_id, j.run_id, 'response-times', 'GET /v1/' || j.n || '/' || k, j.id, repeat('x', 100), 'pass',"
     " j.ended_at FROM (SELECT *, row_number() OVER (PARTITION BY run_id ORDER BY id) AS n FROM hub.measuring_job"
     " WHERE session_id = %(repo)s) j, generate_series(1, %(rows)s) AS k WHERE (j.n - 1) * 5 + k <= %(rows)s AND k <= 5"
+)
+STOPS = 2000
+_STOPPED = (
+    "INSERT INTO hub.measuring_job (id, org_id, run_id, kind, state, attempts, cores, seconds, device_id, placed_at,"
+    " claim, started_at, waits_since, ended_at, reason)"
+    " SELECT gen_random_uuid(), %(org)s, gen_random_uuid(), 'test', 'unfinished', 1, 2, 60, %(device)s, %(now)s,"
+    " gen_random_uuid(), %(now)s, %(now)s, %(now)s - make_interval(secs => n), 'stopped'"
+    " FROM generate_series(1, %(stops)s) AS n"
 )
 
 
@@ -59,7 +71,7 @@ def lost(scene: Moves, migrated_db: HubDatabase) -> list[store.Placement]:
     counts = {"nights": NIGHTS, "jobs": JOBS, "rows": ROWS}
     with statement_budget.fixture_setup("lost"), migrated_db.admin(autocommit=False) as admin, admin.transaction():
         admin.execute("SET LOCAL session_replication_role = replica")
-        for statement in (_RUNS, _JOBS, _ROWS):
+        for statement in (_RUNS, _JOBS, _SOURCES, _ROWS):
             admin.execute(statement, {**values, **counts})
 
     def begin(connection: store.Connection) -> list[store.Placement]:
@@ -73,7 +85,7 @@ def lost(scene: Moves, migrated_db: HubDatabase) -> list[store.Placement]:
 
     placements = written(scene, begin)
     assert len(placements) == TRIES
-    quiet(migrated_db, "hub.measuring_run", "hub.measuring_job", "hub.measuring_row")
+    quiet(migrated_db, "hub.measuring_run", "hub.measuring_job", "hub.measuring_source", "hub.measuring_row")
     return placements
 
 
@@ -111,8 +123,17 @@ def test_the_report_of_a_lost_vm_at_volume(scene: Moves, lost: list[store.Placem
 
 
 @pytest.mark.timing
-def test_the_pass_that_looks_for_a_standstill_at_volume(scene: Moves, lost: list[store.Placement]) -> None:
-    """The look of the job `measuring.night` beside the same volume: a pass that finds nothing, one that finds a run."""
+@pytest.mark.parametrize("stops", [0, STOPS])
+def test_the_pass_that_looks_for_a_standstill_at_volume(
+    scene: Moves, migrated_db: HubDatabase, lost: list[store.Placement], stops: int
+) -> None:
+    """The look of the job `measuring.night` beside the same volume: a pass that finds nothing, one that finds a run.
+    With `stops` as many claimed VMs that a stop ended before they were there lie before the last end it looks for."""
+    values = {"org": UUID(scene.desk.org), "device": UUID(scene.room.id), "now": scene.now(), "stops": stops}
+    with statement_budget.fixture_setup("stopped"), migrated_db.admin(autocommit=False) as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")
+        admin.execute(_STOPPED, values)
+    quiet(migrated_db, "hub.measuring_job")
     durations = []
     for noticed, wait in ((0, timedelta()), (1, rules.STANDS), (0, timedelta())):
         later(scene, wait)

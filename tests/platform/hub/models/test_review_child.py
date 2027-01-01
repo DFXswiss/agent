@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -393,13 +394,19 @@ def _closed(keys: Keys, device: Any, *, closed: bool = True) -> None:
 
 
 def _refused_review_child(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, *, runs: bool = False, closed: bool = False, beside: bool = False
+    keys: Keys,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    runs: bool = False,
+    closed: bool = False,
+    beside: bool = False,
+    before: Callable[[str], None] = lambda _parent: None,
 ) -> tuple[str, str, str, Any]:
     """A review child of the second program placed with its parent (`_kept_with_parent`), whose device refuses it for
     lack of capacity (`capacity_exhausted`). Both devices follow chains of attempts (`subagent.retry`), and the
     parent's takes one placed later only with `beside` (`subagent.beside`); the other device (`issuer`) is
-    online with room for a child, runs the second program only with `runs` and is `closed` for new sessions. Task,
-    parent, refused child, the other device."""
+    online with room for a child, runs the second program only with `runs` and is `closed` for new sessions. `before`
+    gets the parent right before the refusal. Task, parent, refused child, the other device."""
     task, session, child, _ops = _child(keys, monkeypatch)
     _kept_with_parent(keys, child)
     desk, other = _desk(keys), keys.issuer
@@ -414,6 +421,7 @@ def _refused_review_child(
         _closed(keys, other)
     keys.bill.scene.sessions[child] = (task, desk.wg)
     desk.walk(child, "vm_assigning")
+    before(session)
     desk.transition(child, "failed", "capacity_exhausted")
     return task, session, child, other
 

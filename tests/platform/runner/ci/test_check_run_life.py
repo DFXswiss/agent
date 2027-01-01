@@ -654,15 +654,116 @@ def test_answers_lost_in_a_row_get_one_creation_without_a_proof(tmp_path: Path) 
     assert (scene.runs(ALL), scene.unsure()) == ([("success", "2 of 2 passed")], {False})
 
 
-def _reports(scene: Scene, state: str, text: str, error: str | None = None) -> None:
+def _reports(scene: Scene, state: str, text: str, error: str | None = None, *, name: str = UNIT) -> None:
     """The report of `unit`, with the kind of the error it ends with."""
-    report = scene.app.status(scene.control.config.repositories[0], SHA, state=state, context=UNIT, description=text)
+    report = scene.app.status(scene.control.config.repositories[0], SHA, state=state, context=name, description=text)
     if error is None:
         asyncio.run(report)
         return
     with pytest.raises(GitHubUnavailable) as refused:
         asyncio.run(report)
     assert refused.value.kind == error
+
+
+def _arrives(scene: Scene, number: int) -> None:
+    """GitHub's delivery of the creation of a run reaches the hub only now."""
+    run = scene.double.check_runs[number]
+    fact = {"sha": SHA, "id": number, "name": run["name"], "status": run["status"], "conclusion": run.get("conclusion")}
+    scene.record.told.append((NOW + scene.time, fact))
+
+
+def _tidied(scene: Scene) -> None:
+    scene.time += 10
+    asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], {SHA}))
+
+
+def _twice_lost(scene: Scene, state: str, text: str, *, made: bool = True) -> None:
+    """The answer to `queued` is lost, and the one to what the hub granted after it as well; no delivery came yet.
+    `made`: GitHub carried out the second creation too."""
+    scene.record.current, scene.record.lose = False, True
+    scene.lost = ["POST"]
+    _reports(scene, "pending", "queued", "unreachable")
+    _reports(scene, "pending", "queued", AWAITED)
+    scene.time += GIVEN_UP_S
+    if made:
+        scene.lost = ["POST"]
+    else:
+        scene.double.faults["check_runs"] = [(502, {})]
+    _reports(scene, state, text, "unreachable" if made else "server_error")
+    scene.record.lose = False
+    scene.time += 10
+
+
+@pytest.mark.parametrize(
+    ("state", "text", "shown"), [("pending", "running", "in_progress"), ("success", "ok", "success")]
+)
+@pytest.mark.parametrize("order", [(1, 2), (2, 1)])
+def test_staggered_deliveries_of_two_lost_answers_make_no_third_run(
+    tmp_path: Path, state: str, text: str, shown: str, order: tuple[int, int]
+) -> None:
+    """Red on the old state: when `queued` came alone, its run was taken up for the newest attempt, and the controller
+    made the one that runs a second time."""
+    scene = Scene(tmp_path)
+    _twice_lost(scene, state, text)
+    _arrives(scene, order[0])
+    if order[0] == 1:
+        _reports(scene, state, text, AWAITED)
+        assert scene.record.decided[-1] == ("wait", None)
+        assert scene.runs(UNIT) == [("queued", "queued"), (shown, text)]
+    else:
+        _reports(scene, state, text)
+    _arrives(scene, order[1])
+    scene.time += 10
+    _reports(scene, state, text)
+    _tidied(scene)
+    assert (scene.created(), scene.runs(UNIT)) == (2, [("cancelled", REPLACED), (shown, text)])
+
+
+def test_the_run_of_the_earlier_attempt_ends_once_the_newest_one_is_proven_missing(tmp_path: Path) -> None:
+    """`queued` arrived alone, and the one that runs never reached GitHub: it is sent again, and nothing stays."""
+    scene = Scene(tmp_path)
+    _twice_lost(scene, "pending", "running", made=False)
+    _arrives(scene, 1)
+    scene.record.current = True
+    _reports(scene, "pending", "running", AWAITED)
+    scene.time += SETTLED_S
+    _reports(scene, "pending", "running")
+    assert scene.record.decided[-1] == ("create", "absent")
+    assert (scene.created(), scene.runs(UNIT)) == (3, [("cancelled", REPLACED), ("in_progress", "running")])
+
+
+def test_a_late_run_that_is_the_newest_of_its_name_says_the_result(tmp_path: Path) -> None:
+    """The run that waited took the result while the one that runs was lost; that one is newer and turns up after all.
+    Red on the old state: it was ended as `cancelled`, which then stood over the result for good."""
+    scene = Scene(tmp_path)
+    _reports(scene, "pending", "queued")
+    scene.record.current, scene.record.lose = False, True
+    scene.lost = ["POST"]
+    _reports(scene, "pending", "running", "unreachable")
+    _reports(scene, "pending", "running", AWAITED)
+    scene.time += GIVEN_UP_S
+    _reports(scene, "success", "passed")
+    assert scene.runs(UNIT) == [("success", "passed"), ("in_progress", "running")]
+    scene.record.lose = False
+    _arrives(scene, 2)
+    _tidied(scene)
+    assert (scene.created(), scene.runs(UNIT)) == (2, [("success", "passed")] * 2)
+
+
+def test_the_hub_hears_what_was_sent_and_not_what_it_would_be_now(tmp_path: Path) -> None:
+    """Between two checks the aggregate runs on. GitHub lost its run, and the answer to the next one is lost: asked now,
+    without a run, the same words would say `queued`, and the run would never be found."""
+    scene = Scene(tmp_path)
+    between = "0 of 2 running, 1 queued, 1 passed"
+    _reports(scene, "pending", "1 of 2 running, 1 queued", name=ALL)
+    scene.double.faults["check_run"] = [(404, {})]
+    scene.lost = ["POST"]
+    _reports(scene, "pending", between, "unreachable", name=ALL)
+    scene.start()
+    scene.time += 10
+    _reports(scene, "pending", between, name=ALL)
+    assert scene.record.decided[-1] == ("adopt", None)
+    assert (scene.created(), scene.runs(ALL)[-1]) == (2, ("in_progress", between))
 
 
 def test_nothing_is_created_beside_an_open_creation_without_the_word_of_the_hub(tmp_path: Path) -> None:
@@ -953,6 +1054,35 @@ def test_a_creation_is_repeated_only_once_the_book_says_so(tmp_path: Path) -> No
     assert (scene.created(), len(scene.double.check_runs)) == (6, 3)
 
 
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("reports", ["check_runs", "both"])
+def test_the_first_creation_waits_for_its_note_as_well(tmp_path: Path, reports: str, restart: bool) -> None:
+    """The file cannot be written, and GitHub's answer would be lost. Red on the old state: the run was asked for all
+    the same, and after the restart nobody knew of it, so it was made a second time."""
+    scene = Scene(tmp_path, reports)
+    folder = scene.app.runs.path
+    scene.app.runs.path = tmp_path / "gone" / FILE
+    scene.lost = ["POST"]
+    _reports(scene, "pending", "queued", AWAITED if reports == "check_runs" else None)
+    assert (scene.created(), scene.logs[-1]) == (0, "ci.check_runs_unwritable error=FileNotFoundError")
+    scene.lost = []
+    if restart:
+        scene.start(reports)
+    else:
+        scene.app.runs.path = folder
+    scene.time += 10
+    _reports(scene, "pending", "queued")
+    assert (scene.created(), scene.runs(UNIT)) == (1, [("queued", "queued")])
+
+
+def test_a_run_that_stands_ends_also_while_the_book_cannot_be_written(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    _reports(scene, "pending", "running")
+    scene.app.runs.path = tmp_path / "gone" / FILE
+    _reports(scene, "success", "passed")
+    assert scene.runs(UNIT) == [("success", "passed")]
+
+
 def test_an_older_result_never_stands_for_the_one_that_was_sent(tmp_path: Path) -> None:
     """The book is lost, an earlier start had `unit` pass, and the creation of its failure gets no answer: the green run
     in the hub's record is not the one that was sent, so it settles nothing before the proof does. Red on the old
@@ -1171,11 +1301,13 @@ def test_an_owed_check_run_github_refuses_is_not_sent_with_every_poll(tmp_path: 
 
 
 def test_an_owed_check_run_of_a_commit_nobody_follows_is_forgotten(tmp_path: Path) -> None:
+    """The hub answers again before the poll, so only that nobody follows the commit keeps the check run from it."""
     scene = Scene(tmp_path, "both")
     scene.double.faults["check_runs"] = [(403, {})]
     _reports(scene, "pending", "queued")
     scene.record.down = True
     _reports(scene, "success", "passed")
+    scene.record.down = False
     scene.time += 10
     asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], set()))
     assert (scene.app.runs.places, scene.created()) == ({}, 1)
@@ -1533,7 +1665,7 @@ def test_both_reports_every_phase_twice_and_reads_no_status(tmp_path: Path) -> N
 def _book(tmp_path: Path, log: Callable[[str], None]) -> Book:
     book = Book.at(tmp_path / FILE, log)
     word = Word("pending", stamped("0123456789ab", "running"), "https://agent.test/t/1")
-    asked = Creation(IDENT, NOW, 2, 3, word, unproven=True)
+    asked = Creation(IDENT, NOW, 2, 3, word, unproven=True, report="in_progress")
     book.places[(REPO, SHA, UNIT)] = Place(word, 4, "in_progress", word, [3], asked, Creation(IDENT, NOW - 5))
     book.standing[(REPO, SHA)] = {UNIT: word}
     book.save()
@@ -1569,6 +1701,14 @@ def test_a_creation_the_hub_cannot_know_gets_an_id_of_its_own(written: dict[str,
     assert (None if unsure is None else unsure.at) == (NOW - 5 if "unsure" in written else None)
 
 
+@pytest.mark.parametrize("report", [None, "running", 1, []])
+def test_a_creation_of_an_older_file_names_no_report(report: object) -> None:
+    asked = {**Creation(IDENT, NOW, 2, 3).entry(), "report": report}
+    found = place_of({"at": [REPO, SHA, UNIT], "run": None, "phase": None, "asked": asked})
+    assert found is not None
+    assert found[1].asked == Creation(IDENT, NOW, 2, 3)
+
+
 @pytest.mark.parametrize("text", ["", "[]", '{"places": '])
 def test_a_book_that_does_not_read_is_empty_and_said_so(tmp_path: Path, text: str) -> None:
     (tmp_path / FILE).write_text(text, encoding="utf-8")
@@ -1601,11 +1741,11 @@ def test_an_entry_that_does_not_fit_is_left_out(tmp_path: Path, change: dict[str
     assert book.standing[(REPO, NEW)] == {}
 
 
-def test_a_book_that_cannot_be_written_stops_no_report(tmp_path: Path) -> None:
+def test_a_book_that_cannot_be_written_says_so(tmp_path: Path) -> None:
     logs: list[str] = []
     book = Book(tmp_path / "gone" / FILE, logs.append)
     book.place((REPO, SHA, UNIT))
-    book.save()
+    assert book.save() is False
     assert logs == ["ci.check_runs_unwritable error=FileNotFoundError"]
     assert Book().path is None
 

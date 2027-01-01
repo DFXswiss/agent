@@ -33,13 +33,16 @@ from tests.platform.hub.conftest import uuid7
 from tests.platform.hub.held_lock import brief, held, passes_until, queued
 from tests.platform.hub.openpulls.test_openpulls import HEAD, LATER, NUMBER, REPO, _now, _orders, _session, _sweep
 from tests.platform.hub.openpulls.test_wakes import (
+    AGAIN,
     UNFINISHED,
     Scene,
+    _fails,
     _idle,
     _kinds,
     _recheck,
     _record,
     _rows,
+    _served,
     _shown,
     _used_up,
 )
@@ -187,6 +190,36 @@ def test_the_close_of_a_pull_request_ends_the_shown_limit_at_once(ops: Ops, capl
     assert _step(ops, at, OPEN_PULL_GUARD) == {}
     assert _record(ops, scene) != UNFINISHED
     _recheck(ops)
+    assert _quiet(caplog)
+
+
+def test_the_close_ends_what_a_failed_task_says_beside_its_failure_at_once(
+    ops: Ops, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Red before: a failed task keeps its own reason, so the event did not find it, and that its wakes are used up
+    stayed until the recheck, which logged it as a defect of the event path."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    _session(ops, scene.session, "stopped", scene.ended)
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"start": 1}
+    _fails(ops, scene)
+    assert _sweep(ops, at + LATER) == {"gave_up": 1}
+    at += AGAIN
+    assert _sweep(ops, at) == {"start": 1}
+    _fails(ops, scene)
+    at += AGAIN
+    assert _sweep(ops, at) == {"limit": 1}
+    assert _served(ops, scene)["pulls_unfinished"] is True
+    caplog.clear()
+    _state(ops, scene, "closed")
+    told.announce([_key(scene)])
+    assert _step(ops, at, OPEN_PULL_GUARD) == {}
+    after = _served(ops, scene)
+    assert "pulls_unfinished" not in after
+    assert after["reason"] == "session_failed"
+    _recheck(ops)
+    assert _served(ops, scene) == after
     assert _quiet(caplog)
 
 

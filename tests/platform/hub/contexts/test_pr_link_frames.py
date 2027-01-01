@@ -28,7 +28,9 @@ from tests.platform.hub.contexts import test_pr_involvement as involved
 from tests.platform.hub.contexts import test_pr_link_same as rotated
 from tests.platform.hub.contexts import test_pr_watch
 from tests.platform.hub.contexts import test_pr_watch_bound as watch_bound
+from tests.platform.hub.contexts import test_pr_watch_pull as watch_pull
 from tests.platform.hub.contexts.support import (
+    INVOLVED,
     Checkpoints,
     auto_state,
     error,
@@ -314,6 +316,61 @@ def test_a_device_that_registers_its_link_again_tells_what_that_changed(
     link_pass(checkpoints)
     assert told(published) == one(checkpoints)
     assert page(checkpoints, state="open")["counts"]["open"] == 1
+
+
+@pytest.mark.parametrize("state", ["checking", "clean"])
+def test_a_report_that_names_the_pull_request_begins_the_pass_that_stores_its_off(
+    checkpoints: Checkpoints,
+    core_org: CoreOrg,
+    woken: list[str],
+    state: str,
+) -> None:
+    """Review 2 of #5118: the watch row alone ties the link to the pull request, whose other link is `off`. The read of
+    who took part shows the stored setting and works none out, so the report that changes the tie begins the pass that
+    stores it; the same report once more begins nothing."""
+    core_org(str(checkpoints.scene.org))
+    repo = watch_pull.core_repo(checkpoints)
+    task, session = test_pr_watch.scene(checkpoints)
+    watch_pull.tied(checkpoints, repo, task)
+    desk, wg, row = checkpoints.outbox.desk, str(checkpoints.scene.wg), uuid7()
+    desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " VALUES (%s, 2, %s, %s, %s, now())",
+        *(wg, OTHER, task, session),
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " VALUES (%s, %s, 2, %s, %s, %s, 'pushed', %s, now(), now())",
+        *(row, wg, OTHER, task, session, INVOLVED),
+    )
+    desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'pushed', 'operation', now())",
+        *(row, checkpoints.scene.org, repo, watch_pull.NUMBER, task, session, row),
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+        " VALUES (%s, 2, %s, 'off', '{}', %s, now())",
+        *(wg, OTHER, checkpoints.scene.writer.id),
+    )
+    told_ = test_pr_watch.item(state, key=None)
+    assert test_pr_watch.report(checkpoints, told_)[0] == 200
+    link_pass(checkpoints)
+
+    def shown() -> str:
+        status, body = error(checkpoints.scene.reader.browser.get(f"/v1/workgroups/{wg}/pr-involvement/1/{TAG}"))
+        assert status == 200, body
+        return str(body["link"]["auto_merge"]["setting"])
+
+    assert shown() == "inherit"
+    woken.clear()
+    for begun in (1, 0):
+        assert test_pr_watch.report(checkpoints, {**told_, "pull": watch_pull.named()})[0] == 200
+        assert woken == [linkstates.JOB] * begun
+        woken.clear()
+    assert shown() == "inherit"  # what is stored, until the pass
+    link_pass(checkpoints)
+    assert shown() == "off"
 
 
 def test_another_person_of_a_task_begins_the_pass(

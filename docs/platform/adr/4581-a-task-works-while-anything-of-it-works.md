@@ -3,6 +3,7 @@
 Status: Proposed (2026-12-30).
 Amends [ADR-076](076-situation-view-and-attention-categories.md) (rule 5 for a task that works for a subagent on its way or an operation of a resting session, rule 6 with the reason `blocked/model_refused`).
 Amended by [ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md) (2026-12-31): the hub writes the wake after an operation, also for one of an ended session, and ends an operation that stays `executing` for too long.
+Amended by [ADR-4759](4759-a-wait-has-a-state-of-its-own.md) (2027-01-01): a task that waits for nothing but the continuation of a refused turn is `pending` with the reason `model_retry`, and `idle` with the class of the stop only once nothing continues it.
 Changed 2026-12-31 by rule [E-106](../KONZEPT.md#e-106): a wait is not work, so parts of sections 1 and 2 no longer hold as a rule ([amendment below](#amendment-of-2026-12-31-a-wait-is-not-work-e-106)).
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6) (the state of a task is transparent), [E-89](../KONZEPT.md#e-89) (the runner version, section 4)
@@ -161,14 +162,15 @@ What the platform does after a refusal (unchanged by this decision):
 - Both statements and the time a batch of ten holds the audit lock are measured at volume, with their plans checked (`tests/platform/hub/operations/test_task_state_timing.py`; the works `taskstate.lagging`, `taskstate.device_tasks` and `taskstate.settle_batch` of the list of the response times).
 - `GET /v1/tasks/{task}` gets one statement, the aggregate of `retry_at` over the sessions of the task by the index `session_task`, which also reads `main_stop` for the one main session of the task; a write of session transitions reads, per session that returns to `idle` without a reason, the newest deciding transition by the primary key from the newest.
 - An operation that stays `executing` on a device that is online but never reports its end keeps the task `working` until the session ends or the hub ends the operation, 4 hours after its start, 10 hours for a test run and 24 hours for the types that wait for a subagent, a person or an ordered machine (ADR-4685, not for a task whose working mode has a driver of its own).
-- Three kinds of operation count as work although they wait for a person, since they stay `executing` meanwhile; each keeps its task `working` and so holds the booking of a task its agent reported done (`agent_done`) for at most the time of its hold.
+- Three kinds of operation stay `executing` while they wait for a person; each keeps its task open and so holds the booking of a task its agent reported done (`agent_done`) for at most the time of its hold.
   When such an operation ends, the hub wakes the resting main session for that end (ADR-4685), and the report of the woken turn books the task; a wake nobody takes shows as `blocked/wake_undelivered`.
   - `mail.send` with the mailbox setting `confirm`: the hub holds the send for the confirmation of the mailbox's owner for at most 900 seconds (`agent_hub.vault.hold.CONFIRM_SECONDS`, `agent_hub.mailboxes.writing`), and the device asks again every 5 seconds (`agent_runner.mail.executors._allowed`); declined or not decided in time, the operation fails.
   - `telegram.send` with an account item whose sends wait for a confirming user: the same hold of at most 900 seconds (`agent_hub.vault.telegram`, `agent_runner.vaultuse.executors._telegram_account`).
   - `host.*` (the laptop bridge of the task owner, `agent_hub.hostbridge.service`): at most 300 seconds for a bridge that is not connected, when the session asked to wait (`wait_seconds`, `MAX_WAIT_SECONDS`), 30 seconds for the bridge to take the request (`TAKE`), and at most 900 seconds for its answer (`ANSWER`).
     Of that answer time the owner's question on the laptop takes at most 185 seconds (`agent_platform.hostgate.CONFIRM_SECONDS` and its grace).
-  - Such a held operation is a wait and not work in the meanings of rule [E-106](../KONZEPT.md#e-106): it is one more case of an `executing` operation that waits, which the amendment below lists as an open deviation.
-    The code pull request of E-106, with its state model of every wait, settles it; taking single operation types out of the derivation here would build a second, partial rule beside that one, so this decision does not.
+  - Such a held operation is a wait and not work in the meanings of rule [E-106](../KONZEPT.md#e-106), and [ADR-4759](4759-a-wait-has-a-state-of-its-own.md) section 3 shows it as one from the beginning of the hold.
+    A held `mail.send` or `telegram.send` has the cause `confirmation` and the record `needs_decision/confirmation`, which names the person; a `host.*` operation has the cause `host`.
+    Their task is `pending` while nothing else of it works.
 - Other operations wait while `executing` for something that is no person, each bounded by the session's own `wait_seconds`: `github.get_checks` for checks (at most 1800 seconds) and `mail.find` for a mail (at most 300 seconds).
 
 ## Rollout
@@ -202,7 +204,7 @@ What the platform does after a refusal (unchanged by this decision):
 ## Amendment of 2026-12-31: a wait is not work ([E-106](../KONZEPT.md#e-106))
 
 Under rule E-106 two facts make a task work: a running turn of one of its sessions, or a machine that is busy with one of its operations right now.
-The text above stays as the record of what is built; the following sentences no longer hold as a rule.
+The text above stays as the record of the decision of that time; the following sentences no longer hold as a rule.
 
 Of section 1:
 
@@ -218,10 +220,14 @@ Of section 2:
 - The record `working/github_wait` is a wait for GitHub.
 - Neither of the two belongs to the category `working`, and `stop.continues` must not depend on that category.
 - After a stop by the model provider that nothing continues, only a person can get the task going again, so `idle` is wrong here as well and the task shows a wait for a person.
-  The ADR of the code pull request settles in its state table how the hub stores this wait.
+  ADR-4759 settles in its state table how the hub stores this wait.
 - [ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md) section 4 carries out the part of the attention record: `blocked/model_retry` while a continuation is due, `needs_decision/model_refused` once nothing continues the turn, and `stop.continues` by the reason.
 
 The records `working/subagents` for a subagent on its way and `working/operation` for an operation that only waits ("Consequences for existing consumers", rule 5) are waits for the same reason.
+
+Of the bounds: an operation that stays `executing` keeps its task open until it ends, but `working` only while a machine is busy with it.
+
+`agent_hub.sessions.work` holds the derivation now; the expression `works_sql` of section 1 no longer exists.
 
 What stays:
 
@@ -231,5 +237,4 @@ What stays:
 - A stop by the model provider keeps the class of the refusal as its reason and the time of the stop.
 - The hub computes the state in one place and stores it, and all surfaces read what is stored.
 
-The built code still follows the text above until the code pull request with an ADR of its own lands.
-Until then this is an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)).
+[ADR-4759](4759-a-wait-has-a-state-of-its-own.md) builds this amendment and replaces the sentences it names.

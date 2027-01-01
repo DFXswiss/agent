@@ -469,11 +469,16 @@ class OperationTransitionBody(Strict):
     retryable: bool | None = None
     result_event_id: Uuid7 | None = None
     written: WrittenHead | NoHead | None = None
+    test_vm: Literal["waiting", "running"] | None = None
+    """Only on `executing`, of a `test.run` the runner carries out on its own device (ADR-4759): whether the test waits
+    for its VM or its command runs there now."""
     at: Time
 
     @model_validator(mode="after")
     def _fields_of_the_state(self) -> OperationTransitionBody:
-        _absent_not_null(self, ("error_code", "retryable", "result_event_id", "written"))
+        _absent_not_null(self, ("error_code", "retryable", "result_event_id", "written", "test_vm"))
+        if self.test_vm is not None and self.state != "executing":
+            raise ValueError("only an executing test names its VM")
         if self.written is not None and self.state != "succeeded":
             raise ValueError("only a succeeded write names its head")
         given = {name for name in ("error_code", "retryable", "result_event_id") if getattr(self, name) is not None}
@@ -1697,10 +1702,18 @@ class TurnChecked(Strict):
 
 class SessionRest(Strict):
     """`session.rest` (ADR-4681 section 8): what a device proves about a main session whose turn ended - whether git
-    holds every file of it (`workspace`) and whether a terminal is attached (`terminal`) - never a path or a name."""
+    holds every file of it (`workspace`), whether a terminal is attached (`terminal`) and how many terminals it had
+    until then (`attaches`) - never a path or a name."""
 
     workspace: Literal["git", "git_unsaved", "unknown"]
     terminal: bool
+    attaches: Annotated[int, Field(ge=0, le=2_147_483_647)] | None = None
+    """Absent from a runner that does not count them (contracts/changes/ADR-4681-session-rest.md), never null."""
+
+    @model_validator(mode="after")
+    def _optional(self) -> SessionRest:
+        _absent_not_null(self, ("attaches",))
+        return self
 
 
 class TaskWiped(Strict):
