@@ -818,10 +818,11 @@ def publish_rows(rows: Iterable[Notification], pool: Any) -> bool:
     account notification (no org, KOR-24) reaches only the streams opened with `account=1` (`agent_hub.stream.sse`). The
     rows of the pushed kinds also go to the recipient's installed apps as push notifications (`agent_hub.push.sender`).
     A row the hub marked read by itself (`agent_hub.models.refused_login.close`) goes the same way with its `read_at`:
-    an open page ends the notice it shows and takes the count, and no push follows. It reads the database: call it off the event loop (`publish_rows_async`). The rows are committed already, so a count
-    that cannot be read is logged and the frames and pushes are left out (a frame needs the count; the rows stay in the
-    list and the bell's next `GET /v1/me`): it never turns the committed request into an error. Whether the frames went
-    out, for a caller that sends them again."""
+    an open page ends the notice it shows and takes the count, and no push follows. It reads the database: call it off
+    the event loop (`publish_rows_async`). The rows are committed already, so a count that cannot be read is logged and
+    the frames and pushes are left out (a frame needs the count; the rows stay in the list and the bell's next
+    `GET /v1/me`): it never turns the committed request into an error. Whether the frames went out, for a caller that
+    sends them again."""
     listed = list(rows)
     if not listed:
         return True

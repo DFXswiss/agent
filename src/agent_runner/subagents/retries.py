@@ -267,7 +267,7 @@ async def explained(
 
 
 async def turn_refused(
-    conn: Any, caller: LocalSession, answer: Mapping[str, Any], child: LocalSession, order: Order | None, now: float
+    conn: Any, caller: LocalSession, answer: Mapping[str, Any], child: LocalSession, order: Order | None, *, now: float
 ) -> dict[str, Any]:
     """`answer` about a live child between two turns: when the model provider refused its last one and the platform
     still continues it (`model.retry`), the child waits and does not work, so the answer says `idle` and names what it

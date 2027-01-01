@@ -838,7 +838,7 @@ class Subagents:
         if answer.get("state") == "working" and row.state in retries.RESTING:
             order = ordered.current(self.env, desired_of(self.env, row))
             async with store_session(reader(self.env.db)) as conn:
-                answer = await retries.turn_refused(conn, caller, answer, row, order, self.wall())
+                answer = await retries.turn_refused(conn, caller, answer, row, order, now=self.wall())
         if answer.get("state") == "failed":
             single = retries.alone(row, self.env.desired)  # the hub decided no attempt: no other device can take it
             async with store_session(reader(self.env.db)) as conn:

@@ -227,7 +227,7 @@ class Ends(NamedTuple):
 
 
 def _wait(
-    env: Any, session_id: str, error: str, failed_at: datetime, counts: Counts, end: datetime | None
+    env: Any, session_id: str, error: str, failed_at: datetime, counts: Counts, *, end: datetime | None
 ) -> tuple[float, float] | None:
     """The wait after the failure and the session's own part of the spread, both in seconds: `_scheduled`, never behind
     the `end` of these refusals (`Ends.of`); None when the platform gives up, also because that end is reached."""
@@ -470,7 +470,7 @@ async def align(
     if found is None:
         return
     end = Ends(*found[8:]).of(found[0])
-    wait = _wait(env, session_id, found[0], found[2], Counts(found[1], *found[6:8]), end)
+    wait = _wait(env, session_id, found[0], found[2], Counts(found[1], *found[6:8]), end=end)
     if wait is None:
         return  # the hub orders no such wait any more: the time it ordered when the turn failed stays
     delay, spread = wait
@@ -625,7 +625,7 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
     counts, ends = _counted(env, before, error, now), _ends(env, before, error, now)
     undecided = error == LOGIN_REFUSED and env.desired is None
     # undecided: due now, so `run_once` looks at it at once
-    wait = (0.0, 0.0) if undecided else _wait(env, session.id, error, now, counts, ends.of(error))
+    wait = (0.0, 0.0) if undecided else _wait(env, session.id, error, now, counts, end=ends.of(error))
     if wait is None:
         await _give_up(env, conn, session, error, counts.used(error))
         return
@@ -765,7 +765,8 @@ async def _follow_first_state(env: SessionEnv, session_id: str) -> None:
             return
         used = found.counts.used(LOGIN_REFUSED)
         ends = _ends(env, found, LOGIN_REFUSED, found.failed_at)
-        wait = _wait(env, session_id, LOGIN_REFUSED, found.failed_at, found.counts, ends.of(LOGIN_REFUSED))
+        end = ends.of(LOGIN_REFUSED)
+        wait = _wait(env, session_id, LOGIN_REFUSED, found.failed_at, found.counts, end=end)
         if wait is None:
             await _give_up(env, conn, session, LOGIN_REFUSED, used)
             return

@@ -1,6 +1,6 @@
-"""U-HUB-models (timing, ADR-1191, ADR-4686): the listing of the hub's continuations for a device whose `HELD` oldest due
-ones are all held by the limit of one access, more than a page of them, with the only free one behind them: the listing
-alone, and the whole `GET /v1/device/notices`.
+"""U-HUB-models (timing, ADR-1191, ADR-4686): the listing of the hub's continuations for a device whose `HELD` oldest
+due ones are all held by the limit of one access, more than a page of them, with the only free one behind them: the
+listing alone, and the whole `GET /v1/device/notices`.
 
 The slowest listing is the row `WORK notices.held_page` of the list of the response times; the test judges no time
 (ADR-3753)."""

@@ -81,9 +81,7 @@ def resting(ops: Ops, owner: psycopg.Connection[Any]) -> str:
             "cause": json.dumps({"trigger": "timer", "reason": MISSING, "since": format_time(now)}),
         }
         with ops.hub.pool.connection() as connection, connection.transaction():
-            clone(
-                connection, "session", child, CHILDREN, {"id": CHILD, "agent_path": "(i + 1)::text", "vm_id": "NULL"}
-            )
+            clone(connection, "session", child, CHILDREN, {"id": CHILD, "agent_path": "(i + 1)::text", "vm_id": "NULL"})
             connection.execute(TRANSITIONS, values)
             connection.execute(ORDERS, values)
         owner.execute("ANALYZE hub.session, hub.session_access, hub.session_transition")

@@ -198,9 +198,7 @@ OPEN_SQL = (
 OPEN_LIMIT = 200
 """The newest unread notices one `close` reads. Older ones stay unread until newer ones are read or closed: a login has
 at most one unread notice per recipient (`tell`), so this takes more than 200 refused logins and recipients at once."""
-_CLOSE = (
-    f"UPDATE hub.notification SET read_at = %s WHERE id = ANY(%s::uuid[]) AND read_at IS NULL RETURNING {COLUMNS}"
-)
+_CLOSE = f"UPDATE hub.notification SET read_at = %s WHERE id = ANY(%s::uuid[]) AND read_at IS NULL RETURNING {COLUMNS}"
 
 
 def tell(connection: Connection, stop: Stop, now: datetime, *, waited: bool) -> list[Notification] | None:

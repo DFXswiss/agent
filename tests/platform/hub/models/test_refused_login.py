@@ -22,7 +22,6 @@ from agent_hub.jobs import turns
 from agent_hub.models import limits, pending, refused_login
 from agent_hub.models import signals as model_signals
 from agent_hub.models.access import SHARED, Order
-from agent_hub.notifications import rules
 from agent_hub.notifications import signals as worker
 from agent_hub.scheduler import settings
 from agent_hub.sessions import model_wake, transitions
@@ -251,7 +250,7 @@ def test_the_end_of_a_notice_reaches_an_open_page_at_once(
     settings.bind(keys.hub.config)
     published.clear()
     pushed: list[Any] = []
-    monkeypatch.setattr(rules.sender, "deliver", lambda rows: pushed.extend(rows))
+    monkeypatch.setattr("agent_hub.push.sender.deliver", pushed.extend)
     for _look in range(2):  # the second one ends nothing more
         model_wake.after_access(keys.hub.app.state.hub)
     [frame] = _frames(published)
