@@ -66,13 +66,13 @@ import { type FormerList, formerState } from './FormerLists';
 import { LINK_FILTER_KEYS } from './LinkedPulls';
 import { onePageAddress, type Section, sectionOf, WG_KEY } from './onePage';
 import { OpenPullHistory } from './OpenPullHistory';
+import { type OpenHistoryRead, useOpenView } from './openView';
 import {
   allReposPath,
   Empty,
   type OpenCountsRead,
   PersonBar,
   Unreadable,
-  useOpenCounts,
   usePersonLabel,
   withPerson,
 } from './OpenPullsScreen';
@@ -183,7 +183,7 @@ function Complete() {
   // a workgroup that is not found has no list to lead to: the page stands and says so
   const former = meant !== 'open' && found.kind === 'not-found' ? null : meant;
   // one repository of the answer is read, and none shown: the figures count
-  const read = useOpenCounts(org, person, age, ready && former === null, 1);
+  const { counts: read, course } = useOpenView(org, person, age, ready && former === null, 1);
   useSectionScroll(found.kind === 'ready');
   if (former === 'open') return <FormerOpen org={org} wg={wg} others={others} />;
   if (former !== null && found.kind === 'ready') {
@@ -222,7 +222,7 @@ function Complete() {
       {(choice !== '' || ageChoice !== '') && counts?.total === 0 && counts.uncounted === 0 && (
         <NothingMatches aged={aged} />
       )}
-      <Figures org={org} read={read} age={age} wg={wg} choice={choice} />
+      <Figures org={org} read={read} course={course} age={age} wg={wg} choice={choice} />
       {scope !== null ? (
         <Linked key={scope.wg} scope={scope} person={person} age={age} ready={ready} choice={choice} />
       ) : (
@@ -446,16 +446,18 @@ function CountCard({
 }
 
 /** The figures of the open pull requests of the counted repositories (module comment, parts 3 to 5), all of one answer
- *  of the hub for exactly the set filter. */
+ *  of the hub for exactly the set filter, and the course that ends at their total (`useOpenView`). */
 function Figures({
   org,
   read,
+  course,
   age,
   wg,
   choice,
 }: {
   readonly org: string;
   readonly read: OpenCountsRead;
+  readonly course: OpenHistoryRead;
   readonly age: AgeChoice | null;
   /** The workgroup the address names, '' for the default one: it changes no figure here, and the links keep it. */
   readonly wg: string;
@@ -522,7 +524,7 @@ function Figures({
         testId="pulls.one.sum"
       />
       <Bars org={org} read={read} age={age} to={(person) => list({ [PERSON_KEY]: person })} />
-      <OpenPullHistory org={org} age={age} />
+      <OpenPullHistory org={org} age={age} read={course} />
       <div className="grid min-w-0 items-start gap-3 md:gap-6 lg:grid-cols-3">
         <CountCard
           id="holds"
