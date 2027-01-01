@@ -153,6 +153,9 @@ The workflow files of the other core repositories are not scanned here; part 5 c
   A run that lost a job already cannot pass any more, so its workflow does not count as running and is started again at once.
   A workflow left out because it still ran, and lost the same way later, gets one further `ci_recover` with the same reason (`plan.RESTARTS`).
   That one follows only while no lost workflow was started once more yet (`check_details.FIRST_LOSS`), by facts proven until `runs.KNOWN_AFTER` after the start before it; so each light run is started once more at most.
+  Amended on 2027-01-02: it also waits until `CI_WAIT_SECONDS` after the start before it, as the recovery of a start without a run does, since the run of that start may show late.
+  A workflow that start brought no run of by then, as after one GitHub refused, gets the further one too: nothing ran, so it is no second retry.
+  A workflow counts as running also while a stopped run of it may be the newest as well (no time tells which one is) and another that may be it still runs.
   The coordinator waits `RERUN_WAIT` for it as for the first one before it orders a fix (`machine._second_start`).
   Amended on 2026-12-28 ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "Whether the hub leads is a setting of the workgroup"): the switch `hub_leads_pulls` is gone, and the setting `hub_leads` of the workgroup of the pull request's responsible task decides in its place.
   A pull request without a responsible task counts as not led.
