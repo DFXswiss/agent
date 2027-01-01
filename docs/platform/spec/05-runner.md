@@ -616,6 +616,9 @@ Steps (each idempotent):
   pushed in batches (≤ 500 items / 4 MiB) whenever non-empty: at once when no push started within the last 100 ms, else 100 ms after the start of the previous push (start to start; items written while a push is on the way leave together with the next one), never two batches at once (device rate budget `03-api.md` §1 and §6.1, ADR-048);
   a push still unanswered after three times the median time to an answer of the last 16 answered pushes, at least 150 ms, is sent once more with the same body and a new signature on another connection, the first answer counts and the other request is cancelled; at most one copy per 2 s and none for a batch above 256 KiB (hedged push, ADR-050, log `push_hedged after_ms=…`).
   After a push the hub stored only in part (`acked_through` below its last item, no `reseal`), the next batch holds four times the stored items, at least 32; once the hub stored such a full batch completely, the next one holds up to 500 again (ADR-048, amendment).
+  The steps `vm_assigning` and `vm_ready` of a start that waits for the hub also go at once in a request of their own (`ahead: true`), beside the push that is on the way, while the newest device state says `starts_ahead: true`.
+  They keep their numbers and stay in the outbox; a start with any other transition still waiting there goes with the outbox alone.
+  Without an answer they go again after 10 s (`confirm.ASK_S`), with the read of the device state that was there before.
   Outbox content is kept as plaintext encrypted with
   the storage key; events are sealed at the first push attempt and the sealed bytes are reused for every retry,
   re-sealed only after `status:"reseal"` (`04-crypto.md` §5.12).
@@ -653,6 +656,17 @@ Steps (each idempotent):
   keep sessions running, log `runner.sync conflict_fatal reason=after_answer|not_contiguous|hub_behind|too_far` and
   `runner.alert origin_seq_conflict`, set the metric (`agent_runner_device_sync_fatal 1`), require operator action
   (`agent-runner doctor` explains).
+  A push with a combined `runtime` item names `needs: ["ticks"]` (`03-api.md` §6.1, ADR-062 section 3).
+  A hub from before `ticks` refuses it as a whole (`400 request_invalid`) and has no receipt of it.
+  The runner then reads the hub's position (`GET /v1/device/state`, `active`; unconfirmed → retried).
+  A combined item up to that position goes without `needs` in the next push and is answered `replayed`, because the hub that stored it had charged it.
+  One above it is divided (`sync.outbox.divide`, log `runner.sync runtime_divided hub=… items=…`): the first measurement goes under its number, and the row keeps the combined body (`outbox.sealed`).
+  The others follow behind the last item in the transaction that stores the hub's acknowledgement of the first (`runtime_rest origin_seq=… items=…`); no other item is renumbered.
+  A conflict at a divided item, also in a later process, means that a push still under way stored the combined item behind that position.
+  The item then gets its combined body back (`runtime_undivided origin_seq=…`) and is answered `replayed`, and nothing follows, so its runtime is charged once.
+  A push ends at a divided item, and nothing behind it goes before its answer, because the hub deletes the receipts below its position after an hour and then compares no body.
+  After `replayed` for the first measurement the runner reads the hub's position (unconfirmed → `replayed_unconfirmed`, retried).
+  At the item, the others follow; beyond it, the hub has the combined item, which the row gets back, and nothing follows.
   `status:"rejected"` items are logged and skipped (HOT-44: `runner.sync
   item_rejected origin_seq=… item_kind=… error=<code>`, a `session_transition` also with `from=<the hub's state>
   to=<the reported state>`; `runner.alert session_transition_rejected|outbox_item_rejected …`; counted in
@@ -2436,6 +2450,7 @@ until a cause is fixed; while it holds, a waiting start is logged (`start_queued
 - Step: 2
   - State pushed (`session_transition`): `vm_ready`
   - Action: guest health assigned to this wg; the start goes on once the hub took this state (`start.confirmed`, `sync/confirm.py`, ADR-2928): a session the hub ended meanwhile ends here and no program of it ever ran.
+    `vm_assigning` and `vm_ready` go to the hub ahead of the device's older reports for that (`Pusher.start_ahead`, §2.3, ADR-048), so the wait is as long on a device with a backlog as on one without.
     When the answer to the state does not tell it (`replayed`, or none within 10 s), the runner reads the session in its device state; while the hub is unreachable the start waits.
     A subagent's start taken up again after a restart of the daemon ([ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)) asks the same way before it goes to another VM.
   - Budget: one answer of the hub
@@ -2634,7 +2649,7 @@ Deltas of different subscriptions are not merged.
 Where such a request is charged (`access_origin` `operator` or `platform`) and the hub takes them (`subscriptions.usage_parts`), a merged item names the requests it adds up in `parts`, each with its time and delta, at most 100 (`model.merge`).
 So the hub judges each one by the use the subscription had then.
 A hub that went back to a version from before them gets none: what waits is written without them once the device state says so, and an item it refused for them goes once more, as a new one without them (`sync.resync.as_before`).
-A combined `runtime` item such a hub refused for its `ticks` goes once more too, as one new item per measurement (ADR 062 section 3).
+A combined `runtime` item is never refused alone by a hub from before `ticks`: the push names what it needs and is refused as a whole, and the item is divided into one per measurement (section 2.3, ADR-062 section 3).
 
 ### 6.3 Control, idle, resume, stop
 
@@ -2935,8 +2950,9 @@ A combined `runtime` item such a hub refused for its `ticks` goes once more too,
   `from_session` (the failed device never sends it); it restores the newest of the cache and the desired entry's
   `context` (the checkpoint the hub pinned at the move).
   Its `note` is the failover sentence: its own earlier
-  conversation, continued on a VM of another device because the device it ran on failed (when the checkpoint's author
-  is this device: continued on this device after it was restarted following a failure, §3.7), from its checkpoint of
+  conversation, continued on a VM of another device because the device it ran on failed or its runner was too old (when
+  the checkpoint's author is this device: continued on this device after it was restarted following a failure or its
+  runner was updated, §3.7), from its checkpoint of
   <manifest `ts`>; the workspace text; work after that checkpoint may be lost and the interrupted instruction is
   repeated next; when `cancelled_runs` > 0, that number of test runs was cancelled there and is to be started again
   when their results are needed; the work VM sentence.
@@ -2992,6 +3008,11 @@ A combined `runtime` item such a hub refused for its `ticks` goes once more too,
   rebased, resolved conflicts, commented, reviewed, changed, merged or read it) is registered once with its role (`POST /v1/device/pr-involvement`), oldest first and at
   most 50 per round of a loop of its own (every 15 s, beside the exports, so the back-fill never delays a checkpoint) -
   after the update also every older one of the store (the back-fill).
+  A pull request another session of the device may have opened (`operations.creations`) is registered as `adopted` at
+  once; when it is decided to be the session's creation, which the end of the other session's operation does, the same
+  operation is registered again at once as `created` and the hub raises the role of its row.
+  A registration the hub refuses because the operation's end is still on its way is sent again after 5 and 10 s, not
+  at the next round.
   A read counts once per session and pull request (a read that names another head repository ID or head branch than
   an earlier one is of another pull request); outside the core repositories, while the hub keeps those, every
   `github.get_pull_request` that showed a head is registered, never with the head, and without the repository or the
@@ -6064,8 +6085,9 @@ Pipeline for every `request_operation`:
     `labeller.may_act` with `identity.usable_in` and `identity.opens`, never another organization's: `not_this_organization`), then the comment with the author's account; a failed comment takes the label back with the App; no company App for the owner on the device, or a refused label, fails `upstream_error` naming the step, the writer and GitHub's status, and nothing is posted
 - Type: `github.create_pull_request`
   - Steps: `GET /repos/{r}/pulls?head=<owner>:<head>&base=<base>&state=open` (existing ⇒ operation `succeeded` with that PR and `result.existing:true`, MCP status `duplicate` - unless the session opened it itself:
-    the identity's own account is its author and GitHub's `created_at` lies in the span of an operation of the session that may have sent its `POST` without the answer, then without `existing`; [16 §18.6](16-ci-runners.md#186-pull-requests-of-every-pool-device-decided-2026-12-05), `github.pulls`) → else `POST /repos/{r}/pulls` (a `422` "already exists": the same lookup);
-    while another session of the device may have opened it, the find stays `existing` until that session is excluded (`operations.creations`);
+    the identity's own account is its author and GitHub's `created_at` lies in the span of a `POST` of the session whose answer was lost (`runner.creation_post`), then without `existing`; [16 §18.6](16-ci-runners.md#186-pull-requests-of-every-pool-device-decided-2026-12-05), `github.pulls`) → else `POST /repos/{r}/pulls` (a `422` "already exists": the same lookup);
+    each `POST` is kept before it leaves and with how it ended (`runner.creation_post`);
+    while a `POST` of another session of the device may have opened it, the find stays `existing` until that one is known to have opened nothing or another pull request (`operations.creations`);
     CI counts only a result without `existing`, of the runner's own records the newest (spec 16 §17.3)
 - Type: `github.list_issues`
   - Steps: `GET /repos/{r}/issues?state&labels&sort&direction&per_page&page` (one page; entries with `pull_request` are left out; `next_page` from the `Link` header)
@@ -7751,7 +7773,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `runner.orchestrator` row, or with a row whose keys are only `registered` → the runner first asks the hub how the
      orchestrator's connection stands (`GET /v1/device/sessions/{id}/orchestrator`: `requested`, or the session's live
      `pairing` with its ID and state) - only the owner's browser connects an orchestrator (the page "Orchestrator",
-     ADR-082 §6), so a main session started without that page has none.
+     ADR-082 §6; that an agent with full access cannot is a defect to be opened, ADR-4749 section 4, A3), so a main session started without that page has none.
      Where waiting cannot connect it, the chat gets
      its fixed text at once and the session is not resumed for it
      (production 2026-12-11: such a session was woken for every text and each text ended "not delivered" after 60

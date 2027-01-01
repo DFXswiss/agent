@@ -950,6 +950,8 @@ class StreamService:
             )
             if result.revoked:
                 self._end_relayed(socket.device_id)
+            if result.returned:  # the heartbeat cleared an offline time: the device is announced as after a connect
+                await asyncio.to_thread(presence.announce_presence, socket.device_id, True)
             if result.capacity_changed:
                 await asyncio.to_thread(presence.announce_capacity, socket.device_id)
             return result.current

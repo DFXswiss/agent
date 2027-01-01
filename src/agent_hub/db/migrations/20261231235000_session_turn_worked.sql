@@ -1,0 +1,12 @@
+-- 20261231235000_session_turn_worked: which checked turn end of a session was read as the end of work
+-- requires: 20261231220800_session_turn_checked
+--
+-- `hub.session.worked_turn_seq` (ADR-4681 section 7): the `seq` of the newest `idle` transition of a main session whose
+-- end its guest checked without a finding while the last instruction of a person asked for work (outbox audit
+-- `session.turn_checked {scope: work}`, `agent_hub.earlystop.outbox`). `checked_turn_seq` also takes the answer to a
+-- mere question, which proves nothing about the work an earlier turn left open. NULL while no such turn end was
+-- reported, also for every report from before this column: whether it was one is unknown. The audit rows keep every
+-- report (rule E-66).
+--
+-- Additive: the previous hub code reads and writes the table without the column.
+ALTER TABLE hub.session ADD COLUMN worked_turn_seq integer NULL;

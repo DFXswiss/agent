@@ -24,6 +24,7 @@
     "measuring.given.reason.not_entered": "error",
     "measuring.given.reason.not_finished": "error",
     "measuring.given.reason.not_merged": "error",
+    "measuring.given.reason.not_placed": "error",
     "measuring.given.reason.not_taken": "error",
     "measuring.given.reason.other": "error",
     "measuring.given.reason.pull_closed": "error",
