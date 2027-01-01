@@ -129,10 +129,12 @@ The orders for open pull requests start from pull requests alone, and the note a
     After its commit the pass compares what it stored with the verdicts once more, because two hubs run beside each other during a rollout and neither sees what the other has not committed.
     That migration runs in one transaction with the others of its release, which keeps the locks of all of them.
     The migration `20270101030500_core_branch_lock_order` comes before them and takes every table they lock against a running hub together, so a migration and a request never wait for each other.
+    `20270101030400_core_branch_repair_lock_order` adds the tables of [ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md) before it, and first queues for a vacuum of them, which gives way only to somebody who queues.
 11. **What it does not do:** it orders nothing and holds no merge.
     Whom the hub tells is the matter of [ADR-4979](4979-the-responsible-people-hear-once-of-a-red-branch.md).
     It reads no setting of a workgroup and no working mode.
     `store.episodes` is the read a later change starts from.
+    Amended on 2027-01-01: [ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md) orders the repair of each cause, which this job only announces.
 
 ## Consequences
 
