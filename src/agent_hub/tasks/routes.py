@@ -1113,8 +1113,8 @@ def _outcomes(context: HubContext, device: UUID, items: list[completion.Item]) -
         created_pulls.wake()  # where the hub cannot read the repository, the outcome ends the kept pull request
     linkstates.store_report(context.pool, reported, now=now, online=context.config.device_online_seconds)
     effects.flush()
-    for wg_id, links in reported.items():
-        for (epoch, tag), ended in links.items():
+    for wg_id, outcomes in reported.items():
+        for (epoch, tag), ended in outcomes.items():
             if ended:
                 completion.link_ended(wg_id, epoch, tag)
     return body
