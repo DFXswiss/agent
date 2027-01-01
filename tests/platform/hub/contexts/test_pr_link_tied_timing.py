@@ -268,13 +268,11 @@ def test_the_statements_of_pulls_linked_with_tied_groups_are_measured(
     with hub.pool.connection() as connection:
 
         def taken_back() -> float:
-            took = 0.0
-            with connection.transaction():
+            with connection.transaction(force_rollback=True):  # each call measures the same rows
                 began = time.perf_counter()
                 taken, left = linked._taken(connection, linked._TAKEN_BACK, ([1] * len(renamed), renamed, tied.wg))
                 took = time.perf_counter() - began
                 assert (sorted(end.tag for end in taken), left) == (sorted(tied.beside), [])
-                raise psycopg.Rollback  # each call measures the same rows
             return took
 
         figures[f"_TAKEN_BACK, {len(renamed)} renamed links, {len(tied.beside)} ends taken back"] = slowest(taken_back)
