@@ -287,7 +287,8 @@ TABLES = {
     # 20261231221100_workvm_unheard: the failures of a work VM its session did not get, for the next call
     "workvm_unheard": ["workvm_id", "kind", "message", "failed_at"],
     # 0043 (HOT-37, ADR-111): what of a session's repository directories is already in git
-    "git_tree": ["session_id", "dir", "commit_sha", "repo", "branch", "files", "pushed", "updated_at"],
+    # 20270101173843_git_tree_executable (ADR-4681) adds executable, NULL where the modes are not known
+    "git_tree": ["session_id", "dir", "commit_sha", "repo", "branch", "files", "pushed", "updated_at", "executable"],
     # 0006 (RUN-09): the last response number of a device request
     "device_request": ["id", "kind", "user_id", "state", "updated_at", "last_seq"],
     # 0002 (RUN-04): latest profile events for the harness context of a session; 0009 (KOR-03): keyed per scope
@@ -739,6 +740,8 @@ TABLES = {
         # 20270101220501_remote_child_end_ping (#5218): the ID its end was told with, and the parent's own stop
         "end_ping",
         "stop_asked",
+        # 20270101220502_remote_child_end_release (#5338): whether that end was told as a release
+        "end_release",
     ],
     "remote_child_event": [
         "event_id",

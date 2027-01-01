@@ -27,6 +27,7 @@ import pytest
 
 import agent_hub
 from agent_hub.audit import chain, readwait
+from agent_hub.automerge import asked as merge_asked
 from agent_hub.automerge import conditions, hubdecide, owners, store, unlinked
 from agent_hub.automerge.conditions import Conditions, Facts, first_missing
 from agent_hub.crypto.ids import uuid7
@@ -75,11 +76,14 @@ ACCOUNT = 4711
 
 @pytest.fixture(autouse=True)
 def fresh_told() -> Iterator[None]:
+    """Nothing another test of this process left, and nothing left for the next one: also no ask for `mergestore`."""
     unlinked.TOLD.clear()
     unlinked.LEFT.clear()
+    merge_asked.ASKED.clear()
     yield
     unlinked.TOLD.clear()
     unlinked.LEFT.clear()
+    merge_asked.ASKED.clear()
 
 
 def creator(checkpoints: Checkpoints) -> str:

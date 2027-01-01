@@ -40,8 +40,16 @@ const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
 /** The command of the agent tool that publishes the merge rules of `wg` again. */
 const commandOf = (wg: string): string => `agent-platform wg settings publish --wg ${wg}`;
 
-/** Failures publishing again cannot repair: a new save by this person does. */
-const NEEDS_SAVE: ReadonlySet<string> = new Set(['constraints_mismatch', 'not_settings_author', 'settings_unread']);
+/** Failures publishing again cannot repair: a new save by this person, or by their connected agent, does. Merge rules
+ *  that are not those of their settings event (`constraints_not_of_event`) are among them: this page publishes the
+ *  ones of the settings it holds of that event, and the hub answers the same again. */
+const NEEDS_SAVE: ReadonlySet<string> = new Set([
+  'constraints_mismatch',
+  'constraints_not_of_event',
+  'not_settings_author',
+  'settings_event_unbound',
+  'settings_unread',
+]);
 
 export type Place = 'top' | 'save';
 
@@ -210,7 +218,7 @@ export function ConstraintsNotice({
   const superseded = failure === 'settings_stale';
   const reason = (code: string) =>
     PUBLICATION_REASONS.some((known) => known === code)
-      ? t(`wg-settings.constraints.reason.${code}`)
+      ? t(`wg-settings.constraints.reason.${code}`, { command: commandOf(wg) })
       : error(code).title;
   const unpublished = state === 'stale' || state === 'unpublished';
   // A failure holds only while its event is the newest, and its text says already that these merge rules are missing at

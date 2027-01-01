@@ -654,7 +654,7 @@ Steps (each idempotent):
   unconfirmed position is retried.
   Every other conflict is real – two devices with one identity (it comes after
   answered pushes, or again), a store restored from an old backup (far behind) – and fatal: stop the `sync` task,
-  keep sessions running, log `runner.sync conflict_fatal reason=after_answer|not_contiguous|hub_behind|too_far` and
+  keep sessions running, log `runner.sync conflict_fatal reason=after_answer|not_contiguous|hub_behind|too_far|unproven` and
   `runner.alert origin_seq_conflict`, set the metric (`agent_runner_device_sync_fatal 1`), require operator action
   (`agent-runner doctor` explains).
   A push with a combined `runtime` item names `needs: ["ticks"]` (`03-api.md` §6.1, ADR-062 section 3).
@@ -668,8 +668,16 @@ Steps (each idempotent):
   A push ends at a divided item, and nothing behind it goes before its answer, because the hub deletes the receipts below its position after an hour and then compares no body.
   After `replayed` for the first measurement the runner reads the hub's position (unconfirmed → `replayed_unconfirmed`, retried).
   At the item, the others follow; beyond it, the hub has the combined item, which the row gets back, and nothing follows.
-  A combined item in conflict may be one whose division a power cut took from the store: before the repair of a lost tail it is divided once more and its first measurement sent (`runtime_divided_again origin_seq=…`).
-  `replayed` settles it as above, a further conflict gives the combined body back and is handled like any other.
+  After an answered push of the same process a conflict is fatal as above; before one, a combined item in conflict may be one whose division a power cut took from the store: before the repair of a lost tail its first measurement is sent, while the store keeps the combined body (`runtime_asked origin_seq=… question=first`).
+  A further conflict is handled like any other.
+  `replayed` with the hub's position at the item proves the first measurement: the item is divided and the others follow.
+  With a position beyond it the receipt may have been deleted since the conflict, so the combined item is sent once more (`question=again`).
+  A conflict proves that the receipt is still there and the first measurement was compared: nothing follows (`runtime_taken origin_seq=… as=first`).
+  A combined item written less than 30 minutes ago that is answered `replayed` by a hub beyond it while a conflict of several items is narrowed is checked with its first measurement in the same way (`question=check`): a conflict proves that the hub has the combined item (`as=combined`).
+  An older one counts as acknowledged, because its receipt may have gone long before the conflict.
+  `replayed` to either question from a hub whose position is the item was compared and proves the body that was sent.
+  The question stands in `runner.sync_state` (`outbox_asked`), so a restart goes on with it.
+  `replayed` to either question from a hub beyond the item proves that the receipt is gone: an item written less than 30 minutes ago (the hub keeps a receipt for an hour) was never taken by the hub, and the conflict is handled like any other; for an older one it is fatal (`conflict_fatal reason=unproven`).
   A power cut that takes the commit which wrote the other measurements, after items behind them were pushed, leaves no proof which of them the hub has: nothing follows, so those not pushed stay uncharged and none is charged twice.
   `status:"rejected"` items are logged and skipped (HOT-44: `runner.sync
   item_rejected origin_seq=… item_kind=… error=<code>`, a `session_transition` also with `from=<the hub's state>
@@ -2114,6 +2122,10 @@ file of the workspace once, hashes it as a git blob and writes only paths and co
 counts like a file whose content is its target (git keeps it that way), and an entry the walk cannot read (a special
 file, a file of another owner, an unreadable file or directory) is `unread` with its path; only protected names (`.git`,
 `.claude`, `CLAUDE.md`, `AGENTS.md`, ...), which no session writes, are not counted.
+A tree also names its `executable` files (change `CONTEXT-TREE-MODES`, ADR-4681 section 8) where the runner knows that
+the directory held git's modes (`runner.git_tree.executable`): a tracked file with another execute bit, or a link in its
+place, then counts as changed.
+Without them only contents are compared, and the runner takes a clean workspace as no answer for the session's rest.
 A runner that
 sends no `trees` gets `workspace: "omitted_too_large"`; it sends none when it is a runner before
 `CONTEXT-NO-WORKSPACE`, when the session has more than `TREE_DIRS_MAX` repository directories or more than
@@ -2335,6 +2347,8 @@ A row without it gets no line.
   start of the API process) carries `context_answered`; the runner carries them, the compaction hooks and the turn ends
   as the audit `session.context_fact`,
   and the hub ends a session whose conversation stays too long (`agent_hub.sessions.overflow`).
+  The same two facts come from the second program's gateway route (`relay_gateway._journal`): the refusal is read by the provider's error code from the event that ends a stream or from an error answer, and only a request that offers tools counts as one of the agent's own loop, not the program's summary request.
+  A conversation a person shortens in the second program's terminal is journaled as `PreCompact` and, once finished, `PostCompact`.
   A failed decision hook (`UserPromptSubmit`, `PreToolUse`, `Stop`,
   `StopFailure`: fault, failed control call, exception, answer later than the hook timeout) ends the session with
   `failed hook_unavailable` - except a `UserPromptSubmit` whose check never reached the control process (§5.1:
@@ -2562,6 +2576,7 @@ An
 `interrupt` ends the turn: the guest types the held prompt `INTERRUPT_SETTLE_SECONDS` (1.5 s) later, and the runner
 wakes its delivery for the next one.
 A credit or model pause interrupts and suspends the session within that time; a held prompt without a turn whose session stays suspended loses its unused registration without a refusal, and like a held prompt after a device restart (`typed` + `suspended`) the runner hands it over again with the resume.
+The worker of the second program holds and drops its waiting prompts the same way (`sessions.SessionManager.suspend_piped`): for the same time after an `interrupt` a suspend comes first, otherwise a waiting prompt becomes the next turn and the suspend is `state_conflict`.
 A held continuation of an early stop (a registration that holds a turn, #2335) is refused `delivery_failed` instead, settled `held` by the runner and handed over anew by the hub's next listing, because the resume never hands a continuation again.
 Each registration of such a continuation carries the runner's identity of its attempt (`attempt`), which the guest names in the row's refusal and acceptance.
 The runner settles the continuation `held` by a refusal only when it names the attempt bound with it or none, so a refusal of an earlier registration never settles one the guest created anew (Review 2 of #2335 at 25f020d, finding 3).
@@ -2692,6 +2707,7 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   resume after the idle rule's suspend runs the model the session is bound to (§10.1).
   The new model serves the task's
   next main session.
+  The guest suspends the sessions of the first and the second program; the third program's, and an older guest's of the second, it refuses.
   A suspend the guest refused counts the idle time again; one that did not reach the guest (its VM
   does not run, or the guest did not answer) is tried again by the idle rule's next round.
   The runner announces `task.model` (`Agent-Features`): it reads `model_required` and runs a
@@ -2850,6 +2866,7 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   `workspace` is the newest answer of this rest (`context_session.workspace_state`), also from an export refused for its conversation (section 4.4); a later request without an answer takes none away.
   A request that was `dropped` without an answer is made again an hour later while the VM exists (`store.mark_unanswered`).
   Only a hub with `contexts.api` 3 or more gets it; one with 3 gets no `attaches`, and `unknown` instead of `git`.
+  No report proves that a terminal may be granted; only the hub's answer to the join does (section 11, `Agent-Terminal-Held`).
 - The daemon task `contexts` runs two loops: exports (up to four at a time, one per session, coalesced) and uploads.
   Every mark of a request numbers it (`runner.context_session.due_seq`).
   A take reads the request again under the session's lock right before the export (`store.current`; one taken or
@@ -4060,7 +4077,7 @@ Otherwise the runner provisions the direct form:
   As Claude Code's gateway journals one `usage` record per forwarded request (§10.4,
   `gateway.Gateway._usage`), the direct path journals one per request from the Responses answer
   (`agent_guest.responses_usage`): `input_tokens` without the cached part, `cache_read_tokens`, `output_tokens`,
-  `thinking_tokens` (reasoning), `status`, `refusal`, `retry_after`.
+  `thinking_tokens` (reasoning), `status`, `refusal`, `retry_after`, `context_answered`.
   Both programs' meters read the form and the events of an answer by one rule (`agent_guest.answers`).
   Whether the answer is an event stream or JSON is read from the answer itself, never from its `Content-Type`; a UTF-8 byte order mark and white space before it are passed over.
   A line of an event stream ends at CR LF, CR or LF, and the `data` lines of one event are joined, wherever the answer is split.
@@ -4449,7 +4466,8 @@ An entry under `models` opens no access: Codex's models are listed there with th
   The owner's own sessions run on the copy under the owner by the same rule (`cache.opened_copy`), also when it is read for the first time: a lower version than the one held by its ID gives them no login until the hub answers the newer one.
   When the clock of the author that signed the reset was ahead, a next version from an author with a right clock is refused as long as it names a time before the start; the device uses the login it holds until a later write.
   A reset of which the device reads only a version higher than the one it held looks like an ordinary write: it begins no generation, and the device knows of no reset then.
-  The list of an owner names versions alone, so after a change notice of the hub the device reads every listed record of that owner once, also at the version it holds (`subscriptions.noticed`, `cache.owed`).
+  The list of an owner names the version and the signature of each record, so after a change notice of the hub the device reads only the listed records it does not hold as exactly that login (`subscriptions._current`).
+  An older hub's list names no signature; there the device reads every listed record of that owner once after a notice, also at the version it holds (`subscriptions.noticed`, `cache.owed`).
   Only a read that may succeed later is repeated, with the next reconcile.
   A list without a notice reads changed versions, and at the same version only a record whose last answer was refused or whose copy under the owner has another signature than the one by ID (`subscriptions._outdated`).
   The address round and the pollers take the same one of two copies of a record (`subscriptions.one_copy_each`).
@@ -4783,7 +4801,7 @@ what the runner does: it carries the order out and reports facts.
   ends when the order names an access without a wait; the runner computes no release time of its own.
   A session that
   was interrupted then receives one fixed continuation sentence, rendered from the order's `cause.former` and nothing
-  else: "The platform switched this session's model access from <from> to <to> because <from> is used up until
+  else, with the subscription and the API key named as the registry names those of the session's provider family (`model.fallback.names`): "The platform switched this session's model access from <from> to <to> because <from> is used up until
   <time>.
   Continue the interrupted work."
   (`why: exhausted`, the hub's release time), "… because <from> was removed.
@@ -4848,6 +4866,7 @@ what the runner does: it carries the order out and reports facts.
   turn ended early.
   Continue the interrupted work where you stopped." and the platform's sender line
   (`runner.turn_retry`).
+  A turn the second program ended as failed has the same error classes, read from the error its app server names (`agent_guest.codex_stdio.stop_error`), and the same `StopFailure` record; only a program that ended or broke its protocol fails the session (`agent_exited`).
   Towards a hub with `model_fallback.api` ≥ 6 the hub's schedule `model_fallback.retry` holds instead of these waits and counts (ADR-4686).
   Each attempt waits `after_s` and the session's own part of `spread_s`, added after the provider's `Retry-After` and the end the order names; the last wait repeats until `attempts` of the error class.
   A class counts its own continuations since another class refused the turn (`runner.turn_retry.attempts_before`), and the largest of the numbers bounds all of them together.
@@ -5283,7 +5302,7 @@ Otherwise:
 like the device WebSocket), after `{"type":"paired"}` the records joined with `workvm-vnc connect`
 (`vnc/tunnel.py`: AES-256-GCM per direction, the record number as nonce).
 It ends `ended` (the check passed or was
-given up, the login or the browser session ended), `idle` (120 s without a record of the viewer), `closed`,
+given up, the login or the browser session ended), `idle` (`idle_seconds` without a record of the viewer; 900 s, the request's whole time, so `timeout`, 5 s before that time ends, comes first, ADR-106 §4c), `closed`,
 `unpaired` (120 s), `timeout`, `broken` or `unreachable`; `workvm-vnc stop` on every path; final
 `{step:"done", reason}`.
 The hub's remote screen channels wait up to 120 s for the other end of the tunnel (`unpaired`) after their accept; the hub times them to the accept, so the wait is no answer time ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
@@ -5315,10 +5334,15 @@ notice of the conflict watch or of a merge obligation, a fix order and the conti
 resumed agent ready (`prompt_delivering`, no transition from `resuming`) the journal makes it `idle`
 (`sessions/journal.py`), also when the window closed meanwhile; else `failed no_terminal`.
 The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed
-upstream_error` when it cannot be read) and a fresh tunnel key go out as `{step:"terminal", key, host_key}`; the device
-joins `GET /v1/device/terminal/{request}` and waits up to 120 s for the hub's `{"type":"paired","session","access"}`
+upstream_error` when it cannot be read) is read first; then the device
+joins `GET /v1/device/terminal/{request}`, sends the host key and a fresh tunnel key as `{step:"terminal", key, host_key}`
+and waits up to 120 s for the hub's `{"type":"paired","session","access"}`
 (`unpaired`; another session or no access: `refused`; a closed socket: `closed`).
-For a main session the device counts the terminal in its store before it sends the key, and names session and number in the header `Agent-Terminal-Attach` of the join, so the hub holds the task open before it pairs anybody (ADR-4681 section 8).
+For a main session the device counts the terminal in its store before the join, and names session and number in the header `Agent-Terminal-Attach` of the join, so the hub holds the task open before it pairs anybody (ADR-4681 section 8).
+It sends the keys only once the hub holds the task: the hub's answer to the join names the number (`Agent-Terminal-Held`).
+Without that header, or with another number, the hub is of an older release: the answer is `failed flow_unavailable` and no key is sent, whatever `contexts.api` the hub named.
+When the join fails, it is `failed upstream_unreachable`.
+The window names the reason and asks again; the release brings the hub before the runners, so an older hub beside this runner is short-lived.
 The hub's terminal channels wait up to 120 s for their other end after their accept; the hub times them to the accept, so the wait is no answer time ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
 Only then it runs
 `agent-guest-attach.sh sshd SESSION ACCESS KEY` in the VM - one `sshd -i` for this connection (its privilege separation

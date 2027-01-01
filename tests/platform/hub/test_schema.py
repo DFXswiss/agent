@@ -165,10 +165,16 @@ NOT_PULL_REQUEST_NAMES = frozenset(
         "pulls",
         # the count of the heads there whose pull request the hub does not know, beside those numbers: it names none
         "pulls_unnamed",
+        # how many those numbers are, kept beside them: it names none (migration
+        # 20270101073000_core_branch_stored_figures)
+        "pulls_total",
         # the index of the acts of a person on GitHub by their pull request, of a listed core repository, whose pull
         # requests the hub keeps in the clear (ADR-1137, ADR-3726, migration 20261228123000_person_acts), or of one the
         # person named themselves (`person_pull` above)
         "person_act_pull",
+        # the pull request a merge release was given to, in `hub.core_pull_merge_release`: GitHub's node ID as
+        # `hub.core_pull` keeps it in the clear (ADR-1137, ADR-1153, migration 20270101234500_merge_release_identity)
+        "pull_node_id",
     }
 )
 """The exact names that hold no pull-request data in the sense of ADR-072 section 8, each with its reason."""
@@ -276,11 +282,17 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("audit_count_close",),  # migration 20261227073011_audit_count_closed: moves the days that are over
             ("audit_count_fold",),
             ("audit_read_wait_kept",),  # ADR-063 section 3 amendment of 2026-12-18: only the chain place, once
+            # the task of a check of the hub's own queue (migration 20270101185500_ci_placement_task)
+            ("ci_placement_task",),
             # the stored community figures of each reader (ADR-4749, migration 20270101140428_community_reader)
             ("community_person",),
             ("community_reader_member",),
             ("community_reader_posted",),
             ("community_reader_removed",),
+            # how many pull requests are in question for a red branch and how many checks are red on it (KONZEPT E-101,
+            # migration 20270101073000_core_branch_stored_figures)
+            ("core_branch_red_cause_pulls_total",),
+            ("core_branch_red_checks_total",),
             # the writes of the heads of a branch back to its creation (ADR-695 addendum of 2026-12-29, migration
             # 20261229120000_owner_head_writes)
             # the current line of a default branch (migration 20261229214500_core_default_head_confirmed)
@@ -369,6 +381,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("keep_credential_updates",),
             ("keep_in_place",),
             ("keep_row",),
+            # a kept firing period never ends before it begins (ADR-4754, migration 20270101172500_alert_period_end)
+            ("row_history_alert_end",),
             # which stored totals a change moves (KONZEPT E-101, migration 20261229204500_list_totals)
             ("list_total_mark",),
             ("list_total_mark_member",),
@@ -830,6 +844,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "device_presence_kept",
         "keep_row",
         "keep_credential_updates",
+        "row_history_alert_end",  # migration 20270101172500_alert_period_end
         "keep_in_place",
         "nonce_owner",
         "request_nonce_owner",
@@ -858,6 +873,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "release_own_conditions_total",
         "core_pull_decision_blockers_total",  # migration 20261229125830_decision_blockers_total
         "core_pull_overview_size",  # migration 20261231082400_pull_overview_size
+        "core_branch_red_checks_total",  # migration 20270101073000_core_branch_stored_figures
+        "core_branch_red_cause_pulls_total",
         "core_pull_merge_state",  # migration 20261231145500_core_pull_merge_state
         "renewal_handover_proof",  # migration 20261229090300_renewal_proof
         "core_head_chain",  # migration 20261229120000_owner_head_writes
@@ -884,6 +901,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "community_reader_member",
         "community_reader_posted",
         "community_reader_removed",
+        "ci_placement_task",  # migration 20270101185500_ci_placement_task
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

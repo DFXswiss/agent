@@ -41,6 +41,11 @@ behind them gets a look of its own after them. A change that falls into an open 
 `logins` is the safety net, a job of its own every `LOGIN_JOB_SECONDS`: it goes on with an open circle or begins one,
 and is woken again until the circle is closed. A restart of the hub loses the position alone: the job begins anew.
 
+The worker and the job may look at the same time, and either may fail or stop in the middle. What is open changes only
+when a pass succeeded (`_passed`): a change stays noted (`_Look.again`) until the first page of a circle that began
+after it was looked at, and the position moves only for the pass that began at it. A pass that fails therefore leaves
+both as they were and wakes the job for them (`_failed`).
+
 No step waits long for a lock, neither in the jobs nor on the event path (`agent_hub.jobs.turns`, ADR-4716 section 7):
 one that finds a lock held longer is rolled back, and the job is woken after a second to do it first.
 """
@@ -546,10 +551,27 @@ class _Look:
     after: UUID = _FIRST
     """The last task an open circle looked at; `_FIRST` while none is open."""
     again: bool = False
-    """An access changed after the open circle began: another one follows it."""
+    """An access changed, and no circle that began after it has its first page behind it: another one follows."""
+    changes: int = 0
+    """How many changes were noted: a pass that began before the newest one does not settle it."""
+    moves: int = 0
+    """How often the position moved: of two passes from one page the first one moves it, also when a later circle came
+    back to that page meanwhile."""
+    pause: float = turns.AGAIN_S
+    """The pause before the job repeats a failed pass: it doubles with each failure in a row up to the job's interval,
+    so a lasting failure is no load."""
 
 
 _LOOK_LOCK = threading.Lock()
+
+
+@dataclass(frozen=True)
+class _Begun:
+    """What a pass found when it began (`_Look`)."""
+
+    after: UUID
+    changes: int
+    moves: int
 
 
 def run(context: Any) -> dict[str, int]:
@@ -595,15 +617,48 @@ def _close(context: Any, wait_ms: int) -> None:
 
 
 def _look(context: Any) -> tuple[dict[str, int], bool]:
-    """One pass of the circle: at its beginning the notices of the logins that work again end (the step `_FIRST`), then
-    `LOGIN_PAGE_LIMIT` tasks that wait for a login, and the notices of refused subagents a lock left over. The number of
-    steps written by step, and whether the caller has to go on. A pass that a lock cut short stays at its page, and
-    the job goes on with it: it is woken for what was left over (`LOGINS`)."""
-    now = context.clock()
+    """One pass of the circle (`_look_at`). The number of steps written by step, and whether the caller has to go on.
+    Nothing of the circle changes before the pass succeeded, so one that fails or is stopped loses neither a change nor
+    the page (module docstring)."""
     with _LOOK_LOCK:
-        start = _Look.after
-        if start == _FIRST:
-            _Look.again = False  # the circle that begins now sees every change until here
+        begun = _Begun(_Look.after, _Look.changes, _Look.moves)
+    try:
+        steps, after = _look_at(context, begun.after)
+    except BaseException:
+        _failed()
+        raise
+    return _counted(steps), _passed(begun, after)
+
+
+def _passed(begun: _Begun, after: UUID | None) -> bool:
+    """A pass succeeded up to the task `after`, None when a lock cut it short: whether its caller has to go on. The
+    position moves unless another pass from the same page moved it first. The first page of a circle settles the changes
+    noted before the pass began: every later page of that circle is read after them as well."""
+    with _LOOK_LOCK:
+        _Look.pause = turns.AGAIN_S
+        if after is not None and _Look.moves == begun.moves:
+            _Look.after, _Look.moves = after, begun.moves + 1
+            if begun.after == _FIRST and _Look.changes == begun.changes:
+                _Look.again = False
+        return after is not None and (_Look.after != _FIRST or _Look.again)
+
+
+def _failed() -> None:
+    """A pass failed or was stopped: while a circle is open or a change waits for one the job repeats it soon, whoever
+    made it. Else it was a look of the safety net alone, which the job's interval repeats."""
+    with _LOOK_LOCK:
+        if _Look.after == _FIRST and not _Look.again:
+            return
+        pause, _Look.pause = _Look.pause, min(_Look.pause * 2, LOGIN_JOB_SECONDS)
+    wake_job(LOGIN_JOB, after=pause)
+
+
+def _look_at(context: Any, start: UUID) -> tuple[list[str | None], UUID | None]:
+    """The page after the task `start`: at the beginning of a circle the notices of the logins that work again end (the
+    step `_FIRST`), then `LOGIN_PAGE_LIMIT` tasks that wait for a login, and the notices of refused subagents a lock
+    left over. The steps written, and the last task of the page (`_page`). A pass that a lock cut short has none: it
+    stays at its page, and the job goes on with it, woken for what was left over (`LOGINS`)."""
+    now = context.clock()
     after, tasks, found = _page(context, (LOGIN,), start, now, decided=(LOGIN,), limit=LOGIN_PAGE_LIMIT)
     steps: list[str | None] = []
     with LOGINS.round() as pass_:
@@ -616,11 +671,7 @@ def _look(context: Any) -> tuple[dict[str, int], bool]:
                 if task in found:
                     steps.append(_decide(context, found[task], now, wait_ms))
     _tell_children(context, CHILDREN.left())
-    with _LOOK_LOCK:
-        if not pass_.cut and _Look.after == start:  # else the other path went on from the same page meanwhile
-            _Look.after = after
-        more = not pass_.cut and (_Look.after != _FIRST or _Look.again)
-    return _counted(steps), more
+    return steps, None if pass_.cut else after
 
 
 def logins(context: Any) -> dict[str, int]:
@@ -633,19 +684,25 @@ def logins(context: Any) -> dict[str, int]:
 
 
 def after_access(context: Any) -> None:
-    """After the accesses were decided again, on the notification worker: a circle that is open began before, so
-    another one follows it."""
+    """After the accesses were decided again, on the notification worker: the change is noted, because a circle that is
+    open began before it, and the event makes its first pass itself, whatever the job does at this moment."""
     with _LOOK_LOCK:
         _Look.again = True
-    go_on(context)
+        _Look.changes += 1
+    _look_on(context)
 
 
 def go_on(context: Any) -> None:
-    """One pass of the circle on the notification worker, and the next one behind what was queued meanwhile; none when
-    the circle is closed already and nothing changed since, as the job or a pass before may have left it."""
+    """A further pass of the circle on the notification worker; none when the circle is closed already and every change
+    is settled, as the job may have left it."""
     with _LOOK_LOCK:
         if _Look.after == _FIRST and not _Look.again:
             return
+    _look_on(context)
+
+
+def _look_on(context: Any) -> None:
+    """One pass on the notification worker, and the next one behind what was queued meanwhile."""
     if _look(context)[1]:
         worker.queue_last(go_on, worker.DECISIONS)
 

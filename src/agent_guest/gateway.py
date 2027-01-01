@@ -60,7 +60,7 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    long for the model's context window (``overflow_of``) is journaled as the fact ``guest.error context_overflow``;
    the hub decides what follows (``agent_hub.sessions.overflow``). The first accepted request of the agent's own loop
    after it - and after the process started - carries
-   ``context_answered: true`` in its ``usage`` (``_journal_usage``): the conversation fit again. An error answer
+   ``context_answered: true`` in its ``usage`` (``journal_usage``): the conversation fit again. An error answer
    of the provider with a ``Retry-After`` of whole seconds adds them as ``retry_after`` (``provider_wait``; FIX-02
    amendment 2026-12-11: the runner continues a turn a rate limit ended not before that time).
 
@@ -599,7 +599,7 @@ class Gateway:
         self._answered_lock = threading.Lock()
         self._answered: set[str] = set()
         """Sessions whose agent got an answer since this process started and since their last ``context_overflow``
-        (``_journal_usage``, ``_overflowed``)."""
+        (``journal_usage``, ``overflowed``)."""
         self.sleep = sleep
         self.monotonic = monotonic
 
@@ -935,13 +935,14 @@ class Gateway:
         if charge is not None and stream.call.record_usage and MODEL_ID_RE.fullmatch(stream.call.model):
             self.store.journaled(charge, seq)
         if stream.meter.overflow and stream.upstream.status >= 400:
-            self._overflowed(stream.call.session_id)
+            self.overflowed(stream.call.session_id)
 
-    def _overflowed(self, session_id: str) -> None:
+    def overflowed(self, session_id: str) -> None:
         """The fact ``guest.error context_overflow`` for the runner and the hub (ADR-064 section 1a,
-        ``agent_hub.sessions.overflow``; nothing is decided here). The session's answered mark is cleared and the fact
+        ``agent_hub.sessions.overflow``; nothing is decided here), of this gateway's requests and of the second
+        program's (``relay_gateway``). The session's answered mark is cleared and the fact
         journaled in one step under ``_answered_lock``, so no ``usage.context_answered`` of the session can reach the
-        journal between them (``_usage``): the journal's order is the order of these decisions."""
+        journal between them (``journal_usage``): the journal's order is the order of these decisions."""
         with self._answered_lock:
             self._answered.discard(session_id)
             self._append("guest.error", {"code": "context_overflow"}, session_id)
@@ -952,15 +953,15 @@ class Gateway:
         request without tools is no sign that the conversation fits, and a compaction reports its end itself)."""
         return 200 <= status < 300 and call.acts and not call.window
 
-    def _journal_usage(self, call: _Call, status: int, body: dict[str, Any]) -> int | None:
-        """Journal ``usage``. The session's first accepted request of the agent's own loop since this process started
+    def journal_usage(self, session_id: str, body: dict[str, Any], *, answers: Callable[[], bool]) -> int | None:
+        """Journal ``usage``. The session's first accepted request of the agent's own loop (``answers``, asked only
+        while the session has no mark) since this process started
         or since its last ``context_overflow`` carries ``context_answered`` (ADR-064 section 1a; at most once per
         overflow and process start, so the journal carries no more than that): its mark is set and its ``usage``
-        journaled in one step under ``_answered_lock``, as ``_overflowed`` clears the mark and journals the overflow,
+        journaled in one step under ``_answered_lock``, as ``overflowed`` clears the mark and journals the overflow,
         so the journal shows the two in the order they were decided. A session already marked journals without the
         lock: should an overflow clear the mark meanwhile, the session's next accepted request carries it."""
-        session_id = call.session_id
-        if self._answers(call, status) and session_id not in self._answered:
+        if session_id not in self._answered and answers():
             with self._answered_lock:
                 if session_id not in self._answered:
                     self._answered.add(session_id)
@@ -1001,7 +1002,7 @@ class Gateway:
         if meter.provider_wait is not None and status >= 400:
             body["retry_after"] = meter.provider_wait
         body.update(call.subscription)
-        return self._journal_usage(call, status, body)
+        return self.journal_usage(call.session_id, body, answers=partial(self._answers, call, status))
 
     def _append(self, kind: str, body: dict[str, Any], session_id: str) -> int | None:
         return append_record(self.control, kind, body, session_id)

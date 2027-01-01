@@ -30,7 +30,6 @@ from agent_runner.rules import op_prechecks, questions, session_request
 from agent_runner.sessions import service as session_service
 from agent_runner.sessions.extensions import request_amenders, state_observers
 from agent_runner.sessions.records import LocalSession
-from agent_runner.store.migrate import migrate
 from agent_runner.subagents import guest_features
 
 RULE = hub_rule.rule(Switches("dev", frozenset({WORK_THROUGH})))
@@ -64,9 +63,8 @@ class Log:
 
 
 @pytest.fixture
-def store(runner_dsn: str) -> str:
-    assert migrate(runner_dsn).status == "applied"
-    return runner_dsn
+def store(migrated_dsn: str) -> str:
+    return migrated_dsn
 
 
 def session(depth: int = 0, session_id: str = "0193000b-0000-7000-8000-000000000001") -> LocalSession:

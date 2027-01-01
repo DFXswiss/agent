@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import zlib
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -194,6 +195,96 @@ def test_a_guest_without_workspace_gets_the_trees_and_its_count_is_kept(rig: Rig
         async with ck.pk.env.pool.connection() as conn:
             [restored] = [row for row in await store.cache_rows(conn) if row.object_id == object_id]
         assert restored.state == "committed"
+
+    run(rig, body)
+
+
+async def workspace_state(ck: Any, sid: str) -> str | None:
+    """What the newest checkpoint or refusal answered for the session's rest (None: nothing, reported `unknown`)."""
+    async with ck.pk.env.pool.connection() as conn:
+        cur = await conn.execute("SELECT workspace_state FROM runner.context_session WHERE session_id = %s", (sid,))
+        row = await cur.fetchone()
+    return None if row is None else row[0]
+
+
+@pytest.mark.parametrize("path", ["checkpoint", "refused"])
+@pytest.mark.parametrize(
+    ("guest_compares", "modes_known", "unsaved", "answer"),
+    [(True, True, 0, "git"), (True, False, 0, None), (False, True, 0, None), (False, False, 1, "git_unsaved")],
+)
+def test_git_answers_for_the_rest_only_when_the_file_modes_were_compared(
+    rig: Rig, *, path: str, guest_compares: bool, modes_known: bool, unsaved: int, answer: str | None
+) -> None:
+    """ADR-4681 section 8: equal contents say nothing of a changed execute bit. A clean workspace answers for the rest
+    only when the guest compares modes and the runner knows those of the commit - in the checkpoint and in a refusal
+    for the conversation alike -, a workspace with unsaved files always. The checkpoint's own state stays as it was."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        changes = [guest_features.NO_WORKSPACE.name]
+        if guest_compares:
+            changes.append(guest_features.TREE_MODES.name)
+        await guest_changes(ck, *changes)
+        found = {"changed": unsaved, "deleted": 0, "outside": 0, "unread": 0, "paths": ["a"] * unsaved}
+        head_json = json.dumps(context_json(workspace="none", workspace_files=31, unsaved=found)).encode()
+        ck.guest.archives[sid] = tar_bytes([("context.json", head_json), *_transcript()])
+        checked_out = replace(base(), executable=frozenset({"README.md"}) if modes_known else None)
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_checkout(conn, sid, checked_out)
+        if path == "refused":
+            cause = "workspace_unsaved" if unsaved else "workspace_clean"
+            ck.guest.fail["export_context"] = GuestRefused("context_export", 409, "state_conflict", cause=cause)
+            assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "dropped"
+            assert await checkpoint_state(ck, sid) == "nothing"
+        else:
+            await checkpoint_object(ck, sid)
+            tree = {"dir": REPO_DIR, "files": dict(base().files), "format": "sha1"}
+            if guest_compares and modes_known:
+                tree["executable"] = ["README.md"]
+            assert ck.guest.trees[sid] == [tree]  # an older guest would refuse the field
+            assert await checkpoint_state(ck, sid) == ("git_unsaved" if unsaved else "git")
+            assert await workspace_state(ck, sid) == answer
+            assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "identical"
+        assert await workspace_state(ck, sid) == answer
+
+    run(rig, body)
+
+
+def test_a_commit_carries_the_execute_bits_of_its_parent_only_where_the_directory_holds_them(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        sha = gitobj.blob_sha(b"x\n")
+        made: list[dict[str, Any]] = [
+            {"path": "README.md", "mode": "100644", "type": "blob", "sha": sha},
+            {"path": "src/module_0.py", "mode": "100644", "type": "blob", "sha": None},
+            {"path": "new.sh", "mode": "100755", "type": "blob", "sha": sha},
+        ]
+        known = frozenset({"README.md", "src/module_0.py", "src/module_1.py"})
+        where: dict[str, Any] = {"directory": REPO_DIR, "repo": "example-org/example-repo", "branch": "feature"}
+
+        async def executable(parent: str = FIRST, **given: Any) -> frozenset[str] | None:
+            async with ck.pk.env.pool.connection() as conn:
+                assert await gittree.record_commit(
+                    conn, sid, **where, parent=parent, commit=SECOND, entries=made, **given
+                )
+            async with ck.pk.env.pool.connection() as conn:
+                [tip] = await gittree.tips(conn, sid)
+                [packed] = await gittree.tips(conn, sid, decoded=False)
+            assert tip.head is not None
+            assert tip.executable == packed.executable
+            return tip.head.executable
+
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_checkout(conn, sid, replace(base(), executable=known))
+        assert await executable(modes=True) == frozenset({"src/module_1.py", "new.sh"})
+        assert await executable(modes=False) is None  # the workspace holds other modes than git
+        listed = {"parent_files": dict(base().files), "parent_executable": frozenset({"src/module_2.py"})}
+        assert await executable("9" * 40, modes=True, **listed) == frozenset({"src/module_2.py", "new.sh"})
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_checkout(conn, sid, base())  # a row of before the column
+        assert await executable(modes=True) is None
 
     run(rig, body)
 
