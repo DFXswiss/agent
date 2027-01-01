@@ -832,7 +832,8 @@ def _reply(connection: Connection, task_id: UUID, actor: UUID | None, at: dateti
 def ping_asker(connection: Connection, task_id: UUID, ref: str, at: datetime) -> bool:
     """The durable ping of the session that captured the task with `person.request` (ADR-351), while it is active:
     one `session_ping` row (kind `whiteboard.entry`, level `task`, `ref` = the entry or, on the close, the task), once
-    per session and reference; whether one was written."""
+    per session and reference; whether one was written. The close is the end of the step the session waits for, so its
+    row has `step_ended_at` and counts as a wake on the device's page (`pings.KIND_SQL`)."""
     asking = requests.asking_session(connection, task_id)
     if asking is None:
         return False
@@ -843,8 +844,9 @@ def ping_asker(connection: Connection, task_id: UUID, ref: str, at: datetime) ->
     if known is not None:
         return False
     connection.execute(
-        "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
-        (new_id(at), session, WHITEBOARD, TASK_LEVEL, ref, at),
+        "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, step_ended_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        (new_id(at), session, WHITEBOARD, TASK_LEVEL, ref, at, at if ref == str(task_id) else None),
     )
     return True
 
@@ -907,10 +909,28 @@ def publish_rows(rows: Iterable[Notification], pool: Any) -> bool:
     except Exception:  # after the commit: a failing announcement never turns the request into an error
         LOG.error("notification frames not sent: the unread count could not be read", exc_info=True)
         return False
+    _publish(counted)
+    return True
+
+
+def publish_rows_on(rows: Iterable[Notification], connection: Connection) -> bool:
+    """`publish_rows` for a caller that holds a connection and committed the rows before: the counts are read on that
+    one, in a savepoint, so a count that cannot be read leaves the caller's transaction whole."""
+    listed = list(rows)
+    try:
+        with connection.transaction():
+            counted = _counted(connection, listed)
+    except Exception:
+        LOG.error("notification frames not sent: the unread count could not be read", exc_info=True)
+        return False
+    _publish(counted)
+    return True
+
+
+def _publish(counted: list[Notification]) -> None:
     for notification in counted:
         publish(Audience("user", notification.recipient_id), FRAME, notification.frame())
     sender.deliver([notification for notification in counted if notification.read_at is None])
-    return True
 
 
 def tell_rows(connection: Connection, rows: Iterable[Notification]) -> None:

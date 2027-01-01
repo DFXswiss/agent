@@ -21,6 +21,7 @@ import uvicorn
 from agent_hub import app as app_module
 from agent_hub import cli
 from agent_hub.config import load_config
+from agent_hub.coordinator import passes
 from agent_hub.http import timing
 from agent_hub.mirror import duty
 from agent_hub.mirror import server as mirror_server
@@ -95,6 +96,13 @@ def test_the_log_configuration_shows_which_process_takes_the_jobs_of_the_mirror(
     """ADR-4716 section 3: the hub and the mirror process write each takeover at INFO, under the name they log with."""
     assert cli.log_config()["loggers"][cli.MIRROR_LOGGER] == {"handlers": ["default"], "level": "INFO"}
     assert cli.MIRROR_LOGGER == duty.LOG.name == mirror_server.LOG.name
+
+
+def test_the_log_configuration_shows_the_passes_of_the_coordinator() -> None:
+    """The runbook of the trial judges passes by their lines. Red before: no logger wrote them, because the root logger
+    of the served hub lets nothing below WARNING through."""
+    assert cli.log_config()["loggers"][cli.COORDINATOR_LOGGER] == {"handlers": ["default"], "level": "INFO"}
+    assert passes.LOG.name == cli.COORDINATOR_LOGGER
 
 
 def test_no_line_of_the_server_names_the_query_of_a_request() -> None:

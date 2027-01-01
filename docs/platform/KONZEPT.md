@@ -2702,14 +2702,21 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-66"></a>
 
-### E-66 – Der Hub löscht nicht: vollständiges Löschverbot für erhaltene Daten
+### E-66 – The software deletes no received data of its own accord; people may delete
 
-- **Datum:** 2026-12-07
-- **Regel:** Allgemeine Regel: Der Hub löscht nicht.
-  Alle Daten, die der Hub bekommt und die irgendwie informativ
-  oder nützlich sind, haben ein vollständiges Löschverbot.
-  Die Regel gilt im Agent-Repository allgemein:
-  `CONTRIBUTING.md` und `REVIEW.md` machen ihren Bruch zum Review-Befund.
+- **Datum:** 2026-12-07, made precise on 2027-01-01
+- **Rule:**
+  1. **The software does not delete of its own accord.**
+     The ban binds the software we build and operate: the hub, the runner, jobs, scripts and agents.
+     None of them deletes, of its own accord, data the hub received that is informative or useful in any way.
+  2. **People may delete.**
+     Users may delete their own data, and administrators may delete within their rights.
+     The software carries out such a deletion when a person expressly triggers it, and that is no breach of this rule.
+  3. **The exceptions stay.**
+     The deletions by the software that the supplements below decided, and the recorded exceptions under [Offene Abweichungen](#d-offen), stay as they are.
+  4. **What a review reports.**
+     A breach is a deletion the software makes of its own accord, never one a person triggered.
+     The rule holds for the whole repository, and its text for reviews stands in `CONTRIBUTING.md` and `REVIEW.md`.
 - **Wortlaut:** „der hub darf nicht löschen“ – „der hub darf nicht löschen, das ist eine generelle regel! alle daten
   die der hub bekommt und irgendwie informativ nützlich sind haben ein vollständiges löschverbot!“
 - **Bezug:** Anlass war die Zeit des letzten Kontakts eines Geräts, die der Hub beim Trennen löschte (die Geräteliste
@@ -2857,10 +2864,21 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Warum:** Er enthält keinen Zugang, hat nie eine Session bedient und kann nichts anzeigen; neu entsteht keiner mehr, weil ein Datensatz erst mit seinem Login gespeichert wird.
   - **Bleibt:** seine Zeile ohne den versiegelten Inhalt in `hub.row_history` und die Audit-Zeile `credential.delete` mit dem Hub als Urheber; jeder Datensatz, dessen Login einmal abgeschlossen war, auch ein abgelaufener oder abgewiesener.
   - **Wo:** `agent_hub.subscriptions.unfinished`; erfasst unter [Offene Abweichungen](#d-offen).
+- **Supplement of 2027-01-01 – the ban binds the software, not people:**
+  - **What:** points 1 and 2 of the rule above say whom the ban binds and who may delete.
+    Where an older text of this repository says that the hub does not delete or deletes nothing, it means a deletion the software makes of its own accord.
+    Where an older text cites E-66 for a row that stays after a person removed something, it describes what is built, not a demand of this rule.
+  - **Expressly triggered** means that a person orders the deletion of this data, in the web client, with the agent tool or with a command of the operator.
+    An agent that carries out such an order acts for its person ([E-107](#e-107)); it never infers a deletion from another order.
+    A deletion that a schedule, a limit, an age or a state sets off is one of the software's own accord.
+  - **Unchanged:** every earlier decision under this entry, every cleanup job and every recorded exception.
+  - **Settled by it:** the deletion of a community message by its author or a moderator is triggered by a person, so erasing its content is no deviation ([ADR-069](adr/069-community-chat.md)).
+    The same holds for `agent-hub reports-reset`, which an operator runs by hand ([ADR-906](adr/906-work-management.md) §7).
+  - **Implementation:** open – the built hub keeps a copy of most of what a person deletes; the places stand under [Offene Abweichungen](#d-offen).
 
 <a id="e-67"></a>
 
-### E-67 – Der Hub speichert, was er braucht, nichts doppelt, keine Kopien von Code, und löscht nichts
+### E-67 – The hub stores what it needs, nothing twice and no copies of code, and deletes nothing of its own accord
 
 - **Datum:** 2026-12-08
 - **Regel:** Der Hub speichert alles, was er für seine Arbeit braucht, und nichts, was er dafür nicht braucht: nichts,
@@ -2870,9 +2888,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Protokolle behielten
   ihre eigene Grenze; seit 2026-12-12 speichert der Hub keine vollständige Ausgabe mehr (Schärfung vom 2026-12-14
   unten).
-  Der Hub löscht nichts: [E-66](#e-66) gilt, und von E-66 wird hier nichts entschieden.
-  Code, der
-  Daten löscht, wird nicht gebaut; Müll räumt der Betrieb von Hand auf.
+  The hub deletes nothing of its own accord: [E-66](#e-66) holds, and nothing of E-66 is decided here.
+  No code is built that deletes data of its own accord; the operator clears rubbish by hand.
+  Code that carries out a deletion a person expressly triggers is allowed (E-66, supplement of 2027-01-01).
 - **Wortlaut:** „Alles, was der Hub macht, muss grundsätzlich gespeichert werden … Aber nichts soll doppelt
   gespeichert werden.
   Wenn etwas auf GitHub ist, muss es nicht bei uns in der Datenbank sein.
@@ -3553,7 +3571,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   entsteht in keinem Fall.
   Bis dahin gelten beide Aussagen unverändert.
   Gilt unter [E-58](#e-58) (der Hub rechnet),
-  [E-61](#e-61) (jede Ansicht an einem Ort), [E-66](#e-66) (der Hub löscht nicht), [E-67](#e-67) (nichts doppelt)
+  [E-61](#e-61) (jede Ansicht an einem Ort), [E-66](#e-66) (the software deletes nothing of its own accord), [E-67](#e-67) (nichts doppelt)
   und [E-70](#e-70) (ruhige Seiten): auch ein Board, ein Backlog und eine Zeitachse sind ruhige Seiten.
 - **Umsetzung:** offen – [ADR-906](adr/906-work-management.md) legt die Entscheide und die Grenzen der Pakete
   WM-01 … WM-26 fest ([work-management-work-packages.md](work-management-work-packages.md)); jedes Paket schreibt
@@ -5678,9 +5696,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     im Hub selbst samt Verlauf erhalten) (`hub` bleibt den Tabellen vorbehalten, die ausdrücklich hubweit sind: Community-Mitglieder, -Moderatoren und -Beitrittsanfragen sowie Plattform-Einladungen und ihre Zeremonien).
     Ergänzt am 2026-12-15: Das Entfernen gespeicherter Ereignis-Inhalte von vor dem 2026-12-14 (`session.tool`, `operation.result`, `workvm.run`, `session.file` über 8192 Byte versiegelt;
     `hub.prune_event_contents`, `agent-hub storage-cleanup --apply --class event-contents-2026-12`, mit Platzhalter in `hub.event_removed`) ist keine offene Abweichung: der Auftraggeber hat es entschieden ([E-66](#e-66), Ergänzung vom 2026-12-15).
-    **Offene Abweichung, wartet auf den Auftraggeber** (vorgeschlagen von WM-12, Pull Request #1834, [ADR-906](adr/906-work-management.md) §7; kein Entscheid des Auftraggebers):
+    **No deviation since 2027-01-01, because a person triggers it with a command** (recorded by WM-12, pull request #1834, [ADR-906](adr/906-work-management.md) §7):
     `agent-hub reports-reset` löscht die Projektionstabellen der Berichte `report_task`, `report_topic`, `report_sprint_series`, `report_sprint`, `report_scope_wg` und `report_worklog` (`reports/projection.py`, abgeleitet aus `audit`, das nur wächst) und setzt ihren Cursor `report_cursor` zurück; der Job berechnet sie danach aus dem Audit neu.
-    Vorgeschlagen ist, sie unter (d) zu führen; bis der Auftraggeber entscheidet, ist dieses Löschen eine offene Abweichung von [E-66](#e-66), und kein Request und kein Job löscht dort.
+    No request and no job deletes there.
     **Speicher:** ohne Löschen wächst die Datenbank (Quellen: ADR-111, `tests/platform/hub/storage/test_measured_sizes.py`); erwartet je Tag (Zeilen = Takt × Anzahl, Bytes = Zeilen × Zeilengrösse aus der Spaltenliste; jede Zahl mit Quelle in ADR-111 §7): `outbox_receipt_removed` etwa 514 000 Zeilen / 98 MB und `metric_sample_removed` etwa 575 000 Zeilen / 242 MB (Messung vom 1. Dezember;
     mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht),
     die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller,
@@ -5688,7 +5706,33 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, [E-66](#e-66)): `outbox_receipt_removed` und `request_nonce_removed` wachsen nicht mehr, `metric_sample_removed` nur noch um Rohmesswerte ohne Rollup, `context_chunk_removed` nur noch um die Chunks des letzten Checkpoints jeder Session, von Protokollen und Uploads.
     Ergänzt am 2026-12-26 ([E-66](#e-66), [ADR-3022](adr/3022-what-the-hub-stops-keeping.md)): `context_chunk_removed` behält 72 Stunden, die Ereignisse `session.hook` und `platform.read` bleiben 14 Tage; beides ist keine offene Abweichung, sondern in der Ergänzung vom 2026-12-26 geregelt.
     Ergänzt am 2026-12-15 (zweiter Entscheid, [E-66](#e-66)): Fünf Klassen von `agent-hub storage-cleanup` (`checkpoint-oversized` bis `log-archive`) entfernen von Hand Live-Checkpoints über 32 MiB, versiegelt vor dem 2026-12-11, und Protokolle, angenommen vor dem 2026-12-13, beide von Tasks, an denen keine Session arbeitet, mit ihren archivierten Chunks.
-  - Schließt: (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout
+    Added on 2027-01-01 ([E-66](#e-66), supplement of that day): (b) is no deviation any more, because a person triggers the deletion of a community message.
+  - Schließt: (a), (d), (e) and (f) stay for the reason given; (b) is settled by the supplement of 2027-01-01; (c) needs a decision between E-46 and E-66; storage needs the measurement before the rollout
+- Regel / Stelle: [E-66](#e-66) point 2 – deletions by a person that the software does not really carry out (as of 2027-01-01)
+  - Gebauter Stand heute: what a person deletes leaves the live tables or the view, and a copy or the original stays stored.
+    The copies in `hub.row_history` never hold the sealed content of a credential, a login or a key; three of the marked rows below do keep their secret.
+    - **Copied into `hub.row_history`:** the trigger `hub.keep_row()` copies the row a person deletes, without its secrets (`agent_hub.storage.history.HISTORY`, migration `20261210092540_row_history`).
+      This concerns, among others, credential records, subscriptions with their readings, mailboxes, GitHub identities, agent profiles, links of tasks, links of pull requests, push subscriptions and an unfinished registration.
+      Records that are a user's own text and no secret - personal rules and the `orchestrator_*` records - stay there as a whole, sealed.
+      No API answers with these rows, but the export of an organization carries those that belong to it, its workgroups, tasks and sessions, its users and its devices.
+      The copies selected by the user (`sel_kind` `user`) of a withdrawn unfinished registration are in no export of an organization when the user was never a member: the withdrawal takes the user from the invitation, so these rows stay in the hub alone.
+      The history of the invitation itself keeps the former `registered_user` and `registered_at` and is exported: with its organization, or with every organization for an invitation of the platform.
+      That withdrawal (`agent_hub.auth.jobs.USER_ROWS`) names neither `hub.vault_item` nor `hub.central_credential`.
+      A personal item of the vault would stay live with its `ct`, and a model credential would stop the withdrawal, because it refers to `hub.principal`; whether an unfinished account can have such a row is not checked.
+    - **Moved into an archive `hub.<table>_removed`:** the classes `checkpoint-oversized`, `checkpoint-oversized-idle` and `log-stored` of `agent-hub storage-cleanup`, which the operator applies by hand, delete live objects.
+      The metadata of each object stays in `hub.context_object_removed` without a limit.
+      The chunks the trigger archives stay in `hub.context_chunk_removed` until 72 hours have passed or the operator applies the matching archive class.
+      The attachment archives get nothing from a person's deletion today, because no function lets a person delete a stored attachment.
+    - **Only marked, and the secret stays:** the row stays in its live table with its secret and gets a mark.
+      - A model credential: `DELETE /v1/me/model-credentials/{kind}` only sets `removed_at` on `hub.central_credential`, and the sealed content `ct` stays (`agent_hub.model_credentials.store.remove`).
+      - An item of the agent vault: a person can only revoke it, which sets `revoked_at` on `hub.vault_item`, and its sealed content `ct` stays ([ADR-101](adr/101-agent-vault.md)).
+      - A GitHub webhook: retiring it sets `retired_at` on `hub.github_hook`, and its `secret` stays.
+    - **Only marked, without a secret:** the row stays in its live table and gets a mark.
+      This concerns, among others, a removed passkey (`removed_at`), a retired approval passkey (`retired_at`), a removed Telegram bot (`removed_at`), a removed checklist item of a milestone (`ended_at`), a voided work log (`voided_at`),
+      an ended task pin (`unpinned_at`), an ended task watch (`ended_at`), a removed repository watch and a removed pull request ignore (both `removed_at`).
+    - **Whiteboard entries:** a deletion adds the event `whiteboard.delete`; the earlier events of the entry stay in `hub.event`, and the hub still lists the entry with `deleted: true`.
+    - **No function to delete:** among others, a direct message ([ADR-1050](adr/1050-direct-messages.md)), a task with its messages, a stored attachment, a finished account (`DELETE /v1/me/registration` takes only an unfinished one) and, as named above, an item of the agent vault.
+  - Schließt: no package yet; what the software does in each of these places needs an order of its own
 - Regel / Stelle: [E-66](#e-66) Der Hub löscht nicht – gefaltete GitHub-Budgetberichte ([ADR-1914](adr/1914-every-github-quota-wait-is-a-defect.md) Lücke G6)
   - Gebauter Stand heute: Der Job `github_budgets.fold` löscht jede Zeile von `hub.github_budget_report` in der Transaktion, die sie in die Stunden, die Limitwechsel, die Aufschlüsselung und das Mangelsignal faltet (`agent_hub.github_budgets.store.FOLDED`); ein gescheiterter Durchlauf löscht nichts.
     Nur diese Zeilen; der Writer darf auf dieser Tabelle löschen (Migration `20261221151506_github_capacity`), `agent_hub.storage.history.EXEMPT` führt sie in der Klasse `owner-exception`.

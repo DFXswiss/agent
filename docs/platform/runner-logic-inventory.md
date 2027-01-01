@@ -80,10 +80,10 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 |---|---|---|---|---|
 | high | 139 | 16 | 4 | 159 |
 | medium | 193 | 29 | 14 | 236 |
-| low | 94 | 24 | 95 | 213 |
-| total | 426 | 69 | 113 | 608 |
+| low | 95 | 24 | 95 | 214 |
+| total | 427 | 69 | 113 | 609 |
 
-608 items in 1094 modules; 570 modules decide nothing (their line in the module table names why).
+609 items in 1094 modules; 569 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -134,6 +134,8 @@ On 2027-01-01 #4917 added the module line of `src/agent_runner/queries/elsewhere
 On 2027-01-01 the module line of `src/agent_runner/contexts/rest.py` (ADR-4681 section 8, which #4681 added without it) was added; it names CT-01 and CT-04, whose entries now say what the module decides about a checkpoint of a session at rest.
 The item SE-65 (the suspension of a child whose refused turn waits, before its own unit's runtime ends, which #4686 added and the inventory had missed) was added with the verdict "stays", and the module lines of `subagents/turns.py` and `subagents/controller.py` name it: 607 items, 1094 module lines, of which 570 name no item.
 The item SE-66 (the hold of the end of a resting child for a move while a job runs for it in a work VM, which #4761 added and the inventory had missed) was added with the verdict "stays", and the module line of `subagents/turns.py` names it: 608 items, 1094 module lines, of which 570 name no item.
+The item SE-67 (until when the answer about a local child whose refused turn waits names the time of its next try, a copy of a bound of the hub in `src/agent_runner/subagents/retries.py`, which #5063 added and the inventory had missed) was added with the verdict "moves" to WP-22.
+Its line numbers refer to 5f99e350, the decision exists on `develop` since 9bf092c5, and the module line names it: 609 items, 1094 module lines, of which 569 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -3889,6 +3891,8 @@ covers that.
   - Kind: schedule, threshold, choose
   - Where: `src/agent_runner/terminal/requests.py` `ready`, `wake`, `_attach` (145-187, 410); `src/agent_runner/prompts/deliver.py` `wake_session` (972)
   - Decides: that a suspended session is resumed (with the VM choice of SE-35) when a person's window asks for it, how long its pane is awaited (180 s), and that it goes back to `suspended` when the wake could not be sent.
+    Whether the terminal is granted is the hub's answer: the device grants it only after the header `Agent-Terminal-Held` and refuses it at a hub of an older release (ADR-4681 section 8).
+    The release brings the hub before the runners, so that refusal is short-lived.
   - Package: WP-07
 - ID: SE-56
   - Risk: low
@@ -3911,6 +3915,13 @@ covers that.
   - Where: `src/agent_runner/requests/service.py` `RequestService.start` (570-596), `listed` (327), `process` (377-380)
   - Decides: that at most one flow per owner, kind and slot runs (the newer request replaces the older, an older one is answered `busy`), that at most 200 flows of one owner and kind run, that a flow is abandoned when the hub did not list it twice in a row, and that a request active before a daemon restart is answered `device_shutdown`.
   - Package: WP-08
+- ID: SE-67
+  - Risk: low
+  - Verdict: moves
+  - Kind: threshold
+  - Where: `src/agent_runner/subagents/retries.py` `STARTS_S` (96), `turn_refused` (269-296)
+  - Decides: that the answer of `get_subagent_result` about a local child whose refused turn waits names the time of the next try only until 60 s after that time, and none afterwards; the value copies the hub's `derive.RETRY_STARTS_S`, which the hub applies itself for a parent on another device.
+  - Package: WP-22
 - ID: TG-02
   - Risk: low
   - Verdict: moves
@@ -6797,7 +6808,7 @@ covers that.
 - Module: `src/agent_runner/subagents/results.py`
   - Items: AS-01
 - Module: `src/agent_runner/subagents/retries.py`
-  - Items: none - follows the hub's decision about a child refused for capacity (`refused_children`, the attempt with `retry_of` in `remote_children`, `agent_hub.sessions.child_retry`, #1310) and keeps it once seen; no clock and no retry of its own (E-76, ADR-820)
+  - Items: SE-67
 - Module: `src/agent_runner/subagents/rules.py`
   - Items: SE-11, SE-55
 - Module: `src/agent_runner/subagents/session_request.py`
