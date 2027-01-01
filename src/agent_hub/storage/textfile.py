@@ -175,8 +175,8 @@ between two writes of this file still reaches the rule, which needs two minutes.
 The alert rule `agent-hub-start-undecided` (critical) fires when the start of a session was without a decision of the
 hub for more than 10 seconds (`agent_hub.sessions.start_figures.STATE`, measured by the job `sessions.first_start` and
 where a late start is decided, the worst of the last 4 minutes, no statement here); `agent-hub-start-unmeasured` once
-that job has not measured for more than 2 minutes; `agent-hub-access-queue-still` while access decisions have been due for
-more than 3 minutes and none was closed (`agent_hub.models.pending_figures`, one statement over the open rows).
+that job has not measured for more than 2 minutes; `agent-hub-access-queue-still` while access decisions have been due
+for more than 3 minutes and none was closed (`agent_hub.models.pending_figures`, one statement over the open rows).
 
 The alert rule `agent-hub-device-operations-waiting` fires while a device has operations the hub accepted more than two
 minutes ago whose start it has not reported, for five minutes (`agent_hub.operations.waiting`): its outbox fell behind,

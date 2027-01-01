@@ -187,8 +187,8 @@ def on_waiting(_name: str, ids: Mapping[str, Any]) -> None:
 def model_retry(_where: str, params: tuple[Any, ...]) -> None:
     """The attempts a credential write left for after its answer for the owner `params[0]`
     (`sessions.model_retry.continue_later`), logged on failure; their placements follow on the thread of the starts
-    requests ask for (`_STARTING`, by their `sessions.waiting`). `_where` is unused: an entry of the queue names its work, a restriction and
-    its parameters."""
+    requests ask for (`_STARTING`, by their `sessions.waiting`). `_where` is unused: an entry of the queue names its
+    work, a restriction and its parameters."""
     from agent_hub.sessions import model_retry as retry  # noqa: PLC0415 - the sessions area imports the scheduler
 
     context = _context.get("hub")

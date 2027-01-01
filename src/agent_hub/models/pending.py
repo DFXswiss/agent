@@ -28,9 +28,9 @@ ones, and a failed row after those of its wait. Each decision reads the facts as
 **The queue keeps up** (#4724). A report on an access opens the rows of all its sessions again, so rows are opened again
 faster than a drain gets through them:
 
-- a drain reads its list once, all pages of it in one snapshot (`_list`), and decides each row of it at the version the row has when its turn comes, claimed so that
-  no other drain decides it as well (`agent_hub.models.pending_claim`). Every row that was open at the start gets its
-  turn, and the drain ends;
+- a drain reads its list once, all pages of it in one snapshot (`_list`), and decides each row of it at the version the
+  row has when its turn comes, claimed so that no other drain decides it as well (`agent_hub.models.pending_claim`).
+  Every row that was open at the start gets its turn, and the drain ends;
 - a row takes its turn for `PIECE_SECONDS` at most. A subscription stored again names every live session of its owner,
   and on 2026-12-31 such a row held up every other one for 11 to 18 minutes. What is left of its sessions is kept
   (`Part`) for the next drain, which the worker runs right after and which takes the rows not begun yet first. So a row

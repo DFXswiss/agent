@@ -215,10 +215,10 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.agents.combinations import PROGRAM_FAMILIES
+from agent_hub.agents.combinations import PROGRAM_FAMILIES, SUBSCRIPTION, find
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.subscription_kinds import SUBSCRIPTIONS
+from agent_hub.subscription_kinds import SUBSCRIPTIONS, SubscriptionKind
 
 Connection = psycopg.Connection[Any]
 FULL = 100.0
@@ -380,15 +380,20 @@ class Limit:
     (`MODEL_NOT_SERVED`); None for every other limit, which holds for every session."""
 
 
+def _login_key(entry: SubscriptionKind) -> str:
+    """`own_key` of the own login of a registered kind, without its owner: which families have a key of their own says
+    the one table of the combinations (`Combination.further`)."""
+    combination = find(entry.program, entry.family, SUBSCRIPTION)
+    assert combination is not None  # every registered kind is a combination
+    return own_key("", entry.family if combination.further else None)
+
+
 _RENEWING = (
     "l.kind = 'blocked' AND EXISTS (SELECT 1 FROM hub.access_pending p WHERE p.decided_at IS NULL"
     " AND p.occasion = 'credential' AND NOT p.removed AND p.record_id IS NULL"
     " AND p.user_id = CASE WHEN starts_with(l.access_key, '" + OWN + "') THEN right(l.access_key, 36)::uuid END"
     " AND l.created_at <= p.requested_at AND l.access_key = CASE p.kind"
-    + "".join(
-        f" WHEN '{entry.kind}' THEN '{own_key('', entry.family if entry.family in PROGRAM_FAMILIES else None)}'"
-        for entry in SUBSCRIPTIONS
-    )
+    + "".join(f" WHEN '{entry.kind}' THEN '{_login_key(entry)}'" for entry in SUBSCRIPTIONS)
     + " END || p.user_id::text)"
 )
 """The limit `l` is a block of an own subscription that a login stored since has ended, while the worker of

@@ -205,7 +205,8 @@ def test_the_sweep_places_an_attempt_when_its_time_comes(world: World, monkeypat
     hub, clock = desk.hub.app.state.hub, desk.hub.clock
     assert jobs.sweep(hub) == 0
     wait = recovery.BACKOFF_SECONDS[0] + 1e-6
-    assert asked == [(jobs.SWEEP_JOB, pytest.approx(wait))]
+    [(name, seconds)] = asked
+    assert (name, seconds) == (jobs.SWEEP_JOB, pytest.approx(wait))
     [job] = [found for found in jobs.JOBS if found.name == jobs.SWEEP_JOB]
     assert (job.wakeable, job.spacing_seconds) == (True, jobs.SWEEP_SPACING_SECONDS)
     first_start.run(hub)
