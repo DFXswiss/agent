@@ -355,6 +355,38 @@ describe('the records of the head', () => {
       }
     });
 
+    it.each(['hidden', 'answered'])('drops the next try of a failed read once the page is %s', async (by) => {
+      let visibility: DocumentVisibilityState = 'visible';
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const { t, becomes, fails, reads } = await opened();
+        fails(1);
+        becomes('ready_refused');
+        act(() => frames.pulls(t.store, { org_id: t.org }));
+        await act(async () => vi.advanceTimersByTimeAsync(0));
+        expect(reads()).toBe(2);
+        // before the next try is due: the page is hidden, or a newer change has its answer
+        if (by === 'hidden') {
+          visibility = 'hidden';
+          act(() => {
+            document.dispatchEvent(new Event('visibilitychange'));
+          });
+        } else {
+          act(() => frames.pulls(t.store, { org_id: t.org }));
+          await act(async () => vi.advanceTimersByTimeAsync(0));
+          expect(screen.getByTestId('records.hold')).toBeVisible();
+        }
+        const before = reads();
+        await act(async () => vi.advanceTimersByTimeAsync(10_000));
+        expect(before).toBe(by === 'hidden' ? 2 : 3);
+        expect(reads()).toBe(before);
+      } finally {
+        vi.useRealTimers();
+        delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState;
+      }
+    });
+
     it('shows a new and an ended hold with the live frame', async () => {
       const { t, becomes, reads } = await opened();
       becomes('ready_refused');
