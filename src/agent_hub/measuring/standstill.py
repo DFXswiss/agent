@@ -120,8 +120,8 @@ _REFUSED = (
     "SELECT coalesce(refused_why, reason) FROM hub.measuring_job WHERE run_id = %s AND ended_at IS NULL"
     " AND refused_at > %s ORDER BY refused_at DESC, id LIMIT 1"
 )
-"""Why a VM of the run was given back last, since something moved the run. A refusal from before the column `refused_why`
-has its code in `reason` alone, until the next placement empties it."""
+"""Why a VM of the run was given back last, since something moved the run. A refusal from before the column
+`refused_why` has its code in `reason` alone, until the next placement empties it."""
 _FAILED = (
     "SELECT org_id, stands_failed FROM hub.measuring_run WHERE id = %s AND ended_at IS NULL"
     " AND stands_since IS NOT DISTINCT FROM %s FOR NO KEY UPDATE SKIP LOCKED"
@@ -265,10 +265,10 @@ def _write(context: Any, runs: Iterable[Run], times: dict[str, Any], *, job: boo
     """Write each standstill of `runs` that begins or is over, in a transaction of its own that also sends its frames;
     how many there were, and whether one was left to a later look. The `job` leaves an end to the event path for
     `SETTLES` after the movement. One it writes is one that path did not write in that time: a hub process that ended
-    before its work ran, or a run or chain held for too long. It is logged as a defect of that path, by the ID of the run
-    alone. An event that commits while a begin is written finds no standstill to end, so the hub looks once more right
-    after the commit of a begin (`moved`). An error of one run is logged, kept at that run (`_failing`) and holds no
-    other: the job looks at that run again with its next pass."""
+    before its work ran, or a run or chain held for too long. It is logged as a defect of that path, by the ID of the
+    run alone. An event that commits while a begin is written finds no standstill to end, so the hub looks once more
+    right after the commit of a begin (`moved`). An error of one run is logged, kept at that run (`_failing`) and holds
+    no other: the job looks at that run again with its next pass."""
     count, left = 0, False
     for run in runs:
         begins = run.stands_since is None and run.moved_at <= times["since"]

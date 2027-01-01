@@ -147,19 +147,17 @@ def test_a_notice_of_a_transaction_says_the_unread_count_after_its_commit(
         streams = [each.stream(browser_key(scene.reader), org=scene.org) for each in (live, other)]
         for stream in streams:
             assert stream.frame().event == "hello"  # type: ignore[union-attr]
-        with hub.pool.connection() as one, hub.pool.connection() as two:
-            with one.transaction():
-                writes(one)
-                with two.transaction():
-                    writes(two)
+        with hub.pool.connection() as one, hub.pool.connection() as two, one.transaction():
+            writes(one)
+            with two.transaction():
+                writes(two)
         for stream in streams:
             assert [stream.frame().data["unread"] for _each in range(2)][-1] == 2  # type: ignore[union-attr]
-        with hub.pool.connection() as one, hub.pool.connection() as two:
-            with one.transaction():
-                writes(one)
-                with two.transaction():
-                    marks = "UPDATE hub.notification SET read_at = %s WHERE recipient_id = %s"
-                    two.execute(marks, (hub.clock(), person))
+        with hub.pool.connection() as one, hub.pool.connection() as two, one.transaction():
+            writes(one)
+            with two.transaction():
+                marks = "UPDATE hub.notification SET read_at = %s WHERE recipient_id = %s"
+                two.execute(marks, (hub.clock(), person))
         for stream in streams:
             assert stream.frame().data["unread"] == 1  # type: ignore[union-attr]
             assert stream.quiet() == []

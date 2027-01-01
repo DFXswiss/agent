@@ -352,7 +352,7 @@ def test_an_error_is_not_kept_once_another_hub_wrote_the_standstill(
     run = run_of(scene, vm(4, UNIT))
     later(scene, rules.STANDS)
     online(scene)
-    rule, code = standstill.standstill_rule, standstill._code
+    rule, code = notification_rules.standstill_rule, standstill._code
 
     def broken(*_given: Any) -> Any:
         raise RuntimeError("no notice")

@@ -15,6 +15,10 @@ from tests.platform.hub.conftest import HubDatabase, uuid7
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
 REPAIRS = "20270101113000_measuring_standstill_repairs.sql"
 BEGUN = datetime(2026, 12, 31, 1, 0, tzinfo=UTC)
+REPO = (
+    "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds)"
+    " VALUES (%s, %s, 'invented-org/invented-core', %s, 'ok', 60)"
+)
 RUN = (
     "INSERT INTO hub.measuring_run (id, org_id, repo_id, head, night, state, created_at, stands_since, stands_at,"
     " stands_why) VALUES (%s, %s, %s, repeat('a', 40), '2026-12-31', 'measuring', %s, %s, %s, 'not_started')"
@@ -30,9 +34,10 @@ def test_the_standstill_and_the_refusals_from_before_the_migration(hub_db: HubDa
         if path.name < REPAIRS:
             shutil.copy(path, tmp_path / path.name)
     assert run_migrate(hub_db.migrate_env(), directory=tmp_path)[1] == 0
-    org, run, noticed = uuid7(), uuid7(), BEGUN + timedelta(hours=3)
+    org, repo, run, noticed = uuid7(), uuid7(), uuid7(), BEGUN + timedelta(hours=3)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
-        writer.execute(RUN, (run, org, uuid7(), BEGUN, BEGUN, noticed))
+        writer.execute(REPO, (repo, org, BEGUN))
+        writer.execute(RUN, (run, org, repo, BEGUN, BEGUN, noticed))
         writer.execute(JOB, (uuid7(), org, run, BEGUN, "no_capacity", BEGUN + timedelta(hours=1)))
         writer.execute(JOB, (uuid7(), org, run, BEGUN, "no_order", BEGUN + timedelta(hours=2)))
     assert run_migrate(hub_db.migrate_env())[1] == 0

@@ -396,8 +396,8 @@ class StreamService:
 
     def _recounted(self, item: Published) -> Published:
         """A notification its own transaction sent (`agent_hub.stream.bus.tell`), with the person's unread count as it
-        is now: the transaction counted before its commit, without a row or a marking that committed beside it. Read only
-        where a stream of the person is open; one that cannot be read leaves the count of the transaction."""
+        is now: the transaction counted before its commit, without a row or a marking that committed beside it. Read
+        only where a stream of the person is open; one that cannot be read leaves the count of the transaction."""
         if item.audience.id not in self.by_user:
             return item
         try:
