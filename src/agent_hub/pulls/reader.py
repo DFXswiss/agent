@@ -1125,10 +1125,7 @@ class Reader:
             wanted = tuple(lists.Wanted(item.spec, item.sha, *objects[item.spec]) for item in wanted)
             if page.branches:  # last: it holds the row of the setting
                 renewal.seen(connection, repo.org_id, context.clock(), changed=seen, effects=effects)
-        if changed or outdated:
-            # a cleared read failure or a moved base decides which stored views are current: the pages follow this commit,
-            # whatever the other pages of the reconciliation take or whether they fail (KONZEPT E-105)
-            told.outdated()
+        _views_outdated(changed or bool(outdated))
         effects.flush()
         self.repeated.discard(repo.id)
         if page.guard is not None:
@@ -1506,6 +1503,14 @@ def set_apart(apart: bool) -> None:
         found.reconciles, found.beside = not apart, apart
         if not apart:
             found.under_way.release()  # alone it holds none, and a stopped hub runs no further pass
+
+
+def _views_outdated(changed: bool) -> None:
+    """Right after the commit of the first page of a reconciliation that `changed` something: a cleared read failure or
+    a moved base decides which stored views are current, so their pages follow this commit, whatever the other pages
+    take and whether they fail (KONZEPT E-105)."""
+    if changed:
+        told.outdated()
 
 
 def app_of(config: Any) -> GitHubApp | None:

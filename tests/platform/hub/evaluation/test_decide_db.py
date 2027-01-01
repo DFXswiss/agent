@@ -512,7 +512,7 @@ def test_a_repository_that_can_be_read_again_restores_only_the_views_of_facts_th
         LAST: "base_ref = 'main'",
         LAST - 1: "built_at = built_at + interval '1 second'",
         LAST - 2: "facts = facts - 'heavy_rows_v2'",
-        LAST - 3: 'facts = facts || \'{"mergeable_unread": true}\'::jsonb',
+        LAST - 3: "facts = facts || jsonb_build_object('mergeable_unread', true)",
     }
     update = sql.SQL("UPDATE hub.core_pull_facts SET {} WHERE repo_id = %s AND number = %s")
     for number, change in changed.items():

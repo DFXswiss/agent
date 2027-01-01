@@ -293,9 +293,10 @@ def test_a_cleared_read_failure_is_pushed_while_the_next_page_of_the_reconciliat
 ) -> None:
     """Review 2 of #4848: the first page commits what makes the facts of a repository decide again. Red before: the job
     was woken only after the whole reconciliation, and never when GitHub refused a later page."""
-    row, clock = _repo(scene._seed(owner), org_id=scene.ORG, full_name=scene.APP.name.lower()), FixedClock(NOW)
+    name, clock = scene.APP.name.lower(), FixedClock(NOW)
+    row = _repo(scene._seed(owner), org_id=scene.ORG, full_name=name)
     pulls = {number: FakePull(number, HEAD) for number in (NUMBER, scene.OPEN_WITHOUT)}
-    github = GitHub({row.full_name: FakeRepo(default_branch="develop", pulls=pulls)}, page=1)
+    github = GitHub({name: FakeRepo(default_branch="develop", pulls=pulls)}, page=1)
     answers, asked, go_on = github._reconcile, threading.Event(), threading.Event()
 
     def paged(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:

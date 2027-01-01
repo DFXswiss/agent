@@ -94,12 +94,12 @@ facts decide names none and calls `outdated`.
 **When a pass begins** (`run`): the batch and the end of the ended decisions run once per `INTERVAL_SECONDS`, whatever
 woke the job. Between them a pass runs the ageing step and what `again` named alone: at once after `again`, when the
 next stored view reaches `hubfacts.MAX_AGE_S` (`_expires_in`, handed to the job's loop with `jobs.next_pass`, so there
-is no second timer), and after `outdated`, at most one per `SPACING_SECONDS`; a pass `again` begins sooner after the last
-look of the ageing step leaves that step out. Facts that age by time have no event but that time, so the flag turns
+is no second timer), and after `outdated`, at most one per `SPACING_SECONDS`; a pass `again` begins sooner after the
+last look of the ageing step leaves that step out. Facts that age by time have no event but that time, so the flag turns
 within `SPACING_SECONDS` of it. One that reaches its age while a pass runs is found by that pass, which looks again at
-least every `LOOK_SECONDS` between two decisions, or by the next one, which then begins after `SPACING_SECONDS`: the wait
-counts from the last look and not from the end of the pass. The cycle is the safety net for a lost wake or a restart
-alone, within `INTERVAL_SECONDS`; what it finds changed in a view that called its facts current is logged.
+least every `LOOK_SECONDS` between two decisions, or by the next one, which then begins after `SPACING_SECONDS`: the
+wait counts from the last look and not from the end of the pass. The cycle is the safety net for a lost wake or a
+restart alone, within `INTERVAL_SECONDS`; what it finds changed in a view that called its facts current is logged.
 
 **The pages are told** by the live frame `pulls` of the organization (`agent_hub.pulls.frames`), after the commit and
 only when what they show changed: a decision that differs from the stored one (`_said`, `Decision.tell`, also the one of
@@ -497,8 +497,8 @@ _READABLE = (
 repository changed since the decision, for example a reader that is no longer throttled, on `core_pull_decision_live`. A
 decision made since then read the repository's newest revision, so none is found twice; one the switch `records_decide`
 did not write keeps no revision and waits for the cycle. With each come the time of its decision, its organization, the
-repository's name and the row of `hubfacts.decidable`; the view and the facts only while the view is of exactly this build
-and of the present head and base (`_SAME_BUILD`)."""
+repository's name and the row of `hubfacts.decidable`; the view and the facts only while the view is of exactly this
+build and of the present head and base (`_SAME_BUILD`)."""
 _DERIVED = "SELECT pg_catalog.set_config('synchronous_commit', 'off', true)"
 """The first statement of a decision of the pass, for its transaction alone (as `agent_hub.contexts.linkstates` does for
 derived rows): the commit does not wait for the disk, so many decisions one after the other never add up the waits of a
@@ -781,7 +781,7 @@ def _kept_view(connection: Any, repo_id: UUID, number: int, row: Sequence[Any], 
 def _nothing(head_sha: str, base: str) -> View:
     """The view that says nothing of the head, also not the rules of the decision beside it, by its missing time
     (`view_of`, `tree.Tree`). Written out, since a function of `tree` may be what failed."""
-    outcomes = {"head": head_sha, "stage": None, "authorization": None, "rules": []}
+    outcomes: dict[str, Any] = {"head": head_sha, "stage": None, "authorization": None, "rules": []}
     return {**outcomes, "base": base, "excused": [], "refreshing": False}, None
 
 
@@ -1170,8 +1170,8 @@ class _Pass:
 
     def decide(self, key: tuple[UUID, int], *, named: bool = False) -> None:
         """Decide one pull request, `named` by an event, else by the ageing step or the cycle, in its own transaction,
-        and tell its pages when that changed what they show, at most every `TELL_SECONDS`. Before it the ageing step looks
-        again once the last look is `LOOK_SECONDS` ago."""
+        and tell its pages when that changed what they show, at most every `TELL_SECONDS`. Before it the ageing step
+        looks again once the last look is `LOOK_SECONDS` ago."""
         if _monotonic() - _LOOKED[0][0] >= LOOK_SECONDS:
             self.renewed += self.age(look=False)
         changed: list[Decision] = []
