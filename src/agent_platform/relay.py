@@ -71,10 +71,9 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     # the passkey and the account's security. Removing a passkey, revoking an agent, rotating the credential key and the
     # approvals of held messages, mails and sessions (vault confirm, decide, send and vm, mailbox write) are no entry:
     # the hosted orchestrator takes them like the user's agent on a computer, and the hub refuses them to an agent that
-    # acts as a session (ADR-5003, `agent_hub.agents.scope.FULL_ACCESS_STEPS`).
-    ("passkey", "add"): "adds a passkey: a WebAuthn ceremony of the person's authenticator",
-    ("recovery", "new"): "makes a new recovery code and shows it on this terminal: the person would never see it, and "
-    "a new code each run cannot be bound to the person's confirmation of one request",
+    # acts as a session (ADR-5003, `agent_hub.agents.scope.FULL_ACCESS_STEPS`). Nor are an agent's own passkey
+    # (`passkey add-own`) and the order of a new recovery code (`recovery new`), which the person's web client draws.
+    ("passkey", "add"): "opens the settings page in the browser of this computer: `passkey add-own` adds your own here",
     # Merges (ADR-1660) are no entry since ADR-1750 (gap of the merge controls): the hub decides every merge write by
     # the agent that sends it (`agent_hub.merging.routes`, `modes.choice.session_agent`) - the hosted orchestrator
     # acts for its user like the user's local agents, and an agent acting as a session is refused there

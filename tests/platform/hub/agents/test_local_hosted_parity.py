@@ -58,7 +58,6 @@ GAPS: dict[tuple[str, str], str] = {
     ("DELETE", "/v1/me/approval-passkeys/{credential_id}"): G1,
     ("POST", "/v1/workgroups/{wg}/deploy-targets"): G1,
     ("POST", "/v1/deploy-targets/{id}/signatures"): G1,
-    ("PUT", "/v1/me/bundles/{slot}"): G1,
     ("POST", "/v1/orgs/{org}/person-acts"): G1,
 }
 """The routes the gate admits for a local agent and refuses the hosted orchestrator while the feature
@@ -70,7 +69,6 @@ GAPS_BY_SWITCH: dict[str, dict[tuple[str, str], str]] = {"off": GAPS, "on": {}}
 confirmation decides these routes for both sides alike), the built gap G1 while it is off."""
 
 TOOL_GAPS: dict[tuple[str, ...], str] = {
-    ("recovery", "new"): G1,
     ("vnc",): G1,
     ("credentials", "show-kas"): G1,
     ("credentials", "reveal-kas"): G1,
@@ -79,21 +77,20 @@ TOOL_GAPS: dict[tuple[str, ...], str] = {
 }
 """The commands of `relay.SESSION_REFUSED` that are platform actions of the open gap G1. The other commands of G1
 (passkey remove, agents confirm and revoke, credentials rotate, vault confirm, decide, send and vm, mailbox write) run
-in a session since G1 was closed behind the switch: their hub route decides, as for a local agent. `recovery new` draws
-a new code each run and shows it on the agent's terminal, so the person's confirmation of one exact request cannot
-bind it and the person would never see the code; `vnc` opens the viewer on the person's computer (ADR-106).
-The organization's KAS login never reaches a session (ADR-418 as amended on 2026-12-23, the owner's order): `credentials
-show-kas` and `delete-kas` read or remove it, `reveal-kas` shows its password to the person only and `move-kas` opens
-the person's own KAS record with the person's own key; the hub refuses its routes to an agent paired to a session
-(`agent_hub.credentials.orgkas.admit`). Two commands are refused there only in part, in the command itself like
-`agents revoke` of this agent (`relay.ORG_KAS_IN_SESSION`): `credentials set-kas` while both switches `org_kas` and
+in a session since G1 was closed behind the switch: their hub route decides, as for a local agent, and `recovery new`
+orders a code that the person's web client draws (ADR-5003 section 8); `vnc` opens the viewer on the person's computer
+(ADR-106). The organization's KAS login never reaches a session (ADR-418 as amended on 2026-12-23, the owner's order):
+`credentials show-kas` and `delete-kas` read or remove it, `reveal-kas` shows its password to the person only and
+`move-kas` opens the person's own KAS record with the person's own key; the hub refuses its routes to an agent paired to
+a session (`agent_hub.credentials.orgkas.admit`). Two commands are refused there only in part, in the command itself
+like `agents revoke` of this agent (`relay.ORG_KAS_IN_SESSION`): `credentials set-kas` while both switches `org_kas` and
 `org_subscriptions` are on, and `subscriptions org-rotate` of an organization that holds its KAS login."""
 
 OUT_OF_SCOPE: dict[tuple[str, ...], str] = {
     ("pair",): "pairing an agent of this computer (ADR-1750 section 2)",
     ("register",): "registering this computer's agent (ADR-1750 section 2)",
     ("recover",): "taking the account to this computer (ADR-1750 section 2)",
-    ("passkey", "add"): "a WebAuthn ceremony of the person's authenticator in the person's browser; no agent adds one",
+    ("passkey", "add"): "opens the settings page in the browser of this computer; `passkey add-own` runs in a session",
     ("host", "on"): "the setup of the laptop bridge on that laptop (ADR-1750 section 2)",
     ("host", "off"): "the setup of the laptop bridge on that laptop (ADR-1750 section 2)",
     ("host", "release"): "the setup of the laptop bridge on that laptop (ADR-1750 section 2)",

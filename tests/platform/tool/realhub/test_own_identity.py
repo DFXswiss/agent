@@ -88,7 +88,7 @@ def test_an_agent_leaves_every_log_when_it_revokes_itself(real: RealHub) -> None
 def test_revoking_every_agent_and_the_recovery_code_in_the_browser(real: RealHub) -> None:
     bob = person(real, "Bob")
     pair(real, bob)
-    assert run_ok(bob.tool, "recovery", "new")["opened"] == f"{real.origin}/settings#settings-passkeys"
+    assert run_ok(bob.tool, "recovery", "new")["page"] == f"{real.origin}/settings#settings-passkeys"
     assert wait_for(lambda: f"{real.origin}/settings#settings-passkeys" in bob.tool.opened())
     every = run_ok(bob.tool, "agents", "revoke", "--all")
     assert (every["this_agent_revoked"], every["revoked"]) == (True, 1)

@@ -36,15 +36,23 @@ STEPS: Mapping[str, tuple[str, ...]] = {
     "admin_invite": (org_routes.APPOINT,),
     "agent_connect": ("agent_confirm",),
     "agent_revoke": ("agent_revoke", "agents_revoke"),
+    "bundle_replace": ("bundle_replace",),
     "confirmation_settings": ("vault_vm", "vault_send", "mailbox_write"),
     "credentials_rotate": ("credentials_rotate",),
     "message_confirm": ("vault_confirm",),
     "orchestrator_make": ("session_orchestrator", "agent_confirm", "orchestrator_handover"),
     "organization_trust": (org_routes.TRUST,),
+    "passkey_add": ("passkey_offer", "passkey_add"),
     "passkey_remove": ("passkey_remove",),
+    "recovery_begin": ("recovery_new",),
     "session_confirm": ("vault_session_confirm",),
+    "step_confirm": ("step_confirm",),
 }
 """The acts of each parity case, in the order it takes them."""
+SILENT = frozenset({"passkey_offer"})
+"""The acts that change nothing yet: the next one tells the person."""
+PROVEN = "step_confirm"
+"""The case whose act has a challenge of its own (`agent_hub.stepconfirm.agent`), signed before the hub acts on it."""
 SIDES: tuple[Side, ...] = ("local", "hosted")
 PROOFS = (
     "SELECT detail->>'act', actor_kind, actor_id::text, agent_id::text, detail->>'agent', detail->>'proof',"
@@ -96,12 +104,16 @@ def test_a_step_carries_the_agents_own_proof_and_the_person_is_told(
         case.play(stage)
         assert [call.status for call in stage.client.calls if call.status >= 300] == []
         # the act of the agent for its person, never a gesture of the person
-        assert rows(hub, PROOFS) == [(act, "user", person, agent, agent, "agent_key", "acted") for act in STEPS[name]]
+        stages = ("issued", "signed", "acted") if name == PROVEN else ("acted",)
+        assert rows(hub, PROOFS) == [
+            (act, "user", person, agent, agent, "agent_key", step) for act in STEPS[name] for step in stages
+        ]
         told = rows(hub, TOLD, KIND)
         assert {recipient for recipient, _ref in told} == {person}
-        assert len([ref for _recipient, ref in told if f":{agent}:" in ref]) >= len(STEPS[name])
-        # no confirmation of the person was asked for
-        assert rows(hub, "SELECT count(*) FROM hub.step_confirmation") == [(0,)]
+        assert len([ref for _recipient, ref in told if f":{agent}:" in ref]) >= len(set(STEPS[name]) - SILENT)
+        # no confirmation of the person was asked for, and none reads as the person's gesture
+        confirmed = [(None, UUID(agent))] if name == PROVEN else []
+        assert rows(hub, "SELECT proven_by, proven_agent FROM hub.step_confirmation") == confirmed
         # the signature holds for one request: neither again nor for another body or target. An agent that revoked
         # itself has no key any more
         expected = {(401, "key_revoked")} if name == "agent_revoke" else {(401, "nonce_replayed")}
@@ -114,7 +126,7 @@ def test_a_step_carries_the_agents_own_proof_and_the_person_is_told(
         assert rows(hub, "SELECT count(*) FROM hub.audit WHERE action = 'agent.proof'") == before
 
 
-@pytest.mark.parametrize("name", sorted(STEPS))
+@pytest.mark.parametrize("name", sorted(set(STEPS) - {PROVEN}))  # its revocation: `stepconfirm/test_agent_proof.py`
 def test_an_agent_revoked_after_the_gate_takes_no_step(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """The person revokes the agent between the hub's entry and the step: the step reads the agent's row in its own
     transaction, refuses, and keeps nothing."""

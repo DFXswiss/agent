@@ -115,18 +115,6 @@ GATE = "every agent is refused at the gate"
 CONFIRM = "refused until the person confirms exactly this request"
 
 KEPT: tuple[Kept, ...] = (
-    # A: agents, sign-in and keys
-    Kept(
-        "A4",
-        "passkey_add",
-        ("POST /v1/passkeys/register/begin", "POST /v1/passkeys/register/finish"),
-        GATE,
-        FORBIDDEN,
-        at=("POST /v1/passkeys/register/begin",),  # without the options there is nothing to finish
-    ),
-    Kept("A6", "recovery_begin", ("POST /v1/me/recovery/begin",), GATE, FORBIDDEN),
-    Kept("A7", "bundle_replace", ("PUT /v1/me/bundles/{slot}",), CONFIRM, UNCONFIRMED),
-    Kept("A10", "step_confirm", ("POST /v1/me/step-confirmations/{confirmation_id}/confirm",), GATE, FORBIDDEN),
     # B: the approval of production
     Kept("B1", "release_approve", ("POST /v1/workgroups/{wg}/release-approvals",), GATE, FORBIDDEN),
     Kept(

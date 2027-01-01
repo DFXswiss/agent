@@ -4,7 +4,8 @@ End to end through the hub's HTTP app: while the feature `step_confirmation` is 
 orchestrator of a user with a passkey are both refused a step of the person (`403 confirmation_required`), both
 admitted exactly once after the person confirmed exactly that request with a fresh passkey assertion, and refused
 again on its reuse, for another body, another target, after the expiry and after a decline; another user's
-confirmation never admits; an agent of a session that is no hosted orchestrator keeps the refusal; no agent confirms;
+confirmation never admits; an agent of a session that is no hosted orchestrator keeps the refusal; no agent gives the
+person's confirmation (what it confirms with its own proof: `test_agent_proof.py`);
 with the switch off and for an account without a passkey the gate is as before. The step of these tests is the revoke
 of another agent of the user (`DELETE /v1/me/agents/{agent_id}`), which the fixture `gated_revoke` puts back behind the
 gate for this directory: the steps the gate still decides get fewer (ADR-5003), and its rules hold for whichever remain.
@@ -27,6 +28,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from agent_core.signing import b64url_decode, b64url_encode
 from agent_hub import features
 from agent_hub.agents import scope
+from agent_hub.crypto import agent as agent_format
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.orgs import logs
@@ -37,6 +39,7 @@ from tests.platform.hub.conftest import HubHarness, SignedClient, uuid7
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.events.explained import searches
 from tests.platform.hub.merging.support import hosted_client, local_client, session_client
+from tests.platform.hub.release.support import enroll
 from tests.platform.hub.walking import refused, walk
 
 NO_CONTRACT = {"contract": False}
@@ -92,12 +95,36 @@ def victim(hub: HubHarness, user: str) -> str:
     return f"/v1/me/agents/{stored_agent(hub, UUID(user)).agent_id}"
 
 
-def required(response: Any) -> str:
-    """The confirmation a `403 confirmation_required` names."""
+def approval_key_path(checkpoints: Checkpoints, user: str) -> str:
+    """The path that takes an approval key of `user` away: a step the agent may prove itself (`AGENT_PROVEN_STEPS`)."""
+    return f"/v1/me/approval-passkeys/{b64url_encode(enroll(checkpoints, user).credential)}"
+
+
+def step_proof(client: SignedClient, ident: str, **changes: str) -> dict[str, str]:
+    """The agent's own proof for the confirmation `ident`: the challenge, signed with the key of its requests;
+    `changes` to the statement before it is signed."""
+    asked = client.post(f"/v1/agent/step-confirmations/{ident}/proof", json={})
+    assert asked.status_code == 200, asked.text
+    assert client.key is not None
+    said = {**asked.json(), **changes}
+    text = agent_format.act_text(
+        act=said["act"],
+        agent_id=said["agent"],
+        challenge=b64url_decode(said["challenge"]) or b"",
+        content=b64url_decode(said["content"]) or b"",
+        expires=said["expires"],
+        person=said["person"],
+        target=said["target"],
+    )
+    return {"proof_id": said["proof_id"], "signature": b64url_encode(client.key.sign(text))}
+
+
+def required(response: Any, *, proof: bool = False) -> str:
+    """The confirmation a `403 confirmation_required` names; `proof`: of a step the agent may prove itself."""
     assert response.status_code == 403, response.text
     body = response.json()
     assert body["error"] == "confirmation_required", body
-    assert set(body["detail"]) == {"confirmation_id", "expires_at"}
+    assert set(body["detail"]) == {"confirmation_id", "expires_at"} | ({"agent_proof"} if proof else set())
     return str(body["detail"]["confirmation_id"])
 
 
@@ -154,7 +181,7 @@ def test_the_confirmation_of_a_revoked_agent_admits_nothing(checkpoints: Checkpo
     assert rows(hub, gate._CONSUME, *request) == []
     with hub.pool.connection() as connection:  # the same request while the agent is active
         connection.execute("UPDATE hub.agent SET state = 'active', revoked_at = NULL WHERE id = %s", (acting,))
-    assert rows(hub, gate._CONSUME, *request) == [(UUID(ident),)]
+    assert rows(hub, gate._CONSUME, *request) == [(UUID(ident), None, None)]
 
 
 def test_another_body_or_target_is_not_admitted(checkpoints: Checkpoints) -> None:
@@ -356,7 +383,7 @@ def test_an_agent_of_a_session_that_is_no_hosted_orchestrator_keeps_the_refusal(
     assert rows(owner.hub, "SELECT count(*) FROM hub.step_confirmation") == [(0,)]
 
 
-def test_no_agent_confirms_a_step(checkpoints: Checkpoints) -> None:
+def test_no_agent_hands_in_the_gesture_of_the_person(checkpoints: Checkpoints) -> None:
     owner = person(checkpoints)
     agent = hosted_client(checkpoints, owner.user_id)
     ident = required(agent.delete(victim(owner.hub, owner.user_id)))

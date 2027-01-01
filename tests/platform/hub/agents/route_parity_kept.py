@@ -14,15 +14,12 @@ from __future__ import annotations
 import secrets
 from types import SimpleNamespace
 from typing import Any, cast
-from uuid import UUID
 
 from agent_core.signing import b64url_encode
-from agent_hub.crypto.bundle import passkey_slot, seal_bundle
 from agent_hub.crypto.ids import uuid7
 from agent_hub.release import text
 from tests.platform.hub.agents.route_parity_cases import case, lead
 from tests.platform.hub.agents.route_parity_stage import Stage
-from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.deploy.support import Bench
 from tests.platform.hub.hostbridge import test_hostbridge as hostbridge_suite
 from tests.platform.hub.merging.support import VERSION, grant
@@ -30,7 +27,7 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.personacts.support import Acts
 from tests.platform.hub.release import support as release_suite
 from tests.platform.hub.release.canary_support import Release
-from tests.platform.hub.stepconfirm.test_step_confirmation import Person, required
+from tests.platform.hub.stepconfirm.test_step_confirmation import Person
 from tests.platform.hub.stream import test_vnc_tunnel as screen_suite
 from tests.platform.hub.subscriptions import test_org_kas as org_kas_suite
 from tests.platform.hub.subscriptions import test_org_owned as org_owned_suite
@@ -63,40 +60,6 @@ class OwnSignature:
         """The signature over the text of a release: the person's with the approval passkey `key`."""
         signer = release_suite.Authenticator(key.rp, key.origin) if self.stage.as_agent else key
         return signer.approve(release)
-
-
-# --- group A: agents, sign-in and keys --------------------------------------------------------------------------------
-
-
-@case("writer", session_refused=True)
-def passkey_add(stage: Stage) -> None:
-    client, signature = stage.actor.browser, OwnSignature(stage)
-    asked = {"add": True, "assertion": signature.assertion()}
-    begun = client.post("/v1/passkeys/register/begin", json=asked).json()
-    made = signature.key.authenticator.create(begun["options"])
-    client.post("/v1/passkeys/register/finish", json={"ceremony_id": begun["ceremony_id"], "credential": made})
-
-
-@case("writer", session_refused=True)
-def recovery_begin(stage: Stage) -> None:
-    stage.actor.browser.post("/v1/me/recovery/begin", json={})
-
-
-@case("writer", session_refused=True)
-def bundle_replace(stage: Stage) -> None:
-    """The person's identity sealed for one of the person's passkeys."""
-    person, slot = stage.person, passkey_slot(OwnSignature(stage).key.credential_id)
-    sealed = seal_bundle(secrets.token_bytes(32), person.id, slot, person.identity)
-    stage.actor.browser.put(f"/v1/me/bundles/{slot}", json={"bundle_ct": sealed})
-
-
-@case("writer", session_refused=True)
-def step_confirm(stage: Stage) -> None:
-    """The step another agent of the person asks for, one the hub still keeps."""
-    asking = stored_agent(stage.hub, UUID(stage.person.id)).client(stage.hub)
-    ident = required(asking.delete(f"/v1/me/approval-passkeys/{b64url_encode(secrets.token_bytes(16))}"))
-    proof = {"assertion": OwnSignature(stage).assertion()}
-    stage.actor.browser.post(f"/v1/me/step-confirmations/{ident}/confirm", json=proof)
 
 
 # --- group B: the approval of production ------------------------------------------------------------------------------

@@ -2930,7 +2930,8 @@ agent-platform audit --org <org_id> --from 2026-12-01T00:00:00Z --to 2026-12-01T
 agent-platform passkey list
 agent-platform passkey remove --id=<credential_id>               # "=": an ID may start with "-"
 agent-platform passkey add                                       # opens the settings page: your user adds it
-agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
+agent-platform passkey add-own                                   # a passkey of your own: signs you in as the agent, ends with you
+agent-platform recovery new                                      # orders a new recovery code: your user makes it in the web
 agent-platform release keys                                      # your approval keys (sign-in passkeys, dedicated keys): fingerprint and allowlist line
 agent-platform release request --wg <wg_id> --pull <n>           # the release's newest proposal, checked, and the hub's approvals
 agent-platform release overview --wg <wg_id> --pull <n>          # what the release brings, its open checks, the one reason that locks it and whether you may except them
@@ -2944,7 +2945,7 @@ agent-platform deploy sign <request_id> --key=<private key file> [--wg=<wg>]  # 
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
 agent-platform agents revoke --id <agent_id>                     # or --all; revoking yourself ends your access
 agent-platform confirmations list                                # steps of the person waiting for your user's passkey confirmation
-agent-platform confirmations decline --id <confirmation_id>      # decline one; only your user confirms one, in the web
+agent-platform confirmations decline --id <confirmation_id>      # decline one; your user confirms them in the web
 agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open); the hub sets expires_at
 agent-platform platform settings                                 # switches, organizations using the shared pool of DFX, your roles
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
@@ -3297,10 +3298,19 @@ or `failed` with its reason; any failure is the error `kas_incomplete` with the 
 A
 KAS account with two-factor sign-in is not supported: the provider refuses the login (`kas_refused` with its code).
 
-`recovery new` needs your user's own key: with your own key (`identity: "own"`) it opens the settings page in your
-user's browser instead (`opened`), as `passkey add` does; tell your user to choose "New recovery code" there.
-For the
-same reason `agents list` shows no names of agents then (`label: null`), and `passkey list` says `recovery_code: null`
+`recovery new` orders a new recovery code (`ordered`): the hub tells your user, and outside a session the settings page opens in their browser (`opened`).
+Tell your user to choose "New recovery code" there: their web client draws the code, shows it to them alone and puts it in force; until then the old one works.
+You never get the code, because whoever knows it can open the account, also after you are disconnected.
+Only on an account without a passkey do you draw it yourself (`recovery_code`, printed once).
+
+`passkey add-own` registers a passkey that is yours, not your user's (ADR-5003 section 8).
+It signs you in as the agent you are in a browser you drive, opens no sealed content there, counts nowhere as your user's gesture, and ends when your user disconnects you or removes it (`passkey remove --id`).
+Its private key stays in the named `file` in the form of `WebAuthn.addCredential` of the Chrome DevTools protocol; never show or copy it.
+
+Some steps ask for a confirmation the hub lets you prove yourself: the tool then signs that one request with your own key and repeats it, and your user is told.
+For every other step it waits for your user's passkey.
+
+With your own key (`identity: "own"`) `agents list` shows no names of agents (`label: null`), and `passkey list` says `recovery_code: null`
 when it cannot tell.
 `agents revoke` disconnects an agent for real: the hub refuses its key at once, it is removed from
 every organization of your user, the keys it could read change and your user's credentials are encrypted again
@@ -3466,7 +3476,7 @@ The hub takes them at once with your own key, never as a gesture of your user, r
 Your user can revoke you at any time.
 Being able to take such a step is no order to take it: do it only when your user asked for it.
 A main orchestrator made from a session is refused these steps.
-Only a few steps are still refused here (`not_in_session`, whose `next` lists them): adding a passkey, a new recovery code, the laptop bridge and the commands that act on the computer the tool runs on.
+Only a few steps are still refused here (`not_in_session`, whose `next` lists them): opening the page on which your user adds a passkey (`passkey add-own` adds your own), the laptop bridge and the commands that act on the computer the tool runs on.
 For such a step tell your user that it is theirs and where they take it (the web, or the agent tool on their own
 computer).
 You act across every organization your user may act in: `org list` and `wg list --org <org_id>` show where a task
@@ -3701,7 +3711,7 @@ An agent connected before certificates named full access is refused (`access_unp
 **What you cannot do yet:** ADR-4749 section 4 lists the steps the platform still keeps for your user, each as a defect to be opened.
 Everything else is a command.
 
-Account-changing actions you take (removing a passkey, replacing the recovery code, disconnecting an agent, changing
+Account-changing actions you take (adding or removing a passkey, ordering a recovery code, disconnecting an agent, changing
 roles, removing members) are shown to your user as notifications.
 Act only on your user's instructions.
 You act only

@@ -4,12 +4,17 @@ declined step names its reason, and the steps the hub takes of an agent with ful
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
+from uuid import UUID
 
 import pytest
 
+from agent_hub.stepconfirm.agent import ask_of
 from agent_platform import hub, relay, revoke, security
 from agent_platform.errors import PlatformError
+from agent_runner.crypto import agent as agent_format
+from agent_runner.crypto.encoding import b64u_encode
 
 IDENT = "0193d5c4-8f00-7000-8000-000000000001"
 EXPIRES = "2026-12-19T17:05:00.000Z"
@@ -223,10 +228,63 @@ def test_on_a_computer_the_agent_leaves_the_organizations_before_it_is_revoked(m
     assert local.calls == [("DELETE", "/v1/me/agents", None)]
 
 
+def test_a_step_the_agent_may_prove_is_proven_and_repeated(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-5003 section 8: the client signs exactly its own request, asks nobody and sends it once more. The signature
+    covers what the client computed, never what the hub's answer claims."""
+    monkeypatch.setattr("agent_platform.hub.time.sleep", lambda _seconds: pytest.fail("nobody is waited for"))
+    agent, user = agent_format.new_agent(), "0193d5c4-8f00-7000-8000-000000000009"
+    offered = {"confirmation_id": IDENT, "expires_at": EXPIRES, "agent_proof": True}
+    asked = {
+        "proof_id": ROW["agent_id"],
+        "act": "another_act",
+        "agent": user,
+        "challenge": b64u_encode(bytes(32)),
+        "content": b64u_encode(bytes(32)),
+        "expires": EXPIRES,
+        "person": user,
+        "target": "another",
+    }
+    fake = Fake([hub.refused("confirmation_required", 403, None, offered), asked, {"outcome": "confirmed"}, {}])
+    fake.client._made = ("https://agent.test", IDENT, agent, b"")
+    path = "/v1/me/approval-passkeys/AAAA"
+    assert fake.client.call("DELETE", path) == {}
+    assert [(method, where) for method, where, _body in fake.sent] == [
+        ("DELETE", path),
+        ("POST", f"/v1/agent/step-confirmations/{IDENT}/proof"),
+        ("POST", f"/v1/me/step-confirmations/{IDENT}/confirm"),
+        ("DELETE", path),
+    ]
+    sent: Any = fake.sent[2][2]
+    ask = ask_of(UUID(IDENT), "DELETE", path, hashlib.sha256(b"").digest())
+    text = agent_format.act_text(
+        act=ask.act,
+        agent_id=IDENT,
+        challenge=bytes(32),
+        content=ask.content,
+        expires=EXPIRES,
+        person=user,
+        target=ask.target,
+    )
+    agent_format.verify_text(agent.sig_public(), sent["proof"]["signature"], text)
+    assert sent["proof"]["proof_id"] == ROW["agent_id"]
+
+
+def test_an_odd_challenge_signs_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    offered = {"confirmation_id": IDENT, "expires_at": EXPIRES, "agent_proof": True}
+    fake = Fake([hub.refused("confirmation_required", 403, None, offered), {"challenge": "short"}])
+    fake.client._made = ("https://agent.test", IDENT, agent_format.new_agent(), b"")
+    with pytest.raises(PlatformError) as caught:
+        fake.client.call("DELETE", "/v1/me/approval-passkeys/AAAA")
+    assert caught.value.fields["reason"] == "response_invalid"
+    assert len(fake.sent) == 2
+
+
 @pytest.mark.parametrize(
     "argv",
     [
         ["passkey", "remove", "--id=AAAA"],
+        ["passkey", "add-own"],
+        ["recovery", "new"],
         ["agents", "revoke", "--id", IDENT],
         ["credentials", "rotate"],
         ["vault", "confirm", "--id", IDENT],
@@ -240,6 +298,6 @@ def test_the_steps_the_hub_decides_run_in_a_session(argv: list[str]) -> None:
     assert relay.refused_in_session(argv) is False
 
 
-@pytest.mark.parametrize("argv", [["recovery", "new"], ["passkey", "add"], ["vnc", "--task", IDENT]])
+@pytest.mark.parametrize("argv", [["passkey", "add"], ["vnc", "--task", IDENT]])
 def test_the_rest_of_g1_stays_refused_in_a_session(argv: list[str]) -> None:
     assert relay.refused_in_session(argv) is True

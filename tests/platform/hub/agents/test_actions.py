@@ -14,9 +14,6 @@ import pytest
 
 from agent_core.signing import b64url_encode
 from agent_hub.auth.ceremonies import credential_reference
-from agent_hub.crypto.bundle import RECOVERY_SLOT, passkey_slot, seal_bundle
-from agent_hub.crypto.kdf import kek_from_recovery_code
-from agent_hub.crypto.recovery import generate_recovery_code, recovery_id
 from agent_hub.push import store
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.agents.support import STEP_CONFIRMATION_OFF, TestAgent, agent_row, rows, stored_agent
@@ -158,48 +155,6 @@ def test_a_count_that_fails_after_the_commit_never_fails_the_request(
     assert notices(hub, account.user_id) == [f"passkey_removed:{agent.agent_id}:{credential_reference(second)}"]
     assert live(published) == []
     assert "the unread count could not be read" in caplog.text
-
-
-# a step of the person as built without the person's confirmation (ADR-1750 G1, switch off)
-@STEP_CONFIRMATION_OFF
-def test_the_agent_replaces_the_recovery_code_with_its_signed_request(
-    browser: FakeBrowser, published: MemoryPublisher
-) -> None:
-    hub = browser.hub
-    account, agent = account_agent(browser)
-    code = generate_recovery_code()
-    bundle = seal_bundle(kek_from_recovery_code(code), account.user_id, RECOVERY_SLOT, account.identity)
-    body = {"bundle_ct": bundle, "new_recovery_id": recovery_id(code)}
-    response = agent.client(hub).put("/v1/me/bundles/recovery", json=body)
-    assert (response.status_code, response.json()) == (200, {})
-    assert rows(hub, "SELECT recovery_id FROM hub.user_identity") == [(recovery_id(code),)]
-    audit = rows(hub, "SELECT target_kind, target_id, agent_id FROM hub.audit WHERE action = 'auth.recovery'")
-    assert audit == [("agent", str(agent.agent_id), agent.agent_id)]
-    ref = f"recovery_replaced:{agent.agent_id}:"
-    assert notices(hub, account.user_id) == [ref]
-    assert live(published) == [ref]
-    # a browser session still needs a passkey assertion or a finished recovery
-    session = browser.client(browser.login(account))
-    refused = session.put("/v1/me/bundles/recovery", json=body)
-    assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
-
-
-# a step of the person as built without the person's confirmation (ADR-1750 G1, switch off)
-@STEP_CONFIRMATION_OFF
-def test_overwriting_a_passkey_slot_notifies_writing_it_first_does_not(browser: FakeBrowser) -> None:
-    hub = browser.hub
-    account, agent = account_agent(browser)
-    with hub.pool.connection() as connection:
-        connection.execute("DELETE FROM hub.identity_bundle WHERE slot LIKE 'passkey:%%'")
-    slot = passkey_slot(account.credential_id)
-    url = f"/v1/me/bundles/{slot}"
-    client = agent.client(hub)
-    assert client.put(url, json={"bundle_ct": browser.passkey_bundle(account)}).status_code == 200
-    assert notices(hub, account.user_id) == []
-    assert client.put(url, json={"bundle_ct": browser.passkey_bundle(account)}).status_code == 200
-    assert notices(hub, account.user_id) == [
-        f"bundle_replaced:{agent.agent_id}:{credential_reference(account.credential_id)}"
-    ]
 
 
 def test_the_agents_session_end_disconnects_it(browser: FakeBrowser, published: MemoryPublisher) -> None:

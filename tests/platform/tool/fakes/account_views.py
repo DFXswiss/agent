@@ -19,6 +19,8 @@ section 4):
   unknown, `403 last_passkey`);
 - `GET|PUT /v1/me/bundles/recovery` (`new_recovery_id` required; an agent needs no assertion; a taken ID is
   `409 id_conflict`);
+- `POST /v1/me/recovery/begin` of an agent: the order of a new code (`ordered`); `POST /v1/passkeys/register/begin`
+  `{add: true}` and `/finish`: a passkey of the agent itself, checked as the hub checks it (`own_passkeys`);
 - `GET /v1/me/agents`, `DELETE /v1/me/agents/{id}` (`404` unknown or foreign), `DELETE /v1/me/agents`;
 - `POST|GET /v1/platform/invites`, `POST /v1/platform/invites/{id}/revoke` (platform role `inviter` from the platform
   log, else `403 forbidden`; `hours` 1-720 or the older `expires_at` in the future and at most 30 days, exactly one;
@@ -34,12 +36,15 @@ import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
+from urllib.parse import urlsplit
 from uuid import UUID
 
+from agent_core.passkey.errors import PasskeyRefusal
+from agent_core.passkey.webauthn import RelyingParty, verify_registration
 from agent_hub.audit.agents import handles
 from agent_hub.monitoring.read import RANGES, range_window
 from agent_hub.notifications import view
-from agent_runner.crypto.encoding import b64u_decode, format_time, parse_time
+from agent_runner.crypto.encoding import b64u_decode, b64u_encode, format_time, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.log.catchup import missing_cred_wraps, missing_wraps
@@ -52,6 +57,8 @@ from ..hubfake import HubFake, Json, Request, now_ms_text
 SUMMARY = ("capacity_low", "memory_alarms", "unassigned")
 """The counts of the overview's `summary` (`agent_hub.monitoring.read.overview`)."""
 
+CHALLENGE = bytes(range(32))
+"""The challenge of every ceremony an agent begins here."""
 B64U_ID = re.compile(r"[A-Za-z0-9_-]{21}[AQgw]")
 INVITE_FIELDS = {"invite_id", "pk_inv", "kind"}
 
@@ -85,6 +92,10 @@ class Views:
     the hub's handles."""
     passkeys: dict[str, list[Json]] = field(default_factory=dict)
     bundles: dict[str, Json] = field(default_factory=dict)
+    ordered: int = 0
+    """The new recovery codes an agent ordered."""
+    own_passkeys: dict[str, bytes] = field(default_factory=dict)
+    """Credential ID -> public key of the passkeys the agent registered for itself."""
     platform_invites: dict[str, Json] = field(default_factory=dict)
     series_queries: list[dict[str, str]] = field(default_factory=list)
     jobs: dict[str, Json] = field(default_factory=dict)
@@ -334,6 +345,37 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         mine[:] = [item for item in mine if item["credential_id"] != credential]
         return 200, {}
 
+    def order_code(request: Request, body: Any) -> tuple[int, Any]:
+        if body != {}:
+            return 400, {"error": "request_invalid"}
+        found.ordered += 1
+        host = urlsplit(hub.origin).hostname
+        options = {"rpId": host, "allowCredentials": [], "userVerification": "required", "timeout": 300000}
+        return 200, {"ceremony_id": uuid7(), "challenge": b64u_encode(CHALLENGE), "options": options}
+
+    def own_passkey_begin(request: Request, body: Any) -> tuple[int, Any]:
+        if body != {"add": True}:  # no agent hands in an assertion
+            return 400, {"error": "ceremony_invalid"}
+        party = {"id": urlsplit(hub.origin).hostname, "name": "agent.dfx.swiss"}
+        options = {"rp": party, "challenge": b64u_encode(CHALLENGE)}
+        return 200, {"ceremony_id": uuid7(), "user_id": request.user, "options": options}
+
+    def own_passkey_finish(request: Request, body: Any) -> tuple[int, Any]:
+        credential = body["credential"]
+        try:
+            registered = verify_registration(
+                credential_id=b64u_decode(credential["id"]),
+                client_data_json=b64u_decode(credential["clientDataJSON"]),
+                attestation_object=b64u_decode(credential["attestationObject"]),
+                challenge=CHALLENGE,
+                relying_party=RelyingParty(hub.origin, urlsplit(hub.origin).hostname or ""),
+                gesture=False,
+            )
+        except PasskeyRefusal as refusal:
+            return 400, {"error": refusal.error}
+        found.own_passkeys[credential["id"]] = registered.public_key
+        return 200, {"user_id": request.user, "credential_id": credential["id"]}
+
     def get_bundle(request: Request, body: Any) -> tuple[int, Any]:
         stored = found.bundles.get(cast(str, request.user))
         return (404, {"error": "not_found"}) if stored is None else (200, {"bundle_ct": stored["bundle_ct"]})
@@ -483,6 +525,9 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
     hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/audit/verify", verify)
     hub.add_route("GET", r"/v1/me/audit", account_audit)
     hub.add_route("DELETE", r"/v1/passkeys/(?P<credential>[A-Za-z0-9_-]+)", remove_passkey)
+    hub.add_route("POST", r"/v1/me/recovery/begin", order_code)
+    hub.add_route("POST", r"/v1/passkeys/register/begin", own_passkey_begin)
+    hub.add_route("POST", r"/v1/passkeys/register/finish", own_passkey_finish)
     hub.add_route("GET", r"/v1/me/bundles/recovery", get_bundle)
     hub.add_route("PUT", r"/v1/me/bundles/recovery", put_bundle)
     hub.add_route("GET", r"/v1/me/agents", agents)

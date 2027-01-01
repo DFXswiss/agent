@@ -2499,6 +2499,11 @@
               "description": "confirmation_required: the pending confirmation of exactly this request the person confirms or declines (ADR-1750 gap G1)",
               "$ref": "#/$defs/uuid"
             },
+            "agent_proof": {
+              "description": "confirmation_required: the agent may confirm this step with its own proof instead of waiting for the person (ADR-5003, `agents.scope.AGENT_PROVEN_STEPS`); absent for every other step",
+              "type": "boolean",
+              "const": true
+            },
             "expires_at": {
               "description": "confirmation_required: until when the person may confirm it and the agent may repeat the identical request",
               "$ref": "#/$defs/time"

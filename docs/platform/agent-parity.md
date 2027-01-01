@@ -516,7 +516,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: passkey-add
   - Screen: settings/passkeys
-  - Command: `passkey add` (opens the settings page in the user's browser: a passkey needs the user's authenticator)
+  - Command: `passkey add` (opens the settings page in the user's browser: a passkey of the person is made in the person's authenticator), `passkey add-own` (a passkey of the agent itself, which signs in that agent and ends with it, ADR-5003 section 8)
   - State: done
 - Action: passkey-remove
   - Screen: settings/passkeys
@@ -584,7 +584,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: n/a
 - Action: recovery-new
   - Screen: settings/recovery (the card "Sign-in and recovery" below "Passkeys")
-  - Command: `recovery new` (an agent with its own identity, ADR-082, holds no identity to seal: it opens the settings page in the user's browser, as passkey add does)
+  - Command: `recovery new` (orders the new code; the person's web client draws it, shows it to the person alone and puts it in force, ADR-5003 section 8; the agent of an account without a passkey draws it itself)
   - State: done
 - Action: agents-list
   - Screen: settings/agents
@@ -604,7 +604,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: step-confirmations-confirm
   - Screen: settings/confirmations
-  - Command: (defect to be opened, group A, ADR-4749 A10: the hub takes only a fresh passkey assertion of the person, `agents.scope.EXCEPTIONS`; the agent's own signature takes that place)
+  - Command: (the tool itself: for a step of `agents.scope.AGENT_PROVEN_STEPS` the signed client of the agent, `agent_platform/hub.py`, proves its own request with its own key and repeats it, ADR-5003 section 8; every other one waits for the person's passkey in the web)
   - State: n/a
 - Action: step-confirmations-decline
   - Screen: settings/confirmations

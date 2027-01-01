@@ -29,6 +29,13 @@ assertion}` requires before a further passkey is added (`agent_hub.auth.passkeys
 section 5.6; audited `auth.recovery {step: "passkey_add"}`), and what `POST /v1/me/approval-passkeys/register/begin`
 requires before an approval passkey is registered (`agent_hub.auth.approval_passkeys.begin`, 03-api.md section 4.1b,
 same audit step). The `rotate_begin` row of `begin` is therefore the challenge of a proof for any of these uses.
+
+**The agent with full access orders a new code** (ADR-5003 section 8, step A6): its `POST /v1/me/recovery/begin` tells
+the person (`agent_act`, `recovery_new`), whose own client then makes the code as above. The code in force stays valid
+until the client has sealed the identity with the new one, opened it again with the code the person typed back and
+written the slot; doing nothing is the way back. The agent never makes the code of an account with a passkey: it would
+know it, and a code opens the account for whoever knows it, also after the agent is revoked. The ceremony it gets is
+bound to it and serves no assertion, so it is no challenge somebody could have signed.
 """
 
 from __future__ import annotations
@@ -36,7 +43,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 import psycopg
 import psycopg.errors
@@ -45,21 +52,27 @@ from agent_core.passkey.encoding import verify_passkey_signature
 from agent_core.passkey.errors import PasskeyRefusal
 from agent_core.passkey.webauthn import TYPE_GET, check_client_data, check_counter, check_sign_in_authenticator_data
 from agent_core.signing import b64url_encode
+from agent_hub.agents import steps
+from agent_hub.agents.passkeys import acting
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.auth.ceremonies import (
     Ceremony,
-    create_ceremony,
     credential_reference,
+    insert_ceremony,
     relying_party,
     request_options,
     take_ceremony,
 )
 from agent_hub.auth.fields import CredentialId, Strict, Uuid7, b64u_text, decode
+from agent_hub.auth.keys import Principal
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
+from agent_hub.notifications.rules import publish_rows
 
 ROTATE = "recovery_rotate"
+ORDER = "recovery_new"
+"""The act of an agent that orders a new code (`agents.scope.FULL_ACCESS_STEPS`)."""
 
 
 class RecoveryAssertion(Strict):
@@ -73,11 +86,14 @@ class RecoveryAssertion(Strict):
     signature: Annotated[str, b64u_text(256)]
 
 
-def begin(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
-    """`POST /v1/me/recovery/begin`: a `recovery_rotate` ceremony of the caller."""
+def begin(context: HubContext, principal: Principal) -> dict[str, Any]:
+    """`POST /v1/me/recovery/begin`: a `recovery_rotate` ceremony of the caller; of an agent with full access the order
+    of a new code, which tells the person (module docstring)."""
     now = context.clock()
-    ceremony = create_ceremony(context.pool, kind=ROTATE, now=now, user_id=user_id)
+    user_id = cast(uuid.UUID, principal.principal_id)
     with transaction(context.pool) as connection:
+        ceremony = insert_ceremony(connection, kind=ROTATE, now=now, user_id=user_id, agent_id=acting(principal))
+        notices = steps.taken(connection, principal, ORDER, ceremony.id, now)
         append_audit(
             connection,
             AuditRow(
@@ -91,6 +107,7 @@ def begin(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
                 detail={"step": "rotate_begin"},
             ),
         )
+    publish_rows(notices, context.pool)
     return {
         "ceremony_id": str(ceremony.id),
         "challenge": b64url_encode(ceremony.challenge),
@@ -100,10 +117,10 @@ def begin(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
 
 def owned_by(user_id: uuid.UUID) -> Callable[[Ceremony], None]:
     """The check of a proof ceremony before it is consumed: it is the caller's (`ceremony_invalid` for any other one,
-    which stays untouched)."""
+    which stays untouched, and for one an agent opened)."""
 
     def own(ceremony: Ceremony) -> None:
-        if ceremony.user_id != user_id:
+        if ceremony.user_id != user_id or ceremony.agent_id is not None:
             raise HubError("ceremony_invalid")
 
     return own

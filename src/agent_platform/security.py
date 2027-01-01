@@ -21,7 +21,8 @@
   (`mainagents`, KOR-52).
 - `confirmations list|decline` (ADR-1750 gap G1, feature `step_confirmation`): the open confirmations of steps of the
   person (`GET /v1/me/step-confirmations`) and the decline of one; the person confirms one in the web client with a
-  passkey assertion, never an agent (the twin of `web/src/core/account/stepConfirmations.ts`).
+  passkey assertion. The few steps an agent proves itself need no command: `agent_platform.hub` does it (the twin of
+  `web/src/core/account/stepConfirmations.ts`).
 - `platform invite|list|revoke`: platform user invitations of users with the platform role `inviter`, or of every
   user while the switch `open_platform_invites` is on (both read from the verified platform log, never from the hub's
   word; ADR-079): the code is drawn here, only `invite_id`, `pk_inv` and the validity in hours go to the hub, which
@@ -58,7 +59,7 @@ from typing import Any
 
 import httpx
 
-from agent_platform import mainagents, refusals
+from agent_platform import mainagents, ownpasskey, refusals, relay
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -242,11 +243,22 @@ def passkey_add(account: Account, environ: Any) -> dict[str, Any]:
     return {"opened": url, "added": False}  # an act of the person, offered: nothing exists before they did it
 
 
+def _order_code(account: Account, environ: Any) -> dict[str, Any]:
+    """The order of a new code (`POST /v1/me/recovery/begin`, ADR-5003 section 8): the hub tells the user, whose own web
+    client draws the code, so nobody else ever knows it. The code in force stays valid until then."""
+    account.call("POST", "/v1/me/recovery/begin", {})
+    url = f"{account.origin}/settings#settings-passkeys"
+    if relay.relay_path() is not None:  # no browser of the user here
+        return {"ordered": True, "page": url, "created": False}
+    open_browser(environ, url, f"agent-platform: open {url} and choose 'New recovery code'")
+    return {"ordered": True, "page": url, "opened": url, "created": False}
+
+
 def recovery_new(account: Account, environ: Any) -> dict[str, Any]:
-    if account.identity is None:
-        url = f"{account.origin}/settings#settings-passkeys"
-        open_browser(environ, url, f"agent-platform: open {url} and choose 'New recovery code'")
-        return {"opened": url, "created": False}  # an act of the person, offered: no code exists before they did it
+    """A new recovery code: ordered for your user, or drawn here by the agent of an account without a passkey, which has
+    nobody else (`agent_platform.alone`)."""
+    if account.identity is None or relay.relay_path() is not None:
+        return _order_code(account, environ)
     raw = generate_recovery_code()
     code = format_recovery_code(raw)
     body = {
@@ -258,6 +270,9 @@ def recovery_new(account: Account, environ: Any) -> dict[str, Any]:
     except PlatformError as error:
         if error.fields.get("hub_error") != "forbidden":
             raise
+        if error.fields.get("reason") == "human_only":  # the account has a passkey: its code is your user's alone
+            refusals.settled(error)
+            return _order_code(account, environ)
         stored = account.call("GET", "/v1/me/bundles/recovery")
         if stored.get("bundle_ct") != body["bundle_ct"]:
             raise
@@ -533,6 +548,10 @@ def _passkey_add(account: Account, args: Any, context: Context) -> dict[str, Any
     return passkey_add(account, context.environ)
 
 
+def _passkey_add_own(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return ownpasskey.add(account)
+
+
 def _release_keys(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return release_keys(account)
 
@@ -659,6 +678,15 @@ def register(tree: Tree) -> None:
         words="passkey hinzufügen anmeldeschlüssel neu register new security key",
         then="agent-platform passkey list",
     )
+    tree.command(
+        group,
+        "add-own",
+        _passkey_add_own,
+        "a passkey of your own: it signs you in as the agent you are, never as your user, and ends with you",
+        example="agent-platform passkey add-own",
+        words="eigener passkey agent anmeldeschlüssel browser anmeldung own sign in virtual authenticator",
+        then="agent-platform agents list",
+    )
     group = tree.group("release", "the one-step production release of DFXswiss/agent (ADR-1821)")
     tree.command(
         group,
@@ -674,8 +702,8 @@ def register(tree: Tree) -> None:
         group,
         "new",
         _recovery_new,
-        "a new recovery code (printed once; the old one stops working); an agent with its own identity opens the"
-        " settings page in the browser",
+        "order a new recovery code: your user is told and makes it in the web, the old one works until then; the agent"
+        " of an account without a passkey draws it itself (printed once)",
         example="agent-platform recovery new",
         words="notfallcode wiederherstellungscode wiederherstellung backup emergency",
     )

@@ -62,6 +62,8 @@ NOT_CONTRACT = {"contract": False}
 STEP_CONFIRMATION_OFF = Switches(features.LOCAL, frozenset(features.FEATURES) - {features.STEP_CONFIRMATION})
 """Every feature on but `step_confirmation`: for the tests of the built refusal of a step of the person (ADR-1528
 section 3); with the switch on, `hub/stepconfirm/test_step_confirmation.py` holds the confirmation."""
+APPROVAL_KEY = "/v1/me/approval-passkeys/" + "A" * 22
+"""A step of the person the hub still refuses the hosted orchestrator without the step confirmation."""
 
 
 @pytest.fixture
@@ -1025,7 +1027,7 @@ def test_the_hosted_agent_is_refused_only_the_steps_of_the_person(world: World, 
     client = agent.client(scene.hub)
     assert client.get("/v1/me/orchestrator").status_code == 200
     # the steps the hub still keeps for the person (ADR-4749 section 4)
-    refused(client.put("/v1/me/bundles/recovery", json={}, extensions=NOT_CONTRACT), 403, "forbidden")
+    refused(client.delete(APPROVAL_KEY), 403, "forbidden")
     # the laptop bridge: its own handler refuses an agent of a session, with its reason (ADR-904 section 4)
     switched = client.put("/v1/me/host", json={"enabled": True}, extensions=NOT_CONTRACT)
     refused(switched, 403, "forbidden", "personal_agent_only")
@@ -1121,7 +1123,7 @@ def test_the_hosted_agent_keeps_its_limit_after_a_newer_hosted_task(world: World
     assert rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator") == [(newer,)]
     assert rows(world.hub, "SELECT state FROM hub.session WHERE id = %s", scene.session) == [("stopping",)]
     assert agent_row(scene.hub, agent.agent_id)["state"] == "active"  # type: ignore[index]
-    refused(client.put("/v1/me/bundles/recovery", json={}, extensions=NOT_CONTRACT), 403, "forbidden")
+    refused(client.delete(APPROVAL_KEY), 403, "forbidden")
     # the old task's profile stays as it is: the person and the agent both get the lock
     for profile in ("development", None):
         answer = scene.user.browser.put(f"/v1/tasks/{scene.task}/agent-profile", json={"profile": profile})

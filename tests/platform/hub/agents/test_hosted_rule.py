@@ -201,7 +201,6 @@ def test_the_orchestrator_exceptions_are_pinned() -> None:
         ("DELETE", "/v1/me/approval-passkeys/{credential_id}"),
         ("POST", "/v1/workgroups/{wg}/deploy-targets"),
         ("POST", "/v1/deploy-targets/{id}/signatures"),
-        ("PUT", "/v1/me/bundles/{slot}"),
         ("POST", "/v1/orgs/{org}/person-acts"),
     }
     assert all(reason.strip() for reason in ORCHESTRATOR_EXCEPTIONS.values())

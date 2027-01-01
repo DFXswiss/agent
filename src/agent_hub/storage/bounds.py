@@ -1152,6 +1152,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per refused request of an agent on a step of the person, kept by decision (ADR-1750 gap G1, E-66)",
         ),
         "agent_proof": ("record", "one per act an agent proves with its own key, kept by decision (ADR-4880, E-66)"),
+        "agent_passkey": ("entity", "the passkeys of an agent itself, removed or ended with it (ADR-5003, E-66)"),
+        "agent_passkey_session": ("record", "one per sign-in of an agent with its own passkey (ADR-5003, E-66)"),
+        "bundle_stage": ("record", "one per key bundle an agent staged for a passkey of the person (ADR-5003, E-66)"),
         "orchestrator_claim": ("latest", "one per user: the claim on the passes of the user's orchestrators"),
         "orchestrator_lead": (
             "entity",

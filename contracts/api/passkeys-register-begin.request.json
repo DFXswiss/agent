@@ -19,7 +19,7 @@
     },
     {
       "type": "object",
-      "description": "additional passkey (signed, user)",
+      "description": "additional passkey of the person (signed by the browser session, user); an agent that sends it gets 400 ceremony_invalid",
       "properties": {
         "add": {
           "type": "boolean",
@@ -64,6 +64,20 @@
       "required": [
         "add",
         "assertion"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "a passkey of the agent itself (signed by the person's agent with full access, ADR-5003): it signs in that agent alone and ends with it; of a browser session 403 forbidden",
+      "properties": {
+        "add": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "required": [
+        "add"
       ],
       "additionalProperties": false
     }

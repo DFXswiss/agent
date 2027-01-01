@@ -8,6 +8,7 @@ the hub still keeps for the person are in `route_parity_kept.py`.
 
 from __future__ import annotations
 
+import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
@@ -16,6 +17,7 @@ from uuid import UUID
 
 from agent_core.signing import b64url_encode
 from agent_hub.crypto import agent as agent_format
+from agent_hub.crypto.bundle import passkey_slot, seal_bundle
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import LOG_POLICY
@@ -52,7 +54,13 @@ from tests.platform.hub.orgs.support import SESSION_VM_CPUS, Actor, new_id
 from tests.platform.hub.personacts.support import Acts, right
 from tests.platform.hub.release.canary_support import Release
 from tests.platform.hub.release.test_release_reviews import Page
-from tests.platform.hub.stepconfirm.test_step_confirmation import Person, victim
+from tests.platform.hub.stepconfirm.test_step_confirmation import (
+    Person,
+    approval_key_path,
+    required,
+    step_proof,
+    victim,
+)
 from tests.platform.hub.subscriptions import test_org_kas as org_kas_suite
 from tests.platform.hub.subscriptions import test_org_owned as org_owned_suite
 from tests.platform.hub.subscriptions import test_org_rotation_parts as rotation_suite
@@ -676,6 +684,47 @@ def agent_renewal(stage: Stage) -> None:
 def passkey_remove(stage: Stage) -> None:
     key = Person(stage.hub, stage.person.id, stage.person.browser)
     stage.actor.browser.delete(f"/v1/passkeys/{b64url_encode(key.credential_id)}")
+
+
+@case("writer", session_refused=True, apart=frozenset({"agent_passkey", "audit", "ceremony", "row_history"}))
+def passkey_add(stage: Stage) -> None:
+    """A passkey added. The person's gesture comes first and is audited; the agent's own signature is its request, and
+    the passkey becomes the agent's own (ADR-5003 section 8, `test_key_forms.py`)."""
+    client, key = stage.actor.browser, Person(stage.hub, stage.person.id, stage.person.browser)
+    asked = {"add": True} if stage.as_agent else {"add": True, "assertion": key.assertion()}
+    begun = client.post("/v1/passkeys/register/begin", json=asked).json()
+    made = key.authenticator.create(begun["options"])
+    client.post("/v1/passkeys/register/finish", json={"ceremony_id": begun["ceremony_id"], "credential": made})
+
+
+@case("writer", session_refused=True)
+def recovery_begin(stage: Stage) -> None:
+    """A new recovery code begun."""
+    stage.actor.browser.post("/v1/me/recovery/begin", json={})
+
+
+@case("writer", session_refused=True, apart=frozenset({"audit", "bundle_stage", "identity_bundle", "row_history"}))
+def bundle_replace(stage: Stage) -> None:
+    """The person's identity sealed for one of the person's passkeys: the person's client writes it, the agent's bundle
+    waits beside the stored one until that client proved it (ADR-5003 section 8, `test_key_forms.py`)."""
+    person = stage.person
+    slot = passkey_slot(Person(stage.hub, person.id, person.browser).credential_id)
+    sealed = seal_bundle(secrets.token_bytes(32), person.id, slot, person.identity)
+    stage.actor.browser.put(f"/v1/me/bundles/{slot}", json={"bundle_ct": sealed})
+
+
+@case("writer", session_refused=True, apart=frozenset({"row_history", "step_confirmation"}))
+def step_confirm(stage: Stage) -> None:
+    """A step the gate holds, confirmed and then taken: the person gives the passkey gesture for a request of the
+    agent, the agent the proof of its own key for its own request (ADR-5003 section 8, `test_agent_proof.py`)."""
+    asking = stage.agent.browser
+    key = Person(stage.hub, stage.person.id, stage.person.browser)
+    path = approval_key_path(stage.checkpoints, stage.person.id)
+    ident = required(asking.delete(path), proof=True)
+    answer = {"proof": step_proof(asking, ident)} if stage.as_agent else {"assertion": key.assertion()}
+    stage.actor.browser.post(f"/v1/me/step-confirmations/{ident}/confirm", json=answer)
+    taken = asking.delete(path)
+    assert taken.status_code == 200, taken.text
 
 
 @case("writer", session_refused=True)

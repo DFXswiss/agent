@@ -938,7 +938,11 @@ def list_agents(connection: Connection, user: UUID, now: datetime) -> list[dict[
 
 def listed(connection: Connection, rows: Sequence[Sequence[Any]], now: datetime) -> list[dict[str, Any]]:
     """The agents of rows of `LISTED_COLUMNS` as the list shows them (`list_agents`); one confirmed by another agent
-    names it and carries the chain of its certificate (`agents.lineage`)."""
+    names it and carries the chain of its certificate (`agents.lineage`), and each its own passkeys
+    (`agents.passkeys`), none once it is revoked."""
+    from agent_hub.agents import passkeys  # noqa: PLC0415 - the credentials of an agent reach this module again
+
+    credentials = passkeys.listed(connection, [row[0] for row in rows if row[1] == "active"])
     chained = lineage.chains(connection, [row[0] for row in rows if row[22] is not None])
     agents = []
     for row in rows:
@@ -966,6 +970,7 @@ def listed(connection: Connection, rows: Sequence[Sequence[Any]], now: datetime)
                 "renewal": _renewal_json(row[19], row[20], row[21]),
                 "confirmed_by": None if row[22] is None else str(row[22]),
                 "chain": chained.get(agent_id),
+                "passkeys": credentials.get(agent_id, []),
             }
         )
     return agents

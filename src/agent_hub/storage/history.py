@@ -876,6 +876,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "step_confirmation": (Kept(_user(), ("id",)),),
         # the agent's own proofs (ADR-4880, 20261231210000_agent_proof): signed, acted on or voided, never deleted
         "agent_proof": (Kept(_user(), ("id",)),),
+        # an agent's own passkey, its sessions and the key bundles it staged (20270101132200_agent_key_forms): removed,
+        # ended or closed, never deleted; the ciphertext of a bundle is no part of the history
+        "agent_passkey": (Kept(_user(), ("credential_id",), watched=("agent_id", "public_key", "removed_at")),),
+        "agent_passkey_session": (Kept(_user(), ("key_id",)),),
+        "bundle_stage": (Kept(_user(), ("id",), excluded=("ct",)),),
         # the orchestrators of a user (20261226100731_orchestrator_claim_and_leads): the claim, the leads and the
         # watched tasks end or change their holder, never deleted; the renewal of a claim alone keeps nothing
         "orchestrator_claim": (Kept(_user(), ("user_id",), bumped=("expires_at",)),),
