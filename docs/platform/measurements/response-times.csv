@@ -1633,6 +1633,8 @@ PUT /v1/vault/items/{id}/confirmations/{operation},2.5,2026-12-26T09:30:21.956Z,
 
 PUT /v1/vault/items/{id}/policy,2.6,2026-12-26T09:30:27.673Z,,500,
 
+POST /v1/vault/items/{id}/reveal,0,0,,500,
+
 POST /v1/vault/items/{id}/revoke,3.4,2026-12-26T11:06:54.386Z,,500,
 
 PUT /v1/vault/items/{id}/send,2.7,2026-12-26T09:30:22.340Z,,500,

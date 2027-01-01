@@ -1,10 +1,11 @@
 # ADR-5437: The organization's mail provider login for the agent with full access
 
-Status: Accepted (implements [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, steps D5 and D6, on the base of [ADR-4880](4880-a-full-access-agent-proves-an-act-with-its-own-key.md)); amends [ADR-418](418-subscription-mailboxes-from-kas.md), sections "The password and the reveal" and "Never to a session".
+Status: Accepted (implements [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, steps D5, D6 and D7, on the base of [ADR-4880](4880-a-full-access-agent-proves-an-act-with-its-own-key.md)); amends [ADR-418](418-subscription-mailboxes-from-kas.md), sections "The password and the reveal" and "Never to a session", and [ADR-101](101-agent-vault.md), decision 5.
 
 - [KONZEPT](../KONZEPT.md): [E-107](../KONZEPT.md#e-107), [E-72](../KONZEPT.md#e-72), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
 - Summary: An admin's agent with full access shows the password of the organization's mail provider login on the proof of its own key, and the admin's hosted orchestrator uses the login like the agent the admin connected.
+  A person's agent with full access gives out a value of the person's own vault on the proof of its own key.
   The agent of an ordinary session stays barred.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -52,14 +53,36 @@ Where the person's own request is the proof today, the agent proves the act with
    The command calls the mail provider from the computer the tool runs on, and a session's guest reaches the hub alone; no device reads the organization's login (ADR-418 as amended).
    This part of D6 stays listed in ADR-4749 section 4.
 
+### 4. Showing a value of the personal vault (D7)
+
+1. A person sees one value of an item of their own personal collection in the web view: the browser opens the item and shows one field on request, and the hub is not asked.
+   The agent tool gets the same act: `vault show --id --field [--output FILE]`.
+2. Nobody watches an agent, so the hub decides who is shown a value and keeps who was: the new route `POST /v1/vault/items/{id}/reveal` (`agent_hub.vault.reveal`) is asked before the tool gives anything out, with `{version, field}`: the version the tool opened and the name of the field, never its value.
+3. Only an item of the caller's own personal collection is known there; every other item, also one the caller reads in a workgroup's or an organization's collection, is `404 not_found`, as the web view shows no value of those.
+   Another version than the stored one is `409 version_conflict`.
+4. The person's own identity is answered `{}` and nothing is recorded, as in the web view.
+5. An agent is answered `{"proof": …}`: the statement of `agent_hub.agents.proof.issue` for the act `vault_reveal`, whose target is the item's ID and whose content is the SHA-256 of the canonical `{field, item_id, version}`.
+   It signs the statement with its own key and sends the request again with `proof: {proof_id, signature}`; the hub verifies it for exactly this item, version and field, uses it up and answers `{}`.
+6. The act is attributed by the rows of the proof: the audit rows `agent.proof` (`issued`, `signed`, `acted`) name the agent, the person and the act, the row of `hub.agent_proof` the item, and the person is told with the notification `agent_act`, which names the item, after the commit.
+   No audit action is added, and no row names a value.
+7. Who passes is decided as in section 1, point 5: only the person's active agent with full access; the agent of an ordinary session and an agent without full access are `403 forbidden` `human_only`, a revoked agent `401 key_revoked`, another person's agent `404 not_found`.
+8. The tool opens the item, asks the hub, and gives the value out only after the hub answered: in the command's answer on standard output, or with `--output` as the whole content of that file (mode 0600) and then not in the answer.
+   It signs a statement only when it names exactly the act, the item, the version, the field, this agent and its person (`agent_platform.ownproof`).
+   No request, error, log line or command argument carries a value.
+9. In a session the tool sends the request and the hub decides, as in section 2, point 5; `--output` takes only a file staged for the call, like every option that writes a path.
+
 ## What does not change
 
-- No plain value reaches the hub: the client opens the record itself, and no audit row, notification or log line holds the password.
-- No switch is added; the routes stay behind the existing switches `org_kas` and `org_subscriptions`.
+- No plain value reaches the hub: the client opens the record itself, and no audit row, notification or log line holds the password or a value of the vault.
+- A session still uses an item through the platform tools without seeing it (ADR-101 decisions 2 to 4); the items of a workgroup's and an organization's collection are shown to nobody, as before.
+- No switch is added; the routes of the login stay behind the existing switches `org_kas` and `org_subscriptions`.
 - What a provider demands of a human stays as ADR-4749 section 6 says.
 
 ## Tests
 
 - `tests/platform/hub/subscriptions/test_org_kas_full_access.py`: the agent with full access from the statement to the recorded reveal, the hosted orchestrator on every route, and those who do not pass: the agent of an ordinary session, another person's agent, an agent of a member that is no admin, a revoked agent, a replayed or altered proof.
 - `tests/platform/tool/test_org_kas.py`: the command signs and prints, signs no other statement, and refuses nothing in a session by itself.
-- The parity guard plays `organization_login_shown`, `organization_login` and `organization_key_with_login` as open steps (`tests/platform/hub/agents/route_parity_cases.py`).
+- `tests/platform/hub/vault/test_vault_reveal.py`: the agent with full access and the hosted orchestrator from the statement to the answer that lets the value out, the person, and those who do not pass: the agent of an ordinary session, another person's agent, a revoked agent, a replayed or altered proof, a proof for another item, version or field.
+- `tests/platform/tool/test_vault_show.py`: the command gives the value out in its answer or in a file alone, signs no other statement, and gives out nothing the hub refused.
+- `tests/platform/tool/realhub/test_vault_show_realhub.py`: the agent a person connected, from `vault add` to `vault show` against the served hub, and another person's agent and a revoked agent that get nothing.
+- The parity guard plays `organization_login_shown`, `organization_login`, `organization_key_with_login` and `vault_value_shown` as open steps (`tests/platform/hub/agents/route_parity_cases.py`).

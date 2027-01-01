@@ -394,9 +394,9 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `vault rotate --id --merge --expires`
   - State: done
 - Action: vault-reveal
-  - Screen: settings/vault ("Show a value": one value of an item of the own personal collection, on request, until hidden, never stored)
-  - Command: (defect to be opened, group D, ADR-4749 D7: the tool gives out no value of an item yet; an agent uses an item through the platform tools without seeing it)
-  - State: n/a
+  - Screen: settings/vault ("Show a value": one value of an item of the own personal collection, on request, until hidden, never stored; the tool asks the hub first, `POST /v1/vault/items/{id}/reveal` without the value, and the person's agent with full access proves the act with its own key, ADR-4749 D7 - never the agent of an ordinary session, `human_only`)
+  - Command: `vault show --id --field --output`
+  - State: done
 - Action: vault-revoke
   - Screen: settings/vault (revoke an item, apart and asked once: no session or device uses it again)
   - Command: `vault revoke --id`
@@ -1805,6 +1805,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: vault-policy
 - Route: `POST /v1/vault/items/{id}/revoke`
   - Actions: vault-revoke
+- Route: `POST /v1/vault/items/{id}/reveal`
+  - Actions: vault-reveal
 - Route: `PUT /v1/vault/items/{id}/vm`
   - Actions: vault-vm
 - Route: `PUT /v1/vault/items/{id}/vm/sessions/{session}`

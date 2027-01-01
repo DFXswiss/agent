@@ -18,7 +18,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from copy import copy
 from datetime import UTC, datetime, timedelta
-from functools import partial
+from functools import cached_property, partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -130,10 +130,6 @@ class Hub:
         """The order of the takeover's steps: `provider` (a password set), `store`, `check` (a device request)."""
         self.calls: list[tuple[str, str, str]] = []
         self.refuse_reveal = False
-        self.proofs: dict[str, bytes] = {}
-        """The open proofs of a reveal by an agent: the challenge of each (`_asked`, `_proven`)."""
-        self.asks: Json = {}
-        """What a hub that asks an agent for another act changes of its statement (`_statement`)."""
         self.conflicts = 0
         """Moves refused as `version_conflict` before one is taken."""
         self.put_conflicts = 0
@@ -158,6 +154,16 @@ class Hub:
         """The organization's company GitHub records (`PUT /v1/github-identities/{id}` with `key`)."""
         self.unchecked: list[str] | None = None
         """The subscriptions the list names in `unchecked`; None: the answer of an older hub."""
+
+    @cached_property
+    def asks(self) -> Json:
+        """What a hub that asks an agent for another act changes of its statement (`_statement`); a test sets it."""
+        return {}
+
+    @cached_property
+    def proofs(self) -> dict[str, bytes]:
+        """The open proofs of a reveal by an agent: the challenge of each (`_asked`, `_proven`)."""
+        return {}
 
     @property
     def epoch(self) -> int:
@@ -340,7 +346,7 @@ class Hub:
         self.org_record = None
         return {}
 
-    def _kas(self, caller: Person, method: str, part: str, body: Any) -> Json:  # noqa: PLR0912 - one per route
+    def _kas(self, caller: Person, method: str, part: str, body: Any) -> Json:
         stored = self.org_record
         version = 0 if stored is None else int(stored["header"]["version"])
         if (method, part) == ("GET", ""):
@@ -354,17 +360,28 @@ class Hub:
         if method == "DELETE":
             return self._delete(caller, part)
         if (method, part) == ("POST", "/reveal"):
-            if self.refuse_reveal:
-                raise refused("forbidden", reason="human_only")
-            if stored is None:
-                raise refused("not_found")
-            # the record the client opened, by ID and version (`orgkas.reveal` of the hub)
-            if (body["record_id"], body["version"]) != (stored["header"]["id"], version):
-                raise refused("version_conflict", expected=version)
-            if caller.identity is None and not self._proven(caller, body):
-                return {"proof": self._asked(caller, body)}
-            self.reveals.append((caller.label, body["version"]))
-            return {}
+            return self._reveal(caller, body)
+        return self._kas_write(caller, method, part, body)
+
+    def _reveal(self, caller: Person, body: Any) -> Json:
+        """`POST .../kas/reveal`: the record the client opened, by ID and version; an agent with its own identity is
+        answered the statement first and is recorded with its signature of it (`orgkas.reveal` of the hub)."""
+        stored = self.org_record
+        if self.refuse_reveal:
+            raise refused("forbidden", reason="human_only")
+        if stored is None:
+            raise refused("not_found")
+        version = int(stored["header"]["version"])
+        if (body["record_id"], body["version"]) != (stored["header"]["id"], version):
+            raise refused("version_conflict", expected=version)
+        if caller.identity is None and not self._proven(caller, body):
+            return {"proof": self._asked(caller, body)}
+        self.reveals.append((caller.label, body["version"]))
+        return {}
+
+    def _kas_write(self, caller: Person, method: str, part: str, body: Any) -> Json:
+        stored = self.org_record
+        version = 0 if stored is None else int(stored["header"]["version"])
         steps, self.before_write = self.before_write, []
         for step in steps:
             step()
@@ -616,9 +633,7 @@ def test_a_second_admin_who_did_not_store_it_shows_and_reveals_it(hub: Hub, capl
     assert gone.value.fields["reason"] == "org_kas_missing"
 
 
-def test_an_agent_with_its_own_identity_reveals_it_on_its_own_proof(
-    hub: Hub, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_an_agent_with_its_own_identity_reveals_it_on_its_own_proof(hub: Hub, caplog: pytest.LogCaptureFixture) -> None:
     """ADR-4749 D5: the person's agent is answered the statement, signs it with its own key and is shown the password
     only after the request with that proof recorded the reveal; the password is in the command's answer alone."""
     caplog.set_level(logging.DEBUG)

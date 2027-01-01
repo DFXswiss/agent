@@ -247,10 +247,6 @@ The working rules on who merges into `main` without an order stay as they are (s
   Blocks: the option `--from-kas` of `subscriptions mailbox` in a session. The command calls the mail provider from the computer the tool runs on, and a session's guest reaches the hub alone.
   Everything else of D6 and all of D5 is opened by [ADR-5437](5437-the-mail-provider-login-for-the-agent-with-full-access.md).
   Set by: [ADR-418](418-subscription-mailboxes-from-kas.md), "Never to a session"; ADR-1750 names it as open.
-- **D7, showing a value of the personal vault.**
-  Place: the row `vault-reveal` of the [parity matrix](../agent-parity.md).
-  Blocks: the tool never gives out a value of an item.
-  Set by: [ADR-101](101-agent-vault.md) decision 5.
 - **D8, the terminal of a session.**
   Place: the row `session-terminal`.
   Blocks: the row offers no action, although the commands of the group `window` reach a terminal.

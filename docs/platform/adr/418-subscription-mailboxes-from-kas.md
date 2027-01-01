@@ -52,7 +52,7 @@ Builds on [ADR-100](100-parallel-subscription-logins.md) §1 (an own mailbox per
 
 ### 2. `subscriptions mailbox --from-kas`
 
-- Only the user's own identity runs it (`account.user_identity_only`, reason `owner_only`): it replaces passwords at the provider.
+- The user's own identity runs it, and the user's agent with full access (ADR-5437): it replaces passwords at the provider.
 - Targets: `--id <subscription_id>` or `--all-missing` (every further subscription); a candidate is a further
   subscription that opens, has an address to sign in with and no own mailbox.
   Every other one is `unchanged` with its
@@ -204,7 +204,7 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 ### The password and the reveal
 
 - An admin must be able to sign in to the provider's web panel, so reading includes the password.
-- It is shown only on an explicit command or click of the person's own identity: `agent-platform credentials reveal-kas` (the tool refuses an agent with its own identity, `owner_only`, and a session refuses the command) or the web's "Show password" (German "Passwort anzeigen"; "Hide password" hides it again), the hook `useReveal` of `web/src/ui/hooks/useReveal.ts`, which the vault's values share.
+- It is shown only on an explicit command or click of the person's own identity: `agent-platform credentials reveal-kas` (the person's agent with full access proves the act with its own key, ADR-5437; the agent of an ordinary session is refused, `human_only`) or the web's "Show password" (German "Passwort anzeigen"; "Hide password" hides it again), the hook `useReveal` of `web/src/ui/hooks/useReveal.ts`, which the vault's values share.
 - The client opens the record itself and first reports the reveal to the hub (`POST /v1/orgs/{org}/kas/reveal` with the ID and version of the record it opened; another record or version than the stored one is `409 version_conflict`, nothing audited).
   The hub answers the `404` rule first (an unknown or malformed organization, anybody who is no active admin of it, also an agent of such a person).
   Then it admits only the person's own identity (`403 forbidden`, reason `human_only`, for an agent of an active admin with its own identity or one paired to a session) and writes the audit row `credential.reveal` without the value; the client shows the password only after that answered.

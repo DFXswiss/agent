@@ -65,7 +65,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, TypeVar, cast
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -85,7 +85,6 @@ from agent_hub.orgs import rights
 from agent_hub.wraps.rules import cred_epoch
 
 Connection = psycopg.Connection[Any]
-Result = TypeVar("Result")
 KIND = records.KAS
 REVEAL = "kas_reveal"
 """The act an agent with full access proves with its own key before its client shows the password (`reveal`)."""
@@ -151,7 +150,7 @@ def admit(connection: Connection, *, org: UUID, user: UUID, caller: Principal | 
         raise _refused()
 
 
-def own_proof(work: Callable[[], Result]) -> Result:
+def own_proof[Result](work: Callable[[], Result]) -> Result:
     """`work`, a step of `agent_hub.agents.fullaccess` or `agent_hub.agents.proof`, with the refusal of this module:
     an agent that has no full access gets the `403 forbidden` `human_only` it got before; `401 key_revoked` and the
     refusals of a proof stay as they are."""

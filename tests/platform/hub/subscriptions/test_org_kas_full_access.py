@@ -255,7 +255,6 @@ def test_nobody_but_the_agent_with_full_access_of_an_admin_shows_the_password(de
 
 def test_a_revoked_agent_shows_nothing_also_with_a_statement_it_got_before(desk: Any) -> None:
     studio = Studio(desk)
-    admin = studio.scene.admin
     _first_key(studio)
     record_id = _stored(studio)
     agent = admin_agent(desk).actor
