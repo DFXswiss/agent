@@ -4,7 +4,9 @@ what an event notes, one decision per task and pass, the reads and locks of a st
 from __future__ import annotations
 
 import math
+import threading
 from collections import Counter
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -398,6 +400,38 @@ def test_at_the_bound_no_note_put_back_drops_a_fresh_one(monkeypatch: pytest.Mon
     note(third)
     note(fourth)
     assert kept.take()[queue] == [second, third, fourth]
+
+
+class _Overtaken:
+    """A lock whose first taker is overtaken: `meanwhile` runs whole, under the same lock, before it gets the lock."""
+
+    def __init__(self, meanwhile: Callable[[], None]) -> None:
+        self._lock = threading.Lock()
+        self._meanwhile = [meanwhile]
+
+    def __enter__(self) -> None:
+        while self._meanwhile:
+            self._meanwhile.pop()()
+        self._lock.acquire()
+
+    def __exit__(self, *_raised: object) -> None:
+        self._lock.release()
+
+
+@pytest.mark.parametrize("queue", [0, 1], ids=["pull requests", "tasks"])
+def test_a_note_made_while_others_are_put_back_is_not_lost(queue: int) -> None:
+    """Review 2 of #4822: a pass puts its notes back between the begin of a new note and its lock. Red before: the new
+    note went into the dictionary `back` had just replaced, and its task waited for the sweep."""
+    kept = noted.Noted()
+    ids = [UUID(int=number) for number in (1, 2)]
+    items: list[Any] = [(found, 7) for found in ids] if queue == 0 else [*ids]
+    note = cast(Any, (kept.pull, kept.task)[queue])
+    older, newer = items
+    note(older)
+    taken = kept.take()
+    kept._lock = cast(Any, _Overtaken(lambda: kept.back(*taken)))
+    assert note(newer)  # still the first note since the pass: it wakes the job
+    assert kept.take()[queue] == [older, newer]
 
 
 def test_every_task_of_a_pass_is_decided_at_its_own_time(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
