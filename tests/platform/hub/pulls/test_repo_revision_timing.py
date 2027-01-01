@@ -260,7 +260,7 @@ def _writes(
     stored = owner.execute(REVISION, (repo,)).fetchone()
     assert found is not None
     assert stored is not None
-    assert found[-1] == stored[0]
+    assert found[decide.repo_revision_at(False)] == stored[0]  # where the job itself reads it
     return times
 
 

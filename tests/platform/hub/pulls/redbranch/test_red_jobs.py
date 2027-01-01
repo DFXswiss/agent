@@ -104,9 +104,9 @@ def test_a_push_and_a_result_of_a_listed_branch_name_its_repository(world: World
     named: list[tuple[UUID, ...]] = []
     real = handoff.Reads.__init__
 
-    def kept(self: Any, reads: Any = (), frames: Any = None, unread: Any = (), branches: Any = (), **more: Any) -> None:
-        named.append(tuple(branches))
-        real(self, reads, frames, unread, branches, **more)
+    def kept(self: Any, *args: Any, **more: Any) -> None:
+        real(self, *args, **more)
+        named.append(self.branches)  # what the hand-off carries, whatever else the constructor takes
 
     monkeypatch.setattr(handoff.Reads, "__init__", kept)
     world.push("a")
