@@ -3024,14 +3024,19 @@ An adoption is registered
 operation at the earliest: the hub keeps the first link of a tag, and only the registering session may seal its body
 again, so an adopter of the same task that registered first would keep a late creator's registration from counting;
 waiting lets the creation's link arrive first, and the adopter's registration then finds it and is settled.
-The involvement row of the adoption goes out at once and makes no link (`agent_hub.contexts.involvement.LINKING`), so
-it never takes that place either, whatever session, task or epoch the creator registers from.
+The involvement row of the adoption goes out at once, and the hub links the task with it, sealed as adopted
+(`agent_hub.contexts.involvement.LINKING`), so the clearing of its "No PR" mark, its attention record ("waiting for the
+merge") and its conflict watch wait for nothing.
+The place of that link stays the creator's: the creator's `created` row takes it over in the same transaction, from
+whatever session or task (`agent_hub.contexts.store.take_adopted`), and under another epoch the creator has a link of
+its own.
+A link of the creator the hub refused while the adoption of another task held the place is sent once more after that
+row (`contexts.involvement._registered`).
 A creator's
 registration that comes later than that bound comes too late for the controller as well (it has refused the pull
 request by then).
-The consequence for an adopted pull request: the task's link, the clearing of its "No PR" mark, its
-attention record ("waiting for the merge") and its HOT-53 outcomes come up to 30 minutes after the operation instead of
-within seconds; a created pull request is registered at once as before.
+The consequence for an adopted pull request: the device's own registration and with it its HOT-53 outcomes come up to
+30 minutes after the operation instead of within seconds; a created pull request is registered at once as before.
 Links
 registered before this change were sealed as created: the runner registers its
 adopted links once more after the update (migration `0070_adopted_pr_links`), the hub replaces the body of such a
