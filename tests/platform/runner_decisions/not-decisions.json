@@ -227,9 +227,6 @@
       "CORE_WAIT_S": "transport",
       "SOON_S": "transport"
     },
-    "agent_runner.contexts.rest": {
-      "PAUSE_S": "transport"
-    },
     "agent_runner.crypto.centralsecrets.buildrule": {
       "TIMEOUT_DEFAULT": "format",
       "TIMEOUT_RANGE": "format"
@@ -590,7 +587,6 @@
       "POLL_OPTIONS_MAX": "format"
     },
     "agent_runner.terminal.requests": {
-      "CONFIRM_SECONDS": "transport",
       "POLL_SECONDS": "transport"
     },
     "agent_runner.vaultuse.telegram": {

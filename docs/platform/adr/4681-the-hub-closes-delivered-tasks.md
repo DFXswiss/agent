@@ -201,10 +201,15 @@ The first of these that holds keeps the task open and is the reason of its recor
   So clean reports that wait in the outbox of the device, a short terminal and a restart of the runner close nothing.
   A time limit for the hold was not chosen, since a person may think longer than any limit.
 - The device grants the terminal only once the hub holds the task: it joins the tunnel first, and the hub's answer names the stored number (header `Agent-Terminal-Held`).
-  A hub that does not answer so may still keep `git` from before the runner was updated, which closes the task while the person types.
-  The device then reports the terminal at once, waits until the hub acknowledged it, and reads in the device state that the session still runs and its task is open, all within 20 seconds.
-  Without that proof, or when the hub cannot be reached, nobody gets the terminal: the window names the reason (`upstream_unreachable`) and tries again by itself.
-  A hub with `contexts.api` below 3 closes no task on a report, so there the terminal is granted without a proof; refusing it would lock everybody out until the hub is updated.
+  Without that answer nobody gets the terminal: the hub is of an older release (`flow_unavailable`), or it cannot be reached (`upstream_unreachable`).
+  The window names the reason and tries again by itself.
+- Nothing else counts as the proof, since each other sign can be there while the hold is not:
+  - a hub with `contexts.api` 4 from before this header stores the number, but forgets a session that never worked as soon as a report covers its terminal;
+  - an acknowledged report may have been rejected, because the outbox of the device moves on behind a rejected item as well;
+  - an open task in the device state is open only at that moment.
+- A hub that closes no task by itself (`contexts.api` below 3) is refused like every older one.
+  The device cannot tell it apart safely: the number it read may be old, and a hub updated later knows nothing of the terminal and would leave out a session that never worked, with the files the person left.
+- The release brings the hub before the runners, so the refusal appears only beside a hub that was set back, and ends with its update.
 - A stored hold changes what the record says, so the join announces it (`terminal.held`) and the record and its frame follow after the commit, outside the request ([ADR-4783](4783-a-task-says-why-it-stands-still.md) section 6).
   The report that ends the hold derives the record itself.
 - Git holds a file only with its content, its execute bit and its type: a tracked file whose execute bit changed, or that became a link, is unsaved like one whose content changed (`files_unsaved`).

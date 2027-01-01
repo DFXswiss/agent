@@ -1109,6 +1109,26 @@ def test_a_terminal_on_a_session_that_never_worked_holds_the_task_until_its_file
         assert _unsaved(ops, task) == word, (workspace, terminal, attaches)
 
 
+def test_the_hub_before_the_held_header_forgets_a_terminal_it_stored(ops: Ops, owner: psycopg.Connection[Any]) -> None:
+    """Why the device grants no terminal at a hub that stores the number without saying that it holds the task
+    (`agent_runner.terminal.requests.HELD_HEADER`): its rule dropped a session that never worked as soon as a report
+    covered the terminal, while the person still typed. The rule of today keeps it."""
+    unreported(owner)
+    task, session = _asked(ops)
+    _turn(ops, session)
+    assert reported(ops, session) == "ok"
+    newest = _never_worked(ops, task, session)
+    _joined(ops, newest, 1)
+    assert reported(ops, newest, "unknown", terminal=True, attaches=1) == "ok"
+    today = pending.unsaved_sql("t.id")
+    head, cut, tail = today.partition(" OR (pu.terminal_attaches IS NOT NULL")
+    _, end, order = tail.partition(" IS NOT TRUE)")
+    assert cut and end
+    before = f"{head} OR pu.terminal_attaches > COALESCE(pu.rest_attaches, 0){order}"
+    words = [ops.desk.rows(f"SELECT {rule} FROM hub.task t WHERE t.id = %s", task) for rule in (before, today)]
+    assert words == [[(None,)], [("terminal_open",)]]
+
+
 def test_a_clean_session_that_never_worked_hides_no_files_of_an_earlier_one(
     ops: Ops, owner: psycopg.Connection[Any]
 ) -> None:

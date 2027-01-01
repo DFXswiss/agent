@@ -53,6 +53,12 @@ def paired(session: str = SESSION, access: str = "write") -> str:
     return json.dumps({"type": "paired", "session": session, "access": access})
 
 
+def answers(socket: ProgramSocket, held: str | None) -> None:
+    """The hub's answer to the join of `socket`, which names `held` as the terminal it holds the task for."""
+    headers = {} if held is None else {terminal.HELD_HEADER: held}
+    socket.response = SimpleNamespace(headers=headers)  # type: ignore[attr-defined]
+
+
 @dataclass
 class Wire:
     """The hub's relay between the device end and a client end whose pairing message `text` names."""
@@ -80,6 +86,8 @@ class Wire:
         @contextlib.asynccontextmanager
         async def opened(url: str, headers: Mapping[str, str]) -> AsyncIterator[ProgramSocket]:
             socket, task = self.end(DEVICE, url.rsplit("/", 1)[1])
+            named = headers.get(terminal.ATTACH_HEADER)
+            answers(socket, None if named is None else named.partition(":")[2])
             try:
                 yield socket
             finally:
@@ -177,12 +185,8 @@ def options(wire: Wire, **changes: Any) -> terminal.TerminalOptions:
     async def hold(_context: Any, _session: str) -> int | None:
         return 1
 
-    async def confirm(_context: Any, _session: str, _seconds: float) -> bool:
-        return True
-
     values: dict[str, Any] = {
         "hold": hold,
-        "confirm": confirm,
         "pair_wait": 5.0,
         "connect": wire.connector(),
         "readable": may_read,
@@ -262,23 +266,22 @@ def test_a_terminal_is_counted_before_it_is_granted_and_named_to_the_hub(number:
     """ADR-4681 section 8: nobody gets the key of a tunnel before the device's store counts the terminal, and the hub
     learns its number with the join, before it pairs anybody; a session without reports of its rest names none."""
     flow = Flow(dict(BODY))
-    joined: list[Mapping[str, str]] = []
+    seen: list[Mapping[str, str]] = []
 
     async def hold(_context: Any, session: str) -> int | None:
         assert (session, flow.responses) == (SESSION, [])
         assert SESSION in attached.sessions()
         return number
 
-    @contextlib.asynccontextmanager
-    async def closing(url: str, headers: Mapping[str, str]) -> AsyncIterator[Any]:
-        joined.append(headers)
-        program: asyncio.Queue[Any] = asyncio.Queue()
-        program.put_nowait(CLOSED)
-        yield ProgramSocket(program, asyncio.Queue())
+    connector = joined(None if number is None else str(number))
 
-    flow.context.terminal_options = options(Wire(), hold=hold, connect=closing)
+    def connect(url: str, headers: Mapping[str, str]) -> Any:
+        seen.append(headers)
+        return connector(url, headers)
+
+    flow.context.terminal_options = options(Wire(), hold=hold, connect=connect)
     asyncio.run(terminal.terminal_attach(flow))  # type: ignore[arg-type]
-    assert [headers.get(terminal.ATTACH_HEADER) for headers in joined] == [named]
+    assert [headers.get(terminal.ATTACH_HEADER) for headers in seen] == [named]
     assert [body["step"] for body, _final in flow.responses] == ["terminal", "done"]
 
 
@@ -290,45 +293,34 @@ def joined(held: str | None) -> Any:
         program: asyncio.Queue[Any] = asyncio.Queue()
         program.put_nowait(CLOSED)
         socket = ProgramSocket(program, asyncio.Queue())
-        answer = {} if held is None else {terminal.HELD_HEADER: held}
-        socket.response = SimpleNamespace(headers=answer)  # type: ignore[attr-defined]
+        answers(socket, held)
         yield socket
 
     return opened
 
 
 @pytest.mark.parametrize(
-    ("held", "asked", "proof", "steps"),
+    ("held", "granted"),
     [
-        ("7", False, False, ["terminal", "done"]),  # the hub said it: nothing else is asked
-        (None, True, True, ["terminal", "done"]),  # an older hub, which proved it
-        (None, True, False, ["failed"]),
-        ("6", True, False, ["failed"]),  # the hold of another terminal proves nothing for this one
+        ("7", True),
+        (None, False),  # a hub of an older release, whatever it stored
+        ("6", False),  # the hold of another terminal proves nothing for this one
     ],
 )
-def test_nobody_gets_a_terminal_before_the_hub_holds_the_task(
-    held: str | None, asked: bool, proof: bool, steps: list[str]
-) -> None:
-    """ADR-4681 section 8. Red before: a hub that ignores the header of the join may still keep a clean report of
-    before, and it closed the task while the person typed."""
+def test_nobody_gets_a_terminal_before_the_hub_holds_the_task(held: str | None, granted: bool) -> None:
+    """ADR-4681 section 8. Red before: at a hub that did not say that it holds the task the device took weaker signs
+    for the proof, and the task closed while the person typed."""
     flow = Flow(dict(BODY))
-    questions: list[tuple[str, float]] = []
 
     async def hold(_context: Any, _session: str) -> int | None:
         return 7
 
-    async def confirm(_context: Any, session: str, seconds: float) -> bool:
-        assert flow.responses == []  # nobody has the key of the tunnel yet
-        assert SESSION in attached.sessions()
-        questions.append((session, seconds))
-        return proof
-
-    flow.context.terminal_options = options(Wire(), hold=hold, confirm=confirm, connect=joined(held))
+    flow.context.terminal_options = options(Wire(), hold=hold, connect=joined(held))
     asyncio.run(terminal.terminal_attach(flow))  # type: ignore[arg-type]
-    assert questions == ([(SESSION, terminal.CONFIRM_SECONDS)] if asked else [])
-    assert [body["step"] for body, _final in flow.responses] == steps
-    if steps == ["failed"]:
-        assert flow.responses == [({"step": "failed", "code": "upstream_unreachable"}, True)]
+    if granted:
+        assert [body["step"] for body, _final in flow.responses] == ["terminal", "done"]
+    else:
+        assert flow.responses == [({"step": "failed", "code": "flow_unavailable"}, True)]
         assert "start_failed reason=unheld" in flow.log()
 
 
@@ -349,12 +341,7 @@ def test_a_hub_out_of_reach_is_named_to_the_window() -> None:
 
 def test_the_window_waits_longer_than_every_wait_of_the_device() -> None:
     """Else the person would see a mere timeout instead of the reason."""
-    waits = terminal.WAKE_SECONDS + terminal.HOST_KEY_SECONDS + OPEN_TIMEOUT_S + terminal.CONFIRM_SECONDS
-    assert waits < WAIT_S
-
-
-def test_without_the_context_area_nothing_is_proven() -> None:
-    assert asyncio.run(terminal.confirm(SimpleNamespace(), SESSION, 1.0)) is False
+    assert terminal.WAKE_SECONDS + terminal.HOST_KEY_SECONDS + OPEN_TIMEOUT_S < WAIT_S
 
 
 def test_no_terminal_is_granted_when_it_cannot_be_counted() -> None:

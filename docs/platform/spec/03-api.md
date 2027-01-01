@@ -6974,7 +6974,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
   - Request → Response: the device's end of a terminal tunnel (ADR-544, §4.10): `{"type":"paired","session","access"}` once the person's client joined (the session the client named and the access the hub granted; the device refuses another session than its request's), then binary records relayed unchanged
     The header `Agent-Terminal-Attach: <session>:<number>` names the main session and the number of its terminal (ADR-4681 section 8): the hub stores it before it pairs anybody, and closes the task by itself only after a `session.rest` whose `attaches` is at least that number.
     A session that is not a main session of this device, a closed task or a malformed header refuses the join; an older runner sends none.
-    The answer to the upgrade names the stored number in the header `Agent-Terminal-Held`; the device grants the terminal only after it or another proof that the task is held (05-runner.md).
+    The answer to the upgrade names the stored number in the header `Agent-Terminal-Held`; the device grants the terminal of a main session only after it (05-runner.md).
 - Endpoint: `GET /v1/device/workgroups/{wg}/tasks`
   - Right: device:wg
   - Request → Response: `?state=&before=&limit=` → task metadata as `GET /v1/workgroups/{wg}/tasks`

@@ -22,12 +22,11 @@ tool made for this one connection.
 3. The device joins the tunnel at the hub (`GET /v1/device/terminal/{request}`, signed like the device WebSocket) and
    waits up to `pair_wait` for the window. The header `ATTACH_HEADER` names the session and the number of this terminal:
    the hub holds the session's task open from then on, before it pairs anybody, until a report of the session at rest
-   names that number. Its answer to the join names the number too (`HELD_HEADER`): the task is held. An older hub
-   ignores the header, and may still keep a report from before that says the files are safe; then the device reports
-   the terminal and waits at most `confirm_wait` for the proof (`contexts.rest.confirmed`). Only then is the answer of
-   step 2 sent, and the window can join. Without a proof, or when the hub cannot be reached, it is `failed`
-   `upstream_unreachable`: nobody types into a session whose task may close, and the window names the reason and asks
-   again. A hub that closes no task on a report has nothing to prove.
+   names that number. Its answer to the join names the number too (`HELD_HEADER`): the task is held. Only then is the
+   answer of step 2 sent, and the window can join. Without that header it is `failed` `flow_unavailable`, whatever else
+   the device knows: the hub is of an older release, which may close the task while the person types, or is updated
+   while the terminal is open and then knows nothing of it. A hub that cannot be reached is `upstream_unreachable`. The
+   window names the reason and asks again. The release brings the hub before the runners, so this is rare and short.
    The hub pairs it only after its own check of the person's right on the session's task and names both in its first
    message, `{"type":"paired","session","access"}`: `write` for a person who may write the task, else `read`. A message
    of another session, or no or a broken message, ends the connection (`refused`); nothing is started in the VM before
@@ -76,7 +75,6 @@ from websockets.exceptions import WebSocketException
 
 from agent_guest.attach import ACCESS, KEY_RE
 from agent_runner import spawner
-from agent_runner.contexts import rest
 from agent_runner.contexts import store as context_store
 from agent_runner.contexts.env import existing as contexts_of
 from agent_runner.crypto import attachment as crypto_attachment
@@ -119,9 +117,6 @@ GUEST = guest_features.Change("ADR-544")
 PROGRAM_GUEST = guest_features.Change("SECOND-PROGRAM-TERMINAL")
 """The guest change that gives a session of the second agent program its pane (ADR-544, "Both agent programs")."""
 HOST_KEY_SECONDS = 20.0
-CONFIRM_SECONDS = 20.0
-"""How long the hub may take to prove that it holds the task (module docstring, 3). With the waits before it this stays
-below the wait of the agent tool (`agent_platform.terminal.WAIT_S`), so the window learns the reason (a test)."""
 END_WAIT = 5.0
 CLOSED = {"local_closed": "closed", "peer_closed": "closed", "socket_closed": "closed"}
 """Why `splice` ended, as the final response names it."""
@@ -130,7 +125,6 @@ Locate = Callable[[Any, str], Awaitable[tuple[str, str | None] | None]]
 Wake = Callable[[Any, str], Awaitable[object]]
 Readable = Callable[[Any, str, str], Awaitable[bool]]
 Hold = Callable[[Any, str], Awaitable[int | None]]
-Confirm = Callable[[Any, str, float], Awaitable[bool]]
 Shell = Callable[[Any, str, Sequence[str], float], Awaitable[tuple[int, bytes]]]
 Spawn = Callable[[Any, str, Sequence[str]], Awaitable[Any]]
 Place = Callable[[Any, str, str, Sequence[Mapping[str, Any]]], Awaitable[list[str]]]
@@ -192,13 +186,6 @@ async def hold(context: Any, session_id: str) -> int | None:
     (`contexts.store.terminal_attached`); its number, None for a session that is never reported at rest."""
     async with context.pool.connection() as conn, conn.transaction():
         return await context_store.terminal_attached(conn, session_id)
-
-
-async def confirm(context: Any, session_id: str, seconds: float) -> bool:
-    """Whether the hub proved within `seconds` that it holds the session's task, when its answer to the join did not
-    say so (`contexts.rest.confirmed`)."""
-    found = contexts_of(context)
-    return found is not None and await rest.confirmed(found, session_id, seconds=seconds)
 
 
 async def wake(context: Any, session_id: str) -> object:
@@ -299,8 +286,6 @@ class TerminalOptions:
     wake: Wake = wake
     readable: Readable = readable
     hold: Hold = hold
-    confirm: Confirm = confirm
-    confirm_wait: float = CONFIRM_SECONDS
     shell: Shell = vm_shell
     spawn: Spawn = vm_spawn
     place: Place = place
@@ -376,9 +361,7 @@ async def serve(
     try:
         async with opts.connect(client.origin.ws_base_url + path, headers) as raw:
             if number is not None and _held(raw) != str(number):
-                _line(flow, "confirming")
-                if not await opts.confirm(flow.context, session, opts.confirm_wait):
-                    return "unheld"
+                return "unheld"
             if grant is not None:
                 await grant()
             socket = WsSocket(raw)
@@ -538,9 +521,9 @@ async def _attach(flow: Flow, session: str, public_key: str, opts: TerminalOptio
 
     reason = await serve(flow, session, vm, public_key=public_key, key=key, opts=opts, number=number, grant=grant)
     if not granted.is_set():
-        # nobody got a key: the window says that the hub was not reached, and asks again
+        # nobody got a key: the window says that the hub is of an older release or was not reached, and asks again
         _line(flow, f"start_failed reason={reason}")
-        await _fail(flow, "upstream_unreachable")
+        await _fail(flow, "flow_unavailable" if reason == "unheld" else "upstream_unreachable")
         return
     _line(flow, f"closed reason={reason}")
     await flow.respond({"step": "done", "reason": reason}, final=True)

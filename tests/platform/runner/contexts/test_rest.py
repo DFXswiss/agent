@@ -23,7 +23,8 @@ from agent_runner.terminal import requests as terminal
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig
-from .kit import CKit, transport_error
+from ..terminal.test_requests import BODY, Flow, Wire, joined, options
+from .kit import CKit
 from .test_checkpoint import AT, due_rows, guest_changes, idle_for, observe, prepared, turn_start
 
 
@@ -382,76 +383,36 @@ def test_a_hub_that_holds_no_task_for_a_terminal_never_hears_that_git_holds_the_
     run(rig, body)
 
 
-def listed(ck: CKit, sid: str, **changes: Any) -> None:
-    """The hub's next device state lists the session, as `changes` say."""
-    session = {"session_id": sid, "state": "idle", **changes}
-    ck.hub.answers[rest.STATE_TARGET] = [{"state": "active", "sessions": [session]}]
-
-
-async def pushed(ck: CKit) -> None:
-    """The hub acknowledged everything the device queued."""
-    async with ck.pk.env.pool.connection() as conn:
-        await outbox.acknowledge(conn, await outbox.last_origin_seq(conn))
-
-
-def test_an_older_hubs_clean_report_is_replaced_before_a_terminal_is_granted(rig: Rig) -> None:
-    """Red before: nothing waited for the hub, which had `git` from before the runner was updated and closed the task
-    until the report of the terminal reached it."""
+@pytest.mark.parametrize("version", [rest.REST_API - 1, rest.REST_API, rest.BOUND_API])
+def test_a_report_the_outbox_passed_on_grants_no_terminal(rig: Rig, version: int) -> None:
+    """Red before: the outbox stood behind the report of the terminal and the device state listed an open task, which
+    counted as the proof. A rejected report moves the outbox on just the same, and the hub may keep the clean report of
+    before: without its answer to the join nobody gets the terminal, whatever `contexts.api` it names."""
 
     async def body(env: Any) -> None:
         ck, sid = await prepared(env)
-        api(ck, rest.REST_API)
+        api(ck, version)
         await observe(ck, sid, state="idle", at=AT)
         await says(ck, sid, "git")
-        async with env.pool.connection() as conn:  # what the runner before the update reported
-            await conn.execute("UPDATE runner.context_session SET rest_reported = 'git' WHERE session_id = %s", (sid,))
-        async with granted(ck, sid):
-            listed(ck, sid)
-            waiting = asyncio.ensure_future(rest.confirmed(ck.contexts, sid, seconds=30))
-            await asyncio.sleep(3 * rest.PAUSE_S)
-            assert not waiting.done()
-            assert await reports(ck) == [("unknown", True)]
-            assert ("GET", rest.STATE_TARGET) not in ck.hub.targets  # only after the report arrived
-            await pushed(ck)
-            assert await asyncio.wait_for(waiting, 30) is True
-            assert await reports(ck) == [("unknown", True)]
+        await rest.round(ck.contexts)
+        flow = Flow({**BODY, "session": sid})
 
-    run(rig, body)
+        async def locate(_context: Any, _session: str) -> tuple[str, str | None] | None:
+            return "idle", "agent-vm-1"
 
+        async def hold(_context: Any, session: str) -> int | None:
+            number = await terminal.hold(ck.contexts.sessions.context, session)
+            sent = await rest.round(ck.contexts)
+            assert sent == (1 if version >= rest.REST_API else 0)
+            async with env.pool.connection() as conn:  # accepted or rejected: the position is the same
+                await outbox.acknowledge(conn, await outbox.last_origin_seq(conn))
+            return number
 
-def test_a_terminal_is_proven_only_by_a_hub_that_still_runs_the_session(rig: Rig) -> None:
-    async def body(env: Any) -> None:
-        ck, sid = await prepared(env)
-        api(ck, rest.REST_API)
-        await observe(ck, sid, state="idle", at=AT)
-        async with granted(ck, sid):
-            assert await rest.confirmed(ck.contexts, sid, seconds=1) is False  # the hub acknowledged nothing in time
-            await pushed(ck)
-            for changes in ({"session_id": uuid7()}, {"state": "stopping"}, {"task_closed": True}):
-                listed(ck, sid, **changes)  # the close came before the report
-                assert await rest.confirmed(ck.contexts, sid, seconds=30) is False
-            ck.hub.answers[rest.STATE_TARGET] = [{"state": "revoked"}]
-            assert await rest.confirmed(ck.contexts, sid, seconds=30) is False
-            ck.hub.target_errors[rest.STATE_TARGET] = [transport_error()]
-            assert await rest.confirmed(ck.contexts, sid, seconds=30) is False
-            listed(ck, sid, task_closed=False)
-            assert await rest.confirmed(ck.contexts, sid, seconds=30) is True
-
-    run(rig, body)
-
-
-def test_a_hub_that_closes_nothing_on_a_report_has_nothing_to_prove(rig: Rig) -> None:
-    """It must not lock everybody out of the terminal; a hub that did not say yet what it takes proves nothing."""
-
-    async def body(env: Any) -> None:
-        ck, sid = await prepared(env)
-        await observe(ck, sid, state="idle", at=AT)
-        async with granted(ck, sid):
-            api(ck, rest.REST_API - 1)
-            assert await rest.confirmed(ck.contexts, sid, seconds=30) is True
-            assert await reports(ck) == []
-            ck.contexts.sessions.desired = None
-            assert await rest.confirmed(ck.contexts, sid, seconds=1) is False
+        listed = {"session_id": sid, "state": "idle", "task_closed": False}
+        ck.hub.answers["/v1/device/state"] = [{"state": "active", "sessions": [listed]}]
+        flow.context.terminal_options = options(Wire(), locate=locate, hold=hold, connect=joined(None))
+        await terminal.terminal_attach(flow)  # type: ignore[arg-type]
+        assert flow.responses == [({"step": "failed", "code": "flow_unavailable"}, True)]
 
     run(rig, body)
 
