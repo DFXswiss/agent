@@ -9,9 +9,10 @@
 - **Leased and fenced**: a claim holds `lease_until` (`LEASE_SECONDS`) and a fresh `claim_id`; every later write of the
   claim matches that `claim_id`, so a worker whose lease ran out and whose request another worker claimed again changes
   nothing and writes nothing. A running request whose lease ran out returns to `queued` with one more attempt.
-- **Revalidated right before the write** (`revalidate`, in this order): a requested cancellation ends it `cancelled`; a
-  freeze puts it back to `queued` without an attempt, also one only the assessment saw (`policy.FROZEN`, `_failed`,
-  ADR-2363); else it ends `refused` with `rights_lost`, `grant_revoked`,
+- **Revalidated right before the write** (`revalidate`, in this order): a requested cancellation ends it `cancelled`,
+  after an attempt only once the hub's facts settled it (`_settle`, `_unsettled_end`: `merged` with their proof, else
+  `cancelled` after `CONFIRM_SECONDS`); a freeze puts it back to `queued` without an attempt, also one only the
+  assessment saw (`policy.FROZEN`, `_failed`, ADR-2363); else it ends `refused` with `rights_lost`, `grant_revoked`,
   `order_ended`, `switch_off`, `opt_out` (a request of auto-merge's paths whose pull request has a link set `off`,
   `requests.PULL_OFF`), `task_closed`, `no_merge_account` or `link_conditions` (only a request the orchestration handed
   over, `requests.coordinator_hold`), `pull_unknown`, `not_open`, `base_mismatch`, `stale_head`,
@@ -1527,22 +1528,31 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
 def _based(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor) -> str | None:
     """What the base holds back (`basetake.judge`), the last check before the write: None when the merge follows, else
     the reason the request ends or waits with. An ordered merge of the base into the head is committed with the request
-    already back in the queue, and only then sent (`_take_base`)."""
+    already back in the queue, and only then sent (`_take_base`). A cancel that came after the second check is read
+    here, under the row lock and before the base is judged, and settled as `_settle` settles it: `cancelled` without
+    an attempt, since nothing was sent, else the wait for the hub's facts (`_unsettled_end`). Before (review of #4997,
+    point 2), `_wait_based` put it back to `queued` with its mark, and without a writer no pass ended it."""
     if not basetake.applies(row):
         return None
+    found: basetake.Found | None = None
     with pool.connection() as connection, connection.transaction():
         fresh = _fresh(connection, row)
         if fresh is None:
             return "lost"
         now = clock()
-        found = basetake.judge(connection, fresh, now)
-        if found is None:
-            return None
-        ended = found.reason
-        if ended in basetake.WAITS or ended == policy.FACTS_PENDING:
-            _wait_based(connection, fresh, now, found)
+        if fresh[CANCEL]:  # the row lock is taken, the audit lock comes last in `_settle` (note 13)
+            ended = _settle(connection, fresh, "cancelled", now)
         else:
-            ended = _conclude(connection, fresh, "refused", ended, now)
+            found = basetake.judge(connection, fresh, now)
+            if found is None:
+                return None
+            ended = found.reason
+            if ended in basetake.WAITS or ended == policy.FACTS_PENDING:
+                _wait_based(connection, fresh, now, found)
+            else:
+                ended = _conclude(connection, fresh, "refused", ended, now)
+    if found is None:
+        return _proven(pool, clock, row, ended)  # `merged` where the hub's facts prove it (`PROVEN`)
     if found.reason in (basetake.BUSY, basetake.PLACE):
         basewait.waits()
     if found.call is not None:

@@ -102,9 +102,12 @@ _MISSING_KEPT: LiteralString = (
 deliveries named no merge commit of the head), and the mirror names that commit now, as `release._MERGED` reads it:
 the delivery that names it changes no row `LIVE` reads otherwise, so the release is due until the job worked it out
 with that commit (follow-up of #4837, point 7). While the mirror names none - a release merged before its deliveries
-were stored may never get one - nothing can change the answer, so it is not due: before the follow-up of #4907
-(point 3), each such release was worked out again in every workgroup in every pass. The same row of `hub.release_own`,
-and the mirror's row by its unique key (repository, number, owner)."""
+were stored may never get one - this clause does not make it due: before the follow-up of #4907 (point 3), each such
+release was worked out again in every workgroup in every pass. An open release stores `facts_missing` as well, while
+its facts are not fresh or its draft cannot be marked ready (`release.conditions`, `release.offer`); one that closes
+unmerged, without a recent text, while the job stands still for longer than `RECENT` is then read by no clause and
+keeps `facts_missing` instead of `not_merged`, a refusal of the rollout all the same. The same row of
+`hub.release_own`, and the mirror's row by its unique key (repository, number, owner)."""
 LIVE: LiteralString = (
     f"{_RELEASE} AND (p.state = 'open' OR p.updated_at >= %(recent)s OR {_TEXT_RECENT} OR {_ORDERED_KEPT}"
     f" OR {_MISSING_KEPT})"

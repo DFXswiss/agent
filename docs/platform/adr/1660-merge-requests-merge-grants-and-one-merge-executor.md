@@ -126,7 +126,7 @@ What existed before this decision:
 - A running request whose lease ran out returns to `queued` with one more attempt.
 - The executor checks everything once before the assessment and once after it, right before the write; the second check also needs the lease to still hold and renews it, and the assessor and the writer each answer within 30 s (`policy.ANSWER_SECONDS`).
 - The checks run in this order:
-  - a requested cancellation ends the request `cancelled`;
+  - a requested cancellation ends the request `cancelled`, after an attempt only once the hub's facts settled it: `merged` with their proof, else `cancelled` after the wait (`executor._unsettled_end`, note 18);
   - a freeze puts it back to `queued` without an attempt (section 6);
   - every other failed check ends it `refused` with its reason;
   - `rights_lost` when a person actor is no longer an active member of the organization or no longer has `wg:write`;
@@ -233,7 +233,7 @@ What existed before this decision:
   | `L` marked by a cancel, also while the read runs | the claim's read of GitHub fails, or the writer does not know the scope yet (`scope_unknown`) | `merged` where the proof is there; else `S`, from then (notes 12 and 16) |
   | `R` | the lease is taken back, with or without a writer | `S`: it waits from then for the facts, `merged` with them, `cancelled` after the wait, never read at GitHub (note 12) |
   | a request a cancel marked while it ran | the write's answer is unclear | `S` with one more attempt, from then; never written again (note 12) |
-  | a request without an attempt that a cancel marked after the last check of its claim saw none | the claim stops before a send (the check before the send fails, its writer cannot begin, or the merge queue gives it back unmerged) | `cancelled` at once, as that check would have ended it (note 18) |
+  | a request without an attempt that a cancel marked after the last check of its claim saw none | the claim stops before a send (check before the send fails, writer cannot begin, merge queue returns it unmerged) | `cancelled` at once, as that check would have ended it (note 18) |
   | a request with an attempt that a cancel marked during its claim, after the claim's read of GitHub found no merge | a check of the claim sees the cancel, or the claim stops before a send | `merged` where the proof is there; else `S`, from then (note 18) |
   | any | the reader shows the merge at the pinned head, the mirror a merge commit of another head | no proof: nothing ends `merged` from it (note 7) |
   | `S`, `P+c`, `Pw` refused | proof, then the person's own order before any settlement | refused, nothing written and the approval stays `ordered`; the facts end the waiting request `merged` |
@@ -280,7 +280,9 @@ What existed before this decision:
   The job `personacts.offers` works a merged release out again while a release text of the workgroup expired within two days or is still valid (`offers._TEXT_RECENT`), not only for two days after GitHub's row of the pull request last changed; before (Review 2 of #4464), a text issued a day after the merge expired after the release had left the job, and the page named `request_ordered` for ever.
   It also works out again every release whose stored offer names `request_ordered` (`offers._ORDERED_KEPT`), a refusal that ends for certain once its texts expired; before the follow-up of #4614 and #4730, such an offer kept while the job stood still for more than two days beyond the texts' end, or stored before the change above, was in neither of the job's reads and stayed for ever.
   The same holds for a stored offer that names `facts_missing` because the mirror names no merge commit of the head yet (`offers._MISSING_KEPT`, follow-up of #4837): before, a merge commit the mirror named only after those two days was never worked out, and the page refused the rollout for ever.
-  It is due for that only once the mirror names the merge commit of its head, since nothing else changes that answer; before the follow-up of #4907 (point 3), a release merged before its deliveries were stored, whose commit the mirror never names, was worked out again in every workgroup in every pass.
+  It is due for that only once the mirror names the merge commit of its head; before the follow-up of #4907 (point 3), a release merged before its deliveries were stored, whose commit the mirror never names, was worked out again in every workgroup in every pass.
+  An open release stores `facts_missing` as well, while its facts are not fresh or its draft cannot be marked ready (`personacts.release.conditions`, `release.offer`).
+  One that then closes unmerged, without a recent text, while the job stands still for more than two days is read by no clause and keeps `facts_missing` instead of `not_merged`; both refuse the rollout.
   So one valid approval allows exactly one rollout, whatever text asks (follow-up of #4464); before, the approval read the owner alone, and a third text was ordered beside a valid one that referred to the merge.
   The trigger `release_request_one_rollout` (migration `20261230215000_release_request_one_rollout`) refuses the same write of a hub that still reads the owner alone, during a rolling start or after a way back.
   Reason: the device refuses an update under an expired approval and the stale sweep voids only open requests, so with a refusal for ever a merge whose rollout did not end within its text's validity could never be rolled out again.
@@ -328,6 +330,7 @@ What existed before this decision:
   With an attempt, the claim read GitHub's answer and found no merge (`_retried`), but an earlier write may still merge after that read, or a person by hand, and the merge itself then moves the facts and stops the send.
   So the hub's facts settle it (`_unsettled_end`, Review 1 of #4907): `merged` with the proof, else `S` from then, also where a condition on rules documents stopped the send.
   The same holds where a check of the claim itself sees the cancel: the earlier write may land after the claim's read, and the hub's reader may learn of it only after that check (follow-up of #4907, point 1); before, GitHub's answer of that claim ended the request `cancelled` at once for good unless the reader's row showed the merge by then.
+  The check of the base before the write (`executor._based`) settles a cancel that came after the second check in the same way, with or without an attempt, before it judges the base; before the review of #4997 (point 2), the request went back to wait for the base or as `facts_pending` with its mark, and without a writer no pass ended it.
   Before, the check right before the send (`_proof`, `_proof_lost`) put such a request back to `queued` with its mark when the kept facts moved or the merge owner's authority went, and so did `_out_of_queue` for a freeze, a gone authority or missing facts of a release that the look found; without a writer and without proof it never ended.
 
   Properties that hold for every order of these events:
@@ -335,9 +338,13 @@ What existed before this decision:
   - a merge proven before the request ended is recorded `merged` on exactly one request of the pull request, at exactly its pinned head, also where the proof arrives before the settlement and the person approves again, and where the settlement and the approval run at the same moment;
   - without proof no request is ever recorded `merged`;
   - the uncertainty of a request ends only by the proof, by GitHub's own answer read at a claim (`executor._retried`), by its deadline or by the person's next own order, never at once by a cancel alone, also one that came while its worker ran, with or without a writer;
-    after GitHub's answer showed no merge, an `L` without a cancel mark goes on as an ordinary request and may end at once: `failed` with `attempts_exhausted` (or `unclear`) at its last attempt (`_exhausted`); a cancel during that claim makes it `S` (note 18);
+    after GitHub's answer showed no merge, an `L` without a cancel mark goes on as an ordinary request and may end at once: `failed` with `attempts_exhausted` (or `unclear`) at its last attempt (`_exhausted`);
+    a cancel during that claim makes it `S` where a check of the claim sees the cancel or the claim stops before a send (note 18), but at the last attempt `_exhausted` ends it `failed` right after that read, before any check, also where a cancel marked it while the read ran;
     without proof and without GitHub's answer, an `L` without a cancel mark whose claim's read of GitHub fails at its third attempt or later ends `failed` with `read_failed` at once, without a wait (`executor._unread`, the rule of `read_failed` above; Review 2 of #4464);
-  - every state of `W`, `S`, `R`, `P`, `P+c` and `Pw`, and every marked `L`, may be ended once its wait passed, without a writer and through a freeze, once no lease that holds blocks it: from then a pass may end it, but the bounds and the order of note 17 decide which pass does, so it is eligible after the wait, not done at its end (with 21 bases due and no writer, the pass at the deadline ends at most 20); the exceptions, none of which ends without a writer and without proof:
+  - every state of `W`, `S`, `R`, `P`, `P+c` and `Pw`, and every marked `L`, may be ended once its wait passed, without a writer and through a freeze, once no lease that holds blocks it:
+    from then a pass may end it, but the bounds and the order of note 17 decide which pass does;
+    so it is eligible after the wait, not done at its end (with 21 bases due and no writer, the pass at the deadline ends at most 20);
+    the exceptions, none of which ends without a writer and without proof:
     - an `L` without a cancel mark: it waits like every ordinary request (the row of `L` without a writer above) until the proof ends it `merged` (`_settle_tried`) or a writer's claim reads GitHub;
     - a request an earlier hub put back with its cancel mark - as `lease_expired` by the former `_EXPIRED` (before the follow-up of #4452, note 12), as `read_failed` or `writer_unavailable`, or, before the follow-up of #4837, as `facts_pending`, `owner_changed` or `frozen` after a cancel that came after the last check of its claim (note 18) - is not converted;
       the proof ends one with an attempt `merged` (`_settle_tried`), and with a writer its next claim decides it, after an attempt by reading GitHub first, which ends it or turns it into `S` (Review 2 of #4464, finding 4; follow-up of #4614 and #4730);
@@ -349,7 +356,8 @@ What existed before this decision:
 
   The person's own write in place of `S` is the person's own act through their own account, which the owner's rule of 2026-12-28 allows wherever GitHub does: GitHub's expected head and its refusal of a merged pull request judge it, so a pull request is never merged twice.
   A proof that arrives only after the request ended is no longer recorded on a request: the reader keeps the pull request merged, and auto-merge orders nothing for it (above).
-- A writer that cannot begin (its token does not come) writes nothing: the request returns to `queued` with the reason `writer_unavailable`, without an attempt, and is taken again after `RECHECK_SECONDS` (one minute), so a revoked or broken key never loops every pass.
+- A writer that cannot begin (its token does not come) writes nothing: a request no cancel marked returns to `queued` with the reason `writer_unavailable`, without an attempt, and is taken again after `RECHECK_SECONDS` (one minute), so a revoked or broken key never loops every pass.
+  A marked one does not return: its first write ends `cancelled`, a retry waits for the hub's facts as `S` (note 18).
 - Every transition is audited (`pr.merge_request`) with the request, the origin, the state, the reason and the attempt; a person's own steps name the person as actor, the executor's steps name the hub, and the request's record keeps the person who asked.
 - A row that follows a refusal of GitHub, of the merge call or of the enqueue, also keeps GitHub's HTTP status (`github_status`) and the class of its reason (`github_cause`, addendum of 2026-12-29).
   The class comes from GitHub's own words, from a closed list (`github_writer.CAUSES`): `workflows`, `queue`, `draft`, `head_moved`, `base_moved`, `review_required`, `required_check`, `merge_method`, `not_mergeable`, `forbidden`, `not_found`, `silent` (no message) and `other`.
