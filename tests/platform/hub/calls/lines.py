@@ -128,8 +128,9 @@ CALLS: dict[str, Call] = {
     "POST /v1/device/ci-placements/poll": Call(
         "device", "placement", body={"ids": ["{id}"]}, answer={"placements": ...}
     ),
+    # the report that does the most: a refused check of the hub's own queue, which the open pages of its task are told
     "POST /v1/device/ci-placements/report": Call(
-        "target", "placement", body={"id": "{id}", "state": "running"}, answer={"state": "running"}
+        "target", "queue_placed", body={"id": "{id}", "state": "refused"}, answer={"state": "requested"}
     ),
     "POST /v1/device/ci-placements/room": Call(
         "device", "placement", body={"session_id": "{session}", "cpus": 1}, answer={"room": True}

@@ -1537,6 +1537,7 @@
    "MAX_INT4": "integer",
    "MAX_ITEMS": "page",
    "MAX_PARTS": "answer",
+   "MAX_TICKS": "answer",
    "disk_limit_bytes": "size",
    "limited": "page",
    "limited_at": "time",
@@ -2262,7 +2263,8 @@
   },
   "src/agent_runner/billing/meter.py": {
    "MAX_ITEMS": "page",
-   "MAX_ITEM_MS": "time"
+   "MAX_ITEM_MS": "time",
+   "MAX_TICKS": "answer"
   },
   "src/agent_runner/catchup/plan.py": {
    "MAX_WRAPS": "answer"
@@ -5931,7 +5933,9 @@
    "/properties/runs/items/properties/events/maxItems": "page",
    "/properties/runs/items/properties/events_total/maximum": "answer",
    "/properties/runs/maxItems": "page",
-   "/properties/total/maximum": "answer"
+   "/properties/total/maximum": "answer",
+   "/properties/waiting/items/properties/cpus/maximum": "resource",
+   "/properties/waiting/maxItems": "page"
   },
   "contracts/api/task-consumption-sessions.response.json": {
    "/properties/sessions/maxItems": "page",
@@ -7261,10 +7265,16 @@
    "/$defs/body_runtime/oneOf/0/properties/disk_gib/maximum": "integer",
    "/$defs/body_runtime/oneOf/0/properties/memory_mib/maximum": "integer",
    "/$defs/body_runtime/oneOf/0/properties/runtime_ms/maximum": "time",
+   "/$defs/body_runtime/oneOf/0/properties/ticks/items/items/maximum": "time",
+   "/$defs/body_runtime/oneOf/0/properties/ticks/items/maxItems": "answer",
+   "/$defs/body_runtime/oneOf/0/properties/ticks/maxItems": "answer",
    "/$defs/body_runtime/oneOf/1/properties/cpus/maximum": "integer",
    "/$defs/body_runtime/oneOf/1/properties/disk_gib/maximum": "integer",
    "/$defs/body_runtime/oneOf/1/properties/memory_mib/maximum": "integer",
    "/$defs/body_runtime/oneOf/1/properties/runtime_ms/maximum": "time",
+   "/$defs/body_runtime/oneOf/1/properties/ticks/items/items/maximum": "time",
+   "/$defs/body_runtime/oneOf/1/properties/ticks/items/maxItems": "answer",
+   "/$defs/body_runtime/oneOf/1/properties/ticks/maxItems": "answer",
    "/$defs/body_usage/properties/parts/maxItems": "answer",
    "/$defs/body_vm_state/properties/cpus/maximum": "integer",
    "/$defs/job_memory_point/items/anyOf/0/maximum": "integer",

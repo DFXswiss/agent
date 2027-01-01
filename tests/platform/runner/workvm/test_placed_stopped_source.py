@@ -28,7 +28,7 @@ from agent_runner.workvm.manager import ASK_AGAIN_S, NOT_THERE, STILL_ENDING, Ca
 from .kit import SESSION, START, World, session
 from .test_placed_source import ID, OTHER, HubSide, answer, live_session, older_hub, recorded, rows, wire, world
 from .test_remote_calls_stream import PLACEMENT, B
-from .test_task_volume import answered
+from .test_task_volume import LATE, answered, restarted, stored
 
 __all__ = ["world"]
 
@@ -258,7 +258,10 @@ def test_a_resume_that_outlasts_its_call_goes_on_and_the_next_one_joins_it(world
 
 
 @pytest.mark.usefixtures("_short")
-def test_a_failed_resume_nobody_waited_for_is_told_to_the_next_call_once(world: World) -> None:
+@pytest.mark.parametrize("again", [False, True], ids=["same-daemon", "restarted"])
+def test_a_failed_resume_nobody_waited_for_is_told_to_the_next_call_once(world: World, again: bool) -> None:
+    """Also by a daemon that restarted in between, and by none that restarted after that."""
+
     async def body(vms: WorkVms) -> None:
         hub = Keeping()
         wire(world, vms, hub)
@@ -270,10 +273,45 @@ def test_a_failed_resume_nobody_waited_for_is_told_to_the_next_call_once(world: 
         runs.set()
         await asyncio.wait({resume})
         assert (rows(world), hub.told) == ([KEPT], ["stop", "resume", "stop"])
+        if again:
+            vms = await restarted(vms)
+            wire(world, vms, hub)
         assert await refused(vms) == f"The stopped work VM could not start yet: {NOT_THERE}"
         assert hub.told == ["stop", "resume", "stop"]  # said before anything is started anew
+        if again:
+            vms = await restarted(vms)
+            wire(world, vms, hub)
         await vms.call(None, session(), "workvm_exec", RUN)
         assert (rows(world)[0][0], hub.told[-1]) == ("running", "resume")
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("meanwhile", ["nothing", "started", "too-old"])
+def test_a_failed_resume_no_session_got_waits_for_the_next_daemon(world: World, meanwhile: str) -> None:
+    """The next daemon tells it once, unless the VM started again before the restart or 120 s went by."""
+
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping(resume=[{"state": "stopped", "reason": "device_offline"}])
+        wire(world, vms, hub)
+        await vms.stop(await recorded(vms), reason="credit_exhausted")
+        said = ("unavailable", f"The stopped work VM could not start yet: {NOT_THERE}")
+        assert await answered(vms, "workvm_exec", RUN, LATE) == said
+        assert [row[:3] for row in await stored(vms)] == [(ID, "resume", said[1])]
+        if meanwhile == "started":
+            assert (await vms.request(session(), {"cpus": 4}))["workvm_id"] == ID
+            assert await stored(vms) == []
+        if meanwhile == "too-old":
+            world.now += timedelta(seconds=manager_module.UNCLAIMED_SECONDS + 1)
+        fresh, told = await restarted(vms), list(hub.told)
+        wire(world, fresh, hub)
+        if meanwhile == "nothing":
+            assert await answered(fresh, "workvm_exec", RUN) == said
+            assert (hub.told, await stored(fresh)) == (told, [])  # said before anything is started anew
+        await fresh.call(None, session(), "workvm_exec", RUN)
+        assert rows(world)[0][0] == "running"
+        assert hub.told == [*told, *["resume"] * (meanwhile != "started")]
+        assert await stored(fresh) == []
 
     world.run(body)
 
