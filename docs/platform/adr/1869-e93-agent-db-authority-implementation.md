@@ -50,9 +50,13 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    The 0.25 s before the next pass count from the last step too, so the time the decisions took is no wait on top.
    Amended on 2027-01-01 (#5355): the next expiry is compared with the clock after the statement that reads it, in the pass and in the wait after it.
    An expiry that is known stays known for the next pass until the next step, so no pass reads it a second time.
-   Amended on 2027-01-01 (#5374): once the last step is 0.35 s ago, that statement is not run any more: the step comes first, before the next decision or, after the last one, with a pass that begins at once.
-   So a view that ages during a pass waits at most for 0.1 s and one decision, or for 0.35 s and the statement that reads the expiry, whichever is longer.
-   One that another writer stored during the pass waits at most for 0.5 s and one decision; in both cases the step that finds and marks the view comes on top.
+   Amended on 2027-01-01 (#5374): once the last step is 0.35 s ago, a pass that decided something does not run that statement any more: the step comes first, before the next decision or, after the last one, with a pass that begins at once.
+   Only a pass that decided nothing still runs it then, unless a known expiry has passed, so that a slow step never brings the next one by itself.
+   Amended on 2027-01-01 (#5392): before the pass reads its batch and before it ends the decisions of ended pull requests, the step comes first already 0.25 s after the last one.
+   So a view that ages during a pass waits at most for 0.1 s and one decision, for 0.35 s and the statement that reads the expiry, or for 0.25 s and the end of the ended decisions, whichever is longest.
+   The merge executor and the job `openpulls.step` store views too, and after their commit each tells the job of its own hub process in memory when that view reaches 600 s (`decide.stored`).
+   So such a view waits at most for the one decision, step or statement of the pass that runs at that time, or for the 0.25 s after the last step, and a job that waits begins its pass at that time; no other process stores views.
+   In every case the step that finds and marks the view comes on top.
    A pass that only a named pull request begins leaves the step out within 0.25 s of the last one, so a stream of events costs no walk each.
    A reconciliation wakes the job right after the commit of its first page (`Reader._write_first`), not at its end.
    After a lost wake or a restart the interval of 60 s finds it.
