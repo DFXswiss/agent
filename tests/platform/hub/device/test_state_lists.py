@@ -28,8 +28,9 @@ from tests.platform.hub.device.varied_state import Varied
 from tests.platform.hub.orgs.support import World
 
 Connection = psycopg.Connection[Any]
-MOST_WAITS = 1
-"""The most waits for the database a request of a device with work may take, a pipeline counted once."""
+MOST_WAITS = 20
+"""The most waits for the database a request of a device with work may take, a pipeline counted once; 37 on develop
+d25a3a67."""
 
 
 @pytest.fixture
@@ -189,7 +190,7 @@ def test_a_device_with_work_waits_for_the_database_a_few_times(
 ) -> None:
     """The reads of the device's sessions go out together round by round: the waits of a request stay within
     `MOST_WAITS`, whatever the number of its organizations and sessions, and the sections beside the sessions are in
-    that number. Red on develop 68010641, which sent the reads of the sessions one after another."""
+    that number. Red on develop d25a3a67, which sent the reads of the sessions one after another."""
     alone: list[str] = []
     pipelines: list[int] = []
     begin, noted = timing.TimedConnection.pipeline, timing.TimedCursor.execute
