@@ -23,6 +23,10 @@ ADR-631: the `stopping` and `stopped` with `device_short` of a cut session name 
 (`agent_hub.capacity.rebalance.prepare_after_turn`), and for a `stopped` or `failed` the
 room of the next session of a session a move released (`prompts.move_plan`), so the transition only re-reads the
 bookings under its locks.
+
+A transition of a push leaves the derivation of its task to the push (`ItemContext.owes`), which derives the tasks of its
+transitions together (`agent_hub.outbox.process`, rule 3b); one that ends the session, or whose `idle` may ask for a move,
+derives it itself (`apply`, `later`).
 """
 
 from __future__ import annotations
@@ -44,28 +48,39 @@ AFTER_TURN = "after_turn"
 MOVE = "move"
 
 
+def session_of(raw: RawItem) -> UUID | None:
+    """The session a `session_transition` names, as its unchecked body says; None for every other item and for a
+    `session_id` that is none."""
+    given = raw.body.get("session_id")
+    if raw.item_kind != "session_transition" or not isinstance(given, str):
+        return None
+    try:
+        return UUID(given)
+    except ValueError:
+        return None
+
+
 def prepare(push: PushContext, items: Sequence[RawItem]) -> None:
     """Before the push takes the audit lock (`agent_hub.outbox.process`, ahead of every item, as
     an earlier item of the same push may hold the audit lock already; the push's own row of `hub.device_stream` is
     locked by then): the rooms its session transitions need (module
     docstring), by kind and session in `push.rooms`. Only for sessions of the pushing device; an item whose body is
     not a transition - also a `session_id` or `state` that is no string, which the body is not checked for yet - is
-    skipped here and left to its handler's check (`request_invalid` for that item only)."""
-    for raw in items:
-        if raw.item_kind != "session_transition":
+    skipped here and left to its handler's check (`request_invalid` for that item only). The sessions are read once for
+    all items, with the task of each (`push.tasks`)."""
+    steps = [(session, raw.body.get("state")) for raw in items if (session := session_of(raw)) is not None]
+    if not steps:
+        return
+    push.tasks = dict(
+        push.connection.execute(
+            "SELECT id, task_id FROM hub.session WHERE id = ANY(%b::uuid[]) AND device_id = %s",
+            (sorted({session for session, _state in steps}), push.device),
+        ).fetchall()
+    )
+    for session, state in steps:
+        if session not in push.tasks or not isinstance(state, str) or (state != "idle" and state not in FINAL):
             continue
-        given, state = raw.body.get("session_id"), raw.body.get("state")
-        if not isinstance(given, str) or not isinstance(state, str) or (state != "idle" and state not in FINAL):
-            continue
-        try:
-            session_id = str(UUID(given))
-        except ValueError:
-            continue
-        own = push.connection.execute(
-            "SELECT 1 FROM hub.session WHERE id = %s AND device_id = %s", (session_id, push.device)
-        ).fetchone()
-        if own is None:
-            continue
+        session_id = str(session)
         if state == "idle":
             push.rooms[(AFTER_TURN, session_id)] = rebalance.prepare_after_turn(
                 push.connection, session_id, push.now, online=push.online_seconds
@@ -100,7 +115,9 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
         move_plan=planned,
         clock=item.push.clock,
         ahead=item.push.ahead,
+        later=item.push.settling,
     )
+    item.owes = None if applied.owes is None else (applied.owes, body.state)
     if applied.taken:
         item.taken = True  # everything it reports was stored when it came first
         return

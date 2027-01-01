@@ -84,9 +84,14 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    ADR-3022) is acknowledged `ok` with its receipt and leaves nothing else: it is neither checked nor stored, no
    handler runs, no scope head is taken for it and it ends no part. A runner from before that rule still sends such
    items; refusing them would write an audit row each and keep the push from rule 2a.
-3b. **Tasks once.** The tasks of the operation steps the part applied are settled after its last item, each once
-   (`ItemContext.settles`, `agent_hub.sessions.taskstate.settle_all`): behind the audit lock the steps took, before the
-   scope heads. Settled per step they were most of the statements of a part, and the whole hub waits for that lock.
+3b. **Tasks once.** The tasks of the operation steps and of the session transitions the part applied are settled after
+   its last item, each once and all together (`ItemContext.settles` and `PushContext.owed`,
+   `agent_hub.sessions.taskstate.settle_all`): behind the audit lock the steps took, before the scope heads. Settled per
+   step they were most of the statements of a part, and the whole hub waits for that lock.
+   **No state a transition brought is skipped** (`_settles_first`): before a transition that takes a session of such a
+   task to another state than the transitions that left it, and before an item whose handler may read the derived task,
+   the tasks left so far are settled. So a turn that began and ended within one part still ends for the people who wait
+   for it, and a task its agent reported done is booked before its next turn.
 4. **Bookkeeping.** One `outbox.rejected` audit row per rejected item (all of them in one append, in the order of the
    items), then one receipt per stored item (`ok` or `rejected`, ADR-030) and `device_stream.last_origin_seq` = the
    last stored item, in one statement (`RECEIPTS`) - all in the same transaction.
@@ -131,8 +136,8 @@ from agent_hub.errors import HubError
 from agent_hub.events.store import Ready, StoredEvent, append_events, check_alone, check_events, send_events
 from agent_hub.models import dfx
 from agent_hub.monitoring.rollup import RAW_RETENTION
-from agent_hub.outbox import handlers_event, handlers_session, runtime
-from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, PushContext
+from agent_hub.outbox import handlers_audit, handlers_event, handlers_session, runtime
+from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, Owed, PushContext
 from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, RuntimeBody, UsageBody, parse
 from agent_hub.outbox.chains import chains
 from agent_hub.sessions.derive import FINAL
@@ -807,6 +812,34 @@ def _leave_rows(item: ItemContext) -> None:
         item.push.batches.setdefault(write, []).extend(rows)
 
 
+def _leave_task(item: ItemContext) -> None:
+    """The task an applied session transition leaves to be derived (`ItemContext.owes`, rule 3b)."""
+    if item.owes is not None:
+        task, state = item.owes
+        item.push.owed.setdefault(task, Owed(state)).effects.append(item.effects)
+
+
+READS_NO_TASK = frozenset({"event", "job_memory", "metrics", "operation_transition", "runtime", "usage"})
+"""The kinds whose handlers read nothing a session's transition changes only through the derivation of its task: its
+state, its waits and its attention record (`_settles_first`). The end of an operation asks whether its task is closed,
+which the derivation of a task with a running operation never does."""
+
+
+def _settles_first(push: PushContext, item: RawItem) -> bool:
+    """The tasks the transitions so far left are settled before this item (rule 3b): a transition to another state of a
+    session of one of them, or an item whose handler may read the derived task - of the audit rows every one but a
+    session's read of the platform."""
+    if not push.owed or item.item_kind in READS_NO_TASK:
+        return False
+    if item.item_kind == "audit":
+        return not str(item.body.get("action")).startswith(handlers_audit.READ_PREFIX)
+    if item.item_kind != "session_transition":
+        return True
+    session = handlers_session.session_of(item)
+    left = None if session is None else push.owed.get(push.tasks.get(session, session))
+    return left is not None and left.state != item.body.get("state")
+
+
 FREE_KINDS = frozenset({"event", "job_memory", "metrics", "runtime", "usage"}) | REPORTS
 """The kinds that may share a part with an event (`_free`)."""
 
@@ -984,9 +1017,12 @@ def _run_items(
             if not (checked and entry.item.item_kind == "event"):
                 if audits(entry.item):
                     push.behind_shared_row()
+                if _settles_first(push, entry.item):
+                    handled.kept[-1][1].effects.extend(_settle(push, ()))  # sent behind what the items so far send
                 refusal = run_item(item, entry.item, parsed[seq])
             if refusal is None:
                 _leave_rows(item)
+                _leave_task(item)
                 handled.kept.append((entry, item))
                 answer = item.status
         code = None if refusal is None else refusal.code
@@ -1003,10 +1039,20 @@ def _run_items(
 
 
 def _settle(push: PushContext, kept: Sequence[tuple[Planned, ItemContext]]) -> Effects:
-    """Rule 3b: the tasks of the reported operation steps settled, each once; what to send of them after the commit."""
+    """Rule 3b: the tasks of the operation steps of `kept` and those the session transitions left since the last call
+    settled, each once; what to send of them after the commit."""
     effects = Effects()
-    tasks = {task for _entry, item in kept for task in item.settles}
-    settle_all(push.connection, sorted(tasks), push.now, Actor("device", push.device), effects)
+    owed, push.owed = push.owed, {}
+    tasks = {task for _entry, item in kept for task in item.settles} | owed.keys()
+    settle_all(
+        push.connection,
+        sorted(tasks),
+        push.now,
+        Actor("device", push.device),
+        effects,
+        touched=owed.keys(),
+        recorded=[sent for left in owed.values() for sent in left.effects],
+    )
     return effects
 
 
@@ -1075,6 +1121,7 @@ def process(
         turn=turn,
         reads=set() if before is None else set(before.reads),
         clock=clock,
+        settling=True,
     )
     mixes = not apart and NO_STATEMENTS.issuperset(chains()["event"])
     size = part_of(

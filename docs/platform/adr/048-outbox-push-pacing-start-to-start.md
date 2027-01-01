@@ -187,3 +187,28 @@ Rejected:
 - An endpoint of its own: the same body, the same right, the same pacing and the same handlers as the outbox.
 - Every session transition ahead: the later ones refer to events and operations that must reach the hub first, and nothing waits for them.
 - Only a shorter backlog: the amendments above shorten it, but a device that was offline has one all the same.
+
+## Amendment: the session transitions of a part derive their tasks together
+
+2027-01-01, the repair of the time a push waits for its turn (PR #5148); it extends decision 5 of "events and reports share a part" to the session transitions.
+
+Context: two pushes run at a time, but both need the one audit lock, so they run nearly one after the other.
+A push kept that lock for the derivation of a task and its attention record after every session transition, and the longest statement of a push is the one that reads what the record is derived from.
+So the pushes behind it waited, and each of them had more items to store when its turn came.
+
+Decision:
+
+1. The tasks of the session transitions of a part are derived together with those of its operation steps, each task once, after the last item (`agent_hub.sessions.taskstate.settle_all`).
+   The writes and reads of all of them go out in one pipeline.
+2. No state a transition brought is skipped.
+   Before a transition that takes a session of such a task to another state than the ones before it, the tasks left so far are derived.
+   So a turn that begins and ends in one part still ends for the people who wait for it, and a task its agent reported done is booked before its next turn.
+3. They are also derived before an item whose handler may read the derived task (`agent_hub.outbox.process.READS_NO_TASK` names those that do not).
+4. A transition that ends its session, and an `idle` after which the task may move, derive their task at once, because what follows them reads it.
+   A start sent ahead does so as well.
+
+Rejected:
+
+- More places for pushes: they would wait for the audit lock instead, each with a thread and a connection.
+- Deriving the tasks after the commit: another call could read a session at rest in a task that works.
+- Each task once per part whatever its sessions did: the end of a short turn would reach nobody.

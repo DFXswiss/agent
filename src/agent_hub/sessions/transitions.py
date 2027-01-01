@@ -276,12 +276,14 @@ class SessionRow:
 @dataclass
 class Applied:
     """The outcome of `apply`: whether the state changed and the effects to send after the commit. `taken`: it did not,
-    because the hub took this very step before (`taken`)."""
+    because the hub took this very step before (`taken`). `owes`: the task the caller has to derive (`apply`, `later`),
+    None when it is derived."""
 
     changed: bool
     state: str
     effects: Effects = field(default_factory=Effects)
     taken: bool = False
+    owes: UUID | None = None
 
 
 TAKEN = (
@@ -569,6 +571,7 @@ def apply(
     move_plan: room.Plan | None = None,
     clock: Clock | None = None,
     ahead: bool = False,
+    later: bool = False,
 ) -> Applied:
     """Apply a reported transition in the caller's transaction (module docstring).
 
@@ -587,6 +590,10 @@ def apply(
     (`prompts.move_plan`), with which the end's carry-over places the next session (`prompts.moved_to`). `clock`: the
     hub's, read under the locks for what follows a failure for want of a model access: which devices are online then
     decides which access serves the next attempt. Without it that is judged at `received_at`. `ahead`: `Step.ahead`.
+    `later`: the caller derives the task in this transaction, with those of its other transitions
+    (`taskstate.settle_all`, `touched`), when `Applied.owes` names it. Nothing that follows a transition may read the
+    derived task before: one that ends the session (its next one starts here), one with a room for a move after the turn
+    and one of a closed task derive it here all the same.
     """
     if state not in STATES:
         raise HubError("request_invalid")
@@ -628,6 +635,8 @@ def apply(
         if state == FAILED and checked == retry.REASON and attempt is None and plan is None
         else None
     )
+    if later and state not in FINAL and after_turn is None and task.state != CLOSED:
+        applied.owes = task.id
     record(
         connection,
         task,
@@ -639,7 +648,7 @@ def apply(
         actor=actor,
         effects=applied.effects,
         details=details,
-        derive=attempt is None and not lost and plan is None and child is None,
+        derive=applied.owes is None and attempt is None and not lost and plan is None and child is None,
         wait=wait,
         ahead=ahead,
     )

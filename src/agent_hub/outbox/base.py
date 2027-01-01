@@ -84,6 +84,15 @@ class TurnFirst(Exception):
 
 
 @dataclass
+class Owed:
+    """A task whose derivation applied session transitions of a part left for later (`PushContext.owed`): the one state
+    all of them reported, and what each of them has to send (`agent_hub.sessions.taskstate.settle_all`, `recorded`)."""
+
+    state: str
+    effects: list[Effects] = field(default_factory=list)
+
+
+@dataclass
 class PushContext:
     """What every item of one push shares: the transaction, the device, the receive time and the device's view."""
 
@@ -140,6 +149,14 @@ class PushContext:
     turn: bool = True
     """Whether the part may wait for the audit lock: its push has its turn (`agent_hub.audit.turns`). One without takes
     the lock only without waiting (`before_refusal`)."""
+    settling: bool = False
+    """Whether the caller settles the tasks the session transitions of the part leave (`ItemContext.owes`); without it
+    each transition derives its task itself (`agent_hub.outbox.ahead`)."""
+    tasks: dict[UUID, UUID] = field(default_factory=dict)
+    """The task of each session of the pushing device that a transition of the part names, by session
+    (`agent_hub.outbox.handlers_session.prepare`): a session never changes its task."""
+    owed: dict[UUID, Owed] = field(default_factory=dict)
+    """The tasks the applied transitions of the part left to be derived (`agent_hub.outbox.process`, rule 3b)."""
     _device_row: DeviceRow | None = None
     _device_read: bool = False
 
@@ -242,6 +259,9 @@ class ItemContext:
     settles: list[UUID] = field(default_factory=list)
     """The tasks whose state and attention record follow a reported operation step of the item: settled once for all
     items of the part, after the last one (`agent_hub.outbox.process`, rule 3b); a refused item's are dropped."""
+    owes: tuple[UUID, str] | None = None
+    """The task the item's session transition left to be derived, with the reported state (`PushContext.owed`); a refused
+    item's is dropped with it."""
     taken: bool = False
     """The hub took what the item reports before, in another push: the step of a start that came ahead of the queue
     (`agent_hub.outbox.ahead`). It changed nothing now."""
