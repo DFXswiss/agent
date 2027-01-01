@@ -60,6 +60,8 @@ JOB = "release.review_close"
 OWNERS = ROUTES | {f"job {JOB}"}
 PLACE = "('00000000-0000-7000-8000-' || lpad({}::text, 12, '0'))::uuid"
 """The ID of a further workgroup of the person, before the scene's one."""
+OTHER_TASK = "overlay(overlay(md5({}::text) placing '7' from 13) placing '8' from 17)::uuid"
+"""A task of the operations `ELSEWHERE`, a UUIDv7 as the contracts ask."""
 VOLUME = f"""
 INSERT INTO hub.release_review_run (task_id, org_id, wg_id, repo_id, number, type, base, base_sha, head_sha, from_sha,
   person_id, state, reason, findings, record_id, created_at, updated_at)
@@ -94,8 +96,8 @@ SELECT s.id, n, CASE WHEN n %% 2 = 0 THEN 'idle' ELSE 'working' END, %(now)s, %(
   FROM hub.session s CROSS JOIN generate_series(1, 200) n WHERE s.parent_session_id = %(session)s;
 INSERT INTO hub.operation (id, task_id, session_id, org_id, wg_id, device_id, actor_id, type, state, created_at,
   decided_at, finished_at)
-SELECT {V7}, CASE WHEN n <= %(operations)s THEN s.task_id ELSE overlay(md5((n %% 2000)::text) placing '7' from 13)::uuid
-  END, s.id, s.org_id, s.wg_id, s.device_id, s.owner_id, 'github.get_pull_request', 'succeeded',
+SELECT {V7}, CASE WHEN n <= %(operations)s THEN s.task_id ELSE {OTHER_TASK.format("(n %% 2000)")} END,
+  s.id, s.org_id, s.wg_id, s.device_id, s.owner_id, 'github.get_pull_request', 'succeeded',
   %(now)s - make_interval(secs => n), %(now)s, %(now)s - make_interval(secs => n)
   FROM hub.session s CROSS JOIN generate_series(1, %(operations)s + %(elsewhere)s) n WHERE s.id = %(session)s
 """
@@ -106,8 +108,6 @@ ORGS, KEPT, PULLS, EACH = 500, 60, 300, 10
 SEEDED_ACROSS = ("hub.org_member", "hub.core_repo", "hub.core_branch", "hub.core_pull", "hub.task")
 ORG = "('00000000-0000-7000-9000-' || lpad({}::text, 12, '0'))::uuid"
 ORG_WG = "('00000000-0000-7000-a000-' || lpad({}::text, 12, '0'))::uuid"
-OTHER_TASK = "overlay(md5({}::text) placing '7' from 13)::uuid"
-"""A task of the operations `ELSEWHERE`."""
 ACROSS = f"""
 INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)
 SELECT {ORG.format("o")}, CASE WHEN m = 0 THEN %(user)s::uuid ELSE {V7} END, 'user', 'member', 1
@@ -294,11 +294,12 @@ def test_the_read_across_organizations_stays_below_its_bound(
     assert (first["reviews_total"], first["places_total"]) == (KEPT + 1, PLACES + 1 + KEPT * EACH)
     states = [review["state"] for item in first["reviews"] for review in item["reviews"]]
     assert states == ["running"] * 20  # the work of a page is the largest it can be
+    # the largest answer comes last: a measuring run enters the newest one (`scripts/measure_response_time.py`)
     asked: dict[str, dict[str, Any]] = {
-        "first": {},
-        "reviews": {"part": "reviews", "before": first["reviews_next_before"]},
-        "places": {"part": "places", "before": first["places_next_before"]},
         "no release": {"number": NUMBER + 1},
+        "places": {"part": "places", "before": first["places_next_before"]},
+        "reviews": {"part": "reviews", "before": first["reviews_next_before"]},
+        "first": {},
     }
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
