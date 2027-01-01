@@ -439,13 +439,19 @@ def test_a_removed_member_and_a_device_have_no_row(keys: Keys) -> None:
 def test_one_full_pass_takes_a_changed_row_before_a_missing_one_and_that_before_an_old_one(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pairs = _pairs(keys)
-    assert len(pairs) >= 3
+    # a person who is no member while the job stores its first rows, and a member again afterwards: no row yet
+    missing = (UUID(keys.org), UUID(keys.bill.scene.reader.id))
+    member = "UPDATE hub.org_member SET removed_seq = %s WHERE org_id = %s AND principal_id = %s"
+    keys.execute(member, 1_000_000, *missing)
     job = _settled(keys)
+    keys.execute(member, None, *missing)
+    pairs = _pairs(keys)
+    assert missing in pairs
+    assert len(pairs) >= 3
+    assert missing not in [(org, user) for org, user in keys.rows(STORED)]
     keys.hub.clock.advance(lists.EVERY.total_seconds())  # every row is old
     now = keys.hub.clock()
-    missing, changed = pairs[-2], pairs[-1]
-    keys.execute("DELETE FROM hub.org_model_list WHERE org_id = %s AND user_id = %s", *missing)
+    changed = [pair for pair in pairs if pair != missing][-1]
     # a time the row names has passed: what it shows changed
     passed = "UPDATE hub.org_model_list SET due_at = %s WHERE org_id = %s AND user_id = %s"
     keys.execute(passed, now - timedelta(seconds=1), *changed)

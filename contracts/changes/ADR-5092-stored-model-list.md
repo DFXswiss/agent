@@ -17,6 +17,6 @@ Additive changes (ADR-027 section 3).
   It goes to the user channel of that person alone and names no model: the client reads `GET /v1/orgs/{org}/models` again.
   A list computed again with the same content sends no frame; a client that does not know the frame reads past it.
 - No new error code.
-- Fixtures: `fixtures/ws/sse/frame/{valid/org-models.json,invalid/org-models-names-a-model.json}`.
+- Fixtures: `fixtures/ws/sse/frame/{valid/org-models.json,invalid/org-models-names-a-model.json}` and `fixtures/ws/sse/org_models/{valid/basic.json,invalid/missing-org.json,invalid/names-a-model.json}`.
 
 Rollout: the hub and the web client; no runner or guest change.
