@@ -210,6 +210,27 @@ describe('groups', () => {
     await failing;
     expect(group(t, 'done').status).toBe('idle');
   });
+
+  it('a refresh answers a first page that still loads: the late failure or answer of that one is dropped', async () => {
+    for (const late of ['failure', 'answer']) {
+      const t = await taskWorld();
+      let end: () => void = () => undefined;
+      const answers = [
+        new Promise((resolve, reject) => {
+          const old = { items: [item(t, 'b', { category: 'working' })], next_before: null };
+          end = () => (late === 'failure' ? reject(new HubError('unavailable', 503)) : resolve(old));
+        }),
+        { items: [item(t, 'a', { category: 'working' })], next_before: null },
+      ];
+      t.client.on(`GET /v1/orgs/${t.org}/attention`, () => answers.shift());
+      const first = loadGroup(t.context, t.org, 'working');
+      await loadGroup(t.context, t.org, 'working', false, true);
+      expect(group(t, 'working')).toMatchObject({ status: 'ready', ids: ['a'] });
+      end();
+      expect(await first).toBe(0);
+      expect(group(t, 'working')).toMatchObject({ status: 'ready', ids: ['a'], code: null });
+    }
+  });
 });
 
 describe('counters', () => {

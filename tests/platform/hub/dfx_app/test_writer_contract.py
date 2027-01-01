@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider
 from agent_hub.dfx_app.tokens import HubTokens, TokenUnavailable
-from agent_hub.merging import executor, policy
+from agent_hub.merging import basewait, executor, policy
 from agent_hub.merging.github_writer import AppWriter, WriterError
 from agent_hub.merging.policy import Pinned
 from tests.platform.hub.dfx_app.support import (
@@ -119,6 +119,7 @@ def test_no_claim_before_the_provider_is_ready_and_the_queue_resumes_on_the_back
     """The life of the writer's readiness on the real provider, read from memory only: not verified yet (cold
     start), ready, a lost binding, recovery by the background verification - no restart, and the executor claims
     nothing while not ready."""
+    basewait.clear()  # no request waits for the base: such a pass asks nothing more
     bindings = Bindings()
     made = provider(github, key, binding=bindings)
     writer = AppWriter(

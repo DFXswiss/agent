@@ -462,6 +462,14 @@
       "group": "pr"
     },
     {
+      "action": "branch.repair",
+      "group": "pr"
+    },
+    {
+      "action": "org.repair_owner",
+      "group": "org"
+    },
+    {
       "action": "github.quota_wait",
       "group": "platform"
     },
@@ -939,6 +947,10 @@
     },
     {
       "action": "read.me.open_steps",
+      "group": "read"
+    },
+    {
+      "action": "read.me.release_reviews",
       "group": "read"
     },
     {

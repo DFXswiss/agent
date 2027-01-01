@@ -68,8 +68,8 @@ expired unconfirmed open it anew, a pairing confirmed but not claimed by its dea
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass, fields
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, fields, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -871,20 +871,23 @@ or the device stopped being an active platform device (ADR-082 section 9.6)."""
 
 
 def revoke_unfit(
-    connection: Connection, now: datetime, *, org: UUID | None = None, device: UUID | None = None
+    connection: Connection, now: datetime, *, org: UUID | None = None, decertified: Iterable[UUID | str] | None = None
 ) -> list[tuple[UUID, UUID]]:
-    """Revoke (`session_ended`) every confirmed or active session orchestrator of the organization `org` or on the
-    device `device` whose session no longer fits (`UNFIT`), in the caller's transaction (a log append, a
-    decertification); the `(user, agent)` pairs revoked now."""
+    """Revoke (`session_ended`) every confirmed or active session orchestrator of the organization `org` or on one of
+    the devices `decertified` whose session no longer fits (`UNFIT`), in the caller's transaction (a log append,
+    decertifications); the `(user, agent)` pairs revoked now. None fits on a device whose certification ended, also
+    when a later entry of the same batch certified the device again."""
+    on = None if decertified is None else uuid_array(decertified)
     rows = connection.execute(
         "SELECT a.id, a.user_id, a.session_id FROM hub.agent a JOIN hub.session s ON s.id = a.session_id"
         " WHERE a.state IN ('confirmed', 'active') AND (%s::uuid IS NULL OR s.org_id = %s)"
-        " AND (%s::uuid IS NULL OR s.device_id = %s) ORDER BY a.id FOR UPDATE OF a",
-        (org, org, device, device),
+        " AND (%s::uuid[] IS NULL OR s.device_id = ANY(%s::uuid[])) ORDER BY a.id FOR UPDATE OF a",
+        (org, org, on, on),
     ).fetchall()
     revoked = []
     for agent_id, user, session_id in rows:
-        if reason(facts(connection, session_id)) in UNFIT:
+        found = facts(connection, session_id)
+        if reason(found if decertified is None else replace(found, platform=False)) in UNFIT:
             store.revoke(connection, user, agent_id, now, reason="session_ended")
             revoked.append((user, agent_id))
     return revoked

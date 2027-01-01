@@ -10,7 +10,9 @@ end it settles the figures of each organization with an overview setting. Beside
 follows the merge of each (`hub.core_pull_merge_after`, ADR-1153, `agent_hub.automerge.mergereleases.store`), only as a
 safety net: the job `automerge.merge_after` stores that at once after each event that changes it
 (`agent_hub.automerge.asked`), and a change this pass finds that no event asked for is logged as a defect of that path
-(KONZEPT E-105). The request reads those rows and works out nothing. The answer changes with the
+(KONZEPT E-105). Where this pass stores the new level before that job does, that job finds no change any more, so this
+pass names the pull request to the job of the stored decisions itself, after its commit
+(`agent_hub.evaluation.decide.again`). The request reads those rows and works out nothing. The answer changes with the
 coordinator's state, the sessions, the operations, the checks and the merge requests of a pull request, and with the
 time alone (a wait whose bound passed), so a pass looks at all of them instead of following each write.
 
@@ -63,6 +65,7 @@ import psycopg
 from agent_hub import features
 from agent_hub.automerge import asked, mergereleases
 from agent_hub.db.pool import transaction
+from agent_hub.evaluation import decide
 from agent_hub.jobs import Job, wake
 from agent_hub.openpulls import noted
 from agent_hub.pulls import frames, overview, shown
@@ -93,14 +96,16 @@ COVERED_MAX = 500
 NOT_CORE = "not_core"
 """The next step of a pull request of no core repository (`nextstep.STEPS`)."""
 
-SLOT: list[datetime | None] = [None]
-"""The slot of the chart over time in which the last pass of this process ended; None before its first pass, when the
-job of the chart starts by itself."""
+SLOTS: dict[UUID, datetime] = {}
+"""The slot of the chart over time the last settlement of each organization by this process is of; none before its first
+one, when the job of the chart starts by itself."""
 
-
-Kept = tuple[dict[UUID, UUID], set[UUID]]
+Worked = tuple[dict[UUID, UUID], set[UUID]]
 """What a page stored: the organization of each pull request of which something changed, by its ID, and every pull
 request that was worked out, changed or not (`shown.settle`)."""
+Kept = tuple[dict[UUID, UUID], set[UUID], list[tuple[UUID, int]]]
+"""`Worked`, and the repository and number of each pull request whose merge level changed: after the commit the page
+names them to the job of the stored decisions (`decide.again`)."""
 
 
 def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, records: bool) -> Kept:
@@ -134,7 +139,7 @@ def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, record
             len(lost),
             min(lost),
         )
-    return {**changed, **lost}, set(facts)
+    return {**changed, **lost}, set(facts), [(facts[ident].repo, facts[ident].number) for ident in lost]
 
 
 def keep_covered(connection: Connection, pulls: Sequence[UUID], now: datetime) -> Kept:
@@ -148,7 +153,7 @@ def keep_covered(connection: Connection, pulls: Sequence[UUID], now: datetime) -
         work = nextstep.Next(nextstep.IDLE, unread.get(ident, NOT_CORE)).json(now)
         actor = nextstep.actor(work, ready=item.ready, release=item.release, task=item.task is not None)
         steps[ident] = shown.Step(actor=actor, work=work, outside=work, wgs=())
-    return shown.store(connection, facts, steps, now, shown.COVERED), set(facts)
+    return shown.store(connection, facts, steps, now, shown.COVERED), set(facts), []  # the hub decides none of them
 
 
 def _lost(error: Exception) -> bool:
@@ -195,9 +200,10 @@ def written[T](context: Any, orgs: Collection[UUID], work: Callable[[Connection]
     return _written(context, orgs, work)
 
 
-def _page(context: Any, pulls: Mapping[UUID, UUID], source: shown.Source = shown.CORE) -> Kept:
+def _page(context: Any, pulls: Mapping[UUID, UUID], source: shown.Source = shown.CORE) -> Worked:
     """One page of `source` in a transaction of its own (module docstring): `pulls` are the organization of each of its
-    pull requests, by their ID. What `keep` or `keep_covered` answers of those that could be worked out."""
+    pull requests, by their ID. What `keep` or `keep_covered` answers of those that could be worked out; those whose
+    merge level changed are decided again after the commit (`decide.again`)."""
     records = context.config.features.enabled(features.RECORDS_DECIDE)
     idents = list(pulls)
 
@@ -207,7 +213,7 @@ def _page(context: Any, pulls: Mapping[UUID, UUID], source: shown.Source = shown
         return keep(connection, idents, context.clock(), records=records)
 
     try:
-        return _written(context, set(pulls.values()), work)
+        changed, done, levels = _written(context, set(pulls.values()), work)
     except shown.Contended:
         return {}, set()  # another hub writes them now: this one's figures count as checked with a later pass
     except Exception as error:
@@ -222,15 +228,27 @@ def _page(context: Any, pulls: Mapping[UUID, UUID], source: shown.Source = shown
             one, done = _page(context, {pull: org}, source)
             found, worked = {**found, **one}, worked | done
         return found, worked
+    for repo_id, number in levels:
+        decide.again(repo_id, number)
+    return changed, done
 
 
 def _settled(context: Any, org: UUID, worked: Collection[UUID]) -> bool:
     """Settle the figures of one organization (`shown.settle`), in a transaction of its own; `worked` are the pull
-    requests of its core repositories the caller worked out. Whether any of it changed."""
+    requests of its core repositories the caller worked out. Whether any of it changed. Once its total is of another
+    slot than before, the course begins to count that one, since it answers no line until then; the slot is that of the
+    time the settlement stored, as a slot can begin between it and the end of the pass."""
+
+    def work(connection: Connection) -> tuple[bool, datetime]:
+        now = context.clock()
+        return shown.settle(connection, org, now, worked=worked), slot_of(now)
+
     try:
-        return _written(
-            context, [org], lambda connection: shown.settle(connection, org, context.clock(), worked=worked)
-        )
+        changed, slot = _written(context, [org], work)
+        before, SLOTS[org] = SLOTS.get(org, slot), slot
+        if before != slot:
+            wake(frames.COURSE)
+        return changed
     except shown.Contended:
         return False  # the other hub settles them
     except Exception as error:
@@ -312,9 +330,6 @@ def run_job(context: Any) -> int:
     _note_worked(context, rows, worked)
     for org in orgs:
         _settle(context, org, worked[org])
-    before, SLOT[0] = SLOT[0], slot_of(context.clock())
-    if before is not None and before != SLOT[0]:
-        wake(frames.COURSE)  # the totals are of another slot now, and the course answers no line before it counted it
     return len(changed)
 
 

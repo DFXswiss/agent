@@ -116,6 +116,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "pulls",
         "push",
         "records",
+        "redrepair",
         "relay",
         "release",
         "reports",

@@ -13,11 +13,13 @@ request_invalid` at
 retries while the operation's registration or its last transition is still on its way through the outbox), of that
 session and `succeeded` (`400` at `/operation_id`), and its type must allow the role (`ROLES`, `400` at `/role`). The
 row takes the operation's ID, the session's task and the hub's time of the operation's end. The same row again - also
-sealed anew, as a retry does; the stored body stays - is `replayed`; the operation's ID with another tag or role is
-`409 id_conflict`. A new row is audited `pr.involved {epoch, role}` (actor the device). A new row of
-`github.create_pull_request` or `github.merge_base` (`LINKING`) for a tag no link names yet links it to the session's
+sealed anew, as a retry does, or under a newer epoch with the stored tag among its `aliases`; the stored row stays - is
+`replayed`; the operation's ID with another pull request or role is `409 id_conflict`. A new row is audited
+`pr.involved {epoch, role}` (actor the device). A new row of
+role `created` or `resolved_conflicts` (`LINKING`) for a tag no link names yet links it to the session's
 task with the row's body, as the device's link would (`store.new_link`, audited `session.pr_linked`; ADR-608
-amendment of 2026-12-12); a tag linked already - to whichever task - stays as it is. For a core repository (ADR-1137
+amendment of 2026-12-12); a tag linked already - to whichever task - stays as it is, and an `adopted` row links nothing:
+the place of the link is the creator's until the device registers the adoption's own. For a core repository (ADR-1137
 section 6) the row carries `pull {repo, number}` in the clear besides the tag, and the hub writes the pull request's
 task link with the new row (`agent_hub.pulls.tasks.link_operation`): only for a repository it lists; for every
 repository the hub keeps the pull request with the row's tag (`agent_hub.pulls.linked.name`, ADR-1316 D-2: the device's
@@ -111,10 +113,12 @@ ROLES: dict[str, frozenset[str]] = {
     "github.list_reviews": frozenset({"read"}),
 }
 """The roles each operation type may register (module docstring)."""
-LINKING = frozenset({"created", "adopted", "resolved_conflicts"})
+LINKING = frozenset({"created", "resolved_conflicts"})
 """The roles of `github.create_pull_request` and `github.merge_base` whose new row links a tag nothing links yet to the
 row's task (module docstring, "A device's row"; ADR-608 amendment of 2026-12-12): a pull request a task continues
-without any link is watched like a link, never only on the device."""
+without any link is watched like a link, never only on the device. Not `adopted`: a tag keeps its first link, and the
+row of an adoption comes at once, often before the creation's. Its link comes from `POST /v1/device/pr-links`, which the
+device sends only after the creator had the time to register its own (`ADOPTED_WAIT_S` of the runner)."""
 UNFINISHED = frozenset({"received", "accepted", "executing"})
 """States of an operation whose end has not reached the hub yet: its row is answered `not_found` (retried)."""
 _COLUMNS = "id, task_id, session_id, user_id, role, sealed, at, epoch, tag"
@@ -425,13 +429,15 @@ def _replay(
     aliases: Sequence[tuple[int, str]],
     now: datetime,
 ) -> None:
-    """A replay of the stored row of `operation_id` (`register`): the same session, epoch, tag and role (`row`), else
+    """A replay of the stored row of `operation_id` (`register`): the same session, role and pull request (the epoch and
+    tag of `row`, or one of `aliases`: the row keeps the tag it was stored with after a rotation of the key), else
     `id_conflict`; it writes nothing but the marks of `aliases` that changed (`same.record`)."""
     epoch, tag, role = row
+    tags = [(epoch, tag), *aliases]
     found = cast(tuple[Any, ...], _find(connection, operation_id))
-    if found[2] != session.session_id or not _same(found, epoch, tag, role):
+    if found[2] != session.session_id or not any(_same(found, *one, role) for one in tags):
         raise HubError("id_conflict")
-    changes = same.record(connection, session.wg_id, [(epoch, tag), *aliases]) if aliases else []
+    changes = same.record(connection, session.wg_id, tags) if aliases else []
     if changes:
         _mark(connection, session, device, changes, now=now)
     else:

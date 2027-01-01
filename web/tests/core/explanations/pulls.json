@@ -280,6 +280,7 @@
     "repos.reason.list_check_failed": "state",
     "repos.reason.row_expired": "state",
     "repos.reason.rows_unjudged": "state",
+    "repos.repair.reason.still_red": "state",
     "repos.releases.empty": "consent",
     "repos.releases.missing": "state",
     "repos.releases.none": "empty",

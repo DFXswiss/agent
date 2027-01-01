@@ -416,14 +416,51 @@ describe('the merge rules of the workgroup at the hub', () => {
     open(t);
     const shown = await notice();
     expect(shown).toHaveAttribute('data-state', 'stale');
+    // publishing is the step of whoever saved the settings, and everybody else with write access saves again
     expect(shown).toHaveTextContent(
-      `Publish them again here or with the command agent-platform wg settings publish --wg ${t.wg}.`,
+      `The hub takes them only from the person who saved these settings: that person or their connected agent with full access publishes them again here or with the command agent-platform wg settings publish --wg ${t.wg}. Everybody else with write access, and their connected agent with full access alike, saves the settings again, which publishes their merge rules.`,
     );
     expect(publishButton()).toHaveTextContent('Publish the merge rules again');
     fireEvent.click(publishButton());
     expect(await screen.findByTestId('wg-settings.constraints.published')).toBeVisible();
     expect(puts(t).map((call) => call.body)).toEqual([expect.objectContaining({ scope_seq: 5, event_id: 's5' })]);
     expect(t.client.of('POST /v1/events')).toEqual([]);
+  });
+
+  /** The settings at 5 as `author` signed them. */
+  const signedBy = (t: TaskWorld, author: string): EventEntry => {
+    const entry = settingsEvent(t, 5, SAVED);
+    const header = { ...entry.header!, author };
+    return { ...entry, header, event: { header } } as EventEntry;
+  };
+
+  it('offers no publication of stale merge rules of settings another person saved', async () => {
+    const t = await taskWorld({ member: true });
+    const wg = '0190f000-0000-7000-8000-00000000000d';
+    await t.world.batch(t.ada, [
+      { type: 'wg_create', wg, epoch: 1 },
+      { type: 'grant', subject: t.me.id, wg, access: 'write' },
+    ]);
+    setLog(t.store, t.org, t.world.log!);
+    t.client.on(`GET /v1/scopes/${wg}/events`, () => ({ events: [], next_after: null }));
+    answer(t, stale(5), wg);
+    putEvents(t.store, wg, [{ ...signedBy(t, t.ada.id), scopeId: wg }]);
+    open(t, wg);
+    const shown = await notice();
+    expect(shown).toHaveAttribute('data-state', 'stale');
+    expect(shown).toHaveTextContent('Everybody else with write access');
+    expect(screen.getByTestId('wg-settings.save')).toBeVisible(); // the step the text names
+    expect(screen.queryByTestId('wg-settings.constraints.publish')).toBeNull();
+    expect(t.client.of(`PUT ${constraintsOf(t, wg)}`)).toEqual([]);
+    cleanup();
+    // a signer the organization's log does not know says nothing about the person: the page offers the publication
+    const s = await taskWorld();
+    serve(s);
+    answer(s, stale(5));
+    putEvents(s.store, s.wg, [signedBy(s, '0190f000-0000-7000-8000-0000000000aa')]);
+    open(s);
+    await notice();
+    expect(publishButton()).toBeEnabled();
   });
 
   it('shows the state the hub answers after a publication it took, never one of its own', async () => {
@@ -656,29 +693,40 @@ describe('the merge rules of the workgroup at the hub', () => {
     expect(screen.queryByTestId('wg-settings.constraints.published')).toBeNull();
   });
 
-  it('names each refusal of the hub with its own repair, and keeps the button only where publishing helps', async () => {
+  it.each([
+    // other merge rules than the settings were saved with: nothing is disputed, and the page would send the same again
+    ['constraints_not_of_event', 'are not the ones these settings were saved with, so the hub set none'],
+    // settings an agent saved without naming their merge rules
+    ['settings_event_unbound', 'in a form that does not name their merge rules'],
+  ])('names saving again as the repair of %s and offers no publication', async (code, why) => {
     const t = await taskWorld();
     serve(t);
     answer(t, stale(5));
     putEvents(t.store, t.wg, [settingsEvent(t, 5, SAVED)]);
     open(t);
     await notice();
-    // other merge rules than the settings were saved with: nothing is disputed, publishing the held ones repairs it
-    refuse(t, 'constraints_not_of_event');
+    refuse(t, code);
     fireEvent.click(publishButton());
-    expect(await screen.findByTestId('wg-settings.constraints.failed')).toHaveTextContent(
-      `Publish the merge rules again here or with the command agent-platform wg settings publish --wg ${t.wg}. You or your connected agent with full access can do this.`,
+    const failed = await screen.findByTestId('wg-settings.constraints.failed');
+    expect(failed).toHaveTextContent(why);
+    expect(failed).toHaveTextContent(
+      'Publishing again does not help: save the settings again here or with a current agent tool. You or your connected agent with full access can do this.',
     );
-    await waitFor(() => expect(publishButton()).toBeEnabled());
-    // settings an agent saved without naming their merge rules: only a new save repairs it
-    refuse(t, 'settings_event_unbound');
-    fireEvent.click(publishButton());
-    await waitFor(() =>
-      expect(screen.getByTestId('wg-settings.constraints.failed')).toHaveTextContent(
-        'Publishing again does not help: save the settings again here or with a current agent tool. You or your connected agent with full access can do this.',
-      ),
-    );
-    expect(screen.queryByTestId('wg-settings.constraints.publish')).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId('wg-settings.constraints.publish')).toBeNull());
+    expect(puts(t)).toHaveLength(1);
+  });
+
+  it('says in both languages who publishes stale merge rules and that everybody else saves again', () => {
+    expect(en['constraints.stale']).toContain('only from the person who saved these settings');
+    expect(en['constraints.stale']).toContain('Everybody else with write access');
+    expect(en['constraints.stale']).toContain('saves the settings again');
+    expect(de['constraints.stale']).toContain('nur von der Person an, die diese Einstellungen gespeichert hat');
+    expect(de['constraints.stale']).toContain('Alle anderen mit Schreibzugriff');
+    expect(de['constraints.stale']).toContain('speichern die Einstellungen neu');
+    for (const texts of [en, de]) {
+      expect(texts['constraints.reason.constraints_not_of_event']).not.toContain('{command}');
+    }
+    expect(de['constraints.reason.constraints_not_of_event']).toContain('Speichere die Einstellungen');
   });
 
   it('says in both languages that the connected agent does every repair a text names', () => {

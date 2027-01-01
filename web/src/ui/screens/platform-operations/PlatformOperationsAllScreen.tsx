@@ -56,7 +56,8 @@ export function PlatformOperationsAllScreen() {
     if (text === '') return null;
     const mark = t('platform-operations.numbered', { name: '', number: '' });
     const found = operationsSearch(text, RULE_IDS, (key) => searchMatches(t(key), text, locale));
-    return { ...found, text: numberedText(text, mark, t('platform-operations.unnamed')) };
+    const numbered = numberedText(text, mark, t('platform-operations.unnamed'));
+    return numbered === text ? found : { ...found, numbered };
   }, [text, t, locale]);
   const read = useOperations(admin === true, order, OPERATIONS_MAX, search);
   const { answer, now, searches } = read;

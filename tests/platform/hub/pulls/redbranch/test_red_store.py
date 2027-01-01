@@ -566,7 +566,7 @@ def test_a_row_a_pull_request_turns_red_beside_an_expired_one_names_that_pull_re
     assert second.came == Origin(sha("b"), sha("a"), pulls=(13,))
     light = world.light()
     assert light is not None
-    (shown,) = store.shown(light)["red"]["causes"]
+    (shown,) = store.shown(light, {})["red"]["causes"]
     rows = [{"list": "test-results", "entry": name} for name in (["broken"] if renewed else ["broken", RUN])]
     assert (shown["entries"], shown["pulls"]) == (rows, [13])
     before = world.written()
@@ -1109,7 +1109,7 @@ def test_the_length_of_each_list_is_kept_when_it_is_written(world: World) -> Non
     assert world.rows(pulls.format("pulls = '{12,13,14}'")) == [(3,)]
     light = world.light()
     assert light is not None
-    shown = store.shown(light)["red"]
+    shown = store.shown(light, {})["red"]
     assert (shown["checks_total"], shown["causes"][0]["pulls_total"]) == (1, 3)
     assert world.rows(pulls.format("pulls = NULL")) == [(None,)]
 
@@ -1119,7 +1119,7 @@ def test_the_answer_of_the_summary_names_each_cause(world: World) -> None:
     world.green("a")
     light = world.light()
     assert light is not None
-    assert store.shown(light) == {"state": "green", "since": "2026-11-21T12:00:00.000Z", "red": None}
+    assert store.shown(light, {}) == {"state": "green", "since": "2026-11-21T12:00:00.000Z", "red": None}
     world.push("b", "a", forced=True)
     world.writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE id = %s", (sha("b"), world.id()))
     world.check("b", types="failure")
@@ -1127,7 +1127,7 @@ def test_the_answer_of_the_summary_names_each_cause(world: World) -> None:
     light = world.light()
     assert light is not None
     at = "2026-11-21T12:01:00.000Z"
-    assert store.shown(light) == {
+    assert store.shown(light, {}) == {
         "state": "red",
         "since": at,
         "red": {
@@ -1147,6 +1147,7 @@ def test_the_answer_of_the_summary_names_each_cause(world: World) -> None:
                     "pulls": None,
                     "pulls_total": None,
                     "pulls_unnamed": 0,
+                    "repair": None,
                 }
             ],
         },

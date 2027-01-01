@@ -14,7 +14,8 @@ once for all of them (`jobs._granted`). It compares with nothing the job saw bef
 passes is detected or needed. The run clears the facts key of exactly the states that wait with the key of their own
 last attempt (`State.ordered`) whose request the executor refused with `workflows_permission_missing` before that
 verification of its account, in a repository of that account - whatever reason a report shows meanwhile (a check that
-runs, an unread report): a waiting state keeps a facts key only after a refusal (`store._against_head`), and any facts
+runs, an unread report): a waiting state keeps a facts key only after a refusal (`store._against_head`) and after the
+hub's own merge of the base (`store._outcome`), whose request ended `stale_head` and so is none of these, and any facts
 of the same head would otherwise put it back to `refused` for good (`store._facts`). It is the effect an `outdated`
 attempt has (`store._outcome`): the next decision of the link orders again on the facts it has then. A link still
 `merging` on such a request (the hub's decision has not taken the refusal over yet) is reported (`Run.transit`); the
