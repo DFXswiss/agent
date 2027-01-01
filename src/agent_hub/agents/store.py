@@ -495,11 +495,8 @@ def check_own(connection: Connection, user: UUID, agent_id: UUID, pub: tuple[byt
     expected = next_gen(connection, user)
     if own.gen != expected:
         raise HubError("agent_gen_mismatch", detail={"expected": expected})
-    current = (agent_format.CERT_VERSION,)
-    if cert_valid(connection, user, agent_id, pub, gen=own.gen, cert=own.cert, versions=current):
-        return
-    kind = fullaccess.kind_of(connection, agent_id)
-    if not cert_valid(connection, user, agent_id, pub, gen=own.gen, cert=own.cert, versions=(), access=(kind,)):
+    current, kind = (agent_format.CERT_VERSION,), (fullaccess.kind_of(connection, agent_id),)
+    if not cert_valid(connection, user, agent_id, pub, gen=own.gen, cert=own.cert, versions=current, access=kind):
         raise HubError("signature_invalid")
 
 

@@ -180,8 +180,8 @@ def issued(hub: HubHarness, agent: TestAgent, ask: proof.Ask = ASK) -> dict[str,
         return proof.issue(connection, acting(agent), ask, hub.clock())
 
 
-def signature(agent: TestAgent, asked: dict[str, Any], **changes: str) -> str:
-    """The agent's signature over the statement the hub's answer names, with `changes` to it."""
+def signature(signer: TestAgent, asked: dict[str, Any], **changes: str) -> str:
+    """The signature of `signer` over the statement the hub's answer names, with `changes` to it."""
     said = {**asked, **changes}
     text = agent_format.act_text(
         act=said["act"],
@@ -192,7 +192,7 @@ def signature(agent: TestAgent, asked: dict[str, Any], **changes: str) -> str:
         person=said["person"],
         target=said["target"],
     )
-    return agent_format.sign_text(agent.identity.sig, text)
+    return agent_format.sign_text(signer.identity.sig, text)
 
 
 def prove(

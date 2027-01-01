@@ -164,7 +164,7 @@ def test_the_identity_alone_makes_no_renewal(world: World, own: OwnAgent, client
         response = own.user.browser.put(url(own), json=body)
         assert (response.status_code, response.json()) == (401, {"error": "signature_invalid"})
     bare = {key: value for key, value in good.items() if key != "client"}
-    assert own.user.browser.put(url(own), json=bare).status_code == 400
+    assert own.user.browser.put(url(own), json=bare, extensions={"contract": False}).status_code == 400
     assert listed(own) is None
 
 

@@ -116,7 +116,10 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   /v1/device/github-mirror/{owner}/{name}/ci-reports` keeps the controller's creations without an answer and what the
   hub authorized in `hub.ci_creation` (its own record, never deleted, every change in `hub.row_history`), and the
   controller asks again every few seconds while one waits. Its write log rows wait for their place while another
-  transaction holds the audit lock (`agent_hub.audit.readwait.CI_REPORTS_ROUTE`).
+  transaction holds the audit lock (`agent_hub.audit.readwait.CI_REPORTS_ROUTE`);
+* it repeats a signed statement before it is over: `PUT /v1/me/agents/{agent_id}/renewal` (ADR-4880), which every open
+  client of a person sends again every few hours without a question; the agent's row holds the newest one with every
+  change in `hub.row_history`, and the confirmation and the revocation of the agent write their own rows.
 
 An idempotent repeat of any other route is declared by its handler (`agent_hub.audit.recorder.unchanged`). For every
 other successful write a request without a row of its own is a defect (`agent_hub.http.writelog`); the pipeline's
@@ -156,6 +159,7 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/device/requests/{id}/picture"),
         ("POST", "/v1/device/requests/{id}/release-review"),
         ("POST", "/v1/device/requests/{id}/person-act"),
+        ("PUT", "/v1/me/agents/{agent_id}/renewal"),
         ("PUT", "/v1/me/github-account"),
         ("POST", "/v1/orgs/{org}/person-pulls"),
         ("POST", "/v1/workgroups/{wg}/coordinator-figures"),

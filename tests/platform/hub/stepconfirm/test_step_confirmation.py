@@ -159,7 +159,11 @@ def test_the_confirmation_of_a_revoked_agent_admits_nothing(checkpoints: Checkpo
     assert owner.browser.delete(f"/v1/me/agents/{acting}").status_code == 200
     assert rows(hub, gate._CONSUME, *request) == []
     with hub.pool.connection() as connection:  # the same request while the agent is active
-        connection.execute("UPDATE hub.agent SET state = 'active', revoked_at = NULL WHERE id = %s", (acting,))
+        connection.execute(
+            "UPDATE hub.agent SET state = 'active', revoked_at = NULL, revoked_reason = NULL, bundle_ct = %s"
+            " WHERE id = %s",
+            (bytes(64), acting),
+        )
     assert rows(hub, gate._CONSUME, *request) == [(UUID(ident),)]
 
 
