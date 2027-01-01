@@ -197,6 +197,7 @@ def test_a_pull_request_the_hub_holds_is_waiting_and_names_its_condition(
         # the decision is of the head before the last push
         old = "UPDATE hub.core_pull_decision SET head_sha = %(old)s, assessed_sha = %(old)s WHERE number = 6"
         seed.run(old, {"old": SHA_B})
+        seed.settle()
     else:
         built = {"built_at": seed.now + judged["built_at"]} if "built_at" in judged else {}
         seed.judge(number=6, **{**judged, **built})
@@ -787,9 +788,9 @@ def test_a_hub_that_waited_for_another_one_writes_no_older_facts_over_newer_ones
             order.append("lock")
             yield
 
-    def overtaken(connection: Any, pulls: Any, *, records: bool, now: Any) -> Any:
+    def overtaken(connection: Any, pulls: Any, *, records: bool) -> Any:
         order.append("facts")
-        found = real(connection, pulls, records=records, now=now)
+        found = real(connection, pulls, records=records)
         if order.count("facts") == 1:  # the other hub read a newer state of number 4 and stored it
             seed.run("UPDATE hub.core_pull SET draft = true WHERE number = 4", {})
             seed.run(

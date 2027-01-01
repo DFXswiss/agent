@@ -1444,7 +1444,7 @@
               "type": "null"
             }
           ],
-          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a refusal of the model provider ended) continues by itself; for every other record of the category pending the time its oldest wait goes on or is checked again; for a github_wait record (HOT-52: an operation waits for the GitHub account's quota) the time the operation is checked again, when it goes on by itself or is held again (ADR-1051 addendum of 2026-12-21); for a confirmation record (ADR-4759) the time the hub stops holding the send, which then fails as not confirmed (null: unknown); absent for every other reason and from an older hub"
+          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a refusal of the model provider ended) continues by itself; for every other record of the category pending the time its oldest wait goes on or is checked again; for a github_wait record (HOT-52: an operation waits for the GitHub account's quota) the time the operation is checked again, when it goes on by itself or is held again (ADR-1051 addendum of 2026-12-21); for a confirmation record (ADR-4759) the time the hub stops holding the send, which then fails as not confirmed (null: unknown); every other record has it only where it stores a time (ADR-4783); absent from an older hub"
         },
         "pulls_unfinished": {
           "const": true,
@@ -1570,6 +1570,37 @@
             }
           ],
           "description": "contracts/changes/ATTENTION-STATE.md: the next step a person may take on the record (ADR-076 section 8, agent_hub.attention.derive.next_action); urgency: raise the task's urgency, which lifts a hold of blocked/urgency_hold at once when the organization's figure is at or above the new urgency's threshold, and always with urgent (ADR-1148 section 7, contracts/changes/URGENCY-HOLD.md); null: none but opening the task"
+        },
+        "hub_next": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "works",
+                "continues",
+                "person",
+                "merges",
+                "watches_pull",
+                "nothing",
+                "unknown"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "contracts/changes/ADR-4783.md: what the hub does next with the task (agent_hub.attention.derive.hub_next), stored with the record: works (an agent works), continues (it goes on by itself, at wait_until where the record names it), person (a person has the next step), merges (the hub merges its pull request), watches_pull (the task rests and the hub follows its open pull request), nothing (the hub starts nothing by itself), unknown (not derived yet, the device it depends on is silent, or its runner carries out a test without a word to the hub); null for a closed task; absent from an older hub"
+        },
+        "stands_since": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "contracts/changes/ADR-4783.md: since when nothing of the task has worked, the beginning of the whole standstill whatever reasons the record named since, stored with the record; null while something works, while nobody can tell whether a test runs, for a closed task and for a record not derived yet; absent from an older hub"
         },
         "waits_for": {
           "anyOf": [
@@ -3042,7 +3073,7 @@
         {
           "type": "string",
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:(?:code|infrastructure|rows|unclear)(?:,(?:code|infrastructure|rows|unclear)){0,3}:[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}:[!-9;-~]{1,255}$",
-          "description": "branch.red and branch.green (ADR-4979): <red phase>:<causes>:<owner>/<name>:<branch>"
+          "description": "branch.red and branch.green (ADR-4979): <red phase>:<causes>:<owner>/<name>:<branch>; null when a name has another form"
         }
       ],
       "description": "kept for clients of before E-58; clients read detail instead"

@@ -281,6 +281,7 @@
       "STALE_S": "transport"
     },
     "agent_runner.github.gitwhole": {
+      "END_SECONDS": "transport",
       "SECONDS": "transport"
     },
     "agent_runner.github.merge": {

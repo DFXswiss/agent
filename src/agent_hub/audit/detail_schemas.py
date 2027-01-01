@@ -5793,6 +5793,15 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["cause"],
     },
+    "task.standstill": {
+        "properties": {
+            "reason": [{"type": "string", "pattern": "^[a-z0-9_]{1,40}$"}],
+            "named": [{"type": "boolean"}],
+            "open": [{"type": "string", "enum": ["pull", "todo", "merge", "prompt"]}],
+            "stood_s": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["reason", "named", "open", "stood_s"],
+    },
     "task.supervision": {
         "properties": {
             "event": [{"type": "string", "enum": ["woken", "delivered", "escalated", "cleared", "resolved"]}],

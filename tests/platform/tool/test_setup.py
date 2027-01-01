@@ -954,6 +954,56 @@ def test_diagnose_task(tool: Tool, hub: HubFake, account: User, task: dict[str, 
     assert "<script>" not in json.dumps(findings)
 
 
+@pytest.mark.parametrize(
+    ("hub_next", "reason"),
+    [
+        (None, "task_idle"),  # an older hub names no next step
+        ("continues", "task_continues"),
+        ("person", "task_needs_person"),
+        ("merges", "task_merges"),
+        ("watches_pull", "task_watches_pull"),
+        ("nothing", "task_idle"),
+        ("unknown", "task_unknown"),
+    ],
+)
+def test_diagnose_says_of_a_resting_task_what_its_record_says(
+    tool: Tool, hub: HubFake, account: User, hub_next: str | None, reason: str
+) -> None:
+    """ADR-4783: diagnose, the task page and `task show` answer from the one stored `hub_next`."""
+    hub.devices[account.id] = [{"device_id": "d", "online": True}]
+    task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+    record = {"task_id": task_id, "category": "done", "reason": "idle", "hub_next": hub_next}
+    hub.tasks[task_id] = {"task": {"task_id": task_id, "state": "idle"}, "attention": record}
+    document = tool.run("diagnose", "--task", task_id)[1]
+    assert document["findings"][-1]["reason"] == reason
+    if reason != "task_idle":
+        assert document["healthy"] is False
+    # the record of another task says nothing about this one
+    hub.tasks[task_id]["attention"] = {**record, "task_id": "01a1ee56-5e00-7242-9e24-f87629ad2978"}
+    assert tool.run("diagnose", "--task", task_id)[1]["findings"][-1]["reason"] == "task_idle"
+
+
+@pytest.mark.parametrize(
+    ("state", "hub_next", "reason"),
+    [
+        ("working", "works", "task_running"),
+        ("working", "person", "task_needs_person"),
+        ("pending", "continues", "task_pending"),
+        ("pending", "unknown", "task_unknown"),
+        ("unknown", "unknown", "device_silent"),
+        ("starting", "continues", "task_starting"),
+    ],
+)
+def test_diagnose_names_a_task_that_does_not_rest_by_its_state(  # noqa: PLR0917 - the cases
+    tool: Tool, hub: HubFake, account: User, state: str, hub_next: str, reason: str
+) -> None:
+    """ADR-4759, ADR-4783: the record decides only where it asks a person or the wait depends on a silent device."""
+    hub.devices[account.id] = [{"device_id": "d", "online": True}]
+    record = {"task_id": REFUSED_TASK, "category": "pending", "reason": "a_reason", "hub_next": hub_next}
+    hub.tasks[REFUSED_TASK] = {"task": {"task_id": REFUSED_TASK, "state": state}, "attention": record}
+    assert tool.run("diagnose", "--task", REFUSED_TASK)[1]["findings"][-1]["reason"] == reason
+
+
 REFUSED_TASK = "01a1ee56-5e00-7242-9e24-f87629ad2977"
 RETRY_AT = "2026-12-31T12:10:00.000Z"
 
@@ -969,6 +1019,15 @@ RETRY_AT = "2026-12-31T12:10:00.000Z"
             "task_continues",
             "model_rate_limit",
             "continues it by itself",
+        ),
+        # the computer that continues it is silent: nobody knows whether it goes on (ADR-4783)
+        (
+            "model_rate_limit",
+            None,
+            {"category": "blocked", "reason": "model_retry", "wait_until": RETRY_AT, "hub_next": "unknown"},
+            "task_unknown",
+            None,
+            "does not know",
         ),
         # nothing continues it: a person has the next step, by the cause
         (
@@ -994,6 +1053,32 @@ RETRY_AT = "2026-12-31T12:10:00.000Z"
             "task_needs_person",
             "model_overloaded",
             "write to the task",
+        ),
+        # its session got another access, which waits for quota: the turn goes on at that time
+        (
+            "model_authentication_failed",
+            None,
+            {"category": "blocked", "reason": "quota_wait", "wait_until": RETRY_AT},
+            "task_continues",
+            "model_authentication_failed",
+            "continues it by itself",
+        ),
+        # without a time, or without credit, nothing says that it goes on
+        (
+            "model_authentication_failed",
+            None,
+            {"category": "blocked", "reason": "quota_wait", "wait_until": None},
+            "task_needs_person",
+            "model_authentication_failed",
+            "signs in to it again",
+        ),
+        (
+            "model_billing_error",
+            None,
+            {"category": "blocked", "reason": "quota_wait", "wait_until": RETRY_AT},
+            "task_needs_person",
+            "model_billing_error",
+            "Add credit",
         ),
         # a subagent's turn was refused: the record says it, the task's own row does not
         (

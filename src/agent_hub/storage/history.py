@@ -1001,12 +1001,16 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
         # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)
         # `claimed` and `responsible_task` are derived by the database (20261214231556_core_pull_claimed,
-        # 20261222190503_core_pull_responsible_task): a change of them alone keeps no version
+        # 20261222190503_core_pull_responsible_task), the last four from the row and the stored merge decision
+        # (20261231145500_core_pull_merge_state): a change of them alone keeps no version
         "core_pull": (
             Kept(
                 ORG,
                 ("id",),
-                bumped=("read_at", "written_by", "delivery_seq", "claimed", "changed_at", "responsible_task"),
+                bumped=(
+                    *("read_at", "written_by", "delivery_seq", "claimed", "changed_at", "responsible_task"),
+                    *("decision_hold", "merge_hold", "shown_merge_ready", "shown_class"),
+                ),
             ),
         ),
         # the covered repositories and their pull requests (ADR-4518, 20261230120622_covered_pulls): a read, its lane

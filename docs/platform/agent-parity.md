@@ -2634,6 +2634,9 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
 - Step: action:person-acts
   - Way without a person: `pr merge --own-account`, `pr ready --own-account`, `pr approve`, `pr close`, `pr reopen`, `workflow-run rerun --own-account` (an agent with full access signs the act itself, ADR-4749 group C; the person states that access once under "Connected agents" for an agent paired before)
   - Kind: built
+- Step: next:task_needs_person
+  - Way without a person: `task show --task` names the reason, and `task prompt --task --text` answers the task or has it go on (an agent that may write in the workgroup does both with its own key; a step at a third party, such as a sign-in of a model subscription, has its own row here)
+  - Kind: built
 - Step: next:not_paired
   - Way without a person: `register --own-account`, `recover --hub`
   - Kind: built
