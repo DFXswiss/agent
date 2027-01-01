@@ -33,8 +33,8 @@ Since rule [E-66](../KONZEPT.md#e-66) (the hub does not delete, `02-data-model.m
 
 - the last contact of the org's devices (`device_presence`, exported as ended at the export at the latest, so a
   restored hub counts the device as offline until it connects again; without the workgroups its last pull drained,
-  `inbox_drained`, and without what its heartbeats named of its sessions, `reported_states` and `worked_at`, live and in
-  its kept rows, as a platform device serves other orgs' workgroups and sessions and these columns are
+  `inbox_drained`, without what its heartbeats named of its sessions, `reported_states` and `worked_at`, and without the
+  count of its waiting operations, `operations_waiting`, live and in its kept rows, as a platform device serves other orgs' workgroups and sessions and these columns are
   read only while a connection lasts) and the newest VM start queue
   (`device_vm_queue`) only of the devices the organization owns, with only the entries that name its own tasks;
 - the anonymous UI health counters (`ui_health_daily` and `ui_health_slot`, hub-wide, complete in every export);

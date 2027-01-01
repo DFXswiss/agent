@@ -80,8 +80,10 @@
   A refusal reads nothing at GitHub (KONZEPT E-93 points 3 and 8, Review 2 of #4187 at 515e2272): no read where no
   write was sent, and none after the write. A refusal that cannot hide a merge - the first attempt, and an answer that
   is GitHub's definite refusal of the write just sent or a refusal before any write - is recorded at once. One that may
-  hide a merge (`_hides`: an earlier write of the request may still have merged, or the answer to a sent enqueue
-  was unclear and GitHub's queue no longer held it, `queue_refused`) is decided by the hub's own facts alone, as
+  hide a merge (`_hides`: an earlier write of the request may still have merged, the answer to a sent enqueue
+  was unclear and GitHub's queue no longer held it, `queue_refused`, or a look at a sent enqueue found the pull request
+  no longer open while GitHub's read did not show the merge yet, `MERGED_BY_QUEUE`) is decided by the hub's own facts
+  alone, as
   `agent_hub.personacts.settle` decides a person's merge: the reader's row merged at exactly the pinned head and the
   mirror of GitHub's deliveries with its merge commit (`_MERGED_KNOWN`) end it `merged`; until they do it waits
   `queued` with `UNCONFIRMED` (no attempt, no write, looked at in every pass, also frozen or without a writer,
@@ -245,6 +247,11 @@ transaction (`_proven`)."""
 UNSETTLED_CODES = frozenset({"queue_refused"})
 """The writer's refusals that follow a sent write whose answer was unclear (`github_writer.AppWriter._settled`): GitHub
 may have merged the queue entry before the writer's read, so the refusal may hide a merge."""
+MERGED_BY_QUEUE = frozenset({"not_open"})
+"""The checks a look at an enqueued request fails when GitHub's merge queue merged it (`_look`, `_out_of_queue`): the
+reader's row of the pull request is no longer open. GitHub's read of the pull request may lag behind its queue's merge,
+so after a sent enqueue such a refusal may hide a merge even without an attempt, and the hub's facts settle it
+(ADR-1660 section 4; Review 1 of #4418, to-do 1). Before, the first enqueue ended `refused` `not_open`."""
 _MERGED_KNOWN = (
     "SELECT p.state = 'merged' AND p.head_sha = %(head)s, g.merge_sha FROM hub.core_repo r"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
@@ -744,7 +751,13 @@ def revalidate(connection: Connection, row: tuple[Any, ...], now: datetime, asse
 
 
 def _settle(
-    connection: Connection, row: tuple[Any, ...], reason: str, now: datetime, reasons: tuple[str, ...] = ()
+    connection: Connection,
+    row: tuple[Any, ...],
+    reason: str,
+    now: datetime,
+    reasons: tuple[str, ...] = (),
+    *,
+    sent: bool = False,
 ) -> str:
     """Settle the claimed request a check stopped with `reason`; what it came to (`_conclude`). The request `row` is
     the one its caller read under the row lock (`_fresh`): a cancel it carries comes first, as in `revalidate`, also
@@ -760,7 +773,8 @@ def _settle(
     landing after it, and before the hub's reader learns of that merge its row cannot show it (follow-up of #4907,
     point 1; before, it ended `cancelled` at once for good). Before the follow-up of #4837 (point 1), a freeze, an
     exemption that went or facts that moved put the request back to `queued` with its mark, and without a writer and
-    without proof it never ended."""
+    without proof it never ended. `sent`: a refusal of a request whose enqueue was sent may hide a merge GitHub's queue
+    made (`_hides`, `_out_of_queue`); a cancel keeps the rule above."""
     if row[CANCEL]:
         if _hides(row):
             return _unsettled_end(connection, row, now, MERGE_UNCONFIRMED, begins=True)
@@ -776,7 +790,7 @@ def _settle(
     if reason == policy.FACTS_PENDING:
         return _facts_gone(connection, row, now)
     state = "cancelled" if reason == "cancelled" else "refused"
-    return _conclude(connection, row, state, reason, now, reasons=reasons)
+    return _conclude(connection, row, state, reason, now, reasons=reasons, sent=sent)
 
 
 def _lock_base(connection: Connection, org: Any, repo: str, base: str) -> bool:
@@ -1555,7 +1569,8 @@ def _out_of_queue(
             reason = policy.FACTS_PENDING
             _wait_queued(connection, out, now, reason)
         else:
-            reason = _settle(connection, out, reason, now, () if held is None else (held,))
+            sent = reason in MERGED_BY_QUEUE  # the enqueue was sent: GitHub's queue may have merged it (`_hides`)
+            reason = _settle(connection, out, reason, now, () if held is None else (held,), sent=sent)
     return _proven(pool, clock, row, reason)
 
 
@@ -1905,13 +1920,14 @@ def _released(row: tuple[Any, ...]) -> bool:
     return bool(row[ORIGIN] == release_text.ORIGIN)
 
 
-def _hides(row: tuple[Any, ...], code: str | None = None) -> bool:
+def _hides(row: tuple[Any, ...], code: str | None = None, *, sent: bool = False) -> bool:
     """Whether a refusal of the request may hide a merge (module docstring, "One write"): an earlier write of it may
     still have merged (an attempt before, `attempts`: an unclear answer, a lease that ran out, an enqueue GitHub
-    dropped), it waits for the hub's facts already (`UNCONFIRMED_WAITING`), or the answer to the enqueue it just sent
-    was unclear and the writer's read no longer found the entry (`UNSETTLED_CODES`). The first write's definite refusal,
-    and a refusal before any write, hide none."""
-    return int(row[ATTEMPTS]) > 0 or row[REASON] in UNCONFIRMED_WAITING or code in UNSETTLED_CODES
+    dropped), it waits for the hub's facts already (`UNCONFIRMED_WAITING`), the answer to the enqueue it just sent
+    was unclear and the writer's read no longer found the entry (`UNSETTLED_CODES`), or its enqueue was sent and the
+    check that stopped it is one GitHub's merge of that entry causes itself (`sent`, `MERGED_BY_QUEUE`). The first
+    write's definite refusal, and a refusal before any write, hide none."""
+    return sent or int(row[ATTEMPTS]) > 0 or row[REASON] in UNCONFIRMED_WAITING or code in UNSETTLED_CODES
 
 
 def _conclude(
@@ -1924,12 +1940,14 @@ def _conclude(
     reasons: tuple[str, ...] = (),
     code: str | None = None,
     told: dict[str, int | str] | None = None,
+    sent: bool = False,
 ) -> str:
     """The one place that ends a claimed request other than `merged` (the table of ADR-1660 section 4): a refusal that
-    may hide a merge (`_hides`) - of a check right before the write, of the scope, of the release's review or of GitHub
-    - is never recorded, it is settled by the hub's facts alone (`_unsettled_end`); every other end as asked. What it
-    came to: `reason`, or what `_unsettled_end` made of it. Its audit row keeps what GitHub said (`told`, `said`)."""
-    if state == "refused" and _hides(fresh, code):
+    may hide a merge (`_hides`, `sent` as there) - of a check right before the write, of the scope, of the release's
+    review or of GitHub - is never recorded, it is settled by the hub's facts alone (`_unsettled_end`); every other end
+    as asked. What it came to: `reason`, or what `_unsettled_end` made of it. Its audit row keeps what GitHub said
+    (`told`, `said`)."""
+    if state == "refused" and _hides(fresh, code, sent=sent):
         waiting = fresh[REASON] if fresh[REASON] in UNCONFIRMED_WAITING else UNCONFIRMED.get(reason, MERGE_UNCONFIRMED)
         return _unsettled_end(connection, fresh, now, cast(str, waiting), told=told)
     _end(connection, fresh, state, reason, now, reasons=reasons, told=told)

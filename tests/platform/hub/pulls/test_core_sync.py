@@ -16,6 +16,7 @@ from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
 from agent_hub.pulls import core_repos, jobs, sync
 from agent_hub.pulls.core_repos import CoreRepo
+from agent_hub.pulls.redbranch import told as red_told
 from agent_hub.registry import JOBS, concat_sequences
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubDatabase
 
@@ -378,6 +379,34 @@ def test_the_job_writes_the_shipped_file_and_logs_what_changed(
     assert "pulls.sync listed" not in caplog.text
     count = writer.execute("SELECT count(*) FROM hub.core_repo WHERE unlisted_at IS NULL").fetchone()
     assert count == (len(shipped),)
+
+
+def test_the_job_announces_the_repositories_whose_listed_branches_changed_after_its_commit(
+    pool: Any, writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """For the job of the red branches (ADR-4679); another connection sees the list when it is told."""
+    told: list[tuple[set[str], int]] = []
+
+    def announce(repos: Any) -> None:
+        names = writer.execute("SELECT full_name FROM hub.core_repo WHERE id = ANY(%s)", (list(repos),)).fetchall()
+        count = writer.execute("SELECT count(*) FROM hub.core_branch WHERE unlisted_at IS NULL").fetchone()
+        assert count is not None
+        told.append(({name for (name,) in names}, count[0]))
+
+    monkeypatch.setattr(red_told, "announce", announce)
+    one, two, bare = CoreRepo("x/one", None, ("develop", "main")), CoreRepo("x/two", None, ("main",)), "x/bare"
+    passes = [
+        ((one, two, CoreRepo(bare, None, ())), ({"x/one", "x/two"}, 3)),
+        ((one, two, CoreRepo(bare, None, ())), (set(), 3)),
+        ((CoreRepo("x/one", None, ("main",)), two), ({"x/one"}, 2)),
+        ((one,), ({"x/one", "x/two"}, 2)),
+        ((one, two), ({"x/two"}, 3)),
+    ]
+    for entries, expected in passes:
+        monkeypatch.setattr(core_repos, "load", lambda entries=entries: entries)
+        sync.sync_repos(context(pool, ORG))
+        assert told.pop() == expected
+    assert told == []
 
 
 def test_the_job_writes_nothing_without_the_organization(pool: Any, writer: psycopg.Connection[Any]) -> None:
