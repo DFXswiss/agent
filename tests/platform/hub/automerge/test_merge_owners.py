@@ -1260,7 +1260,8 @@ def test_a_write_during_a_decision_leaves_nothing_alone(monkeypatch: pytest.Monk
     assert unlinked.LEFT == {}
     monkeypatch.setattr(unlinked, "_decide_one", lambda *_args: (False, built))
     assert unlinked.decide(None, NOW, [pull]) == 0  # no write meanwhile: left alone as before
-    assert unlinked.LEFT == {pull: (built, NOW + timedelta(seconds=unlinked.LEFT_SECONDS))}
+    left = {pull: (built, NOW + timedelta(seconds=unlinked.LEFT_SECONDS))}
+    assert left == unlinked.LEFT
 
 
 def test_a_reason_whose_audit_was_rolled_back_is_audited_again(
@@ -1309,7 +1310,8 @@ def test_a_window_is_bounded_by_its_keys_alone(
         [(name, keys, ours), *_rest] = hubdecide._unlinked(connection, hub.clock(), None)[1]
     assert (name, [number for _repo, number in keys], ours) == ("pulls", [NUMBER, NUMBER + 1, NUMBER + 2], set())
     hubdecide._advance([(name, keys, ours)], [])
-    assert hubdecide._UNLINKED_AFTER == {"pulls": keys[-1]}  # the cursor passes them
+    assert hubdecide._UNLINKED_AFTER["pulls"] == keys[-1]  # the cursor passes them
+    assert list(hubdecide._UNLINKED_AFTER) == ["pulls"]
 
 
 def branch_write(checkpoints: Checkpoints, task: str) -> None:

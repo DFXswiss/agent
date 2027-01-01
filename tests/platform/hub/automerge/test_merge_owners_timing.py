@@ -640,8 +640,8 @@ STALE = "stale facts before the last repository"
 to-do 25): the windows from the start hold none of this path, and before they read as many keys as it took to find
 `hubdecide.UNLINKED_ASKED_LIMIT` with fresh facts, more than 12,000."""
 STALE_FACTS = """
-UPDATE hub.core_pull_facts SET built_at = %(old)s WHERE org_id = %(org)s AND repo_id <> (SELECT r.id FROM hub.core_repo r
-WHERE r.org_id = %(org)s ORDER BY r.id DESC LIMIT 1)
+UPDATE hub.core_pull_facts SET built_at = %(old)s WHERE org_id = %(org)s
+AND repo_id <> (SELECT r.id FROM hub.core_repo r WHERE r.org_id = %(org)s ORDER BY r.id DESC LIMIT 1)
 """
 
 

@@ -236,7 +236,7 @@ def key_of(repo: str, number: int, head_sha: str, attempt: int = 1) -> str:
 
 
 def _told(
-    connection: Connection, row: tuple[Any, ...], number: int, reason: str, now: datetime, told: list[Told]
+    connection: Connection, row: tuple[Any, ...], number: int, reason: str, now: datetime, *, told: list[Told]
 ) -> None:
     """Audit why the head of the pull request waits, once per head and reason (`TOLD`); `told` gets what was audited,
     which the caller remembers once the audit row committed (`_remember`)."""
@@ -341,7 +341,7 @@ def _decide_one(
     # final check does (`merging.requests.owner_hold`)
     held = "off" if off else "release_base" if released(str(base)) else "link_conditions" if conditioned else None
     if held is not None:
-        _told(connection, row, number, held, now, told)
+        _told(connection, row, number, held, now, told=told)
         return False, built
     kept = hubfacts.Kept(
         repo_id,
@@ -367,11 +367,11 @@ def _decide_one(
             )
             # no further Ready of the head follows by itself: the audit names why, and that a person goes on
             missing = readying.PERSON_GOES_ON.get(outcome, missing)
-        _told(connection, row, number, missing, now, told)
+        _told(connection, row, number, missing, now, told=told)
         return False, built
     reason = _hand_over(connection, row, number, now, int(attempts) + 1)
     if reason is not None:
-        _told(connection, row, number, reason, now, told)
+        _told(connection, row, number, reason, now, told=told)
         return False, built
     return True, built
 
