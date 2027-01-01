@@ -239,7 +239,10 @@ Nobody saw that these wakes changed nothing.
   The limit that stays is such a hub started by hand on this schema, past the runbook.
   It can hand every undelivered retired order of an open pull request's present head to its resting session, each once; each delivery is reported and counts as a wake, so the limit above counts it too.
   A newer hub that runs again lists no retired order.
-  Not chosen: to mark a retired order as delivered or to change its kind, head or session so that the older code skips it, since the record would name a delivery that never was or an order that was never made, and a late report would no longer find its order or no longer count; and to hold the replacement back, since a listing of the older code ends only with the head, the session or the task, so the step that is open would wait for that.
+  Such a hub also counts a retired, undelivered order towards the silence of the device, so until the next delivery it can record `unheard` with a beginning that is too early.
+  Not chosen: to mark a retired order as delivered, since the record would name a delivery that never was and a late report would no longer count.
+  Not chosen either: to change its kind, head or session so that the older code skips it, since the record would name an order that was never made and a late report would no longer find it.
+  Nor is the replacement held back: the older code can list a retired order for as long as its pull request keeps the head, and the step that is open would wait for that.
 - Not chosen: a second supervision beside the guard, since two mechanisms would wake one state twice, and a longer pause between endless wakes, since each one still starts a model turn that changes nothing.
 
 ### 11. Amendment of 2026-12-31: a pull request the hub takes the base into
