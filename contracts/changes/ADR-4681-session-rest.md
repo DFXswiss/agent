@@ -36,6 +36,11 @@ Pull request #4681, [ADR-4681](../../docs/platform/adr/4681-the-hub-closes-deliv
 - Runner migration `20270101120500_terminal_attaches`: `runner.context_session.terminal_attaches` and `terminal_open`.
 - Old and new side by side: a report without `attaches` closes no task, and a runner tells a hub with `contexts.api` 3 `unknown` instead of `git`, without `attaches`.
   An older hub ignores the header.
+- The hub's answer to that join carries `Agent-Terminal-Held: <number>` once the number is stored (pull request #5322); it is absent for a join without `Agent-Terminal-Attach`.
+  A runner sends the window the step `terminal` for a main session only after it.
+  Without it the hub is of an older release, and the runner answers `failed` with the existing code `flow_unavailable` (also named in `requests/objects.json`); a hub out of reach is `upstream_unreachable`.
+  Every window knows both codes.
+  An older runner ignores the header.
 
 ## An end nobody proved is no result
 

@@ -26,7 +26,7 @@ import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
-from agent_hub.attention import jobs, standstill, store
+from agent_hub.attention import jobs, pulls, standstill, store
 from agent_hub.attention import signals as attention_signals
 from agent_hub.attention.derive import BEFORE_4759
 from agent_hub.notifications import rules
@@ -196,6 +196,14 @@ def _run(connection: psycopg.Connection[Any], query: str, params: Any) -> list[A
     return connection.execute(query, params).fetchall()
 
 
+def _run_inputs(connection: psycopg.Connection[Any], query: str, params: Any) -> list[Any]:
+    """`_run` of the attention inputs as `store.read_inputs_all` runs them: in one transaction, after the setting that
+    turns the JIT compilation off for that transaction alone (`pulls.NO_JIT`)."""
+    with connection.transaction():
+        connection.execute(pulls.NO_JIT)
+        return _run(connection, query, params)
+
+
 @pytest.fixture
 def standing(migrated_db: HubDatabase) -> datetime:
     """`seed` before the test's call as marked fixture setup, then its vacuum, analyze and checkpoint (`quiet`)."""
@@ -216,8 +224,9 @@ def test_the_statements_of_the_standstill_stay_within_their_bound(hub_pool: Pool
         assert len(_run(connection, *measured["standstill search"])) == standstill.PAGE
         assert len(_run(connection, *measured["standstill confirmation"])) == 1
         for name, (query, params) in measured.items():
-            plan = "\n".join(str(row[0]) for row in _run(connection, f"EXPLAIN {query}", params))
+            run = _run_inputs if name.startswith("inputs of ") else _run
+            plan = "\n".join(str(row[0]) for row in run(connection, f"EXPLAIN {query}", params))
             assert not [scan for scan in SCANNED if scan in f"{plan} "], f"{name}\n{plan}"
-            figures[name] = slowest(partial(_run, connection, query, params))
+            figures[name] = slowest(partial(run, connection, query, params))
     print("\n".join(f"ADR-1191 {name}: {seconds * 1000:.2f} ms" for name, seconds in figures.items()))
     assert all(seconds < BOUND for seconds in figures.values()), figures

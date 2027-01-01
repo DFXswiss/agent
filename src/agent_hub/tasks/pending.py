@@ -49,7 +49,7 @@ False for a session that never worked and for one that ended. The hub's own wake
 
 `unsaved_sql` answers what a close of the task may lose (ADR-4681 section 8): a close stops the sessions, and the device
 then removes their files. It answers the first of these words that holds, NULL when nothing is lost and for a task whose
-main sessions never worked:
+main sessions never worked and never had a terminal:
 
 - `pull_missing`: a session changed a repository without a pull request (`hub.session.draft_missing_since`), and no pull
   request of the task is open or merged;
@@ -59,7 +59,8 @@ main sessions never worked:
   file modes changed or whose commit no branch names);
 - `terminal_open`: a person's terminal is attached to it, maybe with a text not sent yet, or its device joined the
   tunnel of one (`terminal_attaches`) that no report of a rest covers yet (`rest_attaches`), so a report that was on
-  its way when the terminal came closes nothing. Such a session counts also when it never worked;
+  its way when the terminal came closes nothing. A session that had a terminal counts also when it never worked, until a
+  report that covers the terminal says that none is attached and that git holds every file;
 - `files_unsaved`: it holds files git does not hold, or stands on a commit no branch at GitHub names;
 - `files_unknown` again for a task with a live subagent: it has files of its own, and no device counts them.
 
@@ -316,7 +317,7 @@ def earlier_unsaved_sql(task: str) -> str:
 
 
 def _unsaved_sessions_sql(task: str) -> str:
-    """SQL, a row `(n, word)` for each main session of the task that worked or whose terminal no report covers, the
+    """SQL, one row `(n, word)` a main session of the task that worked or had a terminal no clean report covers, the
     newest first (`n` 1): what a close may lose of it, NULL for nothing. Read by the index `session_task`; the lookups
     of an earlier one, its VM and the task's newest close, read one row each."""
     return (
@@ -333,5 +334,8 @@ def _unsaved_sessions_sql(task: str) -> str:
         " ps.rest_attaches, ps.rest_checks, ps.terminal_attaches,"
         " (SELECT pw.seq FROM hub.session_transition pw WHERE pw.session_id = ps.id AND pw.state = 'working'"
         f" ORDER BY pw.seq DESC LIMIT 1) AS worked FROM hub.session ps WHERE ps.task_id = {task} AND ps.depth = 0) pt"
-        " WHERE pt.worked IS NOT NULL OR pt.terminal_attaches > COALESCE(pt.rest_attaches, 0)) pu"
+        # one that never worked counts only until its terminal left git holding everything
+        " WHERE pt.worked IS NOT NULL OR (pt.terminal_attaches IS NOT NULL AND (pt.rest_workspace = 'git'"
+        " AND NOT pt.rest_terminal AND pt.rest_attaches >= pt.terminal_attaches"
+        f" AND pt.rest_checks >= {CHECKS}) IS NOT TRUE)) pu"
     )

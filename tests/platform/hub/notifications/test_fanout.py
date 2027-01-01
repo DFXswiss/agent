@@ -11,6 +11,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.db import kept
 from agent_hub.notifications import pings, rules, signals
 from agent_hub.push import store
 from agent_hub.stream import publish
@@ -362,8 +363,9 @@ def test_more_given_up_wakes_than_a_page_holds_hide_no_newer_ping(board: Board, 
     front = pings.STATE_LIMIT - pings.STATE_LIMIT // pings.TURNING_SHARE
     newest = [f"given-up-{n}" for n in range(given_up - front + 3, given_up + 1)]
     pages = _rounds(board, hub, given_up + 2 - front)
+    assert len(pages[0]) == pings.STATE_LIMIT  # the last turn of a round shows the rest, here fewer than it could
     for page in pages:
-        assert (len(page), page[:2], page[-len(newest) :]) == (pings.STATE_LIMIT, ["wake", "entry"], newest)
+        assert (page[:2], page[-len(newest) :]) == (["wake", "entry"], newest)
     assert {ref for page in pages for ref in page} == {"wake", "entry", *(f"given-up-{n + 1}" for n in range(given_up))}
 
 
@@ -390,23 +392,34 @@ def _waiting(hub: HubHarness, session: str, name: str, count: int, *, entry: boo
 
 
 def _page(board: Board, hub: HubHarness, *, after: float = 0) -> list[str]:
-    """The refs of the page the scene's device gets `after` seconds, twice the same: reading it changes nothing."""
-    now = hub.clock() + timedelta(seconds=after)
+    """The refs of the page the scene's device gets `after` seconds: what `GET /v1/device/state` reads and stores for
+    it. The read alone changes nothing, so a second one gives the same page."""
+    now, device = hub.clock() + timedelta(seconds=after), UUID(board.scene.device.id)
     with hub.pool.connection() as connection:
-        first, second = (pings.undelivered(connection, UUID(board.scene.device.id), now) for _ in range(2))
-    assert first == second
-    return [item["ref"] for item in first]
+        rows = kept.rows(connection, pings.undelivered_read(device, now))
+        page = pings.listed(rows)
+        assert page == pings.undelivered(connection, device, now)
+        turn = pings.next_turn(rows, now)
+        if turn is not None:
+            pings.keep_turn(connection, device, turn)
+    assert len({item["ping_id"] for item in page}) == len(page) <= pings.STATE_LIMIT
+    return [item["ref"] for item in page]
 
 
-def _two_rounds(left_out: int) -> int:
-    """The seconds of two rounds through `left_out` pings: the bound of a device that reads at least once per turn."""
-    turning = pings.STATE_LIMIT // pings.TURNING_SHARE
-    return 2 * -(-left_out // turning) * pings.TURN_SECONDS
+def _two_rounds(left_out: int, distance: int = pings.TURN_SECONDS) -> int:
+    """The seconds of two rounds through `left_out` pings for a device that reads every `distance` seconds: a turn goes
+    on until the first read after its end, the first one of a round lasts up to twice as long, and the next round
+    begins with the read after that."""
+    turns = -(-left_out // (pings.STATE_LIMIT // pings.TURNING_SHARE))
+    turn, first = (-(-seconds // distance) * distance for seconds in (pings.TURN_SECONDS, 2 * pings.TURN_SECONDS))
+    return 2 * (first + (turns - 1) * turn + distance)
 
 
-def _rounds(board: Board, hub: HubHarness, left_out: int) -> list[list[str]]:
-    """The pages of two rounds through the `left_out` pings, one read per turn; nobody acknowledges any of them."""
-    return [_page(board, hub, after=after) for after in range(0, _two_rounds(left_out), pings.TURN_SECONDS)]
+def _rounds(board: Board, hub: HubHarness, left_out: int, *, begin: int = 0) -> list[list[str]]:
+    """The pages of two rounds through the `left_out` pings from `begin` on, one read per turn; nobody acknowledges any
+    of them."""
+    end = begin + _two_rounds(left_out)
+    return [_page(board, hub, after=after) for after in range(begin, end, pings.TURN_SECONDS)]
 
 
 @pytest.mark.parametrize("hold", ["credit_exhausted", "budget_exceeded", "refused turn"])
@@ -483,18 +496,19 @@ def test_every_kind_and_every_session_has_its_turn_on_a_full_page(
 def test_the_close_of_an_open_step_is_listed_as_a_wake(
     board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The ping that a person closed a step a resting session recorded names the step's task and wakes the session:
+    """The ping that a person closed a step a resting session recorded has the end of the step and wakes the session:
     newer whiteboard entries of other sessions hide it on no page, while a ping of an entry of a task stays one."""
     step, _session_of_it = _session(board.scene)
     _task, resting = _session(board.scene, state="idle")
     _task, busy = _session(board.scene)
     entry = new_id()
     with hub.pool.connection() as connection, connection.transaction():
-        for ref in (step, entry):
+        at = hub.clock() - timedelta(hours=1)
+        for ref, ended in ((step, at), (entry, None)):
             connection.execute(
-                "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at)"
-                " VALUES (%s, %s, 'whiteboard.entry', 'task', %s, %s)",
-                (new_id(), resting, str(ref), hub.clock() - timedelta(hours=1)),
+                "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, step_ended_at)"
+                " VALUES (%s, %s, 'whiteboard.entry', 'task', %s, %s, %s)",
+                (new_id(), resting, str(ref), at, ended),
             )
     _waiting(hub, busy, "entry", 10, entry=True)
     monkeypatch.setattr(pings, "STATE_LIMIT", 2)
@@ -521,10 +535,11 @@ def _stalled(board: Board, hub: HubHarness) -> tuple[str, str]:
     _task, runnable = _session(board.scene, state="idle")
     with hub.pool.connection() as connection, connection.transaction():
         for session, ref, age in (*((session, newer, 60) for session in suspended), (runnable, older, 7200)):
+            at = hub.clock() - timedelta(seconds=age)
             connection.execute(
-                "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at)"
-                " VALUES (%s, %s, 'whiteboard.entry', 'task', %s, %s)",
-                (new_id(), session, ref, hub.clock() - timedelta(seconds=age)),
+                "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, step_ended_at)"
+                " VALUES (%s, %s, 'whiteboard.entry', 'task', %s, %s, %s)",
+                (new_id(), session, ref, at, at),
             )
     for number, session in enumerate(resting):
         _waiting(hub, session, f"entry-{number}", 1, entry=True, age=60)
@@ -539,9 +554,9 @@ def test_an_older_close_behind_a_stalled_page_is_listed_without_an_acknowledgeme
     listed within two rounds, whatever the distance between two reads is, and comes again later."""
     _newer, older = _stalled(board, hub)
     monkeypatch.setattr(pings, "STATE_LIMIT", 8)
-    bound = _two_rounds(3)
+    bound = _two_rounds(3, distance)
     pages = {after: _page(board, hub, after=after) for after in range(0, 2 * bound, distance)}
-    assert all(len(page) == 8 for page in pages.values())
+    assert {len(page) for page in pages.values()} == {7, 8}  # two of the three left out, then the third
     assert any(older in page for after, page in pages.items() if after < bound)
     assert any(older in page for after, page in pages.items() if after >= bound)
     assert board.rows("SELECT count(*) FROM hub.session_ping WHERE delivered_at IS NOT NULL") == [(0,)]
@@ -580,7 +595,7 @@ def test_a_given_up_wake_behind_unread_entries_of_resting_sessions_is_listed(
 
 
 def test_a_round_grows_with_the_pings_left_out(board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A round has a turn for each of the pings left out, also after one more was written and needs a longer round."""
+    """A round has a turn for each of the pings left out, also after one more was written."""
     _task, session = _session(board.scene, state="idle")
     _waiting(hub, session, "entry", 40, entry=True)
     monkeypatch.setattr(pings, "STATE_LIMIT", 8)
@@ -589,37 +604,38 @@ def test_a_round_grows_with_the_pings_left_out(board: Board, hub: HubHarness, mo
     assert {ref for page in pages for ref in page} == expected
     assert all(len(page) == 8 for page in pages)
     _waiting(hub, session, "newer", 1, entry=True)
-    assert {ref for page in _rounds(board, hub, 35) for ref in page} == {*expected, "newer-1"}
+    assert {ref for page in _rounds(board, hub, 35, begin=_two_rounds(34)) for ref in page} == {*expected, "newer-1"}
 
 
 @pytest.mark.parametrize("distance", [30, 31, 33, 45, 55, 66, 89, 90])
 def test_reads_at_any_distance_up_to_a_turn_list_every_ping_within_two_rounds(
     board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch, distance: int
 ) -> None:
-    """Many more pings are left out than two turns hold (34 with two at each turn): no steady rhythm of the reads misses
-    the same turns in every round."""
+    """Many more pings are left out than two turns hold (34 with two at each turn): with every steady rhythm of the
+    reads each of them is listed within the bound."""
     _task, session = _session(board.scene, state="idle")
     _waiting(hub, session, "entry", 40, entry=True)
     monkeypatch.setattr(pings, "STATE_LIMIT", 8)
-    pages = [_page(board, hub, after=after) for after in range(0, _two_rounds(34), distance)]
+    pages = [_page(board, hub, after=after) for after in range(0, _two_rounds(34, distance), distance)]
     assert {ref for page in pages for ref in page} == {f"entry-{n}" for n in range(1, 41)}
 
 
 @pytest.mark.parametrize("distance", [180, 270, 300, 540])
-def test_a_slow_device_does_not_meet_the_same_turn_in_every_round(
+def test_a_slow_device_gets_another_turn_with_every_read(
     board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch, distance: int
 ) -> None:
-    """Six pings left out need three turns of 90 seconds. A device that reads less often than once per turn, even
-    exactly once per round or per second round, still gets each of them, because every round starts at another place."""
+    """Six pings left out need three turns. A device that reads less often than once per turn skips none: the turn goes
+    on from the last ping it was shown, so after two rounds of reads it got each of them."""
     _task, session = _session(board.scene, state="idle")
     _waiting(hub, session, "entry", 12, entry=True)
     monkeypatch.setattr(pings, "STATE_LIMIT", 8)
-    pages = [_page(board, hub, after=read * distance) for read in range(40)]
+    pages = [_page(board, hub, after=read * distance) for read in range(8)]
     assert {ref for page in pages for ref in page} == {f"entry-{n}" for n in range(1, 13)}
 
 
 def test_a_turn_lasts_as_long_as_a_runner_with_a_run_of_a_minute_needs_between_two_reads() -> None:
-    """The bound of two rounds holds for a device that reads at least once per turn."""
+    """A runner stores the pings of a state at the end of a run, so it applies a page of every turn while its runs take
+    up to a minute."""
     assert engine.PERIOD_S + 60 == pings.TURN_SECONDS
 
 

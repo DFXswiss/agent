@@ -19,12 +19,14 @@ from agent_runner.sessions.journal import HANDLERS
 from agent_runner.sessions.service import SessionService
 from agent_runner.sessions.stop import stop_session
 from agent_runner.subagents import guest_features
+from agent_runner.sync import outbox
 from agent_runner.sync.outbox import open_item
 from agent_runner.terminal import attached
 from agent_runner.terminal import requests as terminal
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig
+from ..terminal.test_requests import BODY, Flow, Wire, joined, options
 from .kit import CKit
 from .test_checkpoint import AT, due_rows, guest_changes, idle_for, objects_due, observe, prepared, turn_start
 
@@ -546,6 +548,40 @@ def test_a_session_that_never_worked_and_a_subagent_have_no_rest(rig: Rig, depth
         await unreachable(ck)
         assert (await ck.pk.session(other)).state == "failed"
         assert await rest.round(ck.contexts) == 0
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("version", [rest.REST_API - 1, rest.REST_API, rest.BOUND_API])
+def test_a_report_the_outbox_passed_on_grants_no_terminal(rig: Rig, version: int) -> None:
+    """Red before: the outbox stood behind the report of the terminal and the device state listed an open task, which
+    counted as the proof. A rejected report moves the outbox on just the same, and the hub may keep the clean report of
+    before: without its answer to the join nobody gets the terminal, whatever `contexts.api` it names."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, version)
+        await observe(ck, sid, state="idle", at=AT)
+        await says(ck, sid, "git")
+        await rest.round(ck.contexts)
+        flow = Flow({**BODY, "session": sid})
+
+        async def locate(_context: Any, _session: str) -> tuple[str, str | None] | None:
+            return "idle", "agent-vm-1"
+
+        async def hold(_context: Any, session: str) -> int | None:
+            number = await terminal.hold(ck.contexts.sessions.context, session)
+            sent = await rest.round(ck.contexts)
+            assert sent == (1 if version >= rest.REST_API else 0)
+            async with env.pool.connection() as conn:  # accepted or rejected: the position is the same
+                await outbox.acknowledge(conn, await outbox.last_origin_seq(conn))
+            return number
+
+        listed = {"session_id": sid, "state": "idle", "task_closed": False}
+        ck.hub.answers["/v1/device/state"] = [{"state": "active", "sessions": [listed]}]
+        flow.context.terminal_options = options(Wire(), locate=locate, hold=hold, connect=joined(None))
+        await terminal.terminal_attach(flow)  # type: ignore[arg-type]
+        assert flow.responses == [({"step": "failed", "code": "flow_unavailable"}, True)]
 
     run(rig, body)
 

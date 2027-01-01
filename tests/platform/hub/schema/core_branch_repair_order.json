@@ -1,0 +1,27 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["repair_id", "uuid"],
+    ["kind", "text"],
+    ["attempt", "integer"],
+    ["task_id", "uuid"],
+    ["ordered_at", "timestamp with time zone"],
+    ["delivered_at", "timestamp with time zone"],
+    ["delivered_by", "uuid"],
+    ["session_id", "uuid"],
+    ["failed_at", "timestamp with time zone"],
+    ["failed", "text"],
+    ["task_created", "boolean"]
+  ],
+  "unique": [
+    "repair_id, kind, attempt"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "one message of a repair to a task: the order of an attempt, or its end (ADR-4983, migration",
+      "20270101035000_core_branch_repair)"
+    ]
+  }
+}

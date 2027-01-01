@@ -32,6 +32,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+from uuid import UUID
 
 from agent_hub.db.kept import Read
 from agent_hub.device.features import ORCHESTRATOR_LOOKUPS, PROFILE_TOOLS
@@ -70,13 +71,18 @@ def device_json(profile: Profile, *, lookups: bool, tools: bool) -> dict[str, An
     return {**found, **applied(profile).as_json()} if tools else found
 
 
+def listed_sessions(request: StateRequest) -> list[UUID]:
+    """The device's live sessions of the workgroups assigned to it."""
+    wgs = {wg for _org, wg in request.view.assigned()}
+    return [session_id for session_id, wg in request.live_sessions() if str(wg) in wgs]
+
+
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The field `agent_profiles` for the device of `request` (module docstring)."""
     # both flags from the request's one read of the device (`StateRequest.device`, ADR-1191): no statement of its own
     lookups = request.announced(ORCHESTRATOR_LOOKUPS)
     tools = request.announced(PROFILE_TOOLS)
-    wgs = {wg for _org, wg in request.view.assigned()}
-    listed = [session_id for session_id, wg in request.live_sessions() if str(wg) in wgs]
+    listed = listed_sessions(request)
     # the profiles of all sessions in one read (ADR-1191: one read per session took 15 ms for a device with 30 tasks)
     effective = store.effective_many(request.connection, listed)
     sessions: dict[str, Any] = {}
@@ -95,4 +101,10 @@ def lists(request: StateRequest) -> tuple[Read, ...]:
     return (store.definitions_read(request.view.assigned()),)
 
 
-SECTION = Section(("agent_profiles",), provide, lists)
+def of_sessions(request: StateRequest) -> tuple[Read, ...]:
+    """The first read of the sessions' profiles."""
+    listed = listed_sessions(request)
+    return (store.starts_read(listed),) if listed else ()
+
+
+SECTION = Section(("agent_profiles",), provide, lists, of_sessions=of_sessions)

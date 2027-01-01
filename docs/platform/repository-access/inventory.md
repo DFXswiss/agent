@@ -820,6 +820,8 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   Since [ADR-4675](../adr/4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md) they also hold the pull requests the platform created in any further repository, whose name every member sees with the reason why the hub cannot read it.
 - `hub.covered_pull_shown` (ADR-4518): what the page shows of these pull requests, worked out by the hub as `hub.core_pull_shown`; the filter of Part 3 comes before it.
 - `hub.core_branch_head`, `hub.core_branch_red`, `hub.core_branch_red_cause` ([ADR-4679](../adr/4679-the-hub-names-a-red-branch-with-its-cause.md)): bound to a listed branch of a core repository, for display only; they follow `hub.core_branch`.
+- `hub.core_branch_repair`, `hub.core_branch_repair_order` ([ADR-4983](../adr/4983-the-hub-orders-the-repair-of-a-red-branch.md)): bound to a cause of such a branch and to the task that repairs it; they follow `hub.core_branch`.
+- `hub.core_branch_repair_owner` (ADR-4983): a setting per core repository; the named owner needs the right to write in its workgroup each time the hub creates a task.
 - `hub.core_branch_notice` ([ADR-4979](../adr/4979-the-responsible-people-hear-once-of-a-red-branch.md)): one row per red phase and side with the people told; its rows in `hub.notification` name the repository and the branch.
   They go to admins of the organization and to people whose task is responsible for a pull request of that repository.
 - `hub.core_branch_rule` (ADR-4679): a rule per repository by its name, for one organization or, without one, for every organization that lists the repository.

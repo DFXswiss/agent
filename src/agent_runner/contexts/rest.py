@@ -36,6 +36,9 @@ takes no place. The report goes only to a hub that names `contexts.api` of at le
 reject it, and the session would never be reported again. A hub below `BOUND_API` knows no `attaches` and would close a
 task while a person types: it gets none, and `unknown` instead of `git`, until it is updated. A hub below `CHECKS_API`
 gets no `checks`; the kept report says with what it was sent, so the rest is reported again once the hub is updated.
+
+No report proves that a terminal may be granted: the outbox counts a rejected item as delivered too, and an older hub
+may forget the hold. Only the hub's answer to the join says it (`terminal.requests`, `HELD_HEADER`).
 """
 
 from __future__ import annotations

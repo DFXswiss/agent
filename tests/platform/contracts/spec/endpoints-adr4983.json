@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint added by ADR-4983: who owns the tasks the hub creates to repair a red branch (03-api.md section 4.5).",
+  "rights": [
+    "org:admin"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/repair-owner",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.5"
+    }
+  ]
+}

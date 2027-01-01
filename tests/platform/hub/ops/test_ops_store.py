@@ -1,13 +1,14 @@
 """U-HUB-ops (store): the stored items of the operations page (`agent_hub.ops.store`, 08-monitoring.md section 8,
 ADR-4753). Missing or old data is never green - refused by the writer and by the table, turned grey by the next pass of
-any writer and served and ordered as grey before it -, and neither is a measurement of the future. A figure found before
+any writer and served and ordered as grey before it. A figure found before
 the turn of its writer replaces no newer one. The kept numbers per colour follow every write, a search selects among all
 items, and the frame goes once to each platform admin when a pass wrote a change or a renewed measurement, and never
 else."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from typing import Any
 
 import psycopg
@@ -16,9 +17,10 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.ops import store
 from agent_hub.ops.store import COLOURS, GREEN, GREY, RED, YELLOW, Item
+from agent_hub.ops.store import clock as postgres_clock
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import FIXED_NOW, HubHarness
-from tests.platform.hub.ops.support import PROBE, colours, item, person, read, stored, told, write
+from tests.platform.hub.ops.support import PROBE, colours, item, person, read, stored, told, write, writers_held
 
 ONE_SECOND = timedelta(seconds=1)
 
@@ -252,21 +254,6 @@ def test_the_time_without_a_measurement_ends_a_state(hub: HubHarness) -> None:
     assert stored(hub)["a"] == (GREEN, hub.clock())
 
 
-def test_a_measurement_of_the_future_is_never_a_colour(hub: HubHarness) -> None:
-    """The clock was set back: until it passes the time of the measurement again, every reader and writer shows grey."""
-    write(hub, [item("a", GREEN, hub.clock()), item("b", RED, hub.clock())])
-    hub.clock.advance(-30)
-    now = hub.clock()
-    assert (colours(hub), read(hub)["summary"]) == ({"a": GREY, "b": GREY}, None)
-    assert [row["key"] for row in read(hub)["items"]] == ["a", "b"]  # both stand among the grey ones
-    write(hub, [item("x", YELLOW, now, kind="second")], owns={"second"})
-    assert [(row["key"], row["colour"]) for row in read(hub)["items"]] == [("x", YELLOW), ("a", GREY), ("b", GREY)]
-    assert stored(hub)["a"] == (GREY, now)
-    assert read(hub)["summary"]["green"] == 0
-    write(hub, [item("a", GREEN, now + ONE_SECOND), item("b", GREEN, now)])
-    assert colours(hub) == {"a": GREY, "b": GREEN, "x": YELLOW}
-
-
 def test_a_figure_from_outside_the_turn_never_replaces_a_newer_one(hub: HubHarness) -> None:
     """Its writer found it before it had its turn: it waits out what was measured later, also where it knows nothing."""
     old = item("a", GREEN, hub.clock(), outside=True)
@@ -284,6 +271,86 @@ def test_a_figure_from_outside_the_turn_never_replaces_a_newer_one(hub: HubHarne
     assert read(hub)["items"][0]["state"] == "unknown"
 
 
+def test_an_older_figure_that_holds_longer_counts_no_more_when_the_newer_one_ended(hub: HubHarness) -> None:
+    """A slow read is older and ends later: once the newer one has ended nobody knows the state."""
+    slow = item("a", GREEN, hub.clock(), seconds=90, outside=True)
+    hub.clock.advance(5)
+    write(hub, [item("a", RED, hub.clock(), outside=True)])
+    hub.clock.advance(60)
+    assert write(hub, [slow]).kept == frozenset({"a"})
+    assert colours(hub) == {"a": GREY}
+
+
+def test_an_older_figure_counts_no_more_also_after_nothing_was_known(hub: HubHarness) -> None:
+    """A failure ends, a pass without any figure says unknown, and then a good read arrives that began before the
+    failure and ended late: nobody knows the state, and the row still says since when."""
+    slow = item("a", GREEN, hub.clock(), seconds=130, outside=True)
+    failed_at = hub.clock.advance(5)
+    write(hub, [item("a", RED, failed_at, outside=True)])
+    hub.clock.advance(61)
+    nothing = Item("a", PROBE, "unknown", GREY, outside=True)
+    for _ in range(2):
+        write(hub, [nothing])
+        assert read(hub)["items"][0]["measured_at"] == format_time(failed_at)
+    assert write(hub, [slow]).kept == frozenset({"a"})
+    assert [(row["state"], row["colour"]) for row in read(hub)["items"]] == [("unknown", GREY)]
+    write(hub, [item("a", GREEN, hub.clock(), outside=True)])
+    assert colours(hub) == {"a": GREEN}
+
+
+def test_a_confirmed_state_is_not_replaced_by_what_was_measured_before_it_was_confirmed(
+    hub: HubHarness, published: MemoryPublisher
+) -> None:
+    """A failure is found again eight seconds later, too early to renew the row; a good state measured in between
+    arrives last. The page stays red: the row knows when the failure was seen last, which is no news for anybody."""
+    began = hub.clock()
+    person(hub)
+    write(hub, [item("a", RED, began, outside=True)])
+    told(published)
+    hub.clock.advance(store.RENEW_SECONDS - 2)
+    assert not write(hub, [item("a", RED, hub.clock(), outside=True)]).changed
+    between = began + timedelta(seconds=store.RENEW_SECONDS / 2)
+    assert write(hub, [item("a", GREEN, between, outside=True)]).kept == frozenset({"a"})
+    assert colours(hub) == {"a": RED}
+    assert told(published) == []
+
+
+def test_frequent_figures_from_outside_the_turn_renew_the_page_six_times_a_minute(
+    hub: HubHarness, published: MemoryPublisher
+) -> None:
+    """Every later measurement is stored, and the open pages hear of a new end every `RENEW_SECONDS`, in time."""
+    person(hub)
+    write(hub, [item("a", GREEN, hub.clock(), seconds=12, outside=True)])
+    told(published)
+    sent = 0
+    for _ in range(24):
+        hub.clock.advance(2.5)
+        assert colours(hub) == {"a": GREEN}
+        write(hub, [item("a", GREEN, hub.clock(), seconds=12, outside=True)])
+        assert read(hub)["items"][0]["measured_at"] == format_time(hub.clock())
+        sent += len(told(published))
+    assert sent == 60 / store.RENEW_SECONDS
+
+
+def test_the_time_of_a_turn_is_that_of_postgresql_once_it_holds_the_lock(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One clock for every hub process; a pass that waited is as late as its turn."""
+    monkeypatch.setattr(store, "clock", postgres_clock)
+
+    def one_turn() -> datetime:
+        with store.turn(hub.app.state.hub) as (_connection, now):
+            return now
+
+    with ThreadPoolExecutor(max_workers=1) as worker, hub.pool.connection() as connection:
+        with writers_held(hub) as until:
+            waited = worker.submit(one_turn)
+            until(1)
+            released = postgres_clock(connection)
+        now = waited.result(timeout=20)
+        assert released < now < postgres_clock(connection)
+
+
 def test_the_result_names_what_moved(hub: HubHarness) -> None:
     """What `agent_hub.ops.watch` judges: new, changed and gone items, no renewed one and none that only came back."""
 
@@ -298,22 +365,74 @@ def test_the_result_names_what_moved(hub: HubHarness) -> None:
     assert moved(item("a", GREEN, hub.clock())) == {"b"}
 
 
+def test_every_item_of_one_name_is_found_by_its_number(hub: HubHarness) -> None:
+    """More devices of one name in one state than an answer lists: the page shows their numbers, and each finds its
+    item alone."""
+    now, count = hub.clock(), store.LISTED_MAX + 1
+    items = [item(f"d{n}", GREEN, now, name="device-a", value={"number": n}) for n in range(1, count + 1)]
+    items.append(item("z", GREEN, now, name=None, value={"number": 7}))
+    write(hub, items)
+
+    def keys(text: str) -> list[str]:
+        return [row["key"] for row in read(hub, search=store.Search(text))["items"]]
+
+    assert read(hub, search=store.Search("device-a"))["truncated"] is True
+    for n in (1, 50, count):
+        assert keys(f"Device-A {n}") == [f"d{n}"]
+    assert keys(str(count)) == [f"d{count}"]
+    assert keys("7") == ["d7", "z"]
+    assert keys("device-b 7") == []
+
+
+@pytest.mark.parametrize("mark", ["no.", "Nr."])
+def test_an_item_named_like_a_label_is_found_beside_the_numbered_one(hub: HubHarness, mark: str) -> None:
+    """The client's label of the seventh "Rack" is also the whole name of another device: both are found, and that one
+    by its own number as well."""
+    now, label = hub.clock(), f"Rack · {mark} 7"
+    rows = {"own": (label, {"number": 3}), "seventh": ("Rack", {"number": 7}), "eighth": ("Rack", {"number": 8})}
+    write(hub, [item(key, GREEN, now, name=name, value=value) for key, (name, value) in rows.items()])
+
+    def keys(text: str, numbered: str = "") -> list[str]:
+        return sorted(row["key"] for row in read(hub, search=store.Search(text, numbered=numbered))["items"])
+
+    assert keys(label, "Rack 7") == ["own", "seventh"]
+    assert keys(label) == ["own"]
+    assert keys(f"{label} · {mark} 3", f"{label} 3") == ["own"]
+
+
+def test_the_word_for_a_quiet_evaluation_finds_no_other_state_of_it(hub: HubHarness) -> None:
+    now, search = hub.clock(), store.Search("nothing", states=[store.QUIET])
+    for state, found in (("ok", ["alerts"]), ("unknown", []), ("not_judged", [])):
+        items = [item("alerts", GREEN, now, kind="alerts", state=state), item("a", GREEN, now)]
+        write(hub, items, owns={PROBE, "alerts"})
+        assert [row["key"] for row in read(hub, search=search)["items"]] == found, state
+        assert [row["key"] for row in read(hub, search=store.Search("nothing", states=["ok"]))["items"]] == ["a"]
+        tool = read(hub, search=store.Search("ok", ["ok"], ["ok", store.QUIET], ["ok"]))  # what the agent's tool sends
+        assert sorted(row["key"] for row in tool["items"]) == ["a", *found], state
+
+
 def test_a_search_selects_among_all_items_before_the_limit(hub: HubHarness) -> None:
     now = hub.clock()
     items = [item(f"bad-{n}", RED, now) for n in range(5)] + [item("needle", GREEN, now, name="Device-Needle")]
     items += [
         item("x", YELLOW, now, kind="alert", ref="rule-a", state="firing", name="A rule", value=value)
-        for value in [{"labels": {"route": "/v1/Needle", "device": "id-9"}, "device_name": "host-7"}]
+        for value in [
+            {
+                "labels": {"route": "/v1/Needle", "device": "id-9", "scope": "platform", "statement": "text-4"},
+                "device_name": "host-7",
+            }
+        ]
     ]
     write(hub, items, owns={PROBE, "alert"})
 
-    def keys(text: str, limit: int = 2, **codes: list[str]) -> list[str]:
+    def keys(text: str, limit: int = 2, **codes: Any) -> list[str]:
         return [row["key"] for row in read(hub, limit=limit, search=store.Search(text, **codes))["items"]]
 
     assert "needle" not in [row["key"] for row in read(hub, limit=2)["items"]]
     assert keys("NEEDLE") == ["x", "needle"]  # the name and the label of an alert, whatever the case
     assert keys("host-7") == ["x"]
-    assert keys("id-9") == []  # no page shows the ID
+    for hidden in ("id-9", "platform", "text-4"):  # the labels the page does not show
+        assert keys(hidden) == [], hidden
     assert keys("no%thing_") == []  # no pattern
     assert keys("nothing", kinds=["alert"]) == ["x"]
     assert keys("nothing", states=["firing"]) == ["x"]

@@ -1,7 +1,7 @@
 // U-WEB-calm-list (ADR-796): the shell of a calm sub-page – back link, heading, search, order, filters, the number of
 // results, the rows in the shared windowed list and the empty states, with the state in the address; and the same
 // shell around a body of the caller's own, which gets the view of the address.
-import { fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { FilterDef } from '../../../src/ui/calm/FilterBar';
 import {
@@ -571,6 +571,27 @@ describe('FullListPage', () => {
     expect(names()).toEqual(['Sub 4', 'Sub 5', 'Sub 6', 'Sub 7']);
     fireEvent.change(screen.getByTestId('calm.list.sort'), { target: { value: 'used' } });
     expect(names()).toEqual(['Sub 9', 'Sub 8', 'Sub 7', 'Sub 6']);
+  });
+
+  it('gives the focus that waits at its end to the row of the page, never to a live row the order puts last', () => {
+    const onLoadMore = vi.fn();
+    const props: Partial<FullListPageProps<Sub>> = { sorts: SORTS, hasMore: true, loading: false, onLoadMore };
+    const live: Sub = { id: 'live', name: 'Lager Basel', used: 1, state: 'active' };
+    const next: Sub = { id: 'next', name: 'Archiv Chur', used: 92, state: 'active' };
+    const view = mount(page(props), 'en', '/all?sort=used');
+    const end = () => screen.getByTestId('calm.list.rows.older');
+    act(() => end().focus());
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    view.update(page({ ...props, loading: true }));
+    // the hub names a live row first, the order of the page shows it behind every other one
+    view.update(page({ ...props, items: [live, ...SUBS] }));
+    expect(names().at(-1)).toBe('Lager Basel');
+    expect(end()).toHaveFocus();
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+    view.update(page({ ...props, items: [live, ...SUBS], loading: true }));
+    view.update(page({ ...props, items: [live, ...SUBS, next] }));
+    expect(names()[1]).toBe('Archiv Chur');
+    expect(document.activeElement).toHaveTextContent(/^Archiv Chur$/);
   });
 
   it('states no number of results while the hub has a further page', () => {
