@@ -15,7 +15,7 @@ from agent_hub.events.notify import CHANNEL as EVENT_CHANNEL
 from agent_hub.http.context import HubContext
 from agent_hub.stream import bus as bus_module
 from agent_hub.stream import service as service_module
-from agent_hub.stream.bus import GAP, wake_job
+from agent_hub.stream.bus import GAP, tell, wake_job
 from agent_hub.stream.publish import Audience, Published
 from agent_hub.vnc import relay
 from tests.platform.hub.agents.support import stored_agent
@@ -106,6 +106,28 @@ def test_a_command_wakes_a_job_of_the_hub_with_its_commit(
             assert woken == []
     wait_for(lambda: len(woken) >= 2, timeout=1.0)
     assert woken == ["ops.collect", "ops.collect"]
+
+
+def test_a_frame_a_transaction_sends_reaches_every_hub_with_its_commit(
+    scene: Scene, hub: HubHarness, live: LiveHub
+) -> None:
+    """`tell`: once at each hub process, the sending one included, not before the commit and never on a rollback."""
+    data = {"org_id": scene.org, "measuring": True}
+    item = Published(Audience("org", uuid.UUID(scene.org)), "pulls", data)
+    with live_hub(hub, free_port(15)) as other:
+        streams = [each.stream(browser_key(scene.reader), org=scene.org) for each in (live, other)]
+        for stream in streams:
+            assert stream.frame().event == "hello"  # type: ignore[union-attr]
+        with hub.pool.connection() as connection:
+            with connection.transaction(force_rollback=True):
+                tell(connection, item)
+            with connection.transaction():
+                tell(connection, item)
+                assert [stream.quiet() for stream in streams] == [[], []]
+        for stream in streams:
+            frame = stream.frame()
+            assert (frame.event, frame.data) == ("pulls", data)  # type: ignore[union-attr]
+            assert stream.quiet() == []
 
 
 def test_a_gap_ends_the_streams_and_screens_of_ended_keys(

@@ -1314,6 +1314,44 @@ def test_a_cancel_during_the_last_answered_read_ends_by_proof_or_deadline(
     assert (len(reading.reads), reading.calls, off.reads, off.calls) == (1, [], [], [])
 
 
+@pytest.mark.parametrize("marked", [True, False], ids=["marked-before", "marked-during-the-read"])
+@pytest.mark.parametrize("proven", [True, False], ids=["proof", "no-proof"])
+def test_a_marked_request_whose_last_read_finds_no_merge_ends_by_the_facts_of_that_moment(
+    checkpoints: Checkpoints, *, marked: bool, proven: bool
+) -> None:
+    """Review 1 of #5034: the row of the table for an `L` a cancel marked, before its claim (an earlier hub put it back
+    with its mark) or while the claim's read of GitHub runs, whose read at the third attempt finds no merge: `merged` in
+    that pass where the hub's facts prove the merge by then, else `S` from then. Red where `_exhausted` gives its
+    settlement back without `executor._proven` (the proof) or ends the request without regard to the mark."""
+    engine, desk = Engine(), checkpoints.outbox.desk
+    number = 3120 + 4 * marked + 2 * proven
+    ident = queued(checkpoints, number, engine)
+    desk.execute(
+        "UPDATE hub.merge_request SET attempts = %s, reason = 'lease_expired', cancel_requested = %s WHERE id = %s",
+        executor.MAX_ATTEMPTS,
+        marked,
+        ident,
+    )
+
+    @dataclass
+    class Answered(Counted):
+        """A read of GitHub that finds no merge, during which the cancel and the delivery of the merge may arrive."""
+
+        def merged_at(self, request: Pinned) -> str | None:
+            desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", ident)
+            if proven:
+                merged_in_facts(checkpoints, number, commit="e" * 40)
+            return super().merged_at(request)
+
+    reading = Answered()
+    run(checkpoints, engine, reading)
+    wanted = ("merged", None) if proven else ("queued", UNCONFIRMED)
+    assert state(checkpoints, ident) == (*wanted, executor.MAX_ATTEMPTS)
+    sha = "SELECT merge_sha FROM hub.merge_request WHERE id = %s"
+    assert desk.rows(sha, ident) == [("e" * 40 if proven else None,)]
+    assert (len(reading.reads), reading.calls) == (1, [])
+
+
 @dataclass
 class CancelledAtTheSend(Counted):
     """A writer during whose preparation of the send the person cancels the request, and whose check right before the

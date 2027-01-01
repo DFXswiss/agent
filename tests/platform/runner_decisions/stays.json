@@ -245,6 +245,8 @@
       "KEEP_PARAMS": "MI-19"
     },
     "agent_runner.subagents.turns": {
+      "JOBS_S": "SE-66",
+      "RESTS_AHEAD_S": "SE-65",
       "WAIT_S": "SE-57"
     },
     "agent_runner.supervisor": {

@@ -1,0 +1,53 @@
+{
+  "glance": {
+    "task": {
+      "task_id": "01930003-0000-7000-8000-000000000003",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "owner_id": "0193000a-0000-7000-8000-00000000000a",
+      "state": "pending",
+      "state_reason": "test_vm",
+      "created_at": "2026-11-21T12:00:00.000Z",
+      "state_at": "2026-11-21T12:05:00.000Z",
+      "last_activity_at": "2026-11-21T12:06:00.000Z",
+      "closed_at": null,
+      "main_session_id": "01930004-0000-7000-8000-000000000004",
+      "title_event_id": "01930029-0000-7000-8000-000000000029",
+      "pr_links": 0,
+      "pr_open": 0
+    },
+    "attention": null,
+    "usage": {
+      "input_tokens": 1200,
+      "output_tokens": 300,
+      "cache_tokens": 0,
+      "value_micro_usd": 1500,
+      "value_bases": [
+        "provider"
+      ],
+      "context_share": null,
+      "updated_at": "2026-11-21T12:04:00.000Z"
+    },
+    "state": "waiting",
+    "state_word": "pending",
+    "wait": {
+      "cause": "test_vm",
+      "since": "2026-11-21T12:05:00.000Z"
+    },
+    "state_since": "2026-11-21T12:05:00.000Z",
+    "last_step": {
+      "operation_id": "01930031-0000-7000-8000-000000000031",
+      "type": "test.run",
+      "state": "executing",
+      "at": "2026-11-21T12:06:00.000Z"
+    },
+    "waiting": null,
+    "model_id": "example-model-1",
+    "subagents": {
+      "active": 0,
+      "total": 0
+    },
+    "pulls": [],
+    "pulls_total": 0
+  }
+}

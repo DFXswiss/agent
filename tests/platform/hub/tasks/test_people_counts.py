@@ -135,18 +135,17 @@ def test_the_task_states_per_responsible_person(desk: Desk) -> None:
     desk.execute("DELETE FROM hub.task_attention WHERE task_id = %s", found["w3"])
     path = f"/v1/orgs/{desk.org}/tasks/counts"
     body = _people(writer, path)
+    none = dict.fromkeys(WORK_STATES, 0)
     expected = {
-        writer.id: {"merge": 1, "waiting": 0, "working": 0, "noagent": 2, "done": 0},
-        admin.id: {"merge": 0, "waiting": 1, "working": 1, "noagent": 1, "done": 0},
-        reader.id: {"merge": 0, "waiting": 1, "working": 0, "noagent": 0, "done": 0},
+        writer.id: {**none, "merge": 1, "noagent": 2},
+        admin.id: {**none, "waiting": 1, "working": 1, "noagent": 1},
+        reader.id: {**none, "waiting": 1},
     }
     assert _states(body) == expected
     for item in body["people"]["items"]:
         assert sum(item["by_work_state"].values()) <= item["open"]
     # the counts follow the filters of the request, as `open` does
-    assert _states(_people(writer, path, work_state="merge")) == {
-        writer.id: {"merge": 1, "waiting": 0, "working": 0, "noagent": 0, "done": 0}
-    }
+    assert _states(_people(writer, path, work_state="merge")) == {writer.id: {**none, "merge": 1}}
     assert _states(_people(writer, "/v1/me/tasks/counts")) == expected
 
 
@@ -342,7 +341,7 @@ def test_people_is_a_parameter_of_work_management() -> None:
     assert routes.ORG_COUNT_PARAMETERS == {**routes.COUNT_PARAMETERS, "members": "work_management"}
     assert routes.PEOPLE == {None: False, "1": True}
     assert people.OPEN_STATUSES == ("todo", "inProgress")
-    assert people.ACTIVE_STATES == ("starting", "working")
+    assert people.ACTIVE_STATES == ("working",)
 
 
 @switched_off
