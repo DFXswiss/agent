@@ -18,7 +18,9 @@ so nothing is lost, and only the hub knows whether another device took it.
 The wait is for the hub's answer, never for the rest of the device's outbox: `outcome` has the steps of the start sent
 ahead of it at once (`ahead`, `Pusher.start_ahead`, ADR-048), and the first answer to one of the two copies counts.
 Both copies and the device state answer on requests of their own, so an old `ok` may come late: the end of the session
-counts more than any `ok` (`_Waiting.learn`).
+counts more than any `ok` (`_Waiting.outcome`). After a `replayed` no `ok` confirms by itself, whether it came before or
+after it: only a device state read since then does, or lets the `ok` count, and a read that fails leaves the start
+waiting (`_Waiting.doubts`).
 """
 
 from __future__ import annotations
@@ -56,17 +58,29 @@ def _outcome(state: object) -> str:
 @dataclass
 class _Waiting:
     answered: asyncio.Event = field(default_factory=asyncio.Event)
-    outcome: str | None = None
-    """`CONFIRMED`, or the state the hub ended the session in (`WITHDRAWN` when it named none); None: no answer."""
+    taken: bool = False
+    """An answer or the device state said that the hub took the start."""
+    ended: str | None = None
+    """The state the hub ended the session in (`WITHDRAWN` when it named none)."""
+    doubts: int = 0
+    """The `replayed` answers since the last device state that was read: the hub may have ended the session before
+    them, so `taken` counts for nothing until such a state names the session as alive (`Confirmations._listed`)."""
     looked: float = 0.0
     """When the start began to wait, got an answer to its push or last saw a device state: only a read that began later
     tells it something new (`Confirmations._read`)."""
 
-    def learn(self, outcome: str | None) -> None:
-        """Keep what an answer or the device state says (None: nothing). A session the hub ended never starts again, so
-        its end counts whatever comes before or after it: an `ok` that was late on its way is older than the end."""
-        if outcome is not None and self.outcome in (None, CONFIRMED):
-            self.outcome = outcome
+    @property
+    def outcome(self) -> str | None:
+        """`CONFIRMED`, or the state the hub ended the session in; None: not known yet. A session the hub ended never
+        starts again, so its end counts whatever comes before or after it: a late `ok` is older than the end."""
+        return self.ended or (CONFIRMED if self.taken and not self.doubts else None)
+
+    def learn(self, outcome: str) -> None:
+        """Keep what an answer or the device state says; the first end stays."""
+        if outcome == CONFIRMED:
+            self.taken = True
+        else:
+            self.ended = self.ended or outcome
 
 
 class Confirmations:
@@ -112,6 +126,8 @@ class Confirmations:
             waiting.learn(CONFIRMED)
         elif status == "rejected":
             waiting.learn(_outcome(hub_state))
+        else:
+            waiting.doubts += 1
         waiting.looked = time.monotonic()
         waiting.answered.set()
 
@@ -134,16 +150,21 @@ class Confirmations:
                 due = due or not waiting.answered.is_set()
                 if waiting.outcome is None:
                     waiting.answered.clear()
-                    waiting.learn(await self._listed(session_id))
+                    found = await self._listed(session_id)
+                    if found is not None:
+                        waiting.learn(found)
         finally:
             if sending is not None:
                 sending.cancel()
                 await asyncio.gather(sending, return_exceptions=True)
-        return waiting.outcome
+        # the request that just ended may have brought a `replayed`: then the start waits for the device state after all
+        return waiting.outcome or await self.outcome(session_id)
 
     async def _listed(self, session_id: str) -> str | None:
-        """What the device state says of the session; None while it says nothing yet or the hub does not answer."""
+        """What the device state says of the session; None while it says nothing yet or the hub does not answer. One
+        that names the session settles the `replayed` answers from before the read, never one that came during it."""
         waiting = self._waiting[session_id]
+        doubts = waiting.doubts
         state = await self._read(waiting.looked)
         waiting.looked = time.monotonic()
         if state is None:
@@ -154,6 +175,7 @@ class Confirmations:
         for item in sessions:
             if isinstance(item, Mapping) and item.get("session_id") == session_id:
                 found = item.get("state")
+                waiting.doubts -= doubts
                 return None if found in BEFORE else _outcome(found)
         return WITHDRAWN
 

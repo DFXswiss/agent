@@ -163,6 +163,86 @@ def test_a_late_ok_never_confirms_a_session_the_hub_ended(late: str, state: str 
     run(body)
 
 
+ORDERS = {
+    "while the read fails": ["replayed"],
+    "after replayed": ["replayed", "ok"],
+    "before replayed": ["ok", "replayed"],
+    "before its own request ends with replayed": ["ok"],
+}
+"""When the `ok` comes, and the answers that are there before the start wakes up."""
+
+
+@pytest.mark.parametrize("late", ORDERS)
+@pytest.mark.parametrize(
+    ("state", "outcome"),
+    [("stopping", "stopping"), (None, WITHDRAWN), ("requested", CONFIRMED), ("vm_ready", CONFIRMED)],
+)
+def test_after_a_replayed_answer_no_ok_confirms_before_a_read_succeeded(
+    late: str, state: str | None, outcome: str
+) -> None:
+    """Review 1 of #5128: the first read after `replayed` fails and the `ok` comes during it, or the `ok` is there
+    before the start wakes up: the start was confirmed although the hub had ended the session."""
+
+    async def body() -> None:
+        reads = 0
+        last = ["replayed"] if late == "before its own request ends with replayed" else []
+        sent = asyncio.Event()
+
+        async def states() -> Mapping[str, object]:
+            nonlocal reads
+            reads += 1
+            if reads > 1:
+                return listing(state)
+            if late == "while the read fails":
+                found.answered(SID, "ok")
+            raise HubTransportError("unreachable")
+
+        async def ahead(_sid: str) -> None:
+            sent.set()
+            try:
+                await asyncio.Event().wait()
+            finally:  # the answer is there when the wait for it ends
+                if last:
+                    found.answered(SID, last.pop())
+
+        found = Confirmations(states, ahead=ahead)
+        found.expect(SID)
+        waiting = asyncio.ensure_future(found.outcome(SID))
+        await sent.wait()
+        found.ask_s = 0.001  # the time from the failed read to the next one
+        for status in ORDERS[late]:
+            found.answered(SID, status)
+        async with asyncio.timeout(8):
+            assert await waiting == outcome
+        assert reads == 2
+
+    run(body)
+
+
+def test_a_replayed_answer_during_a_read_asks_for_another_one() -> None:
+    """The state read before the hub ended the session says `vm_ready`; the `replayed` that came meanwhile is newer."""
+
+    async def body() -> None:
+        reads = 0
+
+        async def states() -> Mapping[str, object]:
+            nonlocal reads
+            reads += 1
+            if reads == 1:
+                found.answered(SID, "replayed")
+                return listing("vm_ready")
+            return listing("failed")
+
+        found = Confirmations(states)
+        found.expect(SID)
+        found.answered(SID, "replayed")
+        async with asyncio.timeout(8):
+            assert await found.outcome(SID) == "failed"
+        assert reads == 2
+
+    run(body)
+
+
 def test_the_waiting_starts_share_the_reads_of_the_device_state(monkeypatch: pytest.MonkeyPatch) -> None:
     """Red before: each start read a state of its own every `ask_s`."""
     now = 0.0
