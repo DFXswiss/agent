@@ -133,7 +133,7 @@ from agent_platform import (
 from agent_platform.account import Account, KeyRing
 from agent_platform.agentnames import agent_fields, read_names, task_names
 from agent_platform.deviceretire import retired_devices
-from agent_platform.diagnose import WAITING, chosen_access, task_next, unfinished_beside, waits_of
+from agent_platform.diagnose import WAITING, chosen_access, hub_next, task_next, unfinished_beside, waits_of
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, seal
 from agent_platform.handling import Shown
@@ -189,6 +189,10 @@ MODEL_REFUSED = "model_refused"
 QUOTA_WAIT = "quota_wait"
 """The attention reason of a task whose session waits for model quota until the record's `wait_until`
 (`provider_stop`)."""
+QUOTA_CHOICE = "quota_choice"
+"""The same wait while the task's owner may choose another access before its end; it ends by itself all the same."""
+PULLS_UNHEARD = "pulls_unheard"
+"""The attention reason of a task whose computer takes no notice of the hub: nobody knows whether its agent goes on."""
 CREDIT_STOP = "model_billing_error"
 """The one of `MODEL_STOPS` no wait for quota ends: a person adds credit."""
 ACCESS_MISSING = "model_access_missing"
@@ -553,6 +557,16 @@ def standstill(row: dict[str, Any], record: object) -> dict[str, str | None]:
     }
 
 
+def _stop_unknown(answer: dict[str, Any], reason: object, *, continues: bool) -> bool:
+    """Whether nobody knows if the turn refused for `reason` goes on (KONZEPT E-106 point 4): the computer it depends on
+    is silent (`hub_next` `unknown`, `PULLS_UNHEARD` from a hub before that field). Two stops are known to stand all the
+    same: one for want of credit that nothing else continues, and a wait for an access that does not exist."""
+    named = record_field(answer["task"], answer.get("attention"), "reason")
+    if named == ACCESS_MISSING or (reason == CREDIT_STOP and not continues):
+        return False
+    return hub_next(answer) == "unknown" or named == PULLS_UNHEARD
+
+
 def _subagent_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
     """The stop of an open task whose own row names none although its record says that a turn was refused, which is a
     subagent's: `reason` the class the row of a session names (null when none does), `at` the record's `since`, the
@@ -566,11 +580,13 @@ def _subagent_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
     until = record_field(row, record, "wait_until") if named == MODEL_RETRY else None
     due = answer.get("retry_at")
     retry = until if until is not None else due if isinstance(due, str) else None
+    refusal = next((reason for reason in reasons if reason in MODEL_STOPS), None)
+    unknown = _stop_unknown(answer, refusal, continues=retry is not None)
     return {
-        "reason": next((reason for reason in reasons if reason in MODEL_STOPS), None),
+        "reason": refusal,
         "at": record_field(row, record, "since") or row.get("state_at"),
-        "retry_at": retry,
-        "continues": retry is not None,
+        "retry_at": None if unknown else retry,
+        "continues": None if unknown else retry is not None,
     }
 
 
@@ -586,7 +602,11 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
     A record that outranks `blocked/model_retry` in the hub's rules (a quota wait of an operation in `blocked`, an
     operation that waits for a person) carries no time of the continuation: the answer's `retry_at` is that time,
     apart from the record. Without one, as from a hub before that field, a quota wait with a known end goes on then: the
-    session got an access that waits for quota, and the turn goes on with it (never after `CREDIT_STOP`).
+    session got an access that waits for quota, and the turn goes on with it (never after `CREDIT_STOP`), also while its
+    owner may choose another access before that (`QUOTA_CHOICE`).
+
+    `continues` is None, without a time, while nobody knows whether the turn goes on (`_stop_unknown`): that is neither
+    a continuation nor a standstill, so `task wait` goes on and `diagnose` names the silent computer.
 
     `task show`, `task wait` and `diagnose` all take their answer from here, so none of them decides it again."""
     row = answer["task"]
@@ -611,11 +631,13 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
             continues = retry is not None
         elif record.get("category") in ("pending", "working"):
             continues = True
-        elif waits == QUOTA_WAIT and not continues and reason != CREDIT_STOP:
+        elif waits in (QUOTA_WAIT, QUOTA_CHOICE) and not continues and reason != CREDIT_STOP:
             retry = record_field(row, record, "wait_until")
             continues = retry is not None
         elif waits == ACCESS_MISSING:  # no try is made before an access exists, whatever time was named before
             retry, continues = None, False
+    if refused and _stop_unknown(answer, reason, continues=continues):
+        return {"reason": reason, "at": row.get("state_at"), "retry_at": None, "continues": None}
     return {"reason": reason, "at": row.get("state_at"), "retry_at": retry, "continues": continues}
 
 
@@ -1407,7 +1429,8 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
     it waits or its device is silent. None of these is settled, so the wait goes on; `waits` names what the task waits
     for, each with its beginning, also when the time ran out. `stop` names a turn the model
     provider refused (`provider_stop`): while the platform continues it by itself (`continues`) the task has not
-    settled and the wait goes on, `timed_out` true when the time runs out first; a stop nothing continues settles the
+    settled and the wait goes on, `timed_out` true when the time runs out first, and so it does while nobody knows
+    whether the turn goes on (`continues` null); a stop nothing continues settles the
     wait at once when the main session's own turn was refused, without waiting for a final message that never comes;
     after a stop of a subagent the final message of the main turn is waited for as for every turn.
 
@@ -1444,8 +1467,9 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         # a prompt still in the queue holds the wait also for a task that asks a person: its answer is yet to come
         stop = provider_stop(found)
         # a turn the model provider refused that the platform continues by itself has not settled (ADR-4581), nor has a
-        # task whose agent is being woken for the end of a step (ADR-4685): the next turn follows by itself
-        goes_on = (stop is not None and stop["continues"]) or being_woken(found)
+        # task whose agent is being woken for the end of a step (ADR-4685): the next turn follows by itself; nor has one
+        # of which nobody knows whether it goes on (`continues` None)
+        goes_on = (stop is not None and stop["continues"] is not False) or being_woken(found)
         settled = row.get("state") in SETTLED and not pending and not goes_on
         # the turn has ended, but its final message of the main session has not reached the hub yet; each new hold
         # starts the grace anew - never for a task that waits for a person's answer, and never for a turn of the main

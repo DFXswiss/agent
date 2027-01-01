@@ -181,8 +181,10 @@ def test_a_continuation_behind_a_record_that_outranks_it_holds_the_wait(
 
 CONTINUED = ("blocked", "model_retry", {"wait_until": RETRY_AT})
 QUOTA = ("blocked", "quota_wait", {"wait_until": RETRY_AT})
+CHOICE = ("needs_decision", "quota_choice", {"wait_until": RETRY_AT})
 ENDLESS = ("blocked", "quota_wait", {"wait_until": None})
 REFUSED = ("needs_decision", "model_refused", {})
+SILENT = {"hub_next": "unknown"}
 
 
 @pytest.mark.parametrize("older", [True, False])
@@ -194,6 +196,8 @@ REFUSED = ("needs_decision", "model_refused", {})
         ("model_authentication_failed", False, QUOTA, RETRY_AT),
         ("model_authentication_failed", False, ENDLESS, None),
         ("model_billing_error", False, QUOTA, None),
+        ("model_rate_limit", False, CHOICE, RETRY_AT),
+        ("model_billing_error", False, CHOICE, None),
         ("model_overloaded", False, REFUSED, None),
         ("model_overloaded", True, CONTINUED, RETRY_AT),
         ("model_overloaded", True, REFUSED, None),
@@ -241,6 +245,69 @@ def test_diagnose_show_and_wait_give_one_answer_about_a_refused_turn(
         reason,
         retry_at,
     )
+
+
+@pytest.mark.parametrize(
+    ("child", "category", "cause", "fields", "finding"),
+    [
+        (False, "blocked", "model_retry", {"wait_until": RETRY_AT, **SILENT}, "task_unknown"),
+        (True, "blocked", "model_retry", {"wait_until": RETRY_AT, **SILENT}, "task_unknown"),
+        (False, "blocked", "quota_wait", {"wait_until": RETRY_AT, **SILENT}, "task_unknown"),
+        (False, "needs_decision", "quota_choice", {"wait_until": RETRY_AT, **SILENT}, "task_unknown"),
+        (False, "pending", "github_wait", SILENT, "task_unknown"),
+        (False, "blocked", "pulls_unheard", SILENT, "pulls_unheard"),
+        (False, "blocked", "pulls_unheard", {}, "pulls_unheard"),  # a hub before `hub_next`
+    ],
+)
+def test_a_refused_turn_behind_a_silent_computer_is_unknown_to_all_three_commands(
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    child: bool,
+    category: str,
+    cause: str,
+    fields: dict[str, object],
+    finding: str,
+) -> None:
+    """KONZEPT E-106 point 4: nobody knows whether the turn goes on, so `task show` neither says so nor denies it,
+    `task wait` does not settle for it, and `diagnose` names what is unknown."""
+    task, _write = working_task(tool, hub, account)
+    stopped(hub, task)
+    answer: dict[str, Any] = hub.tasks[task]
+    if child:
+        answer["task"]["state_reason"] = None
+        answer["sessions"][0]["session"]["state_reason"] = None
+        answer["sessions"].append({"session": {"state": "idle", "state_reason": "model_rate_limit"}, "transitions": []})
+    answer |= {"retry_at": RETRY_AT, "main_stop": None if child else "model_rate_limit"}
+    record(hub, task, category, cause, since=STOPPED_AT, **fields)
+    queue(hub, task, [[]])
+    clock = clocked(monkeypatch, [])
+    told = {"reason": "model_rate_limit", "at": STOPPED_AT, "retry_at": None, "continues": None}
+    assert tool.run("task", "show", "--task", task)[1]["stop"] == told
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
+    assert (waited["stop"], waited["timed_out"], clock.sleeps > 0) == (told, True, True)
+    assert tool.run("diagnose", "--task", task)[1]["findings"][-1]["reason"] == finding
+
+
+@pytest.mark.parametrize(
+    ("reason", "cause"), [("model_billing_error", "quota_wait"), ("model_rate_limit", "model_access_missing")]
+)
+def test_a_stop_only_a_person_ends_stays_one_while_a_computer_is_silent(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, reason: str, cause: str
+) -> None:
+    """Missing credit and a missing access do not depend on the silent computer: the wait settles for a person."""
+    task, _write = working_task(tool, hub, account)
+    stopped(hub, task, reason)
+    hub.tasks[task] |= {"retry_at": None, "main_stop": reason}
+    record(hub, task, "blocked", cause, wait_until=RETRY_AT, **SILENT)
+    queue(hub, task, [[]])
+    clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
+    told = {"reason": reason, "at": STOPPED_AT, "retry_at": None, "continues": False}
+    assert (waited["stop"], waited["timed_out"]) == (told, False)
+    assert tool.run("diagnose", "--task", task)[1]["findings"][-1]["reason"] == "task_needs_person"
 
 
 def test_the_stop_of_a_subagent_the_row_of_the_task_does_not_name(tool: Tool, hub: HubFake, account: User) -> None:

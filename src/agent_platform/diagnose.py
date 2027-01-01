@@ -72,7 +72,7 @@ have been open for more than `DECISIONS_SECONDS` (`access_decisions` of `GET /v1
 A task whose turn the model provider refused stands still and is no `task_running` either (KONZEPT E-106, ADR-4686):
 `task_continues` while the platform continues it, else `task_needs_person`, each with the `cause`. Which of them, and
 the time, is the one answer `task show` and `task wait` give as well (`agent_platform.tasks.provider_stop`); the
-findings above come first.
+findings above come first. While nobody knows whether the turn goes on, it is neither: the findings below name that.
 
 A resting task with an open pull request that nobody moves on is not healthy either (ADR-1517 section 10): the hub's
 attention record names it, and its reason is the finding instead of `task_running` (`STANDING`) - `pulls_unheard` while
@@ -849,10 +849,8 @@ def _refused(answer: dict[str, Any]) -> dict[str, Any] | None:
     if named == tasks.ACCESS_MISSING:  # what holds a subagent now, not the refusal before it (ADR-4686)
         missing = tasks.MODEL_ACCESS_STOP
         return {**finding("task", "task_needs_person"), "next": REFUSED[missing], "cause": missing}
-    if named == tasks.MODEL_RETRY and hub_next(answer) == "unknown":
-        return None  # the computer that continues the turn is silent: nobody knows whether it goes on (`STANDS`)
-    if stop is None or named in STANDING:
-        return None  # of `STANDING`, a silent computer: unknown whether the turn goes on (`_open`)
+    if stop is None or stop["continues"] is None or named in STANDING:
+        return None  # a silent computer: nobody knows whether the turn goes on (`_open`: `STANDING`, `STANDS`)
     cause = stop["reason"]
     if stop["continues"]:
         return {**finding("task", "task_continues"), "cause": cause, "retry_at": stop["retry_at"]}

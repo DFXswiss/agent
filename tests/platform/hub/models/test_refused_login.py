@@ -453,7 +453,7 @@ def test_a_pass_of_a_circle_that_is_closed_already_does_nothing(monkeypatch: pyt
     assert looked == ["context"]
 
 
-def _two_waiting(keys: Keys,monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def _two_waiting(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Two tasks that stood still for a login that works again, looked at one per pass."""
     sessions = _on_own(keys, keys.kind)
     for session in sessions:
