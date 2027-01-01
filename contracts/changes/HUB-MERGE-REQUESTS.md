@@ -40,7 +40,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
   With that flag the entry has `refreshing` true, keeps its finding, and is `running` where the outcome would be met or not needed, so an outdated value never stands as a met condition; the approvals say how many these facts counted (`approvals_read`) and are not judged.
   `facts_built_at` is the stored time of these facts (null: the hub never read any of this head for this base) and `facts_outdated` the stored flag; the client always shows this time.
   The background turns the flag when the facts can no longer decide, for every open pull request and not only when the job decides it again: when they reach 600 s, and when a change of the pull request or its checks, a failed build or a repository that cannot be read outdates them.
-  It begins at most 0.25 s after that; while a pass still runs, that pass looks for facts that reached 600 s at least every 0.5 s between two of its decisions, and the next pass begins 0.25 s after it for one it did not find.
+  It begins at most 0.25 s after that; while a pass still runs, that pass looks for facts that reached 600 s before its next decision, and for those that reach it during its last decision the next pass begins right after it, at the earliest 0.25 s after the last look.
   After a lost wake or a restart of the hub it begins within 60 s.
   Until then the answer may still call these facts current, while the merge itself refuses them at once.
   A reconciliation that finds a repository readable again or a moved base begins it right after the commit of its first page, whatever its other pages take and also when they fail.

@@ -264,6 +264,7 @@ EXPECTED = {
     "merge_methods": ["squash", "rebase"],
     "light_missing": False,
     "red_checks": False,
+    "workflow_red": False,
     "heavy_rows_v2": "success",
     "ready_hold": {"state": "none", "holder": None, "else": "none"},
     "review2_model_read": True,
@@ -394,7 +395,8 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
     rules.migrations = GitHubAppError("unavailable", 502)
     built = build(read)
     assert built.facts == {
-        **EXPECTED,
+        # without the lists the build does not say whether a required workflow ended red
+        **{name: value for name, value in EXPECTED.items() if name != checks.WORKFLOW_RED},
         "base_release_rule": True,
         "checks": "failure",
         "migrations": "success",  # the head's lists read; the migration status of its own module failed...

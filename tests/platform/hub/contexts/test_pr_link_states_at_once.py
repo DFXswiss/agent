@@ -61,6 +61,7 @@ from tests.platform.hub.operations.support import Ops
 def nothing_asked(monkeypatch: pytest.MonkeyPatch) -> None:
     """No link and no page another test of this process left to the next pass."""
     monkeypatch.setattr(linkstates, "ASKED", linkstates.Asked())
+    monkeypatch.setattr(linkstates, "SETTINGS", linkstates.Asked())
     monkeypatch.setattr(linkstates, "TELL", linkstates.Tell())
     monkeypatch.setattr(linkstates, "UNANNOUNCED", linkstates.Unannounced())
 

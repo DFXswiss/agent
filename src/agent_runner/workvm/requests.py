@@ -50,13 +50,13 @@ from agent_runner.sync.ws import websocket_connect
 from agent_runner.vnc.messages import Channel, ChannelEnded
 from agent_runner.vnc.requests import (
     JOIN_PAUSES,
-    MARGIN_SECONDS,
     PAIR_SECONDS,
     PAIRED,
     UUID_RE,
     WsSocket,
     first_done,
     hub_end,
+    usable,
 )
 from agent_runner.vnc.tunnel import DEVICE, Connect, SocketClosed, Tunnel, TunnelBroken, new_key
 from agent_runner.workvm.browser import UPLOAD_BYTES, Browsers, Exchange
@@ -301,7 +301,7 @@ async def serve(flow: Flow, browsers: Browsers, session: LocalSession, key: byte
         async with hub_end(flow, opts.connect, opts.pauses) as socket:
             paired = asyncio.ensure_future(_paired(socket))
             try:
-                done = await first_done(paired, timeout=min(opts.pair_wait, flow.remaining() - MARGIN_SECONDS))
+                done = await first_done(paired, timeout=min(opts.pair_wait, usable(flow)))
             finally:
                 paired.cancel()
             if paired not in done:
@@ -311,7 +311,7 @@ async def serve(flow: Flow, browsers: Browsers, session: LocalSession, key: byte
             channel = Channel(socket, Tunnel(key, flow.id, DEVICE))
             talking = asyncio.ensure_future(converse(flow, browsers, session, channel, opts.idle))
             try:
-                done = await first_done(talking, timeout=flow.remaining() - MARGIN_SECONDS)
+                done = await first_done(talking, timeout=usable(flow))
                 return talking.result() if talking in done else "timeout"
             finally:
                 talking.cancel()

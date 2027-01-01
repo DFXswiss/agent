@@ -297,8 +297,24 @@ def test_a_connection_without_input_ends_idle_and_a_viewer_that_leaves_closes_it
 
 def test_a_silent_viewer_keeps_its_screen_for_the_whole_time_of_the_request() -> None:
     """ADR-106 section 4c: a viewer whose person only looks at a still picture sends nothing; it was cut off after
-    120 s."""
+    120 s. The connection ends as `timeout` when only the margin for the clean-up is left."""
     assert VncOptions().idle == EXPIRY_S
+    server, wire = VncServer(), Wire()
+    flow = FakeFlow({"kind": "login", "id": LOGIN}, seconds=vnc_requests.MARGIN_SECONDS + 0.5)
+    flow.context.vnc_options = VncOptions(connect=wire.connector("device"))
+    assert vnc_requests.usable(flow) == 0.5  # type: ignore[arg-type]
+    lasted: list[float] = []
+
+    async def silent(socket: Any, tunnel: Tunnel) -> Any:
+        joined = asyncio.get_running_loop().time()
+        with contextlib.suppress(Exception):
+            while True:
+                await socket.recv()
+        lasted.append(asyncio.get_running_loop().time() - joined)
+
+    assert _reason(flow, server, _client(wire, flow, silent)) == "timeout"
+    assert flow.responses[0][0]["idle_seconds"] == EXPIRY_S
+    assert 0.3 < lasted[0] < vnc_requests.MARGIN_SECONDS
 
 
 def test_a_forged_record_breaks_and_a_wrong_pairing_closes() -> None:

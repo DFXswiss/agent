@@ -160,8 +160,8 @@ def password_file(password: str) -> bytes:
 
 class Failed(Exception):
     """A local connection whose handshake failed: at which `step` (`version`, `security_type`, `password`), why
-    (`refused` by the tool, `closed` by the viewer, `timeout`, `ended` with the device's stream) and the version or type
-    that was `received`. At the step `password` nothing received is named: that would be the answer to the challenge."""
+    (`refused` by the tool, `closed` by the viewer, `timeout`, `ended` with the tunnel) and the version or type that was
+    `received`. At the step `password` nothing received is named: that would be the answer to the challenge."""
 
     def __init__(self, step: str, reason: str, received: str | None = None) -> None:
         super().__init__(step, reason)
@@ -374,6 +374,9 @@ class Viewers:
             other.writer.close()  # a handshake still open ends
 
     async def close(self) -> None:
+        """End everything, also when the tunnel's connection failed before `join`: a handshake still open then is
+        named (`unfinished`); the failure itself goes on to the caller."""
+        self.unfinished("ended")
         self.stop()
         if not self.chosen.cancelled():
             await close_writer(self.chosen.result().writer)
