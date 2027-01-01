@@ -32,7 +32,10 @@ request of its own and shares no push with another row. One earlier row does cha
 stored own login ends the blocks of the former one only in its own row (`occasions.credential_sessions`). The child's
 lane ends those blocks itself before it decides the child, also those of a login stored after the child was requested
 (`_stored_logins`); the row stays open for the sessions it names. When such a login cannot be looked at, the child waits
-for one more try, so a passing failure does not decide it by a block that is over; a lasting one holds it no longer.
+for one more try, so a passing failure does not decide it by a block that is over; a lasting one holds it no longer. A
+lane's job alone may leave that order: a row it left over because of a lock is decided after later ones of the same
+pass, and a failed row after those of its wait. Each decision reads the facts as they stand then, so the last one
+holds.
 
 **No work twice.** Each lane has one drain at a time in a hub process (`_DRAINS`): the job leaves a lane alone while the
 worker drains it, so no row is decided by both. Every row of one read was committed with its fact before that read, so
@@ -65,7 +68,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -117,6 +120,9 @@ LEFT: Mapping[str, turns.Turns[int]] = {
 _PART: Mapping[str, dict[int, set[UUID]]] = {CHILDREN: {}, DECISIONS: {}}
 """The sessions a lane's job decided already of a row it left over, by the row's version; only that job's one pass uses
 them, and a restart decides them once more."""
+_FOUND: Mapping[str, dict[int, dict[int, list[UUID]]]] = {CHILDREN: {}, DECISIONS: {}}
+"""The stored own logins whose blocks a lane's job ended already for a row it left over, by that row's version, each
+login's row by its own version with the sessions it names: kept like `_PART`, so a pass may end after that wait."""
 
 _REOPEN = (
     " ON CONFLICT (occasion, subject, trigger) DO UPDATE SET user_id = EXCLUDED.user_id, kind = EXCLUDED.kind,"
@@ -359,6 +365,11 @@ def _transaction(connection: Connection, wait_ms: int | None) -> Iterator[None]:
         yield
 
 
+def _brief(wait_ms: int | None) -> int | None:
+    """The bound of a transaction that decides nothing, so it never takes the audit lock first (`turns.bound`)."""
+    return None if wait_ms is None else min(wait_ms, turns.HOLDING_MS)
+
+
 def _refused(wait_ms: int | None) -> tuple[type[Exception], ...]:
     """What a decision passes on instead of counting it as a failure: with `wait_ms` a lock held longer than that."""
     return () if wait_ms is None else turns.REFUSED
@@ -373,11 +384,18 @@ def _find(
     *,
     seen: occasions.Seen,
     wait_ms: int | None,
+    logins: dict[int, list[UUID]],
+    pause: Callable[[], None],
 ) -> list[UUID] | None:
-    """The sessions of `row` in a transaction of their own (`asked`); None when they could not be found (logged)."""
+    """The sessions of `row` in a transaction of their own (`asked`); None when they could not be found (logged). Only
+    a stored own login locks here (`occasions.credential_sessions`: the tasks, and with them the audit lock), so only
+    it gets the longer waits; it is kept in `logins` (`_FOUND`), and `pause` may stop the pass after it."""
+    locks = row.occasion == CREDENTIAL and row.record_id is None and not row.removed
+    if row.pos in logins:
+        return logins[row.pos]
     try:
-        with _transaction(connection, wait_ms):
-            return asked(connection, row, now, context.config, verified, seen=seen)
+        with _transaction(connection, wait_ms if locks else _brief(wait_ms)):
+            found = asked(connection, row, now, context.config, verified, seen=seen)
     except _refused(wait_ms):
         raise
     except Exception as error:
@@ -385,6 +403,10 @@ def _find(
             "access.pending_failed occasion=%s trigger=%s error=%s", row.occasion, row.trigger, type(error).__name__
         )
         return None
+    if locks:
+        logins[row.pos] = found
+        pause()
+    return found
 
 
 def _stored_logins(
@@ -396,6 +418,8 @@ def _stored_logins(
     *,
     seen: occasions.Seen,
     wait_ms: int | None,
+    logins: dict[int, list[UUID]],
+    pause: Callable[[], None],
 ) -> bool:
     """End the blocks that the logins the owner of `child` stored until now end (module docstring, "Two lanes"), none
     of them at a time before its store. Their rows stay open; the end of a block is written once, whoever comes
@@ -405,7 +429,10 @@ def _stored_logins(
     done = True
     for stored in found:
         at = max(now, stored.requested_at)
-        if _find(context, connection, stored, at, verified, seen=seen, wait_ms=wait_ms) is None:
+        looked = _find(
+            context, connection, stored, at, verified, seen=seen, wait_ms=wait_ms, logins=logins, pause=pause
+        )
+        if looked is None:
             done = False
     return done
 
@@ -433,7 +460,7 @@ def _decide_session(
             connection.execute(_DECIDED, (context.clock(), row.pos))
         return effects, notices
     if row.occasion != ACCESS:  # the sessions of a reading were looked at when they were found
-        with _transaction(connection, wait_ms):
+        with _transaction(connection, _brief(wait_ms)):
             changes = access.changes(connection, session, now, verified)
         if not changes:
             return effects, notices
@@ -460,25 +487,31 @@ def decide(
     seen: occasions.Seen | None = None,
     *,
     wait_ms: int | None = None,
+    pause: Callable[[], None] = lambda: None,
 ) -> list[UUID]:
     """Decide the sessions of one open row and close its version, or keep it open for its next try when a part
     failed (module docstring); the sessions looked at or decided. `seen`: what the read of rows `row` belongs to knows
     already. With `wait_ms` (a job) a lock held longer is no failure: it is raised (`turns.REFUSED`), the row stays
-    open as it is, and the sessions decided so far are not decided again when the row's turn comes (`_PART`)."""
+    open as it is, and the sessions decided so far are not decided again when the row's turn comes (`_PART`). `pause`
+    is asked after a stored login's locks and after a session before the next one, and may stop the row there in the
+    same way (`turns.Round.pause`)."""
     lane = CHILDREN if row.trigger == access.CHILD else DECISIONS
     part = set[UUID]() if wait_ms is None else _PART[lane].setdefault(row.pos, set())
     now = max(row.requested_at, context.clock() - timedelta(seconds=GRACE_SECONDS))
     seen = occasions.Seen() if seen is None else seen
     done: list[UUID] = []
+    logins = dict[int, list[UUID]]() if wait_ms is None else _FOUND[lane].setdefault(row.pos, {})
     if (
         row.trigger == access.CHILD
-        and not _stored_logins(context, connection, row, now, verified, seen=seen, wait_ms=wait_ms)
+        and not _stored_logins(
+            context, connection, row, now, verified, seen=seen, wait_ms=wait_ms, logins=logins, pause=pause
+        )
         and row.attempts == 0
     ):
-        with _transaction(connection, wait_ms):
+        with _transaction(connection, _brief(wait_ms)):
             connection.execute(_FAILED, (retry_at(context.clock(), 1), row.pos))
         return done
-    asked_now = _find(context, connection, row, now, verified, seen=seen, wait_ms=wait_ms)
+    asked_now = _find(context, connection, row, now, verified, seen=seen, wait_ms=wait_ms, logins=logins, pause=pause)
     found, failed = asked_now or [], asked_now is None
     if row.occasion == CREDENTIAL:
         seen.looked.clear()  # the row itself may have ended blocks: what was seen before it no longer holds
@@ -486,6 +519,8 @@ def decide(
     for session in found:
         if session in part or (row.trigger != access.CHILD and seen.covers(session, row.requested_at)):
             continue
+        if done:
+            pause()
         try:
             effects, notices = _decide_session(
                 context, connection, row, session, now=now, verified=verified, wait_ms=wait_ms
@@ -503,7 +538,7 @@ def decide(
         part.add(session)
         effects.flush()
         publish_rows(notices, context.pool)
-    with _transaction(connection, wait_ms):
+    with _transaction(connection, _brief(wait_ms)):
         if failed:
             connection.execute(_FAILED, (retry_at(context.clock(), row.attempts + 1), row.pos))
         else:
@@ -572,13 +607,14 @@ def _old_rows(context: Any, lane: str) -> int:
             by_pos = {row.pos: row for row in rows}
             for pos in pass_.turns(by_pos):
                 with pass_.step(pos) as wait_ms:
-                    decide(context, connection, by_pos[pos], verified, seen, wait_ms=wait_ms)
+                    decide(context, connection, by_pos[pos], verified, seen, wait_ms=wait_ms, pause=pass_.pause)
             total += len(rows)
             if pass_.cut or len(rows) < BATCH:
                 break
     kept = left.left()
     for pos in [pos for pos in part if pos not in kept]:
         del part[pos]
+        _FOUND[lane].pop(pos, None)
     return total
 
 

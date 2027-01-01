@@ -103,7 +103,7 @@ def test_the_page_of_one_person_and_an_age_holds_it(desk: Desk, seed: CoveredSee
     rows, total = every_row(desk, **scope)
     assert (names(rows), rows[0]["task"]["id"], total) == ([(FREE, 1)], task, 1)
     assert ask(desk, "open-counts", writer, form=every.FORM, **scope)["total"] == 1
-    chart = ask(desk, "open-history", writer, days="1", form=every.FORM, **{**scope, "person": "mine"})
+    chart = ask(desk, "open-history", writer, days="1", form=every.FORM_WG, **{**scope, "person": "mine"})
     assert chart["person"] == str(writer.id)
 
 
