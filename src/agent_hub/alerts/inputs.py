@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -43,6 +43,7 @@ CONNECTED = (
     " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id"
     " WHERE d.kind = 'platform' AND d.state = 'active'"
 )
+BEGUN = "SELECT device_id::text, connected_at FROM hub.device_presence WHERE device_id = ANY(%s::uuid[])"
 DEVICES = "SELECT entity_id FROM hub.metric_latest WHERE entity_kind = 'device' AND ts >= %s"
 VMS = (
     "SELECT l.entity_kind, l.entity_id, l.device_id::text, l.state, cardinality(m.mem_alarms) > 0"
@@ -119,6 +120,11 @@ def with_mirror(own: Figures, text: str, now: datetime) -> Figures:
 def connected(connection: Any, now: datetime, online_seconds: int) -> dict[str, bool]:
     """Each active platform device with whether its connection stands."""
     return dict(connection.execute(CONNECTED, (now - timedelta(seconds=online_seconds),)).fetchall())
+
+
+def begun(connection: Any, devices: Collection[str]) -> dict[str, datetime]:
+    """When the newest connection of each of `devices` began, whether it stands or ended since."""
+    return dict(connection.execute(BEGUN, (sorted(devices),)).fetchall()) if devices else {}
 
 
 def devices(connection: Any, now: datetime, online_seconds: int) -> rules.Devices:

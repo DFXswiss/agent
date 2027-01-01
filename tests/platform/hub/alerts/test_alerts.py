@@ -14,12 +14,14 @@ from typing import Any
 import pytest
 
 from agent_hub import signals
+from agent_hub.alerts import evaluate as judge
 from agent_hub.alerts import inputs, jobs, rules
 from agent_hub.alerts import signals as subscribers
 from agent_hub.alerts.evaluate import STALE_SECONDS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.monitoring.read import STALE_SECONDS as SAMPLE_SECONDS
+from agent_hub.ops import alerts as shown
 from agent_hub.ops import ALERTS_JOB
 from agent_hub.storage import textfile
 from agent_hub.stream import publish
@@ -386,8 +388,6 @@ def test_a_lost_connection_is_judged_with_its_event(
     change only, and comes back at the moment a pending one fires; it never claims that the other rules were
     evaluated."""
     reader, device = admin(watch), watch.shared
-    assert connections(watch, tmp_path) is False  # the first whole pass begins the list
-    assert read(reader) == []
     figures(watch, f"{USED} 0.4")
     evaluate(watch, tmp_path)
     begun = watch.now()
@@ -479,9 +479,174 @@ def test_the_whole_pass_logs_a_connection_change_no_event_told(
     assert missed(1) == []
     watch.desk.offline(device)
     assert len(missed(settles)) == 1
-    # a device that left is none whose connection changed
-    watch.desk.execute("UPDATE hub.device SET state = 'decertified' WHERE id = %s", device.id)
+    # a device that left while its connection was lost
+    left = "UPDATE hub.device SET state = 'decertified', updated_at = %s WHERE id = %s"
+    watch.desk.execute(left, watch.now(), device.id)
+    [line] = missed(settles)
+    assert device.id in line
+    # one that never connected has no presence row: neither its certification nor its removal is silent
+    never, _ = watch.fleet.platform_device()
+    assert watch.desk.rows("SELECT 1 FROM hub.device_presence WHERE device_id = %s", never.id) == []
+    [line] = missed(settles)
+    assert never.id in line
+    gone = "UPDATE hub.device SET state = 'removed', retired_at = %s WHERE id = %s"
+    watch.desk.execute(gone, watch.now(), never.id)
+    [line] = missed(settles)
+    assert never.id in line
     assert missed(settles) == []
+
+
+def fired(watch: Watch, tmp_path: Path) -> Any:
+    """The shared device is lost and its rule fires, as a whole pass a minute ago stored it; since when."""
+    watch.desk.offline(watch.shared)
+    figures(watch, f"{USED} 0.4")
+    evaluate(watch, tmp_path)
+    since = watch.now()
+    watch.desk.execute("UPDATE hub.alert_state SET state = 'firing', rank = 0 WHERE state = 'pending'")
+    watch.hub.clock.advance(60)
+    return since
+
+
+def own_rows(watch: Watch) -> dict[str | None, tuple[Any, ...]]:
+    """State, `listed` and since of the rows of the rule about the connections, by the device (None: the rule's)."""
+    stored = "SELECT labels ->> 'device', state, listed, since FROM hub.alert_state WHERE rule = %s"
+    return {row[0]: tuple(row[1:]) for row in watch.desk.rows(stored, DISCONNECTED)}
+
+
+def periods(watch: Watch) -> list[Any]:
+    """The begin of each kept period in which the shared device's row fired."""
+    kept = (
+        "SELECT (old_values ->> 'since')::timestamptz FROM hub.row_history WHERE table_name = 'alert_state'"
+        " AND row_key -> 'labels' ->> 'device' = %s ORDER BY changed_at"
+    )
+    return [since for (since,) in watch.desk.rows(kept, watch.shared.id)]
+
+
+def reconnect(watch: Watch) -> None:
+    """A new connection of the shared device."""
+    watch.desk.online(watch.shared)
+    begins = "UPDATE hub.device_presence SET connected_at = %s WHERE device_id = %s"
+    watch.desk.execute(begins, watch.now(), watch.shared.id)
+
+
+def test_a_whole_pass_of_the_release_before_never_overwrites_a_recovery(
+    watch: Watch, tmp_path: Path, woken: list[float]
+) -> None:
+    """A hub of the release before takes `EVALUATE_LOCK` alone. While its pass runs the short one stores nothing, so the
+    recovery it did not see is stored after it, and the firing period is kept once."""
+    since = fired(watch, tmp_path)
+    woken.clear()
+    with transaction(watch.hub.pool) as old:
+        old.execute("SELECT pg_catalog.pg_try_advisory_xact_lock(%s)", (jobs.EVALUATE_LOCK,))
+        before = judge.load(old)
+        found = inputs.read(old, watch.now(), context(watch, tmp_path).config)
+        reconnect(watch)
+        assert connections(watch, tmp_path) is False
+        assert woken == [jobs.BUSY_SECONDS]
+        judge.store(old, judge.evaluate(rules.RULES, found, before, watch.now()))
+    assert own_rows(watch)[watch.shared.id] == ("firing", True, since)
+    assert connections(watch, tmp_path) is True
+    assert own_rows(watch)[watch.shared.id][:2] == ("ok", False)
+    assert periods(watch) == [since]
+
+
+@pytest.mark.parametrize("whole", [False, True])
+def test_a_device_that_connects_and_is_lost_before_one_pass_ends_its_period(
+    watch: Watch, tmp_path: Path, woken: list[float], whole: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    begin = fired(watch, tmp_path)
+    judged = evaluate if whole else connections
+    reconnect(watch)
+    watch.hub.clock.advance(1)
+    watch.desk.offline(watch.shared)
+    watch.hub.clock.advance(jobs.SETTLES.total_seconds())
+    figures(watch, f"{USED} 0.4")
+    assert judged(watch, tmp_path) is True
+    lost = watch.now()
+    assert own_rows(watch) == {None: ("pending", False, lost), watch.shared.id: ("pending", True, lost)}
+    assert periods(watch) == [begin]
+    missed = [item for item in caplog.records if jobs.MISSED_METRIC in item.getMessage()]
+    assert len(missed) == (1 if whole else 0)
+    assert judged(watch, tmp_path) is False  # the same connection ends nothing twice
+
+    # a pending violation starts anew as well
+    watch.hub.clock.advance(60)
+    reconnect(watch)
+    watch.desk.offline(watch.shared)
+    watch.hub.clock.advance(1)
+    assert judged(watch, tmp_path) is True
+    assert own_rows(watch)[watch.shared.id] == ("pending", True, watch.now())
+    assert periods(watch) == [begin]
+
+
+def test_the_first_event_of_an_empty_hub_is_judged_and_the_evaluation_stays_unknown(
+    watch: Watch, tmp_path: Path, published: publish.MemoryPublisher, woken: list[float]
+) -> None:
+    reader = admin(watch)
+    published.clear()
+    watch.desk.offline(watch.shared)
+    assert connections(watch, tmp_path) is True
+    now = watch.now()
+    rows = read(reader)
+    assert {row["rule"] for row in rows} == {rule.id for rule in rules.RULES}
+    [row] = of(rows, DISCONNECTED)
+    assert (row["state"], row["labels"]) == ("pending", {"device": watch.shared.id})
+    assert row["stale_at"] == format_time(now + timedelta(seconds=STALE_SECONDS))
+    ended = format_time(now + timedelta(milliseconds=1))
+    assert {(row["state"], row["stale_at"]) for row in rows if row["rule"] != DISCONNECTED} == {("no_data", ended)}
+    [sent] = [dict(item.data) for item in frames(published) if str(item.audience.id) == reader.id]
+    assert sent == {"evaluated_at": format_time(now), "stale_at": ended, "changed": True}
+
+    watch.hub.clock.advance(1)
+
+    def line() -> str:
+        with transaction(watch.hub.pool) as connection:
+            return next(item.state for item in shown.items(connection, watch.now()) if item.kind == shown.EVALUATION)
+
+    assert line() == shown.UNKNOWN
+    watch.desk.online(watch.shared)
+    assert connections(watch, tmp_path) is True  # a further event does not make the others look evaluated
+    assert line() == shown.UNKNOWN
+    figures(watch, f"{USED} 0.4")
+    assert evaluate(watch, tmp_path) is True
+    assert line() != shown.UNKNOWN
+
+
+@pytest.mark.parametrize("pass_of", [jobs.run, jobs.run_connections])
+def test_a_pass_takes_its_time_in_its_turn(watch: Watch, tmp_path: Path, woken: list[float], pass_of: Any) -> None:
+    """A pass that had to wait never dates its rows before those it replaces."""
+    figures(watch, f"{USED} 0.4")
+    free: list[Any] = []
+    tried = "SELECT pg_catalog.pg_try_advisory_xact_lock(k) FROM unnest(%s::bigint[]) k"
+
+    def clock() -> Any:
+        with transaction(watch.hub.pool) as other:
+            free.extend(other.execute(tried, ([jobs.ROWS_LOCK, jobs.EVALUATE_LOCK],)).fetchall())
+        return watch.now()
+
+    found = context(watch, tmp_path)
+    found.clock = clock
+    pass_of(found)
+    assert free == [(False,), (False,)]
+
+
+@pytest.mark.parametrize("judged", [evaluate, connections])
+def test_a_stored_label_that_is_no_device_fails_no_pass(
+    watch: Watch, tmp_path: Path, woken: list[float], judged: Any
+) -> None:
+    fired(watch, tmp_path)
+    watch.desk.execute(
+        "INSERT INTO hub.alert_state (rule, labels, state, rank, listed, since, evaluated_at, stale_at)"
+        " SELECT rule, l, state, rank, listed, since, evaluated_at, stale_at FROM hub.alert_state,"
+        ' unnest(ARRAY[\'{"device": "device-a"}\', \'{"scope": "platform"}\']::jsonb[]) l'
+        " WHERE rule = %s AND labels ->> 'device' = %s",
+        DISCONNECTED,
+        watch.shared.id,
+    )
+    figures(watch, f"{USED} 0.4")
+    assert judged(watch, tmp_path) is True
+    stored = "SELECT labels ->> 'device' FROM hub.alert_state WHERE rule = %s AND listed"
+    assert watch.desk.rows(stored, DISCONNECTED) == [(watch.shared.id,)]
 
 
 def test_a_label_that_is_no_device_of_the_hub_has_no_name(watch: Watch, tmp_path: Path) -> None:

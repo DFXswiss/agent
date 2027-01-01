@@ -49,13 +49,17 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
    The times are those of the oldest row shown, so a pass over one rule (point 10) never claims that all were evaluated.
 8. **The device stands in the labels by its ID.**
    Its name is joined for the reader with the right; the frame, the audit and the rule texts name none.
-9. **One process evaluates at a time**, held by an advisory lock of the transaction.
+9. **One pass writes at a time**, held by two advisory locks of the transaction, one of which the release before this one knows.
+   A pass takes its time and reads after it has them, so none stores something older over something newer, also while two releases run.
 10. **A connection is judged with its event, a sampled figure with its sample.**
     The rule `agent-runner-hub-disconnected` is the one whose input changes by an event the hub sees itself: a device is certified, connects, loses its connection or leaves.
     E-105 therefore applies to it: the signal of that event wakes the job `alerts.connections`, which judges this rule alone and stores and tells the change within a second.
     It also wakes itself at the moment a pending row has lasted the rule's `for`.
     The pass once a minute stays: it samples the figures of all other rules, and for the connections it is the safety net only.
-    A connection change it finds 15 s or more after it happened is one no event told, and is logged as a defect (`agent_alert_connection_missed_total`).
+    A device that came, left or changed its connection and that it finds 15 s or more later is one no event told, and is logged as a defect (`agent_alert_connection_missed_total`).
+    Wakes are no queue: when a device connects and is lost again before a pass, the begin of that connection in its presence row ends the older violation, and the new one begins anew.
+    A table of transitions was the alternative; the presence row already keeps what the rule needs of them.
+    The first event of an empty or restored database is judged too; the other rules are then stored without data and already ended, so the evaluation is shown as unknown until its first pass.
     The signal and the wake stay in their process, so no message exists that a hub process of an older release could refuse; such a process leaves the rule to the pass once a minute.
     A wake of the whole evaluation was no choice: right after a start the hub holds no figures yet, so it would turn every other rule to `no_data`.
 
