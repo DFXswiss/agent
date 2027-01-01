@@ -75,6 +75,17 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the two waits below while nothing of the task works beside them (ADR-4783): paused, never "Running"
     'github_wait',
     'model_retry',
+    // the early-stop check found that the last turn ended with a question, an announced step or open work, and nothing
+    // continued it (ADR-4681): the hub does not close the task
+    'ended_early',
+    // the hub cannot prove that the work is finished or that closing the task loses nothing, so the task stays open and
+    // its state word is `unknown` (ADR-4681): the end of its last turn was not checked, or one of the causes after it
+    'end_unchecked',
+    'result_unread',
+    'pull_missing',
+    'terminal_open',
+    'files_unsaved',
+    'files_unknown',
   ],
   // `github_wait`: an operation waits for the GitHub account's quota and is checked again at a time, when it goes on
   // by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21);

@@ -95,7 +95,7 @@ The hub keeps no prompt table: everything is derived from rows it already has (a
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -302,10 +302,13 @@ def delivery_steps(
     return found
 
 
+_STEPS_BY_TIME = "SELECT since FROM hub.prompt_steps_by_time"
+
+
 def steps_since(connection: Connection) -> datetime | None:
     """Since when steps are matched by time (`hub.prompt_steps_by_time`, the time its migration ran); None without the
     row: every step is counted by number."""
-    found = connection.execute("SELECT since FROM hub.prompt_steps_by_time").fetchone()
+    found = connection.execute(_STEPS_BY_TIME).fetchone()
     return None if found is None else cast(datetime, found[0])
 
 
@@ -366,12 +369,11 @@ def main_sessions(connection: Connection, task_ids: Sequence[UUID | str]) -> dic
     rows = connection.execute(
         MAIN_SESSIONS_SQL, (list(UNCOUNTED_TURNS), list(RETRY_REASONS), [UUID(str(task)) for task in task_ids])
     ).fetchall()
-    return _mains(connection, [str(task) for task in task_ids], rows)
+    return _mains(steps_since(connection), [str(task) for task in task_ids], rows)
 
 
-def _mains(connection: Connection, task_ids: Sequence[str], rows: Sequence[tuple[Any, ...]]) -> dict[str, list[Main]]:
-    """The `Main` of each row of `_MAIN_COLUMNS`, by task (`main_sessions`)."""
-    since = steps_since(connection)
+def _mains(since: datetime | None, task_ids: Sequence[str], rows: Sequence[tuple[Any, ...]]) -> dict[str, list[Main]]:
+    """The `Main` of each row of `_MAIN_COLUMNS`, by task (`main_sessions`); `since`: `steps_since`."""
     found: dict[str, list[Main]] = {task: [] for task in task_ids}
     for row in rows:
         again = None if row[6] is None else str(row[6])
@@ -429,6 +431,28 @@ def routing(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[str,
         for item in route(prompts[task], sessions[task], task):
             found[item.session_id] = item
     return found
+
+
+def undelivered_sent(connection: Connection, task_ids: Sequence[UUID]) -> Callable[[], set[UUID]]:
+    """The tasks with a prompt that is not delivered yet, routed as `routing` routes them: an ended session hands its
+    undelivered prompts on, so only the newest main session of a task holds what is still open. The three statements,
+    the same number for one task and for many, are sent now and read by the returned function: in the pipeline of a
+    report they add no wait of their own (`agent_hub.tasks.completion`, ADR-1191)."""
+    ids = list(task_ids)
+    prompts_sent = connection.execute(PROMPTS_SINCE_SQL, (ids, [None] * len(ids)))
+    sessions_sent = connection.execute(MAIN_SESSIONS_SQL, (list(UNCOUNTED_TURNS), list(RETRY_REASONS), ids))
+    since_sent = connection.execute(_STEPS_BY_TIME)
+
+    def read() -> set[UUID]:
+        given: dict[str, list[Prompt]] = {str(task): [] for task in ids}
+        for row in prompts_sent.fetchall():
+            given[row[0]].append(Prompt(row[1], row[2], row[3], row[4], row[5]))
+        rows, since = sessions_sent.fetchall(), since_sent.fetchone()
+        sessions = _mains(None if since is None else cast(datetime, since[0]), list(given), rows)
+        routed = {task: route(given[str(task)], sessions[str(task)], str(task)) for task in ids}
+        return {task for task, items in routed.items() if items and items[-1].pending}
+
+    return read
 
 
 ENDED = frozenset({STOPPED, FAILED})
@@ -558,7 +582,7 @@ def _tails(
             [steps_of_unprompted or bool(given[task]) for task in tasks],
         ),
     ).fetchall()
-    sessions = _mains(connection, tasks, rows)
+    sessions = _mains(steps_since(connection), tasks, rows)
     return {task: (sessions[task], route(given[task], sessions[task], task)) for task in tasks}
 
 

@@ -39,7 +39,14 @@
         "wake_unknown",
         "pulls_unheard",
         "github_wait",
-        "model_retry"
+        "model_retry",
+        "ended_early",
+        "end_unchecked",
+        "result_unread",
+        "pull_missing",
+        "terminal_open",
+        "files_unsaved",
+        "files_unknown"
       ]
     },
     {

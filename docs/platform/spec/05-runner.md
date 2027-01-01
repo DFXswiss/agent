@@ -2124,6 +2124,9 @@ A conversation that then holds no complete turn (no `user` and no
 `assistant` record) is `409 state_conflict`: there is nothing to save yet (KOR-33 E2E: the `Stop` hook reports
 `idle` before Claude Code has written the turn; such checkpoints held only a few hundred bytes and their restore
 failed the agent's start).
+An export with `trees` that is refused for its conversation (`409 state_conflict`, or `413 size_exceeded` over the
+transcript limit) counts the workspace all the same and names it as `detail.cause`: `workspace_clean` when git holds
+every file or there is none, else `workspace_unsaved`; none when it could not be counted (ADR-4681 section 8).
 
 ### 4.5 Sandbox self-test
 
@@ -2816,6 +2819,12 @@ A combined `runtime` item such a hub refused for its `ticks` goes once more too,
   `vm/extensions.py`, bounded to 120 s; a stopped VM with due checkpoints is restarted instead of replaced by a newer
   golden).
   A due checkpoint of a VM that exists but does not run stays due until the VM runs or is deleted.
+- After the checkpoint of a turn's end the runner reports the session at rest: outbox audit `session.rest {workspace: "git"|"git_unsaved"|"unknown", terminal}` (`contexts/rest.py`, ADR-4681 section 8).
+  It sends it once per rest and again when an answer changes, and an attached terminal at once.
+  When a terminal left, a new checkpoint is due before the next report.
+  `workspace` is the newest answer of this rest (`context_session.workspace_state`), also from an export refused for its conversation (section 4.4); a later request without an answer takes none away.
+  A request that was `dropped` without an answer is made again an hour later while the VM exists (`store.mark_unanswered`).
+  Only a hub with `contexts.api` 3 gets it.
 - The daemon task `contexts` runs two loops: exports (up to four at a time, one per session, coalesced) and uploads.
   Every mark of a request numbers it (`runner.context_session.due_seq`).
   A take reads the request again under the session's lock right before the export (`store.current`; one taken or

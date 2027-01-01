@@ -1185,7 +1185,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `counts.waiting` holds only the links the hub can act on: a pull request of a coordinated repository it reads, the workgroup's auto-merge on with a usable merge account, and a stored reason other than `not_tied`, `not_core` and `not_read_yet`.
     `total` of a task's list without `state` is its row of `hub.pr_link_task_total`, read only for a task of the workgroup of the path: another task answers without rows and without `total`, as one that does not exist.
     `total` is absent for `kept` together with `auto`, for a task's list with `state`, for a task no pass has counted yet and for the list of every link.
-    A change of a link that has not ended shows after the next pass of the job, at most some seconds later, and so does a closed pull request that was opened again; what else changes of an ended link follows with the job's walk (1,000 links a pass).
+    A change of a link that has not ended shows after the next pass of the job, which the events of `contracts/changes/PULLS-LINKS-FRAME.md`, "What begins a pass", begin at once and its interval of 10 s for every other input, and so does a closed pull request that was opened again; what else changes of an ended link follows with the job's walk (1,000 links a pass).
     A member's change of a link (made, removed, its person, marked same, named, its auto-merge setting) and the outcomes a device reports store the states they touch and the figures before they are answered, for about 10 links a request and every reported end of a whole pull request, and for about 10 links a report of those reopened or closed beside one that goes on: the next request shows them;
     the pass such a request wakes works out the links beyond that share, and all of them where another writer of the figures was busy
 - Endpoint: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` **(PR-AGE-RESPONSIBLE)**
@@ -2049,6 +2049,7 @@ D-2020-15, `core.free_share`): the smallest of the free shares of CPU, memory an
 thousandths, the disk share being the container's room for a new session VM (measured free space less the growth of
 every disk less the hub's reservations on the device) over the container's size `disk_container_size_mib`; null without
 those figures.
+It is null as well for a measurement recorded after its connection ended whose disk figures are not those of the stored `device.capacity`, because the reservations are counted against that one ([ADR-4674](../adr/4674-data-between-two-devices-passes-a-process-of-its-own.md)).
 The device lists serve it in `load` (below, with the capacity fields of every device row).
 While the feature `placement_free_figure` is on (package ML-22), every placement reads the stored figure of each candidate (`device.free_milli`, `agent_hub.scheduler.load._with_free`).
 Among devices of equal occupancy the **higher free figure** then comes first in the place of the lower score, while every eligible device of the decision has one: a device without one keeps the score's order for the whole decision, nothing is guessed (`core.free_ordered`).
@@ -2379,7 +2380,7 @@ three decimals, the smallest of the three `free_shares` `{cpu, memory, disk}` (e
 `1 - memory_pct/100`, and the room a new session VM may still be promised in the device's container less the hub's
 reservations, relative to the container's size), and `free_binding` the resource that binds it (`cpu`, `memory` or
 `disk`); `free` and `free_binding` are null, and `free_shares.disk` too, for a device that reports no disk figures or
-no container size (no fallback), and all of them for a measurement from before the figure; the hub computes the figure
+no container size (no fallback) and for a late measurement beside other disk figures (ADR-4674), and all of them for a measurement from before the figure; the hub computes the figure
 with every heartbeat and the request reads it stored; `agent_hub.scheduler.load.load_json`).
 The former `cpu_use` (the load
 average against the admission's bound) is removed; a row that carries it is invalid.
@@ -6133,7 +6134,7 @@ No feature switch.
 Each route is one statement over the columns written at write time, for a member of the organization; only the organization of `AGENT_HUB_CORE_REPOS_ORG` has rows, every other one answers empty.
 The exception is the four reads of the page "Pull Requests", `open-counts`, `open-list`, `open-all` and `open-history` (ADR-1516 section 13): each reads stored rows and figures in one snapshot of the database and works out nothing.
 They share the query `wg`, a workgroup the caller reads by its own access (a support release widens nothing), any other `404 not_found`; it keeps the pull requests whose responsible task lies in it.
-`person` always means that person in one workgroup: `wg`, or without it the organization's default workgroup, `404 not_found` for a caller who does not read that one.
+`person` with `wg` means that person in that workgroup; what it means without `wg` follows from `form` (`open-counts` below), and where it is the organization's default workgroup, a caller who does not read that one gets `404 not_found`.
 Each read's duration goes into the histogram `agent_hub_pulls_read_seconds` (label `route`: `summary`, `pulls`, `pull`, `changes`, `ignores`, `open_counts`, `open_list`, `overview`, `open_history`) of the hub's textfile.
 A malformed query value is `400 request_invalid` with its pointer; a malformed path value, an unknown organization, a non-member or an unknown pull request is `404 not_found`.
 Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller ignores (`/pulls/ignores` below) are left out of the summary's counts, of the list and of the feed (`ignored=0`, the default), and `ignored=1` lists only them; each pull request says whether the caller ignores it (`ignored`).
@@ -6251,7 +6252,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Answer: `{}` → `{id, pull_id, removed:true}` (the row stays, E-66); an unknown, ended or another person's row `404 not_found`; audit `pull_ignore.remove`
 - Method and path: `GET /v1/orgs/{org}/pulls/open-counts` **(ADR-1516)**
   - Auth, right: browser, `org:member`
-  - Answer: `{repos:[{repo, open}], total, uncounted, figures, counted_at}` per repository of the organization's overview setting, in its order, empty without a setting (read resource `org.pull_open_counts`; histogram label `open_counts`)
+  - Answer: `{repos:[{repo, open}], total, uncounted, people, figures, counted_at}` per repository of the organization's overview setting, in its order, empty without a setting (read resource `org.pull_open_counts`; histogram label `open_counts`)
   - `open` is the number of pull requests GitHub lists as open (drafts, every author and base, with or without a task, also ignored ones) of the organization's own listed repository of that name; null while none is listed, its read never ran or failed, no reconciliation of it ever completed (`reconciled_at`, ADR-1490), or its newest read is older than 600 seconds.
   - It is null as well until a pass of the job worked out every open pull request of the repository with a current read, and once the last such pass is more than 10 minutes back (`hub.core_pull_counted`).
     So a repository gets its first count once each of them has a row, and the last facts of one the hub cannot work out again are no part of a count for longer than that.
@@ -6261,7 +6262,13 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     Each is the `total` of `open-all` with the same scope, age and kind and that one filter.
   - `counted_at` is when the hub last checked the figures against its rows after it worked out every pull request of the organization, null before the first time; every value of the answer is stored by the job `coordinator.next_steps` (`hub.core_pull_counted`, `hub.core_pull_figure`).
   - Query `wg` and `person` (optional, IDs): every count and figure holds only the open pull requests whose responsible task lies in that workgroup, and with `person` whose responsible person is that person; a malformed ID is `400 request_invalid` at its name.
-    `person` needs `form=2`, here, in `open-list`, `open-all` and `open-history`: without it a client from before, which means that person's pull requests of every workgroup, gets `409 client_outdated`.
+    `person` needs `form`, here, in `open-list`, `open-all` and `open-history`: without it a client from before, which means that person's pull requests of every workgroup, gets `409 client_outdated`.
+  - With `form=3` (ADR-1516 section 16, contracts/changes/PULLS-PERSON-BARS.md), here, in `open-list` and in `open-all`, `person` without `wg` is that person in every workgroup the caller reads.
+    It may also be `none` (without a responsible task) or `hidden` (the responsible task lies in a workgroup the caller does not read), neither with `wg` (`400 request_invalid` at `/person`).
+    With `form=2` a person without `wg` is that person in the default workgroup.
+  - `people` (`[{person, open}]` or null) are the open pull requests per responsible person, the largest first, `person` an ID, `none` or `hidden`; they add up to `total`.
+    With a person of `form=3` it holds that one alone; it is null with `wg`, with a person of `form=2`, while `total` is null, and until the hub counted the figures for the workgroups the caller reads (`hub.core_pull_person_figure`).
+    Without them the `total` of a person is null as well.
   - Query `limit` (optional, 1 to 50; contracts/changes/LISTS-OPEN-PULLS.md): `repos` holds only the first repositories of the setting, and the answer adds `repos_total`, the number of repositories of the setting; `total` and `uncounted` stay those of the whole setting.
     Any other value is `400 request_invalid` at `/limit`; without it the answer has no `repos_total`.
   - The repositories of this answer are more than the setting's ([ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md), contracts/changes/PULLS-EVERY-REPOSITORY.md).
@@ -6317,7 +6324,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     A page starts behind the place its `after` has at that moment: with `sort` `changed` or `state` a pull request whose place changes between two pages can be on both or on none of them, and one that enters or leaves the filter on none; a client keeps one row per pull request.
   - `total` is the stored figure with exactly the filters of the request, from the same snapshot as the page.
     It is null where none is stored: with more than one of `state`, `next`, `repo` and `person=none`, with `age=month`, with a `repo` that has no current count, and while no repository of the setting has one.
-  - `form=2` asks for the answer described here (contracts/changes/PULLS-OVERVIEW-FIGURES.md).
+  - `form=2` and `form=3` ask for the answer described here (contracts/changes/PULLS-OVERVIEW-FIGURES.md); they differ in the meaning of `person` alone, as in `open-counts`.
     Without it a client from before gets its former words: one state `review` for both states of a review, `person` or `author` for the next actors `session` and `hub`, and the stored number for every total (0 where nothing it asks for is counted).
     Filters without a stored total, and what that client does not know or means otherwise (`next`, `wg`, a `person` other than `none`, `kind=all`, `state` `review_defects` or `review_missing`), are `409 client_outdated` without it; no request counts.
     The filter `state=review` means `review_defects` and `review_missing` with either form.
@@ -6592,6 +6599,9 @@ A refused client waits the
     The job `contexts.pr_watch_outcomes` sends it as well, after its commit, for each closed task's link whose watch row it wrote from the hub's reader (`watch.reader_ended`, ADR-608 amendment of 2026-12-22), with `untold` null.
     The job `contexts.link_states` sends it with `fork: true` for each link whose stored row says since its pass that the pull request is from a fork (contracts/changes/PR-LINK-FORK.md);
     the build of the facts of such a pull request wakes that job, and a frame without `fork` says nothing of it.
+- Frame: `pr_links`
+  - Data: `{org_id, wg_id}`: the hub stored another state, list membership, figure, kept watch state or `untold` of the workgroup's linked pull requests, not merely newer times of them (contracts/changes/PULLS-LINKS-FRAME.md);
+    sent after that commit by the job `contexts.link_states`, by a member's change of a link and by a device's report; only to readers of the workgroup; content-free, the client reads the lists and figures it shows again
 - Frame: `direct_message`
   - Data: `{org, id, with}` – a new direct message of the conversation with `with` (ADR-1050 C6), to the sender's and the recipient's user channel; content-free, the client reads the conversation again
 - Frame: `ci_waits`
@@ -6662,7 +6672,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `contexts`: the hub's limit of one checkpoint (`log_max_object_bytes` is still sent for older runners and bounds nothing since 2026-12-12, ADR-080 addendum of 2026-12-12), its rule of what a checkpoint leaves out (`exclude`, ADR-072 addendum 2026-12-12: the hub stores no pictures;
     the runner passes it on with every export order to a guest with `CHECKPOINT-EXCLUDE` and orders none without it), and the sign that it takes `size` with a chunk upload and refuses an object declared above its limit at the first chunk (ADR-111, addendum "a refused checkpoint stores nothing"; a runner sends `size` only to a hub that sends it); `contexts.api` 1: the limits and `size` alone;
     2 (ADR-072 addendum 2026-12-12): the hub also takes a checkpoint without workspace in `session.context_restored` - `workspace` `git` or `git_unsaved` with `unsaved` (the number of files git did not hold, null when not counted) - and stores `context_reason` `workspace_from_git` or `workspace_unsaved`;
-    a runner names those only to a hub with `api` 2 or more and reports `full` or `partial` without `unsaved` to an older one); `context_refused` (instead of `context`, §4.6.3):
+    a runner names those only to a hub with `api` 2 or more and reports `full` or `partial` without `unsaved` to an older one;
+    3 (ADR-4681 section 8): the hub also takes the outbox audit `session.rest {workspace, terminal}`, which a runner sends to no older one); `context_refused` (instead of `context`, §4.6.3):
     the checkpoint a main session must not restore because a start from it failed, or - `reason: "model_family"`, ADR-791 - because its conversation crossed provider families, or - `reason: "context_overflow"`, ADR-064 §1a - because its own session failed `context_overflow` (the runner starts a new conversation, emergency path `context_overflow`);
     `overflowed_sessions` (ADR-064 §1a, main sessions only, whatever is offered or refused): the task's sessions that failed `context_overflow`, none of whose checkpoints the runner restores, cached ones included;
     `context.family` (ADR-791): the provider family of the checkpoint's conversation, so the runner starts a new conversation (`model_family_changed`) when the restoring session is bound to the other family; `restore_reports: true`: this hub reads `restored_object` of a failed `session_transition` (outbox object below), and a runner sends that field only to a hub that sends this one;
@@ -7396,6 +7407,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     no session running or starting) and which nobody reopened since its last outcome arrived is closed like `POST /v1/tasks/{task}/close` with `completed_by` `system` and audit `task.close {by:"system", reason:"pulls_done", pulls, epoch, tag, outcome, at}` (the number of its pull requests and the link of the last that ended).
     `task` = `{task_id, state}`: `completed` (booked by this request), `closed` (already closed) or `open` with `waiting` `pulls_open`, `agent` or `reopened`.
     Since ADR-1153 a task with an open obligation, or with a merged link whose facts were never read, is not closed this way either: it stays `open` with `waiting` `obligation` or `reviews`.
+    A merged link does not wait where the hub itself read the core pull request at or after its merge and holds both reviews of the merged head as clean, without a merge blocker recorded there ([ADR-4681](../adr/4681-the-hub-closes-delivered-tasks.md) section 1); a later report of the device is taken as before.
+    It does wait while something of the task still waits or a device of it is silent (ADR-4681 section 6).
+    A task whose pull requests all ended is `open` with `waiting` `agent` as well while a prompt of it is not delivered, something of it waits or a device of it is silent (the same section).
     One request closes at most 5 of the tasks the completion books (`agent_hub.tasks.completion.CLOSE_IN_REQUEST`, the first by task ID; ADR-1191 section 4, accept and return).
     Every other one is `open` with `waiting` `completing`, its outcomes stored with the request; the job `contexts.pulls_done` below closes it within its next pass with the same close and audit, and the device's next report of it answers `closed` (contracts/changes/ADR-1191-pr-outcomes-completing.md).
     A prompt afterwards reopens the task as before.
@@ -7410,6 +7424,12 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A booked link that left coverage (the pass wrote `hub.pr_link_outcome_compare.covered` false) takes the item again, except over a merge the hub booked; the same read finds it by the comparison's primary key (`completion._HELD`).
     Every other link takes the item's outcome as before, and while the switch is off every link does.
     Reconciliation: the hub's job `contexts.pulls_done` (every 60 s) applies the completion again to every open task whose pull requests all ended, on which no session runs or starts, whose attention record is `done` or `blocked`, which nobody reopened since its last outcome and that has no open obligation, so a task closes also when no report arrives after its agent went idle.
+    In the same pass it closes the tasks whose result is delivered (`agent_hub.tasks.delivered`, ADR-4681 section 2): those that never opened a pull request and those reopened after their last one ended, 15 minutes after a turn that ended normally with an answer and with nothing of the task open or waiting and no device of it silent (section 6).
+    A task whose last turn stopped early is closed by neither rule of this job; its record says `blocked/ended_early`, or `blocked/end_unchecked` where the guest reported for that turn neither an early stop nor that it checked its end (`session.turn_checked`), which only the second rule takes as a reason to keep it open (ADR-4681 section 7).
+    Neither rule closes a task whose close may lose something: the device must have reported for this rest that git holds every file and that no terminal is attached (`session.rest`), no change may wait for a pull request and no live subagent be left; the record then says `blocked/pull_missing`, `terminal_open`, `files_unsaved` or `files_unknown` (section 8).
+    Neither rule closes a task whose agent has not read what its last turn waited for while the wake for it may still come, `blocked/result_unread`: at most 75 minutes after the operation or the subagent ended, and never for one whose end wakes nobody (section 2).
+    The state word of these records is `unknown`: they count as stuck, never as a result, and start no notification.
+    It books `completed_by` `system` and audits `task.close {by:"system", reason:"result_delivered", at, pulls?}`, `at` the end of that turn.
     Where a pass of `contexts.pr_watch_outcomes` or `contexts.pulls_done` is what books an outcome or closes a task, the event reaches the user by the timer of that job, a defect against [E-105](../KONZEPT.md#e-105).
     [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4 (rule [E-62](../KONZEPT.md#e-62), step P1, built; §4.16a): a device named in a valid central certificate may also report for sessions that ran on a platform device - never on a device of an organization (D-538-1) - in a workgroup it serves (checked as for its own sessions), since the outcome reads move to the central executor with P4
 - Endpoint: `POST /v1/device/relay-grants` **(ADR-538)**
@@ -7661,6 +7681,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The text names the next step the order keeps (`hub.core_pull_order.next_step`, ADR-1517 section 10), where it keeps one.
     Each is one prompt with the hub's text, `id` the order's ID, `covers` that ID and then the mark of each refused row the text names or counts (`hub.core_pull_order.refused`), `prompt_id` derived from the order and the session.
     `kind` `supervision`: a wake of the hub's supervision of unfinished pull request work (ADR-1490 §3), listed for the task's newest main session on the device while it has ended its turn (`idle`, `suspended`).
+    A wake for the open to-dos of a task whose pull requests all ended (ADR-4681 section 3) is one of this kind too; its text names the to-dos still open, and it is not listed once none is.
     It is listed while the wake is the task's newest supervision row, was not delivered, is younger than a day and no input of a person came after it: one prompt per wake with the hub's text, `id` and `covers` the wake's ID, `prompt_id` derived from the wake and the session.
     `kind` `moved_target` (ADR-1316 P9b): the hub's answer to a main session whose turn ended with a moved target branch as its reason (ADR-497), ordered by the job `movedtarget.decide` (`hub.moved_target_event`), listed only to a runner of version 20 (`agent_hub.notices.moved_target.MOVED_TARGET_RUNNER`, the raise file `PR-1970.json`) or later.
     It is listed while the session is its open task's newest main session on the device, has ended its turn and began no turn after the reported turn ended, for six hours: one prompt per case with the hub's text naming the open pull requests, `id` and `covers` the case's ID, `prompt_id` derived from the case and the session.
@@ -7674,7 +7695,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     One prompt per session names the pull request, head and class of its oldest ten undelivered notes and sends the session to `pull.note_list` for the texts, which are sealed for the hub.
     `covers` lists the notes, `id` is the newest of them, `prompt_id` derived from it and the session.
     It takes the room all other kinds leave.
-    The hub sends the hint `notice_now` when it orders a notice for a session of the device (a note about a pull request, the end of a watched turn, the sweep, a new or overdue job of `coordinator.sweep`, a notice of `openpulls.sweep`, a wake of `supervision.sweep`, an open restart prompt, a new dead-man message).
+    The hub sends the hint `notice_now` when it orders a notice for a session of the device (a note about a pull request, the end of a watched turn, the sweep, a new or overdue job of `coordinator.sweep`, a notice of `openpulls.sweep`, a wake of `supervision.sweep` or `supervision.todos`, an open restart prompt, a new dead-man message).
     The device also fetches with the conflict watch's tick (`events.TICK_S`); read-logged `read.device.notices`.
     A notice is new work: a device whose runner is below the minimum runner version (KONZEPT E-89, ADR-1299) is listed none, and the failover sweep continues its resting orchestrator session elsewhere.
     Such monitor work does not wait for the grace of a release (§4.6.5): the session moves at once.
@@ -7710,6 +7731,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: → `{version, closing_sentences, question_sentences, patterns}`: the hub's early-stop text rule (its numbers say how many closing sentences are read and in how many a question counts; the guest holds only physical bounds) (`agent_hub.earlystop.rule.RULE`, contracts/guest/objects.json `early_stop_rule`), a constant of the release.
     The device state names its version (`early_stop_rule_version`, only while the switch is on); a runner that holds another version fetches it and hands it to the main sessions it starts on a guest with the change `WORK-THROUGH`, which applies it to the last instruction of a person and the final
     text of each turn without the lines `Other work worth doing: <what>` that park nothing on a person (version 5; a line `Open for a person: ...`, an offered choice and work parked on a person are open) and names only the rule's version and the kind (`session.state idle` `early_stop {rule, cause}`, carried as the outbox audit `session.stopped_early {rule, cause, at, turn?}`, `turn` since #2310).
+    Where it applied the rule and found nothing, the record names `early_stop_checked`, the rule's version, carried as the outbox audit `session.turn_checked {rule}` right after that turn's `idle` transition; a turn with neither report counts as unchecked (ADR-4681 section 7).
     The audit's `at` is the device time of that turn end's `idle` transition: the hub binds the case to exactly that transition and stores one case per turn end, and refuses a version of the rule it never wrote (`request_invalid`).
     No statement; read-logged `read.device.early_stop_rule`; while the switch is off the route does not exist (`404`).
 - Endpoint: `POST /v1/device/auto-merge-attempts` **(ADR-695)**
@@ -7775,7 +7797,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     a `pull` of a session outside that organization (or on a hub without it) is refused `400 request_invalid` at `/pull` before anything is stored, so a device that breaks another organization's opaque tag is visible;
     a `pull` of a repository not or no longer listed writes no `core_pull_task`.
     **CREATION-PULL-ID (ADR-695, addendum of 2026-12-31):** `pull` may carry `id`, GitHub's ID of the pull request (1–9007199254740991), only for the roles `created` and `adopted` (another role is `400 request_invalid` at `/pull/id`);
-    the hub keeps it with the task link (`core_pull_task.pull_id`), and such a link counts for an exemption as the creation only of the pull request the mirror holds under that ID with the reader's creation time, apart from the gaps the addendum names, while a link of anybody else counts against it whatever it names (`agent_hub.automerge.admins.creation_counts`);
+    the hub keeps it with the task link (`core_pull_task.pull_id`), and such a link counts for an exemption as the creation only of the pull request the mirror holds under that ID with the reader's creation time and author's login, apart from the gaps the addendum names, while a link of anybody else counts against it whatever it names (`agent_hub.automerge.admins.creation_counts`);
     an older hub refuses it at `/pull` and a device then sends the row once more without it.
     **PR-LINK-PULLS (ADR-1316 D-2):** with a new row the hub keeps every `pull` of a session of that organization, also of such a repository, with the row's tag (`hub.pr_link_pull`, source `device`; a tag named already keeps its first name; `agent_hub.pulls.linked.name`).
     **Pull request records, last step (switch `pull_records_all_repositories` with `pull_records`, contracts/changes/PULL-RECORDS-ALL-REPOSITORIES.md):** `pull` may carry `head_sha` (40 or 64 lower-case hex);
@@ -8426,7 +8448,8 @@ JSON bodies except tar streams.
     `trees` `[{dir,files,format?}]`, the blobs of each repository directory's newest commit, change `CONTEXT-NO-WORKSPACE`: `context.json` names `workspace: "none"` and `unsaved {changed,deleted,outside,unread,paths}`, paths and counts of what git does not hold (`unread`: entries the walk could not read);
     without it `workspace: "omitted_too_large"` with zero counts and no `unsaved`, not counted - never `empty`, a complete state for an older runner; `workspace_max_bytes` is no longer used); any state with directories;
     optional header `X-Folder-Key` (ADR-776 section 4, `GUEST-FSCRYPT`): the session folder's key, added before the guest reads (a malformed one `400 request_invalid`, a refusal of the kernel `503 unavailable` with `detail.cause` `folder_key`);
-    transcript over its limit `413 size_exceeded`, no conversation or no complete turn yet (no `user` and `assistant` record, after a bounded wait for a quiet transcript) `409 state_conflict`; any other failure `503 unavailable` with `detail.cause` (`file_changed`, `owner_unknown`, `out_of_memory` or the error number of a failed file operation such as `enospc`; CHECKPOINT-CAUSE)
+    transcript over its limit `413 size_exceeded`, no conversation or no complete turn yet (no `user` and `assistant` record, after a bounded wait for a quiet transcript) `409 state_conflict`, both with `detail.cause` `workspace_clean` or `workspace_unsaved` when `trees` were given and the workspace was counted (REST-CHECKED);
+    any other failure `503 unavailable` with `detail.cause` (`file_changed`, `owner_unknown`, `out_of_memory` or the error number of a failed file operation such as `enospc`; CHECKPOINT-CAUSE)
 - Endpoint: `POST /v1/contexts/{id}/stage`
   - Request → Response: body `application/x-tar` (a context archive, ≤ 16 GiB; every transcript `.jsonl` line complete JSON) → `{files,bytes}`; root-only staging for the session `{id}` that `POST /v1/sessions` with `restore` creates;
     optional header `X-Folder-Key` (ADR-776 section 4, `GUEST-FSCRYPT`): the staging is encrypted with the session folder's key (a malformed one `400 request_invalid`, a refusal of the kernel `503 unavailable`); an existing session that is not `suspended` `409 state_conflict`
@@ -9529,7 +9552,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Formal checks (runner): 1–280 chars, single line (the result in one sentence, sealed in `operation.params`); main sessions only (a subagent ⇒ `denied`, `rights_denied`) (HOT-53, ADR-387 §3)
   - Dedupe fields: – (idempotency key only)
   - Window: –
-  - Result: `{}` – succeeds at once; the hub books the task as completed at the end of the turn (`task.close {by: "agent", reason: "agent_done", operation}`, `completed_by` `agent`) when no pull request of it is open, no prompt waits for delivery, its attention record is `done/idle`,
+  - Result: `{}` – succeeds at once; the hub books the task as completed at the end of the turn (`task.close {by: "agent", reason: "agent_done", operation}`, `completed_by` `agent`) when no pull request of it is open, no prompt waits for delivery, nothing else of it waits and no device of it is silent (ADR-4681 section 6),
+    its attention record is `done/idle` or `blocked` with the reason of an unproven end – `end_unchecked`, `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` or `files_unknown` (`agent_hub.attention.derive.UNPROVEN`) – (a booking after the end of the turn also needs the proof of section 8 that the close loses nothing),
     no pull request it created lacks its link; a question or an open step from before ADR-2911 holds no booking (only a report of the turn that just ended counts; `attention.recheck` books a waiting report once nothing is open)
   - Changed by ADR-076 addendum 2026-12-14: the newest input of a person ends a question here as in the attention record, the newer of the newest prompt and the newest turn a person typed into the pane of a main session (`agent_hub.attention.store.person_input`).
 - Type: `task.mode`

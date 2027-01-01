@@ -7,7 +7,9 @@
   and the wake is then decided anew. A wake whose case resolved is ended by a `resolved` row (`rules.decide`), so it
   is no longer the task's newest row and never listed again. The text is the hub's (`agent_hub.supervision.texts`),
   `prompt_id` derived from the wake and the session (`agent_hub.autofix.delivery.prompt_id`), so a repeated hand-over
-  is the same prompt and the guest takes it once.
+  is the same prompt and the guest takes it once. A wake for open to-dos (ADR-4681, `agent_hub.supervision.todos`) is
+  listed by the same rule with the text of the to-dos that are still open, and not at all when none is. The rows of
+  the to-dos and those of the pull requests have a newest row each, so neither kind hides a wake of the other.
 - `outcome`: `delivered` appends the `delivered` row once (`agent_hub.supervision.store.delivered`), also after the
   hub escalated that wake (E-66: the report is kept, and the decision, the attention record and the list never take
   a `delivered` row for the task's newest row); `held` and `refused` change nothing - the wake stays listed until the
@@ -33,7 +35,7 @@ from agent_hub.autofix.delivery import prompt_id
 from agent_hub.errors import HubError, busy
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 from agent_hub.supervision import store, texts
-from agent_hub.supervision.rules import TURN_ENDED, Row
+from agent_hub.supervision.rules import OF_TODOS, TURN_ENDED, Row
 
 KIND = "supervision"
 LINE = texts.LINE
@@ -46,8 +48,9 @@ _NEWEST = (
 )
 _LISTED = (
     "SELECT w.id, w.heads, s.id FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
-    " JOIN LATERAL (SELECT n.id, n.event, n.heads, n.person_at, n.session_id, n.at FROM hub.task_supervision n"
-    " WHERE n.task_id = s.task_id AND n.event <> 'delivered' ORDER BY n.at DESC, n.id DESC LIMIT 1) w ON true"
+    f" JOIN LATERAL (SELECT DISTINCT ON ({OF_TODOS.format(row='n')}) n.id, n.event, n.heads, n.person_at,"
+    " n.session_id, n.at FROM hub.task_supervision n WHERE n.task_id = s.task_id AND n.event <> 'delivered'"
+    f" ORDER BY {OF_TODOS.format(row='n')}, n.at DESC, n.id DESC) w ON true"
     " WHERE s.device_id = %(device)s AND s.state NOT IN ('stopped', 'failed') AND s.state = ANY(%(ended)s)"
     " AND s.depth = 0 AND t.state <> 'closed' AND w.event = 'woken' AND w.session_id = s.id AND w.at > %(since)s"
     " AND s.id = (SELECT x.id FROM hub.session x WHERE x.task_id = s.task_id AND x.depth = 0"
@@ -56,12 +59,20 @@ _LISTED = (
     " AND {person} IS NOT DISTINCT FROM w.person_at ORDER BY w.at, w.id LIMIT %(limit)s"
 )
 """The wakes of the module docstring, read from the device's live sessions (the partial index `session_device_live`)
-and the newest row of each of their tasks, so the wakes of other devices are never read (ADR-1191)."""
+and the newest row of each kind (`rules.OF_TODOS`) of each of their tasks, so the wakes of other devices are never read
+(ADR-1191)."""
 _NAMES = (
     "SELECT p.id::text, r.full_name, p.number FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE p.id = ANY(%s::uuid[])"
 )
 """The repository and number of the core pull requests a wake names by their rows (`heads`, ADR-1137)."""
+_TODOS = (
+    "SELECT i.id::text, i.position, COALESCE(r.full_name, o.repo), COALESCE(i.number, o.number)"
+    " FROM hub.task_todo_item i LEFT JOIN hub.core_repo r ON r.id = i.repo_id"
+    " LEFT JOIN hub.pull_record_pull o ON o.id = i.pull_id"
+    " WHERE i.id = ANY(%s::uuid[]) AND i.state = 'open'"
+)
+"""The open to-dos a wake names by their rows (ADR-4681), with the pull request whose review opened them."""
 
 
 def _named(heads: list[dict[str, Any]], names: dict[str, tuple[str, int]]) -> list[dict[str, Any]]:
@@ -90,21 +101,33 @@ def listed(connection: Any, device: UUID, limit: int, now: datetime) -> list[dic
         "limit": max(limit, 0),
     }
     rows = connection.execute(_LISTED.format(person=person_input("s.task_id")), params).fetchall()
-    ids = sorted({head["id"] for _wake, heads, _session in rows for head in heads})
+    ids = sorted({head["id"] for _wake, heads, _session in rows for head in heads if "id" in head})
     found = connection.execute(_NAMES, (ids,)).fetchall() if ids else []
     names = {row[0]: (row[1], row[2]) for row in found}
-    return [
-        {
-            "id": str(wake),
-            "kind": KIND,
-            "session_id": str(session),
-            "prompt_id": str(prompt_id(cast(UUID, wake), cast(UUID, session))),
-            "text": texts.text(_named(heads, names)),
-            "line": LINE,
-            "covers": [str(wake)],
-        }
-        for wake, heads, session in rows
-    ]
+    named = _todos(connection, [head["todo"] for _wake, heads, _session in rows for head in heads if "todo" in head])
+    notices = []
+    for wake, heads, session in rows:
+        todos = [named[head["todo"]] for head in heads if head.get("todo") in named]
+        if any("todo" in head for head in heads) and not todos:
+            continue  # every to-do it names was done or dropped since; the job ends the wake
+        notices.append(
+            {
+                "id": str(wake),
+                "kind": KIND,
+                "session_id": str(session),
+                "prompt_id": str(prompt_id(cast(UUID, wake), cast(UUID, session))),
+                "text": texts.todos_text(todos) if todos else texts.text(_named(heads, names)),
+                "line": texts.TODOS_LINE if todos else LINE,
+                "covers": [str(wake)],
+            }
+        )
+    return notices
+
+
+def _todos(connection: Any, ids: list[str]) -> dict[str, dict[str, Any]]:
+    """The still open ones of the to-dos the wakes name, by ID, as `texts.todos_text` reads them (`_TODOS`)."""
+    found = connection.execute(_TODOS, (ids,)).fetchall() if ids else []
+    return {row[0]: {"id": row[0], "position": row[1], "repo": row[2], "number": row[3]} for row in found}
 
 
 def outcome(

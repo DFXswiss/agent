@@ -87,15 +87,22 @@ that an open question (rule 3a) comes before the record of every other rule but 
    claims no conflict and stays on the link) → `blocked/conflict_untold` (ref: the main
    session, if any); a task the hub's supervision escalated under the newest input of a person
    (`Inputs.pulls_unfinished`, ADR-1490: a pull request it changed for that input lacks a clean review of its head, and
-   a wake of the session did not finish it), or whose wakes the guard of open pull requests used up (ADR-1517 section
-   10) → `blocked/pulls_unfinished` (ref: the main session); a task whose main session's device does not take a notice
-   of that guard (`Inputs.pulls_unheard`) → `blocked/pulls_unheard` (ref: the main session); a task with a pull
+   a wake of the session did not finish it, or ADR-4681: to-dos of it stay open after its wakes), or whose wakes the
+   guard of open pull requests used up (ADR-1517 section 10) → `blocked/pulls_unfinished` (ref: the main session); a
+   task whose main session's device does not take a notice of that guard (`Inputs.pulls_unheard`) →
+   `blocked/pulls_unheard` (ref: the main session); a task with a pull
    request of its own that is neither merged nor closed (HOT-53: `hub.pr_link` with a session and no `outcome`) → what
    the pull request furthest from its merge lacks (`Inputs.pull`, `agent_hub.attention.pulls`): `needs_decision/merge`
    only when every one of them fulfils its merge conditions at its head and a person's merge is all that is missing,
    else `done/pull_*` (`PULL_LACKS`: nobody is asked, the task's agent, the hub or another person has the next step);
    neither has a ref, the entry names its pull requests itself; a task that never had a main session (a captured task
-   nobody started) → `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); otherwise
+   nobody started) → `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); a task that rested
+   15 minutes since a turn the early-stop check found to have stopped early (`Inputs.ended_early`, ADR-4681 section 7)
+   → `blocked/ended_early` (ref: the main session); one that rested as long and whose end the hub cannot prove
+   (`UNPROVEN`, ref: the main session): nobody checked the end of its turn (`Inputs.end_unchecked`) →
+   `blocked/end_unchecked`, that turn left an operation or a subagent at work (`Inputs.result_unread`) →
+   `blocked/result_unread`, a close would maybe cost files or a text (`Inputs.unsaved`, ADR-4681 section 8) →
+   `blocked/pull_missing`, `blocked/terminal_open`, `blocked/files_unsaved` or `blocked/files_unknown`; otherwise
    `done/idle`.
 
 The mappings are tables: a later package adds a reason by a row here and in `contracts/enums/attention.json` (the
@@ -103,20 +110,21 @@ contract test compares `CATEGORIES` with the enum). Only `needs_decision` and `b
 of `working` or `done` names no object (a phase change inside `working` is no new occasion).
 
 The overview of the open tasks (`OVERVIEW`, `overview_of`) reads only these records: `working` is "In progress",
-`needs_decision` "Waiting for a person", `blocked`, `done/idle`, `done/pull_*` and `done/unstarted` "No agent";
+`needs_decision` "Waiting for a person", `blocked` and every `done` record but `done/closed` "No agent";
 `done/closed` is not open.
 
 The situation of an open task (`SITUATIONS`, `situation_of`; HOT-53, ADR-387 section 4) splits these overviews into what
 really is the matter, one situation per record: `answer` (a question or an approval waits for its person), `person` (a
 task assigned to a person who has not begun), `merge` (its pull requests are finished and wait for a person's merge),
 `decision` (another decision of a person: a connection, credit, a device, model quota), `stuck` (every other `blocked`
-record: somebody must push it), `paused` (`blocked/quota_wait`: it waits for model quota and continues by itself, the
-card's "Paused"; `blocked/urgency_hold`: the urgency rule holds it while its organization's free subscription quota is
-low, ADR-1148; `blocked/github_wait` and `blocked/model_retry`, rules 3c and 3d; `blocked/wake_pending` and
-`blocked/wake_unknown`: its agent is being woken for the end of a step, ADR-4685), `pull` (`done/pull_*`: its pull
-request lacks something other than a person's merge, which the reason names), `result` (`done/idle`: the agent ended its
-turn, nothing is open, nobody booked it done), `todo` (`done/unstarted`: nobody started an agent on it) and `working`.
-Each lies in exactly one overview, so the start page, the task overview and the tools count the same tasks.
+record: somebody must push it, or its end is not proven, `UNPROVEN`), `paused` (`blocked/quota_wait`: it waits for model
+quota and continues by itself, the card's "Paused"; `blocked/urgency_hold`: the urgency rule holds it while its
+organization's free subscription quota is low, ADR-1148; `blocked/github_wait` and `blocked/model_retry`, rules 3c and
+3d; `blocked/wake_pending` and `blocked/wake_unknown`: its agent is being woken for the end of a step, ADR-4685), `pull`
+(`done/pull_*`: its pull request lacks something other than a person's merge, which the reason names), `result`
+(`done/idle`: the agent ended its turn, nothing is open, nobody booked it done), `todo` (`done/unstarted`: nobody
+started an agent on it) and `working`. Each lies in exactly one overview, so the start page, the task overview and the
+tools count the same tasks.
 
 The task state of the web client's design DFX Work (`WORK_STATES`, `work_state_of`) joins both for every record:
 `merge` (the situation), `waiting`, `working` and `noagent` (the rest of each overview) and `done` (`done/closed`).
@@ -218,6 +226,13 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "pulls_unheard",
                 "github_wait",
                 "model_retry",
+                "ended_early",
+                "end_unchecked",
+                "result_unread",
+                "pull_missing",
+                "terminal_open",
+                "files_unsaved",
+                "files_unknown",
             ),
         ),
         WORKING: (
@@ -355,6 +370,26 @@ MODEL_REFUSED: Outcome = (BLOCKED, "model_refused")
 request (the task's reason is one of `agent_hub.sessions.derive.MODEL_STOP_REASONS`) and no continuation of the
 platform is due (rule 3d comes first): nothing goes on by itself, so somebody must push it. It comes before the pull
 requests of the task: what they lack waits for the agent that stands still."""
+ENDED_EARLY: Outcome = (BLOCKED, "ended_early")
+"""Rule 6 (ADR-4681 section 7): the early-stop check found that the last turn of an idle task ended with a plain-text
+question, an announced step or open work, and no turn followed: the hub does not close it, and somebody must push it."""
+END_UNCHECKED: Outcome = (BLOCKED, "end_unchecked")
+"""Rule 6 (ADR-4681 section 7): the guest reported neither an early stop of the task's last turn nor that it checked
+the end of that turn, so whether the work is finished is unknown, and the hub does not call its result delivered."""
+RESULT_UNREAD: Outcome = (BLOCKED, "result_unread")
+"""Rule 6 (ADR-4681 section 2): an operation or a subagent of the task was still at work when its last turn ended, and
+no turn followed: the agent has not read that result, and the wake for it may still come."""
+UNSAVED: tuple[str, ...] = ("pull_missing", "terminal_open", "files_unsaved", "files_unknown")
+"""Rule 6 (ADR-4681 section 8): what a close of the task may lose, in the words of
+`agent_hub.tasks.pending.unsaved_sql`."""
+UNPROVEN: tuple[str, ...] = (END_UNCHECKED[1], RESULT_UNREAD[1], *UNSAVED)
+"""The `blocked` reasons of a resting task whose end the hub cannot prove, so it keeps the task open. They are no
+result: their state word is `unknown` and they count as `stuck`. A device that proves no end is the usual case until it
+is updated, so they start no notification (`agent_hub.attention.store`)."""
+RESTS: tuple[str, ...] = (IDLE, ENDED_EARLY[1], *UNPROVEN)
+"""The reasons of an idle task of which rule 6 names no pull request."""
+RESTING: frozenset[Outcome] = frozenset({(DONE, IDLE), ENDED_EARLY, *((BLOCKED, reason) for reason in UNPROVEN)})
+"""The records of `RESTS`."""
 WAKE_UNDELIVERED: Outcome = (BLOCKED, "wake_undelivered")
 """Rule 6 (ADR-4685): a step the idle task waited for ended, and the hub could not wake its main session for it within
 its attempts (`agent_hub.notifications.steps`); the reason is stored on the ping. The next turn of the session ends
@@ -471,7 +506,7 @@ AGENT_STATES: Mapping[str, Mapping[str, str]] = MappingProxyType(
                 # the session stands still until the platform goes on with it (P1 of 2026-12-22: a task refused with a
                 # `429` must not say `working` while nothing runs)
                 **dict.fromkeys(PAUSED_REASONS, "paused"),
-                PULLS_UNHEARD[1]: "unknown",
+                **dict.fromkeys((PULLS_UNHEARD[1], *UNPROVEN), "unknown"),
                 "": "failed",
             }
         ),
@@ -491,8 +526,8 @@ or decide), `merge` (its pull requests are finished and wait for a person's merg
 something else, which the clients name by the reason), `assigned` (it waits for its person), `starting` (it waits for a
 computer or starts), `failed` (stuck), `paused` (it waits for model quota or for GitHub's quota, the platform continues
 a turn a model refusal ended at a known time, the urgency rule holds it, or its agent is being woken for the end of a
-step), `unknown` (the computer of its agent is silent, so nobody knows whether the agent still works), `closed` and
-`none` (nobody started an agent on it).
+step), `unknown` (the computer of its agent is silent, so nobody knows whether the agent still works, or the hub cannot
+prove that the work is finished; the reason names which), `closed` and `none` (nobody started an agent on it).
 Every record of the hub derives the task's state at its write, so the word needs no other input."""
 SINCE_KINDS: Mapping[str, str] = MappingProxyType(
     {
@@ -560,7 +595,8 @@ HUB_MERGES, HUB_WATCHES, HUB_NOTHING, HUB_UNKNOWN = "merges", "watches_pull", "n
 HUB_NEXT = (HUB_WORKS, HUB_CONTINUES, HUB_PERSON, HUB_MERGES, HUB_WATCHES, HUB_NOTHING, HUB_UNKNOWN)
 """What the hub does next with an open task (ADR-4783, `hub_next`): `works` (an agent works, nothing stands still),
 `continues` (the task goes on by itself, at `wait_until` where the record names it; also a resting task whose session
-gets a prompt nobody took yet, or which the hub is about to book as finished), `person` (a person has the next step),
+gets a prompt nobody took yet or may still be woken for a result it has not read (`RESULT_UNREAD`), or which the hub is
+about to book as finished), `person` (a person has the next step),
 `merges` (the hub merges the pull request), `watches_pull` (the hub follows the resting task's open pull request),
 `nothing` (the hub starts nothing by itself) and `unknown` (nobody knows: the device it depends on is silent, or its
 runner carries out a test without asking the hub for a place, `Inputs.run_untold`; also a record not derived since the
@@ -736,10 +772,19 @@ class Inputs:
     """The guard of open pull requests used up its wakes for one of the task's and an agent still has the next step
     (`agent_hub.openpulls.wakes.limited`, `NO_AGENT_STEP`), or
     the task's newest row of the hub's supervision that is not `delivered` is `escalated` under the newest input of
-    a person (ADR-1490, rule 6)."""
+    a person (ADR-1490, rule 6): that about its pull requests or that about its to-dos (ADR-4681)."""
     pulls_unheard: datetime | None = None
     """Since when the main session's device takes no notice of the guard of open pull requests while an agent has the
     next step of one of the task's (`agent_hub.openpulls.wakes.silent`, `NO_AGENT_STEP`), else None (rule 6)."""
+    ended_early: bool = False
+    """The idle task rested `agent_hub.tasks.pending.REST` since a turn that stopped early (rule 6, ADR-4681)."""
+    end_unchecked: bool = False
+    """The idle task rested as long since a turn whose end nobody checked (rule 6, ADR-4681)."""
+    result_unread: bool = False
+    """The idle task rested as long since a turn that left an operation or a subagent at work, whose wake may still come
+    (rule 6, ADR-4681)."""
+    unsaved: str | None = None
+    """What a close of the idle task that rested as long may lose, one of `UNSAVED` (rule 6, ADR-4681 section 8)."""
     wake_undelivered: bool = False
     """The hub gave up waking the main session for the end of a step, and the session began no turn since (ADR-4685,
     rule 6)."""
@@ -909,7 +954,22 @@ def _idle(inputs: Inputs) -> Attention:
         return Attention(*MERGE) if inputs.pull == MERGE[1] else Attention(DONE, inputs.pull)
     if inputs.main_id is None:
         return Attention(DONE, UNSTARTED)
-    return Attention(DONE, IDLE)
+    open_end = _open_end(inputs)
+    return Attention(DONE, IDLE) if open_end is None else _session(open_end, inputs.main_id)
+
+
+def _open_end(inputs: Inputs) -> Outcome | None:
+    """Rule 6 (ADR-4681): why the end of the last turn of a rested task is none, or what a close of it may lose; None
+    when nothing speaks against the end."""
+    if inputs.ended_early:
+        return ENDED_EARLY
+    # an ended session's turn is no longer the question: nobody waits for what it would do next
+    if inputs.end_unchecked and live(inputs.main_state):
+        return END_UNCHECKED
+    if inputs.result_unread and live(inputs.main_state):
+        return RESULT_UNREAD
+    # its files stay on the device after it ended as well
+    return None if inputs.unsaved is None else (BLOCKED, inputs.unsaved)
 
 
 def _by_state(inputs: Inputs) -> Attention:
@@ -994,25 +1054,28 @@ def derive(inputs: Inputs) -> Attention:
 
 def hub_next(inputs: Inputs, record: Attention) -> str | None:
     """What the hub does next with the task of the derived `record` (`HUB_NEXT`), None for a closed task. It follows
-    the facts, the category and the state word, never a list of reasons, so a reason a later release adds has a next
-    step too."""
+    the facts, the category and the state word, and names a reason only where these do not tell, so a reason a later
+    release adds has a next step too."""
     word = agent_state(record.category, record.reason)
     if word == "closed":
         return None
-    if word == "unknown":  # the device of its agent takes no notice of the hub (`PULLS_UNHEARD`): nobody knows
+    if (record.category, record.reason) == PULLS_UNHEARD:  # the device of its agent takes no notice: nobody knows
         return HUB_UNKNOWN
     # the task that waits for model quota goes on by itself, also while its owner may choose DFX access before that
     if record.category == NEEDS_DECISION and record.reason != QUOTA_CHOICE[1]:
         return HUB_PERSON
     if record.category == WORKING and word != "starting" and inputs.works:
         return HUB_WORKS
-    waiting = record.wait_until is not None or word == "paused"
+    # the wake for an unread result may still come, and its bound ends the record (`agent_hub.tasks.pending.WAKE_BOUND`)
+    unread = (record.category, record.reason) == RESULT_UNREAD
+    waiting = record.wait_until is not None or word == "paused" or unread
     placed_later = inputs.task_state in ("scheduling", "starting")  # the scheduler tries again by itself
     if record.category not in (BLOCKED, DONE) or waiting or placed_later:
         # what it waits for depends on a device: of a silent one nobody knows whether it goes on
         untold = record.category == WORKING and word != "starting" and inputs.run_untold
         return HUB_CONTINUES if inputs.silent_since is None and not untold else HUB_UNKNOWN
-    # a blocked one is stuck: whether a guard of its pull request wakes it depends on the repository
+    # a blocked one is stuck, or its end is not proven (`UNPROVEN`): whether a guard of its pull request wakes it depends
+    # on the repository
     return HUB_PERSON if record.category == BLOCKED else _at_rest(inputs, record)
 
 
@@ -1024,7 +1087,7 @@ NEXT_STEPS: Mapping[str, Mapping[str, tuple[str, ...]]] = MappingProxyType(
         NEEDS_DECISION: MappingProxyType({QUOTA_CHOICE[1]: _BY_ITSELF, "": (HUB_PERSON,)}),
         BLOCKED: MappingProxyType(
             {
-                **dict.fromkeys(PAUSED_REASONS, _BY_ITSELF),
+                **dict.fromkeys((*PAUSED_REASONS, RESULT_UNREAD[1]), _BY_ITSELF),
                 PULLS_UNHEARD[1]: (HUB_UNKNOWN,),
                 "": (HUB_PERSON, *_BY_ITSELF),
             }

@@ -18,6 +18,9 @@ Right after it come `blocked/wake_pending` and `blocked/wake_unknown` (ref: the 
 Changed 2026-12-31 by rule [E-106](../KONZEPT.md#e-106): the category `working` of sections 1 and 2 loses every reason that names a wait, among them `model_retry`, `github_wait`, `starting` and `queued`; until the code pull request lands, the hub still sorts them as described here.
 Amended 2026-12-31 by [ADR-4783](4783-a-task-says-why-it-stands-still.md): `model_retry` and `github_wait` already leave `working` for `blocked` (state word `paused`) while nothing of the task works, and the record stores what the hub does next and since when nothing of the task has worked.
 `since` begins again when the reason inside `needs_decision` or `blocked` changes, so the lists order such a task by its present reason.
+Amended 2026-12-31 by [ADR-4681](4681-the-hub-closes-delivered-tasks.md) section 7: rule 6 gets the reasons `blocked/ended_early` and `blocked/end_unchecked` (ref: the main session) in place of `done/idle`, for a turn that stopped before its work was finished and for one nobody could check.
+Its sections 2 and 8 add `blocked/result_unread`, `blocked/pull_missing`, `blocked/terminal_open`, `blocked/files_unsaved` and `blocked/files_unknown`, for a task the hub leaves open because a close may lose something.
+These five and `end_unchecked` have the state word `unknown`, count as `stuck` and start no notification.
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [§12](../KONZEPT.md#k-12), [Idee 31](../KONZEPT.md#k-idee-31), [Idee 32](../KONZEPT.md#k-idee-32)
 - Deviates from DESIGN.md: no
@@ -188,6 +191,7 @@ A turn a person typed into the pane of a main session is a human input of rule 3
 Changed by [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23), where the switch `work_through` is on: `human.question`, `human.approval` and `person.request` of a main session name one reason of a closed list (`sign_in`, `missing_access`, `reserved_approval`,
 `order_conflict`) or are refused `question_needs_reason`; `AskUserQuestion`, which carries no reason, is denied by the guest of a session whose start held the hub's question rule and no longer turned into a `human.question`.
 A turn that ends with a question in plain text, an announced next step or open work may now reach the hub as one signal derived from the content in the guest, the kind of the early stop alone (`session.stopped_early {rule, cause, at}`, never the text), and the hub continues such a session within a bound; a turn that ends otherwise is `done/idle` as before.
+Changed by [ADR-4681](4681-the-hub-closes-delivered-tasks.md) section 7 (2026-12-31): once such a turn has rested 15 minutes the record says so, `blocked/ended_early`, and `blocked/end_unchecked` where nobody checked the end of that turn.
 
 ### 4. Consistency and volume
 - Every writer that changes an input refreshes the record at the end of its transaction:

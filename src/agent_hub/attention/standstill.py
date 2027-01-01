@@ -21,8 +21,8 @@ say why the task stands, never when one named reason follows another: a standsti
 unnamed at most per such change, and an unnamed one only when it lasted `STANDSTILL_AFTER` itself.
 
 Open work (`_OPEN`, the first that holds), each `STANDSTILL_AFTER` old itself: a pull request the task opened that is
-neither merged nor closed nor read as such (`pull`; not of a record that says `idle`, which the hub derives only once it
-knows every one of them as ended), an open to-do (`todo`), an open obligation of a merge (`merge`), or a prompt that was
+neither merged nor closed nor read as such (`pull`; not of a record of `derive.RESTS`, such as `idle`, which the hub
+derives only once it knows every one of them as ended), an open to-do (`todo`), an open obligation of a merge (`merge`), or a prompt that was
 not withdrawn and that no turn took (`prompt`, `agent_hub.sessions.prompts.untaken_sql`; a prompt the agent's program
 refused is consumed there and waits no more).
 
@@ -46,7 +46,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.attention import store
-from agent_hub.attention.derive import IDLE, NEXT_STEPS, UNNAMED_REASONS
+from agent_hub.attention.derive import NEXT_STEPS, RESTS, UNNAMED_REASONS
 from agent_hub.audit.chain import AuditRow, append_audits, wait_audit_lock
 from agent_hub.jobs.runner import wake
 from agent_hub.jobs.turns import AGAIN_S, Turns, bound
@@ -101,7 +101,7 @@ _OWED = (
     " WHERE m.task_id = t.id AND m.opened_at <= %(before)s)"
 )
 _OPEN = (
-    f"CASE WHEN a.reason <> '{IDLE}' AND {_PULLED} THEN 'pull' WHEN t.open_todos > 0 AND {_TODO} THEN 'todo'"
+    f"CASE WHEN a.reason NOT IN ({_words(RESTS)}) AND {_PULLED} THEN 'pull' WHEN t.open_todos > 0 AND {_TODO} THEN 'todo'"
     f" WHEN {_OWED} THEN 'merge' WHEN {untaken_sql('%(before)s')} THEN 'prompt' END"
 )
 _STANDING = (

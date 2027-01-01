@@ -81,6 +81,12 @@ INTERRUPTED_SQL = (
 
 RUNNING_OPERATIONS = ("accepted", "executing")
 """The states of an operation that runs; its end wakes the session that requested it."""
+CUT_REASONS = frozenset({"device_restart", "vm_lost"})
+"""Reasons with which the runner ends a running turn because the session's VM stopped or vanished under it
+(`working` -> `idle` -> `suspended`, `agent_runner.sessions.service.vms_stopped` and `vm_lost`): the turn did not end,
+the platform cut it off."""
+OPEN_OPERATIONS = ("received", "accepted", "executing")
+"""Operation states that are not final (`hub.operation.state`)."""
 MODEL_STOPS = {
     "rate_limit": "model_rate_limit",
     "overloaded": "model_overloaded",

@@ -25,7 +25,7 @@ Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention 
 
 - `agent_hub.attention.derive.hub_next` derives it with the record, and `hub.task_attention.hub_next` keeps it; the API, the stream frame `attention`, the page and the CLI read it.
 - It follows the facts, the category and the state word.
-  Only three reasons are named (`quota_choice`, `pull_hub_merge`, `pull_person`), so a reason a later change adds has a next step without a change here.
+  Only five reasons are named (`quota_choice`, `pull_hub_merge`, `pull_person`, `pulls_unheard`, `result_unread`), so a reason a later change adds has a next step without a change here.
 
 | Value | When | Meaning |
 | --- | --- | --- |
@@ -53,6 +53,7 @@ Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention 
 - `needs_decision/quota_choice` says `continues`: its owner may choose DFX access, and without a choice the task goes on when the quota is back.
 - A stuck task (`blocked`) with an open pull request says `person`, not `watches_pull`: the open pull request must not hide that somebody has to act.
 - A resting task whose session holds a prompt no turn took yet says `continues`, and so does one whose pull requests all ended while nothing else keeps it open: the job `contexts.pulls_done` books it within its next passes.
+- A resting task whose end the hub cannot prove ([ADR-4681](4681-the-hub-closes-delivered-tasks.md)) says `person`, except `result_unread`: the wake for that result may still come, and its bound ends the record, so it says `continues`, or `unknown` while the device of its session is silent.
 - A pull request the hub knows as merged or closed is not open, also while its link is not ended yet.
 - `watches_pull` promises no wake: whether the guard of [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) wakes the task depends on the repository and its rules.
 

@@ -67,6 +67,12 @@ def _next(record: Attention, task_state: str = "idle", **facts: Any) -> str | No
         (Attention("blocked", "wake_pending"), "idle", {"wake_since": AT, "pull_open": True}, "continues"),
         (Attention("blocked", "wake_unknown"), "idle", {"wake_since": AT, "silent_since": AT}, "unknown"),
         (Attention("blocked", "wake_undelivered"), "idle", {"pull_open": True}, "person"),
+        # the hub cannot prove the end (ADR-4681): somebody looks at it, but the wake for a result may still come
+        (Attention("blocked", "end_unchecked"), "idle", {}, "person"),
+        (Attention("blocked", "files_unsaved"), "idle", {}, "person"),
+        (Attention("blocked", "ended_early"), "idle", {}, "person"),
+        (Attention("blocked", "result_unread"), "idle", {}, "continues"),
+        (Attention("blocked", "result_unread"), "idle", {"silent_since": AT}, "unknown"),
         # the scheduler takes the task to another device by itself
         (Attention("blocked", "device_failed"), "scheduling", {}, "continues"),
         (Attention("blocked", "device_unreachable"), "scheduling", {}, "continues"),
@@ -300,6 +306,18 @@ def test_a_wake_begins_with_the_end_of_its_step_also_once_the_hub_gave_it_up() -
         assert _store(wait, Attention("blocked", "wake_undelivered")).since == ended
         assert _store(wait, Attention("blocked", "conflict_untold")).since == AT
         assert _store(wait, Attention("blocked", "github_wait", wait_until=AT), wake_since=ended).since == AT
+
+
+@pytest.mark.parametrize("reason", ["ended_early", "end_unchecked", "result_unread", "files_unsaved"])
+def test_an_end_the_hub_cannot_prove_begins_with_the_end_of_the_turn(reason: str) -> None:
+    """ADR-4681: not with the pass that looked; the standstill began with the rest and goes on."""
+    ended = AT - timedelta(minutes=16)
+    rests = replace(STORED, category="done", reason="idle", hub_next="nothing", stands_since=ended, cause_since=ended)
+    record = Attention("blocked", reason, "session", MAIN)
+    found = _store(rests, record, state_at=ended)
+    assert (found.since, found.seq, found.stands_since) == (ended, rests.seq + 1, ended)
+    again = _store(found, record, state_at=ended)
+    assert (again.since, again.seq) == (ended, found.seq)
 
 
 def test_a_silent_device_begins_with_its_silence_and_what_follows_it_with_itself() -> None:

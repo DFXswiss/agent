@@ -27,7 +27,8 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    (`_waits`), and a silent device names the time it went silent. Inside `done` it is the time the task entered its
    reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
    agent (HOT-53, "Finished today"), of `blocked/model_refused` the time of the stop (the task's `state_at`,
-   ADR-4581), of `blocked/pulls_unheard` the beginning of the device's silence (ADR-1517 section 10), and of
+   ADR-4581), of `blocked/pulls_unheard` the beginning of the device's silence (ADR-1517 section 10), of
+   `blocked/ended_early` and every reason of `derive.UNPROVEN` the end of the turn (ADR-4681), and of
    `blocked/wake_pending` and `blocked/wake_unknown` the end of the step the agent is being woken for
    (ADR-4685; `blocked/wake_undelivered` keeps it). A new row starts with `seq` 1 and `since` = the task's last state
    change. The `since` of an open step (rule 1a) is always the time the step was captured, so a record that is derived
@@ -45,10 +46,12 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    not for a wait that ends by itself within minutes (`derive.QUIET_WAITS`): nobody has to act on it.
    A record that begins to wait until a time sends the signal `attention.timed` (`TIMED`).
    A `need` that starts sends that signal with the need as its `reason`, and the person of the step, who was told when
-   the step was recorded, gets no second one;
+   the step was recorded, gets no second one. A reason of `derive.UNPROVEN` sends none: the turn that ended was told
+   already, and time alone or a device that reports nothing makes it (ADR-4681 section 8);
 5. keeps the event of a task that went idle, asks, failed or stopped for the passes of the hosted orchestrators that
    watch it (`agent_hub.orchestration.events`), in the same transaction and after the attention rows; a `need` that
-   starts is such an event as well.
+   starts is such an event as well. A task that went idle is told once, not again when a reason of `derive.UNPROVEN`
+   comes or goes.
 
 `refresh_all(connection, task_ids, now, effects)` does the same for several tasks with each step once for all of them
 (ADR-1191: a request that ends the work of many tasks, `agent_hub.tasks.completion.report`): the audit lock once, the
@@ -74,6 +77,7 @@ from agent_hub.attention.derive import (
     GITHUB_WAIT,
     HUB_CONTINUES,
     HUB_UNKNOWN,
+    IDLE,
     LOGIN_STOP,
     MODEL_REFUSED,
     MODEL_RETRY,
@@ -85,9 +89,11 @@ from agent_hub.attention.derive import (
     QUOTA_CHOICE,
     QUOTA_WAIT,
     REFUSED_STATES,
+    RESTING,
     RUNNING_OPERATION_STATES,
     SUCCEEDED,
     UNNAMED_REASONS,
+    UNPROVEN,
     WAKE_UNDELIVERED,
     WAKES,
     WORKING,
@@ -109,6 +115,8 @@ from agent_hub.orchestration import events
 from agent_hub.sessions.derive import INTERRUPTED_SQL, RESUMING, STARTUP, retry_until_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
+from agent_hub.supervision.rules import OF_TODOS
+from agent_hub.tasks.pending import REST, broken_off_sql, end_unchecked_sql, ended_early_sql, unread_sql, unsaved_sql
 
 Connection = psycopg.Connection[Any]
 FRAME = "attention"
@@ -253,6 +261,17 @@ _SESSIONS = (
     " FROM hub.session WHERE task_id = t.id"
 )
 """The task's sessions, each with the time since which its device is offline or retired (NULL: it is neither)."""
+_RESTED = (
+    f"t.state = 'idle' AND t.state_at <= %(now)s::timestamptz - make_interval(secs => {int(REST.total_seconds())})"
+)
+"""The task is idle and rested for `REST`: only then the end of its last turn is judged (rule 6, ADR-4681)."""
+_ESCALATED = (
+    "COALESCE((SELECT v.event = 'escalated' AND v.person_at IS NOT DISTINCT FROM {person}"
+    " FROM hub.task_supervision v WHERE v.task_id = t.id AND v.event <> 'delivered' AND {kind}"
+    " ORDER BY v.at DESC, v.id DESC LIMIT 1), false)"
+)
+"""The newest row of one kind is an escalation (`{person}`: `person_input`). A delivery a device reports after the
+escalation never takes its place, and neither does a row of the other kind."""
 _INPUTS = (
     "SELECT t.state, t.state_reason, t.state_at, m.id, m.state, m.state_reason, m.wait_until, m.dfx_choice,"
     " t.model_consent, t.org_id,"
@@ -282,8 +301,8 @@ _INPUTS = (
     " s.github_wait_until, s.retry_until,"
     # rule 3a: the newest input of a person (`person_input`), the record's cut-off and the question it shows now
     " {person}, a.asked_since, a.ref_id,"
-    # rule 6 (ADR-1490): the task's newest row of the hub's supervision is an escalation under that newest input (a
-    # delivery a device reports after the escalation never takes its place), or else the guard of open pull requests
+    # rule 6 (ADR-1490, ADR-4681): the task's newest row of the hub's supervision about its pull requests, or the one
+    # about its to-dos, is an escalation under that newest input (`_ESCALATED`), or else the guard of open pull requests
     # used up its wakes for one of the task's (`LIMIT`, ADR-1517 section 10; its other part, the silent device, is a
     # column of its own below).
     # Both parts run in every statement built from `_INPUTS`, that is `_INPUTS_ALL`, in these calls:
@@ -296,9 +315,8 @@ _INPUTS = (
     # Both conditions also stand in `attention.jobs._RECHECK`, and the one of the silent device in `openpulls.wakes`.
     # All of these measured together: `tests/platform/hub/openpulls/test_openpulls_timing.py` and the timing files of
     # those areas, run with the heavy runs after Review 1.
-    " CASE WHEN COALESCE((SELECT v.event = 'escalated' AND v.person_at IS NOT DISTINCT FROM {person}"
-    " FROM hub.task_supervision v WHERE v.task_id = t.id AND v.event <> 'delivered'"
-    " ORDER BY v.at DESC, v.id DESC LIMIT 1), false) THEN 'escalated'"
+    f" CASE WHEN {_ESCALATED.replace('{kind}', 'NOT ' + OF_TODOS.format(row='v'))}"
+    f" OR {_ESCALATED.replace('{kind}', OF_TODOS.format(row='v'))} THEN 'escalated'"
     f" WHEN {limited('t.id', '{person}')} THEN '{LIMIT}' END,"
     # rule 2a b: the main session's current access order still waits (by the primary key of `hub.session_access`)
     " EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = m.id AND q.wait IS NOT NULL),"
@@ -306,6 +324,14 @@ _INPUTS = (
     # `hub.operation`); one nobody is assigned to any more waits for its owner
     " (SELECT COALESCE(t.assignee_id, t.owner_id) FROM hub.operation r WHERE r.id = t.request_operation_id"
     f" AND r.type = '{PERSON_REQUEST}'), t.created_at,"
+    # rule 6 (ADR-4681 section 7): the last turn stopped early, or nobody knows, because its end was not checked
+    # - at once where the hub decided to continue it no more
+    f" CASE WHEN {_RESTED} THEN {ended_early_sql('t.id')} WHEN t.state = 'idle' THEN {broken_off_sql('t.id')}"
+    " ELSE false END,"
+    f" CASE WHEN {_RESTED} THEN {end_unchecked_sql('t.id')} ELSE false END,"
+    # rule 6 (ADR-4681 sections 2 and 8): a wake for what that turn left may still come, or a close may lose something
+    f" CASE WHEN {_RESTED} THEN {unread_sql('t.id', '%(now)s::timestamptz')} ELSE false END,"
+    f" CASE WHEN {_RESTED} THEN {unsaved_sql('t.id')} END,"
     # rule 6 (ADR-4685): the hub gave up a wake of the main session, which began no turn since (`LINK_OPEN` says why
     # it asks for one row in the order of the index, here `session_ping_undelivered`). The turn began after that by the
     # clock of its device too: a device that was away reports a turn of before when it comes back
@@ -610,11 +636,12 @@ def _read(
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent = row[:9]
     _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
     github_wait, retry_until = row[20:22]
-    pulls_unfinished, order_waits, step_of, created_at = row[25:29]
-    wake_undelivered, wake_since, main_silent, unheard_since = row[29:33]
-    turn_runs, session_silent, machine_runs, operation_silent, prompt_waits, closes, run_untold = row[34:41]
-    test_waits, subagent_starts = row[41:43]
-    woken = state == "idle" and wake_since is not None
+    pulls_unfinished, order_waits, step_of, created_at, ended_early, end_unchecked, result_unread, unsaved = row[25:33]
+    wake_undelivered, wake_since, main_silent, unheard_since, subagent_login = row[33:38]
+    turn_runs, session_silent, machine_runs, operation_silent, prompt_waits, closes, run_untold = row[38:45]
+    test_waits, subagent_starts = row[45:47]
+    # a wake that comes (ADR-4685) or may still come for an unread result (ADR-4681) needs the main session's device
+    woken = state == "idle" and (wake_since is not None or bool(result_unread))
     silences = [session_silent, operation_silent, main_silent if prompt_waits or woken else None]
     inputs = Inputs(
         task_state=state,
@@ -640,11 +667,15 @@ def _read(
         # HOT-52 stage 3b), and the operation is checked again at that time anyway
         github_wait_until=github_wait if github_wait is not None and github_wait > now else None,
         # the query keeps only a time that has not passed
-        retry_until=retry_until or continuation_expected(state, reason, state_at, now, subagent_login=bool(row[33])),
+        retry_until=retry_until or continuation_expected(state, reason, state_at, now, subagent_login=subagent_login),
         pull=pull,
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),
         pulls_unheard=unheard_since,
+        ended_early=bool(ended_early),
+        end_unchecked=bool(end_unchecked),
+        result_unread=bool(result_unread),
+        unsaved=unsaved,
         wake_undelivered=bool(wake_undelivered),
         wake_since=wake_since,
         main_device_away=main_silent is not None,
@@ -781,6 +812,10 @@ def _began(
     elif record == MODEL_REFUSED and not step:
         # the same record for another stop: the one that held before ended and an older one still holds
         seq, since = current.seq, read.state_at
+    elif derived.reason != IDLE and record in RESTING:
+        # the beginning is the end of the turn, not the pass that looked (E-106); never of an open step (rule 1a)
+        entered = record != before or derived.ref_id != current.ref_id
+        seq, since = current.seq + int(entered), read.state_at
     elif record == PULLS_UNHEARD and not step:
         # the silence began before the hub could tell it from a slow answer (ADR-1517 section 10)
         same = record == before and derived.ref_id == current.ref_id
@@ -814,9 +849,12 @@ def _began(
 
 def _occasions(current: Stored, stored: Stored, new: bool) -> list[str]:
     """The reasons of the occasions that start with the record `stored` (module docstring, step 4): its own when it
-    entered it or its ref changed, and the need of an agent on an open step when that starts. None for a wait that ends
-    by itself (`derive.QUIET_WAITS`); `blocked/wake_undelivered` tells the people when the wake of an agent does not."""
-    if stored.category not in OCCASIONS or (stored.category, stored.reason) in QUIET_WAITS:
+    entered it or its ref changed, and the need of an agent on an open step when that starts. None for an end the hub
+    cannot prove, and none for a wait that ends by itself (`derive.QUIET_WAITS`); `blocked/wake_undelivered` tells the
+    people when the wake of an agent does not."""
+    if stored.category not in OCCASIONS or stored.reason in UNPROVEN:
+        return []
+    if (stored.category, stored.reason) in QUIET_WAITS:
         return []
     own = (stored.category, stored.reason, stored.ref_kind, stored.ref_id)
     entered = new or own != (current.category, current.reason, current.ref_kind, current.ref_id)
@@ -1000,7 +1038,8 @@ def refresh_all(
         fresh = not new or stored.since >= now
         event = events.kind_of(stored.category, stored.reason)
         before = None if new else events.kind_of(current.category, current.reason)
-        if event is not None and fresh and (stored.seq != current.seq or event != before):
+        again = stored.seq != current.seq and not {stored.reason, current.reason} & set(UNPROVEN)
+        if event is not None and fresh and (again or event != before):
             woken.append((task_id, event))
         for reason in _occasions(current, stored, new) if fresh else []:
             effects.signal(

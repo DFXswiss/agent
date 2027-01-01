@@ -39,7 +39,7 @@
         },
         "cause": {
           "$ref": "../common.json#/$defs/error_code",
-          "description": "why the request failed, as a code (a context export answered unavailable: file_changed, owner_unknown, out_of_memory or the error number of a file operation such as enospc; a stage: stage_root_invalid); an older guest sends none"
+          "description": "why the request failed, as a code (a context export answered unavailable: file_changed, owner_unknown, out_of_memory or the error number of a file operation such as enospc; a context export with trees refused state_conflict or size_exceeded for its conversation: workspace_clean when git holds every file of the workspace, else workspace_unsaved; a stage: stage_root_invalid); an older guest sends none"
         }
       },
       "minProperties": 1,

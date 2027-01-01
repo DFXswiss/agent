@@ -28,7 +28,7 @@ from psycopg.conninfo import make_conninfo
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Pull, Repo
 from agent_hub import github_access
-from agent_hub.contexts import jobs, watch
+from agent_hub.contexts import jobs, linkstates, watch
 from agent_hub.contexts import store as context_store
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
@@ -1569,6 +1569,57 @@ def test_a_claim_takes_the_due_pull_requests_of_a_few_repositories_and_the_next_
         [("example-org/repo-3", [33])],
         [],
     ]
+
+
+@pytest.fixture
+def woken(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The jobs the wake of the stored states began."""
+    found: list[str] = []
+    monkeypatch.setattr(linkstates, "wake_job", found.append)
+    return found
+
+
+class Watched(GitHub):
+    """Every pull request is `answer`; `seen` holds, as each read of a repository runs, how many states another
+    connection finds stored and how many wakes there were; the read `fails` (counted from 1) raises."""
+
+    def __init__(self, ops: Ops, woken: list[str], answer: str | None, fails: int) -> None:
+        super().__init__()
+        self.answers = {number: None if answer is None else (answer, at(ops)) for number in NUMBERS}
+        self.ops, self.woken, self.fails = ops, woken, fails
+        self.seen: list[tuple[int, int]] = []
+
+    async def graphql(self, query: str, variables: dict[str, Any]) -> GraphQLAnswer:
+        [(stored,)] = self.ops.desk.rows("SELECT count(coalesce(state, read_error)) FROM hub.pr_link_pull")
+        self.seen.append((int(stored), len(self.woken)))
+        if len(self.seen) == self.fails:
+            raise RuntimeError("the read broke off")
+        return await super().graphql(query, variables)
+
+
+@pytest.mark.parametrize("answer", ["MERGED", "OPEN", None])
+def test_each_repository_of_a_pass_begins_the_stored_states_before_the_next_one_is_read(
+    ops: Ops, woken: list[str], answer: str | None
+) -> None:
+    """KONZEPT E-105: what a read found - an end, a state or a failure - does not wait for the further reads of the
+    pass, and is not lost for the lists when one of them breaks off."""
+    nine_links(ops)
+    github = Watched(ops, woken, answer, fails=3)
+    with pytest.raises(RuntimeError):
+        job(ops, github, scope_of(ops.scene.org, *(f"example-org/repo-{index}" for index in (1, 2, 3))))
+    assert github.seen == [(0, 0), (3, 1), (6, 2)]
+    assert woken == [linkstates.JOB] * 2
+
+
+def test_the_names_a_pass_gives_begin_the_stored_states_before_its_first_read(ops: Ops, woken: list[str]) -> None:
+    nine_links(ops, naming=NUMBERS[:1])
+    root = link_tag(NUMBERS[0])
+    ops.desk.execute("UPDATE hub.pr_link SET same_epoch = 1, same_tag = %s WHERE tag <> %s", root, root)
+    github = Watched(ops, woken, "OPEN", fails=1)
+    with pytest.raises(RuntimeError):
+        job(ops, github, scope_of(ops.scene.org, "example-org/repo-1"))
+    assert github.seen == [(0, 1)]
+    assert ops.desk.rows("SELECT count(*) FROM hub.pr_link_pull") == [(len(NUMBERS),)]
 
 
 def test_a_settling_ends_a_bounded_number_of_links_and_the_next_ones_the_rest(

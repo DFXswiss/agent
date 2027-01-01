@@ -67,6 +67,7 @@ from agent_hub.attention.derive import (
     PULLS_UNHEARD,
     QUOTA_CHOICE,
     QUOTA_WAIT,
+    RESTS,
     URGENCY_HOLD,
 )
 from agent_hub.attention.standstill import alone
@@ -163,7 +164,7 @@ def _moved(connection: Any, now: datetime) -> dict[UUID, str]:
     """The idle tasks whose open pull requests lack something else than their record names, and what (module
     docstring)."""
     with connection.transaction():
-        stored = connection.execute(_PULLED, ([MERGE[1], IDLE, *_HOLDING, *PULL_LACKS],)).fetchall()
+        stored = connection.execute(_PULLED, ([MERGE[1], *RESTS, *_HOLDING, *PULL_LACKS],)).fetchall()
     found: dict[UUID, str] = {}
     for start in range(0, len(stored), PULLED):
         part = stored[start : start + PULLED]
@@ -182,8 +183,10 @@ def _moved(connection: Any, now: datetime) -> dict[UUID, str]:
 
 def _differs(reason: str, lack: str | None) -> bool:
     """The record's reason no longer says what the pull requests of its task lack; one of `_HOLDING` holds until no
-    agent has the next step any more (`NO_AGENT_STEP`)."""
-    return lack in NO_AGENT_STEP if reason in _HOLDING else (lack or IDLE) != reason
+    agent has the next step any more (`NO_AGENT_STEP`), and one of `RESTS` names no pull request, as `IDLE`."""
+    if reason in _HOLDING:
+        return lack in NO_AGENT_STEP
+    return (lack or IDLE) != (IDLE if reason in RESTS else reason)
 
 
 def recheck(context: Any) -> int:
