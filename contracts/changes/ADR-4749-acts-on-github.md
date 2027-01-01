@@ -12,7 +12,7 @@ Additive: every request that was valid before is valid and means the same.
 - The notification `agent.account_change` with `agent_act` names the act as `github_<act>`.
 - `api/me-agents-list.response.json`: the optional `full_access`; a hub from before leaves it out, and the client then offers nothing.
 - `release_base` no longer refuses an act in a repository the hub does not keep when its base is GitHub's default branch and neither `develop` nor `staging` exists; the codes stay.
-- Hub migration `20270101061500_person_pull_working_base` adds the nullable column `hub.person_pull.working_base`, and `20270101120000_person_act_agent` the nullable column `hub.person_act.agent_id`.
+- Hub migration `20270101061500_person_pull_working_base` adds the nullable column `hub.person_pull.working_base`, and `20270101150226_person_act_agent` the nullable column `hub.person_act.agent_id`.
 - `label_forbidden` is no longer answered to the main session of a hosted orchestrator for the label `ci`.
 
 ## Runner version

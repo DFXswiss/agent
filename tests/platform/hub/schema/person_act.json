@@ -49,7 +49,7 @@
       "its state as shown (KONZEPT E-101, migration 20261228164000_person_offers)",
       "failed_only: a re-run of the failed jobs alone (migration 20261228191500_person_acts_any_repository);",
       "how many conditions it passed over (KONZEPT E-101, migration 20261229050500_condition_totals);",
-      "the person's agent that signed it (ADR-4749, migration 20270101120000_person_act_agent)"
+      "the person's agent that signed it (ADR-4749, migration 20270101150226_person_act_agent)"
     ],
     "triggers": [
       "the number of the conditions passed over, counted when they are written, for every writer (migration",
