@@ -92,6 +92,11 @@ class FakeHub:
     # the bodies of the steps that came ahead of the queue (`ahead`); an older hub refuses such a push
     taken: set[bytes] = field(default_factory=set)
     knows_ahead: bool = True
+    # False: a hub from before `needs` and `ticks`, which refuses a push with an unknown field as a whole and a body
+    # with one as a single item, as its strict models do
+    takes_ticks: bool = True
+    # the items whose receipt is deleted (`prune`): a resend is answered `replayed` whatever its body
+    pruned: set[int] = field(default_factory=set)
     # observation and fault injection
     requests: list[Received] = field(default_factory=list)
     violations: list[str] = field(default_factory=list)
@@ -274,7 +279,8 @@ class FakeHub:
     def judged(self, item: dict[str, Any]) -> dict[str, Any]:
         """The result of a new item; `replayed` for a step that came ahead of the queue before."""
         result = {"origin_seq": item["origin_seq"], "status": "ok"}
-        error = self.reject(item)
+        unread = not self.takes_ticks and "ticks" in item["body"]
+        error = "request_invalid" if unread else self.reject(item)
         if canonical(item["body"]) in self.taken:
             result["status"] = "replayed"
         elif error is not None:
@@ -288,7 +294,7 @@ class FakeHub:
         self.check("api/device-outbox.request.json", body)
         if len(canonical(body)) > 4 * 1024 * 1024:
             return 413, {"error": "size_exceeded"}
-        if "ahead" in body and not self.knows_ahead:
+        if ("ahead" in body and not self.knows_ahead) or ("needs" in body and not self.takes_ticks):
             return 400, {"error": "request_invalid"}
         if body.get("ahead"):
             return self.ahead(body["items"])
@@ -299,7 +305,7 @@ class FakeHub:
             self.check(f"outbox/{item['item_kind']}.json", item["body"])
             seq, raw = item["origin_seq"], canonical(item)
             if seq in self.stored:
-                if self.stored[seq] != raw:
+                if self.stored[seq] != raw and seq not in self.pruned:
                     return 409, {"error": "origin_seq_conflict"}
                 results.append({"origin_seq": seq, "status": "replayed"})
                 continue
@@ -320,6 +326,10 @@ class FakeHub:
         answer = {"acked_through": last, "results": results}
         self.check("api/device-outbox.response.json", answer)
         return 200, answer
+
+    def prune(self) -> None:
+        """More than an hour passed: the receipts below the position are deleted, the one at the position stays."""
+        self.pruned = {seq for seq in self.stored if seq < self.last}
 
     def items(self) -> list[dict[str, Any]]:
         return [json.loads(self.stored[seq]) for seq in sorted(self.stored)]

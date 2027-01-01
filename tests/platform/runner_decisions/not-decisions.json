@@ -267,11 +267,20 @@
     "agent_runner.github.gitdata": {
       "_common": "format"
     },
+    "agent_runner.github.gitmirror": {
+      "CONNECT_S": "transport",
+      "FIRST_BYTE_S": "transport",
+      "IDLE_S": "transport",
+      "TOTAL_S": "transport"
+    },
     "agent_runner.github.gitsend": {
       "DROP_S": "transport",
       "HELD_S": "transport",
       "STALE_MAX": "transport",
       "STALE_S": "transport"
+    },
+    "agent_runner.github.gitwhole": {
+      "SECONDS": "transport"
     },
     "agent_runner.github.merge": {
       "LOCK_POLL_S": "transport"
@@ -443,6 +452,9 @@
     },
     "agent_runner.queries.refetch": {
       "latest_name": "format"
+    },
+    "agent_runner.queries.tools.get_operation": {
+      "POLL_S": "transport"
     },
     "agent_runner.quota.parsers": {
       "MAX_EPOCH_S": "format",
