@@ -10,8 +10,8 @@ between its begin and its end.
 The server's time is an upper bound: each step that was not logged counts as `FLOOR_MS`, and the whole never as more
 than the hub's figure, which includes it. It is unknown, and the hub's figure stays the one that is judged
 (`invariants.slow`), for a statement of a pipeline or of `executemany`, for one whose commit the server does not log
-(`_logged`), for one that failed, and for every one when the log does not show a statement the trial sends to prove that
-it can be read.
+(`_logged`), for one that failed, whether the server logged a failure or only the hub's side of it ended in one, and for
+every one when the log does not show a statement the trial sends to prove that it can be read.
 
 `Calls` keeps the database time and the number of statements of the slowest call of each route, `Builds` the builds of
 each pass of the reader.
@@ -24,7 +24,7 @@ import re
 import threading
 import time
 from collections.abc import Awaitable, Callable, Collection, Generator, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from threading import local as thread_state
 from typing import Any
 
@@ -46,6 +46,9 @@ SETTINGS = {"log_min_duration_statement": f"{FLOOR_MS}ms", "log_parameter_max_le
 """What the database of a trial logs: no value of a parameter."""
 SLACK = 0.002
 """The seconds the two clocks may differ: the log cuts its times to a millisecond."""
+CUT = 0.001
+"""The seconds by which a time of the log may lie before the real one: both are read from the clock of one machine, and
+the log cuts its own to a millisecond."""
 PROBE_MS = 50
 """The length of the statement that proves that the log can be read."""
 CHUNK = 8 * 1024 * 1024
@@ -104,15 +107,18 @@ def steps(chunks: Iterable[bytes], pids: Collection[int]) -> dict[int, list[Step
 
 def at_most(slow: Slow, found: Iterable[Step]) -> float | None:
     """The most milliseconds the server needed for `slow` by the steps `found` of its connection; None when one of them
-    failed or belongs to no single statement."""
+    failed or belongs to no single statement. A failure is that of another statement only where the log proves it: it
+    came before the begin of `slow` even with what the log cut off (`CUT`), or after its end."""
     if slow.pid is None:
         return None
     total, count = 0.0, 0
     for step in found:
+        if step.ms is None:
+            if step.ended + CUT <= slow.began or step.ended > slow.ended:
+                continue
+            return None
         if not slow.began - SLACK <= step.ended <= slow.ended + SLACK:
             continue
-        if step.ms is None:
-            return None
         if step.ended - step.ms / 1000 < slow.began - SLACK:
             if step.ended <= slow.began + SLACK:
                 continue  # the end of the statement before
@@ -166,11 +172,22 @@ class Statements:
 
     @contextlib.contextmanager
     def _on(self, connection: Any, *, logged: bool = True) -> Iterator[None]:
+        """A statement runs on `connection`. The hub's timer tells of its end (`done`) before its failure is seen here,
+        and a failure on the hub's side alone leaves no line in the log: the time of a failed one is unknown."""
         self._here.pid, self._here.began = _pid(connection) if logged else None, time.time()
+        self._here.kept = None
         try:
             yield
+        except BaseException:
+            self._unknown(self._here.kept)
+            raise
         finally:
-            self._here.pid = None
+            self._here.pid = self._here.kept = None
+
+    def _unknown(self, failed: Slow | None) -> None:
+        """The steps of the kept statement `failed` are no longer told apart."""
+        with self._lock:
+            self.slow = [replace(one, pid=None) if one is failed else one for one in self.slow]
 
     def executing(self, execute: Callable[..., Any]) -> Callable[..., Any]:
         """`execute` of the hub's cursors, which also says on which connection it runs."""
@@ -199,8 +216,9 @@ class Statements:
         name = f"{timing.UNATTRIBUTED if owner is None else owner.name} {shape.digest}"
         pid = None if fixed is not None else getattr(self._here, "pid", None)
         began = getattr(self._here, "began", 0.0)
+        found = self._here.kept = Slow(name, shape.text, seconds, began, time.time(), pid)
         with self._lock:
-            self.slow.append(Slow(name, shape.text, seconds, began, time.time(), pid))
+            self.slow.append(found)
 
     # --- at the end ---
 
@@ -285,7 +303,9 @@ class Builds:
     def __init__(self) -> None:
         self.seconds: list[float] = []
         self.passes: list[tuple[float, int]] = []
-        """The seconds and the number of builds of each pass."""
+        """The seconds and the number of builds of each pass; the seconds are the driver's own, by which the pass is
+        judged (`driver.Passes`), so that the longest one here is the longest one there."""
+        self._counted = 0
 
     def building(self, build: Callable[..., Awaitable[None]]) -> Callable[..., Awaitable[None]]:
         """`build` of one pull request, timed when a pass of the reader runs it."""
@@ -303,10 +323,18 @@ class Builds:
 
     @contextlib.contextmanager
     def of_pass(self, job: str) -> Iterator[None]:
-        """A pass of `job`; only those of the reader are kept."""
-        before, begun = len(self.seconds), time.perf_counter()
+        """The work of a pass of `job`; only the builds of the reader's are counted, until `passed` says how long it
+        was."""
+        before = len(self.seconds)
         try:
             yield
         finally:
             if job == READER:
-                self.passes.append((time.perf_counter() - begun, len(self.seconds) - before))
+                self._counted = len(self.seconds) - before
+
+    def passed(self, job: str, seconds: float) -> None:
+        """A pass of `job` ended after `seconds` (`driver.Driver.on_pass`). Two passes of one job never overlap, so the
+        builds counted last are its own."""
+        if job == READER:
+            self.passes.append((seconds, self._counted))
+            self._counted = 0

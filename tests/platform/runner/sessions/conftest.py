@@ -10,8 +10,6 @@ from typing import Any
 
 import pytest
 
-from agent_runner.store.migrate import migrate
-
 from ..reconcile.rig import Rig
 
 VM_MARKER = "vm"
@@ -33,9 +31,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 
 @pytest.fixture
-def store_dsn(runner_dsn: str) -> str:
-    assert migrate(runner_dsn).status == "applied"
-    return runner_dsn
+def store_dsn(migrated_dsn: str) -> str:
+    return migrated_dsn
 
 
 @pytest.fixture

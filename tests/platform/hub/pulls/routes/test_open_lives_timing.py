@@ -98,8 +98,9 @@ def store(desk: Desk, repo: str, name: str, source: shown.Source, monkeypatch: p
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
 
-    def read() -> bool:
-        return asyncio.run(reader.read(context, UUID(repo), name, source, admits=lambda: None))
+    def read() -> bool | None:
+        asked = desk.hub.clock()
+        return asyncio.run(reader.read(context, UUID(repo), name, source, admits=lambda: None, asked=asked))
 
     with desk.hub.pool.connection() as other, ThreadPoolExecutor(1) as threads:
         with other.transaction():
