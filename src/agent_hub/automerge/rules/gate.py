@@ -36,7 +36,7 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from agent_hub import vm_size
@@ -220,8 +220,18 @@ def app_run_of(data: Mapping[str, Any]) -> Status:
 
 
 def app_runs_of(items: list[Mapping[str, Any]]) -> tuple[Status, ...]:
-    """Every check run of a head as a status, newest first (`merge.app_runs_of`)."""
-    return tuple(app_run_of(item) for item in sorted(items, key=newest_first))
+    """Every check run of a head as a status, newest first (`merge.app_runs_of`). The first one of a name counts, so one
+    that did not pass and names no ID in form stands in front, where no other one hides it, and without its digest, so
+    it counts under every definition; one that passed stands last and hides none (the hub's own, no copy)."""
+    front: list[Status] = []
+    placed: list[Status] = []
+    for item in sorted(items, key=newest_first):
+        ident, status = item.get("id"), app_run_of(item)
+        if status.state == "success" or (type(ident) is int and ident > 0):
+            placed.append(status)
+        else:
+            front.append(replace(status, description=""))
+    return (*front, *placed)
 
 
 def _newest(statuses: tuple[Status, ...], login: str, keep: Any = None) -> dict[str, Status]:

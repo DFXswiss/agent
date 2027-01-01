@@ -102,7 +102,7 @@ def test_every_read_of_every_age_stays_below_100_ms(
     quiet(migrated_db, *POINTS)
     counts, listed = f"/v1/orgs/{org}/pulls/open-counts", f"/v1/orgs/{org}/pulls/open-list"
     chart = f"/v1/orgs/{org}/pulls/open-history"
-    mine = {"wg": tasks["wg"], "person": tasks["reader"], "form": every.FORM}
+    mine = {"wg": tasks["wg"], "person": tasks["reader"], "form": every.FORM_WG}
     # the warm-up: each age keeps fewer pull requests the older it is, and the chart has its gap and its figures
     totals = [reader.get(counts, params={"age": choice}).json()["total"] for choice in age.AGES]
     whole = reader.get(counts).json()["total"]
