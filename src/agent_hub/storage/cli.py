@@ -6,8 +6,10 @@
   classes named with `--class`, as the owner (`AGENT_HUB_OWNER_DATABASE`); `--measure` prints the read-only figures.
 - `agent-hub storage-reclaim [--table T ...] [--plain] [--lock-timeout-ms N]`: give the freed space back to the file
   system (`agent_hub.storage.reclaim`), as the owner (`AGENT_HUB_OWNER_DATABASE` only, like `agent-hub migrate`).
+- `agent-hub storage-swap [--abort | --drop-old] [--pause-ms N] [--lock-timeout-ms N] [--attempts N]`: rewrite
+  `hub.event` beside the running hub and exchange the two with a short lock (`agent_hub.storage.swap`), as the owner.
 
-Exit codes: 0 done, 1 `storage-reclaim` skipped a table or `storage-cleanup --apply` a class (its lock timed out; run
+Exit codes: 0 done, 1 `storage-swap` changed nothing (the line on stderr says why), `storage-reclaim` skipped a table or `storage-cleanup --apply` a class (its lock timed out; run
 it again), 2 configuration error (the message names the variable, never its value; also `--apply` without `--class`),
 3 the database cannot be reached within `CONNECT_TIMEOUT_SECONDS`.
 """
@@ -17,6 +19,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -27,7 +30,7 @@ from agent_hub.clock import system_clock
 from agent_hub.config import ConfigError, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE
 from agent_hub.db.pool import open_pool
-from agent_hub.storage import classes, cleanup, measure, reclaim
+from agent_hub.storage import classes, cleanup, measure, reclaim, swap, textfile
 
 EXIT_SKIPPED = 1
 EXIT_CONFIG = 2
@@ -38,6 +41,10 @@ CLOCK = [system_clock]
 HIGHEST_BATCH = 100_000
 HIGHEST_PAUSE_MS = 60_000
 HIGHEST_LOCK_TIMEOUT_MS = 600_000
+HIGHEST_SWAP_LOCK_TIMEOUT_MS = 900
+"""Below the `deadlock_timeout` of PostgreSQL (1 s), so the swap gives way and never the hub."""
+HIGHEST_ATTEMPTS = 1_000
+VOLUME_VARIABLE = "AGENT_HUB_DATA_VOLUME_DIR"
 
 
 def _count(highest: int, lowest: int = 1) -> Any:
@@ -101,18 +108,53 @@ def cleanup_command(args: argparse.Namespace) -> int:
         pool.close()
 
 
-def reclaim_command(args: argparse.Namespace) -> int:
-    """Vacuum the tables as the owner (module docstring)."""
+def _owner_connection() -> psycopg.Connection[Any] | int:
+    """An autocommit connection of the owner, or the exit code after the message that says why there is none."""
     try:
         owner = read_connection_string(os.environ, OWNER_VARIABLE)
     except ConnectionStringError:
         print(f"agent-hub: {OWNER_VARIABLE} must be the owner's connection string", file=sys.stderr)
         return EXIT_CONFIG
     try:
-        connection = owner.connect(autocommit=True)
+        return owner.connect(autocommit=True)
     except psycopg.OperationalError:
         print("agent-hub: the hub database is not reachable", file=sys.stderr)
         return EXIT_UNAVAILABLE
+
+
+def swap_command(args: argparse.Namespace) -> int:
+    """Rewrite `hub.event` and exchange it, or remove what an earlier run left (module docstring)."""
+    holder = _owner_connection()
+    if isinstance(holder, int):
+        return holder
+    with holder:
+        worker = _owner_connection()
+        if isinstance(worker, int):
+            return worker
+        with worker:
+            settings = swap.Settings(
+                pause_ms=args.pause_ms, lock_timeout_ms=args.lock_timeout_ms, attempts=args.attempts
+            )
+            run = swap.Swap(holder, worker, sys.stdout, settings)
+            volume = textfile.volume(Path(os.environ[VOLUME_VARIABLE])) if os.environ.get(VOLUME_VARIABLE) else None
+            try:
+                if args.abort:
+                    swap.abort(run)
+                elif args.drop_old:
+                    swap.drop_old(run)
+                else:
+                    swap.swap(run, None if volume is None else volume.free)
+            except (swap.SwapError, swap.Busy) as error:
+                print(f"agent-hub: {error}", file=sys.stderr)
+                return EXIT_SKIPPED
+    return 0
+
+
+def reclaim_command(args: argparse.Namespace) -> int:
+    """Vacuum the tables as the owner (module docstring)."""
+    connection = _owner_connection()
+    if isinstance(connection, int):
+        return connection
     with connection:
         skipped = reclaim.reclaim(
             connection,
@@ -125,7 +167,7 @@ def reclaim_command(args: argparse.Namespace) -> int:
 
 
 def register(subparsers: argparse._SubParsersAction[Any]) -> None:
-    """Add `storage-cleanup` and `storage-reclaim`."""
+    """Add `storage-cleanup`, `storage-reclaim` and `storage-swap`."""
     parser = subparsers.add_parser(
         "storage-cleanup", help="measure the classes of rows that are no real data; remove a class only with --apply"
     )
@@ -167,3 +209,24 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
         help="skip a table whose lock is not granted within this time",
     )
     vacuum.set_defaults(handler=reclaim_command)
+    exchange = subparsers.add_parser(
+        "storage-swap",
+        help="rewrite hub.event beside the running hub and exchange it with a short lock (owner role,"
+        " AGENT_HUB_OWNER_DATABASE)",
+    )
+    way = exchange.add_mutually_exclusive_group()
+    way.add_argument("--abort", action="store_true", help="remove what an interrupted run left, never hub.event")
+    way.add_argument("--drop-old", action="store_true", help="remove the exchanged table and give its space back")
+    exchange.add_argument(
+        "--pause-ms", type=_count(HIGHEST_PAUSE_MS, 0), default=swap.DEFAULT_PAUSE_MS, help="pause between page ranges"
+    )
+    exchange.add_argument(
+        "--lock-timeout-ms",
+        type=_count(HIGHEST_SWAP_LOCK_TIMEOUT_MS),
+        default=swap.DEFAULT_LOCK_TIMEOUT_MS,
+        help="give an attempt up when a lock is not granted within this time",
+    )
+    exchange.add_argument(
+        "--attempts", type=_count(HIGHEST_ATTEMPTS), default=swap.DEFAULT_ATTEMPTS, help="attempts to get the locks"
+    )
+    exchange.set_defaults(handler=swap_command)

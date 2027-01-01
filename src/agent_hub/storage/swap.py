@@ -1,0 +1,529 @@
+"""Rewriting `hub.event` beside the running hub: `agent-hub storage-swap` (ADR-111 section 1).
+
+`VACUUM FULL` (`agent_hub.storage.reclaim`) holds an `ACCESS EXCLUSIVE` lock for the whole copy, about a minute per GB.
+This command writes the same fresh copy while the hub reads and appends, and locks the table only to exchange the two.
+It fits `hub.event` because its rows are never updated: a row is appended, and a retention may delete it.
+
+**The copy** (`copy`), each step in transactions of its own:
+
+1. Schema `event_swap_new` with a table `event` of the same columns and checks, and a change log. An `AFTER` trigger on
+   `hub.event` writes the key of every row appended or deleted from now on into the log. Creating it waits for the
+   writers that run (`SHARE ROW EXCLUSIVE`), so every row missing in the log was there before the copy began.
+2. The rows, by ranges of the table's pages: a row never moves, and one appended into an earlier page is in the log.
+3. The indexes, the constraints that own one, the rights and the storage parameters, read from the catalog.
+4. The log: each key it names is removed from the copy and taken again from `hub.event`, whatever happened to it.
+5. `VACUUM (ANALYZE)` of the copy, so index-only scans and the planner work from the first read on.
+6. The check: every row of the copy equals its row of `hub.event` in every column, and every row of `hub.event` is in
+   the copy; a key that stands in the log is left to the log.
+
+**The swap** (`_exchange`), one transaction of the first connection:
+
+1. `SHARE ROW EXCLUSIVE` on `hub.event`: the appends wait from here on, the reads go on.
+2. The second connection applies the rest of the log and commits.
+3. A `REPEATABLE READ` transaction whose snapshot is older than the last applied row would miss it in the new table. It
+   is awaited (`pg_stat_activity.backend_xmin`) for at most `SNAPSHOT_WAIT_SECONDS`; else the attempt is given up. The
+   sessions that wait for this lock are left out: they hold a snapshot only because they wait, and PostgreSQL gives an
+   append a new one once it has its lock.
+4. The triggers are created on the copy, and the catalog descriptions of both tables are compared (`describe`).
+5. `ACCESS EXCLUSIVE`: the reads wait from here on. `hub.event` moves to the schema `event_swap_old`, the copy to `hub`.
+   Both are entries of the catalog, no row is touched, and the names of table, indexes, constraints and triggers stay.
+
+Each lock is awaited for `lock_timeout_ms`, below PostgreSQL's `deadlock_timeout`, so this command gives way and never
+the hub. An attempt that is given up leaves both tables as they were; the next one follows after a pause.
+
+**The old table stays** in `event_swap_old` until `drop_old` (`--drop-old`), which frees its space. `abort` (`--abort`)
+removes what an interrupted copy left: the trigger, the log and the copy, never `hub.event` and never the old table.
+
+Anything of the table this module does not carry over (`UNSUPPORTED`) refuses the run before it writes.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any, TextIO
+
+import psycopg
+from psycopg import sql
+from psycopg.pq import TransactionStatus
+
+Connection = psycopg.Connection[Any]
+
+LIVE, NEW, OLD = "hub", "event_swap_new", "event_swap_old"
+"""The schema of the live table, of the copy and of the table that was exchanged."""
+CAPTURE = "event_swap_capture"
+"""The trigger on `hub.event` that fills the log."""
+PAGES = 4096
+"""Pages of the table per transaction of the copy and of the check (32 MiB without the values stored out of line)."""
+KEYS = 1000
+"""Keys of the log applied in one transaction."""
+SNAPSHOT_WAIT_SECONDS = 0.1
+RESERVE_BYTES = 10 * 1024**3
+"""What must stay free beside the largest possible copy."""
+DEFAULT_LOCK_TIMEOUT_MS = 200
+"""A request waits behind a lock this command asks for no longer than this, so an attempt that fails keeps it short of the
+500 ms an endpoint may take (ADR-1191)."""
+DEFAULT_ATTEMPTS = 60
+DEFAULT_PAUSE_MS = 20
+RETRY_SECONDS = 1.0
+
+UNSUPPORTED = """
+SELECT 'foreign key' FROM pg_constraint WHERE contype = 'f' AND (conrelid = %(t)s::regclass OR confrelid = %(t)s::regclass)
+UNION SELECT 'view' FROM pg_depend d JOIN pg_rewrite r ON r.oid = d.objid WHERE d.classid = 'pg_rewrite'::regclass
+  AND d.refobjid = %(t)s::regclass
+UNION SELECT 'policy' FROM pg_policy WHERE polrelid = %(t)s::regclass
+UNION SELECT 'publication' FROM pg_publication_rel WHERE prrelid = %(t)s::regclass
+UNION SELECT 'inheritance' FROM pg_inherits WHERE inhrelid = %(t)s::regclass OR inhparent = %(t)s::regclass
+UNION SELECT 'statistics object' FROM pg_statistic_ext WHERE stxrelid = %(t)s::regclass
+UNION SELECT 'comment' FROM pg_description WHERE classoid = 'pg_class'::regclass AND objoid = %(t)s::regclass
+UNION SELECT 'invalid index' FROM pg_index WHERE indrelid = %(t)s::regclass AND NOT indisvalid
+UNION SELECT 'table option' FROM pg_class WHERE oid = %(t)s::regclass AND (relkind <> 'r' OR relpersistence <> 'p'
+  OR relreplident <> 'd' OR relrowsecurity OR reltablespace <> 0)
+UNION SELECT 'column option' FROM pg_attribute WHERE attrelid = %(t)s::regclass AND attnum > 0 AND NOT attisdropped
+  AND (attidentity <> '' OR attgenerated <> '' OR attacl IS NOT NULL OR attoptions IS NOT NULL
+    OR COALESCE(attstattarget, -1) <> -1)
+"""
+
+DESCRIBE = """
+SELECT 'column ' || row_number() OVER (ORDER BY attnum) || ' ' || attname || ' ' || format_type(atttypid, atttypmod) || ' ' || attnotnull || ' '
+    || attstorage || ' ' || attcompression || ' ' || COALESCE(pg_get_expr(d.adbin, d.adrelid), '')
+  FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+  WHERE attrelid = %(t)s::text::regclass AND attnum > 0 AND NOT attisdropped
+UNION ALL SELECT 'constraint ' || conname || ' ' || pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = %(t)s::text::regclass
+UNION ALL SELECT 'index ' || replace(pg_get_indexdef(indexrelid), ' ON ' || %(t)s::text || ' ', ' ON ') || ' ' || indisvalid
+  FROM pg_index WHERE indrelid = %(t)s::text::regclass
+UNION ALL SELECT 'trigger ' || tgenabled || ' ' || replace(pg_get_triggerdef(oid), ' ON ' || %(t)s::text || ' ', ' ON ')
+  FROM pg_trigger WHERE tgrelid = %(t)s::text::regclass AND NOT tgisinternal AND tgname <> %(capture)s::text
+UNION ALL SELECT 'right ' || grantee || ' ' || privilege_type || ' ' || is_grantable
+  FROM pg_class c, aclexplode(c.relacl) WHERE c.oid = %(t)s::text::regclass
+    AND grantee <> c.relowner
+UNION ALL SELECT 'owner ' || relowner FROM pg_class WHERE oid = %(t)s::text::regclass
+UNION ALL SELECT 'option ' || unnest(reloptions) FROM pg_class WHERE oid = %(t)s::text::regclass
+UNION ALL SELECT 'toast option ' || unnest(t.reloptions) FROM pg_class c JOIN pg_class t ON t.oid = c.reltoastrelid
+  WHERE c.oid = %(t)s::text::regclass
+ORDER BY 1
+"""
+"""One line for everything the copy must have like the table."""
+
+OLDER_SNAPSHOTS = """
+SELECT count(*) FROM pg_stat_activity a WHERE a.datname = current_database() AND a.backend_type = 'client backend'
+  AND a.backend_xmin IS NOT NULL AND a.pid <> ALL (%(own)s::int[]) AND age(a.backend_xmin) >= age(%(xid)s::text::xid)
+  AND NOT pg_blocking_pids(a.pid) && %(own)s::int[]
+"""
+
+
+class SwapError(Exception):
+    """The run is refused or the copy is wrong; the message names why. `hub.event` is as it was."""
+
+
+class Busy(Exception):
+    """An attempt of the swap is given up: a lock or an older snapshot did not go in time."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    """How gently the command works."""
+
+    pages: int = PAGES
+    keys: int = KEYS
+    pause_ms: int = DEFAULT_PAUSE_MS
+    lock_timeout_ms: int = DEFAULT_LOCK_TIMEOUT_MS
+    attempts: int = DEFAULT_ATTEMPTS
+
+
+@dataclass
+class Swap:
+    """One run with its two owner connections, both in autocommit."""
+
+    holder: Connection
+    worker: Connection
+    out: TextIO
+    settings: Settings = field(default_factory=Settings)
+    sleep: Callable[[float], None] = time.sleep
+    last_xid: int = 0
+    """The newest transaction that wrote rows into the copy."""
+
+    def emit(self, step: str, **values: object) -> None:
+        print(json.dumps({"step": step, **values}, separators=(",", ":")), file=self.out, flush=True)
+
+
+def _table(schema: str) -> sql.Identifier:
+    return sql.Identifier(schema, "event")
+
+
+def _one(connection: Connection, query: str, params: Any = None) -> Any:
+    row = connection.execute(query.encode(), params).fetchone()
+    assert row is not None  # one row always
+    return row[0]
+
+
+def _exists(connection: Connection, schema: str) -> bool:
+    return bool(_one(connection, "SELECT to_regnamespace(%s) IS NOT NULL", (schema,)))
+
+
+def describe(connection: Connection, schema: str) -> list[str]:
+    """Columns, constraints, indexes, triggers, rights and options of the table `event` of `schema`, without its name."""
+    rows = connection.execute(DESCRIBE.encode(), {"t": f"{schema}.event", "capture": CAPTURE}).fetchall()
+    return [str(row[0]) for row in rows]
+
+
+def _columns(connection: Connection) -> list[str]:
+    rows = connection.execute(
+        "SELECT attname FROM pg_attribute WHERE attrelid = 'hub.event'::regclass AND attnum > 0 AND NOT attisdropped"
+        " ORDER BY attnum"
+    ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
+def _names(columns: list[str], alias: str | None = None) -> sql.Composed:
+    return sql.SQL(", ").join(sql.Identifier(alias, name) if alias else sql.Identifier(name) for name in columns)
+
+
+def _with_lock_timeout(run: Swap, connection: Connection, statements: list[sql.Composed]) -> None:
+    """The statements in one transaction that waits at most the lock timeout, tried again until the attempts end."""
+    for attempt in range(run.settings.attempts):
+        if attempt:
+            run.sleep(RETRY_SECONDS)
+        try:
+            with connection.transaction():
+                _lock_timeout(run, connection)
+                for statement in statements:
+                    connection.execute(statement)
+            return
+        except psycopg.errors.LockNotAvailable:
+            continue
+    raise Busy("hub.event stayed busy")
+
+
+def _lock_timeout(run: Swap, connection: Connection) -> None:
+    connection.execute("SELECT set_config('lock_timeout', %s, true)", (f"{run.settings.lock_timeout_ms}ms",))
+
+
+def _prepare(run: Swap) -> None:
+    """The working schema, the empty copy, the log and the trigger that fills it, in one transaction."""
+    connection = run.worker
+    options = connection.execute(
+        "SELECT '' AS scope, option_name, option_value FROM pg_class c, pg_options_to_table(c.reloptions)"
+        " WHERE c.oid = 'hub.event'::regclass UNION ALL SELECT 'toast', option_name, option_value FROM pg_class c"
+        " JOIN pg_class t ON t.oid = c.reltoastrelid, pg_options_to_table(t.reloptions)"
+        " WHERE c.oid = 'hub.event'::regclass ORDER BY 1, 2"
+    ).fetchall()
+    like = sql.SQL(
+        "CREATE TABLE {} (LIKE hub.event INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING STORAGE INCLUDING COMPRESSION)"
+    ).format(_table(NEW))
+    if options:
+        pairs = [
+            sql.SQL("{} = {}").format(sql.Identifier(*filter(None, (scope, name))), sql.Literal(value))
+            for scope, name, value in options
+        ]
+        like = sql.SQL("{} WITH ({})").format(like, sql.SQL(", ").join(pairs))
+    new = sql.Identifier(NEW)
+    _with_lock_timeout(
+        run,
+        connection,
+        [
+            sql.SQL("CREATE SCHEMA {}").format(new),
+            like,
+            sql.SQL("REVOKE ALL ON {} FROM PUBLIC").format(_table(NEW)),
+            sql.SQL("CREATE TABLE {}.log (scope_id uuid NOT NULL, scope_seq bigint NOT NULL)").format(new),
+            # the writer appends the event, the log belongs to the owner: the function runs with the owner's rights
+            sql.SQL(
+                "CREATE FUNCTION {schema}.note() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER"
+                " SET search_path = pg_catalog, pg_temp AS $$ BEGIN"
+                " IF TG_OP = 'DELETE' THEN INSERT INTO {schema}.log VALUES (OLD.scope_id, OLD.scope_seq);"
+                " ELSE INSERT INTO {schema}.log VALUES (NEW.scope_id, NEW.scope_seq); END IF; RETURN NULL; END $$"
+            ).format(schema=new),
+            sql.SQL("REVOKE ALL ON FUNCTION {}.note() FROM PUBLIC").format(new),
+            sql.SQL(
+                "CREATE TRIGGER {} AFTER INSERT OR UPDATE OR DELETE ON hub.event FOR EACH ROW EXECUTE FUNCTION {}.note()"
+            ).format(sql.Identifier(CAPTURE), new),
+            sql.SQL("ALTER TABLE hub.event ENABLE ALWAYS TRIGGER {}").format(sql.Identifier(CAPTURE)),
+        ],
+    )
+
+
+def _ranges(run: Swap, schema: str) -> list[tuple[str, str]]:
+    """The pages the table of `schema` has now, in ranges of `settings.pages`, as bounds of `ctid`."""
+    size = _one(
+        run.worker,
+        "SELECT pg_relation_size(%s::regclass) / current_setting('block_size')::bigint",
+        (f"{schema}.event",),
+    )
+    step = run.settings.pages
+    return [(f"({low},0)", f"({low + step},0)") for low in range(0, int(size), step)]
+
+
+def _rows(run: Swap, columns: list[str]) -> int:
+    """Copy every row that was there when the trigger was; the number of rows."""
+    statement = sql.SQL(
+        "INSERT INTO {new} ({names}) SELECT {names} FROM hub.event WHERE ctid >= %s::tid AND ctid < %s::tid"
+    ).format(new=_table(NEW), names=_names(columns))
+    copied = 0
+    for bounds in _ranges(run, LIVE):
+        with run.worker.transaction():
+            copied += run.worker.execute(statement, bounds).rowcount
+            _wrote(run)
+        run.sleep(run.settings.pause_ms / 1000)
+    return copied
+
+
+def _wrote(run: Swap) -> None:
+    run.last_xid = int(_one(run.worker, "SELECT pg_current_xact_id()::text"))
+
+
+def _indexes(run: Swap) -> None:
+    """The indexes and the constraints that own one, under the same names, and the rights of the table."""
+    connection = run.worker
+    found = connection.execute(
+        "SELECT pg_get_indexdef(i.indexrelid), r.relname, c.contype FROM pg_index i"
+        " JOIN pg_class r ON r.oid = i.indexrelid LEFT JOIN pg_constraint c ON c.conindid = i.indexrelid"
+        " AND c.conrelid = i.indrelid WHERE i.indrelid = 'hub.event'::regclass ORDER BY i.indisprimary DESC, r.relname"
+    ).fetchall()
+    for definition, name, owner in found:
+        started = time.monotonic()
+        with connection.transaction():
+            connection.execute(definition.replace(" ON hub.event ", f" ON {NEW}.event ", 1).encode())
+            if owner is not None:
+                kind = sql.SQL("PRIMARY KEY") if owner == "p" else sql.SQL("UNIQUE")
+                connection.execute(
+                    sql.SQL("ALTER TABLE {} ADD CONSTRAINT {} {} USING INDEX {}").format(
+                        _table(NEW), sql.Identifier(name), kind, sql.Identifier(name)
+                    )
+                )
+        run.emit("index", name=name, seconds=round(time.monotonic() - started, 1))
+    rights = connection.execute(
+        "SELECT a.privilege_type, r.rolname, a.is_grantable FROM pg_class c, aclexplode(c.relacl) a"
+        " LEFT JOIN pg_roles r ON r.oid = a.grantee WHERE c.oid = 'hub.event'::regclass AND a.grantee <> c.relowner"
+    ).fetchall()
+    for privilege, role, grantable in rights:
+        grantee = sql.SQL("PUBLIC") if role is None else sql.Identifier(role)
+        suffix = sql.SQL(" WITH GRANT OPTION") if grantable else sql.SQL("")
+        statement = sql.SQL("GRANT {} ON {} TO {}{}").format(
+            sql.SQL(privilege),  # a key word of PostgreSQL's own catalog function
+            _table(NEW),
+            grantee,
+            suffix,
+        )
+        connection.execute(statement)
+
+
+def _apply(run: Swap, columns: list[str]) -> int:
+    """Take the next keys out of the log and make the copy agree with `hub.event` for them; the number of keys."""
+    connection = run.worker
+    with connection.transaction():
+        keys = connection.execute(
+            sql.SQL(
+                "DELETE FROM {log} WHERE ctid = ANY (ARRAY(SELECT ctid FROM {log} LIMIT %s)) RETURNING scope_id, scope_seq"
+            ).format(log=sql.Identifier(NEW, "log")),
+            (run.settings.keys,),
+        ).fetchall()
+        if not keys:
+            return 0
+        unique = sorted(set(keys))
+        values = ([key[0] for key in unique], [key[1] for key in unique])
+        connection.execute(
+            sql.SQL(
+                "DELETE FROM {} e USING unnest(%s::uuid[], %s::bigint[]) k (scope_id, scope_seq)"
+                " WHERE e.scope_id = k.scope_id AND e.scope_seq = k.scope_seq"
+            ).format(_table(NEW)),
+            values,
+        )
+        connection.execute(
+            sql.SQL(
+                "INSERT INTO {} ({}) SELECT {} FROM hub.event e JOIN unnest(%s::uuid[], %s::bigint[])"
+                " k (scope_id, scope_seq) ON e.scope_id = k.scope_id AND e.scope_seq = k.scope_seq"
+            ).format(_table(NEW), _names(columns), _names(columns, "e")),
+            values,
+        )
+        _wrote(run)
+    return len(keys)
+
+
+def _catch_up(run: Swap, columns: list[str]) -> int:
+    """Apply the log until a pass took less than a full one; the number of keys."""
+    applied = 0
+    while True:
+        taken = _apply(run, columns)
+        applied += taken
+        if taken < run.settings.keys:
+            return applied
+
+
+def _check(run: Swap, columns: list[str]) -> int:
+    """Compare the two tables row by row (module docstring, step 6); the number of rows compared."""
+    logged = sql.SQL("NOT EXISTS (SELECT 1 FROM {} l WHERE l.scope_id = a.scope_id AND l.scope_seq = a.scope_seq)").format(
+        sql.Identifier(NEW, "log")
+    )
+    query = sql.SQL(
+        "SELECT count(*), count(*) FILTER (WHERE (b.scope_id IS NULL OR {differs}) AND {logged}) FROM {one} a"
+        " LEFT JOIN {two} b ON b.scope_id = a.scope_id AND b.scope_seq = a.scope_seq"
+        " WHERE a.ctid >= %s::tid AND a.ctid < %s::tid"
+    )
+    differs = sql.SQL("({}) IS DISTINCT FROM ({})").format(_names(columns, "a"), _names(columns, "b"))
+    compared = 0
+    for one, two, difference in ((NEW, LIVE, differs), (LIVE, NEW, sql.SQL("false"))):
+        statement = query.format(differs=difference, logged=logged, one=_table(one), two=_table(two))
+        for bounds in _ranges(run, one):
+            with run.worker.transaction():
+                # the rows of a range by their key, never the other table as a whole
+                run.worker.execute("SET LOCAL enable_hashjoin = off; SET LOCAL enable_mergejoin = off")
+                row = run.worker.execute(statement, bounds).fetchone()
+            assert row is not None  # one row always
+            if row[1]:
+                raise SwapError(f"{row[1]} rows of the copy differ from hub.event")
+            compared += row[0] if one == NEW else 0
+            run.sleep(run.settings.pause_ms / 1000)
+    return compared
+
+
+def copy(run: Swap, free_bytes: int | None) -> list[str]:
+    """Write the copy and check it; its columns. `free_bytes` of the database's volume, None when it is not known."""
+    for schema, way in ((NEW, "--abort"), (OLD, "--drop-old")):
+        if _exists(run.worker, schema):
+            raise SwapError(f"an earlier run left the schema {schema}: run storage-swap {way} first")
+    found = run.worker.execute(UNSUPPORTED.encode(), {"t": "hub.event"}).fetchall()
+    if found:
+        raise SwapError(f"hub.event has what this command does not carry over: {', '.join(sorted(r[0] for r in found))}")
+    size = int(_one(run.worker, "SELECT pg_total_relation_size('hub.event')"))
+    run.emit("start", bytes=size, free=free_bytes)
+    if free_bytes is not None and free_bytes < size + RESERVE_BYTES:
+        raise SwapError(f"the copy needs up to {size + RESERVE_BYTES} free bytes, the volume has {free_bytes}")
+    columns = _columns(run.worker)
+    _prepare(run)
+    started = time.monotonic()
+    rows = _rows(run, columns)
+    run.emit("rows", rows=rows, seconds=round(time.monotonic() - started, 1))
+    _indexes(run)
+    run.emit("log", keys=_catch_up(run, columns))
+    run.worker.execute(sql.SQL("VACUUM (ANALYZE, SKIP_DATABASE_STATS) {}").format(_table(NEW)))
+    started = time.monotonic()
+    rows = _check(run, columns)
+    run.emit("check", rows=rows, seconds=round(time.monotonic() - started, 1))
+    return columns
+
+
+def _await_snapshots(run: Swap) -> None:
+    """Wait until no session can hold a snapshot from before the last row written into the copy (module docstring)."""
+    values = {"own": [run.holder.info.backend_pid, run.worker.info.backend_pid], "xid": run.last_xid % 2**32}
+    deadline = time.monotonic() + SNAPSHOT_WAIT_SECONDS
+    while _one(run.holder, OLDER_SNAPSHOTS, values):
+        if time.monotonic() >= deadline:
+            raise Busy("a session still reads from a snapshot older than the copy")
+        time.sleep(0.01)
+
+
+def _triggers(connection: Connection) -> None:
+    found = connection.execute(
+        "SELECT pg_get_triggerdef(oid), tgname, tgenabled FROM pg_trigger WHERE tgrelid = 'hub.event'::regclass"
+        " AND NOT tgisinternal AND tgname <> %s ORDER BY tgname",
+        (CAPTURE,),
+    ).fetchall()
+    modes = {"A": "ENABLE ALWAYS", "R": "ENABLE REPLICA", "D": "DISABLE"}
+    for definition, name, enabled in found:
+        connection.execute(definition.replace(" ON hub.event ", f" ON {NEW}.event ", 1).encode())
+        if enabled in modes:
+            connection.execute(f'ALTER TABLE {NEW}.event {modes[enabled]} TRIGGER "{name}"'.encode())
+
+
+def _exchange(run: Swap, columns: list[str]) -> tuple[float, float]:
+    """One attempt of the swap (module docstring); how long the appends and the reads waited, in seconds."""
+    holder = run.holder
+    with holder.transaction():
+        _lock_timeout(run, holder)
+        holder.execute("LOCK TABLE hub.event IN SHARE ROW EXCLUSIVE MODE")
+        appends = time.monotonic()
+        while _apply(run, columns):
+            pass
+        _await_snapshots(run)
+        _triggers(holder)
+        live, new = describe(holder, LIVE), describe(holder, NEW)
+        if live != new:
+            raise SwapError(f"the copy is not built like hub.event: {sorted(set(live) ^ set(new))}")
+        holder.execute("LOCK TABLE hub.event IN ACCESS EXCLUSIVE MODE")
+        reads = time.monotonic()
+        for statement in (
+            sql.SQL("DROP TRIGGER {} ON hub.event").format(sql.Identifier(CAPTURE)),
+            sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(OLD)),
+            sql.SQL("ALTER TABLE hub.event SET SCHEMA {}").format(sql.Identifier(OLD)),
+            sql.SQL("ALTER TABLE {} SET SCHEMA hub").format(_table(NEW)),
+            sql.SQL("DROP FUNCTION {}.note()").format(sql.Identifier(NEW)),
+            sql.SQL("DROP TABLE {}").format(sql.Identifier(NEW, "log")),
+            sql.SQL("DROP SCHEMA {}").format(sql.Identifier(NEW)),
+        ):
+            holder.execute(statement)
+    done = time.monotonic()
+    return done - appends, done - reads
+
+
+def swap(run: Swap, free_bytes: int | None = None) -> None:
+    """The whole run: copy, check and exchange. On any failure the copy is removed again and the error goes on."""
+    for connection in (run.holder, run.worker):
+        # ranges of pages and lookups by key, whatever the planner knows of a table that just filled
+        connection.execute("SET enable_seqscan = off; SET jit = off")
+    columns = copy_or_clean(run, free_bytes)
+    try:
+        for attempt in range(1, run.settings.attempts + 1):
+            try:
+                appends, reads = _exchange(run, columns)
+            except (Busy, psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected) as error:
+                run.emit("busy", attempt=attempt, reason=type(error).__name__)
+                run.sleep(RETRY_SECONDS)
+                _catch_up(run, columns)
+                continue
+            size = int(_one(run.worker, "SELECT pg_total_relation_size('hub.event')"))
+            run.emit("swapped", attempts=attempt, appends=round(appends, 3), reads=round(reads, 3), bytes=size)
+            return
+        raise Busy("hub.event stayed busy")
+    except BaseException:
+        _clean(run)
+        raise
+
+
+def copy_or_clean(run: Swap, free_bytes: int | None) -> list[str]:
+    """`copy`; a failure after the working schema was made removes it again."""
+    before = _exists(run.worker, NEW)
+    try:
+        return copy(run, free_bytes)
+    except BaseException:
+        if not before:
+            _clean(run)
+        raise
+
+
+def _clean(run: Swap) -> None:
+    """`abort`, unless the connection itself is gone: then `--abort` is left to the operator."""
+    if run.worker.closed or run.worker.info.transaction_status != TransactionStatus.IDLE:
+        return
+    abort(run)
+
+
+def abort(run: Swap) -> None:
+    """Remove the trigger, the log and the copy of an interrupted run; nothing when there is none."""
+    if not _exists(run.worker, NEW):
+        run.emit("abort", removed=False)
+        return
+    _with_lock_timeout(
+        run,
+        run.worker,
+        [
+            sql.SQL("DROP TRIGGER IF EXISTS {} ON hub.event").format(sql.Identifier(CAPTURE)),
+            sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(NEW)),
+        ],
+    )
+    run.emit("abort", removed=True)
+
+
+def drop_old(run: Swap) -> None:
+    """Remove the exchanged table and give its space back; refused while `hub.event` is missing."""
+    if not _exists(run.worker, OLD):
+        run.emit("drop-old", bytes=0)
+        return
+    if not _one(run.worker, "SELECT to_regclass('hub.event') IS NOT NULL"):
+        raise SwapError("hub.event is missing, the old table stays")
+    size = int(_one(run.worker, "SELECT pg_total_relation_size(%s)", (f"{OLD}.event",)))
+    with run.worker.transaction():
+        run.worker.execute(sql.SQL("DROP TABLE {}").format(_table(OLD)))
+        run.worker.execute(sql.SQL("DROP SCHEMA {}").format(sql.Identifier(OLD)))
+    run.emit("drop-old", bytes=size)
