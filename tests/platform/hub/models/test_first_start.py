@@ -18,7 +18,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, brief_audit_lock
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
-from agent_hub.models import access, limits, pending
+from agent_hub.models import access, limits, occasions, pending
 from agent_hub.models.occasions import SUBSCRIPTION
 from agent_hub.notifications import signals as worker
 from agent_hub.scheduler import settings
@@ -409,6 +409,41 @@ def test_a_login_stored_after_the_time_of_a_child_ends_the_blocks_at_its_own_tim
     child, _answer = _registered(parent)
     _started_once(keys, published, child)
     assert keys.rows("SELECT ended_at FROM hub.access_limit WHERE access_key = %s", key) == [(stored,)]
+
+
+@pytest.mark.parametrize(
+    ("path", "lasting"), [("the registration", False), ("the net", False), ("the net", True)], ids=str
+)
+def test_a_stored_login_that_cannot_be_looked_at_is_tried_once_more_and_holds_no_start(  # noqa: PLR0917 - the cases
+    keys: Keys, parent: tuple[str, Any], monkeypatch: pytest.MonkeyPatch, path: str, lasting: bool
+) -> None:
+    """A passing failure does not decide the child by the block of the former login; a lasting one does not keep it from
+    its first decision. The row of the login stays open either way."""
+    session, _ops = parent
+    writer = keys.bill.scene.writer.id
+    lost = _lost(keys, parent, monkeypatch, queued=True) if path == "the net" else None
+    _mark(keys, limits.own_key(writer, "openai"), "blocked", session)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.credential(connection, Effects(), UUID(writer), "openai_subscription", keys.hub.clock())
+    real, tries = occasions.end_blocks, list[str]()
+
+    def refused(connection: Any, owner: UUID, kind: str, *times: Any) -> None:
+        tries.append(kind)
+        if lasting or len(tries) == 1:
+            connection.execute("SELECT 1 / 0")  # the transaction of the caller outlives a failed statement
+        real(connection, owner, kind, *times)
+
+    monkeypatch.setattr(occasions, "end_blocks", refused)
+    if lost is None:
+        child, _answer = _registered(parent)
+    else:
+        child = lost
+        assert first_start.run(keys.hub) == 1
+    assert tries == ["openai_subscription"] * 2
+    assert len(_log(keys, child)) == 1
+    if not lasting:
+        assert _current(keys, child)[0:3] == (1, "subscription", "own")
+    assert keys.rows("SELECT occasion FROM hub.access_pending WHERE decided_at IS NULL") == [("credential",)]
 
 
 def test_a_start_an_older_hub_left_is_named_to_its_person_and_its_parents_device(

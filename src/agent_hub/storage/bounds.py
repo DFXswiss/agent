@@ -1558,7 +1558,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " decided otherwise); readers load one ticket's placements, the live and stopped ones of one target or"
             " probe a session's on one device (indexes work_placement_live, work_placement_target,"
             " work_placement_session); a source's list, once a minute per device, reads its running and stopped ones"
-            " and changes at most 100 (workplace.store.held, by work_placement_live or work_placement_target)",
+            " and changes at most 100 (workplace.store.held, by work_placement_live or work_placement_target); the"
+            " start failures read the ones of a target that started and were given up in the last 30 minutes"
+            " (scheduler.health.PLACED_SQL, by work_placement_given_up)",
         ),
         "vm_image_build": (
             "record",
@@ -1640,6 +1642,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per check run the hub's CI controller created on such a head (ADR-4550, 20261230184500_hub_ci_report):"
             " a few for each check; ended, never deleted (KONZEPT E-66)",
+        ),
+        "ci_creation": (
+            "record",
+            "one per check run creation of a device's CI controller whose answer never came (ADR-4550,"
+            " 20261231083000_ci_creation), never deleted (E-66): grows with GitHub's failures alone, by one per name of"
+            " a head until the hub settled it; a question names at most CREATIONS_MAX (50) and reads each by its key",
         ),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),

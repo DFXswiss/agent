@@ -263,6 +263,8 @@ _STORED = (
     " AND occasion = 'credential' AND NOT removed AND record_id IS NULL ORDER BY pos"
 )
 """The open rows of a person's own stored logins, by `access_pending_user_open` (`end_stored`)."""
+STORED_TRIES = 2
+"""How often `end_stored` looks at one stored login before the child is decided without it."""
 
 
 def end_stored(connection: Connection, owner: UUID, now: datetime) -> None:
@@ -271,9 +273,19 @@ def end_stored(connection: Connection, owner: UUID, now: datetime) -> None:
     never starts without an access only because the queue has not come to the login stored before it (#4724). Nearly
     always one read of an index that finds nothing. The rows stay open for the live sessions, and the end of a block is
     written once, whoever comes first. None of them ends at a time before its store: a login stored after `now` but
-    committed before this read ends its blocks at its own time."""
+    committed before this read ends its blocks at its own time. A login that cannot be looked at is tried once more, so
+    a passing failure does not decide the child by a block that is over; a lasting one is logged and holds no start. A
+    lock that is not free is the caller's (`turns.REFUSED`)."""
     for kind, stored in connection.execute(_STORED, (owner,)).fetchall():
-        end_blocks(connection, owner, str(kind), max(now, stored), stored)
+        for _ in range(STORED_TRIES):
+            try:
+                with connection.transaction():  # a savepoint: a failure leaves the caller's transaction as it was
+                    end_blocks(connection, owner, str(kind), max(now, stored), stored)
+                break
+            except turns.REFUSED:
+                raise
+            except Exception as error:
+                LOG.warning("access.stored_login_failed kind=%s error=%s", kind, type(error).__name__)
 
 
 def _waiting_for(connection: Connection, record: UUID, config: HubConfig) -> list[UUID]:
