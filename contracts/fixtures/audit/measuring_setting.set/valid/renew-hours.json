@@ -1,0 +1,8 @@
+{
+  "free_percent": 30,
+  "device_vms": 2,
+  "device_cores": 4,
+  "total_vms": 8,
+  "total_cores": 24,
+  "renew_hours": 24
+}

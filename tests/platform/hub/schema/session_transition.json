@@ -7,7 +7,8 @@
     ["at", "timestamp with time zone"],
     ["received_at", "timestamp with time zone"],
     ["reported_by", "uuid"],
-    ["ready_since", "timestamp with time zone"]
+    ["ready_since", "timestamp with time zone"],
+    ["ahead", "boolean"]
   ],
   "primary_key": ["session_id", "seq"],
   "indexes": [
@@ -25,7 +26,8 @@
     "at": {"time": "now"},
     "received_at": {"time": "now"},
     "reported_by": null,
-    "ready_since": null
+    "ready_since": null,
+    "ahead": false
   },
   "triggers": [
     ["session_transition_active_at", "A", ["row", "insert"], "session_transition_active_at"]

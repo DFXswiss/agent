@@ -2,6 +2,7 @@
 
 [ADR-4581](../../docs/platform/adr/4581-a-task-works-while-anything-of-it-works.md), without a feature switch.
 All changes are additive (ADR-027 section 3).
+[TASK-WAITS](TASK-WAITS.md) (ADR-4759) changes parts of it: `working` no longer holds for a start or an operation that only waits, `model_retry` is a reason of the category `blocked` ([ADR-4686](ADR-4686.md)), `model_refused` one of `needs_decision`, and `continues` follows the wait and no longer the category `working`.
 
 ## Task row and session row
 - New values of `state_reason` of the `task_row` and of the `session_row` (`common.json#/$defs/model_stop_reason`): `model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed`, `model_billing_error`.
@@ -12,6 +13,7 @@ All changes are additive (ADR-027 section 3).
 
 ## Attention
 - New reason `model_refused` of the category `blocked` (`contracts/enums/attention.json`): the model provider refused the request of the task's newest turn, and the platform continues nothing by itself.
+- Since [ADR-4686](ADR-4686.md) that reason is of the category `needs_decision`, `model_retry` is of the category `blocked`, and `stop.continues` follows the reason, not the category.
 - While the platform continues the turn at a known time, the record stays `working/model_retry` with `wait_until`, as before.
 - For 60 seconds after a rate limit, an overload or a server error the record is `working/model_retry` with the end of that time as `wait_until`, until the runner's report of its continuation arrives or the time passes.
 - The `since` of a record `blocked/model_refused` is the time of the stop, the `state_at` of its task.
@@ -25,7 +27,8 @@ All changes are additive (ADR-027 section 3).
 ## CLI
 - `task show` and `task wait` carry the new field `stop`: null, or `{reason, at, retry_at, continues}`.
 - `continues` is true while the attention record of the refused task is of the category `working`, or while the hub serves a `retry_at` for the task.
-- `retry_at` is the `wait_until` of a record `working/model_retry`, and else the `retry_at` of the task.
+  Since [ADR-4686](ADR-4686.md) it is true for the records `blocked/model_retry` (with a time) and `working/github_wait`, or while the hub serves a `retry_at`.
+- `retry_at` is the `wait_until` of a record `model_retry`, and else the `retry_at` of the task.
 
 ## Follow-up: the continuation behind another record, and the stop a session row keeps
 - New optional field `retry_at` of `api/task-get.response.json`: a time or null.

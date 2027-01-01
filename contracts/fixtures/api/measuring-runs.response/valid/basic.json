@@ -54,6 +54,33 @@
     "device_vms": 2,
     "device_cores": 4,
     "total_vms": 8,
-    "total_cores": 24
-  }
+    "total_cores": 24,
+    "renew_hours": 24
+  },
+  "given_up": {
+    "total": 2,
+    "rows": [
+      {
+        "repo": "example-org/example-repo",
+        "alias": null,
+        "list": "test-results",
+        "entry": "repository/contracts",
+        "due_at": "2026-12-27T00:20:48.000Z",
+        "tries": 3,
+        "reason": "no_room",
+        "number": null
+      },
+      {
+        "repo": "example-org/example-repo",
+        "alias": null,
+        "list": "response-times",
+        "entry": "GET /v1/examples",
+        "due_at": "2026-12-27T06:10:00.000Z",
+        "tries": 0,
+        "reason": "to_merge",
+        "number": 42
+      }
+    ]
+  },
+  "next_given_from": null
 }

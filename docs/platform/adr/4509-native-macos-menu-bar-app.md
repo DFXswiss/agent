@@ -62,6 +62,7 @@ Three things already stand between the platform and a person's computer:
 
    At another ID the reads that began beside the question are ended, and both begin again at once.
    When the ID cannot be read, they are ended as well, also while they still wait for one of the three commands that run at a time, so that "Try again" starts a new refresh at once; only what one of them already said about an ended pairing still counts.
+   An opening while the reads of a failed or stopped refresh still end begins the next refresh: it asks for the ID as soon as they ended, and the page that opened waits for that answer.
 
    macOS keeps a notification outside the app and shows it on a locked screen, so one about a question carries a fixed sentence and no title, like the push notifications of ADR-456.
    Who used how much, the names of these people, the tokens per hour and the lists of tasks it reads only while their page is shown, and drops them when the page is left; a failure of these reads stays in its place.

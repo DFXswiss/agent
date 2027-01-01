@@ -3,8 +3,8 @@
 The hub times a statement in its own process (`agent_hub.http.timing`), so its figure includes the wait of a thread for
 the interpreter. In a trial the passes, the devices and the stand-in of GitHub share one process and nothing waits for a
 network, so that wait can be longer than the work of the server. `Statements` therefore puts the server's own time
-beside each statement the hub's timer saw over `timing.BUDGET_SECONDS`: the server of the trial logs the duration of
-each step of a statement from `FLOOR_MS` on (`SETTINGS`), and the steps of one statement are those of its connection
+beside each statement the hub's timer saw over `maximum.DEFAULT_SECONDS`: the server of the trial logs the duration
+of each step of a statement from `FLOOR_MS` on (`SETTINGS`), and the steps of one statement are those of its connection
 between its begin and its end.
 
 The server's time is an upper bound: each step that was not logged counts as `FLOOR_MS`, and the whole never as more
@@ -30,7 +30,7 @@ from typing import Any
 import psycopg
 from psycopg import sql
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 
 SERVER_LOG = "/srv/trial/log"
 """The log of the throwaway server, whose lines begin with the time and the connection
@@ -174,7 +174,7 @@ class Statements:
 
     def done(self, query: Any, seconds: float, *, command: bool = False, fixed: timing.Shape | None = None) -> None:
         """A statement was answered (`agent_hub.http.timing.statement_done`); a slow one is kept."""
-        if seconds <= timing.BUDGET_SECONDS:
+        if seconds <= maximum.DEFAULT_SECONDS:
             return
         owner = timing.CURRENT.get()
         shape = fixed or (timing.command_shape(query) if command else timing.shape_of(query))

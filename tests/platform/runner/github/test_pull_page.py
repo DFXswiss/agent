@@ -238,6 +238,18 @@ def test_a_refused_second_write_keeps_the_creation_and_is_logged() -> None:
     assert "page_line operation_id=op-1 pr=12 outcome=refused:forbidden" in ctx.context.log.getvalue()
 
 
+@pytest.fixture
+def owned(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A pull request found that account 77 opened is the session's own creation: what the device keeps says so
+    (`operations.creations`, whose decision `test_creations.py` tests)."""
+
+    async def own(_ctx: Any, client: Any, pull: dict[str, Any], **_branches: str) -> bool:
+        return bool(pull["user"]["id"] == client.account)
+
+    monkeypatch.setattr(pulls, "_own", own)
+
+
+@pytest.mark.usefixtures("owned")
 def test_the_sessions_own_creation_found_again_gets_the_line_and_a_foreign_one_does_not() -> None:
     now = datetime.now(UTC).isoformat()
     own = _pull(body="EN:\nOne.", user={"id": 77}, created_at=now)
@@ -259,6 +271,7 @@ def test_the_sessions_own_creation_found_again_gets_the_line_and_a_foreign_one_d
     assert [method for method, _, _ in client.seen] == ["GET"]
 
 
+@pytest.mark.usefixtures("owned")
 def test_the_found_creations_result_is_the_answer_of_its_second_write() -> None:
     """Review 2 of a874790: the session's own creation found again answers GitHub's answer to the second write, not the
     older list; the list's result stays only when nothing was written or the write was refused."""

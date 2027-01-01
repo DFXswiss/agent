@@ -1395,6 +1395,49 @@ def test_a_session_without_its_conversation_is_a_state_conflict(
     assert (reply.status, reply.json()) == (409, {"error": "state_conflict"})
 
 
+@pytest.mark.parametrize("damage", ["no-id", "no-file", "too-large"])
+@pytest.mark.parametrize("workspace", ["clean", "missing", "unsaved", "uncounted"])
+def test_a_refusal_for_the_conversation_names_what_git_holds(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    control_client: ControlClient,
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    damage: str,
+    workspace: str,
+) -> None:
+    """A conversation that cannot be saved says nothing about the workspace: with ``trees`` the refusal names it, so a
+    finished task whose files git holds can close (ADR-4681 section 8). Not counted: no cause."""
+    base = build_session(manager, context, claude=None if damage == "no-id" else CID)
+    trees: list[dict[str, Any]] = []
+    if workspace == "unsaved":
+        trees = with_repo(base)
+    else:
+        shutil.rmtree(base / "work")
+        if workspace != "missing":
+            repo = base / "work" / REPO_DIR
+            repo.mkdir(parents=True)
+            (repo / "README.md").write_bytes(b"# r\n")
+            trees = [{"dir": REPO_DIR, "files": {"README.md": blob(b"# r\n")}}]
+    if workspace == "uncounted":
+
+        def count(self: files._Export, more: int = 1) -> None:
+            raise FilesError("size_exceeded")
+
+        monkeypatch.setattr(contexts._UnsavedWalk, "count", count)
+    if damage == "no-file":
+        (base / "home" / ".claude" / "projects" / cwd_key(str(base / "work")) / f"{CID}.jsonl").unlink()
+    limits = {**LIMITS, "transcript_max_bytes": 1} if damage == "too-large" else LIMITS
+    reply = control_client.request("POST", f"/v1/sessions/{OLD}/context/export", {**limits, "trees": trees})
+    status, error = (413, "size_exceeded") if damage == "too-large" else (409, "state_conflict")
+    causes = {"clean": "workspace_clean", "missing": "workspace_clean", "unsaved": "workspace_unsaved"}
+    expected: dict[str, Any] = {"error": error}
+    if workspace in causes:
+        expected["detail"] = {"cause": causes[workspace]}
+    assert (reply.status, reply.json()) == (status, expected)
+    assert not [p for p in base.iterdir() if p.name.startswith(".files-")]
+
+
 def test_complete_length_reads_backwards_over_chunks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(files, "CHUNK", 4)
     path = tmp_path / "t"

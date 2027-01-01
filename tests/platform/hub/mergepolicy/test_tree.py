@@ -27,6 +27,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import assess, constraints, tree
 from agent_hub.mergepolicy.contract import Rule
+from agent_hub.mergepolicy.kept import CURRENT, STATES
 from agent_hub.merging.policy import REVIEW_PENDING
 from agent_hub.merging.requests import BASE_ENDS, BASE_WAITS, REASON_TEXTS
 from agent_hub.personacts.outcomes import REFUSALS
@@ -160,6 +161,15 @@ def test_a_failing_rule_opens_its_entry_and_every_group_above(stage: str, code: 
     assert_shape(found)
     assert {node["state"] for node in path_of(found, tree.PLACES[code])} == {tree.OPEN}
     assert found["done"] == len(found["points"]) - 1
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_the_kept_constraints_name_their_state(state: str) -> None:
+    """The entry names why the hub keeps no current constraints of the workgroup (`agent_hub.mergepolicy.kept`)."""
+    kept = tuple((code, code != constraints.CRITERIA or state == CURRENT) for code, _held in source().kept)
+    entry = path_of(answer(source(kept_state=state, kept=kept)), "criteria_kept")[-1]
+    assert entry["state"] == (tree.MET if state == CURRENT else tree.OPEN)
+    assert entry["found"]["values"].get("state") == (None if state == CURRENT else state)
 
 
 def test_a_rule_the_decision_could_not_judge_is_unknown_and_a_pending_one_runs() -> None:
@@ -836,6 +846,30 @@ def test_a_review_that_follows_the_merge_needs_nothing_before_it_and_says_so(
     assert left == ([] if state == "open" else ["ready"]), "its own row says that it is no longer open"
 
 
+@pytest.mark.parametrize("level", ["pull", "task"])
+def test_an_admins_release_is_named_as_the_reason_with_who_set_it_and_when(level: str) -> None:
+    """ADR-1153, amendment of 2026-12-30: the entry of the missing Review 2 names the release the decision was taken
+    with, its level, its person and its time; one with defects is named as such, and without a rule that follows the
+    release names nothing."""
+    release = {"level": level, "set_by": "01a2c7b8-0000-7000-8000-000000000001", "set_at": format_time(NOW)}
+    first, named = (tree.Review(1, 0, NOW),), {"by": release["set_by"], "at": release["set_at"]}
+
+    def released(outcome: str, word: str) -> dict[str, Any]:
+        return {**rules_of(tree.FEATURE, review2=(outcome, word)), "release": release}
+
+    follows = released("not_applicable", "missing")
+    found = answer(source(rules=follows, reviews=first))
+    assert_shape(found)
+    node = path_of(found, "review2_given")[-1]
+    assert (node["state"], node["found"]) == (tree.NOT_NEEDED, {"code": f"review_released_{level}", "values": named})
+    defects = released("not_applicable", "defects")
+    held = answer(source(rules=defects, reviews=(*first, tree.Review(2, 1, NOW))))
+    assert path_of(held, "review2_given")[-1]["found"]["code"] == "review_found"
+    waits = answer(source(rules=released("fail", "missing"), reviews=first))
+    node = path_of(waits, "review2_given")[-1]
+    assert (node["state"], node["found"]["code"]) == (tree.OPEN, "review_missing")
+
+
 def test_a_blocker_of_a_review_that_follows_is_open_while_the_pull_request_is() -> None:
     """Red before: "2 blockers, repaired after the merge", although a recorded blocker holds the merge (ADR-1153,
     amendment of 2026-12-27) - also while the decision is older than the record."""
@@ -1116,6 +1150,7 @@ def test_the_hold_of_a_failing_rule_is_what_its_entry_of_the_tree_says(stage: st
     shown = answer(source(stage, rules=rules, decision_blockers=(code,), mergeable=None, **row))
     entry = path_of(shown, tree.PLACES[code])[-1]
     assert found == {"kind": tree.PLACES[code], "found": entry["found"]}
+    assert code not in rows or entry["found"]["code"] == code
     assert found["found"]["code"] in tree.FOUND
     assert entry["state"] not in tree.DONE
 

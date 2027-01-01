@@ -573,7 +573,7 @@ def test_more_contents_than_any_merge_reads_are_size_exceeded(
 async def empty_archive(*args: Any, task_id: Any = None) -> Path:
     """An archive without any content (stands in for `merge_base._archive`): in the plain folder `repository` of the
     scratch directory, where the real one keeps the archive GitHub serves (ADR-776 section 2b)."""
-    folder = snapshot.repository(Path(args[-1]))
+    folder = snapshot.repository(Path(args[3]))
     folder.mkdir(exist_ok=True)
     path = folder / "empty.tar"
     with tarfile.open(path, "w"):

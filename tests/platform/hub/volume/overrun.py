@@ -3,9 +3,9 @@ times").
 
 A test of the software never fails because a request, a statement or a step of a job took longer than a time bound:
 the measurement of the response times (`scripts/response_times.py`, `scripts/measure_response_time.py`) alone judges
-the rule of 100 ms (ADR-1191). The volume tests keep measuring every request and statement by the hub's own figures
-(`agent_hub.http.timing`) and name every overrun at the end of their output and in their JSON reports; a check of what
-the software does, and a failure of the hub's measurement itself (`Timings.failures`), still fails them.
+the rule of the maximum response time (ADR-1191). The volume tests keep measuring every request and statement by the
+hub's own figures (`agent_hub.http.timing`) and name every overrun at the end of their output and in their JSON reports;
+a check of what the software does, and a failure of the hub's measurement itself (`Timings.failures`), still fails them.
 
 In a measuring run of the response times (`python scripts/measure_response_time.py --volume`, `statement_budget.JUDGES`)
 the scenes are the measurement's tool, as every test marked `timing` is there: each overrun `report` names is kept

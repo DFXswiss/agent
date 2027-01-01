@@ -1,8 +1,8 @@
 """U-HUB-audit (timing, rule E-87, ADR-1191 sections 2 and 6): a pass of the read log's sweeper over the reads that
 waited for their place in the audit chain (`agent_hub.audit.readwait.chain`, ADR-063 section 3 amendment of 2026-12-18)
-holds the global audit lock for less than 100 ms, and every statement of the module answers within 100 ms each, beside
-a long table of reads already chained (`CHAINED`) and a long chain (`ROWS`). Every chain writer waits while a pass
-holds the lock, so the pass's whole transaction is measured, not only its statements; a pass appends at most
+holds the global audit lock for less than the maximum, and every statement of the module answers within the maximum
+each, beside a long table of reads already chained (`CHAINED`) and a long chain (`ROWS`). Every chain writer waits while
+a pass holds the lock, so the pass's whole transaction is measured, not only its statements; a pass appends at most
 `readwait.BATCH` rows. The reads of the waiting rows read only those rows by an index (the partial index
 `audit_read_wait_open`, or the unique index of `chained_seq` by `chained_seq IS NULL`, as the planner chooses), which
 the plan checks assert, so their time does not grow with the chained rows, which the table keeps (E-66).
@@ -25,14 +25,15 @@ from agent_hub.audit import readwait
 from agent_hub.audit.chain import AuditRow, append_audits
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
+from agent_hub.http import maximum
 from tests.platform.hub import statement_budget
 from tests.platform.hub.audit_api.test_verify_timing import _CHAIN, assert_bounded_status_plan
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.quiet import quiet
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 ROWS = 2_000_000
 """Stand-in rows of the audit chain."""
@@ -99,7 +100,7 @@ def seeded(hub_pool: Pool, migrated_db: HubDatabase) -> Pool:
 
 
 @pytest.mark.timing
-def test_a_pass_of_the_waiting_reads_holds_the_audit_lock_below_100_ms(seeded: Pool) -> None:
+def test_a_pass_of_the_waiting_reads_holds_the_audit_lock_below_the_maximum(seeded: Pool) -> None:
     hub_pool = seeded
     every = readwait._params(readwait.BATCH, readwait.UNBOUNDED)
     figures: dict[str, float] = {}

@@ -526,6 +526,41 @@ def test_a_merge_request_takes_back_no_job_after_the_six_hours_or_one_a_session_
     assert step(running, given, HOUR + 2 * MINUTE).order == given.order
 
 
+@pytest.mark.parametrize("got", [False, True], ids=["no session got it", "offered again"])
+def test_stale_facts_use_up_no_time_of_the_job_a_merge_request_takes_back(got: bool) -> None:
+    """Review of #4844. Red before: `Order.hub_since` stood still while the facts were stale, so the six hours were over
+    at minute 401 although only about 71 of these minutes were fresh, and the job stayed beside the running merge."""
+    stale = ended(ci="pending", checks_stale=True, hold=None, hold_read=False, requests=None, wait=("s", None, ()))
+    running = ended(draft=False, merging=True)
+    late = step(ended(draft=False), step(ended(draft=False), DONE), 61 * MINUTE)
+    if got:
+        late = replace(late, order=replace(order_of(late), delivered_at=NOW + 62 * MINUTE))
+    held = step(stale, late, 70 * MINUTE)
+    assert (held.step, order_of(held).id, held.stale_since) == ("asked", order_of(late).id, NOW + 70 * MINUTE)
+    assert State.of(held.json(NOW)) == held
+    fresh = step(ended(draft=False), held, 400 * MINUTE)
+    assert (order_of(fresh).hub_since, fresh.stale_since) == (NOW + 330 * MINUTE, None)
+    assert (order_of(fresh).delivered_at, order_of(fresh).rested) == (None, int(got))
+    back = step(running, fresh, 401 * MINUTE)
+    assert (back.step, back.order, back.wait_reason) == ("done", None, "merge_pending")
+    assert (back.hub_since, back.wait_until) == (NOW + 330 * MINUTE, NOW + 330 * MINUTE + machine.CHECKS_WAIT)
+    # the first fresh pass sees the merge request itself
+    if not got:
+        assert step(running, held, 401 * MINUTE).hub_since == NOW + 331 * MINUTE
+    # six hours of fresh facts are over all the same
+    kept = step(running, fresh, 331 * MINUTE + machine.CHECKS_WAIT)
+    assert (kept.step, order_of(kept).id) == ("asked", order_of(fresh).id)
+
+
+def test_a_job_that_ends_while_the_facts_are_stale_leaves_the_head_in_checks() -> None:
+    """The stale time beside the job is not the one of a head in `done`, which would stay in its step."""
+    stale = ended(ci="pending", checks_stale=True, hold=None, hold_read=False, requests=None, wait=("s", None, ()))
+    late = step(ended(draft=False), step(ended(draft=False), DONE), 61 * MINUTE)
+    for state in (late, replace(late, order=replace(order_of(late), delivered_at=NOW + 62 * MINUTE))):
+        over = step(replace(stale, held=True), step(stale, state, 70 * MINUTE), 72 * MINUTE)
+        assert (over.step, over.waiting, over.stale_since) == ("checks", False, None)
+
+
 @pytest.mark.parametrize("hold", sorted(machine.PERSON_HOLDS))
 def test_a_draft_whose_ready_is_left_to_the_session_gets_the_closing_job_once(hold: str) -> None:
     """Review 1 of #4711. Red before: the hub's own Ready never came for such a draft, and nobody asked the session."""
@@ -741,7 +776,7 @@ def test_a_named_check_that_is_green_holds_nothing_among_many_rows(ops: Ops, own
 
 
 @pytest.mark.timing
-def test_the_read_of_a_hold_stays_below_100_ms(
+def test_the_read_of_a_hold_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """`finish.hold_of`, its statements per pass and finished pull request, in every one of `CALLS` calls beside `MANY`

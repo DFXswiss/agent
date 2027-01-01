@@ -32,6 +32,7 @@ converted with that rule get these routes:
 - Landing page: `/o/:org/repos/measuring`
   - Sub-page: `/o/:org/repos/measuring/runs/all` (every measuring run of develop with search and filters, ADR-2852; under the view type `other`, as the repository overview)
   - Sub-page: `/o/:org/repos/measuring/nights/all` (every night without a measuring run with search and filters, ADR-2852; under the view type `other`)
+  - Sub-page: `/o/:org/repos/measuring/given/all` (every row of develop that needs a person before it is too old, with search and filters, ADR-2852; under the view type `other`)
 
 - `enums/ui-views.json`: the patterns of the sub-pages, each under the view type of its landing page (`settings` for
   the pages of "AI subscriptions", `platform-fleet` for the platform overview), so the UI health report names them instead of counting them as `other`.

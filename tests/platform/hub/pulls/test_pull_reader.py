@@ -25,18 +25,23 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub import features
+from agent_hub.automerge import asked
 from agent_hub.contexts import linkstates
 from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
+from agent_hub.mirror.duty import HUB
+from agent_hub.mirror.link import Link
 from agent_hub.pulls import core_repos, derive, handoff, jobs, leftovers, locks, metrics, reader, store, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError, RateGuard
 from agent_hub.pulls.queue import DirtyQueue, Key
+from agent_hub.pulls.redbranch import told as red_told
 from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.stream.publish import Audience, MemoryPublisher, set_publisher
 from tests.platform.fixtures.a38_review_comments import generate as reviews
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubDatabase
 from tests.platform.hub.installation import ORG_A
+from tests.platform.hub.mirror.support import as_the_mirror
 from tests.platform.hub.pulls import test_a38_review_timing as hostile_reviews
 from tests.platform.hub.pulls.github_double import (
     FakeBranch,
@@ -67,7 +72,8 @@ def key() -> rsa.RSAPrivateKey:
 
 @pytest.fixture
 def pool(migrated_db: HubDatabase) -> Iterator[Any]:
-    opened = open_pool(parse_connection_string(migrated_db.writer_url), min_size=1, max_size=2)
+    # two readers of one test share it: each holds its locks (`underway`) and owns a read beside its transaction
+    opened = open_pool(parse_connection_string(migrated_db.writer_url), min_size=1, max_size=6)
     try:
         yield opened
     finally:
@@ -295,6 +301,29 @@ def test_a_reconciliation_asks_the_policy_once_per_base(scene: Scene, monkeypatc
     assert [base for _repo, base in asked] == ["develop"]  # pull requests 11 and 14: the policy is asked once
 
 
+def test_what_a_read_changed_asks_what_the_page_shows(scene: Scene) -> None:
+    """A pull request the reader finds first, or changed without a delivery, and a repository whose chain it read ask
+    for the stored answers after the commit (`agent_hub.automerge.asked`)."""
+
+    def taken() -> list[asked.Key]:
+        found = []
+        while (item := asked.ASKED.take()) is not None:
+            found.append(item[0])
+        return found
+
+    asked.ASKED.clear()
+    scene.run()
+    repo = scene.repo().id
+    assert (asked.REPO, repo) in taken()
+    scene.run(30)
+    asked.ASKED.clear()
+    scene.github.repos[NAME].pulls[11].base = "staging"
+    scene.queue.enqueue(Key.pull(repo, 11), "pull_request")
+    scene.run(1)
+    assert scene.pull(11, "base") == ("staging",)
+    assert (asked.PULL, repo, 11) in taken()
+
+
 def test_a_reconciliation_writes_the_stored_state(scene: Scene, frames: MemoryPublisher) -> None:
     changed = scene.run()
     assert changed == {UUID(ORG)}
@@ -391,6 +420,20 @@ def test_a_reconciliation_announces_a_repository_whose_branches_changed(
     scene.github.repos[NAME].branches["staging"].rollup = "SUCCESS"
     scene.run(61)
     assert scene.repo().id in told
+
+
+def test_a_branch_reconciled_in_the_mirror_process_reaches_the_judge_in_the_hub(
+    scene: Scene, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-4679 and ADR-4716: the job that judges the branches runs in the hub alone. Red on the old state: the mirror
+    process kept the repository in its own memory, where nobody takes it."""
+    monkeypatch.setattr(red_told, "TOLD", red_told.Told())
+    with as_the_mirror(scene.context, migrated_db, "branches") as said:
+        scene.run()
+    assert red_told.TOLD.take() == set()
+    for text in said:
+        Link(scene.context, HUB).take(text)
+    assert scene.repo().id in red_told.TOLD.take()
 
 
 def test_a_pass_reads_only_what_is_due_and_differs(scene: Scene, frames: MemoryPublisher) -> None:
@@ -490,6 +533,248 @@ def test_a_delivery_that_comes_after_the_reconciliation_outdates_once_more(scene
         assert moved == [11, 12]
         assert scene.one("SELECT head_sha FROM hub.core_branch WHERE name = 'develop'") == (R_SHA,)
     assert scene.pull(11, "mergeable_current") == (False,)
+
+
+@pytest.mark.parametrize(
+    ("by_reconcile", "reason"), [(True, "reconcile"), (False, "pull_request")], ids=["reconciliation", "single-read"]
+)
+def test_a_read_that_began_before_a_delivery_wrote_the_pull_request_writes_nothing_and_is_read_again(
+    scene: Scene, *, by_reconcile: bool, reason: str
+) -> None:
+    """Follow-up of #4731 and #4777 (to-do 210, MEDIUM): a read of a pull request that began before the hand-off of a
+    `pull_request` delivery wrote the row (`read_at` the hub's time of the hand-off, `written_by` `delivery`) wrote its
+    older answer over it; after a repository was replaced under its name that answer can be the old pull request of
+    the number, whose author and creation time then counted for the new one. Reads are ordered by when they began: the
+    older read writes nothing, is no read its reconciliation counts (`Reader.overtaken`) and is queued again
+    (`store.Written.refused`): a reconciliation's read as `reconcile`, a read that is no reconciliation's as
+    `pull_request`. Red on develop at 12dfc55b: the row took the older answer's title and author."""
+    scene.run()
+    repo, delivered = scene.repo(), scene.clock() + timedelta(seconds=30)
+    with scene.writer.transaction():  # the hand-off of the delivery, after the read below began
+        scene.writer.execute(
+            "UPDATE hub.core_pull SET title = 'Replaced', author = 'newcomer', read_at = %s, written_by = 'delivery',"
+            " delivery_seq = 7 WHERE repo_id = %s AND number = 11",
+            (delivered, repo.id),
+        )
+    older = SimpleNamespace(**{**vars(scene.context), "clock": lambda: delivered - timedelta(seconds=1)})
+    changed = scene.reader.loop.run_until_complete(scene.reader.read_pull(older, repo, 11, by_reconcile))
+    found = scene.pull(11, "title, author, read_at, written_by")
+    assert tuple(found) == ("Replaced", "newcomer", delivered, "delivery"), "the older read wrote over the delivery"
+    assert changed is False
+    assert Key.pull(repo.id, 11) in scene.reader.overtaken, "the refused read would count for its reconciliation"
+    scene.clock.advance(3600)  # past the queue's least interval between two reads of a key
+    again = [item for item in scene.reader.queue.take(1000) if item.key == Key.pull(repo.id, 11)]
+    assert [(reason in item.reasons) for item in again] == [True], "the refused read was not queued again"
+
+
+def meanwhile(scene: Scene, patch: pytest.MonkeyPatch, work: Any) -> None:
+    """Run `work` once, after GitHub computed its answer to the first page of a reconciliation of `NAME` and before the
+    hub has it."""
+    answer = scene.github._reconcile
+    done: list[bool] = []
+
+    def late(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
+        found = answer(repo, variables)
+        if not done and variables["name"].lower() == NAME.partition("/")[2]:
+            done.append(True)
+            work()
+        return found
+
+    patch.setattr(scene.github, "_reconcile", late)
+
+
+PUSHED = "9" * 40
+
+
+@pytest.mark.parametrize("case", ["moved", "moved-and-forced-back", "created"])
+def test_a_reconciliation_answered_before_a_delivered_push_never_sets_the_branch_back(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Follow-up of #4731 and #4777 (MEDIUM): the hand-off of a push to `develop` stored the pushed head while a
+    reconciliation waited for GitHub, whose answer names the branch as it was before - another head, or no branch -;
+    it wrote the older head over it and marked itself complete. What the hub knew of the branch before it asked
+    (`store.tips`) says that it moved: the row keeps its head, the branch is queued again and no reconciliation is
+    marked (`store.BranchWritten.older`). A push forced back to the head the hub knew is such a move as well."""
+    branches = scene.github.repos[NAME].branches
+    if case == "created":
+        del branches["develop"]
+    scene.run()
+    repo = scene.repo()
+    pushes, kept = [push_to("develop", D_SHA, PUSHED)], PUSHED
+    if case == "created":
+        pushes = [push_to("develop", "0" * 40, PUSHED)]
+    elif case == "moved-and-forced-back":
+        pushes, kept = [*pushes, push_to("develop", PUSHED, D_SHA, forced=True)], D_SHA
+        branches["develop"] = FakeBranch(PUSHED, "SUCCESS", [check_run("lint", 1)])  # answered between the two
+    scene.clock.advance(60)
+    marked = _marks(scene)[1]
+    with monkeypatch.context() as patch:
+        meanwhile(scene, patch, lambda: hand(scene, *pushes))
+        scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
+    found = scene.one("SELECT head_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'", repo.id)
+    assert found == (kept,), "the older answer set the branch's head back"
+    assert _marks(scene)[1] == marked, "the reconciliation of an older answer was marked"
+    scene.clock.advance(3600)  # past the queue's least interval between two reads of a key
+    again = [item for item in scene.reader.queue.take(1000) if item.key == Key.branch_of(repo.id, "develop")]
+    assert [("push" in item.reasons) for item in again] == [True], "the refused branch was not queued again"
+
+
+ANCESTOR = "6" * 40
+"""An earlier head of `develop`, which a push the hub never took forced the branch back to."""
+
+
+def _refused_and_read_again(scene: Scene, repo: store.Repo, marked: Any, kept: str) -> None:
+    """The row of `develop` keeps `kept`, no reconciliation is marked and the branch is queued again."""
+    found = scene.one("SELECT head_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'", repo.id)
+    assert found == (kept,), "the older answer set the branch's head back"
+    assert _marks(scene)[1] == marked, "the reconciliation of an older answer was marked"
+    scene.clock.advance(3600)  # past the queue's least interval between two reads of a key
+    again = [item for item in scene.reader.queue.take(1000) if item.key == Key.branch_of(repo.id, "develop")]
+    assert [("push" in item.reasons) for item in again] == [True], "the refused branch was not queued again"
+
+
+def test_a_push_forward_to_the_kept_head_again_refuses_an_answer_that_names_the_ancestor(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Follow-up of #4838 (MEDIUM): the kept head and the head of the newest delivered push are `D_SHA`. A push forced
+    back to `ANCESTOR` is never delivered, a reconciliation reads `ANCESTOR`, and the plain push from it to `D_SHA`
+    again is handed over before the answer is written. That push leaves the kept head and the chain of the pushes as
+    they were; only the count of the delivered pushes (`delivered_pushes`) shows that the branch moved since GitHub
+    was asked, so the answer writes nothing and the branch is read again. Red without the count: the row took
+    `ANCESTOR`."""
+    scene.run()
+    repo, branches = scene.repo(), scene.github.repos[NAME].branches
+    with scene.writer.transaction():  # a delivered push left the kept head
+        scene.writer.execute(
+            "UPDATE hub.core_branch SET pushed_sha = head_sha WHERE repo_id = %s AND name = 'develop'", (repo.id,)
+        )
+    kept = "SELECT head_sha, pushed_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'"
+    assert tuple(scene.one(kept, repo.id)) == (D_SHA, D_SHA)
+    branches["develop"] = FakeBranch(ANCESTOR, "SUCCESS", [check_run("lint", 1)])  # forced back, not delivered
+    scene.clock.advance(60)
+    marked = _marks(scene)[1]
+
+    def forward_again() -> None:
+        branches["develop"] = FakeBranch(D_SHA, "SUCCESS", [check_run("lint", 1)])
+        hand(scene, push_to("develop", ANCESTOR, D_SHA))
+
+    with monkeypatch.context() as patch:
+        meanwhile(scene, patch, forward_again)
+        scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
+    _refused_and_read_again(scene, repo, marked, D_SHA)
+
+
+def test_a_branch_listed_again_and_pushed_while_github_was_asked_refuses_the_older_answer(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Follow-up of #4838 (MEDIUM): `develop` is unlisted after the reconciliation took the listed branches and before
+    it read what the hub knows of them (`store.tips`), then listed again and pushed while GitHub answers with the head
+    before the push. The missing entry of `tips` is no snapshot that agrees: the branch counts as moved, so the answer
+    writes nothing and the branch is read again. Red with a missing entry that disabled the comparison: the row took
+    `D_SHA` over the pushed head."""
+    scene.run()
+    repo = scene.repo()
+    assert "develop" in repo.branches
+    branch = "UPDATE hub.core_branch SET unlisted_at = %s WHERE repo_id = %s AND name = 'develop'"
+    with scene.writer.transaction():
+        scene.writer.execute(branch, (scene.clock(), repo.id))
+    scene.clock.advance(60)
+    marked = _marks(scene)[1]
+
+    def listed_again_and_pushed() -> None:
+        with scene.writer.transaction():
+            scene.writer.execute(branch, (None, repo.id))
+        hand(scene, push_to("develop", D_SHA, PUSHED))
+
+    with monkeypatch.context() as patch:
+        meanwhile(scene, patch, listed_again_and_pushed)
+        scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
+    _refused_and_read_again(scene, repo, marked, PUSHED)
+
+
+@pytest.mark.parametrize("head", [D_SHA, PUSHED], ids=["the-stored-head", "a-new-head-without-its-delivery"])
+def test_a_check_of_the_stored_head_during_a_reconciliation_refuses_nothing(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, head: str
+) -> None:
+    """A check of a listed branch's stored head moves `hub.core_branch.read_at` while GitHub is asked. The answer is
+    written, the reconciliation completes and is marked, and the row's time never goes back: when it names the stored
+    head (Review 1 of #4838), and also when it names a new head whose push was never delivered (Review 2 of #4838, red
+    with the order by `read_at`: each check of the old head refused the new one, so continuous checks kept every
+    reconciliation from completing)."""
+    scene.run()
+    repo, checked = scene.repo(), scene.clock() + timedelta(seconds=90)
+    scene.github.repos[NAME].branches["develop"] = FakeBranch(head, "SUCCESS", [check_run("lint", 1)])
+
+    def check() -> None:
+        with scene.writer.transaction():
+            scene.writer.execute(
+                "UPDATE hub.core_branch SET read_at = %s WHERE repo_id = %s AND name = 'develop'", (checked, repo.id)
+            )
+
+    with monkeypatch.context() as patch:
+        meanwhile(scene, patch, check)
+        scene.run(60)
+    branch = "SELECT head_sha, read_at FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'"
+    assert tuple(scene.one(branch, repo.id)) == (head, checked)
+    assert scene.reader.reconciling == {}
+    assert _marks(scene) == (scene.clock(), scene.clock()), "the reconciliation did not complete"
+
+
+def test_a_reconciliation_completes_once_its_refused_read_is_read_again(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The whole way: a reconciliation queues the read of a changed pull request; a `pull_request` delivery writes the
+    row after that read began, so the read is refused and the reconciliation waits; the retry, which began after the
+    delivery, writes the row and completes the reconciliation, marked with its start."""
+    scene.run()
+    repo = scene.repo()
+    pull = scene.github.repos[NAME].pulls[12]
+    pull.title, pull.updated = "01a273cf - Hub pulls: renamed", "2026-11-21T14:01:00Z"
+    answer = scene.github._pull
+    delivered: list[Any] = []
+
+    def late(fake: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
+        found = answer(fake, variables)
+        if not delivered:  # the hand-off of a delivery after the first read began
+            delivered.append(scene.clock() + timedelta(seconds=1))
+            with scene.writer.transaction():
+                scene.writer.execute(
+                    "UPDATE hub.core_pull SET read_at = %s, written_by = 'delivery', delivery_seq = 7"
+                    " WHERE repo_id = %s AND number = 12",
+                    (delivered[0], repo.id),
+                )
+        return found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(scene.github, "_pull", late)
+        scene.run(60)
+    started = FIXED_NOW + timedelta(seconds=60)
+    assert delivered, "the reconciliation queued no read of #12"
+    assert _marks(scene) == (started, FIXED_NOW), "the refused read completed the reconciliation"
+    assert Key.pull(repo.id, 12) in scene.reader.reconciling[repo.id].keys
+    assert scene.pull(12, "title, written_by") == ("01a273cf - Hub pulls: an invented change", "delivery")
+    scene.run(3)  # past the queue's least interval: the retry
+    assert scene.pull(12, "title") == ("01a273cf - Hub pulls: renamed",)
+    assert scene.reader.reconciling == {}
+    assert _marks(scene) == (started, started)
+
+
+def test_a_read_error_of_an_older_read_writes_nothing(scene: Scene) -> None:
+    """To-do 223: a read GitHub refused for the repository writes its read error only when it began no earlier than the
+    read the row holds (`store.set_read_error`), so an older refusal never covers a newer successful read."""
+    scene.run()
+    repo = scene.repo()
+    state = "SELECT read_error, read_at FROM hub.core_repo WHERE id = %s"
+    newer = scene.one(state, repo.id)[1]
+    assert newer is not None
+    scene.github.errors[NAME] = "FORBIDDEN"
+    older = SimpleNamespace(**{**vars(scene.context), "clock": lambda: newer - timedelta(seconds=1)})
+    assert scene.reader.loop.run_until_complete(scene.reader.reconcile(older, repo)) is False
+    assert tuple(scene.one(state, repo.id)) == (None, newer), "the older read error was written"
+    later = SimpleNamespace(**{**vars(scene.context), "clock": lambda: newer + timedelta(seconds=1)})
+    assert scene.reader.loop.run_until_complete(scene.reader.reconcile(later, repo)) is True
+    error, at = scene.one(state, repo.id)
+    assert (error in store.READ_ERRORS, at) == (True, newer + timedelta(seconds=1))
 
 
 NEXT = "release/next"

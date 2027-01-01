@@ -40,7 +40,7 @@ from urllib.parse import quote
 
 import httpx
 
-from agent_platform import relay
+from agent_platform import refusals, relay
 from agent_platform.errors import PlatformError, unanswered
 from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.invite import InviteSecrets, sign_lookup
@@ -156,9 +156,15 @@ def lookup_body(secrets: InviteSecrets) -> dict[str, str]:
 
 
 def anon_request(origin: str, method: str, path: str, body: object | None = None) -> dict[str, Any]:
-    """One anonymous request; the JSON object of a 2xx answer (`not_in_session` in session mode)."""
+    """One anonymous request; the JSON object of a 2xx answer (`not_in_session` in session mode). A write that fails
+    goes into the ledger of the running command, as in `AgentClient.call`."""
     if relay.relay_path() is not None:
         raise PlatformError("not_in_session")
+    with refusals.recorded(method, path, body):
+        return _anon_request(origin, method, path, body)
+
+
+def _anon_request(origin: str, method: str, path: str, body: object | None) -> dict[str, Any]:
     content = None if body is None else encode_body(body)
     headers = {"Content-Type": "application/json"} if body is not None else {}
     try:
@@ -257,7 +263,15 @@ class AgentClient:
         person's decision (`GET /v1/me/step-confirmations` every `CONFIRM_POLL_S`, at most `CONFIRM_WAIT_MAX_S`) and
         then sends exactly the same body once more: the confirmation is bound to that body, so a command that draws a
         new key or code each run (`credentials rotate`) still completes. A decline or an expiry ends in the hub's
-        refusal of the repetition."""
+        refusal of the repetition.
+
+        A write that fails goes into the ledger of the running command, so the command cannot answer success without
+        accounting for it (`agent_platform.refusals`)."""
+        with refusals.recorded(method, path, body):
+            return self._call(method, path, body)
+
+    def _call(self, method: str, path: str, body: object | None) -> dict[str, Any]:
+        """`call` without the ledger."""
         try:
             return self._call_rate(method, path, body)
         except PlatformError as error:
