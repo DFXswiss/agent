@@ -302,7 +302,8 @@ def _write_checks(
     such reason counts no more. For the pull request `number` what a heavy check left does not count (`_heavy`)."""
     answered = [check for check in checks if check.kind == "check_run"]
     unfinished = [check.github_id for check in answered if check.status != "completed"]
-    ended = end_apart(connection, repo.id, head_sha, now, besides=unfinished, defer=True)
+    names = {check.github_id: check.name for check in answered}
+    ended = end_apart(connection, repo.id, head_sha, now, besides=unfinished, answered=names.keys())
     ends = ended_runs(connection, repo.id, head_sha, unfinished, now)
     rows = connection.execute(
         "SELECT id, kind, workflow, name, status, conclusion, github_id, updated_at, started_at, completed_at,"
@@ -312,12 +313,11 @@ def _write_checks(
     stored = {(row[1], row[2], row[3]): (row[4], row[5]) for row in rows}
     ran = [row for row in rows if row[1] == "check_run"]
     apart = {row[6] for row in ran if row[2].startswith(derive.APART)}
-    rowless = {check.github_id for check in answered} - {row[6] for row in ran}
+    rowless = names.keys() - {row[6] for row in ran}
     opened = rowless.intersection(unfinished)
     displays = {run for run in opened if run in ends and ends[run].shown}
     displays |= own_displays(connection, repo.id, head_sha, opened)
     aside = apart | displays
-    names = {check.github_id: check.name for check in answered}
     times: dict[int, tuple[datetime | None, datetime]] = {}
     found: list[Check] = []
     for check in checks:

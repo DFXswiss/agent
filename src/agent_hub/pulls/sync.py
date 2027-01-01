@@ -228,7 +228,13 @@ not over a newer run of the name (as `agent_hub.pulls.handoff.write_check` store
 
 
 def end_apart(
-    connection: Any, repo_id: UUID, head_sha: str, now: datetime, *, besides: Collection[int], defer: bool = False
+    connection: Any,
+    repo_id: UUID,
+    head_sha: str,
+    now: datetime,
+    *,
+    besides: Collection[int],
+    answered: Collection[int] | None = None,
 ) -> dict[int, bool]:
     """End what stands apart on a commit (`derive.apart`) and has ended by the mirror of the deliveries
     (`hub.gh_check_run`), under `lock_head` and before GitHub's answer is written; the runs it changed, each with
@@ -238,9 +244,10 @@ def end_apart(
     (`ENDS_APART`). The end decides what the run is and what it is called: one that proves its App moves to the row of a
     proven run (`PROVE`), and a display of the hub (`display.shown`) is no check and loses its row.
 
-    With `defer` (the reader) a check that passed stays apart and unfinished where its start was written after `now` and
-    its workflow is not known: nothing says whether it is the newer run of a check that GitHub names as failed. Every
-    read that asked before that start finds the row alike, and the first one that asked after it ends the run."""
+    With the runs `answered` that GitHub's answer names (the reader), a check that passed stays apart and unfinished
+    where the answer leaves it out, its start was written after `now` and its workflow is not known: nothing says
+    whether it is the newer run of a check that GitHub names as failed. Every read that asked before that start and
+    whose answer leaves the run out finds the row alike, and the first one that asked after it ends the run."""
     asked = {"repo": repo_id, "sha": head_sha, "apart": derive.APART, "now": now, "besides": list(besides)}
     ended = {run: False for (run,) in connection.execute(SPARE, asked).fetchall()}
     rows: list[UUID] = []
@@ -249,7 +256,8 @@ def end_apart(
     for row_id, run, app_id, slug, name, conclusion, late, workflow in connection.execute(ENDS_APART, asked).fetchall():
         shown = display.shown(app_id, slug, name)
         check = not shown and not display.unproven(app_id, slug)
-        if defer and check and late and not workflow and conclusion in derive.SUCCESS:
+        left_out = answered is not None and run not in answered
+        if left_out and check and late and not workflow and conclusion in derive.SUCCESS:
             continue
         ended[run] = check
         rows.append(row_id)

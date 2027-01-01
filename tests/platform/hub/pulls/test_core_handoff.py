@@ -1283,6 +1283,24 @@ def test_a_late_start_of_a_failure_the_mirror_proves_counts_at_once(writer: Conn
 
 
 @pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_late_start_of_a_pass_that_github_names_supersedes_the_failure_before_it(
+    writer: Connection, kind: str
+) -> None:
+    """Review 1 of #4974: GitHub's answer names run 41 of `CI` as passed, so its workflow is known and no read waits for
+    it. It stayed apart for good, and the failed 40 of `CI` before it kept the head red."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("CI", "build", "failure", 40))
+    deliver(writer, 2, 41, None, TORN, at=1100, later=1)
+    mirrored_end(writer, "success", VENDOR)
+    for _ in range(2):
+        read_head(writer, repo, kind, ended_at=at(1300))
+        assert stored_ci(writer, kind) == ("success", {"success": 1}) == sync.head_ci(writer, repo, HEAD)
+        assert [item[2:] for item in checks(writer)] == [("CI", "build", "completed", "success", 41)]
+        # the next read asks GitHub after that delivery
+        writer.execute("UPDATE hub.core_check SET read_at = %s", (FIXED_NOW,))
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
 def test_a_later_pass_hides_no_failure_without_a_workflow_that_has_its_name_since(
     writer: Connection, kind: str
 ) -> None:
