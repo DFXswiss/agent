@@ -931,6 +931,8 @@ host_request: operations | operation_id:uuid attempt:number type:code org_id:uui
 ops_item: metrics | key:code kind:code ref:code name:host state:code colour:code value:json measured_at:time
   stale_at:time changed_at:time rank:number
 hub_start: metrics | id:uuid kind:code at:time version:code commit_sha:code clean:flag oom_kill:number
+hub_wait: metrics | slot:number minute:time kind:code subject:code holder:clear holder_state:clear place:clear
+  samples:number waiting:number waited_seconds:number held_seconds:number seen_at:time
 installation_reach: corepulls | org_id:uuid repos:codes read_at:time failed_at:time
 issue_type: issuetypes | id:uuid org_id:uuid level:code icon:code color:code created_by:uuid created_at:time
   archived_at:time

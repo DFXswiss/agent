@@ -92,7 +92,7 @@ that fails there is logged and leaves the stored fact. What decides again then:
 **A session without an access** has an order that names none: it is no placement (`access.applies`) and has no access
 key, so `limits.sessions_on` never finds it. A reading may end what left it without an access (the block of a record, a
 subscription used up without a known release), so every reading - and every success that ended a block - also leaves the
-decision for the live sessions without an access that its access may serve (`_serve`, `occasions.serving`: the owner's
+decision for the live sessions without an access that its access may serve (`_serve`, `occasions.unserved`: the owner's
 sessions for an own subscription, the sessions of the organizations a further subscription is released for) - only while
 such a session exists, and after a look without locks.
 """
@@ -179,7 +179,7 @@ def _read(item: ItemContext, readings: list[Reading]) -> None:
 def _serve(item: ItemContext, keys: Sequence[str], *, trigger: str = access.READING) -> None:
     """Leave for right after the answer of the push the decision for the live sessions without an access that a
     reading of the accesses `keys` - or a success that ended a block of one (`trigger` `observation`) - may serve
-    (`occasions.serving`, one open row per access, `agent_hub.models.pending.accesses`): an order without an access
+    (`occasions.unserved`, one open row per access, `agent_hub.models.pending.accesses`): an order without an access
     names no access key, so `limits.sessions_on` never finds its session. Nothing is left while no live session is
     without an access."""
     if keys and limits.unserved(item.connection):

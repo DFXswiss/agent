@@ -233,14 +233,14 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
 - A session is bound to its model for its life (`hub.session.bound_model_id`, `access.py:106-113`), and the hub decides for that model as a required model (`DECIDED_MODEL`, `access.py:1213-1220`), never for another.
 - The release of the hub alone changes nothing for it: the hub decides a live session again only on an occasion.
   Every order comes from `decide` (`access.py:1979`), which only `decide_placed` (`:2689-2715`, call at `:2706`) and `decide_again` (`:2729-2783`, call at `:2766`) call; their callers are the complete set of occasions:
-  - writes that leave a row of `hub.access_pending`, decided by `pending.decide` (`src/agent_hub/models/pending.py:275-318`, call at `:293`): `src/agent_hub/me/routes.py:434`, `src/agent_hub/models/routes.py:68` and `:117`, `src/agent_hub/credentials/routes.py:296`, `:323` and `:484`, `src/agent_hub/subscriptions/routes.py:166`;
+  - writes that leave a row of `hub.access_pending`, decided by a drain of that queue (`_session` in `src/agent_hub/models/pending.py`): `src/agent_hub/me/routes.py:434`, `src/agent_hub/models/routes.py:68` and `:117`, `src/agent_hub/credentials/routes.py:296`, `:323` and `:484`, `src/agent_hub/subscriptions/routes.py:166`;
   - a device's reports: `_again` and `_serve` in `src/agent_hub/models/outbox.py` (`:158-162`, `:187-194`), called at `:183`, `:248`, `:346`, `:364`, `:383` and at `:184`, `:384`, which leave rows of the same table;
   - the periodic job `review` (`src/agent_hub/models/occasions.py:290-336`, call at `:308`);
   - `adopt` at a device's first announcement that its runner carries out the access orders (`access.py:2794-2803`, from `src/agent_hub/stream/presence.py:149-153`);
   - the urgency signal `on_changed_work` (`src/agent_hub/urgency/signals.py:60-86`, call at `:73`) and the job `switched_off` (`src/agent_hub/urgency/jobs.py:45-86`, call at `:70`);
   - placements: `src/agent_hub/sessions/lifecycle.py:69`, `src/agent_hub/operations/children.py:214`, `src/agent_hub/sessions/child_retry.py:270` and `:318`.
-  - the registration of a `subagent.request` that places the child on another device: it leaves a row of `hub.access_pending` too, but `pending.decide` makes the child's first decision for it (`agent_hub.sessions.child_retry.begin`).
-    A child that waits without a device leaves no row; its placement decides (`agent_hub.sessions.child_retry.place`).
+  - the job `sessions.first_start`, for a placed child whose start is missing (`agent_hub.sessions.child_retry.begin`).
+    A child that waits without a device is decided by its placement (`agent_hub.sessions.child_retry.place`).
   Which sessions each occasion decides again, and under which further conditions (feature switches, limits, whether an order would change), is decided by the cited function; this list does not restate it.
   A session that meets none of these occasions keeps its order.
 - At a decision no step serves the removed model: for a required model a step serves only when the catalog allows the model for its access kind (`Reader.serves`, `access.py:1704-1713`).

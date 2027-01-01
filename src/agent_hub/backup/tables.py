@@ -1135,6 +1135,10 @@ EXCLUDED: Mapping[str, str] = {
         "the starts and orderly stops of the hub process (agent_hub.health.restarts), no org's data: a restored hub"
         " starts its own record anew; the hub's backup of its database holds them"
     ),
+    "hub_wait": (
+        "what the hub's own work waited for in the database (agent_hub.db.lockwatch), a ring of 2,000 rows, no org's"
+        " data: a restored hub starts its own ring anew"
+    ),
     # the mirror of ADR-2032 S3a (20261222201947_github_mirror): facts of every hooked owner, each row bound to a
     # GitHub owner, none to an organization (S3b, 20261223224127_github_mirror_owner; O-2 decided yes on
     # 2026-12-23), all of it rebuilt from github_delivery_raw
