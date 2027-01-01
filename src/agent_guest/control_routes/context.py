@@ -8,9 +8,9 @@
   cause ``decision_missing``, ``exclude_of``) in any state of a session whose sandbox exists (also ``suspended``,
   ``stopped`` and ``failed``: the directories are kept after the end). ``trees``
   (``[{dir, files, format?, executable? | executable_bits?}]``, the session's repositories with the blobs and, where
-  the runner knows them, the executable files of their newest commit, by name or as one bit per path): ``context.json`` names ``workspace: "none"`` and ``unsaved``,
-  what of the workspace git does not hold (``contexts.Unsaved``); without it
-  ``workspace: "omitted_too_large"`` (not counted, never ``empty``).
+  the runner knows them, the executable files of their newest commit, by name or as one bit per path):
+  ``context.json`` names ``workspace: "none"`` and ``unsaved``, what of the workspace git does not hold
+  (``contexts.Unsaved``); without it ``workspace: "omitted_too_large"`` (not counted, never ``empty``).
   Unknown session ``404 not_found``; a session without conversation (or without a recorded task) ``409
   state_conflict``; a transcript over ``transcript_max_bytes`` ``413 size_exceeded``. The export first waits, bounded,
   for a quiet transcript -

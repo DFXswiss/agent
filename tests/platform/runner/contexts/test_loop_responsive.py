@@ -210,7 +210,9 @@ def test_a_checkout_and_commits_of_a_large_repository_leave_the_event_loop_respo
             assert in_daemon == []
             assert probe.turns > 0
             cur = await conn.execute("SELECT commit_sha, files, executable FROM runner.git_tree ORDER BY commit_sha")
-            rows = {row[0][0]: (gittree.decode(row[1]), set(gittree.decode(row[2]))) for row in await cur.fetchall()}
+            rows = {
+                row[0][0]: (gittree.decode(row[1]), frozenset(gittree.decode(row[2]))) for row in await cur.fetchall()
+            }
         assert rows["1"] == (files, executable)
         made = {**files, paths[0]: "a" * 40, paths[1]: "b" * 40}
         del made[paths[2]]

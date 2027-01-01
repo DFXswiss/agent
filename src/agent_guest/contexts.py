@@ -13,10 +13,10 @@ stores no copies of code, git holds it (rule E-67, ADR-072 addendum 2026-12-12):
    ``trees`` the runner sends (``Unsaved``; paths and counts, at most ``UNSAVED_PATHS`` paths, never content; absent
    when the walk exceeded ``files.MAX_ENTRIES``). Every regular file of the session user is read once to hash it as a
    git blob and nothing of it is kept; where a tree names its ``executable`` files (``CONTEXT-TREE-MODES``, ADR-4681
-   section 8; as ``executable_bits`` with ``CONTEXT-MODE-BITS``), a tracked file with another execute bit, or a link in its place, is ``changed`` although its blob is the
-   same; a link counts like a file whose content is its target, an entry the walk
-   cannot read (a special file, a file of another owner, an unreadable file or directory) is ``unread``, only
-   protected names (``files.path_ok``) are not counted. A runner that sends no ``trees`` (one before
+   section 8; as ``executable_bits`` with ``CONTEXT-MODE-BITS``), a tracked file with another execute bit, or a link
+   in its place, is ``changed`` although its blob is the same; a link counts like a file whose content is its target,
+   an entry the walk cannot read (a special file, a file of another owner, an unreadable file or directory) is
+   ``unread``, only protected names (``files.path_ok``) are not counted. A runner that sends no ``trees`` (one before
    ``CONTEXT-NO-WORKSPACE``; above ``TREE_DIRS_MAX`` directories, ``TREE_FILES_MAX`` paths or ``TREE_REQUEST_BYTES``;
    a commit's tree it does not know; asked again without them after a ``413 size_exceeded`` of the request with them
    - 05-runner.md section 3.6) gets ``workspace: "omitted_too_large"`` with

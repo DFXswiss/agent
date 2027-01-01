@@ -404,7 +404,7 @@ def test_the_mode_bits_count_every_path_of_the_request() -> None:
     also without the contract before it."""
     paths = {"AGENTS.md": "1" * 40, "run.sh": "2" * 40}
     [tree] = contexts.trees_of([{"dir": "d", "files": paths, "executable_bits": "Ag"}])
-    assert (set(tree.files), tree.executable) == ({"run.sh"}, {"run.sh"})
+    assert (set(tree.files), tree.executable) == ({"run.sh"}, frozenset({"run.sh"}))
     with pytest.raises(FilesError):
         contexts.executable_of("A", ["a"])
 
