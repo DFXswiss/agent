@@ -6,13 +6,12 @@
 -- requires: 20261218170000_merge_requests
 -- requires: 20261230231200_merge_release
 --
--- All pending migrations run in one transaction, which keeps every lock to its end.
--- 20270101234500_merge_release_identity changes `core_pull_merge_release` and then waits for `core_pull`, which a
--- running hub reads in the same statements: each could wait for the other until PostgreSQL aborts one of them, and
--- every new reader of `core_pull` queues behind the waiting change. So the tables of the migrations of this release are
--- locked here together, each as strongly as these need it: `device_request` for 20270101185200_browser_operate,
--- `core_pull_overview` for 20270101220502_pull_overview_unsettled, and for the triggers of 20270101203000_release_total
--- the six tables that take the weaker lock.
+-- All pending migrations run in one transaction, which keeps every lock to its end. `merge_release_identity` changes
+-- `core_pull_merge_release` and then waits for `core_pull`, which a running hub reads in the same statements: each
+-- could wait for the other until PostgreSQL aborts one of them, and every new reader of `core_pull` queues behind the
+-- waiting change. So the tables of the migrations of this release are locked here together, each as strongly as these
+-- need it: `device_request` for `browser_operate`, `core_pull_overview` for `pull_overview_unsettled`, and for the
+-- triggers of `release_total` the six tables that take the weaker lock.
 --
 -- It tries all of them without waiting and, when a request holds one, gives back what it has and tries again; the run
 -- fails after 60 seconds and changes nothing. The weaker lock before it is awaited, because PostgreSQL ends an

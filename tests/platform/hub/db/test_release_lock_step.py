@@ -20,14 +20,15 @@ NEWEST = "20270101205000_ci_placement_task_ended"
 """The newest migration of the release before."""
 PENDING = frozenset(
     {
-        STEP,
-        "20270101185200_browser_operate",
-        "20270101203000_release_total",
-        "20270101220502_pull_overview_unsettled",
-        "20270101234500_merge_release_identity",
+        "release_tables_lock_order",
+        "browser_operate",
+        "release_total",
+        "pull_overview_unsettled",
+        "merge_release_identity",
     }
 )
-"""The migrations that release does not have, whose tables the step locks; one that is not there yet is left out."""
+"""The names of the migrations that release does not have, whose tables the step locks. One that is not there yet is
+left out, and none is named by its number, which an open pull request can still change."""
 MODES = (
     "AccessShareLock",
     "RowShareLock",
@@ -41,11 +42,15 @@ MODES = (
 """The modes of a table lock, the weakest first."""
 
 
+def _pending(stem: str) -> bool:
+    return stem.split("_", 1)[1] in PENDING
+
+
 def _released(hub_db: HubDatabase, tmp_path: Path) -> None:
     """The schema of the release before."""
     previous = tmp_path / "previous"
     previous.mkdir()
-    released = [path for path in MIGRATIONS.glob("*.sql") if path.stem <= NEWEST and path.stem not in PENDING]
+    released = [path for path in MIGRATIONS.glob("*.sql") if path.stem <= NEWEST and not _pending(path.stem)]
     for path in released:
         shutil.copy(path, previous / path.name)
     assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(released)}", 0)
@@ -91,7 +96,7 @@ def test_the_pending_migrations_take_no_lock_the_step_did_not_take(hub_db: HubDa
         "SELECT c.relname, l.mode FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_class c ON c.oid = l.relation"
         " WHERE l.pid = pg_catalog.pg_backend_pid() AND l.granted AND c.oid = ANY(%s) AND l.locktype = 'relation'"
     )
-    pending = [migration for migration in migrate.load_migrations() if migration.stem in PENDING]
+    pending = [migration for migration in migrate.load_migrations() if _pending(migration.stem)]
     assert pending[0].stem == STEP
     with hub_db.connect(hub_db.owner_role) as owner:
         tables = "SELECT oid FROM pg_catalog.pg_class WHERE relkind = 'r' AND relnamespace = 'hub'::regnamespace"
