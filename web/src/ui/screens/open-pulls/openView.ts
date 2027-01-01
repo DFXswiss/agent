@@ -2,7 +2,12 @@
 // change on the page at the same moment, so the line never ends at another number than the total above it. It runs as
 // every read of these pages does (`useOrgRead`).
 import { useState } from 'react';
-import { DEFAULT_HISTORY_DAYS, HISTORY_DAYS, type HistoryDays, type OpenHistory } from '../../../core/repos/openHistory';
+import {
+  DEFAULT_HISTORY_DAYS,
+  HISTORY_DAYS,
+  type HistoryDays,
+  type OpenHistory,
+} from '../../../core/repos/openHistory';
 import type { OpenCounts } from '../../../core/repos/openCounts';
 import { loadOpenView } from '../../../core/repos/openView';
 import { useQueryParam } from '../../calm/useQuery';
