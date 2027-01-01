@@ -174,6 +174,7 @@ def test_every_evaluation_reaches_the_admins_and_names_a_change_only_when_there_
     published.clear()
     for used, changed in ((0.4, True), (0.41, False), (0.95, True), (0.96, False), (0.4, True)):
         figures(watch, f"{USED} {used}")
+        watch.desk.execute("UPDATE hub.device_presence SET last_heartbeat_at = %s", watch.now())  # still connected
         assert evaluate(watch, tmp_path) is changed, used
         sent = frames(published)
         published.clear()
@@ -295,8 +296,8 @@ def test_the_devices_count_by_their_connection_and_their_fresh_samples(watch: Wa
     assert set(devices().connected) == {shared.id}
 
     watch.sample("device", shared.id, shared)
-    broken, running = watch.vm(shared, None, "broken"), watch.vm(shared, None)
-    watch.sample("vm", broken, shared, state="broken")
+    broken, running = watch.vm(shared, None), watch.vm(shared, None)
+    watch.sample("vm", broken, shared, state="broken")  # only the runner's samples know this state
     watch.sample("vm", running, shared, memory={**MEMORY, "mem_alarms": ["oom"]})
     work = "wvm-0a1b2c3d"
     _, session = watch.session(shared, watch.mine.default_wg)
