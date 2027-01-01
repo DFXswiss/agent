@@ -630,9 +630,8 @@ def test_a_push_forward_to_the_kept_head_again_refuses_an_answer_that_names_the_
         scene.writer.execute(
             "UPDATE hub.core_branch SET pushed_sha = head_sha WHERE repo_id = %s AND name = 'develop'", (repo.id,)
         )
-    assert scene.one("SELECT head_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'", repo.id) == (
-        D_SHA,
-    )
+    kept = "SELECT head_sha, pushed_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'"
+    assert tuple(scene.one(kept, repo.id)) == (D_SHA, D_SHA)
     branches["develop"] = FakeBranch(ANCESTOR, "SUCCESS", [check_run("lint", 1)])  # forced back, not delivered
     scene.clock.advance(60)
     marked = _marks(scene)[1]
