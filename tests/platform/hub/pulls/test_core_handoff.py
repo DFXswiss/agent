@@ -2353,6 +2353,21 @@ def test_a_later_time_of_its_own_stays_beside_another_change_and_an_earlier_one_
     assert row(writer)["changed_at"] == read
 
 
+def test_a_stored_hold_alone_moves_no_time_and_stays_after_a_later_read(writer: Connection) -> None:
+    """`hub.core_pull_changed()` keeps the four derived columns of hub migration `20261231145500_core_pull_merge_state`
+    out of its comparison. Red while `20270101031900_core_pull_own_change`, which runs later, replaced the function
+    without them: the hold moved `changed_at` to the later `read_at`, and `core_pull_merge_state` then took the hold
+    back."""
+    listed(writer)
+    opened(writer)
+    read = FIXED_NOW + timedelta(seconds=60)
+    writer.execute("UPDATE hub.core_pull SET read_at = %s WHERE number = 12", (read,))
+    assert row(writer, columns="read_at, changed_at") == {"read_at": read, "changed_at": FIXED_NOW}
+    hold = {"kind": "same_policy", "found": {"code": "policy_changed", "values": {}}}
+    writer.execute("UPDATE hub.core_pull SET decision_hold = %s WHERE number = 12", (Jsonb(hold),))
+    assert row(writer, columns="decision_hold, changed_at") == {"decision_hold": hold, "changed_at": FIXED_NOW}
+
+
 def test_a_push_to_the_base_keeps_the_marks_of_the_last_read_and_no_bound_takes_it_for_fresh(
     writer: Connection,
 ) -> None:
