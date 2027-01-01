@@ -967,7 +967,7 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `pr merge-after --pr <pull> [review1|inherit] [--org <id>]`, `task merge-after --task <id> [review1|inherit]`
   - Effect: whether an admin released one pull request, or one task with every pull request of it, to merge after Review 1 (`GET`/`PUT …/merge-release`, ADR-1153 amendment of 2026-12-30): shown without a value, set with one;
     only an admin sets it, never a session (`mode_needs_instruction`), and a pull request that takes no release is `hub_refused` with `merge_release_not_core`, `merge_release_release_pull` or `merge_release_release_base`;
-    `pr show` carries the answer as `merge_release` with one line `merge_release_line`; a failed read is `merge_release_error` and never fails the command
+    `pr show` carries the answer as `merge_release` with one line `merge_release_line`; a failed read is `merge_release_error` with its code, stands in `not_read` and never fails the command
 - Command: `task create --id <task_id>`, `task capture --id <task_id>`
   - Effect: the task ID the creation uses (a UUIDv7, checked before anything is written; without it a new one): a failed `task create` names the `task_id` it sent, a failed `task capture` when the task may exist all the same (`hub.may_have_taken_effect`) or was captured before a later step failed,
     and the same command again with `--id` never creates a second task (a failed `task capture --new-topic` also names the `topic_id` it wrote or may have, and its repetition takes `--topic <topic_id>` instead of `--new-topic`, after `topic create --topic <topic_id>` with its name, so no second topic arises) - the hub refuses a new sealing under a known ID (`409 id_conflict`),

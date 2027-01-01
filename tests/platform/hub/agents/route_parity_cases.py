@@ -201,6 +201,17 @@ def merge_settings(stage: Stage) -> None:
         client.put(f"{organization}/pulls/{merging.REPO}/7/auto-fix", json={"setting": setting})
 
 
+@case("admin", session_refused=True)
+def merge_release(stage: Stage) -> None:
+    """One pull request and one task released to merge after a clean Review 1, then taken back (ADR-1153)."""
+    client, ident = stage.actor.browser, stage.scene.new_task()
+    merging.pull(stage.checkpoints, 7, task=ident)
+    for wanted in ("review1", "inherit"):
+        body = {"merge_after": wanted}
+        client.put(f"/v1/orgs/{stage.scene.org}/pulls/{merging.REPO}/7/merge-release", json=body)
+        client.put(f"/v1/tasks/{ident}/merge-release", json=body)
+
+
 @case("writer")
 def ci_start(stage: Stage) -> None:
     """The checks of a reviewed pull request, asked for by the person."""

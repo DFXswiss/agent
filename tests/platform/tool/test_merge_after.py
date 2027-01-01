@@ -112,6 +112,7 @@ def test_pr_show_names_the_release(tool: Tool, hub: HubFake, org: str, account: 
     hub.hooks[("GET", path)] = lambda body, request: (503, {"error": "unavailable"})
     code, shown = tool.run("pr", "show", PULL)  # a read that fails is named and fails nothing
     assert (code, shown["merge_release"], shown["merge_release_error"]) == (0, None, "unavailable")
+    assert [item["step"] for item in shown["not_read"]] == ["merge_release"]
     assert "merge_release" not in tool.run("pr", "show", PULL, "--no-status")[1]
 
 
