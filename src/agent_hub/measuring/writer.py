@@ -199,15 +199,17 @@ class Repository:
         self, base: str, changes: Mapping[str, Sequence[Change]], ignored: Mapping[str, Ignored]
     ) -> tuple[dict[str, str], Outcome]:
         """The text of each file with its changed lines on this head of develop, and what became of every change. What
-        the hub knows of the ignores (`ignored`) counts only while it is of exactly these files: an entry may have taken
-        one back since."""
+        the hub knows of the ignores and of the rows that left a list (`ignored`) counts only while it is of exactly
+        these files: an entry may have taken one back since."""
         found = {}
         for path, lines in changes.items():
             name = lines[0].list
             held, entries, mark = self._list(name, path, base)
             known = ignored.get(name)
-            until = known.until if known is not None and known.mark == mark else None
-            found[path] = carry(held, lines, entries=entries, ignored=until)
+            if known is not None and known.mark == mark:
+                found[path] = carry(held, lines, entries=entries, ignored=known.until, left=known.left)
+            else:
+                found[path] = carry(held, lines, entries=entries)
         every = found.values()
         outcome = Outcome(
             newer={path: one.newer for path, one in found.items()},

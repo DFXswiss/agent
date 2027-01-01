@@ -479,6 +479,28 @@ def test_a_row_that_left_the_list_is_not_finished_and_says_so(scene: Scene) -> N
     assert not any("Newer on develop" in line or "From good to bad" in line for line in body)
 
 
+@pytest.mark.parametrize("current", [True, False], ids=["current", "moved"])
+def test_a_row_an_entry_took_out_of_the_list_is_not_finished_and_says_so(scene: Scene, current: bool) -> None:
+    """Its line stays in the file, and the hub knows from its last reading that the row is gone. Until it read
+    develop's files of now it enters the line, and the entry keeps the row gone."""
+    lists_now = {**files(red="pass", green="fail"), ENTRY: "e6d06af0,0,0,,,gone,red\n"}
+    scene.github.develop(lists_now)
+    scene.develop("red", "pass", "")
+    scene.connection.execute("UPDATE hub.core_list_row SET gone_at = %s WHERE entry = 'red'", (NOW,))
+    scene.reads()
+    if not current:
+        scene.github.develop({**lists_now, ENTRY.replace("e6d06af0", "00000000"): "00000000,0,0,,,new,other\n"})
+    scene.run(result("red", "pass", "pass"), result("green", "pass", "fail"))
+    assert scene.publish() == 1
+    held = scene.github.branch().files[TESTS]
+    assert held == f"{RUNS}{ran('red', OLD if current else AT, 'pass')}\n{ran('green', AT, 'pass')}\n"
+    merged = lists.parse(TEST, lists.texts(TEST, held, {ENTRY.rpartition("/")[2]: lists_now[ENTRY]}))
+    assert [row.entry for row in merged] == ["green"]
+    body = scene.body()
+    assert (f"| `red` | {text.GONE} |" in body, "**Not finished: 1**" in body) == (current, current)
+    assert f"- Test runs: {1 if current else 2} green, 0 red" in body
+
+
 @pytest.mark.parametrize("case", ["unreadable", "gone", "unsound"])
 def test_a_run_none_of_whose_lines_can_be_entered_has_nothing_to_propose(scene: Scene, case: str) -> None:
     """Each line of develop needs repair or is gone, or none the VM brought says what it measured."""
@@ -588,6 +610,7 @@ def test_a_value_of_production_enters_only_over_the_maximum_of_its_line(
         ("500,", "500,", "20.0", "pass", True),
         ("500,", "500,", "630.0", "fail", True),
         ("500,", "10,", "20.0", "fail", False),
+        ("500,", "1,x", "300.0", "fail", False),
         ("500,", "900,It waits.", "630.0", "pass", False),
         ("900,It waits.", "500,", "630.0", "fail", False),
         ("900,It waits.", "500,", "20.0", "pass", True),  # the verdict holds by both

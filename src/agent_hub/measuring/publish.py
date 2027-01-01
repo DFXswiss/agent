@@ -107,14 +107,18 @@ _DEVELOP = (
 )
 """The row of develop's list with its entries (ADR-3245), as the hub read it last (`_develop`)."""
 _CHANGES = (
-    f"SELECT r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds, r.run_id, m.created_at, c.blob_sha, {_HELD}"
+    "SELECT r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds, r.run_id, m.created_at, c.blob_sha,"
+    f" g.entry IS NOT NULL, {_HELD}"
     f" FROM hub.measuring_row r JOIN hub.measuring_run m ON m.id = r.run_id{_DEVELOP}"
-    " LEFT JOIN hub.core_list c ON c.repo_id = l.repo_id AND c.branch = l.branch AND c.list = l.list"
+    " LEFT JOIN hub.core_list_row g ON g.repo_id = m.repo_id AND g.branch = %s AND g.list = r.list"
+    " AND g.entry = r.entry AND g.gone_at IS NOT NULL"
+    " LEFT JOIN hub.core_list c ON c.repo_id = m.repo_id AND c.branch = %s AND c.list = r.list"
     " WHERE r.run_id = ANY(%s) AND r.was IS NOT NULL"
     " ORDER BY r.list, r.entry, m.created_at DESC, m.id DESC"
 )
-"""The changed lines of some runs with the rows of develop's lists and the mark of the files these are from. The reader
-writes both in one transaction (`lists.write`), so what one statement sees of them belongs together."""
+"""The changed lines of some runs with the rows of develop's lists, whether the row left its list there (the hub keeps
+such a row with `gone_at`), and the mark of the files these are from. The reader writes all of it
+in one transaction (`lists.write`), so what one statement sees of them belongs together."""
 _CARRIED = (
     f"SELECT r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds, m.created_at,"
     f" CASE WHEN p.state IS DISTINCT FROM 'merged' THEN m.number END, {_HELD}"
@@ -402,29 +406,33 @@ def changes(
     rows of those an earlier run brought, and by its list the ignores `sound` judged the lines by: the writer holds the
     line it enters against the same ones (`rows.carry`)."""
     of_pull = connection.execute(_OF_PULL, (run.org_id, run.repo_id, number, run.id, RUNS - 1)).fetchall()
-    rows = connection.execute(_CHANGES, (run.repo_id, BASE, [run.id, *(row[0] for row in of_pull)])).fetchall()
+    runs = [run.id, *(row[0] for row in of_pull)]
+    rows = connection.execute(_CHANGES, (run.repo_id, BASE, BASE, BASE, runs)).fetchall()
     paths = {spec.list: spec.path for spec in lists.specs(run.full_name, (BASE,))}
     found: dict[str, list[store.Change]] = {}
     taken: set[Entry] = set()
     earlier: set[Entry] = set()
     marks: dict[str, str | None] = {}
     until: dict[str, dict[str, datetime]] = {}
+    left: dict[str, set[str]] = {}
     # of each row the newest first
-    for name, entry, was, becomes, verdict, milliseconds, run_id, begun, mark, *held in rows:
+    for name, entry, was, becomes, verdict, milliseconds, run_id, begun, mark, gone, *held in rows:
         change = store.Change(name, entry, was, becomes)
         row = (change.list, change.entry)
         develop = _develop(entry, held)
-        if develop is not None:
-            marks[name] = mark
-            if develop.ignored_until is not None:
-                until.setdefault(name, {})[entry] = develop.ignored_until
+        marks[name] = mark
+        if gone:
+            left.setdefault(name, set()).add(entry)
+        if develop is not None and develop.ignored_until is not None:
+            until.setdefault(name, {})[entry] = develop.ignored_until
         if row not in taken and sound(change, verdict, milliseconds, develop, begun):
             taken.add(row)
             judged = _judged(change, verdict, milliseconds, begun, develop)
             found.setdefault(paths[change.list], []).append(_without_ended(judged, develop))
             if run_id != run.id:
                 earlier.add(row)
-    return found, earlier, {name: Ignored(mark, until.get(name, {})) for name, mark in marks.items()}
+    known = {name: Ignored(mark, until.get(name, {}), frozenset(left.get(name, ()))) for name, mark in marks.items()}
+    return found, earlier, known
 
 
 def carried(

@@ -6,7 +6,8 @@ renewed there and keeps its line, so the commit never takes back a result of dev
 A line that differs in anything else, as after new columns of the list, gets the new values of the run alone (`_onto`).
 In a list with entries beside it (ADR-3245) the file may have no line for a row because only an entry names it. Such a
 row comes with one that never ran as it was, and gets its line at its place. If develop removed the row meanwhile, an
-entry says so and keeps it gone. A list without entries has a line for every row, so there the row has left the list.
+entry says so and keeps it gone, whatever line the file has; the hub knows it from its last reading (`Ignored`).
+A list without entries has a line for every row, so there the row has left the list.
 A row that left it is named as such and not as a newer one (`Carried.gone`).
 A line of develop that is not one readable record may be the line of any row whose name stands in it. Such a row gets no
 second one, and it is no newer one either: somebody has to repair the line (`Carried.unreadable`). Below a header that
@@ -26,7 +27,7 @@ The lines are content of the repository's scripts, taken over as they are.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
@@ -46,10 +47,12 @@ _APART = re.compile(r'[\s"\x00-\x1f\x7f-\x9f]+')
 @dataclass(frozen=True)
 class Ignored:
     """The ends of the ignores the rows of a list of develop have with its entries, by the row's name, as the hub read
-    the files with this mark (`lists.mark`). A row without one, or with one nobody can read, is not in it."""
+    the files with this mark (`lists.mark`). A row without one, or with one nobody can read, is not in it. `left` are
+    the rows that are no longer in the list by these files."""
 
     mark: str | None
     until: Mapping[str, datetime]
+    left: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -69,10 +72,16 @@ class Carried:
 
 
 def carry(
-    text: str, changes: Iterable[Change], *, entries: bool, ignored: Mapping[str, datetime] | None = None
+    text: str,
+    changes: Iterable[Change],
+    *,
+    entries: bool,
+    ignored: Mapping[str, datetime] | None = None,
+    left: Collection[str] = (),
 ) -> Carried:
     """The list with the changes; `entries`: whether it has entries beside it (module docstring), and `ignored` the ends
-    of the ignores its rows have with them (`Ignored.until`), None where the hub does not know them."""
+    of the ignores its rows have with them (`Ignored.until`), None where the hub does not know them. `left` are the rows
+    an entry took out of the list (`Ignored.left`)."""
     lines = text.split("\n")
     plain = _plain(lines)
     places = {line: at for at, line in enumerate(plain) if at}  # the header is no row
@@ -88,6 +97,8 @@ def carry(
         until = (ignored or {}).get(change.entry) if entries else _until(change.list, held)
         if header is None or (at is None and change.entry not in named and _in(odd, change.entry)):
             unreadable.append(change)
+        elif entries and change.entry in left:
+            gone.append(change)
         elif at is None and change.entry in named:
             newer.append(change.entry)
         elif at is None and not (entries and _never(change.was)):

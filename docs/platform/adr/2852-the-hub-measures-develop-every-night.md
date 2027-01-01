@@ -84,6 +84,7 @@ Amended on 2027-01-01 ([#5257](https://github.com/DFXswiss/agent/pull/5257)): th
    A row without a readable line there stays out, is named as not finished with the reason that the line needs repair, and is not counted as entered: nobody renewed it, so it is not named as newer on develop.
    Below a header that is none the hub knows for the list, by its columns and their order, nothing can be compared: no line is entered, and every row of the run there is named in the same way, none as newer on develop or as gone.
    A row that left the list on develop while the run went on does not come back; it is named as not finished with this reason, not as newer on develop.
+   In a list with entries an entry takes the row out and its line stays in the file, so the hub knows it from its last reading of the list; until it has read develop's files of now, the line enters, and the entry keeps the row gone.
    The end of a line, LF or CRLF, is no part of it and makes neither a line nor a header unreadable; a list keeps the line ends it has.
    A line that says more, or has more columns than the header on develop, stays out, and its row is named as not finished and not counted as entered.
    A line is exactly one readable record without a line break or another control character; the hub keeps no other one.
