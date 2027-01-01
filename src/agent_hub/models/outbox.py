@@ -332,6 +332,8 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
         before,
     )
     made = limits.observe(item.connection, seen, item.now)
+    if limits.BLOCKED in made:
+        pending.announce(item.effects)  # also when no live session is on the access any more
     if key is None:
         return
     limited = bool(set(made) - {limits.DEFERRED})
@@ -383,6 +385,7 @@ def usage_item(item: ItemContext, body: UsageBody) -> None:
         item.push.took_shared_row()  # the limit of an access, and the pending decisions below
         _again(item, access.OBSERVATION, limits.sessions_on(item.connection, [key]))
         _serve(item, [key], trigger=access.OBSERVATION)
+        pending.announce(item.effects)  # also when neither left a row: the end of the block is a change by itself
 
 
 def dfx_key_state(item: ItemContext, body: DfxKeyStateBody) -> None:

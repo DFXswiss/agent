@@ -928,6 +928,8 @@ host_release: operations | user_id:uuid wg_id:uuid org_id:uuid enabled:flag set_
 host_request: operations | operation_id:uuid attempt:number type:code org_id:uuid wg_id:uuid task_id:uuid
   session_id:uuid device_id:uuid owner_id:uuid agent_id:uuid state:code outcome:code sealed:json@ciphertext
   created_at:time take_by:time taken_at:time finished_at:time
+ops_item: metrics | key:code kind:code ref:code name:host state:code colour:code value:json measured_at:time
+  stale_at:time changed_at:time rank:number
 hub_start: metrics | id:uuid kind:code at:time version:code commit_sha:code clean:flag oom_kill:number
 hub_wait: metrics | slot:number minute:time kind:code subject:code holder:clear holder_state:clear place:clear
   samples:number waiting:number waited_seconds:number held_seconds:number seen_at:time
