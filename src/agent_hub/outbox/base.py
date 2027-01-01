@@ -80,8 +80,8 @@ class AuditFirst(Exception):
 
 class SavepointsFirst(Exception):
     """A part that runs its items without a savepoint each (`PushContext.bare`) met an item that is refused for its
-    content and may have written: what it wrote before its refusal cannot be undone alone. The caller rolls the part back
-    and runs it again with a savepoint per item (`process(..., bare=False)`), which rejects exactly that item. An item
+    content and may have written: what it wrote before its refusal cannot be undone alone. The caller rolls the part
+    back and runs it again with a savepoint per item (`process(..., bare=False)`), which rejects exactly that item. An item
     that only read is refused in its place instead (`agent_hub.outbox.process`, rule 3)."""
 
 
