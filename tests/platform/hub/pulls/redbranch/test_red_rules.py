@@ -257,11 +257,32 @@ def test_an_unknown_list_closes_no_open_cause_of_the_rows() -> None:
     # the hub read the list and no row of it fails
     assert said(judge(*early, rule=RULE, held=[held], known=KNOWN)) == []
     assert judge(*early, rule=RULE, held=[held], known=KNOWN) == Verdict(ago(25))
-    # the check of the list passed since
+    # the check of the list passed on a head that came since
     late = (status("heavy results", minutes=15), status("times", minutes=25))
-    assert judge(*late, rule=RULE, held=[held]) == Verdict(ago(15))
+    assert judge(*late, rule=RULE, held=[held], seen_at=ago(18)) == Verdict(ago(15))
+    # on a head from before the row expired it may have judged the rows before that
+    assert judge(*late, rule=RULE, held=[held]) == Verdict(ago(20), kept=(held,))
     # the check of the other list says nothing about this one
-    assert judge(run("types"), status("heavy results"), rule=RULE, held=[held]) == Verdict(ago(10))
+    alone = (run("types"), status("heavy results"))
+    assert judge(*alone, rule=RULE, held=[held], seen_at=ago(18)) == Verdict(ago(10))
+
+
+@pytest.mark.parametrize("seen", [30, 12, 8, 1])
+@pytest.mark.parametrize("passed", [30, 12, 8, 1])
+def test_a_row_that_expired_opens_a_cause_exactly_where_it_keeps_one_open(seen: float, passed: float) -> None:
+    """One boundary for both: else the cause of a row that expired between the first look at the head and the result of
+    its check ends and begins anew at every look."""
+    row = Entry("test-results", "repository/contracts", ago(10))
+    checks = (status("heavy results", minutes=passed), status("times", minutes=passed))
+    facts: dict[str, Any] = {"rule": RULE, "entries": [row], "known": KNOWN, "seen_at": ago(seen)}
+    first = judge(*checks, **facts)
+    assert first is not None
+    opened = bool(first.causes)
+    assert opened == (min(ago(seen), ago(passed)) < ago(10))
+    held = Held("rows", "row_expired", ago(10), (row,))
+    again = judge(*checks, **facts, held=[held])
+    assert again is not None
+    assert (bool(again.causes), "rows" in again.on, again.kept) == (opened, opened, ())
 
 
 def test_a_failed_check_of_a_list_is_over_only_once_it_passed() -> None:
