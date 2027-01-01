@@ -91,10 +91,10 @@ FATAL = "sync_fatal"
 ASKED = "outbox_asked"
 """The `sync_state` key with the combined item the push loop asks the hub for, `<origin_seq> <word>` (`asked`)."""
 MET, SUSPECTED, UNMET = "first", "check", "back"
-"""The words behind the number: the item met a conflict, one of several items did and it may be this one, or it met none.
-The version before stored its question there: gone back to, it reads `first` as a conflict that is open, after `check` it
-takes a conflict of the first part as the proof that the hub has the combined item, and after `back` it takes `replayed`
-as the acknowledgement."""
+"""The words behind the number: the item met a conflict, one of several items did and it may be this one, or it met
+none. The version before stored its question there: gone back to, it reads `first` as a conflict that is open, after
+`check` it takes a conflict of the first part as the proof that the hub has the combined item, and after `back` it takes
+`replayed` as the acknowledgement."""
 NARROWED = "outbox_narrowed"
 """The `sync_state` key with the last number of a push of several items that met a conflict, until the push loop knows
 which item it was (`narrowed`)."""

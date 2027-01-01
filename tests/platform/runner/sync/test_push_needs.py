@@ -478,7 +478,9 @@ def test_a_failure_of_the_store_leaves_no_item_uncharged_and_none_charged_twice(
         async with harness.env() as env:
             charged = book(env)
             items = [await behind_two_lost(env)]
-            for _ in range(behind):
+            if name == "narrowed":
+                await env.enqueue("metrics", METRICS)  # as the hub has it, so nothing meets another conflict
+            elif behind:
                 items.append(combined_runtime(session_id=uuid()))
                 await env.enqueue("runtime", items[-1])
             prune_at_a_conflict(env)
