@@ -64,6 +64,13 @@ BACKUP_COLOURS = {backup.OK: GREEN, backup.DEGRADED: YELLOW, backup.STALE: RED, 
 SUBSCRIPTION_COLOURS = {subscriptions.OK: GREEN, subscriptions.WAITING: YELLOW}
 
 
+CONNECTED_SQL = (
+    "SELECT device_id::text, connected_at FROM hub.device_presence"
+    " WHERE device_id = ANY(%s::uuid[]) AND disconnected_at IS NULL"
+)
+"""Since when each of these devices has a connection that has not ended (`Item.connected_at`)."""
+
+
 def not_measured(kind: str) -> Item:
     """The item of a source the hub is not configured for."""
     return Item(kind, kind, NOT_MEASURED, GREY)
@@ -89,6 +96,7 @@ def device_items(connection: Connection, now: datetime, online_seconds: int) -> 
     hidden = fleet.central_hosts(connection)
     keys = [row[0] for row in connection.execute(fleet.DEVICE_KEYS_SQL, (hidden, fleet.DEVICES_MAX)).fetchall()]
     rows = fleet.device_rows(connection, now, online_seconds, keys)
+    connected = dict(connection.execute(CONNECTED_SQL, (keys,)).fetchall())
     items = []
     for row, number in zip(rows, fleet.name_numbers(rows), strict=True):
         state = row["status"]["state"]
@@ -109,6 +117,7 @@ def device_items(connection: Connection, now: datetime, online_seconds: int) -> 
                 value=value,
                 measured_at=now,
                 stale_at=now + timedelta(seconds=FRESH_SECONDS),
+                connected_at=connected.get(row["device_id"]),
             )
         )
     return items

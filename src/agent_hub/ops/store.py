@@ -54,6 +54,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.platform.fleet import ADMIN_ROLES
+from agent_hub.platform.fleet_state import OFFLINE
 from agent_hub.stream.publish import Audience, publish
 
 Connection = psycopg.Connection[Any]
@@ -96,6 +97,9 @@ class Item:
     stale_at: datetime | None = None
     outside: bool = False
     """Found outside the writer's turn: a newer stored measurement that still holds stays."""
+    connected_at: datetime | None = None
+    """Of a device: since when its connection runs that no event has ended yet, whatever its heartbeats say; None without
+    one. It is not stored and only tells what the clock alone did (`Written.clocked`)."""
 
     def __post_init__(self) -> None:
         if self.colour not in COLOURS:
@@ -140,11 +144,13 @@ SEARCH_SQL = (
     " AND (strpos(lower(name), lower(%(text)s::text)) > 0"
     " OR strpos(lower(value ->> 'device_name'), lower(%(text)s::text)) > 0"
     " OR (kind = 'alert' AND EXISTS (SELECT 1 FROM jsonb_each_text(value -> 'labels') l"
-    " WHERE l.key <> 'device' AND strpos(lower(l.value), lower(%(text)s::text)) > 0))"
+    " WHERE l.key NOT IN ('device', 'scope', 'statement') AND strpos(lower(l.value), lower(%(text)s::text)) > 0))"
     " OR kind = ANY(%(kinds)s::text[]) OR state = ANY(%(states)s::text[])"
     " OR (kind = 'alert' AND ref = ANY(%(rules)s::text[])))"
 )
-"""The condition of `Search`. The label `device` holds an ID, which no page shows: its name stands beside it."""
+"""The condition of `Search`. It leaves out the labels the page does not show (`SILENT` of
+`web/src/ui/screens/platform-alerts/words.ts`): the ID of a device, whose name stands beside it, that of a statement,
+and that a rule is about the platform as a whole."""
 
 
 @dataclass(frozen=True)
@@ -159,6 +165,8 @@ class Written:
     measurement, and never an item that only has its colour again after its row had ended."""
     kept: frozenset[str] = frozenset()
     """The keys of the items that were left out because a newer stored measurement still holds (`Item.outside`)."""
+    clocked: frozenset[str] = frozenset()
+    """The keys of `moved` whose change the clock alone made, so no event can tell it (`_clocked`)."""
 
 
 @contextmanager
@@ -257,6 +265,15 @@ def _moved(
     return (*(item for item in items if changed(item)), *left)
 
 
+def _clocked(row: tuple[Any, ...] | None, item: Item) -> bool:
+    """Whether a device became offline, or is no longer, while one connection lasted: its heartbeats are late, and the
+    clock says so before the connection ends with its event (`agent_hub.stream.presence.expire`). A late heartbeat then
+    takes it back without one. The connection was there already when the stored `row` was measured offline."""
+    if row is None or item.connected_at is None or (row[3] == OFFLINE) == (item.state == OFFLINE):
+        return False
+    return item.state == OFFLINE or (row[7] is not None and item.connected_at <= row[7])
+
+
 def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns: Collection[str]) -> Written:
     """Store the items of a writer that owns the kinds `owns` (module docstring), inside the caller's `turn`."""
     if SUMMARY in owns or any(item.kind not in owns for item in items):
@@ -269,6 +286,7 @@ def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns:
     given = {item.key: item for item in items}
     gone = [key for key, row in stored.items() if row[0] in owns and key not in given and key not in kept]
     moved = _moved(stored, items, gone, now)
+    clocked = frozenset(item.key for item in moved if _clocked(stored.get(item.key), item))
     others = {key: row for key, row in stored.items() if key not in given and key not in gone}
     expired = [key for key, row in others.items() if row[4] != GREY and not _current(row, now)]
     puts = [item for item in items if not _lasts(stored.get(item.key), item, now)]
@@ -296,7 +314,7 @@ def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns:
         _put(connection, puts, now)
     changed = bool(gone or expired or puts)
     people = [row[0] for row in connection.execute(PEOPLE_SQL, (list(ADMIN_ROLES),)).fetchall()] if changed else []
-    return Written(changed, tuple(people), min(ends, default=None), moved, kept)
+    return Written(changed, tuple(people), min(ends, default=None), moved, kept, clocked)
 
 
 def state_of(connection: Connection, key: str) -> str | None:

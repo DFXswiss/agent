@@ -1771,6 +1771,7 @@ The timed pass of the three woken jobs is the safety net of these events.
 A change it finds that no event told is stored and logged as a defect of the event path, with the job and the key of the item (`agent_hub.ops.watch`).
 It is judged when the next pass begins, so an event that was still on its way counts.
 What no event can tell is left out: the sampled data volume, the version of the hub, a renewed measurement and a state the clock alone brings.
+A device whose heartbeats were late for a while within one connection is such a case: the event is the end of the connection.
 
 How many frames a person gets follows from that:
 

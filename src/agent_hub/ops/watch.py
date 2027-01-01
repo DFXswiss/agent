@@ -13,8 +13,9 @@ would learn of it.
   change that was told, and may miss one.
 - Nothing is judged of the first pass of a process, of one an event woke, and of the one after such a pass that failed.
 - What no event can tell is left out: the kinds a job only samples (`sampled`), a renewed measurement, also one after a
-  row had ended (`agent_hub.ops.store.Written.moved`), and a state that says itself that data is missing or has ended
-  (`PASSED`), which the clock alone brings.
+  row had ended (`agent_hub.ops.store.Written.moved`), a state that says itself that data is missing or has ended
+  (`PASSED`), which the clock alone brings, and a device whose heartbeats were late for a while within one connection
+  (`Written.clocked`): its event is the end of the connection.
 
 The counts are those of this process. While two hub processes overlap in a rollout, a change whose event reached the
 other one may be logged here when this one's timed pass stores it first."""
@@ -74,4 +75,4 @@ class Watch:
         self._owed = False
         if self._timed:
             found = (item for item in written.moved if item.kind not in self.sampled and item.state not in PASSED)
-            self._late = tuple(item.key for item in found)
+            self._late = tuple(item.key for item in found if item.key not in written.clocked)

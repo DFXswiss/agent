@@ -303,7 +303,12 @@ def test_a_search_selects_among_all_items_before_the_limit(hub: HubHarness) -> N
     items = [item(f"bad-{n}", RED, now) for n in range(5)] + [item("needle", GREEN, now, name="Device-Needle")]
     items += [
         item("x", YELLOW, now, kind="alert", ref="rule-a", state="firing", name="A rule", value=value)
-        for value in [{"labels": {"route": "/v1/Needle", "device": "id-9"}, "device_name": "host-7"}]
+        for value in [
+            {
+                "labels": {"route": "/v1/Needle", "device": "id-9", "scope": "platform", "statement": "text-4"},
+                "device_name": "host-7",
+            }
+        ]
     ]
     write(hub, items, owns={PROBE, "alert"})
 
@@ -313,7 +318,8 @@ def test_a_search_selects_among_all_items_before_the_limit(hub: HubHarness) -> N
     assert "needle" not in [row["key"] for row in read(hub, limit=2)["items"]]
     assert keys("NEEDLE") == ["x", "needle"]  # the name and the label of an alert, whatever the case
     assert keys("host-7") == ["x"]
-    assert keys("id-9") == []  # no page shows the ID
+    for hidden in ("id-9", "platform", "text-4"):  # the labels the page does not show
+        assert keys(hidden) == [], hidden
     assert keys("no%thing_") == []  # no pattern
     assert keys("nothing", kinds=["alert"]) == ["x"]
     assert keys("nothing", states=["firing"]) == ["x"]

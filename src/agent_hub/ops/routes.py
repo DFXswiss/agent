@@ -57,11 +57,12 @@ class SearchBody(Strict):
 async def _read(
     context: HubContext, principal: Principal, order: str, limit: int, search: store.Search | None = None
 ) -> dict[str, Any]:
-    user, now = cast(UUID, principal.principal_id), context.clock()
+    user = cast(UUID, principal.principal_id)
 
     def work(connection: store.Connection) -> dict[str, Any]:
-        require_admin(connection, user)
-        return store.read(connection, now, order=order, limit=limit, search=search)
+        require_admin(connection, user)  # the first statement takes the snapshot
+        # not before it: a pass that committed while the request waited would be dated after the answer, so all grey
+        return store.read(connection, context.clock(), order=order, limit=limit, search=search)
 
     return await asyncio.to_thread(snapshot.read, context.pool, work)
 

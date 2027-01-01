@@ -334,6 +334,37 @@ def test_time_and_samples_are_no_lost_event(
     assert lost(caplog) == []
 
 
+def test_late_heartbeats_within_one_connection_are_no_lost_event(
+    watch: Watch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The clock calls the device offline before its connection ends, and a late heartbeat takes that back: neither has
+    an event. The end of a connection and a new one have, so each of them that no event told is still logged."""
+    context, key = context_of(watch.hub), f"device:{watch.own.id}"
+
+    def passes(number: int) -> list[str]:
+        for _ in range(number):
+            jobs.collect_items(context)
+        return lost(caplog)
+
+    assert passes(2) == []
+    watch.hub.clock.advance(context.config.device_online_seconds + 1)
+    assert passes(1) == []
+    assert colours(watch.hub)[key] == RED
+    watch.desk.execute("UPDATE hub.device_presence SET last_heartbeat_at = %s", watch.now())
+    assert passes(1) == []
+    assert colours(watch.hub)[key] != RED
+    assert passes(1) == []
+    watch.desk.offline(watch.own)
+    assert passes(2) == [key]
+    watch.desk.execute(
+        "UPDATE hub.device_presence SET disconnected_at = NULL, connected_at = %s, last_heartbeat_at = %s"
+        " WHERE device_id = %s",
+        *[watch.hub.clock.advance(1)] * 2,
+        watch.own.id,
+    )
+    assert passes(2) == [key]
+
+
 def test_every_result_of_a_source_wakes_the_job_also_without_a_reader(
     watch: Watch, woken: list[tuple[str, float]]
 ) -> None:
