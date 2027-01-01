@@ -130,7 +130,7 @@ class Step:
     """One step: a projected delivery with its `seq`, the outcome it was counted by and the name (`hub.gh_count`); a
     delivery of a rebuild's replay has the outcome `replayed` (not counted); a step of the rebuild's start or clearing
     has `seq` 0, the outcome `rebuild` and the name `start`, the table it cleared or `cleared`. `pulls` are the pull
-    requests it wrote a first row of (`store.Applied.pulls`)."""
+    requests it wrote a first row of or a merge with its commit (`store.Applied.pulls`)."""
 
     seq: int
     outcome: str
@@ -315,7 +315,8 @@ def project_one(
 def drain(context: Any, limit: int = PASS_LIMIT, clock: Callable[[], datetime] | None = None) -> int:
     """One pass (module docstring): the deliveries it projected. Whose a pull request without a task is rests on the
     author the mirror names, so what its page shows is stored anew after the commit of its first row, and that of every
-    open one after a rebuild cleared tables (`agent_hub.automerge.asked`)."""
+    open one after a rebuild cleared tables (`agent_hub.automerge.asked`). The commit of a merge is told the same way:
+    a merge request may wait for it."""
     now_of = clock or context.clock
     checks_on = context.config.features.enabled(GITHUB_MIRROR_CHECKS_MODEL)
     # ADR-2294: the comments' reviews read as the hub's reader of pull requests reads them (`facts._review`)

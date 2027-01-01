@@ -23,6 +23,7 @@ from agent_hub.notices import model_wake as notices
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.notifications import rules
 from agent_hub.notifications import signals as notification_signals
+from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions import model_wake, prompts
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.stream.publish import MemoryPublisher
@@ -173,7 +174,12 @@ def test_at_the_bound_the_stop_is_named_for_a_person(situation: Situation, reaso
     situation.hub.clock.advance(60)
     attention_jobs.recheck(situation.hub.app.state.hub)
     assert situation.kind(task) == ("needs_decision", "model_refused")
-    assert situation.desk.rows("SELECT state_reason FROM hub.task WHERE id = %s", task) == [(reason,)]
+    # the step that names the stop for a person ends the wait whose time passed as well: the task rests with the class
+    # of its stop at once, and the comparison finds nothing left to correct (ADR-4759)
+    found = situation.desk.rows("SELECT state, state_reason, waits FROM hub.task WHERE id = %s", task)
+    assert found == [("idle", reason, [])]
+    assert operation_jobs.settle_lagging(situation.hub.app.state.hub) == 0
+    assert situation.kind(task) == ("needs_decision", "model_refused")
     assert audit_rows(situation.desk, model_wake.AUDIT)[-1][3]["step"] == "exhausted"
     assert _notices(situation) == []
 

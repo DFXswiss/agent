@@ -769,7 +769,8 @@ A second gap kept rows for longer: the health probe reads running VMs only, so a
    The hub lists the child `stopped` to the parent's device, which sends the parent a `subagent.finished` notice of its own for this end, without waking it.
    That device cannot tell this end from another end of a `suspended` child its parent did not ask for, so each of them gets such a notice.
    `get_subagent_result` answers `stopped` with the last result, and a later instruction is refused `not_found`.
-   After a restart of the parent's runner between the end and its notice, the notice repeats the ID of the last turn's; the result reads the same.
+   After a restart of the parent's runner between the end and its notice, the notice still has an ID of its own once the notice of the last turn is stored for the parent; only when that one was never stored does it repeat the ID of the last turn's.
+   The ID an end is first told with is kept in the child's row (`remote_child.end_ping`) and repeated by every later notice of that end, and a stop the parent asked for (`remote_child.stop_asked`) is never told as a release; the result reads the same.
 6. **The bound.**
    The hold ends with the next device state after the hub's decision (30 s) plus one pass of task `vm-pool` (60 s).
    The clean-up removes the golden once two of its passes (10 min apart) found it unused.

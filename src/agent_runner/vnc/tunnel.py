@@ -109,6 +109,12 @@ Connect = Callable[[str, Mapping[str, str]], AbstractAsyncContextManager[Any]]
 `agent_platform.wsclient`)."""
 
 
+class Reader(Protocol):
+    """The local side's reading end (`asyncio.StreamReader`)."""
+
+    def read(self, size: int, /) -> Awaitable[bytes]: ...
+
+
 class Writer(Protocol):
     """The local side's writing end (`asyncio.StreamWriter`)."""
 
@@ -120,7 +126,7 @@ class Writer(Protocol):
 LOCAL_ERRORS = (OSError, asyncio.IncompleteReadError)
 
 
-async def _outbound(reader: asyncio.StreamReader, socket: Socket, tunnel: Tunnel) -> str:
+async def _outbound(reader: Reader, socket: Socket, tunnel: Tunnel) -> str:
     while True:
         try:
             chunk = await reader.read(CHUNK)
@@ -147,9 +153,7 @@ async def _inbound(writer: Writer, socket: Socket, tunnel: Tunnel, idle: float |
             return "local_closed"
 
 
-async def splice(
-    reader: asyncio.StreamReader, writer: Writer, socket: Socket, tunnel: Tunnel, *, idle: float | None = None
-) -> str:
+async def splice(reader: Reader, writer: Writer, socket: Socket, tunnel: Tunnel, *, idle: float | None = None) -> str:
     """Copy both ways until one side ends; why it ended: `local_closed`, `peer_closed`, `idle` or `socket_closed`
     (`TunnelBroken` for a record that does not open)."""
     tasks = [

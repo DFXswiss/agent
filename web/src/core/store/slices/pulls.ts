@@ -23,11 +23,15 @@
 //   hub's pass over the bound arrives (`frames`); a kept state newer than a device answer wins over it (`supersede`).
 //   An end (`merged`, `closed`) it brings after the row was loaded is marked `live` until the hub's next row of the link
 //   replaces it. The frame leaves before the hub stored what it says, and it may arrive late: a row of a list always
-//   replaces it, what the hub stores after that row arrives by the next frame, and a frame of a kept state older than
-//   the one the link holds (`checked_at`) is dropped, so a late one never takes back what a newer one or a row said.
+//   replaces it, what the hub stores after that row is followed by a frame `pr_links` and read again (below), and a
+//   frame of a kept state older than the one the link holds (`checked_at`) is dropped, so a late one never takes back
+//   what a newer one or a row said.
 // - the live frame `pr_links` (contracts/changes/PULLS-LINKS-FRAME.md) says that the lists and figures of a workgroup
 //   answer something else than before, a row's kept state or `untold` included: `changes` counts them per workgroup,
-//   and the lists on the screen are read again for each (`core/pulls/queries.ts`).
+//   and the lists on the screen are read again for each (`core/pulls/queries.ts`). Of the kept state and of `untold`
+//   only what they say counts. A commit that stores only a newer time of the same facts sends none: `checked_at`,
+//   `told_at` and `text` of the watch, `since` of `untold`, and the times, the points left and GitHub's message of its
+//   `read`. A row read before such a commit keeps its older time until the list is read again for another reason.
 //
 // The action functions and selectors live in `core/pulls/state.ts`: slices load with the first screen, the pull-request
 // code only when it is shown (06-web.md section 12.2).

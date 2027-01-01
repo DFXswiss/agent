@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -47,6 +47,8 @@ from agent_hub.orgs.logs import member_orgs_at_head_read
 from agent_hub.registry import DEVICE_STATE_SECTIONS, RegistryError, discover
 
 Connection = psycopg.Connection[Any]
+After = Callable[[Connection], None]
+"""A write that follows a read of the state (`StateRequest.after`)."""
 OMIT: Any = object()
 """The value of an optional field that is left out of the answer."""
 SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
@@ -154,6 +156,10 @@ class StateRequest:
     (`keys.resolve_device`), so a section needs no statement for it; None where the caller did not pass it."""
     named: frozenset[str] | None = None
     """The abilities the request itself names (`agent_hub.device.features.renewal_abilities`)."""
+    after: list[After] = field(default_factory=list)
+    """What a section has to store because of this read: the route runs it after the read, in a transaction of its own
+    (`agent_hub.device.routes`). In the repeatable-read one a row that another read of the device wrote meanwhile would
+    fail the whole request."""
 
     def device(self) -> device_row.DeviceRow | None:
         """The requesting device's row: the one `active_state` read once and keeps for the request
@@ -262,19 +268,29 @@ def active_state(
     *,
     device_kind: str | None,
     named: frozenset[str] | None = None,
+    after: list[After] | None = None,
 ) -> dict[str, Any]:
     """The desired state of an active device (module docstring); `device_kind` is the kind its key names (None for a
     key without one), required, so no caller leaves a section such as `guest_links` without it; `named` are the
-    abilities the request names (`StateRequest.named`). The device's own row is read once and kept for every section
-    (`agent_hub.device.row`: about twelve probes of it per request before, #2290), and so is what several sections read
-    alike (`agent_hub.db.kept`). The transaction is a repeatable-read one without JIT compilation
+    abilities the request names (`StateRequest.named`); the writes that have to follow the read are added to `after`
+    (`StateRequest.after`), and a caller that gives none only reads. The device's own row is read once and kept for
+    every section (`agent_hub.device.row`: about twelve probes of it per request before, #2290), and so is what several
+    sections read alike (`agent_hub.db.kept`). The transaction is a repeatable-read one without JIT compilation
     (`agent_hub.device.routes.STATE_SNAPSHOT`). A device without work waits for the database twice: for its row,
     organizations and stream position, then for what the areas read for every device."""
     with kept.snapshot(connection):
         first = [device_row.row_read(device), member_orgs_at_head_read(str(device)), last_origin_seq_read(device)]
         kept.foresee(connection, (), first)
         with device_row.kept(device_row.read(connection, device)):
-            return _active_state(connection, device, config, now, device_kind=device_kind, named=named)
+            return _active_state(
+                connection,
+                device,
+                config,
+                now,
+                device_kind=device_kind,
+                named=named,
+                after=[] if after is None else after,
+            )
 
 
 def _active_state(
@@ -285,6 +301,7 @@ def _active_state(
     *,
     device_kind: str | None,
     named: frozenset[str] | None,
+    after: list[After],
 ) -> dict[str, Any]:
     view = device_view_read(connection, device, config.platform_root_key)
     answer: dict[str, Any] = {
@@ -306,6 +323,7 @@ def _active_state(
         config=config,
         device_kind=device_kind,
         named=named,
+        after=after,
     )
     areas = sections()
     kept.foresee(

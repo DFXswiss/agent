@@ -100,6 +100,7 @@ What exists and what this concept builds on:
   Outside the core repositories an `off` of any link holds the pull request in the same way (`agent_hub.merging.requests.OUTSIDE_OFF`, #4723).
   [Pull request records](../pull-request-records.md#the-hub-acts-outside-the-core-repositories) say how its links are found and which `off` a person's `inherit` takes back there.
   The setting row keeps its link's core pull request (`repo_id`, `number`, migration `20261222193551_pr_link_auto_merge_pull`), kept current by the database at every new task link, so the check is one index probe of the pull request.
+  A link that only its watch row and its task tie to the pull request keeps none there; the check finds its setting through the watch row (index `pr_link_watch_pull`, migration `20270101174000_pr_link_watch_pull`), so its `off` and its conditions hold as well, and a person's `inherit` or `on` takes that `off` back.
 - **Workgroup switch:** a workgroup setting `auto_merge_enabled` stops every auto-merge of the workgroup at once; task
   and pull request settings stay as they are.
 - The setting is a record of the platform, not a GitHub label: anyone with triage rights sets a label, also the
@@ -413,6 +414,7 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    A report with an outcome, a Ready or a failed Ready of its own tells that first and hands the kept notice over at the report after it; a newer outcome of the hub replaces a kept notice of the same or a lower rank, and so does a newer outcome a report takes itself, so an old refusal is never told after a later merge.
    A closed task is told nothing: its kept notice keeps no link assigned.
    So a head refused because it was pushed over (`stale_head`) no longer holds the new finished head until a device reports.
+   Where the hub itself moved the head with its merge of the base, that end is no refusal: the attempt is `outdated`, and the task is told nothing ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, "No model turn").
    A refusal of the same facts still orders nothing again, and `MAX_REFUSALS` of one head stop the link, which stays stopped for that head until a person sets it again; a new head is decided anew (point 6).
    Since #4209 finding and order are two things.
    Finding: each statement of the sweep reads windows instead of all finished pull requests, the next `FINISHED_WINDOW_LIMIT` keys of its partial index after its cursor (`_FINISHED_AFTER`), whether they qualify or not, at most `WINDOWS_PER_SWEEP` per sweep, each call within 100 ms (ADR-1191).
@@ -640,6 +642,9 @@ Then the hub orders the merge at once, with the head and the method in the attem
 7. **Told and shown.**
    The link shows `merged` after the hub's merge, and every reason it waits for.
    The answer tells the task (`tell`): `merged` at its head, each refusal with its code, `stopped` after three refusals, and the reason that holds a head whose reviews are clean (a red check, the gate's red verdict, the migration status, a conflict, a review requesting changes, the text, the merge criteria, a protected path, no merge method).
+   While a check of the head still runs and none failed (`checks_running`, `red_checks` and `workflow_red` false), the gate holds the head, so `checks` and the gate's verdict are `failure` although nothing is red: neither is told then.
+   A required workflow that ended red counts as failed also without a red check of its own (`workflow_red`), and facts of a build that does not say so are told.
+   A check that fails is told at once, also while others run, and a head still held when nothing runs any more is told as well.
    The device writes that notice and hands it to the link's live session as a notice of the platform; this builds the notice that §10 point 8 listed as open.
 8. **Ready.**
    A finished pull request often stays a draft (#1195), and a draft is never merged, so its task was never told either.
@@ -1098,9 +1103,19 @@ A plain forward push voids nothing: it only adds ancestors.
 Nothing is derived from earlier rows, and only the clocks of the hub's processes are compared, with their allowed difference added ("The time source").
 Reads are ordered by when they began, not by when GitHub answered: a read of a repository that began before the read its row holds (`hub.core_repo.read_at`) writes neither the row nor its default branch, nor the read's error, and the reconciliation it belongs to does not end (`store.superseded`, ADR-4716 section 4; follow-up of #4731 and #4777).
 A read of a pull request that began before the hub handed a delivery of it over writes nothing, and the reader reads it again instead of counting it as reconciled (`store.Written.refused`): a reconciliation's read is queued again as `reconcile`, any other read as `pull_request`.
-A listed branch is not ordered by a time but by what the hub knew of it before it asked GitHub (`store.tips`: its head, the head of the newest delivered push and the chain of the pushes).
-When one of the three changed until the write - a delivered push, also a forced one back to an earlier head, or another read's head - and the answer names another head than the row or no branch, the row keeps its head: the branch is read again, the blob IDs of its lists that the same answer named are not kept, and the reconciliation is not marked (`store.BranchWritten.older`).
-A check of the head changes none of the three, only `hub.core_branch.read_at`, so continuous checks refuse no reconciliation, also after a push whose delivery is late or lost (Review 2 of #4838).
+A listed branch is not ordered by a time but by what the hub knew of it before it asked GitHub (`store.tips`: its head, the head of the newest delivered push, the chain of the pushes, how many pushes the hub took for it, `delivered_pushes`, and since when it is listed, `listed_at`).
+Of these the count alone shows a push to a listed branch that leaves the head and the chain as they were: a push forced back that was never delivered, then the delivered plain push forward to the kept head again, or a second delivery of the same push (follow-up of #4838).
+A listed branch that what the hub knew has no entry for was not listed at that moment and may have been listed again and pushed since, so it counts as changed; only a write that was given nothing the hub knew before (`known` None) compares nothing.
+A push to a branch while it is unlisted leaves no trace in its row, so one unlisted and listed again since counts as changed as well, by `listed_at`, and so does one that is unlisted when the answer is written, by `unlisted_at` (follow-up of #5265).
+The read of a pull request compares its base in the same way, with the time the base was unlisted (`store.Seen`), so its merge state is not written as current after a base was unlisted and listed again, or listed and unlisted again, while GitHub was asked (follow-up of #5195).
+While a hub of the version before the count runs beside this one (a rolling start), a push that leaves the head and the chain as they were is missed when that hub takes the delivery or writes the answer: the row then names the earlier head, as before the count (follow-up of #5025).
+It names the branch's head again with the first read of the branch that began after the last write of that hub and that nothing overtakes.
+A reconciliation that began before a write of that hub that changed the row is refused and not marked, so the next one follows (follow-up of #5195).
+Where that hub takes only such a push, it leaves the row as it was: a reconciliation that began before writes the earlier head and is marked, and the next one reads the branch as it is (follow-up of #5265).
+Nothing holds the older hub back: it stops with the start that replaces it, and a fence for that minute would need a rule in the database that outlives it.
+When one of the five changed until the write - a delivered push, also a forced one back to an earlier head, or another read's head -, or the branch is unlisted by then, and the answer names another head than the row or no branch, the row keeps its head.
+Then the branch is read again, the blob IDs of its lists that the same answer named are not kept, and the reconciliation is not marked (`store.BranchWritten.older`).
+A check of the head changes none of the five, only `hub.core_branch.read_at`, so continuous checks refuse no reconciliation, also after a push whose delivery is late or lost (Review 2 of #4838).
 An answer that names the stored head writes as before, its checks under their own order, and the row keeps the newer time.
 A read that began at the same time as the stored one still writes, so equal facts stay a write without a change.
 This leaves a gap (to-do 221): reads that began at the same time, or in processes whose clocks differ, are not ordered, and of two such reads the later write stands.
