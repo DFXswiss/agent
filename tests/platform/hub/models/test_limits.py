@@ -1514,6 +1514,8 @@ def test_a_block_of_an_own_subscription_ends_by_its_record_or_a_reading_never_by
     assert _observe(keys, session, "401") == ("ok", None)
     assert _held(keys, own) == [("blocked", None, None)]
     [(primary,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)
+    # the key names the owner, the block the record it was made for
+    assert keys.rows("SELECT identity FROM hub.access_limit WHERE access_key = %s", own) == [(primary,)]
     _answered(keys, session, keys.device, _wait(keys, 5))
     _answered(keys, session, keys.device, _wait(keys, 5), primary)
     assert _held(keys, own) == [("blocked", None, None)]
