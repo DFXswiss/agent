@@ -74,6 +74,8 @@ QUIET = frozenset(
         ("blocked", "pulls_unfinished"),
         # ADR-4581: a turn the model provider refused and nothing continues; before that reason existed the record
         # was `done/idle` or what a pull request lacks, and the supervision woke the task as it does now
+        ("needs_decision", "model_refused"),
+        # a record written before ADR-4759, until `attention.recheck` derived it again
         ("blocked", "model_refused"),
         # ADR-4681: each of them was `done/idle` before, and a wake is what such a task needs
         *RESTING,

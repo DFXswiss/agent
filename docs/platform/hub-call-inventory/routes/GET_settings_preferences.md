@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/settings/preferences` | anon | plain | open, section 5 |
+| GET | `/settings/preferences` | anon | plain | not measured |

@@ -46,35 +46,37 @@ answer the creation is the one write it was before.
 
 `existing` names only a pull request this session did not open (D-12, CI-02: the runner seals its link as adopted). An
 open pull request found for the same head and base counts as the session's own creation only when GitHub names the
-identity's own account as its author (`user.id` = the client's `account`) and GitHub's `created_at` lies inside the span
-of an operation of this session for the same repository, head and base that may have sent the `POST` without getting
-its answer, each end widened by `OWN_SKEW_S`:
+identity's own account as its author (`user.id` = the client's `account`) and the device kept a `POST` of this session
+for the same repository, head and base whose answer was lost and whose span, each end widened by
+`creations.OWN_SKEW_S`, holds GitHub's `created_at` (`operations.creations`, which keeps every `POST` before it leaves,
+`_send`). The `422` of a pull request that exists answers the attempt's own `POST`, which created nothing, and an
+attempt that failed before its `POST` sent none: neither counts.
 
-- this operation, once it may have sent its `POST` (a later attempt after a lost answer; the `422` of a pull request
-  that exists answers the attempt's own `POST`, which created nothing, so on the first attempt it counts as no
-  creation): from its `created_at` to now;
-- an earlier operation that ended without a pull-request number (failed, expired, or failed as `timeout` after a
-  restart): from its `created_at` to its `updated_at` (when it ended).
-
-A pull request of the same account opened outside every such span (hours after a failed operation, or before the
-session asked) is somebody else's and stays `existing`. So is one that another session of this device may have opened
-(follow-up of #4598; `_other_span`): the same account does not tell two sessions apart, so an operation of another
-session for the same repository, head and base that runs, or that ran and whose span holds GitHub's `created_at`, makes
-it `existing`, unless that operation's result excludes it (it found a pull request open already, or names another
-number or another ID). An operation that never ran, such as one the hub answered as a duplicate, opened nothing and does
-not count. CI counts only a result without `existing` (`ci/area.py`).
+A pull request of the same account opened outside every such span (hours after a lost answer, or before the session
+asked) is somebody else's and stays `existing`. So is one that another session of this device may have opened (follow-up
+of #4598): the same account does not tell two sessions apart. Such a find is undecided, which this device alone keeps
+(`undecided_by`, the rows of the other sessions' `POST`s): it becomes the session's creation once each of them is known
+to have opened nothing or another pull request. CI counts only a result without `existing` (`ci/area.py`).
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 from agent_runner.crypto.encoding import body_json
 from agent_runner.github import app, fork, hubpull, merge, mirror, ops, pull_page, pullbatch, pullquery
-from agent_runner.github.client import GitHubClient, GitHubError, ReadyRefused, TextRefused
+from agent_runner.github.client import (
+    GitHubClient,
+    GitHubError,
+    GitHubResponse,
+    ReadyRefused,
+    TextRefused,
+    refused_here,
+)
+from agent_runner.operations import creations
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import branch_valid
 from agent_runner.orgs.db import session
@@ -98,11 +100,6 @@ REREAD_DELAYS = (1.0, 2.0)
 """Seconds before the second and the third read of an open pull request whose `mergeable` is still null, for a caller
 that reads `read_pull` with `settled` (the conflict watch); `get_pull_request` reads once (module docstring)."""
 MERGEABLE_STATE_RE = re.compile(r"^[a-z_]{1,32}$")
-OWN_SKEW_S = 30.0
-"""How far GitHub's `created_at` of the session's own pull request may lie outside the span of the operation that sent
-its `POST` (module docstring): the clocks of GitHub and of this device differ, and GitHub keeps whole seconds. Not
-`sync.hints.MAX_SKEW_S` (5 s): that is the skew at which the runner logs `clock_skew` against the hub and goes on
-working, so a working device may well be further off; a bound too tight here turns a creation into an adoption."""
 
 
 def ref_of(value: object) -> dict[str, str]:
@@ -466,98 +463,99 @@ def _time(value: object) -> datetime | None:
     return found if found.tzinfo is not None else None
 
 
-async def _earlier_span(ctx: OperationContext, created: datetime) -> bool:
-    """An earlier operation of the session for the same repository, head and base ended without a pull-request number
-    and its span (`created_at` to `updated_at`, each end widened by `OWN_SKEW_S`) holds `created` (module
-    docstring)."""
-    session_id = getattr(ctx.operation, "session_id", None)
-    if session_id is None:
-        return False
-    params, skew = ctx.params, timedelta(seconds=OWN_SKEW_S)
-    async with session(ctx.context.pool) as conn:
-        cursor = await conn.execute(
-            "SELECT 1 FROM runner.operation WHERE session_id = %s AND id <> %s AND type = 'github.create_pull_request'"
-            " AND state NOT IN ('received', 'accepted', 'executing')"
-            " AND (result IS NULL OR jsonb_typeof(result->'number') IS DISTINCT FROM 'number')"
-            " AND jsonb_typeof(params->'repo') = 'string' AND lower(params->>'repo') = lower(%s)"
-            " AND params->>'head' = %s AND params->>'base' = %s AND created_at <= %s AND updated_at >= %s LIMIT 1",
-            (
-                session_id,
-                str(ctx.operation.id),
-                str(params["repo"]),
-                str(params["head"]),
-                str(params["base"]),
-                created + skew,
-                created - skew,
-            ),
-        )
-        return await cursor.fetchone() is not None
+def _session_of(ctx: OperationContext) -> str | None:
+    """The session of the operation; None only for an operation no session asked for, which claims no creation."""
+    found = getattr(ctx.operation, "session_id", None)
+    return None if found is None else str(found)
 
 
-async def _other_span(ctx: OperationContext, pull: Mapping[str, Any], created: datetime) -> bool:
-    """An operation of another session of this device for the same repository, head and base may have opened `pull`
-    (module docstring): it runs, or it succeeded or failed and its span (`created_at` to `updated_at`, each end widened
-    by `OWN_SKEW_S`) holds `created`, and it did not end with a result that excludes it - one that found a pull request
-    open already (`existing`) or opened another one (another number, or another ID where both name one). Every other
-    state is one of an operation whose executor never ran (`pipeline`: `executing` is stored before it and never goes
-    back), which sent no `POST`: received, accepted, expired, or answered as duplicate, denied or rejected."""
-    session_id = getattr(ctx.operation, "session_id", None)
-    if session_id is None:
-        return False
-    params, skew = ctx.params, timedelta(seconds=OWN_SKEW_S)
-    number, ident = pull.get("number"), pull.get("id")
-    async with session(ctx.context.pool) as conn:
-        # a term that cannot be judged (no number or ID on one side) excludes nothing: COALESCE(..., false)
-        cursor = await conn.execute(
-            "SELECT 1 FROM runner.operation WHERE session_id IS DISTINCT FROM %(session)s AND id <> %(op)s"
-            " AND type = 'github.create_pull_request'"
-            " AND jsonb_typeof(params->'repo') = 'string' AND lower(params->>'repo') = lower(%(repo)s)"
-            " AND params->>'head' = %(head)s AND params->>'base' = %(base)s AND created_at <= %(late)s"
-            " AND (state = 'executing' OR (state IN ('succeeded', 'failed') AND updated_at >= %(early)s))"
-            " AND NOT COALESCE(result->'existing' = 'true'::jsonb"
-            " OR (jsonb_typeof(result->'number') = 'number' AND result->'number' <> to_jsonb(%(number)s::bigint))"
-            " OR (jsonb_typeof(result->'id') = 'number' AND result->'id' <> to_jsonb(%(ident)s::bigint)), false)"
-            " LIMIT 1",
-            {
-                "session": session_id,
-                "op": str(ctx.operation.id),
-                "repo": str(params["repo"]),
-                "head": str(params["head"]),
-                "base": str(params["base"]),
-                "late": created + skew,
-                "early": created - skew,
-                "number": number if type(number) is int else None,
-                "ident": ident if type(ident) is int and 0 < ident < 2**63 else None,
-            },
-        )
-        return await cursor.fetchone() is not None
-
-
-async def _own(ctx: OperationContext, client: GitHubClient, pull: dict[str, Any], *, posted: bool) -> bool:
-    """The session opened `pull` itself (module docstring); `posted`: this operation may have sent its `POST`. Never
-    while another session of the same account may have opened it (`_other_span`): the same account does not tell two
-    sessions apart."""
-    user, created = pull.get("user"), _time(pull.get("created_at"))
+async def _own(
+    ctx: OperationContext, client: GitHubClient, pull: dict[str, Any], *, repo: str, head: str, base: str
+) -> bool | list[str]:
+    """The session opened `pull` itself (module docstring); undecided, the rows of the `POST`s that may have, where
+    another session of the same account may have opened it (`creations.judge`)."""
+    user, created, session_id = pull.get("user"), _time(pull.get("created_at")), _session_of(ctx)
     author = user.get("id") if isinstance(user, dict) else None
-    if client.account is None or author != client.account or created is None:
+    if client.account is None or author != client.account or created is None or session_id is None:
         return False
-    started = getattr(ctx.operation, "created_at", None)
-    skew = timedelta(seconds=OWN_SKEW_S)
-    if posted and isinstance(started, datetime) and started - skew <= created <= datetime.now(UTC) + skew:
-        mine = True
+    found = {
+        "session_id": session_id,
+        "repo": repo,
+        "head": head,
+        "base": base,
+        "opened_at": created,
+        "number": ops.integer(pull.get("number"), ops.MAX_NUMBER),
+        "pull_id": ops.integer(pull.get("id")),
+    }
+    async with session(ctx.context.pool) as conn:
+        return await creations.judge(conn, found)
+
+
+NEVER_SENT = frozenset({"ConnectError", "ConnectTimeout", "PoolTimeout"})
+"""The transport errors before a request left the device (`GitHubError.cause`)."""
+
+
+def _opened_nothing(error: GitHubError) -> bool:
+    """Whether the `POST` that failed with `error` certainly opened no pull request: it never left the device, or GitHub
+    answered with a refusal. A server's failure, a connection that broke after it was made and an answer that could not
+    be read say nothing."""
+    if refused_here(error):
+        return True
+    if error.kind == "unreachable":
+        return error.cause in NEVER_SENT
+    if error.kind == "invalid_response":
+        return error.status is not None and 300 <= error.status < 500
+    return error.kind != "server_error"
+
+
+async def _send(
+    ctx: OperationContext, client: GitHubClient, body: dict[str, object], *, repo: str, head: str, base: str
+) -> GitHubResponse:
+    """`POST /repos/{repo}/pulls`, kept before it leaves and with how it ended (`operations.creations`): without that
+    row it is not sent."""
+    session_id = _session_of(ctx)
+    if session_id is None:
+        return await client.request("POST", f"/repos/{repo}/pulls", body=body)
+    async with session(ctx.context.pool) as conn:
+        post = await creations.begin(
+            conn, operation_id=str(ctx.operation.id), session_id=session_id, repo=repo, head=head, base=base
+        )
+    try:
+        answer = await client.request("POST", f"/repos/{repo}/pulls", body=body)
+    except GitHubError as error:
+        await _ended(ctx, post, "refused" if _opened_nothing(error) else "sent")
+        raise
+    ident = answer.data.get("id") if isinstance(answer.data, dict) else None
+    if type(ident) is int and 0 < ident < 2**63:
+        await _ended(ctx, post, "opened", ident)
     else:
-        mine = await _earlier_span(ctx, created)
-    return mine and not await _other_span(ctx, pull, created)
+        await _ended(ctx, post, "sent")  # an answer that names no pull request says nothing about what it opened
+    return answer
+
+
+async def _ended(ctx: OperationContext, post: str, outcome: str, pull_id: int | None = None) -> None:
+    """Keep how the `POST` ended and decide what waited for it. GitHub's answer stands whatever the store does: a
+    failure is logged and the row stays `sent`, as after a lost answer."""
+    try:
+        async with session(ctx.context.pool) as conn:
+            await creations.end(conn, post, outcome, pull_id)
+    except Exception as error:
+        ctx.context.log.write(
+            f"runner.github creation_post_failed operation_id={ctx.operation.id} error={type(error).__name__}\n"
+        )
+        return
+    if outcome != "sent":
+        await creations.decided(ctx.context, str(ctx.params["repo"]))
 
 
 async def _open_pull(
-    ctx: OperationContext, client: GitHubClient, repo: str, head: str, base: str, *, posted: bool
+    ctx: OperationContext, client: GitHubClient, repo: str, head: str, base: str
 ) -> dict[str, Any] | None:
     """The open pull request of `head` (a branch of `repo`, or `<owner>:<branch>` of a fork) into `base`, `existing`
-    unless the session opened it itself (`posted`: this operation may have sent its `POST`). The session's own creation
-    found again (an earlier attempt's answer was lost) gets the page line its creation would have written (`page_line`,
-    PR-2279, from the text GitHub's list names); a pull request somebody else opened is left as it is - the hub's job
-    `pulls.page_link` (#2319) writes its line."""
+    unless the session opened it itself; an undecided one is `existing` with the device-only `undecided_by`
+    (`operations.creations`). The session's own creation found again (an earlier attempt's answer was lost) gets the
+    page line its creation would have written (`page_line`, PR-2279, from the text GitHub's list names);
+    a pull request somebody else opened is left as it is - the hub's job `pulls.page_link` (#2319) writes its line."""
     label = head if ":" in head else f"{repo.split('/', 1)[0]}:{head}"
     params = {"head": label, "base": base, "state": "open"}
     answer = await client.request("GET", f"/repos/{repo}/pulls", params=params)
@@ -566,8 +564,12 @@ async def _open_pull(
     if not answer.data:
         return None
     pull = ops.obj(answer.data[0])
-    found = _created(pull, not await _own(ctx, client, pull, posted=posted))
-    if "existing" not in found:
+    found = _created(pull, True)
+    own = await _own(ctx, client, pull, repo=repo, head=head, base=base)
+    if isinstance(own, list):
+        found[creations.UNDECIDED] = own
+    elif own:
+        found.pop("existing")
         patched = await page_line(ctx, client, repo, found["number"], pull.get("body"))
         if patched is not None:
             found = _created(patched, False)  # the second write's own answer is the result, as for a creation
@@ -581,14 +583,14 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     forked: dict[str, str] = {}
     if isinstance(routed, dict):  # the head is a branch of the identity's fork (HOT-33)
         head, forked = str(routed["head"]), fork.notice(repo, ops.text(routed["repo"], ops.REPO_RE))
-    existing = await _open_pull(ctx, client, repo, head, base, posted=ctx.attempt > 1)  # a lost answer of attempt 1
+    existing = await _open_pull(ctx, client, repo, head, base)
     if existing is not None:
         return {**existing, **forked}
     body: dict[str, object] = {"title": params["title"], "head": head, "base": base, "draft": bool(params["draft"])}
     if "body" in params:
         body["body"] = params["body"]
     try:
-        answer = await client.request("POST", f"/repos/{repo}/pulls", body=body)
+        answer = await _send(ctx, client, body, repo=repo, head=head, base=base)
     except GitHubError as error:
         if error.kind != "unprocessable" or isinstance(error, TextRefused | ReadyRefused):
             # a refused text (ADR-657) reaches the session as `params_invalid`, a create the Ready rule refused
@@ -596,9 +598,9 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
             # line (`ops.executor`)
             raise
         if EXISTS_TEXT in error.message.lower():
-            # the `422` answers this attempt's own `POST`, which created nothing: only a lost answer of an earlier
-            # attempt may have opened it (module docstring)
-            found = await _open_pull(ctx, client, repo, head, base, posted=ctx.attempt > 1)
+            # the `422` answers this attempt's own `POST`, which created nothing: only an earlier `POST` whose answer
+            # was lost may have opened it (module docstring)
+            found = await _open_pull(ctx, client, repo, head, base)
             if found is not None:
                 return {**found, **forked}
         if "field:head" in error.message or "field:base" in error.message:

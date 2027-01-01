@@ -523,6 +523,63 @@ def test_a_placed_run_tells_its_session_why_it_waits_for_a_device(
     assert set(told[1:]) == {None}
 
 
+def test_an_operation_that_joined_a_placed_run_hears_whether_it_runs(scene: dict[str, Device]) -> None:
+    """Rule E-106, ADR-4759: the hub sees the attempt of the run's own operation, so the runner says nothing of it; an
+    operation that joined the run has no attempt, and gets the word of the run - also one that joins while it runs."""
+    said: list[tuple[str, str]] = []
+    placeable, goes_on = asyncio.Event(), asyncio.Event()
+
+    async def report(operation_id: str, word: str) -> None:
+        said.append((operation_id, word))
+
+    async def until(met: Callable[[], bool]) -> None:
+        async with asyncio.timeout(30):
+            while not met():
+                await asyncio.sleep(0.01)
+
+    async def main() -> list[dict[str, Any]]:
+        async with stores(scene):
+            vms = scene[DEVICE_B].vms
+            assert vms is not None
+            original = vms.deps.shell_for
+
+            def shell_for(vm: Any) -> Any:
+                call = original(vm)
+
+                async def wrapped(argv: Any, **kwargs: Any) -> Any:
+                    if argv[3] == "start":
+                        await goes_on.wait()
+                    return await call(argv, **kwargs)
+
+                return wrapped
+
+            vms.deps.shell_for = shell_for
+            hub = FakeHub(choose=lambda refused: DEVICE_B if placeable.is_set() else None)
+            async with placing(scene, hub) as placed:
+                runs = runs_of(scene[DEVICE_A], lambda _context: placed)
+                runs.report = report
+                own = asyncio.ensure_future(runs.execute(ctx(OP)))
+                await until(lambda: bool(runs.active))
+                joined = asyncio.ensure_future(runs.execute(ctx(OP_TWO)))
+                (active,) = runs.active.values()
+                await until(lambda: OP_TWO in active.operations)
+                assert said == []  # no device took the run yet: every one of them waits
+                placeable.set()
+                await until(lambda: bool(said))
+                assert said == [(OP_TWO, "running")]
+                late = asyncio.ensure_future(runs.execute(ctx(OP_ONE)))
+                await until(lambda: OP_ONE in active.operations and len(said) > 1)
+                assert said == [(OP_TWO, "running"), (OP_ONE, "running")]
+                goes_on.set()
+                async with asyncio.timeout(60):
+                    return [await own, await joined, await late]
+
+    results = asyncio.run(main())
+    assert [result["state"] for result in results] == ["passed"] * 3
+    assert len({result["run_id"] for result in results}) == 1
+    assert OP not in {operation for operation, _word in said}
+
+
 def test_the_target_applies_the_hub_s_lifetime_to_the_placed_run_s_vm(scene: dict[str, Device]) -> None:
     """ADR-1849 for a placed run: the target holds its VM, so the target reads the hub's lifetime and bounds it; the
     result the session's device records names that lifetime, as a run on the session's own device does."""

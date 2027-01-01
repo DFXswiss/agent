@@ -10,7 +10,8 @@ requests of the hub's own pass on 1,000 heads:
   `hub_self_merge` `_UNLINKED_DRAFTS` and `_UNLINKED_REVIEWED`), while every pull request has an open link (none is
   found), while none has (the owner's are found), while the pass leaves 600 alone (`unlinked.LEFT_OUT`) and after a week
   without an answer of GitHub (`outage`, follow-up of #4697: `OUTAGE_REQUESTS` = 1,440 ended requests of each of the
-  `unlinked.PER_PASS` = 10 pull requests a pass decides, 14,400 in one window), each state in a test of its own
+  `unlinked.PER_PASS` = 10 pull requests a pass decides, 14,400 in one window) and while all but the last repository's
+  facts are stale (`STALE`, Review 2 of #3829), each state in a test of its own
   (`test_the_selections_of_the_merge_owners_are_measured`, Review 1 of #4440 at 362b5d17);
 - `unlinked.ROW` of one pull request, also of one whose head has those `OUTAGE_REQUESTS` ended requests;
 - `owners.CORE` and `owners.ADMIN_OR_OWNER` where they sit: `holds.FACTS` in `hubfacts._KEPT_MANY`, `mergerules.FACT`
@@ -33,7 +34,7 @@ requests of the hub's own pass on 1,000 heads:
 Every timed call is measured, none is left out as a warm-up (`every_call`). The maximum, 99th percentile and
 median are printed only as an aid for reports. The test judges no time (ADR-3753): the slowest call of each statement
 goes to `tests/platform/hub/measured.py` as its piece of work (`WORKS`), and the row `WORK <name>` of the response-time
-list, entered from a measuring run, judges it at 100 ms."""
+list, entered from a measuring run, judges it at the maximum."""
 
 from __future__ import annotations
 
@@ -253,6 +254,7 @@ WORKS = (
     ("no pull request linked", "merge_owners.unlinked_pulls"),
     ("600 left alone", "merge_owners.unlinked_pulls"),
     ("a week without GitHub", "merge_owners.unlinked_pulls"),
+    ("stale facts", "merge_owners.unlinked_pulls"),
     ("unlinked.ROW", "merge_owners.unlinked_row"),
     ("hubfacts.kept_many", "merge_owners.kept_many"),
     ("reads.rows", "merge_owners.reads_rows"),
@@ -339,8 +341,9 @@ def heads_of(
     head in a transaction that is rolled back."""
     [(name,)] = owner.execute("SELECT full_name FROM hub.core_repo WHERE id = %s", (one[0],)).fetchall()
     keys: dict[str, Any] = {"org": org, "repo": str(name), "number": int(one[1])}
-    assert isinstance(owners.holds(connection, **keys, now=now), bool)
-    measured["owners.holds (executor._owner_gone)"] = every_call(lambda: owners.holds(connection, **keys, now=now))
+    asks: dict[str, Any] = {**keys, "now": now, "marked": []}
+    assert isinstance(owners.holds(connection, **asks), bool)
+    measured["owners.holds (executor._owner_gone)"] = every_call(lambda: owners.holds(connection, **asks))
     wg = UUID(str(scene_.wg))
     measured["requests.owner_hold"] = every_call(lambda: merge_requests.owner_hold(connection, wg=wg, **keys))
     [(task,)] = owner.execute("SELECT task_id FROM hub.core_head_write WHERE org_id = %s LIMIT 1", (org,)).fetchall()
@@ -632,9 +635,19 @@ def swept(hub: Any, now: Any) -> tuple[list[tuple[UUID, int]], set[tuple[UUID, i
     return keys, ours
 
 
+STALE = "stale facts before the last repository"
+"""The state in which every finished pull request but those of the last repository has stale facts (Review 2 of #3829,
+to-do 25): the windows from the start hold none of this path, and before they read as many keys as it took to find
+`hubdecide.UNLINKED_ASKED_LIMIT` with fresh facts, more than 12,000."""
+STALE_FACTS = """
+UPDATE hub.core_pull_facts SET built_at = %(old)s WHERE org_id = %(org)s
+AND repo_id <> (SELECT r.id FROM hub.core_repo r WHERE r.org_id = %(org)s ORDER BY r.id DESC LIMIT 1)
+"""
+
+
 @pytest.mark.timing
 @pytest.mark.parametrize(
-    "state", ["the seed's links", "no pull request linked", "600 left alone", "a week without GitHub"]
+    "state", ["the seed's links", "no pull request linked", "600 left alone", "a week without GitHub", STALE]
 )
 def test_the_selections_of_the_merge_owners_are_measured(
     checkpoints: Checkpoints,
@@ -661,6 +674,13 @@ def test_the_selections_of_the_merge_owners_are_measured(
         outage(owner, migrated_db, scene_, long, now)
         assert set(long) <= swept(hub, now)[1], "a head without an answer of GitHub is no longer asked for"
         selections(hub, now, state, measured, found=True)
+    elif state == STALE:
+        closed(owner, migrated_db, org, now)
+        owner.execute(STALE_FACTS, {"org": org, "old": now - timedelta(days=1)})
+        quiet(migrated_db, "hub.core_pull_facts")
+        keys, ours = swept(hub, now)
+        assert (len(keys), ours) == (hubdecide.UNLINKED_ASKED_LIMIT, set()), "the window walked past its keys"
+        selections(hub, now, state, measured, found=False)
     else:
         closed(owner, migrated_db, org, now)
         left = finished_pulls(owner, org, 600)
@@ -710,7 +730,7 @@ def test_the_statements_of_the_merge_owners_are_measured(
             lambda c=connection: reads.rows(c, keys)
         )
         row = (None, one[0], one[1])
-        measured["prflow.ready._by_admin"] = every_call(lambda c=connection: prflow_ready._by_admin(c, row, now))
+        measured["prflow.ready._by_admin"] = every_call(lambda c=connection: prflow_ready._by_admin(c, row, now, []))
         org_id = UUID(org)
         assert len(owners.answer(connection, org_id)["owners"]) == owners.OWNERS_MAX
         measured["owners.answer, 100 persons"] = every_call(lambda c=connection: owners.answer(c, org_id))

@@ -143,7 +143,7 @@ A merge blocker names exactly one harm of this closed list, and the hub refuses 
 - `security`: an access, a secret, a boundary of trust or of encryption is weakened.
 - `data`: stored data is lost, corrupted or changed in a way that cannot be taken back.
 - `money`: a booking, a balance, a price or a payout becomes wrong.
-- `rule`: running code breaks a binding rule of the platform, such as the limit of 100 ms for every call.
+- `rule`: running code breaks a binding rule of the platform, such as the maximum response time of an endpoint.
 - `false_rule`: a binding document of the repository states something false that others act on.
 
 A task to-do and no merge blocker is each of these:
@@ -679,25 +679,29 @@ Each of these is a defect:
 - A document, comment or example the pull request adds or changes states which environment has a switch on or off.
 - A pull request adds a switch that, when on, deactivates a service, a function or a process (an inverted switch such as `disable_x: true` or a feature whose only effect is to stop an existing service, whatever its name), or gives an existing switch such an effect.
 
-## Every hub call within 100 ms (E-87)
+## Every hub call within its maximum (E-87)
 
-This is a rule of the owner ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platform/adr/1191-every-hub-api-call-answers-within-100-ms.md), [CONTRIBUTING.md](CONTRIBUTING.md#every-hub-call-within-100-ms)): no API call of the hub takes longer than 100 ms, for every single request.
+This is a rule of the owner ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), ADR-4525, [ADR-1191](docs/platform/adr/1191-every-hub-api-call-answers-within-100-ms.md), [CONTRIBUTING.md](CONTRIBUTING.md#every-hub-call-within-its-maximum)).
+Every endpoint has its own maximum response time, 500 ms by default, and every single request stays within it.
+A database statement stays within the default or, behind an endpoint with a higher maximum, within that maximum.
 The measure runs at the hub from the moment its server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or to the end of the hub's work when the client leaves first, receiving the body and every wait inside the hub included (ADR-1191 section 2).
-Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
+A WebSocket is timed to its accept and a stream to the start of its answer.
+What a pull request that touches a call must show is stated in ADR-1191 section 6; every call has the full duty stated there.
 Each of these is a defect of a change:
 
 - The change adds or changes a hub route or a database statement without the figures ADR-1191 section 6 asks for, measured that way at a volume like production's.
-- The change adds or changes a route or a database statement so that the call or the statement takes longer than 100 ms, measured that way at a volume like production's; in an open call this counts for what the change adds or changes, and for the property for which ADR-1191 section 5 lists the call only where the change's topic is that call.
-- The change makes an open call slower, or its topic is an open call and it does not repair that call so that it holds the bound.
-- The change adds a call of a kind ADR-1191 section 5 names (a live channel, a held request or long poll, a large transfer, a call to another system inside the request) that the owner did not decide on, or adds an entry to ADR-1191 section 5 or 9 without a decision of the owner.
+- The change adds or changes a route or a database statement so that the call takes longer than its maximum, or the statement longer than its own, measured that way at a volume like production's.
+- The change sets a maximum above the default without a reason in the same row of the list, or with a reason that does not hold.
+  A reason names what in the nature of the call takes the time, such as a wait by design or the size of a whole file; that the call is slow today is no reason.
 - The change adds or changes a statement that reads a large table without an index that fits its filter and order, or that computes per request a figure that grows with the data.
 - The change makes a call wait for another system (GitHub, the log store, a mail server, any outside service) inside the request.
 - The change makes a call repeat per request work whose result is the same for every caller, or lets the same expensive work run several times side by side.
-- The change raises the bound, measures something narrower (only the handler, only the time to the first byte, a percentile), drops or stops storing data to be faster (E-66), or hides the repair behind a feature switch.
-- The change adds an exemption the owner did not decide: an entry of an exemption list, a route left out of a check, or a text that grants a call more time.
-- The change repairs a call over the bound without its figures before and after, or together with other work in the same pull request.
+- The change measures something narrower (only the handler, only the time to the first byte of an answer that is no stream, a percentile), drops or stops storing data to be faster (E-66), or hides the repair behind a feature switch.
+- The change adds an exemption: a list of exempt calls, a route left out of a check, or a text that grants a call more time beside the list of the response times.
+- The change repairs a call over its maximum without its figures before and after, or together with other work in the same pull request.
 
-Not a defect of a change: the property for which ADR-1191 section 5 lists an open call, when the change does not touch that call or touches it without making it slower and shows its figures before and after, and the change's topic is not that call.
+No defect of a change: setting a maximum below the default without a reason.
+Raising an existing maximum is another matter: it needs a written reason that holds, also where the raised maximum stays at or below the default, and without one it is a defect of the change.
 
 ## Local agents and the hosted orchestrator are equal (E-91)
 
@@ -721,7 +725,7 @@ Each of these is a defect of a change:
 - The change gives a VM different interfaces, data, authorization, isolation, lifecycle or results on one device than across devices.
 - The change places a VM by a rule of the device, or does not reassign it to another eligible device when its device cannot admit it, or moves the session or task to place one of its VMs.
 - The change lets a VM on another device see a different workspace than the session's, uncommitted changes included, runs a command twice, loses a change, or needs an action of the person (a push, a commit) for a placement.
-- The change stores a copy of code at the hub in any form (E-67), copies a credential to the hub, another device or a log to make a placement possible, or makes a hub request or statement take longer than 100 ms for a transfer (E-87).
+- The change stores a copy of code at the hub in any form (E-67), copies a credential to the hub, another device or a log to make a placement possible, or makes a hub request or statement take longer than its maximum for a transfer (E-87).
 - The change offers a smaller disk image or a binding to the session's device as the fix, or cites ADR-059 decision 11, the ADR-631 addendum of 2026-12-12 or ADR-1452's "required affinity" as a permanent exception.
 - The change closes a gap of ADR-1774 section 5 without the acceptance of its section 6.
 

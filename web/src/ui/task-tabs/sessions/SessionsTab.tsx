@@ -35,6 +35,7 @@ import type { StoreState } from '../../../core/store/store';
 import { useNow } from '../../countdown/useNow';
 import { sessionVm } from '../../../core/tasks/placement';
 import { type LiveList, useLiveList } from '../../hooks/useLiveList';
+import { shownState, type Shown as ShownRow } from '../../../core/sessions/shown';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import type { RowAttributes } from '../../lists/WindowedList';
@@ -73,16 +74,20 @@ export const STATE_RING: Readonly<Record<string, RingKind>> = {
   idle: 'wait',
   failed: 'bad',
   stopped: 'done',
+  pending: 'wait',
+  unknown: 'cancel',
 };
 
-/** The state of a session: its ring and its word. */
-export function SessionState({ state }: { readonly state: string }) {
+/** The state of a session: its ring and its word; one that waits or whose device is silent never reads as working
+ *  (`core/sessions/shown.ts`, ADR-4759). */
+export function SessionState({ row }: { readonly row: ShownRow }) {
   const { t } = useI18n();
+  const shown = shownState(row);
   return (
     <StateLabel
-      label={t(`task.state.${state}`)}
-      ring={STATE_RING[state] ?? 'idle'}
-      code={state}
+      label={t(`task.state.${shown}`)}
+      ring={STATE_RING[shown] ?? 'idle'}
+      code={shown}
       testId="session.state"
     />
   );
@@ -403,7 +408,7 @@ function columns(t: I18n['t'], rows: SessionRows): readonly Column<SessionItem>[
       id: 'status',
       header: t('task.sessions.col.status'),
       kind: 'status',
-      cell: (item) => <SessionState state={item.node.entry.row.state} />,
+      cell: ({ node }) => <SessionState row={node.entry.row} />,
     },
     {
       id: 'menu',

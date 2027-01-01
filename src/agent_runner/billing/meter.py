@@ -57,8 +57,9 @@ intervals of a tick are therefore kept in `runner.billing_item` and combined (`_
   begins or a Mac's minimum ends, and rounds each tick's amount, so an item costs exactly what an item per tick cost.
 - Only a hub of `billing.api >= 5` takes `ticks` (`state.ticks`). Towards an older one nothing is combined: every tick
   is written at once as items of its own, without the limit of `MAX_ITEMS`, and what was combined before is written tick
-  by tick (`_sent`). A combined item that was already in the outbox when the hub went back to an older one is refused
-  there, and what it measured follows tick by tick (`agent_runner.sync.resync.as_before`).
+  by tick (`_sent`). A combined item that was already in the outbox when the hub went back to an older one is never
+  taken or refused there alone: that hub refuses the whole push without a receipt, and the item is divided into its
+  ticks (`agent_runner.sync.push`, "needs").
 - An item is written when it covers `ITEM_S`, and at the tick that does not continue it: another person, capacity,
   booking or number of sharers, a session that holds the VM no longer, a VM that stopped, metering switched off.
 - An item of several ticks lies within one UTC hour. The tick that reaches the next hour is an item of its own, as
@@ -72,8 +73,10 @@ intervals of a tick are therefore kept in `runner.billing_item` and combined (`_
 
 The order of the outbox is untouched: an item gets its number when it is written, like every other one, and nothing
 that has a number is moved, combined or passed. The hub may hold an item it has not acknowledged yet, and another body
-under its number is an `origin_seq_conflict`, which ends the push. A `runtime` item may arrive after later reports of
-its session: the hub asks only that the session exists, and takes the time of the runtime from the item.
+under its number is an `origin_seq_conflict`, which ends the push. Only a combined item that an older hub says it
+does not have is divided: its first tick keeps the number, the others follow once the hub acknowledged it. A `runtime`
+item may arrive after later reports of its session: the hub asks only that the session exists, and takes the time of
+the runtime from the item.
 
 The rows of `runner.billing_item`, the items written and the new `measured_through` are one transaction: a crash
 measures nothing twice and loses nothing. A gap longer than `MAX_ITEM_MS` is measured in pieces. A VM seen for

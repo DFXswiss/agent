@@ -1,20 +1,20 @@
 """U-HUB-subscriptions (timing, ADR-1191; migration 20261226092037_subscription_step_gap): `POST /v1/device/outbox`
-with a `quota` item of a further subscription answers within 100 ms, and every statement of it within 100 ms, when the
-sample before it lies 7, 30 or 90 days back - the case of the merge blocker of #2448, where the request wrote every
-kept step of the gap (up to 1,352 rows). Each step of the job `subscriptions.fill_gaps` (`steps.fill_gap`), which then
-writes the rest of the steps of one record, stays within 100 ms as well, and so does every statement of it. So does
-every statement of the pruning of old samples (`history.prune`, the job `subscriptions.prune_history`), which probes
-the gap table for each old sample.
+with a `quota` item of a further subscription answers within the maximum, and every statement of it within the maximum,
+when the sample before it lies 7, 30 or 90 days back - the case of the merge blocker of #2448, where the request wrote
+every kept step of the gap (up to 1,352 rows). Each step of the job `subscriptions.fill_gaps` (`steps.fill_gap`), which
+then writes the rest of the steps of one record, stays within the maximum as well, and so does every statement of it. So
+does every statement of the pruning of old samples (`history.prune`, the job `subscriptions.prune_history`), which
+probes the gap table for each old sample.
 
 Each case has ten records of its own: their sample before the gap is kept through the write path
 (`history.store_sample`) with every step written, the readings after it are the timed requests, one per record.
 
 Every request is timed by the hub itself: its own request measurement (`agent_hub.http.timing.TIMINGS.request`, the
 figure of `Server-Timing`) and its own timer of each statement (`TIMINGS.statement`); the job step is timed around its
-transaction. `tests/platform/hub/statement_budget.py` fails the test on any statement of the hub over 100 ms besides.
-With `AGENT_HUB_STEPS_UNBOUNDED` (the figure "before" of docs/platform/hub-call-inventory/F-PR2792.md; never set in
-CI) the request writes the whole gap again as before the bound (`steps.LIVE` beyond any gap), and the test only prints
-its figures."""
+transaction. `tests/platform/hub/statement_budget.py` fails the test on any statement of the hub over the maximum
+besides. With `AGENT_HUB_STEPS_UNBOUNDED` (the figure "before" of docs/platform/hub-call-inventory/F-PR2792.md; never
+set in CI) the request writes the whole gap again as before the bound (`steps.LIVE` beyond any gap), and the test only
+prints its figures."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.subscriptions import history, steps
 from tests.platform.hub.models.steps_support import drained
@@ -38,8 +38,8 @@ from tests.platform.hub.usage.support import window
 
 UNBOUNDED = os.environ.get("AGENT_HUB_STEPS_UNBOUNDED") is not None
 """The measurement of the figure before the bound (module docstring); never set in CI."""
-BOUND = timing.BUDGET_SECONDS
-"""ADR-1191 section 1: every request and every statement within 100 ms, each single one."""
+BOUND = maximum.of_seconds("POST /v1/device/outbox")
+"""ADR-1191 section 1: every request and every statement within the maximum, each single one."""
 GAPS = (7, 30, 90)
 """Days between the two samples."""
 ROUNDS = 3
@@ -58,9 +58,9 @@ def captured(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[tuple[str, float
         found["requests"].append((f"{method} {route}", seconds))
         request(method, route, kind, seconds)
 
-    def on_statement(owner: str, shape: timing.Shape, seconds: float) -> None:
+    def on_statement(owner: str, shape: timing.Shape, seconds: float, *limit: float) -> None:
         found["statements"].append((f"{owner} {shape.digest} {shape.text[:90]}", seconds))
-        statement(owner, shape, seconds)
+        statement(owner, shape, seconds, *limit)
 
     monkeypatch.setattr(timing.TIMINGS, "request", on_request)
     monkeypatch.setattr(timing.TIMINGS, "statement", on_statement)
@@ -70,7 +70,7 @@ def captured(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[tuple[str, float
 def _timed_pruning(keys: Keys, captured: dict[str, list[tuple[str, float]]]) -> str:
     """One pass of the job subscriptions.prune_history a day after the clock, whose statement probes the gap table
     for every old sample (`history.PRUNE_OWN`): the samples before the gaps of 90 days go. Its line, starting with `OVER
-    ` when a statement took 100 ms or more."""
+    ` when a statement took the maximum or more."""
     captured["statements"].clear()
     with transaction(keys.hub.pool) as connection:
         removed = history.prune(connection, keys.hub.clock() + timedelta(days=1))
@@ -85,8 +85,8 @@ def _timed_pruning(keys: Keys, captured: dict[str, list[tuple[str, float]]]) -> 
 def _timed_reading(
     keys: Keys, captured: dict[str, list[tuple[str, float]]], rng: random.Random, record: str, at: datetime
 ) -> tuple[str, bool]:
-    """One push of a reading of `record` at `at`: its line, and whether the request or a statement of it took 100 ms or
-    more."""
+    """One push of a reading of `record` at `at`: its line, and whether the request or a statement of it took the
+    maximum or more."""
     meter = keys.bill.meter
     resets = format_time(meter.hub.clock() + timedelta(minutes=rng.randint(5, 300)))
     windows = [window("five_hour", rng.randint(0, 100), resets), window("seven_day", rng.randint(0, 100))]
@@ -113,7 +113,7 @@ def _timed_reading(
 
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
-def test_a_reading_after_a_gap_and_each_job_step_answer_within_100_ms(
+def test_a_reading_after_a_gap_and_each_job_step_answer_within_the_maximum(
     keys: Keys,
     captured: dict[str, list[tuple[str, float]]],
     monkeypatch: pytest.MonkeyPatch,

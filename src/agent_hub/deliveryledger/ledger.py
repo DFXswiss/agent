@@ -129,6 +129,7 @@ from functools import partial
 from typing import Any
 from uuid import UUID, uuid4
 
+from agent_hub.automerge import asked
 from agent_hub.db.pool import transaction
 from agent_hub.deliveryledger import listing, redelivery, signing, sources, store
 from agent_hub.features import GITHUB_DELIVERY_LEDGER, GITHUB_DELIVERY_REDELIVERY, GITHUB_HOOK_KINDS
@@ -183,7 +184,7 @@ checked; the reader App's client lasts at most 60 s (`github_access.HOOK_PAGE_SE
 DEADLINE_SECONDS = int(2 * PASS_SECONDS)
 """A pass sends no request and starts no closing round after this many seconds from its claim."""
 SLACK_SECONDS = 40
-"""The pass's statements after the deadline (each within 100 ms, at most a few) and a pause of the process."""
+"""The pass's statements after the deadline (each within its maximum, at most a few) and a pause of the process."""
 LEASE_SECONDS = DEADLINE_SECONDS + REQUEST_SECONDS + SLACK_SECONDS
 """How long a pass holds its hook (200 s): its last request starts before the deadline and ends within
 `REQUEST_SECONDS`, its last statements within `SLACK_SECONDS`."""
@@ -540,6 +541,17 @@ def _stop(run: _Pass, claimed: store.Claimed, walk: _Walk, code: str, *, compare
     _failed(run, code, now)
 
 
+def _tell(run: _Pass, found: list[str], beyond: list[str]) -> None:
+    """Count the gaps a page opened, `found` with those of `beyond` among them, and ask for the heads they concern."""
+    if found:
+        asked.every()  # a lost delivery is a sign against the proofs of a head (`agent_hub.automerge.heads`)
+    for reason in found:
+        STATS.add("opened", run.hook, reason)
+    for reason in beyond:
+        STATS.add("beyond", run.hook, reason)
+    STATS.add("closed", run.hook, "settled", sum(reason in store.SETTLED.values() for reason in found))
+
+
 def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
     """Step 1 and 2 of the module docstring for one pass, the import of step 4 at the walk's end."""
     window = run.now_of() - timedelta(seconds=WINDOW_SECONDS)
@@ -582,11 +594,7 @@ def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
         STATS.add("closed", run.hook, "settled", sum(how == "settled" for _, how in refused))
         STATS.add("closed", run.hook, "expired", sum(how == "expired" for _, how in refused))
         found = [*opened, *beyond]
-        for reason in found:
-            STATS.add("opened", run.hook, reason)
-        for reason in beyond:
-            STATS.add("beyond", run.hook, reason)
-        STATS.add("closed", run.hook, "settled", sum(reason in store.SETTLED.values() for reason in found))
+        _tell(run, found, beyond)
         walk.missing += sum(reason in store.MISSING for reason in found)
         walk.signature += found.count("signature")
         run.opened_signature = run.opened_signature or "signature" in found
@@ -684,6 +692,8 @@ def _close(run: _Pass, after: int) -> None:
                 assert found.settled_seq is not None
                 after = found.settled_seq
                 store.set_stored(connection, hook, after, now)
+        if found.closed:
+            asked.every()  # its arrival is one as well
         STATS.add("closed", hook, "stored", len(found.closed))
         STATS.redelivered(hook, found.redelivered)
         if found.read < store.STORED_BATCH or not moved or run.late():

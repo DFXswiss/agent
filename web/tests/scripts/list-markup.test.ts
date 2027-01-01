@@ -31,6 +31,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/shell/MoreNav.tsx': { count: 1, reason: 'remaining navigation entries of the registry (a handful)' },
   'src/ui/shell/CategoryNav.tsx': { count: 1, reason: 'the pages of one category of the navigation (a handful)' },
   'src/ui/shell/HeaderSignedIn.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
+  'src/ui/shell/FollowUps.tsx': { count: 1, reason: 'at most 10 failed follow-up writes of the person (ADR-4749)' },
   'src/ui/screens/github-pull/PullDeepLinkScreen.tsx': {
     count: 3,
     reason:
@@ -505,8 +506,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'overview); the two groupings are a ToggleGroup',
   },
   'src/ui/screens/home/OrgCard.tsx': {
-    count: 1,
-    reason: 'the five task states of the DFX Work design as the tiles of the organization card (closed list)',
+    count: 2,
+    reason:
+      'the seven task states of the organization card (closed list): five as its tiles, and the two of ADR-4759 as ' +
+      'one line of links below them',
   },
   'src/ui/screens/home/people/PeopleView.tsx': {
     count: 1,
@@ -631,6 +634,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/merges/parts.tsx': {
     count: 1,
     reason: "the columns of one row of a list page as its cells (the closed set of the card's table)",
+  },
+  'src/ui/merges/MergeAfter.tsx': {
+    count: 1,
+    reason:
+      'the card "Merge after Review 1" per organisation the user belongs to that keeps the pull request (a handful, ' +
+      'ADR-1153)',
   },
   'src/ui/merges/ConditionTree.tsx': {
     count: 2,
@@ -819,7 +828,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 3,
     reason:
       'the repositories entered for measuring runs (src/agent_hub/measuring/repositories.json, a handful), what the ' +
-      'last start gave for each of them, and the fields of the four bounds of the setting (BOUND_NAMES, ADR-2852)',
+      'last start gave for each of them, and the fields of the five numbers of the setting (BOUND_NAMES, ADR-2852)',
   },
   'src/ui/screens/repos/light.tsx': {
     count: 3,

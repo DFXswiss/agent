@@ -1,5 +1,5 @@
 """The workgroup's open list with the counted link of each pull request, and the member's route that names the tags of
-one pull request, answer within 100 ms (KONZEPT E-87, ADR-1191 section 6; contracts/changes/PR-LINK-SAME.md).
+one pull request, answer within the maximum (KONZEPT E-87, ADR-1191 section 6; contracts/changes/PR-LINK-SAME.md).
 
 The volume of `test_pr_stale_people_timing` - 620 open links (400 older than 24 hours) over 1000 tasks beside 6000 links
 that ended - with 100 of the open links marked with another open link of their pull request (`same_epoch`, `same_tag`),
@@ -11,8 +11,8 @@ links that have not ended), the first open page while the database has no statis
 median, p95 and slowest call and the slowest statement the hub recorded.
 
 On the same volume, the three writes this change makes take the workgroup's lock of `agent_hub.contexts.same` and the
-links of a pull request (`test_the_writes_of_a_pull_requests_links_answer_within_100_ms`): `POST /v1/device/pr-links`
-with and without `aliases`, `POST /v1/device/pr-involvement` with `aliases`, and `DELETE
+links of a pull request (`test_the_writes_of_a_pull_requests_links_answer_within_the_maximum`):
+`POST /v1/device/pr-links` with and without `aliases`, `POST /v1/device/pr-involvement` with `aliases`, and `DELETE
 /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, each on the largest group of links one pull request can have, one link
 under each of `EPOCHS` key epochs (a request names its own tag and at most `same.ALIASES_MAX` others): a registration
 that marks the group, one that changes nothing, one that replaces a person's link that was the group's counted link,
@@ -147,7 +147,7 @@ def pending(checkpoints: Checkpoints, migrated_db: HubDatabase, marked: str) -> 
 
 
 @pytest.mark.timing
-def test_the_open_list_of_counted_links_answers_within_100_ms(checkpoints: Checkpoints, marked: str) -> None:
+def test_the_open_list_of_counted_links_answers_within_the_maximum(checkpoints: Checkpoints, marked: str) -> None:
     scene = checkpoints.scene
     path = f"/v1/workgroups/{scene.wg}/pr-links"
 
@@ -188,7 +188,7 @@ def test_the_open_list_of_counted_links_answers_within_100_ms(checkpoints: Check
 
 @pytest.mark.timing
 @pytest.mark.usefixtures("unread")
-def test_the_open_list_before_the_first_statistics_answers_within_100_ms(
+def test_the_open_list_before_the_first_statistics_answers_within_the_maximum(
     checkpoints: Checkpoints, migrated_db: HubDatabase
 ) -> None:
     """Without statistics the planner expects one open link in the workgroup. It must read the links of a pull request
@@ -223,7 +223,7 @@ def test_the_open_list_before_the_first_statistics_answers_within_100_ms(
 
 
 @pytest.mark.timing
-def test_naming_the_tags_of_one_pull_request_answers_within_100_ms(
+def test_naming_the_tags_of_one_pull_request_answers_within_the_maximum(
     checkpoints: Checkpoints, pending: list[list[dict[str, Any]]]
 ) -> None:
     scene = checkpoints.scene
@@ -416,7 +416,9 @@ def recorded() -> Iterator[timing.Timings]:
 
 
 @pytest.mark.timing
-def test_the_writes_of_a_pull_requests_links_answer_within_100_ms(checkpoints: Checkpoints, writes: Writes) -> None:
+def test_the_writes_of_a_pull_requests_links_answer_within_the_maximum(
+    checkpoints: Checkpoints, writes: Writes
+) -> None:
     """ADR-1191 section 6: the three routes whose writes mark, re-root or lock the links of a pull request (module
     docstring), each case on the largest group of links one request names, every call within the bound, and the slowest
     statement the hub recorded for each case within it as well; then each route once more while a call on the largest
@@ -546,8 +548,8 @@ Send = Callable[[], None]
 
 
 class Sender:
-    """The calls of `test_the_writes_of_a_pull_requests_links_answer_within_100_ms`, each on the next prepared call of
-    its case (`writes`); a call that changes nothing repeats the last call of the case before it. Each method builds
+    """The calls of `test_the_writes_of_a_pull_requests_links_answer_within_the_maximum`, each on the next prepared call
+    of its case (`writes`); a call that changes nothing repeats the last call of the case before it. Each method builds
     its request and answers what sends it (`Send`)."""
 
     def __init__(self, checkpoints: Checkpoints, writes: Writes) -> None:

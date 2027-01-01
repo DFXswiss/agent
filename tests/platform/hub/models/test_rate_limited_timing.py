@@ -1,9 +1,9 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 sections 1 and 6; P1 of 2026-12-22): the read of the subscriptions that
 refused a session itself with a `429` (`limits.rate_limited`, one statement per decision) and the device's outbox
 (`POST /v1/device/outbox`, V2 of `docs/platform/hub-call-inventory.md`) with such a `429`, which leaves the decision
-for the refused session to the worker right after the answer, answer within 100 ms each, every single call, at a volume
-like production's: many observations of many sessions under many keys (`OBSERVATIONS`, never deleted, E-66), a thousand
-candidate keys and a session with a long history of its own.
+for the refused session to the worker right after the answer, answer within the maximum each, every single call, at a
+volume like production's: many observations of many sessions under many keys (`OBSERVATIONS`, never deleted, E-66), a
+thousand candidate keys and a session with a long history of its own.
 The read starts from the index `access_observation_session` (`session_id`, `at`) and never scans the table.
 
 The volume is an estimate: no production row was read. Every statement of these tests is judged by the statement
@@ -26,7 +26,7 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.models import limits
 from agent_hub.notifications import signals
 from agent_hub.scheduler import settings
@@ -41,8 +41,8 @@ BEFORE = os.environ.get("AGENT_HUB_E87_BEFORE") == "1"
 """The run on the base branch's source for the figure before the change (ADR-1191 section 6: this file copied into a
 worktree of the base); never set in CI."""
 AFTER_ONLY = pytest.mark.skipif(BEFORE, reason="a call of this change has no figure on the base branch")
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 OBSERVATIONS = 500_000
 """Observations of other sessions (`hub.access_observation`): `429` and successes over the last weeks."""
@@ -142,7 +142,7 @@ def test_the_read_of_a_sessions_own_429_starts_from_the_sessions_index(keys: Key
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
 @AFTER_ONLY
-def test_the_read_of_a_sessions_own_429_answers_within_100_ms(keys: Keys, estate: tuple[str, list[str]]) -> None:
+def test_the_read_of_a_sessions_own_429_answers_within_the_maximum(keys: Keys, estate: tuple[str, list[str]]) -> None:
     session, candidates = estate
     _starts_from_the_session(keys, session, candidates)
     reads = []
@@ -158,7 +158,7 @@ def test_the_read_of_a_sessions_own_429_answers_within_100_ms(keys: Keys, estate
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
-def test_the_outbox_with_a_429_answers_within_100_ms(
+def test_the_outbox_with_a_429_answers_within_the_maximum(
     keys: Keys, estate: tuple[str, list[str]], caplog: pytest.LogCaptureFixture
 ) -> None:
     """`POST /v1/device/outbox` (V2 of `docs/platform/hub-call-inventory.md`) with a `429` of the session on its

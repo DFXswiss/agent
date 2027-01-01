@@ -150,7 +150,7 @@ def test_a_start_the_runner_could_not_make_is_made_again(
     assert attempt["not_before"] - desk.hub.clock() == timedelta(seconds=recovery.BACKOFF_SECONDS[0], microseconds=1)
     assert task_state(desk, task) == ("scheduling", "recovering")
     assert desk.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = %s", task) == [
-        ("working", "starting")
+        ("pending", "starting")
     ]
     assert desk.rows("SELECT state FROM hub.task_transition WHERE task_id = %s ORDER BY seq", task)[-1] == (
         "scheduling",
@@ -465,7 +465,9 @@ def test_a_person_who_writes_ends_the_wait(desk: Desk) -> None:
     follow = desk.prompt_event(desk.scene.writer, task)
     assert desk.prompt(desk.scene.writer, task, follow).json()["session_id"] == attempt["id"]
     assert mains(desk, task)[-1]["not_before"] is None
-    assert place(desk) == 1
+    # the scheduler's worker placed it right after the answer (#4724): the job's next run finds nothing to place
+    assert mains(desk, task)[-1]["device_id"] is not None
+    assert place(desk) == 0
     assert pending(desk, task, attempt["id"]) == prompt_ids(desk, task)
 
 

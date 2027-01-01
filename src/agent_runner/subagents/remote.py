@@ -40,7 +40,9 @@ never stop, suspend, read or report it.
   when the retry is given up, the child's device ends the turn with its end mark and fails the child. The turn is
   closed and the parent pinged `subagent.finished` with the ping ID of the instruction only once that end settled
   (`tick`, `_settled`): the outputs of the turn's last message may follow its end, as transcript records follow the
-  end of a local child's turn. Until then `get_subagent_result` (`view`) answers the turn as running; then like for a
+  end of a local child's turn. Until then `get_subagent_result` (`view`) answers the turn as running, but a child the
+  hub lists `idle` or `suspended` before that end mark as `idle` with the cause and the beginning of the `wait` the hub
+  names, and as `unknown` without one (ADR-4686, `retries.rests_elsewhere`); after the end settled like for a
   local child, the final text opened from the kept outputs of that turn: its last message by the child's own order
   and below the turn ceiling the end mark names, kept on the instruction when the turn closed (`turn_message`,
   `instructions.result_message`), so a turn a person typed into the child's pane, during the turn or afterwards, is
@@ -69,6 +71,10 @@ exactly that child.
   of a hand-over that failed for good (a retryable failure is tried again at the next reconcile), or with
   `MISSING_CODE` for an instruction whose params this device does not hold within the bounds of a missing request
   (`_late`). A kept params event the hub still lists is never dropped (`KEEP_PARAMS`).
+- An answer (`accepted`, `refused`) is written once while the outbox still holds it (`_answer`, `_under_way`): the hub
+  lists an instruction until it has the answer, and behind a backlog that takes many device states. Without this each of
+  them wrote the answer again, behind the same backlog. An instruction the hub still lists once it has the answer is
+  handed over again as before.
 - `report_jobs` tells the hub with every change whether a job runs in one of the child's work VMs (`jobs` of a
   `session_transition` of its current state; ADR-631 section 5: such a job runs on after the turn, and the hub counts
   the child as keeping its parent's task until it ends, also while it is idle).
@@ -670,9 +676,11 @@ class Remote:
         """The children that began to end while they were `suspended` and that no `subagent.stop` of their parent ended:
         their device ended them for a VM move (`turns.Turns.release`, ADR-093 addendum PR-4761), or something else did
         that the hub's list does not tell apart and the parent does not know of either. Their end is pinged
-        with an ID of its own (`turns.released_ping_id`) and wakes nobody, as for a local child. In memory only: after
-        a restart in between, the end repeats the ID of the last turn's ping, and `view` answers `stopped` all the
-        same."""
+        with an ID of its own (`turns.released_ping_id`) and wakes nobody, as for a local child. A child whose
+        `suspended` state no snapshot of the hub's list showed - `idle`, then `stopping` or `stopped` - is not in this
+        set; its end is told the same way once this daemon pinged its last turn (`_ping`), since the turn's ID,
+        repeated, would be dropped. In memory only: after a restart in between, the end repeats the ID of the last
+        turn's ping, and `view` answers `stopped` all the same."""
         self.asked: set[str] = set()
         """The children a `subagent.stop` of their parent ends (`stop`)."""
         self.restored = False
@@ -698,6 +706,9 @@ class Remote:
         """When this device first saw such a child (the start of `PARAMS_CEILING_S`)."""
         self.jobs: dict[str, tuple[bool, float]] = {}
         """The `jobs` last reported per child placed here and when (`report_jobs`)."""
+        self.answered: dict[str, int] = {}
+        """Per listed instruction this device answered: a position of the outbox at or above its answer (`_answer`). In
+        memory only: a daemon that starts answers an instruction that is still listed once more."""
 
     def line(self, text: str) -> None:
         self.c.line(f"remote {text}")
@@ -710,17 +721,33 @@ class Remote:
         if not moving(self.env.desired):
             raise OperationFailed("upstream_error", message=NO_MOVE)
 
-    async def _route(self, operation_id: str, child_id: str, step: str, *, code: str | None = None) -> None:
+    async def _route(self, operation_id: str, child_id: str, step: str, *, code: str | None = None) -> bool:
         """The item `child_prompt`, only to a hub that sends `capacity_move` (`moving`); a hub that stopped sending
-        it gets none (a start or hand-over under way when it stopped)."""
+        it gets none (a start or hand-over under way when it stopped). Whether it was written."""
         if not moving(self.env.desired):
             self.line(f"not_routed child_session_id={child_id} operation_id={operation_id} step={step}")
-            return
+            return False
         body = {"operation_id": operation_id, "session_id": child_id, "step": step, "at": self.env.at()}
         if code is not None:
             body["code"] = code
         async with self.env.transaction() as conn:
             await self.env.outbox.enqueue(conn, ITEM, body)
+        return True
+
+    async def _answer(self, operation_id: str, child_id: str, step: str, *, code: str | None = None) -> None:
+        """Step `accepted` or `refused` of a listed instruction, with the position the outbox has after it."""
+        if await self._route(operation_id, child_id, step, code=code):
+            async with store_session(self.env.db) as conn, conn.transaction():
+                self.answered[operation_id] = await outbox.head(conn)
+
+    async def _under_way(self, operation_id: str) -> bool:
+        """Whether this device answered the instruction and the hub has not acknowledged the answer yet."""
+        position = self.answered.get(operation_id)
+        if position is None:
+            return False
+        async with store_session(self.env.db) as conn:
+            pushed = await outbox.pushed_origin_seq(conn)
+        return pushed is None or pushed < position
 
     # -- the parent's device --------------------------------------------------------------------------------------
 
@@ -926,6 +953,7 @@ class Remote:
             for clocks in (self.waiting, self.first_pull, self.sighted):
                 for key in [key for key in clocks if key not in current]:
                     del clocks[key]
+            self.answered = {key: position for key, position in self.answered.items() if key in current}
         for child in ended:
             # the end pings once it settled, with the ID of its newest instruction, as a local child's end
             # (`controller._ended`)
@@ -1067,10 +1095,15 @@ class Remote:
             return
         self.pinged.add(key)
         found = child_ping_id(child.session_id) if instruction_id is None else ping_id(child.session_id, instruction_id)
+        # the hub's list is read in snapshots: one may show the child `idle` and the next one `stopped`, `suspended`
+        # never seen. Its last turn's ping was sent then (`told`), so the end with that turn's ID would be dropped as a
+        # repeat and the parent would never learn of the end: it is a release as well
+        told = instruction_id is not None and f"{child.session_id}:{instruction_id}" in self.pinged
         moved = (
             key == f"{child.session_id}:end"
             and child.state == "stopped"
-            and child.session_id in self.released - self.asked
+            and child.session_id not in self.asked
+            and (child.session_id in self.released or told)
         )
         if moved:
             found = released_ping_id(child.session_id, instruction_id or child.session_id)
@@ -1097,6 +1130,9 @@ class Remote:
                 answer: dict[str, Any] = {"session_id": child.session_id, "state": state}
                 if newest is not None:
                     answer["instruction_id"] = newest.operation_id
+                if child.state in retries.RESTING and not await self._end_seen(conn, child, newest):
+                    # it rests while its instruction is open: what it waits for, as the hub lists it (ADR-4686)
+                    return await retries.rests_elsewhere(conn, caller, answer, child.state, entry)
                 # an attempt that waits for a device after a refusal for capacity says so (SUBAGENT-RETRY)
                 waiting = code if state == "requested" else None
                 return await retries.explained(conn, caller, answer, waiting, waiting=True)
@@ -1107,6 +1143,13 @@ class Remote:
                 "finished_at": time_text(newest.ended_at.timestamp()),
                 "instruction_id": newest.operation_id,
             }
+
+    async def _end_seen(
+        self, conn: AsyncConnection[Any], child: RemoteChild, newest: instructions.Instruction | None
+    ) -> bool:
+        """Whether the end mark of the newest instruction's turn arrived: the turn is over and only its last outputs
+        may still come (`_settled`), so `view` answers it as running until then."""
+        return newest is not None and await turn_end_of(conn, child.session_id, newest.operation_id) is not None
 
     async def _ended_view(
         self, conn: AsyncConnection[Any], child: RemoteChild, newest: instructions.Instruction | None
@@ -1199,7 +1242,7 @@ class Remote:
             started = await records.get(conn, item.session_id)
         if started is None:
             return  # nothing recorded: the next reconcile starts it again
-        await self._route(first.operation_id, item.session_id, ACCEPTED)
+        await self._answer(first.operation_id, item.session_id, ACCEPTED)
         self.line(f"started child_session_id={item.session_id} parent_session_id={item.parent_session_id}")
         self.c.wake()
 
@@ -1311,6 +1354,8 @@ class Remote:
     async def _deliver(self, item: Desired, prompts: list[ChildPrompt]) -> None:
         parent_id = cast(str, item.parent_session_id)
         for prompt in prompts:
+            if await self._under_way(prompt.operation_id):
+                continue
             found = await self._params(
                 item, prompt, parent_id=parent_id, first=chains(self.env.desired).get(item.session_id)
             )
@@ -1321,12 +1366,12 @@ class Remote:
                 # never arrived, or dropped before the hub listed it: it can never be handed over
                 self.line(f"params_missing child_session_id={item.session_id} operation_id={prompt.operation_id}"
                           f" waited_s={waited:g}")  # fmt: skip
-                await self._route(prompt.operation_id, item.session_id, REFUSED_STEP, code=MISSING_CODE)
+                await self._answer(prompt.operation_id, item.session_id, REFUSED_STEP, code=MISSING_CODE)
                 continue
             self._forget(prompt.operation_id)
             if found["type"] == REQUEST:
                 # the child runs: its start took the request before the hub saw the acceptance
-                await self._route(prompt.operation_id, item.session_id, ACCEPTED)
+                await self._answer(prompt.operation_id, item.session_id, ACCEPTED)
                 continue
             if item.session_id not in listed_here(self.env.desired, apart=True):
                 continue  # its parent runs here: the operation's executor hands it over itself (`instruct`)
@@ -1354,9 +1399,9 @@ class Remote:
                           f" retryable={int(failed.retryable)}")  # fmt: skip
                 if failed.retryable:
                     return  # the next reconcile tries again, in order
-                await self._route(prompt.operation_id, item.session_id, REFUSED_STEP, code=failed.code)
+                await self._answer(prompt.operation_id, item.session_id, REFUSED_STEP, code=failed.code)
                 continue
-            await self._route(prompt.operation_id, item.session_id, ACCEPTED)
+            await self._answer(prompt.operation_id, item.session_id, ACCEPTED)
             self.line(f"handed_over child_session_id={item.session_id} operation_id={prompt.operation_id}")
 
     async def close(self) -> None:

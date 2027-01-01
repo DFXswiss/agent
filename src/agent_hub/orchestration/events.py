@@ -25,7 +25,8 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.agents.hosted_rows import ROWS
-from agent_hub.attention.derive import PULLS_UNHEARD, QUIET_WAITS, WORKING, agent_state
+from agent_hub.attention.derive import PENDING, PULLS_UNHEARD, QUIET_WAITS, UNKNOWN, WORKING, agent_state
+from agent_hub.sessions.derive import ACTIVE_TASK_SQL
 
 Connection = psycopg.Connection[Any]
 IDLE, QUESTION, FAILED, STOPPED = "idle", "question", "failed", "stopped"
@@ -42,8 +43,11 @@ _OF_STATE: Mapping[str, str] = {
 }
 """The event of the state word of a record (`attention.derive.AGENT_STATES`); a task that starts, works or was never
 started has none. `unknown` is the rest of a task whose end the hub cannot prove (`attention.derive.UNPROVEN`,
-ADR-4681): its turn ended like any other. The other record of that word, a task whose computer is silent
-(`attention.derive.PULLS_UNHEARD`), has none (`kind_of`)."""
+ADR-4681): its turn ended like any other. The other records of that word have none (`kind_of`): a task whose computer
+is silent (`attention.derive.PULLS_UNHEARD`) and every record of the category `unknown` (ADR-4759) - whether its agent
+works is not known, and no kind of `hub.orchestrator_watch.event` says that."""
+QUIET = frozenset({WORKING, PENDING, UNKNOWN})
+"""The categories whose records are no event (`kind_of`)."""
 EVENTS_MAX = 100
 """The events one pass names; the rest stay for the next one."""
 SCAN_MAX = 500
@@ -53,11 +57,12 @@ then a pass by the schedule brings it, since each takes `EVENTS_MAX` of them."""
 
 
 def kind_of(category: str, reason: str) -> str | None:
-    """The event a new occasion of a record is, None for none. A pause inside `working` ends by itself soon, and so does
-    the wait for the wake of an agent (`attention.derive.QUIET_WAITS`). Whether the agent of a task whose computer is
-    silent works is not known, and no kind of `hub.orchestrator_watch.event` says that, so it is told neither as idle
-    nor as failed; the next pass by the schedule reads the state itself."""
-    if category == WORKING or (category, reason) in QUIET_WAITS or (category, reason) == PULLS_UNHEARD:
+    """The event a new occasion of a record is, None for none. A task that works, that waits and goes on by itself or
+    whose state the hub cannot know (ADR-4759 section 5) is none, whatever its state word, and neither is the wait for
+    the wake of an agent (`attention.derive.QUIET_WAITS`). Whether the agent of a task whose computer is silent works is
+    not known, and no kind of `hub.orchestrator_watch.event` says that, so it is told neither as idle nor as failed; the
+    next pass by the schedule reads the state itself."""
+    if category in QUIET or (category, reason) in QUIET_WAITS or (category, reason) == PULLS_UNHEARD:
         return None
     return _OF_STATE.get(agent_state(category, reason))
 
@@ -145,11 +150,13 @@ def _newest(user: str) -> str:
     )
 
 
-_WORKS = "t.state IN ('scheduling', 'starting', 'working')"
+_WORKS = f"t.state IN {ACTIVE_TASK_SQL}"
+"""A task that waits for something that ends by itself, or whose device does not answer, is not at rest (ADR-4759)."""
 
 
 def working(user: str) -> str:
-    """The SQL whether one of the user's watched tasks works or is about to, for one user and the tasks they read."""
+    """The SQL whether one of the user's watched tasks works or goes on by itself, for one user and the tasks they
+    read."""
     return (
         "EXISTS (SELECT 1 FROM hub.task t JOIN hub.orchestrator_watch w ON w.task_id = t.id"
         f" WHERE w.ended_at IS NULL AND {_WORKS} AND w.user_id = {user} AND t.wg_id = ANY({workgroups(user)}))"
@@ -157,7 +164,7 @@ def working(user: str) -> str:
 
 
 def among_working(user: str) -> str:
-    """The same for each of a page of users, without the access. It reads the tasks that work (index `task_working`)
+    """The same for each of a page of users, without the access. It reads the tasks that work (index `task_active`)
     once per statement and looks up who watches each (`OFFSET 0` keeps that a lookup by the index
     `orchestrator_watch_task`): as a join the planner read every watched task of every user, and to read those of the
     page took 66 ms with all in memory."""

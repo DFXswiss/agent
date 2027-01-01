@@ -1,6 +1,6 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6): the count of the sessions on the subscriptions of a
-model-access decision (`agent_hub.models.assigned.COUNT`) answers within 100 ms, every single statement, and so does the
-whole decision, however long the history of ended sessions is.
+model-access decision (`agent_hub.models.assigned.COUNT`) answers within the maximum, every single statement, and so
+does the whole decision, however long the history of ended sessions is.
 
 What counts is defined in [KONZEPT E-73](docs/platform/KONZEPT.md#e-73) alone. The two statements the count replaced
 stand here as text (`OLD_LIVE`, `OLD_SINCE`, of pull request #2487): the live placements of each subscription, and
@@ -40,7 +40,7 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.ids import uuid7
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.scheduler import settings
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
@@ -53,8 +53,8 @@ from tests.platform.hub.quiet import quiet
 if not BEFORE:  # the base branch has no such module (module docstring)
     from agent_hub.models import assigned
 
-BOUND = 0.1
-"""ADR-1191 section 1: every call and every statement within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call and every statement within the maximum, each single one."""
 TRIES = 20
 OLD_LIVE = (
     "SELECT k.n, count(l.key), max(l.decided_at) FILTER (WHERE l.runs AND l.decided_at >= k.since)"
@@ -328,7 +328,7 @@ def test_the_count_reads_the_live_sessions_alone_and_sends_one_row_per_subscript
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
-def test_the_sessions_of_a_decision_are_counted_within_100_ms(
+def test_the_sessions_of_a_decision_are_counted_within_the_maximum(
     keys: Keys, estate: tuple[str, list[str], datetime, str]
 ) -> None:
     session, records, now, name = estate

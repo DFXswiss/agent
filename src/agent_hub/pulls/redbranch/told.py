@@ -1,15 +1,17 @@
 """The repositories whose branches an event changed, for the job `pulls.red_branches` (ADR-4679).
 
-Whoever writes a head, a check, a workflow run, a merge or a list of a listed branch says so here after its commit
-(`announce`, `ended` for the mirror of GitHub), and the job judges the branches of these repositories at once. Where a
-verdict only waits for a known time, `Told.remind` wakes the job then. All of it lives in the hub process only and
-decides nothing: what it loses with a restart, the job's own sweep judges all the same.
+Whoever writes a head, a check, a workflow run, a merge or a list of a listed branch, or lists or unlists a branch, says
+so here after its commit (`announce`, `ended` for the mirror of GitHub), and the job judges the branches of these
+repositories at once and ends the red phases of those no longer listed. Where a verdict only waits for a known time,
+`Told.remind` wakes the job then. All of it lives in the hub process only and decides nothing: what it loses with a
+restart, the job's own sweep judges all the same. The mirror process, which reconciles the branches and projects the
+deliveries without that job (ADR-4716), sends what it announces to the hub (`relay`, `agent_hub.mirror.link`).
 """
 
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime
 from typing import Any, LiteralString, NamedTuple
 from uuid import UUID
@@ -70,14 +72,25 @@ class Told:
 
 TOLD = Told()
 """The set of the hub process."""
+_RELAY: list[Callable[[Iterable[UUID]], object] | None] = [None]
+
+
+def relay(to: Callable[[Iterable[UUID]], object] | None) -> None:
+    """In a process without the job `JOB` - the mirror process (`agent_hub.mirror.link`, ADR-4716) - `announce` tells
+    `to`, which reaches the hub; None: this process's own set again."""
+    _RELAY[0] = to
 
 
 def announce(repos: Iterable[UUID]) -> None:
     """A listed branch of each of `repos` changed; without one nothing is woken."""
     found = set(repos)
-    if found:
-        TOLD.tell(found)
-        wake(JOB)
+    if not found:
+        return
+    if (to := _RELAY[0]) is not None:
+        to(found)
+        return
+    TOLD.tell(found)
+    wake(JOB)
 
 
 class Commit(NamedTuple):

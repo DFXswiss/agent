@@ -45,7 +45,7 @@ import re
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import prmerge, pulls, sessions, taskci
+from agent_platform import prmerge, pulls, refusals, sessions, taskci
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
@@ -89,8 +89,8 @@ TOLD = {
     ELSEWHERE: "the checks are borne by the workgroup whose session created the pull request: pr ci-start {pull}"
     " --head <sha> --check <check> --wg <wg_id>",
     "not_from_session": f"no session of the platform created the pull request, so nobody bears its checks: {GITHUB}",
-    "pull_request_left": "the pull request closed or got another head, or the CI controller restarted, before the start"
-    " was confirmed, which ends what it passed over also when that head is back: start it again with"
+    "pull_request_left": "the pull request closed or got another head, or the CI controller or the hub restarted,"
+    " before the start was confirmed, which ends what it passed over also when that head is back: start it again with"
     " pr ci-start {pull} --head <sha> --check <check> --past-review, or without --past-review once the head has its"
     " Review 1",
     "head_not_synced": "the CI controller does not follow this draft, and a start does not make it: the label ci, Ready"
@@ -209,6 +209,7 @@ def ci_start(
         named = error.fields.get("wg_id") if error.fields.get("reason") == ELSEWHERE else None
         if wg is not None or not isinstance(named, str) or named == place:
             raise
+        refusals.settled(error)  # sent once more below to the workgroup the hub names
         place = named  # the hub knows whose session created the pull request; the task's workgroup was a guess
         start = _send(account, place, body)
     shown = f"{repo}#{number}"

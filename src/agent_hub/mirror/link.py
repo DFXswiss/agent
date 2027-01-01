@@ -5,7 +5,11 @@ The channel is PostgreSQL's `NOTIFY` on `duty.CHANNEL`, one JSON object per mess
 
 - `told`: the pull requests the reconciliation changed (`p`, pairs of repository and number); the hub announces them,
   which begins `pulls.ready` at once (`agent_hub.pulls.told.announce`).
+- `branches`: the repositories of which a listed branch changed (`r`, their IDs); the hub announces them, which begins
+  `pulls.red_branches` at once (`agent_hub.pulls.redbranch.told.announce`, ADR-4679).
 - `again`: a repository whose waiting pull requests are to be decided again (`agent_hub.automerge.heads.decide_again`).
+- `asked`: whose stored level of the merge an event of the mirror process may have changed (`a`, the keys, and `t`, the
+  organizations told in any case); the hub stores the answers anew at once (`agent_hub.automerge.asked.ask`).
 - `read`: a repository the hub's reader is to read once more as a whole, since GitHub has one of its deliveries no more
   (`agent_hub.pulls.queue.read_repository`).
 - `guard`: the GitHub quota the sender knows (`agent_hub.mirror.quota`), sent when it changed, at most once per look of
@@ -33,17 +37,18 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from contextlib import nullcontext
 from typing import Any
 from uuid import UUID
 
-from agent_hub.automerge import heads, hubdecide
+from agent_hub.automerge import asked, heads, hubdecide
 from agent_hub.crypto.ids import uuid7
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import DfxAppProvider
 from agent_hub.mirror import duty, quota
 from agent_hub.pulls import queue, told
+from agent_hub.pulls.redbranch import told as red_told
 from agent_hub.stream import bus
 from agent_hub.stream.publish import LIVE, Published
 from agent_hub.stream.service import EVENT_FRAMES
@@ -66,6 +71,14 @@ OTHERS = (
     " AND l.database = (SELECT d.oid FROM pg_catalog.pg_database d WHERE d.datname = pg_catalog.current_database())"
 )
 """How many other sessions of this database hold the lock of a class and a key."""
+_BY_ID = (asked.ORG, asked.REPO, asked.TASK, asked.PULL)
+"""The kinds of `asked.Key` whose first value is an ID of the hub."""
+
+
+def _key(sent: list[Any]) -> asked.Key:
+    """A key of the message `asked` as `agent_hub.automerge.asked` keeps it."""
+    kind, *of = sent
+    return (kind, UUID(of[0]), *of[1:]) if kind in _BY_ID else (kind, *of)
 
 
 class Link:
@@ -117,9 +130,21 @@ class Link:
         for start in range(0, max(len(found), 1), KEYS_PER_MESSAGE):
             self.send("told", p=found[start : start + KEYS_PER_MESSAGE])
 
+    def branches(self, repos: Iterable[UUID]) -> None:
+        """The place of `redbranch.told.announce` in the mirror process: the hub announces."""
+        found = [str(repo) for repo in repos]
+        for start in range(0, len(found), KEYS_PER_MESSAGE):
+            self.send("branches", r=found[start : start + KEYS_PER_MESSAGE])
+
     def again(self, repo: UUID) -> None:
         """The place of `heads.decide_again` in the mirror process: the hub decides."""
         self.send("again", repo=str(repo))
+
+    def ask(self, keys: list[asked.Key], tell: Collection[UUID] = ()) -> None:
+        """The place of `asked.ask` in the mirror process: the hub stores the answers."""
+        found = [[str(part) if isinstance(part, UUID) else part for part in key] for key in keys]
+        for start in range(0, len(found), KEYS_PER_MESSAGE):
+            self.send("asked", a=found[start : start + KEYS_PER_MESSAGE], t=[str(org) for org in tell])
 
     def read(self, repo: UUID) -> bool:
         """The place of `queue.read_repository` in the mirror process: the hub reads; whether the message went out."""
@@ -163,6 +188,7 @@ class Link:
             if self.role == duty.HUB:
                 told.announce([])
                 hubdecide.again(every=True)
+                asked.every()
 
     def _learn(self, connection: Any) -> None:
         """Ask the others for their quota and wait for each answer, at most `ANSWER_SECONDS` (module docstring)."""
@@ -214,7 +240,9 @@ class Link:
             return
         found: Callable[[dict[str, Any]], None] | None = {
             "told": self._take_told,
+            "branches": self._take_branches,
             "again": self._take_again,
+            "asked": self._take_asked,
             "read": self._take_read,
             "guard": self._take_guard,
             "hello": self._take_hello,
@@ -226,9 +254,17 @@ class Link:
         if self.role == duty.HUB:
             told.announce([(UUID(repo), int(number)) for repo, number in body["p"]])
 
+    def _take_branches(self, body: dict[str, Any]) -> None:
+        if self.role == duty.HUB:
+            red_told.announce([UUID(repo) for repo in body["r"]])
+
     def _take_again(self, body: dict[str, Any]) -> None:
         if self.role == duty.HUB:
             heads.decide_again(UUID(body["repo"]))
+
+    def _take_asked(self, body: dict[str, Any]) -> None:
+        if self.role == duty.HUB:
+            asked.ask([_key(sent) for sent in body["a"]], [UUID(org) for org in body["t"]])
 
     def _take_read(self, body: dict[str, Any]) -> None:
         if self.role == duty.HUB:
@@ -250,16 +286,21 @@ class Link:
     # --- the mirror process's side ---
 
     def attach(self) -> None:
-        """In the mirror process: what its jobs announce, decide again, want read and publish goes to the hub."""
+        """In the mirror process: what its jobs announce, decide again, ask for, want read and publish goes to the
+        hub."""
         self.listen()
         told.relay(self.announce)
+        red_told.relay(self.branches)
         heads.relay(self.again)
+        asked.relay(self.ask)
         queue.relay(self.read)
         LIVE.attach(self)
 
     def detach(self) -> None:
         LIVE.detach(self)
+        asked.relay(None)
         queue.relay(None)
         heads.relay(None)
+        red_told.relay(None)
         told.relay(None)
         self.unlisten()

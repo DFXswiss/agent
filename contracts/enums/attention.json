@@ -12,7 +12,9 @@
         "device_missing",
         "quota_choice",
         "assigned",
-        "merge"
+        "merge",
+        "model_refused",
+        "confirmation"
       ]
     },
     {
@@ -33,11 +35,11 @@
         "conflict_untold",
         "urgency_hold",
         "pulls_unfinished",
-        "model_refused",
         "wake_undelivered",
         "wake_pending",
         "wake_unknown",
         "pulls_unheard",
+        "model_retry",
         "ended_early",
         "end_unchecked",
         "result_unread",
@@ -51,13 +53,36 @@
       "category": "working",
       "order": "since_desc",
       "reasons": [
-        "queued",
-        "starting",
         "working",
         "operation",
-        "subagents",
+        "subagents"
+      ]
+    },
+    {
+      "category": "pending",
+      "order": "since_desc",
+      "reasons": [
+        "queued",
+        "starting",
+        "operation",
+        "test_vm",
+        "work_vm",
         "github_wait",
-        "model_retry"
+        "checks",
+        "mail",
+        "host",
+        "subagent",
+        "quota_wait",
+        "urgency_hold",
+        "device"
+      ]
+    },
+    {
+      "category": "unknown",
+      "order": "since_desc",
+      "reasons": [
+        "device_silent",
+        "test_unreported"
       ]
     },
     {

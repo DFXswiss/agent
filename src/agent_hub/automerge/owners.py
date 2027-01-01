@@ -163,16 +163,16 @@ CHAIN_MAX = 200
 """The most heads the proof of a head holds (`hub.core_head_chain`, migration `20261229120000_owner_head_writes`): a
 head whose proof needs more has none; a head reached on two ways counts twice."""
 HEAD_OWN: LiteralString = (
-    "(SELECT COALESCE((SELECT bool_and("
-    + _owner_task("h.task_id")
-    + ") FROM unnest(hub.core_head_chain(c.repo_id, c.head, c.head_sha)) h (task_id)), false)"
-    " AND NOT EXISTS (SELECT 1 FROM (SELECT DISTINCT"
+    "(SELECT NOT EXISTS (SELECT 1 FROM (SELECT DISTINCT"
     " hw.task_id FROM hub.core_head_write hw WHERE hw.repo_id = c.repo_id AND hw.branch = c.head"
     " AND hw.at >= c.created_at - "
     + RESOLVE_WINDOW
     + ") w WHERE NOT "
     + _owner_task("w.task_id")
-    + ") FROM hub.core_pull c WHERE c.repo_id = p.repo_id AND c.number = p.number)"
+    + ") AND COALESCE((SELECT bool_and("
+    + _owner_task("h.task_id")
+    + ") FROM unnest(hub.core_head_chain(c.repo_id, c.head, c.head_sha)) h (task_id)), false)"
+    " FROM hub.core_pull c WHERE c.repo_id = p.repo_id AND c.number = p.number)"
 )
 """The present head of the core pull request `p` (with `org_id`, `repo_id` and `number`; its row `c` by the unique key
 `(repo_id, number)`, so a caller's narrower projection of the row serves) is proven to be such a person's work (module
@@ -180,7 +180,9 @@ docstring; `agent_hub.automerge.heads`): the head and each of its boundaries, re
 boundaries, every task of those is such a person's (`hub.core_head_chain`, null on a break, so false), and no task of
 anybody else wrote to its branch since `RESOLVE_WINDOW` before it was opened. Without a record of the head it is false.
 The function follows heads by `core_head_write_head`, at most `CHAIN_MAX`, each distinct task asked once by the keys of
-`_TASK`; the branch is one range of `core_head_write_branch`, which carries the task."""
+`_TASK`; the branch is one range of `core_head_write_branch`, which carries the task. The branch is asked first and the
+way back only after it (`AND` ends at the first false), with the same answer: a write of anybody else to the branch,
+which a member's task can record at will, costs no walk of up to `CHAIN_MAX` heads (to-do 60, security, low)."""
 CORE: LiteralString = (
     "((SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
     + _TASK
@@ -253,14 +255,24 @@ _LIVE_OUTSIDE: LiteralString = (
 """The same of a pull request outside the core repositories (`OUTSIDE`), by `pull_record_pull_key`."""
 
 
-def holds(connection: Connection, *, org: UUID, repo: str, number: int, now: datetime, outside: bool = False) -> bool:
+def holds(
+    connection: Connection,
+    *,
+    org: UUID,
+    repo: str,
+    number: int,
+    now: datetime,
+    marked: list[UUID],
+    outside: bool = False,
+) -> bool:
     """Whether the pull request is such a person's at this statement (`CORE`, `OUTSIDE` outside the core repositories):
     the merge executor asks it right before it writes a merge whose assessment lifted the exemption, and at every look
     at such a merge in GitHub's merge queue (`agent_hub.merging.executor`); a pull request the hub does not keep is
     nobody's. First, in the same transaction and at the hub's time `now`, the sign of every newest kept read of the
     default branch older than `heads.MAX_AGE_S` (`heads.expire`), so the executor sees that age itself, whether the
-    reader runs or not (Review 2 of #4457, point 5)."""
-    heads.expire(connection, now)
+    reader runs or not (Review 2 of #4457, point 5); the repositories it marked go into `marked`, whose stored answers
+    the caller asks for after its commit (`asked.after_commit`)."""
+    marked.extend(heads.expire(connection, now))
     statement = _LIVE_OUTSIDE if outside else _LIVE
     found = connection.execute(statement, {"org": org, "repo": repo, "number": number}).fetchone()
     return found is not None and found[0] is True

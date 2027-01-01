@@ -89,7 +89,7 @@ def test_github_connect_flow(tool: Tool, hub: HubFake, account: User) -> None:
     assert (status["source"], status["scopes"], status["revocable"]) == ("device_flow", ["repo"], True)
     gone = tool.run("github", "disconnect")[1]
     assert (gone["status"], gone["revoked_at_github"]) == ("disconnected", True)
-    assert tool.run("github", "disconnect")[1]["status"] == "disconnected"
+    assert tool.run("github", "disconnect")[1]["error"] == "not_found"  # nothing was disconnected (ADR-4749)
     assert tool.run("github", "status")[1]["status"] == "disconnected"
 
 
@@ -566,7 +566,10 @@ def test_device_choice(tool: Tool, hub: HubFake, account: User) -> None:
             {**original(request, body)[1], "orgs": [{"org_id": uuid7()}, *original(request, body)[1]["orgs"]]},
         ),
     )
-    assert tool.run("github", "connect", "--wait", "0", "--device", device)[1]["ok"] is True
+    started = tool.run("github", "connect", "--wait", "0", "--device", device)[1]
+    assert started["device_id"] == device
+    # nobody looked after its keys, and the answer says so
+    assert {item["step"].split(".")[0] for item in started["refused"]} == {"credentials", "upkeep"}
     hub.override("r_me", original)
     # a device whose platform certification ended is no recipient any more
     head = hub.platform_entries[-1]
@@ -705,7 +708,7 @@ def test_credentials_list_and_records(tool: Tool, hub: HubFake, account: User) -
     # delete
     assert tool.run("credentials", "delete", "--kind", "mailbox")[1] == {"ok": True, "kind": "mailbox", "deleted": True}
     assert (account.id, "mailbox") not in hub.credentials
-    assert tool.run("credentials", "delete", "--kind", "mailbox")[1]["deleted"] is True
+    assert tool.run("credentials", "delete", "--kind", "mailbox")[1]["error"] == "not_found"  # nothing was deleted
     hub.hooks[("DELETE", "/v1/me/credentials/mailbox")] = lambda body, request: (500, {"error": "unavailable"})
     assert tool.run("credentials", "delete", "--kind", "mailbox")[1]["hub_error"] == "unavailable"
     assert tool.run("credentials", "delete", "--kind", "other")[1]["error"] == "invalid_argument"

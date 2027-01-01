@@ -38,8 +38,23 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "github_enablement": [],
     # KOR-50, 3: session_wait cause (HOT-52), 4: cause model_retry (FIX-02), 5: record_version of a refusal (ADR-818
     # section 6 amendment 2026-12-14); dfx_keys only for the issuer, dfx_key_held
-    # child_login: the schedule of a subagent's turn a refused login ended (contracts/changes/CHILD-LOGIN-RETRY.md)
-    "model_fallback": {"api": 5, "child_login": {"backoff_s": [10, 180, 600]}},
+    # 6: the schedule of the continuations after a refusal of the model provider (ADR-4686)
+    "model_fallback": {
+        "api": 6,
+        "retry": {
+            "waits": [
+                {"after_s": 10, "spread_s": 60},
+                {"after_s": 180, "spread_s": 180},
+                {"after_s": 600, "spread_s": 600},
+                {"after_s": 900, "spread_s": 900},
+            ],
+            "attempts": {"rate_limit": 515, "overloaded": 67, "server_error": 67, "authentication_failed": 515},
+            "worked_s": 900,
+            "pace": {"answer_s": 60, "refused_s": 300},
+        },
+        # child_login: the schedule of a subagent's turn a refused login ended (contracts/changes/CHILD-LOGIN-RETRY.md)
+        "child_login": {"backoff_s": [10, 180, 600]},
+    },
     # only for org devices
     "prompt_queue": {"via_agent": [], "withdrawn": []},
     "failover_seconds": 300,  # ADR-087
@@ -60,8 +75,9 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # the GitHub mirror is registered for (17); the query `base` of the core reviews (18); `person` of the label
         # facts (19); ADR-3800: `rerun_target` in a registration of `github.rerun` (20); `read` in
         # `review_record` (21); `texts` in the `task_todo` of `task.todo_list` (22); ADR-4487: `review_pull` in a
-        # registration of `subagent.request` (23)
-        "api": 23,
+        # registration of `subagent.request` (23); ADR-4717: `git_mirror` in a registration of the operations that read
+        # whole commits (24); ADR-4759: `test_vm` of an executing test (25)
+        "api": 25,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -86,6 +102,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "review2_after": [],  # only to a device of the core organization, by its setting
         # the hub's own light checks, Ready and merge outside the core repositories (every feature on)
         "pull_records_outside_hub": True,
+        "git_mirror": False,  # ADR-4717: the tests' hub names no Git mirror
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
@@ -202,7 +219,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 23,
+        "api": 25,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,
@@ -223,6 +240,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
         "hub_self_merge": True,
         "review2_after": [],  # only to a device of the core organization, by its setting
         "pull_records_outside_hub": True,
+        "git_mirror": False,  # ADR-4717: the tests' hub names no Git mirror
     }
 
 
@@ -444,6 +462,7 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "report_vm_assignment": True,
         "report_job_disk": True,
         "transition_resets": True,
+        "starts_ahead": True,
         "run_vm_lifetime": run_lifetime.policy(fleet.hub.config.features),
         "test_run_files": run_files.policy(fleet.hub.config.features),
         # ADR-1882: the hub's Review 2 model of each base with a preferred one, whatever the acceptance says

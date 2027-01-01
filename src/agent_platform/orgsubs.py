@@ -114,7 +114,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from agent_platform import devicereq, relay, subaddresses, sublist, subscriptions, subsummary
+from agent_platform import devicereq, refusals, relay, subaddresses, sublist, subscriptions, subsummary
 from agent_platform.account import Account, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
@@ -422,6 +422,7 @@ def _taken_back(account: Account, org: str, record_id: str, seen: sublist.Seen, 
             except PlatformError as error:
                 if not sublist.older(error):
                     raise
+                refusals.settled(error)  # logged out below instead of removed
         subscriptions.change(
             account,
             record_id,
@@ -434,6 +435,7 @@ def _taken_back(account: Account, org: str, record_id: str, seen: sublist.Seen, 
     except PlatformError as error:
         gone = error.code == "not_found" or error.fields.get("reason") == "owner_changed"
         if gone or error.fields.get("hub_error") in ("version_conflict", "not_found"):
+            refusals.settled(error)  # the caller compares the two records again, or fails as a whole
             return False
         raise
     return True
@@ -813,6 +815,7 @@ def ensure_key(account: Account, org: str, *, reread: bool = False) -> tuple[int
     except PlatformError as error:
         if error.fields.get("hub_error") != "version_conflict":
             raise
+        refusals.settled(error)  # another admin made the first epoch: its key is used, or the command fails
     if reread:
         try:
             account.refresh_wraps()
@@ -892,6 +895,7 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
         except PlatformError as error:
             if before is None and error.fields.get("hub_error") == "version_conflict":
                 before = now  # a renewal stored a newer version: open it and seal it again, once
+                refusals.settled(error)  # the item ends stored or as `failed`, which the transfer names
                 continue
             subscriptions.explain(error)
             raise
@@ -1021,6 +1025,12 @@ def _by_domain(account: Account, org: str, domain: str, *, dry_run: bool) -> dic
     skipped = _compare(account, org, matching, logins)
     named: dict[str, Any] = {"not_compared": skipped} if skipped else {}
     movable = [item for item in matching if _stays(item) is None]
+    for item in [] if dry_run else matching:
+        reason = _stays(item)
+        if reason is not None:
+            refusal = PlatformError("invalid_argument", reason=reason)
+            stay = refusals.refuse if movable else refusals.not_done
+            stay("move", refusal, org_id=org, subscription_id=item["id"])
     if dry_run or not movable:
         return {"org_id": org, "domain": domain, "dry_run": dry_run, "subscriptions": matching, **named}
     left_out = [{**item, "reason": reason} for item in matching if (reason := _stays(item)) is not None]
@@ -1151,7 +1161,12 @@ def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
         error.fields.update(_unfinished(account, org, job, moved, due))
         raise
     items = [{"provider": None, **item} if isinstance(item, dict) else item for item in final["items"]]
-    return {"org_id": org, "transfer": final["transfer"], "moved": _stored(moved, items), "items": items}
+    stored = _stored(moved, items)
+    stays = [entry for entry in stored if entry.get("state") == "failed"]
+    for item in stays:
+        stay = refusals.not_done if len(stays) == len(stored) else refusals.refuse
+        stay("move", unverified(str(item.get("reason"))), org_id=org, subscription_id=item["id"])
+    return {"org_id": org, "transfer": final["transfer"], "moved": stored, "items": items}
 
 
 def _unfinished(

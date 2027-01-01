@@ -412,9 +412,9 @@ KINDS = tuple(product(("", "CI", "Nightly"), ("failure", "success", None), (True
 
 
 @cache
-def run_of(github_id: int, workflow: str, conclusion: str | None) -> Check:
+def run_of(github_id: int, workflow: str, conclusion: str | None, name: str = "test") -> Check:
     status = "in_progress" if conclusion is None else "completed"
-    return Check("check_run", "test", workflow, status, conclusion, github_id, AT, None)
+    return Check("check_run", name, workflow, status, conclusion, github_id, AT, None)
 
 
 class Model:
@@ -474,8 +474,8 @@ class Model:
         wanted = self.miscounted()
         if found is not None and self.ci in ("failure", "pending"):
             judged = frozenset(row_of(check) for check in self.rows.values())
-            newest = derive.newest_superseding(self.ci, judged)
-            pull = found._judged(KEY, stored(ci=self.ci, miscounted=wanted, superseded_by=newest, judged=judged), AT)
+            newer = derive.superseding(self.ci, judged)
+            pull = found._judged(KEY, stored(ci=self.ci, miscounted=wanted, superseded_by=newer, judged=judged), AT)
             wanted = pull is not None and pull.miscounted
         self.write(self.listed)
         if wanted:
@@ -640,7 +640,7 @@ def test_a_superseding_run_orders_reads_until_an_answer_lists_it_or_three_left_i
 
     def ordered(run: int = 22, result: str | None = "success", head_sha: str = SHA, after: float = 0) -> bool:
         judged = frozenset({row_of(failed), row_of(run_of(run, "", result))})
-        row = stored(ci="failure", head_sha=head_sha, superseded_by=run, judged=judged)
+        row = stored(ci="failure", head_sha=head_sha, superseded_by=frozenset({run}), judged=judged)
         pull = found._judged(KEY, row, AT + timedelta(seconds=after))
         return pull is not None and pull.miscounted
 
@@ -664,17 +664,103 @@ def test_a_superseding_run_orders_reads_until_an_answer_lists_it_or_three_left_i
         answer(answer_of(failed, head_sha=other))
         assert ordered(23), "nothing is kept of an earlier head"
         answer(answer_of(failed, run_of(24, "Nightly", "failure")))
-        assert found.answers[KEY].awaited == row_of(run_of(23, "", "success")), "another workflow's run replaces none"
+        assert found.answers[KEY].awaited == {row_of(run_of(23, "", "success"))}, "another workflow's run replaces none"
         answer(answer_of(failed, run_of(24, "", "failure")))
-        assert found.answers[KEY].awaited is None, "GitHub lists the run that replaced it"
+        assert not found.answers[KEY].awaited, "GitHub lists the run that replaced it"
         # an unfinished run that ended before GitHub was asked is listed
         assert ordered(25, None)
         answer(answer_of(failed, run_of(25, "", "success")))
-        assert found.answers[KEY].awaited is None
+        assert not found.answers[KEY].awaited
         answer(replace(answer_of(failed), state="closed"))
         assert found.answers == {}
     finally:
         found.loop.close()
+
+
+STALE = ("missing", "unfinished", "right")
+"""What a stale answer says of a re-run: the failed run it replaced, the run as unfinished, or the run as it is."""
+
+
+@pytest.mark.parametrize("pages", list(product((True, False), repeat=2)), ids=str)
+@pytest.mark.parametrize("says", list(product(STALE, repeat=2)), ids="-".join)
+def test_every_one_of_two_re_runs_is_awaited(says: tuple[str, str], pages: tuple[bool, bool]) -> None:
+    """Review 2 of #4709: two failed checks were run again and both re-runs passed. An answer that listed the newer one
+    as it is and the older one as unfinished settled the one awaited run, and the CI stayed `pending` for good where the
+    older one is not on the first page."""
+    names = ("test", "lint")
+    failed = [run_of(21 + 2 * at, "CI", "failure", name) for at, name in enumerate(names)]
+    passed = [run_of(22 + 2 * at, "CI", "success", name) for at, name in enumerate(names)]
+    unfinished = [run_of(run.github_id, "CI", None, run.name) for run in passed]
+    answers = {"missing": failed, "unfinished": unfinished, "right": passed}
+    found = reader.Reader(None)
+    try:
+        model = Model(list(zip(failed, pages, strict=True)))
+        model.remember(found)
+        model.write([run_of(run.github_id, "", "success", run.name) for run in passed])
+        model.answer([(answers[said][at], pages[at]) for at, said in enumerate(says)])
+        assert model.reconcile(found), "the re-runs of both order the read"
+        both = {run.github_id for run in passed}
+        assert {row.github_id for row in found.answers[KEY].awaited} == (both if says != ("right", "right") else set())
+        model.answer(list(zip(passed, pages, strict=True)))
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("success", int(says != ("right", "right")))
+    finally:
+        found.loop.close()
+
+
+@pytest.mark.parametrize("pages", list(product((True, False), repeat=2)), ids=str)
+@pytest.mark.parametrize("first", [0, 1])
+def test_two_answers_that_cross_settle_no_re_run(first: int, pages: tuple[bool, bool]) -> None:
+    """Review 2 of #5018: an answer lists one re-run as passed and the other as unfinished, and the next one the other
+    way round. Each settled one run, none was awaited any more, and the CI stayed `pending` for good."""
+    names = ("test", "lint")
+    failed = [run_of(21 + 2 * at, "CI", "failure", name) for at, name in enumerate(names)]
+    passed = [run_of(22 + 2 * at, "CI", "success", name) for at, name in enumerate(names)]
+    found = reader.Reader(None)
+    try:
+        model = Model(list(zip(failed, pages, strict=True)))
+        model.remember(found)
+        model.write([run_of(run.github_id, "", "success", run.name) for run in passed])
+        for right in (first, 1 - first):
+            said = [run_of(run.github_id, "CI", None, run.name) for run in passed]
+            said[right] = passed[right]
+            model.answer(list(zip(said, pages, strict=True)))
+            assert model.reconcile(found)
+            assert model.ci == "pending"
+            assert found.answers[KEY].awaited == frozenset(map(row_of, passed)), "both, as they ended"
+        model.answer(list(zip(passed, pages, strict=True)))
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("success", 1)
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+
+
+def test_a_kept_run_is_awaited_under_the_workflow_the_answer_names() -> None:
+    awaited = frozenset(map(row_of, (run_of(22, "", "success"), run_of(24, "", "success", "lint"))))
+    unfinished = run_of(24, "CI", None, "lint")
+    kept = reader._left(awaited, [run_of(22, "CI", "success"), unfinished])
+    assert kept == frozenset(map(row_of, (run_of(22, "CI", "success"), run_of(24, "CI", "success", "lint"))))
+    assert reader._left(kept, [run_of(26, "CI", "failure"), unfinished]) == kept
+    assert not reader._left(kept, [run_of(26, "CI", "failure"), run_of(24, "CI", "success", "lint")])
+
+
+def test_the_runs_to_wait_for_are_the_newest_of_each_workflow_and_name_as_stored_last() -> None:
+    def rows(*runs: Check) -> frozenset[derive.CheckRow]:
+        return frozenset(map(row_of, runs))
+
+    lint = run_of(24, "", "success", "lint")
+    awaited = rows(run_of(22, "", None), lint)
+    assert reader._awaiting(awaited, []) == awaited
+    assert reader._awaiting(awaited, awaited) == awaited
+    assert reader._awaiting(awaited, rows(run_of(21, "", "success"))) == awaited, "an older one"
+    for news in (run_of(22, "", "success"), run_of(22, "CI", "success"), run_of(23, "", None)):
+        newer = reader._awaiting(awaited, rows(news))
+        assert newer == rows(news, lint)
+        assert reader._awaiting(newer, rows(news)) == newer
+    assert reader._awaiting(awaited, rows(run_of(23, "CI", None))) == awaited | rows(run_of(23, "CI", None))
+    outdated = reader._awaiting(rows(run_of(22, "", "success"), lint), rows(run_of(22, "CI", None)))
+    assert outdated == rows(run_of(22, "CI", "success"), lint), "an outdated listing takes no result back"
 
 
 def test_develop_s_rule_orders_a_read_whatever_the_last_answer_listed() -> None:

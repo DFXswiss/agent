@@ -23,6 +23,7 @@ from psycopg.types.json import Jsonb
 from agent_runner.queries import analysis_api
 from agent_runner.queries.rights import ReadRefused
 from agent_runner.sessions.records import time_text
+from agent_runner.subagents.guest_features import WAITS
 
 from ..reconcile.rig import Rig
 from ..sync.fakehub import SCHEMAS
@@ -774,6 +775,15 @@ def test_usage_rows_and_frames_of_a_hostile_hub(rig: Rig) -> None:
             by_session["rows"] = [{**session, "model_id": model}]
             found = await k.ok(sid, "get_usage", {**args, "by": "session"})
             assert found["rows"] == [{**session, "model_id": None}], model
+        # what a session does reaches a guest that knows it in the contract's form (ADR-4759), an older one never
+        does = {"kind": "wait", "cause": "queued", "since": SINCE}
+        unreadable = [{**does, "kind": "busy"}, {**does, "cause": ["queued"]}, {**does, "since": "now"}, "wait"]
+        by_session["rows"] = [{**session, "meaning": item} for item in (does, *unreadable)]
+        for changes, first in (((WAITS.name,), {**session, "meaning": does}), ((), session)):
+            async with k.env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.golden SET guest_changes = %s", (list(changes),))
+            found = await k.ok(sid, "get_usage", {**args, "by": "session"})
+            assert found["rows"] == [first, *[session] * len(unreadable)]
         # more rows than asked: no silent cut, the read is unavailable
         hub.raw["usage"] = (200, {**frame, "total": total(), "rows": [good, good], "next_before": CURSOR})
         assert (await k.read(sid, "get_usage", {**args, "limit": 1}))["error"] == {

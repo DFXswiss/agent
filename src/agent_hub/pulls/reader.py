@@ -30,8 +30,8 @@ pass at a time. A pass:
    before were lost with a restart or failed), whose current head has a valid Review 2 row whose model was never read
    (`store.Stored.unmodelled`, once per pull request after migration `20261221172108_core_review_model`), whose runs
    were counted under another Review 2 model than the policy names for its base now (`store.Stored.review2_model`),
-   whose red CI rests on runs superseded by one that GitHub's last answer did not list, or whose last answer is ten
-   minutes old (`Reader._judged`),
+   whose red or pending CI rests on runs that newer ones supersede, until one answer of GitHub lists all of these as
+   stored, after three answers without that only once the last one is ten minutes old (`Reader._judged`),
    and every one the hub holds open that GitHub no longer lists, into the dirty queue (`queue.QUEUE`, reason
    `reconcile`);
 3. reads the repositories again (a reconciliation may have written a default branch) and then what the dirty queue
@@ -89,7 +89,10 @@ rate budget and nothing else, and no read of one is repeated by the other (`Read
 pull request at the database while it runs (`Reader._owned`), and with it in hand looks whether the other one has
 answered it (`Reader._answered`). A queued pull request the other one read after the reason arose is done, so is one the
 reconciliation found whose row has caught up meanwhile, and only the one that read it last asks again for a merge state
-GitHub still computes. A page a repository's own event asked for (reason `issues`, `push`) stays here.
+GitHub still computes. A page a repository's own event asked for (reason `issues`, `push`) stays here. A reconciliation
+a later one overtook is dropped, and repeated only when that one failed or was given up: each reader holds a lock of
+every reconciliation it has under way (`agent_hub.pulls.underway`), named by the repository and its begin, so a slow one
+is not taken for one that ended, and an older one not for the later one.
 
 What the reconciliation then writes and no delivery had brought is a defect of the event path and logged as one
 (`Reader._recovered`, `Reader._judge_moves`, `LOST_METRIC`).
@@ -99,7 +102,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -108,10 +111,11 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub import github_access
+from agent_hub.automerge import asked
 from agent_hub.db import advisory
 from agent_hub.db.pool import transaction
 from agent_hub.features import FINDING_CLASSES, RECORDS_DECIDE
-from agent_hub.pulls import core_repos, derive, etag_figures, frames, lists, metrics, rules, store, told
+from agent_hub.pulls import core_repos, derive, etag_figures, frames, lists, metrics, rules, store, told, underway
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, RateGuard, named
 from agent_hub.pulls.graphql import (
     GUARD_FILE,
@@ -137,6 +141,7 @@ from agent_hub.pulls.graphql import (
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Item, Key
 from agent_hub.pulls.redbranch import told as red_told
 from agent_hub.records import contained
+from agent_hub.sessions.effects import Effects
 
 LOG = logging.getLogger("agent_hub.pulls")
 PASS_SECONDS = 1.0
@@ -167,8 +172,10 @@ bring (`Reader._recovered`): the delivery of a newer one may still be on its way
 moved, so its delivery has as long after the reconciliation found it (`Reader._judge_moves`)."""
 LOST_METRIC = "pulls_reconcile_lost"
 COVERED_SECONDS = 30.0
-"""How long a dropped reconciliation waits for the later one to complete or fail, before it is repeated all the same
-(`Reader._judge_dropped`): a process that ended, or a hold, leaves neither. Half of the shorter period."""
+"""How long a dropped reconciliation waits for the later one to complete or fail, before its reader asks whether anybody
+still works on that later one (`Reader._ended`): a process that ended, or a hold, leaves neither. It decides nothing by
+itself. It gives a later one that could not take its lock, or that runs in a process of an older release, time to
+complete. Half of the shorter period."""
 
 
 class Held(Exception):
@@ -187,13 +194,14 @@ class Reconciling:
 @dataclass(frozen=True)
 class Answer:
     """GitHub's last answer on a pull request that this reader wrote: the head, its checks and the CI its check runs
-    give (none and None before the first one). `awaited` is the newest stored run a read was ordered for that no answer
-    listed yet, `missed` the answers since then that settled nothing, `at` when the read of the answer began."""
+    give (none and None before the first one). `awaited` are the stored runs a read was ordered for, until one answer
+    settles all of them (`_awaiting`, `_left`), `missed` the answers since the last of them came that left one out or
+    gave another CI than the stored one, `at` when the read of the answer began."""
 
     head: str
     checks: frozenset[derive.CheckState] = frozenset()
     ci: str | None = None
-    awaited: derive.CheckRow | None = None
+    awaited: frozenset[derive.CheckRow] = frozenset()
     missed: int = 0
     at: datetime | None = None
 
@@ -208,6 +216,30 @@ def _settles(check: Check, run: derive.CheckRow) -> bool:
     if (check.kind, check.github_id) == (run.kind, run.github_id):
         return run.conclusion in (None, check.conclusion)
     return (check.kind, check.workflow, check.name) == run[:3] and check.github_id > run.github_id
+
+
+def _awaiting(awaited: frozenset[derive.CheckRow], news: Collection[derive.CheckRow]) -> frozenset[derive.CheckRow]:
+    """The runs to wait for once the stored runs `news` came beside the `awaited` ones: of each workflow and name the
+    newest, because GitHub's answer holds no older one beside it, and a run of both as `news` stores it, but with the
+    awaited result where `news` has none: a run that ended is unfinished in an outdated listing alone. The same rows
+    again change nothing."""
+    results = {row.github_id: row.conclusion for row in awaited}
+    told = [row._replace(conclusion=row.conclusion or results.get(row.github_id)) for row in news]
+    stored = {row.github_id for row in news}
+    both = [*(row for row in awaited if row.github_id not in stored), *told]
+    return frozenset({row[:3]: row for row in sorted(both, key=lambda row: row.github_id)}.values())
+
+
+def _left(awaited: frozenset[derive.CheckRow], checks: Collection[Check]) -> frozenset[derive.CheckRow]:
+    """The `awaited` runs to wait for after an answer that lists `checks`: none once it settles all of them, else every
+    one, also those it settles. Of two outdated answers each may list another run as unfinished, and the later one
+    takes back what the earlier one settled. A run the answer lists is awaited under the workflow it names there, so a
+    later run of that workflow settles it."""
+    if all(any(_settles(check, run) for check in checks) for run in awaited):
+        return frozenset()
+    workflows = {check.github_id: check.workflow for check in checks if check.kind == "check_run"}
+    named = [run._replace(workflow=workflows.get(run.github_id, run.workflow)) for run in awaited]
+    return _awaiting(frozenset(), named)
 
 
 @dataclass(frozen=True)
@@ -235,10 +267,11 @@ class Moved:
 @dataclass(frozen=True)
 class Dropped:
     """A reconciliation whose first page a later one had overtaken (`Reader.dropped`): when it began, and when it was
-    dropped."""
+    dropped. Or one not begun for a read the last holder of the job left under way (`Reader._left_under_way`): when that
+    read began, and None, since its lock was seen and can be asked for at once."""
 
     began: datetime
-    at: datetime
+    at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -320,6 +353,8 @@ class Reader:
     """The dropped reconciliations whose later one has neither completed nor failed yet (`_judge_dropped`)."""
     repeated: set[UUID] = field(default_factory=set)
     """The repositories whose dropped reconciliation is repeated (`_judge_dropped`)."""
+    under_way: underway.UnderWay = field(default_factory=underway.UnderWay)
+    """The locks that say which reconciliations this reader has under way now (`_say_under_way`)."""
     asked: dict[Key, datetime] = field(default_factory=dict)
     """When this reader last asked for each pull request whose merge state it asks again (`_retry_mergeable`)."""
     overtaken: set[Key] = field(default_factory=set)
@@ -331,9 +366,27 @@ class Reader:
     def run(self, context: Any) -> set[UUID]:
         """One pass (module docstring); the organizations it sent the frame to."""
         self.entries = {entry.key: entry for entry in core_repos.load()}
-        changed = self.loop.run_until_complete(self._pass(context))
+        changed = self.turn(context)
         frames.send(changed)
         return changed
+
+    def turn(self, context: Any) -> set[UUID]:
+        """One pass on the reader's loop. However it ends, the locks are then those of the reconciliations still under
+        way (`_say_under_way`): a hold, a failure and every other end of one need no unlock of their own."""
+        try:
+            return self.loop.run_until_complete(self._pass(context))
+        finally:
+            self._say_under_way(context)
+
+    def _say_under_way(self, context: Any, *begins: underway.Read) -> None:
+        """Hold the lock of every reconciliation this reader has under way now, and of no other one
+        (`underway.UnderWay`): the one that `begins`, and those whose queued pull requests are all still to be read
+        here, each named by its repository and its begin. One whose pull request a full queue refused, or whose
+        repository is listed no more, is never completed by this reader, so it is not under way. Alone, no reader drops
+        another one's page, and nothing is held (as in `_owned`)."""
+        wanted = {(repo_id, one.started) for repo_id, one in self.reconciling.items() if self.queue.holds(one.keys)}
+        wanted.update(begins)
+        self.under_way.keep(context.pool, wanted if self.beside else set())
 
     async def _pass(self, context: Any) -> set[UUID]:
         now = context.clock()
@@ -345,9 +398,10 @@ class Reader:
             if self.scope is not None:
                 self.scope.refresh(connection)
             # before any hold: reads that fail, confirm nothing or do not run hold the proofs after a bounded time
-            heads.expire(connection, now)
+            expired = heads.expire(connection, now)
             repos = store.listed(connection)
             changed = {repo.org_id for repo in repos if self._set_state(connection, repo, now)}
+        asked.repos(expired)  # after the commit: what the pages show of them is stored anew
         if changed:  # a throttled reader makes the kept facts of its repositories undecidable
             told.outdated()
         from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
@@ -467,11 +521,16 @@ class Reader:
         """When each repository this reader does not know yet is due: one period after its last complete reconciliation,
         whichever process made it (`hub.core_repo.reconciled_at`, ADR-4716 section 3), so a takeover lets none grow
         older than a period; those never reconciled are spread over the first period. None is due sooner than it was
-        before this process lost the job (`before`)."""
+        before this process lost the job (`before`). One that is due at once, while a read of it that the last holder
+        left is still under way (`_left_under_way`), counts from that read instead: it is remembered like the one a
+        dropped reconciliation waits for (`_judge_dropped`), so it is repeated at once when that read is given up, and
+        read a period after that read began at the latest. The marks are read after the locks were asked for: a read
+        that completed meanwhile has given its lock back, and its mark then says when the repository is due."""
         new = [repo.id for repo in repos if repo.id not in self.due]
         if not new:
             return
         with transaction(context.pool) as connection:
+            left = self._left_under_way(connection, new)
             last = store.last_reconciled(connection, new)
         for index, repo in enumerate(repos):
             if repo.id in self.due:
@@ -481,8 +540,25 @@ class Reader:
                 due = max(min(last[repo.id].timestamp(), at) + period, at if due is None else due)
             elif due is None:
                 due = at + index * period / len(repos)
+            if due <= at and repo.id in left:
+                self.dropped[repo.id] = Dropped(left[repo.id], None)
+                due = min(left[repo.id].timestamp(), at) + period
             # overdue: now and not earlier, or the pass after it would read the repository a second time
             self.due[repo.id] = max(due, at)
+
+    def _left_under_way(self, connection: Any, repos: list[UUID]) -> dict[UUID, datetime]:
+        """The reads of these repositories another reader still has under way, by their begin: the row holds the first
+        page and says no end (`store.unfinished`), and the lock of the read is held (`underway.abandoned`). A row whose
+        read gave its lock back is looked at again: a still later read may have written its first page between the look
+        and the question, and is then asked for (as in `_ended`)."""
+        left: dict[UUID, datetime] = {}
+        found = store.unfinished(connection, repos)
+        while found:
+            free = [repo_id for repo_id, began in found.items() if underway.abandoned(connection, repo_id, began)]
+            left.update((repo_id, began) for repo_id, began in found.items() if repo_id not in free)
+            again = store.unfinished(connection, free) if free else {}
+            found = {repo_id: began for repo_id, began in again.items() if began != found[repo_id]}
+        return left
 
     async def _guarded(
         self, context: Any, work: Callable[[datetime], Awaitable[bool]], repo: store.Repo, changed: set[UUID]
@@ -577,13 +653,23 @@ class Reader:
 
     async def reconcile(self, context: Any, repo: store.Repo, began: datetime | None = None) -> bool:
         """Read every page of a repository's open pull requests (module docstring); True when an answer changed.
-        `began` is when the read began (default now)."""
-        assert self.app is not None
-        owner, name = _owner_name(repo)
+        `began` is when the read began (default now). Its lock is held before GitHub is asked, so before its first page
+        makes another reader drop an earlier one, and until nothing of it is left to read (`_say_under_way`). The lock
+        is named by the time that page writes as `read_at`."""
         now = began or context.clock()
-        guard = now.timestamp() - self.guard_read.get(repo.id, float("-inf")) >= GUARD_SECONDS
         # a newer reconciliation replaces the one still waiting for its reads (module docstring)
         self.reconciling.pop(repo.id, None)
+        self._say_under_way(context, (repo.id, now))
+        try:
+            return await self._reconcile(context, repo, now)
+        finally:
+            self._say_under_way(context)
+
+    async def _reconcile(self, context: Any, repo: store.Repo, now: datetime) -> bool:
+        """The reads of `reconcile`, begun at `now`."""
+        assert self.app is not None
+        owner, name = _owner_name(repo)
+        guard = now.timestamp() - self.guard_read.get(repo.id, float("-inf")) >= GUARD_SECONDS
         # the record decides (as `read_pull`'s `Context.records_decide`): the rows of comments neither count nor heal,
         # and review columns that rest on the source the switch does not count are read again (`Stored.stale_source`)
         records = self.entries.get(repo.key) is not None and context.config.features.enabled(RECORDS_DECIDE)
@@ -700,24 +786,23 @@ class Reader:
     def _judged(self, key: Key, stored: store.Stored | None, now: datetime) -> store.Stored | None:
         """The stored pull request as `_differs` judges it at `now`: `miscounted` says whether a red CI beside the
         status of a heavy check orders a read. Where no row gives the CI (`Stored.miscounted`) it always does: an answer
-        may have named a failed run beside the one that replaced it, and the next one names the newer one alone. For a
-        superseding run (`Stored.superseded_by`) it does until an answer gave this CI and listed that run as stored; the
-        awaited run orders reads also when its row is gone. After `TRIES` answers without it, and after one that settled
-        it, a read is ordered once that answer is `AGAIN_SECONDS` old, so no answer keeps a wrong CI for good."""
+        may have named a failed run beside the one that replaced it, and the next one names the newer one alone. For
+        the superseding runs (`Stored.superseded_by`) it does until an answer gave this CI and one answer listed all of
+        them as stored; an awaited run orders reads also when its row is gone. After `TRIES` answers without one, and
+        after the one that settled the last, a read is ordered once the newest answer is `AGAIN_SECONDS` old, so no
+        answer keeps a wrong CI for good."""
         if stored is None or not stored.judged:
             return stored
         last = self._last(key, stored.head_sha)
-        awaited = last.awaited
-        newer = ("check_run", stored.superseded_by)
-        run = frozenset(row for row in stored.judged if (row.kind, row.github_id) == newer)
-        shown = run or (stored.judged if stored.miscounted else run)
-        runs = (row for row in shown if row.kind == "check_run" and _said(row) not in last.checks)
-        newest = max(runs, key=lambda row: row.github_id, default=None)
-        if newest and newest != awaited and (awaited is None or newest.github_id >= awaited.github_id):
-            last = self.answers[key] = replace(last, awaited=newest, missed=0)
-        open_run = last.awaited is not None or (bool(run) and last.ci != stored.ci)
+        rows = [row for row in stored.judged if row.kind == "check_run"]
+        runs = [row for row in rows if row.github_id in stored.superseded_by]
+        shown = runs or (rows if stored.miscounted else [])
+        awaited = _awaiting(last.awaited, [row for row in shown if _said(row) not in last.checks])
+        if awaited != last.awaited:
+            last = self.answers[key] = replace(last, awaited=awaited, missed=0)
+        open_run = bool(awaited) or (bool(runs) and last.ci != stored.ci)
         old = last.at is not None and now - last.at >= timedelta(seconds=AGAIN_SECONDS)
-        ordered = (open_run and last.missed < TRIES) or (old and (open_run or bool(run)))
+        ordered = (open_run and last.missed < TRIES) or (old and (open_run or bool(runs)))
         return replace(stored, miscounted=stored.miscounted or ordered)
 
     def _answer(self, key: Key, pull: Pull, ci: str | None, began: datetime) -> None:
@@ -728,10 +813,8 @@ class Reader:
         elif ci is not None:
             last = self._last(key, pull.head_sha)
             given, _ = derive.rollup(check.conclusion for check in pull.checks if check.kind == "check_run")
-            awaited = last.awaited
-            if awaited and any(_settles(check, awaited) for check in pull.checks):
-                awaited = None
-            missed = last.missed + (awaited is not None or given != ci)
+            awaited = _left(last.awaited, pull.checks)
+            missed = last.missed + (bool(awaited) or given != ci)
             checks = frozenset(map(_said, pull.checks))
             self.answers[key] = Answer(pull.head_sha, checks, given, awaited, missed, began)
 
@@ -761,20 +844,42 @@ class Reader:
 
     def _judge_dropped(self, context: Any, at: float) -> None:
         """Repeat a dropped reconciliation only where the later one did not do its work (`store.covered`): its
-        repository is due at once, not after its period, when the later one failed, or said nothing for
-        `COVERED_SECONDS`. One that completed has read all of it, so GitHub is not asked again."""
-        if not self.dropped:
-            return
+        repository is due at once, not after its period, when the later one failed, or when nobody works on the later
+        one any more and nothing says that it was read (`_ended`). One that completed has read all of it, so
+        GitHub is not asked again; one that is still under way is waited for, however long it takes."""
         now = context.clock()
-        with transaction(context.pool) as connection:
-            ended = {repo_id: store.covered(connection, repo_id, one.began) for repo_id, one in self.dropped.items()}
-        for repo_id, covered in ended.items():
-            if covered is None and now - self.dropped[repo_id].at < timedelta(seconds=COVERED_SECONDS):
+        for repo_id, one in list(self.dropped.items()):
+            with transaction(context.pool) as connection:
+                ended, covered = self._ended(connection, repo_id, one, now)
+            if not ended:
                 continue
             del self.dropped[repo_id]
             if not covered:
                 self.repeated.add(repo_id)
                 self.due[repo_id] = at
+
+    def _ended(self, connection: Any, repo_id: UUID, one: Dropped, now: datetime) -> tuple[bool, bool]:
+        """Whether the reconciliation that overtook `one` has ended, and whether it read the repository whole. Where the
+        row says neither, its lock does from `COVERED_SECONDS` on (`underway.abandoned`): the lock of exactly the read
+        whose first page the row holds (`store.covering`), since a lock of an older read says nothing of it. Where a
+        still later one wrote the row meanwhile, that one covers `one` as well and is asked for: also one that wrote its
+        first page between the look at the row and the question for the lock, so the row is looked at again after every
+        free lock until it still names the read that was asked for. The row is then read again, since the later one may
+        have marked it and given its lock back between the two looks. The lock of this reader is on another session, so
+        the question sees it as well; of a dropped reconciliation it holds none (`_say_under_way`)."""
+        covered = store.covered(connection, repo_id, one.began)
+        if covered is None:
+            if one.at is not None and now - one.at < timedelta(seconds=COVERED_SECONDS):
+                return False, False
+            later = store.covering(connection, repo_id, one.began)
+            while later is not None:
+                if not underway.abandoned(connection, repo_id, later):
+                    return False, False
+                asked, later = later, store.covering(connection, repo_id, one.began)
+                if later == asked:
+                    break
+            covered = store.covered(connection, repo_id, one.began)
+        return True, bool(covered)
 
     def _judge_moves(self, context: Any) -> None:
         """Log the branches a reconciliation found moved (`Moved`) as lost by the event path once the delivery had
@@ -912,6 +1017,7 @@ class Reader:
             )
         if began and decide:
             heads.decide_again(repo.id)
+        asked.repos([repo.id])  # a confirmed chain gives proofs, a broken one takes them
         return began
 
     def _partial(
@@ -962,9 +1068,12 @@ class Reader:
         reads again, and the default branch the row has now, which the reconciliation counts with. Last, whether a
         listed branch moved since `tips`, read before GitHub was asked, and this answer names another head or none
         (`store.BranchWritten.older`): that branch is queued again, the blob IDs of its lists this answer named are not
-        kept, and this reconciliation is not marked."""
+        kept, and this reconciliation is not marked. Rows of the measuring runs that wait for the lists are stored anew
+        in the same transaction (`agent_hub.measuring.renewal.seen`)."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
+        from agent_hub.measuring import renewal  # noqa: PLC0415 - the measuring runs import the pulls area
 
+        effects = Effects()
         began = self._chain(context, repo, now, ask=ask, page=page, answers=answers, decide=False)
         with transaction(context.pool) as connection:
             store.lock_branches(connection, repo, page.branches)  # before the repository's row, as a delivery does
@@ -987,12 +1096,13 @@ class Reader:
             )
             outdated: frozenset[int] = frozenset()
             refused: set[str] = set()
+            relisted = False
             store.lock_pulls(connection, repo, page.branches)
             for branch in page.branches:
-                wrote, moved, older = store.write_branch(
+                wrote, moved, older, listed = store.write_branch(
                     connection, repo, branch, now, written=context.clock(), known=tips
                 )
-                changed, outdated = wrote or changed, outdated | moved
+                changed, outdated, relisted = wrote or changed, outdated | moved, relisted or listed
                 if older:  # it moved while GitHub was asked: read the branch again (`store.BranchWritten`)
                     refused.add(branch.name)
                     self.queue.enqueue(Key.branch_of(repo.id, branch.name), "push")
@@ -1013,16 +1123,20 @@ class Reader:
             named = {file: lists.identity(*found) for file, found in objects.items()}
             seen, wanted = lists.see(connection, repo, files, named, now)
             wanted = tuple(lists.Wanted(item.spec, item.sha, *objects[item.spec]) for item in wanted)
+            if page.branches:  # last: it holds the row of the setting
+                renewal.seen(connection, repo.org_id, context.clock(), changed=seen, effects=effects)
+        effects.flush()
         self.repeated.discard(repo.id)
         if page.guard is not None:
             self.guard_read[repo.id] = now.timestamp()
         if began:  # GitHub named heads contained in the default branch: proofs measured against them count
             heads.decide_again(repo.id)
-        for file in files:
-            if file not in named:
-                LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
+        if changed:  # GitHub's ID of the repository or its default branch, which a proof and the author rest on
+            asked.repos([repo.id])
+        for file in (each for each in files if each not in named):
+            LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
         self.wanted_lists[repo.id] = wanted
-        if changed or seen:
+        if changed or seen or relisted:  # also where a pushed head has the lists of the one before
             red_told.announce([repo.id])
         return changed or seen, outdated, default_branch, bool(refused)
 
@@ -1052,7 +1166,11 @@ class Reader:
 
     async def read_lists(self, context: Any, repo: store.Repo, wanted: tuple[lists.Wanted, ...]) -> bool:
         """Read the content of the files `wanted` with one query and write their rows; False when GitHub did not answer
-        the repository (its next reconciliation keeps that read error)."""
+        the repository (its next reconciliation keeps that read error). A new or refused list of develop stores the rows
+        that need a person anew in the same transaction (`agent_hub.measuring.renewal.keep`)."""
+        from agent_hub.dfx_app.results import BASE  # noqa: PLC0415 - the measuring runs import the pulls area
+        from agent_hub.measuring import renewal  # noqa: PLC0415 - the same
+
         assert self.app is not None
         owner, name = _owner_name(repo)
         objects = {f"list{index}": item.blob or item.sha for index, item in enumerate(wanted)}
@@ -1065,6 +1183,7 @@ class Reader:
         answer = await self.app.graphql(query, variables(owner, name, **objects))
         if repository_error(answer) is not None:
             return False
+        effects = Effects()
         for item, found in zip(wanted, parse_lists(answer, len(wanted), folders, production), strict=True):
             if found is None:
                 LOG.warning("pulls.read lists repo=%s %s of %s: no blob", repo.id, item.spec.list, item.spec.branch)
@@ -1078,9 +1197,16 @@ class Reader:
                 LOG.warning("pulls.read lists repo=%s %s of %s: %s", repo.id, item.spec.list, item.spec.branch, error)
                 with transaction(context.pool) as connection:
                     lists.refuse(connection, repo, item, error.code)
+                    if item.spec.branch == BASE:
+                        renewal.keep(connection, repo.org_id, context.clock(), effects=effects)
+                effects.flush()
                 continue
             with transaction(context.pool) as connection:
-                lists.write(connection, repo, item, rows, context.clock())
+                now = context.clock()
+                lists.write(connection, repo, item, rows, now)
+                if item.spec.branch == BASE:  # last: it holds the row of the setting
+                    renewal.keep(connection, repo.org_id, now, effects=effects)
+            effects.flush()
             red_told.announce([repo.id])
         return True
 
@@ -1227,10 +1353,10 @@ class Reader:
             count_contained=contained.on(context.config.features),
             seen=seen,
         )
+        cause, effects = "reconcile" if by_reconcile else "read", Effects()
         with transaction(context.pool) as connection:
-            written = store.write_pull(
-                connection, repo, whole, context_of, cause="reconcile" if by_reconcile else "read", now=now
-            )
+            written = store.write_pull(connection, repo, whole, context_of, cause=cause, now=now, effects=effects)
+        effects.flush()
         if written.refused:  # a delivery wrote the row after this read began: read it again, a reconciliation's read
             # as `reconcile`, any other as `pull_request`
             self.overtaken.add(Key.pull(repo.id, number))
@@ -1242,6 +1368,7 @@ class Reader:
             self.asked[Key.pull(repo.id, number)] = now
         if written.changed:  # what the read found and no delivery said, such as GitHub's late answer on a conflict
             told.announce([(repo.id, number)])
+            asked.pulls([(repo.id, number)])
             found = self.found.get(Key.pull(repo.id, number))
             if found is not None and found.unsaid:
                 self._recovered(repo, whole, now)
@@ -1373,6 +1500,8 @@ def set_apart(apart: bool) -> None:
     found = _state["reader"]
     if found is not None:
         found.reconciles, found.beside = not apart, apart
+        if not apart:
+            found.under_way.release()  # alone it holds none, and a stopped hub runs no further pass
 
 
 def app_of(config: Any) -> GitHubApp | None:
