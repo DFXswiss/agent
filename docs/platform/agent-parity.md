@@ -615,10 +615,6 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `agents revoke --id --all` (ADR-082 section 4: the hub refuses the key, the agent is removed from every log with its R and the user's credential key rotated; revoking itself leaves every log first)
     While the person's step confirmation decides (ADR-1750 gap G1), revoking all agents and revoking itself send the confirmed request first, write nothing before the decision and leave the clean-up to the user's other clients.
   - State: done
-- Action: agents-renewal
-  - Screen: shell (an open client of the person renews the full access of its agents by itself with the identity key, for at most 24 hours; nobody clicks, ADR-4880)
-  - Command: (none: only the person's identity key signs it, an agent with an own key holds none; that is what ends a revoked agent at a device)
-  - State: n/a
 - Action: agents-full-access
   - Screen: screens/connect, settings/agents (the person states the full access of an agent in the logs, `agent_access`, with the confirmation of its pairing or later, ADR-4749 group C)
   - Command: (none: only the person's own key states the kind of access of an agent, never an agent for itself or another one, ADR-4880 section 1)
@@ -1723,8 +1719,6 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: agents-revoke
 - Route: `DELETE /v1/me/agents/{agent}`
   - Actions: agents-revoke
-- Route: `PUT /v1/me/agents/{agent}/renewal`
-  - Actions: agents-renewal
 - Route: `GET /v1/me/audit`
   - Actions: agents-activity, audit
 - Route: `GET /v1/me/bundles/recovery`

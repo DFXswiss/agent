@@ -166,20 +166,6 @@ def worked_out(hub: Any) -> None:
     offers.run_job(context)
 
 
-def renewal(hub: Any, person: Actor, agent_id: str) -> dict[str, str]:
-    """The renewal of the full access of an agent as its person's client signs it (ADR-4880)."""
-    with hub.pool.connection() as connection:
-        found = connection.execute("SELECT gen, sig_pub FROM hub.agent WHERE id = %s", (agent_id,)).fetchone()
-    return agent_format.sign_fresh(
-        person.identity.sig,
-        agent_id=agent_id,
-        agent_sig=bytes(found[1]),
-        gen=found[0],
-        issued_at=hub.clock(),
-        user_id=person.id,
-    )
-
-
 class Acts:
     """The scene's writer with a connected account of role `write` in `REPO`, which GitHub named for their record
     (`record`, the one the executor opens), its open pull request `NUMBER` with no condition, and a central executor

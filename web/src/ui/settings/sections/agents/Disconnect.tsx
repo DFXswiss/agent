@@ -39,9 +39,8 @@ export function DisconnectDialog(props: {
     try {
       // imported statically: the settings and `revoke` share the lazy chunk, and an import inside one chunk has no
       // chunk whose integrity it could check (`src/core/assets/integrity.ts`)
-      const context = { ...app.tasks, prefs: app.prefs };
-      if (target === 'all') await revokeAllAgents(context);
-      else await revokeAgent(context, target.agentId);
+      if (target === 'all') await revokeAllAgents(app.tasks);
+      else await revokeAgent(app.tasks, target.agentId);
       onDone();
       onClose();
     } catch (error) {

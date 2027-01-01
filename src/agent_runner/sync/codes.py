@@ -10,7 +10,6 @@ from __future__ import annotations
 
 HUB_ERROR_CODES = frozenset(
     {
-        "access_not_fresh",
         "account_code_invalid",
         "agent_batches_incomplete",
         "agent_gen_mismatch",

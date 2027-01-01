@@ -365,7 +365,7 @@ def removed() -> World:
         pytest.param(agent_world, {}, id="no kind proven, whatever the hub says"),
         pytest.param(lambda: proven("session"), {}, id="the agent of a session"),
         pytest.param(proven, {"approval": {"text": "x"}}, id="with an approval"),
-        pytest.param(proven, {"renewal": {}}, id="with a field no act has"),
+        pytest.param(proven, {"other": {}}, id="with a field no act has"),
     ],
 )
 def test_no_other_agent_of_the_person_acts(store_dsn: str, world: Callable[[], World], changes: Json) -> None:

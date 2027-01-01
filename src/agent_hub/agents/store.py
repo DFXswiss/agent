@@ -50,7 +50,7 @@ from uuid import UUID
 import psycopg
 import psycopg.errors
 
-from agent_hub.agents import fullaccess, hosted, orchestrator
+from agent_hub.agents import fullaccess, hosted, orchestrator, proofend
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.keys import Principal
@@ -497,11 +497,8 @@ def check_own(connection: Connection, user: UUID, agent_id: UUID, pub: tuple[byt
     expected = next_gen(connection, user)
     if own.gen != expected:
         raise HubError("agent_gen_mismatch", detail={"expected": expected})
-    current = (agent_format.CERT_VERSION,)
-    if cert_valid(connection, user, agent_id, pub, gen=own.gen, cert=own.cert, versions=current):
-        return
-    kind = fullaccess.kind_of(connection, agent_id)
-    if not cert_valid(connection, user, agent_id, pub, gen=own.gen, cert=own.cert, versions=(), access=(kind,)):
+    current, kind = (agent_format.CERT_VERSION,), (fullaccess.kind_of(connection, agent_id),)
+    if not cert_valid(connection, user, agent_id, pub, gen=own.gen, cert=own.cert, versions=current, access=kind):
         raise HubError("signature_invalid")
 
 
@@ -838,8 +835,7 @@ def _time(value: datetime | None) -> str | None:
 
 LISTED_COLUMNS = (
     "id, state, label_ct, created_at, confirmed_at, claimed_at, last_used_at, revoked_at, expires_at,"
-    " replaces, remote, own_identity, held_identity, gen, revoked_reason, kem_pub, sig_pub, cert, session_id,"
-    " fresh_issued_at, fresh_until, fresh_sig"
+    " replaces, remote, own_identity, held_identity, gen, revoked_reason, kem_pub, sig_pub, cert, session_id"
 )
 """The columns `listed` reads, also of the paged list (`agent_hub.agents.listing`)."""
 
@@ -849,8 +845,7 @@ def list_agents(connection: Connection, user: UUID, now: datetime) -> list[dict[
     another computer (the web client's banner, ADR-067 section 4.4); `own_identity`, `held_identity` (it held a copy
     of the user's identity: the honest revocation dialog, ADR-082 section 4), `pub`, `gen` and `cert` (the user's
     clients add the active agent to a log that does not name it yet, ADR-082 section 4), `revoked_reason`,
-    `session_id` (the orchestrator session of stage b, null until then), `full_access` (`listed`) and `renewal` (the
-    newest renewal of its full access, which the user's clients sign again before it is over, ADR-4880)."""
+    `session_id` (the orchestrator session of stage b, null until then) and `full_access` (`listed`)."""
     rows = connection.execute(
         f"SELECT {LISTED_COLUMNS} FROM hub.agent WHERE user_id = %s ORDER BY created_at DESC, id DESC", (user,)
     ).fetchall()
@@ -898,17 +893,9 @@ def listed(connection: Connection, rows: Sequence[Sequence[Any]], now: datetime)
                 "cert": None if row[17] is None else b64u_encode(bytes(row[17])),
                 "session_id": None if row[18] is None else str(row[18]),
                 "full_access": state == "active" and (row[18] is None or agent_id in hosted),
-                "renewal": _renewal_json(row[19], row[20], row[21]),
             }
         )
     return agents
-
-
-def _renewal_json(issued: datetime | None, until: datetime | None, sig: bytes | None) -> dict[str, str] | None:
-    """The stored renewal of an agent's full access as its person's client signed it (`agents.renewal`)."""
-    if issued is None or until is None or sig is None:
-        return None
-    return {"fresh_until": format_time(until), "issued_at": format_time(issued), "sig": b64u_encode(bytes(sig))}
 
 
 REVOKED_REASONS = frozenset({"revoked", "replaced", "unclaimed", "session_ended"})
@@ -919,11 +906,8 @@ def revoke(connection: Connection, user: UUID, agent_id: UUID, now: datetime, *,
     (`REVOKED_REASONS`); False when it was revoked already (no change). The sealed identity or anchor is deleted.
 
     What the agent has open ends in the same transaction (ADR-4880): its challenges and its approvals nobody acted on
-    are void (`proof.void`), and from the commit on no device is served a request the agent signed
-    (`agent_hub.requests.store.serves`). The stored renewal of its access goes too (`agents.renewal`). The audit lock
-    comes before the row (`fullaccess`, **Locks**)."""
-    from agent_hub.agents import proof  # noqa: PLC0415 - it writes the person's notice, whose module imports this one
-
+    are void (`proofend.void`), and from the commit on no device is served a request the agent signed
+    (`agent_hub.requests.store.serves`). The audit lock comes before the row (`fullaccess`, **Locks**)."""
     fullaccess.lock_audit(connection)
     row = connection.execute(
         "SELECT state FROM hub.agent WHERE id = %s AND user_id = %s FOR UPDATE", (agent_id, user)
@@ -937,11 +921,10 @@ def revoke(connection: Connection, user: UUID, agent_id: UUID, now: datetime, *,
         raise ValueError("unknown revocation reason")
     connection.execute(
         "UPDATE hub.agent SET state = 'revoked', revoked_at = %s, revoked_reason = %s, bundle_ct = NULL,"
-        " user_ct = NULL, handover_ct = NULL, handover_sig = NULL, fresh_issued_at = NULL, fresh_until = NULL,"
-        " fresh_sig = NULL WHERE id = %s",
+        " user_ct = NULL, handover_ct = NULL, handover_sig = NULL WHERE id = %s",
         (now, reason, agent_id),
     )
-    proof.void(connection, agent_id, now)
+    proofend.void(connection, agent_id, now)
     _audit(connection, "agent.revoke", user, agent_id, now, remote=False)
     return True
 

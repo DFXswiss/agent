@@ -63,7 +63,6 @@ def test_the_list_shows_every_agent_of_the_user_newest_first(hub: HubHarness) ->
         "cert": None,
         "session_id": None,
         "full_access": True,
-        "renewal": None,
     }
     assert [entry["full_access"] for entry in agents] == [True, False, False]
     assert agents[2]["revoked_at"] is not None

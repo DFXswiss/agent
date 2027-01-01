@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -479,25 +478,12 @@ def test_the_statement_of_an_act_is_reproduced_with_independent_code() -> None:
     assert len([item for item in DATA["invalid"] if item["name"].startswith("act_")]) == 13
 
 
-def test_the_renewal_of_full_access_is_reproduced_with_independent_code() -> None:
-    """ADR-4880: the user's identity signs the agent, its signing key and generation, the kind of access and both
-    times; a renewal made now holds 24 hours and not a millisecond longer."""
-    case, bot, user = DATA["fresh"], DATA["agent"], DATA["user"]
-    times = {"fresh_until": case["renewal"]["fresh_until"], "issued_at": case["renewal"]["issued_at"]}
-    text = canonical_text(
-        b"agent-fresh\x00",
-        {"access": "full", "agent": bot["id"], "gen": 1, "sig": bot["sig"], "user": user["id"], "v": 1, **times},
-    )
-    assert b(case["text"]) == text
-    Ed25519PublicKey.from_public_bytes(b(user["sig"])).verify(b(case["renewal"]["sig"]), text)
-    assert len([item for item in DATA["invalid"] if item["name"].startswith("fresh_")]) == 14
-    alice, start = vectors.identity("alice"), datetime(2026, 12, 31, 12, tzinfo=UTC)
-    fields: dict[str, Any] = {"agent_id": bot["id"], "agent_sig": b(bot["sig"]), "gen": 1, "user_id": user["id"]}
-    renewal = agent.sign_fresh(alice.sig, issued_at=start, **fields)
-    assert renewal == case["renewal"]
-    end = start + timedelta(days=1)
-    for now in (start - timedelta(seconds=agent.FRESH_SKEW_SECONDS), start, end - timedelta(milliseconds=1)):
-        assert agent.require_fresh(alice.sig_public(), renewal, now=now, **fields) == end
-    with pytest.raises(CryptoError) as over:
-        agent.require_fresh(alice.sig_public(), renewal, now=end, **fields)
-    assert over.value.code == "access_not_fresh"
+def test_the_target_of_an_act_in_an_organization_names_it() -> None:
+    """ADR-4880: the statement has no field for the organization, so the target carries it; a statement signed for
+    one organization is another statement than the same act in another one."""
+    placed = DATA["act"]["in_org"]
+    assert placed["target"] == f"{placed['org']}/{placed['name']}"
+    assert agent.act_target(placed["org"], placed["name"]) == placed["target"]
+    assert agent.act_target(DATA["user"]["id"], placed["name"]) != placed["target"]
+    assert len(agent.act_target(placed["org"], "a" * 219)) == 256
+    assert len([item for item in DATA["invalid"] if item["name"].startswith("org_target_")]) == 3

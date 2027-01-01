@@ -725,14 +725,6 @@
       "source": "ADR-060"
     },
     {
-      "code": "access_not_fresh",
-      "statuses": [
-        400
-      ],
-      "origin": "hub",
-      "source": "ADR-4880"
-    },
-    {
       "code": "handover_required",
       "statuses": [
         400

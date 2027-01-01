@@ -45,14 +45,11 @@
 //   the task owner's identity over the handover sealed to that session (`signText`, ADR-082 §9.8).
 // - `actText`: `P || "agent-act\0" || canonical({"act","agent","challenge","content","expires","person","target",
 //   "v"})`, signed by an agent with full access where its person makes a gesture (ADR-4880).
-// - `freshText`/`signFresh`/`requireFresh`: the renewal, `P || "agent-fresh\0" || canonical({"access":"full","agent",
-//   "fresh_until","gen","issued_at","sig","user","v"})`, signed by the user's identity without a question while its agent
-//   is active (job "agents"): this agent still has full access until `fresh_until`, at most `FRESH_MS` later. Whoever
-//   checks an act without trusting the hub asks for it, because only the hub would tell it of a revocation.
+// - `actTarget`: `<org>/<name>`, the target of an act that belongs to an organization, so the signature names the
+//   organization and holds in no other one.
 import { b64uDecode, b64uEncode } from '../encoding/b64u';
 import { concat, equalBytes } from '../encoding/bytes';
 import { bodyJson, canonical, parseJson } from '../encoding/json';
-import { formatTime, parseTime } from '../encoding/time';
 import * as aead from './aead';
 import { bundlePlaintext, parseBundlePlaintext } from './bundle';
 import { CryptoError, type ErrorCode, fail } from './errors';
@@ -645,67 +642,16 @@ export function actText(f: ActFields): Uint8Array<ArrayBuffer> {
   return concat(L.label(L.LABEL_AGENT_ACT), canonical(fields));
 }
 
-/** The version inside the renewal of an agent's full access (ADR-4880). */
-export const FRESH_VERSION = 1;
-/** The longest time one renewal may hold, from `issued_at` to `fresh_until`. */
-export const FRESH_MS = 24 * 3600 * 1000;
-/** How far `issued_at` may lie ahead of the verifier's clock. */
-export const FRESH_SKEW_MS = 120 * 1000;
-const FRESH_KEYS = ['fresh_until', 'issued_at', 'sig'];
+const ACT_TARGET_NAME = /^[!-~]{1,219}$/;
 
-/** The agent a renewal is for, as the verifier knows it: never from the hub's word alone. */
-export interface FreshFields {
-  readonly agentId: string;
-  /** The agent's signing key (raw). */
-  readonly agentSig: Uint8Array;
-  readonly gen: unknown;
-  readonly userId: string;
-}
-
-/** A renewal as it is sent and stored. */
-export interface Renewal {
-  readonly fresh_until: string;
-  readonly issued_at: string;
-  readonly sig: string;
-}
-
-/** The text the user's identity signs for its agent with full access (`header_invalid` for a malformed field). */
-export function freshText(f: FreshFields, issuedAt: unknown, freshUntil: unknown): Uint8Array<ArrayBuffer> {
-  const fields = {
-    access: 'full',
-    agent: uuid(f.agentId),
-    fresh_until: time(freshUntil),
-    gen: requireInt(f.gen, 1, MAX_GEN),
-    issued_at: time(issuedAt),
-    sig: b64uEncode(requireRaw(f.agentSig, RAW_KEY_BYTES)),
-    user: uuid(f.userId),
-    v: FRESH_VERSION,
-  };
-  return concat(L.label(L.LABEL_AGENT_FRESH), canonical(fields));
-}
-
-/** A renewal from `issuedAt` (Unix ms) for the longest time. */
-export async function signFresh(userSig: CryptoKey, f: FreshFields, issuedAt: number): Promise<Renewal> {
-  const times = { fresh_until: formatTime(issuedAt + FRESH_MS), issued_at: formatTime(issuedAt) };
-  return { ...times, sig: await signText(userSig, freshText(f, times.issued_at, times.fresh_until)) };
-}
-
-/** The end (Unix ms) of `renewal`, when the user's identity still gives this agent full access at `now` (Unix ms, the
- *  verifier's own clock). `access_not_fresh` for no renewal, one that ended, one that holds longer than `FRESH_MS` or
- *  one from the future; `signature_invalid` for one of another identity, for another agent or altered;
- *  `header_invalid` for a malformed one. */
-export async function requireFresh(
-  userSigPub: Uint8Array,
-  renewal: unknown,
-  f: FreshFields,
-  now: number,
-): Promise<number> {
-  if (renewal === null || renewal === undefined) fail('access_not_fresh');
-  const value = requireKeys(renewal, FRESH_KEYS);
-  await ed25519VerifyB64u(userSigPub, value.sig, freshText(f, value.issued_at, value.fresh_until));
-  const [issued, until] = [parseTime(value.issued_at), parseTime(value.fresh_until)];
-  if (issued > now + FRESH_SKEW_MS || until - issued > FRESH_MS || until <= now) fail('access_not_fresh');
-  return until;
+/**
+ * The target `<org>/<name>` of an act that belongs to the organization `org` (`header_invalid` for a malformed part).
+ * `actText` has no field for the organization, so the target carries it: the one who asks for the act and the one who
+ * verifies it both build the target here, the verifier from the organization it decides for.
+ */
+export function actTarget(org: unknown, name: unknown): string {
+  if (typeof name !== 'string' || !ACT_TARGET_NAME.test(name)) fail('header_invalid');
+  return `${uuid(org)}/${name}`;
 }
 
 /** The b64u Ed25519 signature of `key` over `text`. */

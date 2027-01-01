@@ -167,16 +167,18 @@ def _formed(body: dict[str, Any]) -> dict[str, Any]:
 
 def _full(flow: Flow) -> bool:
     """Whether this device's own verified logs prove that the agent that signed the request has full access now
-    (`require_full_agent`): one of them names it `full` under the very key the request was verified with, and none names
-    it a session's or says it is revoked."""
+    (`require_full_agent`). The organizations it decides for are the ones it acts in by its own book, never one the hub
+    or the request names: the log the book keeps for one of them names the agent `full` under the very key the request
+    was verified with, and none names it a session's or says it is revoked."""
     book = book_for(flow.context)
-    states = [log.state for org in book.acting_orgs() if (log := book.log(org)) is not None]
+    logs = {org: log.state for org in book.acting_orgs() if (log := book.log(org)) is not None}
+    states = list(logs.values())
     members = [found for state in states if (found := state.member(flow.requester)) is not None]
     if any(found.access == agent_format.ACCESS_SESSION for found in members):
         return False
-    for state in states:
+    for org, state in logs.items():
         try:
-            found = require_full_agent(state, flow.user, flow.requester, states)
+            found = require_full_agent(state, org, flow.user, flow.requester, states)
         except CryptoError:
             continue
         if b64u_decode(found.sig) == flow.request.user_sig:

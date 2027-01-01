@@ -50,6 +50,8 @@ Everybody else gets the refusals of today: `401 key_revoked` for a revoked agent
 
 The order of the locks is fixed: the rows of the act, the audit lock, the agent's row, the rows of the proof.
 A revocation takes the same order, so it comes either before the act, which is then refused, or after it.
+The revocation by the person and the report of a device that its orchestrator is lost (`agents.orchestrator.report_claim`) keep it.
+Two other ways that revoke an agent, `platform.log.append` and `tasks.service._end_parked`, do not take the locks in this order yet; they are brought into it before the first step is opened.
 
 ### 3. The agent's own signature
 
@@ -60,6 +62,10 @@ A revocation takes the same order, so it comes either before the act, which is t
    The hub builds the statement from its own row and never from what the agent sends along.
    A challenge is used once.
 3. `act_on`: the act takes the proof once, at the latest 24 hours after the signature, and asks the check of section 2 again.
+
+The statement has no field for an organization.
+An act that belongs to an organization names it in its target, `<org>/<name>` (`act_target`, at the hub `Ask.in_org`), so its proof holds in that organization alone.
+Every caller of such an act builds the target this way, and so does everyone who verifies it.
 
 The audit rows carry `proof: agent_key` and name the agent and the person.
 They never look like the gesture of a person.
@@ -94,41 +100,48 @@ Since 2027-01-01 (pull request #4990) a person states the kind `full` of an acti
 The confirmation of a pairing at `/connect` writes the same entry right after the pairing; the pairing itself still issues no certificate of the new form.
 An agent that converts itself from its person's identity to a key of its own signs the new form, because the tool that signs it also reads it (`src/agent_platform/convert.py`).
 
-### 7. The person's client renews the access for receivers that do not trust the hub
+### 7. Receivers that verify an act themselves ask for nothing of the person
 
-Some receivers verify an approval without trusting the hub: the deploy gate of the other repository, the update service of the runner devices and the central executor for its writes on GitHub.
-For a passkey the signature is enough, since nobody but the person can use it.
-An agent's key can be revoked, and only the hub tells about a revocation, so a hub that keeps silent would keep a revoked agent alive there.
+Some receivers verify an approval themselves instead of trusting the hub's word: the deploy gate of the other repository, the update service of the runner devices and the central executor for its writes on GitHub.
+The rule of [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) holds there as well and has no exception.
 
-Such a receiver therefore asks for a second signature beside the agent's: a **renewal** by the identity key of the person.
-
-1. It states that this agent, with this generation and this signing key, has full access from `issued_at` to `fresh_until` (`04-crypto.md` section 4.20).
-   It is a statement of its own and no log entry, so it adds nothing to a log.
-2. It holds for at most 24 hours.
-   The attack needs the agent's key and the control of the hub at once, so a day is short against it.
-   A shorter time would take the ability away overnight, and a longer one would only widen the window.
-3. An open client of the person renews it without a question as soon as less than 20 hours are left.
-   It renews only an agent that its own verified log calls active and of full access, that the hub lists as active, and that the person did not revoke in this browser.
-   The kind of access comes from the log alone; an agent whose log names none is never renewed.
-4. The hub stores the newest renewal and hands it out with the agent (`PUT /v1/me/agents/{id}/renewal`, `GET /v1/me/agents`).
-   It can neither make nor extend one.
-   It refuses one that does not verify, and clears the stored one when the agent is revoked.
-5. `require_fresh` checks a renewal in all three implementations, and `require_full_agent` checks it together with the log.
-   A missing renewal and one that is over have their own reason, `access_not_fresh`.
-6. When no client of the person was open for 24 hours, the agent cannot make acts that such a receiver verifies until one is opened again.
-   Acts that the hub decides do not need a renewal, because the hub checks the agent inside the act (section 2).
+1. Such a receiver accepts an act of an active agent with full access on the agent's certificate, the agent's signature and the signed log.
+   It never asks for an open browser of the person, for their presence, for a sign-in that is not too old or for a passkey of the account.
+2. `require_full_agent` and `require_full_act` are that check in all three implementations (`log/wraps`).
+   What bounds an act there is the receiver's own, never something the signer or the hub hands it:
+   - **The organization.**
+     The receiver names the one organization whose log counts for the act, from its own configuration.
+     Only the verified log of that organization proves the agent: active, an agent of this active person, with the access `full`.
+     The log of another organization never stands in for it.
+     Other logs of the person only ever take an agent away, when one of them shows it revoked.
+     Everything else is `log_rights`.
+   - **The target.**
+     The organization is part of what the agent signs (`act_target`, section 3).
+     The receiver builds the statement itself, from its own organization, the act and the content it is about to carry out.
+   - **The time.**
+     The receiver takes a statement only on its own clock and within its own maximum, at most five minutes before the end the statement names.
+     The end the signer wrote never widens that.
+   - **The use.**
+     A challenge counts once.
+     The one who drew it remembers it, or the receiver does (`UsedChallenges`), until the statement ends.
+3. A full access has no end of its own.
+   It ends with the revocation.
+   Where the hub decides (sections 2 and 4), that is at once.
+   A receiver outside the hub knows a revocation only from the log it verifies, and the hub's own record of a revocation is no entry of that log.
+   The entry is written with a key of the person, by one of their clients, after the hub has revoked the agent.
+   Until the receiver has verified that entry, it goes on accepting the agent (O2).
+   A receiver keeps the highest head it has verified, so a log that goes back or forks is refused (`log_rollback`, `log_fork`).
 
 **What the deploy gate of the other repository has to check** before it accepts an agent's act in place of a passkey; nothing of it is built there yet:
 
-1. The identity key of the person is pinned in the gate's own configuration, as the passkeys are, and never taken from the hub's answer.
+1. The identity key of the person and the organization whose log counts, with a head of its log the operator has checked, are pinned in the gate's own configuration, as the passkeys are, and never taken from the hub's answer.
 2. The certificate names exactly this agent, its key and its generation with `access: full`, signed by that identity key.
-3. The renewal verifies under the same identity key for the same agent, key and generation.
-   By the gate's own clock it is not over, holds at most 24 hours and was not issued more than 120 seconds ahead.
-4. The agent's signature verifies over the statement the gate builds itself from the act, the target and the content it is about to carry out.
-   The statement is not over, and its challenge was not used before.
-5. It refuses a renewal that is missing or over with a reason of its own, so that a person can tell "open a client" from "wrong signature".
-
-The vectors in `contracts/vectors/agent.json` (`fresh`, `require_fresh`) hold for that implementation as well.
+3. The signed log of that organization, which the gate reads and verifies, shows the agent with full access and no revocation of it.
+   The gate keeps the highest head it has verified and refuses an older log or a fork.
+   It stores that head permanently.
+   If it is lost, the gate accepts no act until the operator has pinned a checked head again.
+4. The agent's signature verifies over the statement the gate builds itself from its organization, the act, the target and the content it is about to carry out.
+5. The gate takes the statement only on its own clock, within its own maximum before the statement's end, and it remembers the challenge, so a signature counts once.
 
 ### 8. A request a device already fetched ends as well
 
@@ -157,33 +170,69 @@ A step that production depends on should not rest on this proof alone before the
 
 **What limits a stolen key.**
 Sections 2 and 4 end it: after the revocation the hub refuses every act and voids what was open.
-Section 7 ends it at the receivers that do not ask the hub, at the latest 24 hours after the last renewal.
-Section 5 makes its use visible to the person, and section 3 stops a replay and attributes the act to the agent; neither of the two stops a thief who holds the key.
+At a receiver that reads the log itself it ends only when that log shows the revocation, which is later than at the hub (section 7 and O2).
+At the hub, section 5 makes its use visible to the person; at a receiver outside the hub nothing does.
+Section 3 stops a replay and attributes the act to the agent; neither of the two stops a thief who holds the key.
 Until the person revokes the agent, nothing here stops the thief.
 
-### O2: a compromised hub can hide a revocation from the person's other clients (severity medium)
+### O2: a receiver outside the hub learns of a revocation only from the log (severity high, accepted)
 
-The renewal of section 7 reduces this risk, which was high: a silent hub gains at most 24 hours, as long as every client that renews knows of the revocation.
-One case is left.
+This risk is accepted for the rule of ADR-4749.
+It concerns only receivers of section 7, and none exists yet.
 
-1. The person is signed in on two clients, A and B, and revokes the agent on A.
-2. The attacker controls the hub and holds the agent's key.
-   The hub serves B the old log and a list in which the agent is still active.
-3. B cannot know better and goes on renewing silently, while it is open.
-   The devices accept the agent's acts for as long as that lasts.
+**At the hub a revocation works at once.**
+The check of section 2 refuses a revoked agent inside every act (`401 key_revoked`), and the revocation voids what the agent left open (section 4).
+`tests/platform/hub/stepconfirm/test_full_access.py` holds it: `test_a_revoked_agent_and_a_disabled_account_are_refused_as_today`, `test_a_revocation_waits_for_an_act_that_runs_and_stops_the_next`, `test_the_revocation_voids_what_is_open_in_its_own_transaction` and `test_every_way_an_agent_is_revoked_voids_its_proofs`.
 
-Nothing between two clients of a person bypasses the hub today, so B cannot be told.
-A question to the person at each renewal would not help either, because B would ask about an agent that B shows as active.
-Limits that hold: A keeps its own note of the revocation and never renews that agent again, and the person can still see the agent in the list on B.
-Clearing the storage of A removes its note.
-After the revocation of a stolen agent a person who distrusts the hub signs out every other client.
+**At a receiver outside the hub it works later, and three things remain.**
 
-Closing it fully needs a witness that does not run on the host of the hub, and a way for the revocation to reach it without the hub.
-Neither exists, and the change that lets a receiver accept an agent's act has to weigh this remainder for its step.
+1. **Until the revocation stands in the log.**
+   The hub revokes an agent in its own records.
+   The entry in the log follows when a client of the person next runs and writes it.
+   Between the two, the key of the revoked agent is enough at such a receiver, and nothing else is needed.
+   This time has no fixed length; while no client of the person runs, it does not end.
+2. **After that, while the receiver is not given the current log.**
+   A receiver gets the log from the hub.
+   Whoever controls the hub, or the way the log reaches the receiver, and also holds the key of a revoked agent can keep that agent accepted there.
+   The hub alone can neither sign an act nor state a kind of access.
+   The same attacker can also give the agent access in an organization where it had none.
+3. **A copy of the person's identity key.**
+   The receiver's trust rests on the identity key of the person, and an identity never rotates ([ADR-082](082-agent-own-identity.md)).
+   An agent paired before ADR-082 held a copy of that key.
+   The agent that registered an account without a passkey holds the key itself, and so does one that recovered such an account (ADR-082 section 7).
+   Whoever kept such a copy can still sign in the person's name what the log takes from the person alone, a certificate and a kind of access included, and revoking that earlier agent does not change it.
+   They can also certify a new agent with full access, which a log that already shows the revocation does not prevent.
+   The hub takes a log entry only from a principal it accepts as active, so the copy alone writes nothing there; together with control of the hub, or of the way the log reaches the receiver, it is enough.
 
-Two older remainders apply here as well.
-A hub that serves altered code to a browser can take the identity itself (`04-crypto.md` section 9).
-An agent that holds its person's identity (paired before ADR-082, or the agent of an account without a passkey) could sign a renewal for another agent.
+**None of the three has an end of its own.**
+The first ends when the receiver has verified the entry of the revocation.
+The second and the third end only when the operator of the receiver takes the person's identity key out of its configuration.
+
+What limits them:
+
+- A receiver that has verified the revocation once never forgets it, because it refuses a log that goes back or forks.
+- A receiver counts only the log of its own organization.
+  This does not stop whoever controls the log it is given and holds the key and the `full` certificate of a revoked agent: they can add the agent to that log, also where it never was, as long as no log the receiver has verified shows its removal.
+  A receiver without a remembered head also accepts a forged log with the same organization ID.
+- Each signature holds for one organization, one act, one target and one content, once, and only within the receiver's own time, so an old one cannot be used again or for something else.
+
+An act a receiver outside the hub accepts may never reach the hub.
+The person is then not told, and it is not in the hub's audit.
+
+An end by time would close these only by asking the person again and again.
+It would refuse an agent nobody revoked whenever no browser of its person was open, whenever their last sign-in was too long ago, and always on an account without a passkey.
+ADR-4749 allows no such refusal.
+
+**Planned follow-up: the hub states the revocation itself.**
+The first of the three can be closed without the person.
+The hub signs, with its own key, a statement on whether an agent is revoked, for a value the receiver drew just now; the receiver pins the hub's key and takes an act only with a fresh statement that says the agent is not revoked.
+That needs no browser, no sign-in and no presence of the person, and it can only ever refuse an agent: the log and the agent's signature stay necessary.
+It is not built here, for three reasons.
+It needs a route of its own with its contract, its response time and its case in the parity guard, and this base adds no route.
+It needs the hub's key pinned at a receiver, and no receiver exists yet.
+And a format without the route that serves it could not be tested from end to end.
+The pull request that opens the first step a receiver outside the hub verifies builds it, before that step is opened.
+It does not close the second and the third, where the hub itself is not to be trusted; those need a way on which a revocation reaches a receiver past the hub and a way to replace an identity, and neither exists today.
 
 ### O3: a person confirms an agent they did not start (severity medium)
 
@@ -198,10 +247,14 @@ The page that turns issuing on has to show the kind before the confirmation.
 
 ## Rejected
 
-- **A revocation state signed by the hub or by the platform root.**
-  The hub's key is what the attack assumes to be lost, and the root is offline and cannot sign every day.
-- **A renewal as a log entry.**
-  Every agent would add several entries a day to every log, which every reader verifies forever.
+- **A full access that ends by time unless a browser of the person renews it.**
+  It would limit the window of O2, but an agent nobody revoked would lose its access while its person is away, and an account without a passkey could never renew it.
+  That restricts the agent against its person, which ADR-4749 rules out.
+- **A revocation state signed by the hub or by the platform root as the answer to a hub that is not to be trusted.**
+  The hub's key is lost with the hub, and the root is offline and cannot sign every day.
+  For a hub that is to be trusted, the hub's own statement is the planned follow-up of O2.
+- **A receiver that takes the log of any organization of the person.**
+  The kind of access stated in one organization would then count in every other one; section 1 rules that out.
 - **A second sign-in or a software passkey for the agent.**
   It would let an agent look like its person, in the records as well.
 - **The check in the request gate alone.**

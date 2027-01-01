@@ -32,7 +32,7 @@ from tests.platform.hub.milestones.support import Board
 from tests.platform.hub.model_credentials import test_store as model_credentials_suite
 from tests.platform.hub.orchestration.support import PATH as ORCHESTRATION
 from tests.platform.hub.orgs.support import SESSION_VM_CPUS, new_id
-from tests.platform.hub.personacts.support import ACCOUNT, Acts, renewal, right
+from tests.platform.hub.personacts.support import ACCOUNT, Acts, right
 from tests.platform.hub.release.canary_support import Release
 from tests.platform.hub.release.test_release_reviews import Page
 from tests.platform.hub.subscriptions import test_org_kas as org_kas_suite
@@ -267,15 +267,6 @@ def github_account(stage: Stage) -> None:
     client = stage.actor.browser
     client.put("/v1/me/github-account", json={"account_id": 101})
     client.post(f"/v1/orgs/{stage.scene.org}/person-pulls", json={"repo": "DFXswiss/example", "number": 41})
-
-
-@case("writer")
-def agent_renew(stage: Stage) -> None:
-    """The renewal of the agent's full access (ADR-4880), brought to the hub. It is always the statement of the person's
-    identity, whoever brings it: the hub stores it for the person and for the agent alike. One the agent signs itself is
-    refused (`test_renewal.py`), because it would prove nothing to a receiver that does not trust the hub."""
-    signed = renewal(stage.hub, stage.person, stage.agent.id)
-    stage.actor.browser.put(f"/v1/me/agents/{stage.agent.id}/renewal", json=signed)
 
 
 @case("writer", session_refused=True)

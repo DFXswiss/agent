@@ -71,8 +71,6 @@ export interface Row {
   readonly session_id?: string | null;
   /** Whether the agent is active and has full access (ADR-4749); only offers the dialog, and only `true` counts. */
   readonly full_access?: unknown;
-  /** The newest renewal of the agent's full access the hub holds (ADR-4880); only `requireFresh` reads it. */
-  readonly renewal?: unknown;
 }
 
 const isPub = (value: unknown): boolean =>

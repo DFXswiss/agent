@@ -76,11 +76,9 @@ An act an agent proves with its own key (ADR-4880):
 - `act_text`: `P || "agent-act\\0" || canonical({"act", "agent", "challenge", "content", "expires", "person", "target",
   "v"})`, signed by an agent with full access where its person makes a gesture. `challenge` is the hub's, for one use;
   `content` is the SHA-256 of what the act does exactly.
-- `fresh_text`/`sign_fresh`/`require_fresh`: the renewal, `P || "agent-fresh\\0" || canonical({"access": "full",
-  "agent", "fresh_until", "gen", "issued_at", "sig", "user", "v"})`, signed by the user's identity: this agent, with
-  this generation and this signing key, still has full access until `fresh_until`, at most `FRESH_SECONDS` after
-  `issued_at`. The user's client signs it again without a question while the agent is active. Whoever checks an act
-  without trusting the hub asks for it, because only the hub would tell it that the agent was revoked.
+- `act_target`: `<org>/<name>`, the target of an act that belongs to an organization. The statement has no field of
+  its own for the organization: whoever asks for such an act and whoever verifies it builds the target with this, so
+  the signature names the organization and holds in no other one.
 
 The hub uses only `verify_pop`, `verify_text`, `verify_cert`, `claim_hash` and the format checks; sealing and opening
 belong to the browser and the agent tool (this module is the reference for the vectors).
@@ -92,7 +90,6 @@ import hashlib
 import hmac
 import re
 import unicodedata
-from datetime import datetime, timedelta
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
@@ -105,9 +102,7 @@ from agent_runner.crypto.encoding import (
     b64u_encode,
     body_json,
     canonical,
-    format_time,
     parse_json,
-    parse_time,
     require_bytes,
     require_int,
     require_keys,
@@ -131,7 +126,6 @@ LABEL_AGENT_RECOVER = b"agent-recover\x00"
 LABEL_AGENT_CERT = b"agent-cert\x00"
 LABEL_AGENT_USER = b"agent-user\x00"
 LABEL_AGENT_ACT = b"agent-act\x00"
-LABEL_AGENT_FRESH = b"agent-fresh\x00"
 LABEL_ORCHESTRATOR_KEY = b"orchestrator-key\x00"
 LABEL_ORCHESTRATOR_HANDOVER = b"orchestrator-handover\x00"
 CERT_VERSION = 2
@@ -146,16 +140,11 @@ ACCESS = (ACCESS_FULL, ACCESS_SESSION)
 MAX_GEN = 2**31 - 1
 ACT_VERSION = 1
 """The version inside the statement of an act an agent proves with its own key (`act_text`, ADR-4880)."""
-FRESH_VERSION = 1
-"""The version inside the renewal of an agent's full access (`fresh_text`, ADR-4880)."""
-FRESH_SECONDS = 24 * 3600
-"""The longest time one renewal may hold, from `issued_at` to `fresh_until`."""
-FRESH_SKEW_SECONDS = 120
-"""How far `issued_at` may lie ahead of the verifier's clock (the window of every signed request)."""
-_FRESH_KEYS = frozenset({"fresh_until", "issued_at", "sig"})
 CONTENT_BYTES = 32
 _ACT_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _ACT_TARGET = re.compile(r"[!-~]{1,256}")
+_ACT_TARGET_NAME = re.compile(r"[!-~]{1,219}")
+"""What follows the organization in `act_target`: a target without the 36 characters of the ID and the slash."""
 SIGNATURE_BYTES = 64
 _PUB_KEYS = frozenset({"kem", "sig"})
 _USER_KEYS = frozenset({"cert", "kem", "sig"})
@@ -645,67 +634,10 @@ def act_text(
     return P + LABEL_AGENT_ACT + canonical(signed)
 
 
-def fresh_text(
-    *, agent_id: object, agent_sig: bytes, fresh_until: object, gen: object, issued_at: object, user_id: object
-) -> bytes:
-    """The renewal the user's identity signs for its agent with full access (ADR-4880; `header_invalid` for a malformed
-    field). It names the signing key, so it holds for no other key of the same agent."""
-    signed = {
-        "access": ACCESS_FULL,
-        "agent": fields.uuid(agent_id),
-        "fresh_until": fields.time(fresh_until),
-        "gen": require_int(gen, 1, MAX_GEN),
-        "issued_at": fields.time(issued_at),
-        "sig": b64u_encode(require_bytes(agent_sig, RAW_KEY_BYTES)),
-        "user": fields.uuid(user_id),
-        "v": FRESH_VERSION,
-    }
-    return P + LABEL_AGENT_FRESH + canonical(signed)
-
-
-def sign_fresh(
-    user_sig: Ed25519PrivateKey, *, agent_id: str, agent_sig: bytes, gen: int, issued_at: datetime, user_id: str
-) -> dict[str, str]:
-    """A renewal from `issued_at` for the longest time: `{"fresh_until", "issued_at", "sig"}` (made by the user's
-    client)."""
-    times = {
-        "fresh_until": format_time(issued_at + timedelta(seconds=FRESH_SECONDS)),
-        "issued_at": format_time(issued_at),
-    }
-    text = fresh_text(agent_id=agent_id, agent_sig=agent_sig, gen=gen, user_id=user_id, **times)
-    return {**times, "sig": sign_text(user_sig, text)}
-
-
-def require_fresh(
-    user_sig_pub: bytes,
-    renewal: object,
-    *,
-    agent_id: object,
-    agent_sig: bytes,
-    gen: object,
-    now: datetime,
-    user_id: object,
-) -> datetime:
-    """The end of `renewal`, when the user's identity (`user_sig_pub`) still gives this agent full access at `now`, the
-    verifier's own clock. None of the fields beside the renewal may come from the hub's word alone: the keys are those
-    of the verifier's log or pin. `access_not_fresh` for no renewal, one that ended, one that holds longer than
-    `FRESH_SECONDS` or one from the future; `signature_invalid` for one of another identity, for another agent or
-    altered; `header_invalid` for a malformed one."""
-    if renewal is None:
-        fail("access_not_fresh")
-    value = require_keys(renewal, _FRESH_KEYS)
-    text = fresh_text(
-        agent_id=agent_id,
-        agent_sig=agent_sig,
-        fresh_until=value["fresh_until"],
-        gen=gen,
-        issued_at=value["issued_at"],
-        user_id=user_id,
-    )
-    ed25519_verify_b64u(user_sig_pub, value["sig"], text)
-    issued, until = parse_time(value["issued_at"]), parse_time(value["fresh_until"])
-    if issued > now + timedelta(seconds=FRESH_SKEW_SECONDS) or until - issued > timedelta(seconds=FRESH_SECONDS):
-        fail("access_not_fresh")
-    if until <= now:
-        fail("access_not_fresh")
-    return until
+def act_target(org: object, name: object) -> str:
+    """The target `<org>/<name>` of an act that belongs to the organization `org` (`header_invalid` for a malformed
+    part). `act_text` has no field for the organization, so the target carries it: the one who asks for the act and the
+    one who verifies it both build the target here, the verifier from the organization it decides for."""
+    if not isinstance(name, str) or _ACT_TARGET_NAME.fullmatch(name) is None:
+        fail("header_invalid")
+    return f"{fields.uuid(org)}/{name}"

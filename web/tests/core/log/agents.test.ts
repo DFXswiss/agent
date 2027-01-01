@@ -2,27 +2,40 @@
 // itself, the `agent` member of `genesis`/`accept`, rights through `acting`, generations and replacement, removal with
 // and without its user, R in the batch or pending, events, credential readers, revoked agents and catch-up.
 import { beforeAll, describe, expect, it } from 'vitest';
-import { CERT_VERSION_ACCESS, CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
+import {
+  actTarget,
+  actText,
+  CERT_VERSION_ACCESS,
+  CERT_VERSION_REPLACING,
+  signCert,
+  signText,
+} from '../../../src/core/crypto/agent';
 import { CryptoError } from '../../../src/core/crypto/errors';
 import { buildEntries, type LogFields, signLogEntry, logBody } from '../../../src/core/log/entries';
 import { agentSlots, confirmedSlots, missingCredWraps, missingWraps } from '../../../src/core/log/catchup';
 import { credentialLosses } from '../../../src/core/credentials/rotation';
 import { checkEvent } from '../../../src/core/log/events';
 import { asJson, checkBatch, losers, lost } from '../../../src/core/log/rotation';
-import { AGENT } from '../../../src/core/log/state';
+import { AGENT, type OrgState } from '../../../src/core/log/state';
 import { appendEntries, apply, type VerifiedLog } from '../../../src/core/log/verify';
 import {
+  ACT_WINDOW_MS,
+  type ActFacts,
   credReaders,
+  requireFullAct,
   requireFullAgent,
   revokedAgents,
+  type SignedAct,
   slotJson,
   slotOf,
   unconfirmed,
+  UsedChallenges,
   type WrapSlot,
 } from '../../../src/core/log/wraps';
 import { newHeader, sealEvent } from '../../../src/core/crypto/event';
 import { utf8 } from '../../../src/core/encoding/bytes';
-import { actors, type Actor, EXPIRES, idOf, inviteFor, TS, World } from './world';
+import { formatTime } from '../../../src/core/encoding/time';
+import { actors, type Actor, EXPIRES, idOf, inviteFor, T0, TS, World } from './world';
 
 const code = async (promise: Promise<unknown>) => {
   try {
@@ -689,6 +702,7 @@ describe('an agent with full access for a verifier that reads the log itself (AD
     const check = async (agent = bobBot, person = bob, others: VerifiedLog[] = []) =>
       requireFullAgent(
         world.state,
+        world.org,
         person.id,
         agent.id,
         others.map((log) => log.state),
@@ -710,6 +724,98 @@ describe('an agent with full access for a verifier that reads the log itself (AD
     expect(await code(check(bobBot, bob, [elsewhere.log!]))).toBe('log_rights');
     await world.batch(bob, [{ type: 'remove', subject: bobBot.id }]);
     expect(await code(check())).toBe('log_rights');
+  });
+
+  /** Two organizations in which bob's agent has full access: the one a verifier decides for, and another one. */
+  async function twoOrgs(): Promise<{ world: World; elsewhere: World }> {
+    const world = await org();
+    const pub = bobBot.identity.public();
+    const certified = { agent: bobBot.id, pub, user: bob.id, gen: 1 };
+    const cert = await signCert(bob.identity.sig.privateKey, certified, CERT_VERSION_ACCESS, 'full');
+    const full = { type: 'agent_add', subject: bobBot.id, user: bob.id, pub, gen: 1, cert } as const;
+    await world.batch(bob, [{ ...full, alongside: true, access: 'full' }]);
+    const elsewhere = new World(await idOf('org of bob'), await idOf('wg of bob'));
+    elsewhere.add(bob, bobBot);
+    const { defaultWg } = elsewhere;
+    await elsewhere.batch(bob, [
+      { type: 'genesis', subject: bob.id, pub: bob.identity.public(), default_wg: defaultWg, private: true },
+    ]);
+    await elsewhere.batch(bob, [{ ...full, alongside: true, access: 'full' }]);
+    return { world, elsewhere };
+  }
+
+  it('counts only the log of the organization the verifier decides for', async () => {
+    const { world, elsewhere } = await twoOrgs();
+    const check = async (state: OrgState, org: string, others: OrgState[] = []) =>
+      requireFullAgent(state, org, bob.id, bobBot.id, others);
+    expect((await check(elsewhere.state, elsewhere.org)).id).toBe(bobBot.id);
+    expect(await code(check(elsewhere.state, world.org))).toBe('log_rights');
+    expect(await code(check(world.state, elsewhere.org))).toBe('log_rights');
+    // beside the log that counts, another one only ever takes the agent away: it proves no kind the first lacks
+    expect((await check(world.state, world.org, [elsewhere.state])).id).toBe(bobBot.id);
+    const plain = await org();
+    await plain.batch(bob, [{ ...(await agentAdd(bob, bobBot, 1)), alongside: true } as LogFields]);
+    expect(await code(check(plain.state, plain.org, [elsewhere.state]))).toBe('log_rights');
+  });
+
+  it('takes a signed act of its organization within its own time and once', async () => {
+    const { world, elsewhere } = await twoOrgs();
+    const now = T0;
+    const base = {
+      act: 'example_act',
+      name: 'example/target:1',
+      content: new Uint8Array(32).fill(1),
+      person: bob.id,
+      agentId: bobBot.id,
+      challenge: new Uint8Array(32).fill(2),
+      expires: formatTime(now + 240_000),
+    };
+    const signedFor = async (org: string, signer: Actor = bobBot, expires = base.expires): Promise<SignedAct> => {
+      const text = actText({ ...base, expires, target: actTarget(org, base.name) });
+      return { ...base, expires, signature: await signText(signer.identity.sig.privateKey, text) };
+    };
+    const signed = await signedFor(world.org);
+    const refusal = (given: SignedAct, facts: Partial<ActFacts> = {}, state: OrgState = world.state) =>
+      code(requireFullAct(state, world.org, given, { now, firstUse: new UsedChallenges().firstUse, ...facts }));
+    const used = new UsedChallenges();
+    expect((await requireFullAct(world.state, world.org, signed, { now, firstUse: used.firstUse })).id).toBe(bobBot.id);
+    // once: the same statement again, also from a verifier that kept the challenge elsewhere
+    expect(await refusal(signed, { firstUse: used.firstUse })).toBe('signature_invalid');
+    expect(await refusal(signed, { firstUse: () => false })).toBe('signature_invalid');
+    // the organization: signed for another one, and the log of that other one handed in
+    expect(await refusal(await signedFor(elsewhere.org))).toBe('signature_invalid');
+    expect(await refusal(await signedFor(elsewhere.org), {}, elsewhere.state)).toBe('log_rights');
+    // the time: over, and an end the signer wrote further ahead than the verifier's maximum
+    expect(await refusal(signed, { now: now + 240_000 })).toBe('signature_invalid');
+    const ahead = await signedFor(world.org, bobBot, formatTime(now + ACT_WINDOW_MS + 1));
+    expect(await refusal(ahead)).toBe('signature_invalid');
+    expect(await refusal(signed, { windowMs: 180_000 })).toBe('signature_invalid');
+    expect(await refusal(signed, { windowMs: ACT_WINDOW_MS + 60_000 })).toBe('signature_invalid');
+    expect(await refusal(signed, { windowMs: 0 })).toBe('signature_invalid');
+    // exactly this act: another name, content or challenge, another signer, and an agent without full access
+    expect(await refusal({ ...signed, name: 'example/target:2' })).toBe('signature_invalid');
+    expect(await refusal({ ...signed, content: new Uint8Array(32).fill(3) })).toBe('signature_invalid');
+    expect(await refusal({ ...signed, challenge: new Uint8Array(32).fill(4) })).toBe('signature_invalid');
+    expect(await refusal(await signedFor(world.org, bob))).toBe('signature_invalid');
+    expect(await refusal({ ...signed, agentId: bobBot2.id })).toBe('log_rights');
+    expect(await refusal({ ...signed, name: 'a b' })).toBe('header_invalid');
+    // a refused statement uses nothing up
+    const fresh = new UsedChallenges();
+    expect(await refusal({ ...signed, name: 'example/target:2' }, { firstUse: fresh.firstUse })).not.toBeNull();
+    expect((await requireFullAct(world.state, world.org, signed, { now, firstUse: fresh.firstUse })).id).toBe(
+      bobBot.id,
+    );
+  });
+
+  it('forgets a challenge only when its time refuses it', () => {
+    const [used, end] = [new UsedChallenges(), T0 + 240_000];
+    const [a, b, c] = [1, 2, 3].map((byte) => new Uint8Array(32).fill(byte)) as [Uint8Array, Uint8Array, Uint8Array];
+    expect(used.firstUse(a, end)).toBe(true);
+    expect(used.firstUse(a, end)).toBe(false);
+    expect(used.firstUse(b, end + ACT_WINDOW_MS - 1000)).toBe(true);
+    expect(used.firstUse(a, end)).toBe(false);
+    expect(used.firstUse(c, end + ACT_WINDOW_MS)).toBe(true); // `a` ended before any time that takes `c`
+    expect(used.firstUse(a, end + ACT_WINDOW_MS)).toBe(true);
   });
 });
 

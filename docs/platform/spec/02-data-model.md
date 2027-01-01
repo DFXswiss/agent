@@ -101,8 +101,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
     KOR-57 stage b (migration 0031, ADR-082 §6): `device_id` uuid NULL and `device_sig` bytea(64) NULL (exactly with `session_id`: the orchestrator session's device and its signature over the keys' fingerprint), `handover_sig` bytea(64) NULL (the task owner's signature over `handover_ct` of a session row);
     migration `20261212103500_orchestrator_vm_claim` (ADR-320 §4): `vm_claim` NULL CHECK in (`claimed`,`missing`,`lost`), `vm_claim_at` timestamptz NULL (exactly with `vm_claim`), `vm_claim_outcome` text NULL (an error code), `vm_claim_missing_since` timestamptz NULL (the hub's time of the first `missing` report without a `claimed` one between,
     restarted when the session comes back into `working` or `idle` from a pause; set whenever `vm_claim` is `missing`, kept when it becomes `lost`, cleared by `claimed`): the claim in the session's VM as its device last reported it (outbox item `orchestrator_claim`);
-    a claim still `missing` 1800 s after `vm_claim_missing_since` while its session is `working` or `idle` becomes `lost` and revokes the agent (`orchestrator.RESTORE_BOUND_SECONDS`); a paused session's agent is never revoked by the bound;
-    migration `20270101010000_agent_renewal` (ADR-4880): `fresh_issued_at` timestamptz NULL, `fresh_until` timestamptz NULL, `fresh_sig` bytea(64) NULL (all three or none): the newest renewal of the agent's full access, signed by its user's identity (`04-crypto.md` §4.20), cleared when the hub revokes the agent
+    a claim still `missing` 1800 s after `vm_claim_missing_since` while its session is `working` or `idle` becomes `lost` and revokes the agent (`orchestrator.RESTORE_BOUND_SECONDS`); a paused session's agent is never revoked by the bound
   - Notes: a confirmed or active row holds `bundle_ct` or `user_ct`; an own-identity row has `cert` and `gen` and no `bundle_ct`; `gen` counts per user (`max+1`), so an own-identity row is revoked (`unclaimed`), never deleted
   - Partial index `agent_revoked_device` (`device_id`, `revoked_at`) WHERE `state` = 'revoked' AND `session_id` IS NOT NULL: the withdrawn session orchestrators of a device, by their revocation.
     It serves `orchestrators` of the device state (`agent_hub.agents.orchestrator.pending`), which names the newest of them so the device deletes the state it keeps of them (ADR-940 §7); built concurrently, hub migration `20261224160720_agent_revoked_device`.
@@ -3158,7 +3157,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: PK (`repo_id`, `number`), `org_id`, `created_at`, `opened` timestamptz[], `closed` timestamptz[], `ended_at` NULL, `task_id` NULL, `stored_at`; writer grants SELECT, INSERT, UPDATE, DELETE
   - Keys: index (`repo_id`, `ended_at`) (`pull_life_ended`)
   - Notes: when a pull request of a counted repository was open (hub migration `20261231104300_pull_course`, as the next three tables): `opened` holds its creation and each reopening, `closed` the end of each of these times, one fewer while it is open.
-    Written by the job `pulls.lives` from GitHub and by the job `pulls.course` from the hub's own rows (`agent_hub.pulls.lives`).
+    Written by the job `pulls.lives` from GitHub and by the job `pulls.course` from the hub's own rows (`agent_hub.pulls.lives`), each only while it holds the organization's advisory lock `pull_course:<org>`, for which no statement waits.
     `repo_id` is a row of `core_repo` or `covered_repo`; `task_id` counts only where the hub keeps no row of the pull request itself.
     The four tables are derived (§2.10, class `3c`) and in no export: a restored hub reads and counts them again.
 - Table: `pull_life_repo` **(new, ADR-1516 section 17)**

@@ -41,8 +41,7 @@ def revoke_agents(context: HubContext, user: UUID, agent_id: UUID | None) -> lis
     with transaction(context.pool) as connection:
         ending = [row[0] for row in connection.execute(_ACTIVE, (user, agent_id, agent_id)).fetchall()]
         ended = requests.fail_agents(connection, user, ending) if ending else []
-        # after the requests' rows and before the agents': the end of a session takes the row of its orchestrator behind
-        # the audit lock
+        # before the agents' rows: the end of a session takes the row of its orchestrator behind the audit lock
         connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
         if agent_id is None:
             revoked = store.revoke_all(connection, user, now)

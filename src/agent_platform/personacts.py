@@ -373,7 +373,7 @@ def _full(account: Account) -> bool:
         return False
     for state in states:
         try:
-            require_full_agent(state, account.user_id, account.agent_id, states)
+            require_full_agent(state, state.org, account.user_id, account.agent_id, states)
         except CryptoError:
             continue
         return True

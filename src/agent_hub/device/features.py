@@ -320,8 +320,8 @@ executor that announced it and stores the request only for it (`403 device_not_a
 peer_outdated` for an executor without it)."""
 PERSON_ACT_AGENT = "github.person_act_agent"
 """The runner takes a `github.person_act` that the person's agent with full access signed itself (ADR-4749, group C): it
-checks the agent's kind in its own verified log and the person's renewal in the sealed body. The hub stores such a
-request only for an executor that announced it (`409 peer_outdated`); an older one ends it `act_invalid`."""
+checks the agent's kind in its own verified log of the organization it decides for. The hub stores such a request only
+for an executor that announced it (`409 peer_outdated`); an older one ends it `act_invalid`."""
 CAPACITY_MOVE = "capacity.move"
 """The runner takes part in the moves of ADR-631 and ADR-1284 (protocol compatibility, no switch): it takes
 `child_elsewhere` in the registration answer of `subagent.request` (an older runner's parser refuses that answer,

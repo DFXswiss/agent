@@ -82,6 +82,7 @@ import { PEOPLE_KEY } from '../pulls/StalePeople';
 import { useChanges } from '../repos/hooks';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { OpenPullHistory } from './OpenPullHistory';
+import { useOpenView } from './openView';
 import { usePeople } from '../tasks/tickets';
 import { useQueryParam } from '../../calm/useQuery';
 import { personName } from '../../names/names';
@@ -593,9 +594,9 @@ export function useColumns(org: string): Column<OpenCount>[] {
  *  line, and the card of the first ten repositories with "Show all {n}". */
 function Landing({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
-  const { choice, person } = usePersonChoice();
+  const { choice, person, ready } = usePersonChoice();
   const { wg } = useNamedChoices();
-  const read = useOpenCounts(org, person, null, true, OVERVIEW_LIMIT);
+  const { counts: read, course } = useOpenView(org, person, null, ready, OVERVIEW_LIMIT);
   const answer = read.answer;
   const columns = useColumns(org);
   // the summary (C14): the hub's two figures as they are (E-58)
@@ -625,7 +626,7 @@ function Landing({ org }: { readonly org: string }) {
             directly after it (`OpenPullHistory`, ADR-1516 section 17, ADR-796 section 10); the filter "Responsible
             person" stands above the table and the chart reads its choice from the address as well; the total of this
             page is of every age, so the chart is too */}
-        <OpenPullHistory org={org} age={null} />
+        <OpenPullHistory org={org} age={null} read={course} />
       </div>
       <div className="mx-auto flex w-full min-w-0 max-w-[680px] flex-col gap-3">
         <Read read={read} />
