@@ -887,7 +887,7 @@ An agent principal has exactly the rights of its active user
 user's `cred` scope, and never has a role, access or assignment of its own.
 A receiver that verifies an act of an agent with full access itself takes the verified log of the one organization it decides for, which it names from its own configuration (`require_full_agent` in `log/wraps`, ADR-4880): in that log the agent is active and acts for this active user with `access` `full`, and no verified log of the user revokes it (`log_rights` otherwise).
 The log of another organization never stands in for it; other logs of the user only ever take an agent away.
-No time and no sign-in of the user ends the agent; a revocation ends it there as soon as that log shows it (ADR-4880 O2).
+No time and no sign-in of the user ends the agent; a revocation ends it there once that log shows it, which is later than at the hub (ADR-4880 O2).
 `require_full_act` then takes the agent's signature over the statement the receiver builds itself with the target `<org>/<name>` of its organization (`act_target`).
 It takes it only while `now < expires <= now + window` on the receiver's own clock with its own maximum of at most five minutes, and once per challenge, which the one who drew it or the receiver remembers until the statement ends (`signature_invalid` otherwise).
 `revoked_agents(states)` – superseded by a
@@ -2685,10 +2685,12 @@ Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log
   - Protection: release only by a signed entry of an admin or writer; wraps only to the root-certified keys of the current roster for a released workgroup, never `OK`/`CK`; support writes only prompts and the whiteboard under a `write` release; revocation rotates in the same batch;
     a role end makes the hub refuse the person at once and owes the rotation of the workgroups whose current epoch it held
   - Residual risk: what support read stays read; a hub that withholds a role end from clients and still serves the former person keeps it reading until the next rotation (as for decertified devices, hardening with KOR-55); support sees the org log's IDs and public keys
-- Attacker: An agent with full access after its revocation, at a receiver that verifies an act itself (ADR-4880)
+- Attacker: Holder of the key of a revoked agent with full access, alone or together with an active hub, at a receiver that verifies an act itself (ADR-4880)
   - Protection: at the hub the revocation works at once; the hub alone signs no act and states no kind of access; a receiver counts only the log of its own organization and, once it has verified the revocation, refuses a log that goes back or forks; each signature of the agent holds for one organization, act, target and content, once and within the receiver's own time
-  - Residual risk: until the user revokes it, an agent with full access can do everything its user can; a revocation works at once wherever the hub decides, and at every other receiver as soon as that receiver sees it in the log it verifies.
-    Accepted, because an end by time would refuse an agent nobody revoked (ADR-4749); the hub's own signed statement of a revocation is the planned follow-up (ADR-4880 O2)
+  - Residual risk: such a receiver goes on accepting the agent until the log it verifies shows the revocation, which a client of the user writes after the hub revoked the agent, and for as long as an active hub keeps that log from it.
+    Whoever controls that log can also add the agent to it with the agent's own key while no log the receiver has verified shows its removal.
+    A copy of the user's identity key, held by an agent paired before ADR-082 or by one that registered or recovered an account without a passkey, stays able to sign in the user's name and to certify a new agent.
+    None of this has an end of its own short of the receiver's operator removing the user's key; accepted, because an end by time would refuse an agent nobody revoked (ADR-4749); the hub's own signed statement of a revocation is the planned follow-up for the first part (ADR-4880 O2)
 - Attacker: Community (`14-community.md`, ADR-069)
   - Protection: messages end-to-end encrypted under the community key, signed by the author; authors pinned on first sight
   - Residual risk: Not confidential: every user (and an active hub, which can obtain the key like a new user) reads them; an active hub serving other author keys can forge messages for readers who have not pinned that author yet
