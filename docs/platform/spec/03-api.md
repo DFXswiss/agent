@@ -2158,7 +2158,7 @@ A placed test run and a placed work VM do not leave such a device out: it comes 
 when no other device has the room for it (`core.failing_last`, ADR-4588).
 Nothing is stored for it:
 the count of the candidates is read from the session, operation and placement rows (partial indexes, migrations
-`20261211210149_device_start_failures` and `20261231202800_placed_start_failures`), so a repaired device takes work again once its failures leave the window, and
+`20261211210149_device_start_failures`, `20261231202800_placed_start_failures` and `20270101001218_placed_unanswered_requests`), so a repaired device takes work again once its failures leave the window, and
 the hub's textfile reports it per device (`agent_hub_device_start_failures`, alert `agent-hub-device-start-failing`,
 `08-monitoring.md`).
 (9) **Its runner is not delayed while another device delivers** (`agent_hub.scheduler.delivery`): a device on which at
