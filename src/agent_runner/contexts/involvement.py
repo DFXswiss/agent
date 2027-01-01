@@ -419,7 +419,7 @@ async def register(env: ContextEnv, touch: Touch, core: Core) -> str:
 
 async def _current(env: ContextEnv, touch: Touch) -> Touch:
     """The operation with the role the store names now: one the round read as an adoption and that was decided to be its
-    session's creation since is the creation from here on (`_decided`). A decision after this read makes it due again."""
+    session's creation since is the creation from here on (`_decided`). A later decision makes it due again."""
     async with env.sessions.transaction() as conn:
         if not await _decided(conn, touch):
             return touch

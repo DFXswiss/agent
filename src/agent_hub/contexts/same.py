@@ -4,8 +4,9 @@ A link (`hub.pr_link`) is the opaque tag of a pull request under one key epoch o
 4.11a). A rotation of the workgroup key never re-tags a link (ADR-1905), so after a rotation the same pull request has
 another tag, and a session that registers it again - its `github.create_pull_request` that found it open (`POST
 /v1/device/pr-links`), its `github.merge_base` (`involvement.LINKING`) - stores a second link under the new epoch.
-Before this module the open list of a workgroup and its figures counted each of those links: the same pull request two or three
-times, and the age of its newest link (seen on 2026-12-22: 37 rows older than 24 hours of one person held 11 repeats).
+Before this module the open list of a workgroup and its figures counted each of those links: the same pull request two
+or three times, and the age of its newest link (seen on 2026-12-22: 37 rows older than 24 hours of one person held 11
+repeats).
 
 The hub cannot see from two tags that they name one pull request. A device or client that holds the keys computes the
 tag of the pull request under every epoch it holds, as `pr who` (ADR-930) and the repository overview (ADR-1035) do, and

@@ -473,7 +473,7 @@ def test_an_adoption_registered_first_leaves_the_link_to_the_creator(
     other, creator = ops.session()
     if same_task:
         desk.execute(
-            "UPDATE hub.session SET task_id = %s, parent_session_id = %s, depth = 1 WHERE id = %s",
+            "UPDATE hub.session SET task_id = %s, parent_session_id = %s, depth = 1, agent_path = '1' WHERE id = %s",
             task,
             adopter,
             creator,
