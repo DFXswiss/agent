@@ -371,9 +371,10 @@ def test_stored_events_hold_up_a_log_append_but_no_credential_write_of_the_organ
     org, pool = UUID(outbox.desk.org), outbox.hub.pool
 
     def refused(take: Callable[[Any], object]) -> None:
-        with pool.connection() as other, pytest.raises(psycopg.errors.LockNotAvailable), other.transaction():
+        with pool.connection() as other, other.transaction(force_rollback=True):
             other.execute("SET LOCAL lock_timeout = '100ms'")
-            take(other)
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                take(other)
 
     with pool.connection() as push, push.transaction():
         assert logs.org_row_shared(push, org)() is not None
