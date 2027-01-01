@@ -1228,9 +1228,10 @@ Sie verlinken noch nicht in KONZEPT.md auf
   - Belege: Draft-PR 782 (`hub-deletion-ban-e66`): Migrationen `20261210092540_row_history` (Trigger `hub.keep_row()`, Tabelle `hub.row_history`) und `20261210092541_removed_archives` (Archive `hub.<tabelle>_removed`, Fristjobs verschieben statt löschen); `src/agent_hub/storage/history.py` mit Prüftest; [ADR-111](../adr/111-bounded-hub-storage.md) §7;
     [runbooks/hub-storage.md](../runbooks/hub-storage.md) §6
   - Was fehlt: bewusst nicht geändert, mit Grund in KONZEPT Teil D: geheimes Material, Inhalt gelöschter Community-Nachrichten, Aufzeichnungen nach E-46, zur Laufzeit abgeleitete Daten, frühere Migrationen; Messung von Wachstum und freiem Platz vor dem Rollout
+    Since 2027-01-01 the rule binds only what the software deletes of its own accord, so the contents of deleted community messages are settled; the places where the hub keeps what a person deleted stand in KONZEPT part D.
   - Paket / PR: PR 782
   - Rest: S
-  - Abh.: Entscheid des Auftraggebers zu E-46 gegen E-66 und zu den Community-Inhalten
+  - Abh.: the decision between E-46 and E-66
 
 ## 3. Offene Entscheidungen des Auftraggebers
 
@@ -1285,9 +1286,6 @@ Sie verlinken noch nicht in KONZEPT.md auf
 - Entscheid: E-46 oder E-66 für gespeicherte Aufzeichnungen und Live-Bilder (Nachtrag 2026-12-08)
   - Quelle: KONZEPT Teil D (E-66), [ADR-111](../adr/111-bounded-hub-storage.md) §2
   - Blockiert: ob der Hub `session.terminal`- und `browser.action`-Ereignisse weiter entfernt
-- Entscheid: Inhalt gelöschter Community-Nachrichten behalten oder tilgen (Nachtrag 2026-12-08)
-  - Quelle: KONZEPT Teil D (E-66), [ADR-069](../adr/069-community-chat.md)
-  - Blockiert: das Löschversprechen von ADR-069 gegen E-66
 
 Die Auslegungen A1–A23 (KONZEPT Teil C, A22 und A23 auf dem Branch) gelten, bis der Auftraggeber anders entscheidet;
 sie blockieren nichts.
