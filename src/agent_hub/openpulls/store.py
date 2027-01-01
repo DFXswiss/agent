@@ -868,9 +868,8 @@ def _unheard(
     since = wakes.untaken_since(connection, pull.repo_id, pull.number, newest[0]) or ordered_at
     if newest[4] is not None:
         since = max(since, cast(datetime, newest[4]))
-    if since > now - REPEAT_AFTER:
-        return Step("told", due=since + REPEAT_AFTER)
-    since = max(since, wakes.turn_ended(connection, newest[0]) or since)
+    if since <= now - REPEAT_AFTER:  # only then the end of the last turn is read
+        since = max(since, wakes.turn_ended(connection, newest[0]) or since)
     if since > now - REPEAT_AFTER:
         return Step("told", due=since + REPEAT_AFTER)
     recorded = _newest_order(connection, pull, (wakes.UNHEARD,), newest[0])
@@ -1001,9 +1000,11 @@ def step(
     based = not pull.refused and basetake.leads(
         connection, org=pull.org_id, repo=pull.repo, number=pull.number, pull=pull.pull_id, now=now
     )
-    if based:
-        return Step("left", why="base", due=basetake.place_ends(connection, pull.pull_id, now))
-    return _ordered_step(connection, pull, task, newest, now, online_seconds=online_seconds, effects=effects)
+    return (
+        Step("left", why="base", due=basetake.place_ends(connection, pull.pull_id, now))
+        if based
+        else _ordered_step(connection, pull, task, newest, now, online_seconds=online_seconds, effects=effects)
+    )
 
 
 def _ordered_step(
