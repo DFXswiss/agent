@@ -77,10 +77,10 @@ class Statements:
         self.lock = threading.Lock()
         original = timing.TIMINGS.statement
 
-        def statement(owner: str, shape: timing.Shape, seconds: float) -> None:
+        def statement(owner: str, shape: timing.Shape, seconds: float, *limit: float) -> None:
             with self.lock:
                 self.slowest[shape] = max(seconds, self.slowest.get(shape, 0.0))
-            original(owner, shape, seconds)
+            original(owner, shape, seconds, *limit)
 
         monkeypatch.setitem(vars(timing.TIMINGS), "statement", statement)
 

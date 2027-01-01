@@ -196,11 +196,12 @@ _CHECKS = (
     "SELECT k.name, k.conclusion, COALESCE(k.started_at, k.updated_at), COALESCE(k.completed_at, CASE WHEN k.status ="
     " 'completed' THEN COALESCE(k.updated_at, k.started_at) END), CASE WHEN k.workflow <> '' THEN k.workflow"
     f" WHEN k.kind = 'status' THEN {_NO_WORKFLOW} ELSE COALESCE((SELECT {_WORKFLOW} FROM hub.gh_check_run c"
-    " WHERE c.id = k.github_id), '') END, k.github_id, k.kind, k.id FROM hub.core_check k WHERE k.repo_id = %s"
+    " WHERE c.id = k.github_id AND c.owner = %s), '') END, k.github_id, k.kind, k.id FROM hub.core_check k WHERE k.repo_id = %s"
     " AND k.head_sha = %s AND (k.kind = 'check_run' OR (k.kind = 'status' AND k.name <> ALL(%s))) LIMIT %s"
 )
 """The check runs and the commit statuses of a head without the hub's own (`HUB_STATUSES`). A status has no time of its
-completion: its last update is it. A run the hub learned of by a delivery may name no workflow: the mirror tells it."""
+completion: its last update is it. A run the hub learned of by a delivery may name no workflow: the mirror tells it,
+whose key is the run and its owner."""
 _EARLIER_RUNS = (
     f"SELECT c.name, c.conclusion, CASE WHEN c.status = 'completed' THEN c.as_of END, c.id, {_WORKFLOW}, c.as_of"
     " FROM hub.gh_check_run c WHERE c.repository_id = %s AND c.head_sha = %s AND c.owner = %s AND c.name = ANY(%s)"
@@ -456,7 +457,7 @@ def _pull(connection: Connection, period: Period, row: _Row) -> figures.Pull:
     ]
     merge: dict[str, Any] = {} if row.merged is None else _at_merge(connection, row, row.merged)
     for head in heads[:HEADS]:
-        kept = reads.rows(_CHECKS, row.repo, head, [*HUB_STATUSES])
+        kept = reads.rows(_CHECKS, row.owner, row.repo, head, [*HUB_STATUSES])
         checks += [figures.Check(head, *check[:6]) for check in kept]
         runs = reads.rows(_RUNS, row.github_id, head, row.owner)
         starts += [figures.Start(at, head, str(file)) for at, file in runs]

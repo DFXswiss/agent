@@ -330,21 +330,36 @@ class _Meaning:
                 self.heads.setdefault(sha, []).append((older.number, older.created, older.name))
         known = sorted((created, number) for number, created, _ in keys)
         self.created = [created for created, _ in known]
-        self.highest = list(accumulate((number for _, number in known), max))
+        self.known = [number for _, number in known]
+        self.highest = list(accumulate(self.known, max))
         """Per creation the highest number until then."""
+        self.own: tuple[datetime, int] | None = None
+        """The task's own pull request by its last row with a head and without a number, and when that was written."""
+
+    def _own_at(self, step: Step) -> int:
+        """The number of the task's own pull request for a row that names neither number nor head. The driver leaves out
+        one that another task leads (`store.SOLE`), so the highest number need not be it: its last row with a head
+        tells which one it is, until one with a higher number comes. A delivery is always of the job ordered before."""
+        place = bisect_right(self.created, step.at)
+        highest = self.highest[place - 1] if place else 0
+        if self.own is None:
+            return highest
+        at, own = self.own
+        return own if step.delivery else max([own, *self.known[bisect_right(self.created, at) : place]])
 
     def of(self, step: Step) -> list[Key]:
-        """The number the row names, else the one of the head it names, else the task's own pull request at that time:
-        the one with the highest number, as the driver takes it (`store.facts`; it names the number of every other
-        one). Of several repositories with that number the head tells which; one that is of none whose heads are known
-        is of a pull request outside the period. More than one is left where nothing tells them apart, also where
-        several had that head."""
+        """The number the row names, else the one of the head it names, else the task's own pull request at that time
+        (`_own_at`): the driver names the number of every other one (`store.facts`). Of several repositories with that
+        number the head tells which; one that is of none whose heads are known is of a pull request outside the period.
+        More than one is left where nothing tells them apart, also where several had that head. The rows are asked for
+        in the order of their time."""
         named = [key for key in self.heads.get(step.head or "", ()) if key[1] <= step.at]
-        place = bisect_right(self.created, step.at)
         number = step.number
         if number is None:
-            number = max(named)[0] if named else self.highest[place - 1] if place else 0
-        meant = [key for key in self.numbers.get(number, ()) if key[1] <= step.at]
+            number = max(named)[0] if named else self._own_at(step)
+            if step.head:
+                self.own = (step.at, number)
+        meant =[key for key in self.numbers.get(number, ()) if key[1] <= step.at]
         if len(meant) > 1 and step.head:
             of_head = [key for key in meant if key in named] or [key for key in meant if key in self.outside]
             return of_head or meant

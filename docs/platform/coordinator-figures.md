@@ -35,13 +35,15 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> --task <task
   A hand-over is the one exception: the hub leads an open pull request in one task at a time, so a task whose every row about it came after the last one of another task took it over from that one.
   The rows `start` and `closed` do not count for this, because a task writes them without leading the pull request: a task that stays open after the hand-over goes on with `start`.
   The same job ordered once more by the new task is then `repeated` when no session had got it, when its delivery was at least 15 minutes ago, or when it has another cause; before that it is `doubled`, as within one task.
-  It is `doubled` as well when the review it asks for was there already.
+  It is `doubled` as well when a clean review of that run and head that counts was there already.
   That the hub started a session for the new task does not make it `repeated`, because another session had the job before.
   The first row of the new task follows a job the other task left behind.
   What the new task doubles or loses itself counts as everywhere, and rows of two tasks by turns are no hand-over.
   Only a question that names both tasks shows a hand-over; without the new task a job left behind stays `lost`, unless the other task wrote a further step within the 2 hours.
 - A task has the mode when the mode is on now or the audit holds a row of the coordinator for it in the period.
-- A row of the coordinator that names neither a pull request nor a head means the one with the highest number at that time, as the driver takes it.
+- A row of the coordinator that names neither a pull request nor a head means the task's own pull request at that time.
+  That is the one of the task's last row with a head and without a number, until one with a higher number comes; a delivery always belongs to that row.
+  Before such a row it is the one with the highest number, as the driver takes it.
 - Two repositories may each have a pull request of the same number in one task: a row of the coordinator then belongs to the one that had the head the row names.
   A head none of the pull requests in the period had is of the one that is older than the period, if there is one.
   A row that still may mean several, such as one without a head or with a head that several of them had, also one older than the period, belongs to none: `waits`, `doubled`, `repeated`, `lost` and `jobs_at_once` are `not_stored`, `left_out` says how many pull requests that concerns, and `items` names none of these findings for them.

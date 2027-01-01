@@ -484,6 +484,22 @@ def test_a_green_run_of_an_unknown_workflow_hides_no_red_one(
     assert _judged(ops, task) == judged
 
 
+def test_the_workflow_of_a_run_is_that_of_its_own_owner(ops: Ops) -> None:
+    """The mirror may keep one run for two owners: the other one's row neither fails the question nor is read."""
+    since, _until = _period(ops)
+    task, repo = _led(ops, since)
+    ops.desk.execute("DELETE FROM hub.core_check WHERE repo_id = %s", repo)
+    _mirrored(ops, "check_run", 7, "success", since + timedelta(minutes=95))
+    ops.desk.execute(
+        "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, status, conclusion, suite_id, app_slug, as_of,"
+        " written_at, source, seq, owner, fact_digest) SELECT id, repository_id, head_sha, name, status, conclusion,"
+        " suite_id, 'foreign-app', as_of, written_at, source, seq, 'another-owner', fact_digest FROM hub.gh_check_run"
+        " WHERE id = 7"
+    )
+    _check(ops, repo, SECOND, since + timedelta(minutes=90), since + timedelta(minutes=95), id=7, workflow="")
+    assert [check.workflow for check in _pull_of(ops, task).checks if check.head == SECOND] == ["ci"]
+
+
 @pytest.mark.parametrize(("app", "judged"), [("invented-app", []), ("another-app", "not_stored")])
 def test_the_run_of_another_app_has_no_workflow_and_is_known_all_the_same(ops: Ops, app: str, judged: Any) -> None:
     """Its App tells its runs apart; nothing else of the name stood at the merge where the App is another one."""

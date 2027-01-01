@@ -690,6 +690,31 @@ def test_a_row_without_number_and_head_means_the_highest_number_as_the_driver_do
         assert lost == [f"invented-org/invented-core#{meant}"]
 
 
+@pytest.mark.parametrize(
+    ("created", "follows", "lost"),
+    [
+        # the task handed number 50 over and goes on with 41, whose rows name no number from then on
+        (1, Step(at(12), "review_1", delivery=True), []),
+        (1, Step(at(12), "checks"), []),
+        # a newer pull request is the task's own one, but a delivery is still of the job ordered before it
+        (11, Step(at(12), "review_1", delivery=True), []),
+        (11, Step(at(12), "checks"), [41]),
+    ],
+)
+def test_a_row_without_number_and_head_goes_on_with_the_pull_request_of_the_row_before(
+    created: int, follows: Step, lost: list[int]
+) -> None:
+    known: dict[str, Any] = {"merged": None, "closed": None, "changes": (), "reviews": (), "checks": ()}
+    low = _led_pull(**known)
+    high = _led_pull(**known, name="invented-org/invented-core#50", number=50, created=at(created), head=FIRST)
+    before = (Step(at(5), "review_1", "review_1", FIRST), Step(at(6), "review_1", delivery=True))
+    steps = (*(before if created < 5 else ()), Step(at(10), "review_1", "review_1", SECOND), follows)
+    items = _compute(Task("old", mode=True, pulls=(low, high), steps=steps))["items"]
+    found = [item["pull"] for item in items if item["kind"] == "lost"]
+    assert found == [f"invented-org/invented-core#{number}" for number in lost]
+    assert not [item for item in items if item["kind"] == "doubled"]
+
+
 def test_a_shared_pull_request_counts_once_in_a_group() -> None:
     shared = Task("other", mode=False, pulls=(_led_pull(),))
     found = _compute(shared, _led())

@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from agent_hub.automerge import hubdecide, store
+from agent_hub.automerge.rules import checks
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import policy
 from tests.platform.hub.automerge.test_decision import (
@@ -30,11 +31,17 @@ from tests.platform.hub.automerge.test_decision import (
     ready,
 )
 from tests.platform.hub.automerge.test_executor_handover import core_repo
+from tests.platform.hub.automerge.test_heavyrows import LIGHT, RUNS, built
+from tests.platform.hub.automerge.test_heavyrows import running as head_of
 from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, hub_rows, requests, state_of
 from tests.platform.hub.automerge.test_hubdecide_again import end, handed, reported, untold
+from tests.platform.hub.automerge.test_hubfacts_build import rules, run_
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_links import TAG
 
+__all__ = ["rules"]
+
+QUEUED = {"status": "queued", "conclusion": None}
 LAST_HEAD, LAST_FACTS = "K" * 42 + "A", "D" * 42 + "Q"
 REFUSED = ("refused", "rights_denied", False)
 
@@ -157,7 +164,7 @@ HELD: dict[str, dict[str, Any]] = {
 def running(checkpoints: Checkpoints, reason: str) -> dict[str, Any]:
     """The head of the hub's own base merge while its light checks run: shown, and told by no report. Its facts."""
     moved(checkpoints, handed(checkpoints))
-    found = facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, checks_running=True, **HELD[reason])
+    found = facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, checks_running=True, workflow_red=False, **HELD[reason])
     finished(checkpoints, found)
     assert hub_pass(checkpoints) == 0
     for _ in range(2):
@@ -177,6 +184,34 @@ def test_a_check_that_fails_while_others_run_is_told_once(checkpoints: Checkpoin
     found = running(checkpoints, reason)
     finished(checkpoints, {**found, "facts_key": THIRD_FACTS, "red_checks": True})
     assert [reported(checkpoints)["tell"] for _ in range(2)] == [told(reason), None]
+
+
+@pytest.mark.usefixtures("rules")
+@pytest.mark.parametrize(
+    ("status", "conclusion", "tells"),
+    [
+        ("completed", "failure", [told("checks"), None]),
+        ("completed", "timed_out", [told("checks"), None]),
+        ("in_progress", None, [None, None]),
+    ],
+)
+def test_a_workflow_that_ended_red_without_a_red_check_is_told_while_another_check_runs(
+    checkpoints: Checkpoints, status: str, conclusion: str | None, tells: list[dict[str, Any] | None]
+) -> None:
+    """From GitHub's answers to the session. Red on the old state (#5203): `red_checks` counts the check runs and
+    statuses alone, so the failure of the workflow stayed silent as long as any other check ran."""
+    read = head_of(status)
+    read.answers[RUNS]["workflow_runs"][0]["conclusion"] = conclusion
+    read.answers[LIGHT] = {"check_runs": [run_("check"), {**run_("other", ident=12), **QUEUED}]}
+    seen = built(read, asked=False)
+    assert (seen["red_checks"], seen["light_missing"], seen[checks.RUNNING]) == (False, False, True)
+    assert seen[checks.WORKFLOW_RED] is (status == "completed")
+    said = {name: seen[name] for name in ("red_checks", "light_missing", checks.RUNNING, checks.WORKFLOW_RED)}
+    moved(checkpoints, handed(checkpoints))
+    # the gate's hold makes `checks` `failure` in both cases (`hubfacts._gate_holds`)
+    finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, checks="failure", **said))
+    assert hub_pass(checkpoints) == 0
+    assert [reported(checkpoints)["tell"] for _ in range(2)] == tells
 
 
 @pytest.mark.parametrize("reason", HELD)
