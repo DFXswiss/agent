@@ -529,14 +529,14 @@ def test_concurrent_refreshes_of_one_task_serialize_on_the_row(situation: Situat
 
 def test_the_inputs_of_a_record_are_read_without_compilation(situation: Situation) -> None:
     """The estimate of the statement passes the limits of the JIT compilation by a part most tasks never read, and the
-    compilation took about two seconds under the audit lock: every way that reads the inputs turns it off first."""
+    compilation took about two seconds under the audit lock: every way that reads the inputs turns it off first. The
+    rehearsal alone does not: its transaction begins without it (`agent_hub.operations.rehearsal.BEGIN`)."""
     task, _session = situation.working()
     hub, key = situation.hub, UUID(task)
     ways: dict[str, Callable[[Any], object]] = {
         "refresh": lambda connection: store.refresh(connection, task, hub.clock(), Effects()),
         "moved": lambda connection: store.moved(connection, [key], hub.clock()),
         "read": lambda connection: store.read_inputs_all(connection, [key], hub.clock()),
-        "rehearse": lambda connection: store.rehearse(connection, UUID(int=1), hub.clock()),
     }
     for name, way in ways.items():
         with hub.pool.connection() as connection, connection.transaction():
