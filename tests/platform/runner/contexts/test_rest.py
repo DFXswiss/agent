@@ -528,9 +528,7 @@ def test_an_export_begun_before_the_runner_ended_the_turn_is_no_answer(rig: Rig)
         [export] = await due_rows(ck)
         await unreachable(ck)
         async with env.pool.connection() as conn:
-            await store.taken(
-                conn, sid, due_seq=export.due_seq, sha256="a" * 64, workspace="git", at=ck.contexts.now()
-            )
+            await store.taken(conn, sid, due_seq=export.due_seq, sha256="a" * 64, workspace="git", at=ck.contexts.now())
         assert (await stored(ck, sid))[1] is None
         assert [row.session_id for row in await due_rows(ck)] == [sid]
 
