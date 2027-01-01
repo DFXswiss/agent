@@ -547,8 +547,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         # the newest result of a registered operations source (ADR-4755): every replaced one but the moving figures of a
-        # host, of which only a change of state is kept; selected by the source's own ID, which is no device's, so no
-        # organization's export carries it; the hub deletes no row
+        # host, of which only a change of state is kept, and the passed single tests of a run (`passed_tests`), which
+        # are never kept; selected by the source's own ID, which is no device's, so no organization's export carries
+        # it; the hub deletes no row
         "ops_report": (
             Kept(
                 (("device", "source_id"),),
@@ -973,6 +974,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # 20261222193000_pr_link_pull): a new list is kept, an answer or failed ask that moves only its times is not
         "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at")),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # whether a branch is in the repository (HOT-33, 20270101060000_core_branch_place): a push to a branch that is
+        # there moves only the times
+        "core_branch_place": (Kept(ORG, ("repo_id", "name"), bumped=("at", "pushed_at")),),
         # the red branches (ADR-4679, 20261231070500_core_branch_red): the judge writes only what changed
         "core_branch_head": (Kept(ORG, ("branch_id", "head_sha")),),
         "core_branch_red": (Kept(ORG, ("id",)),),

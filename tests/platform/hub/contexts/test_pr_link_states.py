@@ -434,6 +434,37 @@ def test_a_mark_the_pass_itself_takes_off_the_row_sends_no_frame(
     assert linkstates.MARKED.take() == {}
 
 
+def test_a_mark_a_request_takes_off_right_before_the_frames_sends_none(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pass stored the mark and is about to send its frame when a request stores the row without it: the frames
+    read the marks themselves, so no open page learns of a fork that is none any more."""
+    task, _session = checkpoints.outbox.session()
+    link = linked(checkpoints, task, 1)
+    listed, _held = tied(checkpoints, link)
+    link_pass(checkpoints)
+    read_as(checkpoints, listed, fork=True)
+    published.clear()
+    wg, now = UUID(checkpoints.scene.wg), checkpoints.outbox.hub.clock()
+    send = linkstates.LinkStates._frames
+    marked = []
+
+    def frames(self: Any, context: Any, links: Any, at: Any, *, fork: bool = False) -> None:
+        marked.append(fork)
+        checkpoints.outbox.desk.execute("UPDATE hub.core_pull_facts SET facts = %s", Jsonb({"fork": False}))
+        with checkpoints.outbox.hub.pool.connection() as own, own.transaction():
+            linkstates.hold(own, wg)
+            linkstates.renew(own, wg, [(1, link)], now=now, online=90)
+        send(self, context, links, at, fork=fork)
+
+    monkeypatch.setattr(linkstates.LinkStates, "_frames", frames)
+    link_pass(checkpoints)
+    assert marked == [True]
+    assert [row.get("fork") for row in page(checkpoints, state="open")["items"]] == [None]
+    assert [entry.data for entry in published.items() if entry.frame == watch.FRAME and "fork" in entry.data] == []
+    assert linkstates.MARKED.take() == {}
+
+
 def test_a_pass_that_fails_before_its_frames_leaves_its_own_marks_to_the_next_one(
     checkpoints: Checkpoints, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -2371,18 +2371,20 @@ The backup exports none of them: a restored hub projects its audit again.
     So until package S5 replaces it by GitHub's own installation facts (`gh_installation`), an `app` hook's stored deliveries are fed to the platform devices' sealed feed but never handed to the pull reader, whose rows an organization's members read (`agent_hub.webhooks.relay.APP_HOOK_HANDOFF`); the relay reads the kind with the stored row.
     A rotation ends the older hooks of the same kind and owner, for an `app` hook of the same App; the feed's hooks and the budgets' hooked owners read `owner` hooks only.
 - Table: `ops_source` **(new, ADR-4755)**
-  - Columns: `id` PK, `kind` text (`hub_env` or `live_tests`), `name` text (lower-case letters, digits and hyphens, at most 63), `origin` text NULL (set exactly for `hub_env`), `token_sha256` bytea UNIQUE (32 bytes), `created_by`, `created_at`, `retired_at` NULL; unique index `ops_source_live_name` (`name`) WHERE `retired_at` IS NULL
+  - Columns: `id` PK, `kind` text (`hub_env` or `live_tests`), `name` text (lower-case letters, digits and hyphens, at most 63), `origin` text NULL (set exactly for `hub_env`), `token_sha256` bytea UNIQUE (32 bytes), `created_by`, `created_at`, `retired_at` NULL, `log_store` boolean NULL, `interval_seconds` integer NULL; unique index `ops_source_live_name` (`name`) WHERE `retired_at` IS NULL
   - Notes: an operations source a platform operator registered (hub migration `20261231121540_ops_sources`): a hub environment with its public origin, or the live tests of the platform.
     Which sources exist is data only: no migration, setting or file of the repository names one.
+    `log_store` (only `hub_env`) false gives the source no row `log_access`, and `interval_seconds` (only `live_tests`, 60 to 86400) says how long a run of the live tests counts; both are NULL in a source registered before `20270101104500_ops_source_registration`, which has that row and whose runs count for 26 hours.
     The report token is answered once and only its SHA-256 is kept; retiring sets `retired_at` once and no row is deleted (E-66).
     Not exported: a restored hub gets its sources from an operator again.
 - Table: `ops_report` **(new, ADR-4755)**
-  - Columns: (`source_id` → `ops_source`, `kind`) PK, `state` text, `colour` text (`green`, `yellow`, `red`, `grey`), `value` jsonb object, `measured_at`, `received_at`, `stale_at` (all three NULL until the first result), `changed_at`; a colour other than `grey` needs `stale_at`
+  - Columns: (`source_id` → `ops_source`, `kind`) PK, `state` text, `colour` text (`green`, `yellow`, `red`, `grey`), `value` jsonb object, `measured_at`, `received_at`, `stale_at` (all three NULL until the first result), `changed_at`, `passed_tests` jsonb list NULL (only `live_tests`); a colour other than `grey` needs `stale_at`
   - Kinds: `hub`, `postgres`, `tunnel`, `backup` (written by the job `ops.probe`), `host`, `log_access` and `live_tests` (written by `POST /v1/ops/reports`)
   - Notes: the newest result per source and kind, entered grey and `not_reported` with its source (same migration).
     An older measurement never replaces a newer one, and the job turns a row grey (`outdated`) once its `stale_at` has passed; the list answers it so from that moment on, so a missing or old result is never green.
     History triggers `ops_report_history` and `ops_report_history_host`: replaced states, colours and values stay in `row_history`, of a `host` only a change of state, since its next report carries the figures again.
     They are selected by the ID of the source, which no organization's export selects; not exported.
+    The single tests of a run that failed stand in `value`, so the history keeps them; those that passed stand in `passed_tests` (`20270101104500_ops_source_registration`), which it does not keep.
 - Table: `github_delivery`
   - Columns: `seq` bigint PK (one above the highest, under a transaction lock), `delivery_id` text UNIQUE (the replay guard), `hook_id`, `event`, `action`, `sent_at`, `received_at`, `epoch` NULL, `sealed` NULL (both or neither;
     hub migration `0102_github_delivery_sealed`, which dropped the plaintext columns `repo`, `head_sha`, `number`, `state` of `0100_github_webhooks` and rewrote the table, so its files keep none of their values); indexes (`hook_id`, `seq` DESC), (`received_at`)
@@ -2697,6 +2699,13 @@ The backup exports none of them: a restored hub projects its audit again.
     `delivered_pushes` counts every push the hand-off took for the listed branch, also one that left `pushed_sha` and `head_sha` as they were, so a read of the branches that began before it does not write an older head (hub migration `20270101074000_core_branch_delivered_pushes`).
     `lists_sha` is the head that reconciliation read together with the `seen_sha` of `core_list`; a push moves `head_sha` alone.
     `light_state` is the last verdict of the job `pulls.red_branches` and stays while the checks of a newer head run; NULL until there is one.
+- Table: `core_branch_place` **(new, HOT-33 addendum of 2026-12-31)**
+  - Columns: `repo_id` → `core_repo`, `name` text (1 to 255 bytes), `org_id`, `present` boolean (false after a deletion), `at` (the hub's time of the delivery), `pushed_at` NULL (GitHub's time of the push); writer grants SELECT, INSERT, UPDATE
+  - Keys: PK (`repo_id`, `name`)
+  - Notes: whether a branch of a listed core repository is there, one row per branch pushed or deleted since hub migration `20270101060000_core_branch_place`, written with a delivered push (`agent_hub.pulls.handoff.signs`), also when the rest of its hand-off fails and while the repository is not listed.
+    A push GitHub made before the kept one changes nothing, whenever it is delivered.
+    `GET /v1/device/core-writer/{owner}/{name}` reads it: a write of a task (`core_head_write`) counts until a later deletion, and after a later lost push (`gh_delivery_gap`) the row counts as unknown.
+    Never deleted; a change of `present` is kept in `row_history` (trigger `core_branch_place_history`, E-66), one of the two times alone is not.
 - Table: `core_branch_head` **(new, ADR-4679)**
   - Columns: `branch_id` → `core_branch`, `org_id`, `head_sha`, `before_sha` NULL (the head a plain push named before it; NULL where the hub does not know it), `seen_at`,
     `kinds` text[] NULL (the kinds of cause its last verdict named, empty for a green head, NULL until there is one), `green_at` NULL (when it was green first),
@@ -3804,7 +3813,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the state of every item of the operations page (hub migration `20261231113500_ops_item`, KONZEPT E-101, ADR-4753), one row per item and the row `summary` with the number of items per colour; the row contract is in [08-monitoring.md](08-monitoring.md) §8.
     A CHECK refuses a green, yellow or red row without a measurement and a later end of it, so missing data is always grey.
     `kind` and `state` are bound by their form alone, so a further writer needs no migration for a new kind.
-    Every writer writes through `agent_hub.ops.store.write`; the jobs `ops.collect` and `ops.log_access` write what the hub itself knows, `ops.sources` one row per live source of `ops_source` from `ops_report`, `ops.alerts` one row per firing series of `alert_state` and one for the evaluation itself, `GET /v1/platform/operations` reads it.
+    Every writer writes through `agent_hub.ops.store.write`; the jobs `ops.collect` and `ops.log_access` write what the hub itself knows, `ops.sources` one row per live source of `ops_source` from `ops_report`, `ops.alerts` one row per firing series of `alert_state` and one for the evaluation itself, `GET /v1/platform/operations` and its search read it.
     Derived, in no export; the row of an item that is gone is removed, and the jobs' next passes fill the table again.
     What the rows are derived from keeps its own history; whether the log store answers the hub stands only here, so each change of it is the audit row `ops.log_access`.
 - Table: `alert_state`
