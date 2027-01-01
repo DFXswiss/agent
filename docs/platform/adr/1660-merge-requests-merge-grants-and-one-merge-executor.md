@@ -472,10 +472,13 @@ What existed before this decision:
 - **No wait without an end**: a state that does not read, other work on the branch and a call GitHub does not take hold a request for 30 minutes at most (`base_since`), and a call without a new head for 30 minutes from its order (`taken_at`), whether the hub keeps a row of the base branch or only the facts of the head say where it is.
   Then it ends with its reason, the same head and base tip are never tried again, and the guard of open pull requests may tell a session.
   These ends also come during a freeze and while the writer is unavailable, when no pass claims the request (`executor._settle_overdue`); what it waited for and no longer does leaves it queued.
+  Whether such a request ends and with which reason is decided under the lock of its base, on the facts kept by then (`basetake.OVERDUE_NOW`), so one that recovered since it was found stays queued.
   A state that is older than the base counts as one that does not read once it was itself read 30 minutes ago or earlier, in every pass and for every wait; one that became old only just now is read again first.
   A request whose newest facts name no common file any more is not ended either.
   A call whose answer was lost ends there after its 30 minutes also where the base moved meanwhile, since no pass can order the next one.
   A wait that is over leaves no mark: once the base holds the request no more, or the rule no longer covers its pull request, `base_since` is empty again.
+  So it is after a base merge that a freeze stopped right before the send: the time of the freeze does not count against the call, which is judged and ordered anew once the freeze is over.
+  A request that waits for the end of a freeze is no wait for the base, and no pass asks the database for one because of it.
 - **Nobody waits for one that waits**: after a request that only waits here the same pass takes the next one of the base, six at most.
 - **It goes on at once**: the end of an operation or of a conflict order, new facts of a head and a place that becomes free begin the executor's next pass while a request waits (`merging.basewait`, in memory).
   Without a waiting request nothing begins: each pass asks the database whether one still waits, and stops asking when none does.

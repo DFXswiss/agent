@@ -2070,9 +2070,16 @@ agent-platform repos disallow --wg <wg_id> --repo owner/name
 
 A change of the workgroup settings (`wg settings` with an option, `repos allow`, `repos disallow`) is two steps: the sealed settings are stored, then their merge constraints are published to the hub, which merges nothing for the workgroup until it holds those of the newest settings.
 The command succeeds only when both are done.
+Every save names the digest of its merge constraints in the signed header of the settings event, and the hub sets the constraints of the event only for a publication with that digest.
+The hub does not take a save a connected agent makes with a version of this tool from before that: the command fails with `hub_refused` and `hub_error` `client_outdated`, nothing is stored, and the settings, their merge constraints and the workgroup's merges stay as they were; update `agent-platform` and run the command again.
 When only the first is, it fails with `constraints_unpublished`: `seq` names the stored settings event, `reason` says why, and `next` names the step, mostly `wg settings publish`, which makes no new settings event.
 `repos allow` and `repos disallow` that change nothing (`changed` false) fail the same way unless the hub confirms the constraints of the stored settings as `current`; the reason `state_unconfirmed` means that the hub did not say (`cause`).
 `wg settings --wg <wg_id>` shows the hub's state in `merge_constraints.state`: `current`, `stale` (those of the newest save are missing), `disputed` (save the settings again) or `unpublished` (nothing was ever saved or published); null when the hub does not say.
+The same read compares what the hub keeps for the stored settings event with the settings themselves, and so do `repos allow` and `repos disallow` that change nothing.
+When they differ, the command publishes those of the stored settings where its account has write access to the workgroup, which the hub answers with the dispute (`disputed`; the hub merges nothing for the workgroup and tells the admins until the settings are saved again).
+Where that is not possible, the state is null with the reason `constraints_differ` and its `cause`, and a change of nothing fails with `constraints_unpublished` and that reason.
+A publication the hub refused for another reason is also named in `refused` of the answer (`contest_merge_constraints`), which then ends with `partly_refused`.
+Settings this user cannot read and settings that do not fit their contract are never compared or published.
 
 **Devices**
 
