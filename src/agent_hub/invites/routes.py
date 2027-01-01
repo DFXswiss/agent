@@ -73,7 +73,7 @@ async def create_invite(org: str, body: CreateInvite, context: Context, principa
     root = context.config.platform_root_key
 
     def work(connection: Any) -> orgs.Stored:
-        take_steps(connection, principal, found, org_id, now)
+        take_steps(connection, principal, found, org_id, now, [body.entry])
         return orgs.create(
             connection,
             org_id=org_id,

@@ -1381,6 +1381,10 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `agents confirm --link <connect link> --code <agent code>`
   - Effect: §5.5 step 5: an orchestrator confirms a remote pairing of a further one, on an account with a passkey with its own signature (ADR-5003);
     returns `agent_id` and `return_code` for the new agent and keeps its own state (both stay active, ADR-432); `pairing_failed` (`pairing_mismatch`, `agent_code_mismatch`, `agent_outdated`), `not_own_account` (also `access_unproven`: its certificate names no full access)
+- Command: `agents access --id <agent_id>` (repeatable)
+  - Effect: the agent that holds the identity of an account without a passkey states the full access of the account's other agents (ADR-5003 section 9): `agent_access {subject, access: full}`, signed by the identity, in every organization whose log names the agent without full access;
+    the hub takes it only for an active local agent or hosted orchestrator of the same user, audits it as the agent's act and tells the user;
+    returns per agent `stated`, `already` and `missing`; `not_own_account` (`identity_not_held`) for an agent with a key of its own, `partly_refused` where an agent stands in no log or an organization refused
 - Command: `passkey list|remove|add`, `recovery new`, `agents list|revoke`, `platform invite|list|revoke`, `security`
   - Effect: the account's security: passkeys (`add` opens the settings page), a new recovery code, the agents, platform invitations (inviters), the web build check
 - Command: `agents people|list --org|show|rename`, `task list --by-person`

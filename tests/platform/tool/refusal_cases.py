@@ -482,6 +482,7 @@ ELSEWHERE: dict[str, str] = {
     "register": "opens the browser of this computer for a passkey (test_pairing, test_register, test_security)",
     "passkey add": "opens the browser of this computer for a passkey (test_pairing, test_register, test_security)",
     "agents confirm": "needs the link and the code of a remote pairing in progress (test_alone)",
+    "agents access": "needs an account whose identity this agent holds and another agent in a log (test_stateaccess)",
     "session orchestrator": "needs the keys a session's runner draws (test_session_orchestrator)",
     "recover": "needs a recovery code of an account and pairs this computer anew (test_alone)",
     "claude connect": "needs the login of a program on this computer (test_claude)",

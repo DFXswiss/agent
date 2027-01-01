@@ -9,7 +9,8 @@
   (`POST /v1/agent/identity`), in the caller's transaction: one batch per organization in which the user is an active
   member - no more, no fewer (`409 agent_batches_incomplete`, `detail.orgs`: the orgs missing or not expected) -
   without an entry the log route refuses (`orgs.append.browser_refuses`: `invite`, `invite_revoke`, a device `accept`)
-  or one that makes an admin (`orgs.appoint`; `400 request_invalid` at `/batches/{i}/entries/{j}`, before any batch is
+  or one that makes an admin (`orgs.appoint`) or states the kind of access of an agent (`agents.statement`, whose one
+  way is the log route; `400 request_invalid` at `/batches/{i}/entries/{j}`, before any batch is
   appended), each through the ordinary append
   path (`agent_hub.orgs.append.append_batch`: `check_batch`, W3 with `wrapped_by` = the user, storage, audit), each
   adding exactly this agent with exactly this generation and certificate (`agent_add` by the user with
@@ -33,7 +34,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.agents import store
+from agent_hub.agents import statement, store
 from agent_hub.auth.keys import Principal
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.errors import HubError
@@ -141,7 +142,7 @@ def apply_batches(
     for index, batch in enumerate(batches):
         for position, entry in enumerate(batch.entries):
             body = cast(dict[str, Any], entry).get("body")
-            if browser_refuses(body) or appoint.appoints(body):
+            if browser_refuses(body) or appoint.appoints(body) or statement.states(body):
                 raise HubError("request_invalid", detail={"pointers": [f"/batches/{index}/entries/{position}"]})
     for batch in batches:
         require_alongside(batch.entries)  # ADR-432: the new agent joins the user's other agents

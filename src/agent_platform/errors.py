@@ -432,6 +432,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "full access confirm it (`agent-platform agents confirm`), or the person where there is none; from then on "
         "this agent connects further agents itself."
     ),
+    ("not_own_account", "identity_not_held"): (
+        "This agent signs with a key of its own and does not hold the account's identity, so it cannot sign the kind "
+        "of access of another agent. Nothing was written. The agent that registered or recovered the account runs "
+        "`agent-platform agents access --id <agent_id>`; where no agent holds the identity, the statement is made in "
+        "the web client's list of connected agents."
+    ),
     ("pairing_failed", "claim_lost"): (
         "The pairing may have completed at the hub while its answer was lost, so the hub may list this agent as "
         "connected although it kept nothing. Another agent of the account finds it with `agent-platform agents list` "

@@ -598,6 +598,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/connect (an orchestrator confirms a remote pairing of a further one itself: on an account without a passkey with the account's identity, KOR-62, ADR-432, on an account with one with its own signature, ADR-5003)
   - Command: `agents confirm --link --code`
   - State: done
+- Action: agents-access-state
+  - Screen: settings/agents (the kind of access of an agent in the logs, `agent_access`, ADR-4880: on an account without a passkey the agent that holds the account's identity states the full access of the account's other agents, each named by its ID, ADR-5003 section 9)
+  - Command: `agents access --id`
+  - State: done
 - Action: step-confirmations-list
   - Screen: settings/confirmations (the person's open confirmations of steps of the person, ADR-1750 gap G1, feature `step_confirmation`)
   - Command: `confirmations list`

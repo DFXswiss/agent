@@ -182,6 +182,9 @@ def test_the_steps_of_a_batch_are_read_from_its_entries() -> None:
     for bodies in others:
         assert org_routes.person_steps(principal, bodies) == ()
     assert org_routes.person_steps(principal, [{"body": {"type": "role", "role": "member"}}]) == ()
+    # the statement of an agent's kind of access is a step with rules of its own (`test_statement.py`)
+    stated = {"body": {"type": "agent_access"}}
+    assert org_routes.person_steps(principal, [stated, trust]) == (org_routes.TRUST, org_routes.ACCESS)
 
 
 def test_an_agent_that_revokes_itself_stays_revoked(hub: HubHarness) -> None:

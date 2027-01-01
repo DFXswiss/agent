@@ -29,7 +29,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 from agent_hub import signals
-from agent_hub.agents import orchestrator, steps
+from agent_hub.agents import orchestrator, statement, steps
 from agent_hub.agents.identity import actor
 from agent_hub.agents.keys import key_id_of as agent_key_id
 from agent_hub.agents.scope import session_paired, steps_confirmable
@@ -470,7 +470,7 @@ def _append(
     cpus = session_vm.for_batch(body.entries, body.session_vm_cpus, "session_vm_cpus" in body.model_fields_set)
     now = context.clock()
     with context.pool.connection() as connection, connection.transaction():
-        told = take_steps(connection, principal, found, org_id, now)
+        told = take_steps(connection, principal, found, org_id, now, body.entries)
         result = append_batch(
             connection,
             org_id=org_id,
@@ -490,36 +490,50 @@ def _append(
 
 APPOINT = "admin_appoint"
 TRUST = "organization_trust"
+ACCESS = statement.ACT
 
 
 def person_steps(principal: Principal, entries: Sequence[Mapping[str, Any]]) -> tuple[str, ...]:
-    """The steps of the person among `entries`: one that makes an admin (`agent_hub.orgs.appoint`, ADR-1528 section 3)
-    and the person's confirmation of an organization (ADR-082 section 9.1, a `trust` entry). The person's agent with
-    full access - a local one or the hosted orchestrator - takes both like the person, with its own proof in the
-    transaction of the append (`take_steps`, ADR-5003). Another agent paired to a session is refused (rule E-72): `403
-    forbidden`, for an admin with the reason `human_only`."""
+    """The steps of the person among `entries`: one that makes an admin (`agent_hub.orgs.appoint`, ADR-1528 section 3),
+    the person's confirmation of an organization (ADR-082 section 9.1, a `trust` entry) and the statement of the kind
+    of access of an agent (`agent_access`, ADR-4880). The person's agent with full access - a local one or the hosted
+    orchestrator - takes the first two like the person, with its own proof in the transaction of the append
+    (`take_steps`, ADR-5003); the third only the agent that holds the account's identity, for the account's other
+    agents (`agent_hub.agents.statement`). Another agent paired to a session is refused (rule E-72): `403 forbidden`,
+    for an admin with the reason `human_only`."""
     bodies = [entry.get("body") for entry in entries]
     appointing, trusting = any(map(appoint.appoints, bodies)), any(map(trust_entry, bodies))
+    stating = any(map(statement.states, bodies))
     if session_paired(principal) and not steps_confirmable(principal):
         if appointing:
             raise HubError("forbidden", detail={"reason": "human_only"})
-        if trusting:
+        if trusting or stating:
             raise HubError("forbidden")
-    return (*((APPOINT,) if appointing else ()), *((TRUST,) if trusting else ()))
+    return (*((APPOINT,) if appointing else ()), *((TRUST,) if trusting else ()), *((ACCESS,) if stating else ()))
 
 
-def take_steps(
-    connection: Any, principal: Principal, found: Sequence[str], org_id: UUID, now: datetime
+def take_steps(  # noqa: PLR0917 - the parts of one append
+    connection: Any,
+    principal: Principal,
+    found: Sequence[str],
+    org_id: UUID,
+    now: datetime,
+    entries: Sequence[object] = (),
 ) -> list[Notification]:
     """The caller takes the steps `found` in this transaction, before the append: an append may end the acting
     orchestrator itself (`orchestrator.revoke_unfit`). The org's row first, as every append. A new admin is told by the
-    append's own notification (`role_changed`, `invite_created`)."""
+    append's own notification (`role_changed`, `invite_created`). The statement of full access is a step for each agent
+    `entries` name (`statement.taken`)."""
     if not found:
         return []
     logs.org_row(connection, org_id, lock=True)
-    return [
-        notice for act in found for notice in steps.taken(connection, principal, act, org_id, now, told=act == APPOINT)
-    ]
+    told: list[Notification] = []
+    for act in found:
+        if act == ACCESS:
+            told += statement.taken(connection, principal, entries, now)
+        else:
+            told += steps.taken(connection, principal, act, org_id, now, told=act == APPOINT)
+    return told
 
 
 @router.post("/v1/orgs/{org}/log", auth="browser", right="per_entry_type", max_body=EVENT_BATCH_BYTES)

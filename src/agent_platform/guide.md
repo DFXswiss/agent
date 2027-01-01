@@ -2977,6 +2977,7 @@ agent-platform deploy pending [--wg=<wg>]                        # open producti
 agent-platform deploy sign <request_id> --key=<private key file> [--wg=<wg>]  # checks, shows the text, asks; your user confirms
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
 agent-platform agents revoke --id <agent_id>                     # or --all; revoking yourself ends your access
+agent-platform agents access --id <agent_id>                     # state another agent's full access (you hold the account's identity)
 agent-platform confirmations list                                # steps of the person waiting for your user's passkey confirmation
 agent-platform confirmations decline --id <confirmation_id>      # decline one; your user confirms them in the web
 agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open); the hub sets expires_at
@@ -3743,6 +3744,13 @@ agent-platform api GET /v1/me
 **Connect another agent for your user:** the new agent runs `pair --hub … --remote` and gives you its `connect_link` and `code`; you confirm with `agents confirm --link … --code …` and give it the return code.
 You sign for it with your own key, your user is told at once, and the new agent ends when you are disconnected.
 An agent connected before certificates named full access is refused (`access_unproven`): another agent with full access, or your user where there is none, connects it again once.
+
+**State the full access of another agent of the account:** `agents access --id <agent_id>` (repeat `--id` for several; each agent is named, never all at once).
+Only the agent that holds the account's identity runs it, which is the agent that registered or recovered an account without a passkey (ADR-5003 section 9); with a key of your own you get `not_own_account` (`identity_not_held`) and nothing is written.
+It writes `agent_access {access: full}` into every organization whose log names the agent without full access, signed by the identity, for a local agent with a key of its own and for the hosted orchestrator.
+The hub takes it only for an active agent of the same account and never for an agent made from a session of a task; it records the step as yours, and the account's notifications show it at once.
+The result names per agent where it was written (`stated`), where the log named full access already (`already`) and whether no log names the agent (`missing`, then the answer is `partly_refused`).
+The agent's certificate stays as it is: it connects further agents itself only after it was connected again once.
 
 **What you cannot do yet:** ADR-4749 section 4 lists the steps the platform still keeps for your user, each as a defect to be opened.
 Everything else is a command.

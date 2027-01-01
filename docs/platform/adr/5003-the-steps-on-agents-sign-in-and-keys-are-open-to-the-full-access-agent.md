@@ -206,6 +206,42 @@ Rejected: ending the person's own code when an agent asks for a new one, because
 Rejected: replacing the bundle at once and keeping the old one for a way back, because the person would need the way back at the very moment they cannot sign in.
 Rejected: a proof of the agent for every step that needs the confirmation, before each of them has a result that ends with the agent.
 
+### 9. The agent that holds the identity states the full access of the account's other agents
+
+The kind of access of an agent stands in the logs as `agent_access {subject, access}`, which only the user's own key writes (ADR-4880).
+A person writes it in the web client, agent by agent.
+In an account without a passkey nobody signs in to a web client: the agent that registered or recovered the account holds its identity (ADR-082 section 7).
+That agent writes the entry for the account's other agents, a local agent with a key of its own and the hosted orchestrator, with the command `agents access --id <agent_id>`.
+
+- **One route.**
+  The entry goes through `POST /v1/orgs/{org}/log` like every entry, signed by the identity in the form the log takes.
+  The batches of a confirmation or a conversion take no `agent_access` entry.
+- **Who.**
+  An active agent with full access (section 2) whose row is not one of an identity of its own, in an account without a passkey (`agents.statement.taken`).
+  Every other agent is refused `403 forbidden`: an agent of its own identity with full access, a session, a subagent and the agent of another user.
+  The log refuses an entry another key signed as well (`log_rights`).
+- **Whom.**
+  Each agent is named by its ID; no command and no request states all agents at once.
+  The subject is an active, confirmed agent of the same user to which the hub's row gives full access: a local agent or the hosted orchestrator.
+  An agent made from a session of a task acts as a session and is never stated to be more.
+- **What.**
+  Only `access: full`.
+  Taking full access away stays with the person's own client.
+- **Attribution and notice.**
+  Each subject is a step of section 3: an audit row `agent.proof` with `proof: agent_key`, the user as actor and the acting agent beside them, and the notification `agent_act` after the commit.
+- **Order.**
+  The organization's row, the audit lock, the acting agent's row, then each subject's row in the order of the IDs, all held until the commit (ADR-4880 section 2).
+  A revocation of the acting agent or of a subject came first and the statement is refused, or waits for the commit.
+- **What it does not change.**
+  The subject's certificate stays as it is.
+  The logs name its full access from then on; an agent whose certificate names no kind still connects further agents only after it was connected again once (section 4).
+
+The person's dialog in the web client is the second way and is unchanged.
+On an account with a passkey no agent holds the identity beyond its conversion (section 6), so there the person states it.
+
+Rejected: a route of its own that replaces the certificates, because the hub would then take a second form of the same statement and the logs would not show it.
+Rejected: a statement for every agent of the account at once, because the agent would state agents it never named.
+
 ## Consequences
 
 - `agents.scope.ORCHESTRATOR_EXCEPTIONS`, the list behind the step confirmation, holds only steps of the groups B and C of ADR-4749 section 4 and the removal of an approval key, which the agent proves itself, and only gets shorter.
