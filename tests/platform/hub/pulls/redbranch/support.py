@@ -260,6 +260,13 @@ class World:
         """The state of every row of the judge: a row written again has another `xmin`."""
         return [
             row
-            for table in ("core_branch", "core_branch_head", "core_branch_red", "core_branch_red_cause", "audit")
+            for table in (
+                "core_branch",
+                "core_branch_head",
+                "core_branch_red",
+                "core_branch_red_cause",
+                "core_branch_notice",
+                "audit",
+            )
             for row in self.rows(f"SELECT '{table}', ctid::text, xmin::text FROM hub.{table} ORDER BY 2")
         ]

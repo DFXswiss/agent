@@ -291,7 +291,7 @@
                                         "minimum": 0
                                       },
                                       "first_red_sha": {
-                                        "description": "the commit that brought the cause, null when no commit did",
+                                        "description": "the first commit on which the hub saw the cause; it or one of the unjudged before it brought it; null when no commit did",
                                         "anyOf": [
                                           {
                                             "type": "string",
@@ -315,7 +315,7 @@
                                         ]
                                       },
                                       "unjudged": {
-                                        "description": "the commits between the two that say nothing about the cause, each of which may have brought it",
+                                        "description": "how many commits lie between last_good_sha and first_red_sha that say nothing about the cause; each of them may have brought it",
                                         "type": "integer",
                                         "minimum": 0
                                       },
