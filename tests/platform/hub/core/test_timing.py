@@ -767,7 +767,9 @@ def test_which_work_is_device_work() -> None:
 def test_which_work_is_report_work() -> None:
     assert timing.report_work(timing.Owner("POST", "/v1/device/outbox"))
     assert timing.report_work(timing.Owner("POST", "/v1/device/outbox", answered=True))  # its work after the answer
+    assert timing.report_work(timing.Owner("POST", "/v1/device/operations"))
     assert not timing.report_work(timing.Owner("POST", "/v1/device/work-start"))
+    assert not timing.report_work(timing.Owner("GET", "/v1/device/workgroups/{wg}/operations"))
     assert not timing.report_work(timing.Owner("GET", "/v1/device/outbox-state"))  # the route itself, no prefix
     assert not timing.report_work(timing.Owner("", "/v1/device/outbox", "job"))  # never a job of that name
     assert not timing.report_work(None)

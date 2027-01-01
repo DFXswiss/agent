@@ -595,8 +595,8 @@ def outbound_call() -> Iterator[None]:
 
 DEVICE_ROUTES = "/v1/device/"
 """The route prefix of the device calls (outbox push, pull, GitHub events, work starts, ...): their work runs on the
-device lane of `TimedExecutor`, that of the outbox push on its report lane (`REPORT_ROUTE`) and that of the work starts
-on its start lane (`START_ROUTE`)."""
+device lane of `TimedExecutor`, that of the outbox push and of the registrations on its report lane (`REPORT_ROUTE`,
+`REGISTRATION_ROUTE`) and that of the work starts on its start lane (`START_ROUTE`)."""
 
 
 def device_work(owner: Owner | None) -> bool:
@@ -610,13 +610,17 @@ def device_work(owner: Owner | None) -> bool:
 REPORT_ROUTE = "/v1/device/outbox"
 """The route of the devices' reports (the outbox push: the states of their sessions, events, usage): its work runs on
 the report lane of `TimedExecutor`."""
+REGISTRATION_ROUTE = "/v1/device/operations"
+"""The route of the registrations of operations: their work runs on the report lane as well. Like the pushes they wait
+for their turn without a thread (`agent_hub.audit.turns`), so few run at once; on the device lane one that had its turn
+held it while it waited for a thread behind the polls."""
 
 
 def report_work(owner: Owner | None) -> bool:
-    """Whether work handed over in the context of `owner` belongs to the report lane: a request of `REPORT_ROUTE`, also
-    after its answer (what the push hands over after its commit). It is device work as well (`device_work`): its
-    connections are those of the device calls."""
-    return owner is not None and bool(owner.method) and owner.route == REPORT_ROUTE
+    """Whether work handed over in the context of `owner` belongs to the report lane: a request of `REPORT_ROUTE` or
+    `REGISTRATION_ROUTE`, also after its answer (what the push hands over after its commit). It is device work as well
+    (`device_work`): its connections are those of the device calls."""
+    return owner is not None and bool(owner.method) and owner.route in (REPORT_ROUTE, REGISTRATION_ROUTE)
 
 
 START_ROUTE = "/v1/device/work-start"
@@ -639,7 +643,8 @@ class TimedExecutor(ThreadPoolExecutor):
     Four lanes. The work of the device calls (`device_work`) runs on a lane of `device_workers` threads of its own
     (`agent-hub-device`), everything else on the `max_workers` threads of this executor (`agent-hub-worker`), so no
     other call waits for a thread a device call holds (ADR-1191). Of the device calls, the reports of the devices
-    (`report_work`: the outbox push) run on a lane of `report_workers` threads of their own (`agent-hub-report`): the
+    (`report_work`: the outbox push, and beside it the registrations of operations) run on a lane of `report_workers`
+    threads of their own (`agent-hub-report`): the
     hub learns the state of every session from them, and a push hands its work to a thread several times, so behind
     the polls of the other device calls (pulls, the device state) the states arrived late while those were many. The
     work starts (`start_work`) run on a lane of `start_workers` threads of their own (`agent-hub-start`): every start
