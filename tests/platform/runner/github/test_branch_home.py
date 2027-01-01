@@ -364,7 +364,6 @@ def test_a_branch_whose_place_cannot_be_read_is_written_nowhere(
         there = world.repo(owner, name)
         assert there is not None
         there.refs[WORK] = there.refs["refs/heads/main"]
-        advance(github, f"{owner}/{name}", "work", {"later.txt": "later\n"})
     push = {"id": RECORD, "type": PUSH_TYPE, "state": "succeeded", "error_code": None, "result_event_id": RECORD}
 
     async def body(r: R10) -> None:
@@ -377,7 +376,7 @@ def test_a_branch_whose_place_cannot_be_read_is_written_nowhere(
         named = {"repo": REPO, "branch": "work", "message": "Change.", "github_identity": company}
         assert "fork" not in ok(await r.run(sid, COMMIT_TYPE, named), COMMIT_TYPE)
         hub.writer = None
-        assert ok(await r.run(sid, PULL_TYPE, PULL), PULL_TYPE)
+        assert ok(await committed(r, sid, "changed again\n"), COMMIT_TYPE)["fork"] == FORK
 
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
 
