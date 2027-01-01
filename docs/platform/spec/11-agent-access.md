@@ -950,6 +950,8 @@ commands and options as `agent-platform <group> --help` lists them):
   - Effect: ADR-106 section 3b: the agent opens for its user the screen of a check for humans (a login's sandbox) of an open platform browser or of a dedicated Mac: `vnc.open {kind,id}` to the device, a listener on `127.0.0.1` only, the viewer started by the tool, connected (Screen Sharing on macOS, else `vncviewer`);
     the tool hands it the one-time password through a script on standard input or a pipe, never in another program's arguments or in the result (on stderr only where no viewer starts),
     only the local connection that answers the one-time password in the tool's own RFB handshake joined, the tunnel through `GET /v1/vnc/{request}` with the tool's own WebSocket client (`agent_platform.wsclient`), encrypted with the key of the device's answer; returns when the connection ends (`reason`).
+    Every viewer of RFB 3.x is taken (ADR-106 section 4b).
+    A viewer whose handshake fails is named on stderr at once; when none was joined, the result says `local` `handshake_failed` and `handshake {step, reason, received?}`, while `local` `not_opened` means that nothing connected.
     A device whose runner is older than ADR-106 section 3b answers `no_device` `device_outdated`; never in a session (`not_in_session`)
 - Command: `settings set [--model-access] [--model] [--subagent-model <model-id|default>] [--locale] [--fallback on|off] [--fallback-platform on|off] [--theme system|light|dark]`
   - Effect: `PUT /v1/me/settings`; the two fallback settings of ADR-081 §1 (sent only when asked for or when the hub's settings carry them); `--model` is the default model of every task that has none of its own (ADR-641, `task model`), the model of the main agent;

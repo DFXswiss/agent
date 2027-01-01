@@ -179,13 +179,14 @@ class Revoker(Account):
         return super().call(method, path, body)
 
 
-def no_writes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Records every log write of the revocation (`cleanup`, `_leave`, the credential rotation)."""
-    written: list[str] = []
+def recorded_steps(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Records the steps of the revocation in the logs: the writes `cleanup` and `leave` (each with the credential
+    rotation it owes), and the read `logs`."""
+    steps: list[str] = []
 
     def recorder(name: str) -> Any:
         def record(*_args: object) -> list[Any]:
-            written.append(name)
+            steps.append(name)
             return []
 
         return record
@@ -193,7 +194,7 @@ def no_writes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(revoke, "cleanup", recorder("cleanup"))
     monkeypatch.setattr(revoke, "_leave", recorder("leave"))
     monkeypatch.setattr(revoke, "_logs", recorder("logs"))
-    return written
+    return steps
 
 
 @pytest.mark.parametrize("every", [True, False])
@@ -202,17 +203,17 @@ def test_in_a_session_the_hub_decides_the_revocation_of_itself_before_anything_i
 ) -> None:
     """The `DELETE` goes first (ADR-5003): the refusal of an agent that acts as a session ends the command before any
     log write, and the hosted orchestrator is revoked without writing (its user's other clients clean up)."""
-    written = no_writes(monkeypatch)
+    steps = recorded_steps(monkeypatch)
     monkeypatch.setattr(relay, "relay_path", lambda: "/run/relay.sock")
     session = Revoker(hub.refused("forbidden", 403, None, {"reason": "human_only"}))
     with pytest.raises(PlatformError) as caught:
         revoke.agents_revoke(session, None if every else IDENT, every)  # type: ignore[arg-type]
     assert caught.value.fields["reason"] == "human_only"
-    assert written == ["logs"]  # read, to name what stays behind
+    assert steps == ["logs"]  # read, to name what stays behind
     assert session.home.revoked == []
     hosted = Revoker({"revoked": 3})
     result = revoke.agents_revoke(hosted, None if every else IDENT, every)  # type: ignore[arg-type]
-    assert written == ["logs", "logs"]
+    assert steps == ["logs", "logs"]
     assert (result["this_agent_revoked"], result["cleanup"]) == (True, "other_clients")
     path = "/v1/me/agents" if every else f"/v1/me/agents/{IDENT}"
     assert hosted.calls == [("DELETE", path, None)]
@@ -220,11 +221,11 @@ def test_in_a_session_the_hub_decides_the_revocation_of_itself_before_anything_i
 
 
 def test_on_a_computer_the_agent_leaves_the_organizations_before_it_is_revoked(monkeypatch: pytest.MonkeyPatch) -> None:
-    written = no_writes(monkeypatch)
+    steps = recorded_steps(monkeypatch)
     monkeypatch.setattr(relay, "relay_path", lambda: None)
     local = Revoker({"revoked": 1})
     assert revoke.agents_revoke(local, None, True)["this_agent_revoked"] is True  # type: ignore[arg-type]
-    assert written == ["logs", "cleanup", "leave"]
+    assert steps == ["logs", "cleanup", "leave"]
     assert local.calls == [("DELETE", "/v1/me/agents", None)]
 
 

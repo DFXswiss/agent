@@ -844,6 +844,7 @@ class _Ssh:
 
 
 def _ssh(desk: Desk, private: OrgDraft | None = None) -> _Ssh:
+    """`private`: the writer's private organization where the scene has it already."""
     writer = desk.scene.writer
     own = _own(desk, private)
     key = _stored(writer, _record(writer, "cred", writer.id, kind="ssh_key"))

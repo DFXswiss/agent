@@ -15,9 +15,11 @@ import secrets
 from types import SimpleNamespace
 from typing import Any, cast
 
+import pytest
+
 from agent_core.signing import b64url_encode
 from agent_hub.crypto.ids import uuid7
-from agent_hub.release import text
+from agent_hub.release import gate, text
 from tests.platform.hub.agents.route_parity_cases import case, lead
 from tests.platform.hub.agents.route_parity_stage import Stage
 from tests.platform.hub.deploy.support import Bench
@@ -67,27 +69,34 @@ class OwnSignature:
 
 @case("writer", session_refused=True)
 def release_approve(stage: Stage) -> None:
-    """The approval of a release (as `Release.approved` prepares it), then its canary task, which needs it."""
-    suite, checkpoints, person = release_suite, stage.checkpoints, stage.person
+    """The approval of a release (as `Release.approved` prepares it), then its canary task, which needs it. Two keys
+    have to approve and the admin's did already, so the hub knows the release on every side, and the canary waits for
+    nothing but the approval of the one who acts."""
+    suite, checkpoints, person, admin = release_suite, stage.checkpoints, stage.person, stage.scene.admin
     suite.scene_release(checkpoints)
     stage.desk.fleet.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE kind = 'org'")
-    assert grant(checkpoints, person.id, base="main", release=True)[0] == 200
+    for approver in (admin, person):
+        assert grant(checkpoints, approver.id, base="main", release=True)[0] == 200
     _mailbox, device = suite.configure_mailbox(checkpoints)
     release = suite.release_text(stage.hub.clock())
     seq, proposal = device.propose(release)
-    key = suite.enroll(checkpoints, person.id)
-    device.deliver(release, suite.fingerprint_of(key), person.id)
-    suite.approve(
-        checkpoints,
-        stage.actor,
-        device,
-        key,
-        release,
-        seq=seq,
-        proposal_sig=proposal,
-        signature=OwnSignature(stage).approval(release, key),
-        deliver=False,
-    )
+    first, key = (suite.enroll(checkpoints, approver.id) for approver in (admin, person))
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(gate, "REQUIRED", 2)
+        status, kept = suite.approve(checkpoints, admin, device, first, release, seq=seq, proposal_sig=proposal)
+        assert (status, kept["state"]) == (200, "open"), kept
+        device.deliver(release, suite.fingerprint_of(key), person.id)
+        suite.approve(
+            checkpoints,
+            stage.actor,
+            device,
+            key,
+            release,
+            seq=seq,
+            proposal_sig=proposal,
+            signature=OwnSignature(stage).approval(release, key),
+            deliver=False,
+        )
     stage.desk.fleet.execute("UPDATE hub.merge_request SET policy_version = %s", VERSION)
     canary = Release(checkpoints, text.request_id(release))
     stage.actor.browser.post("/v1/tasks", json=canary.body(stage.actor))
@@ -124,10 +133,13 @@ def deploy_sign(stage: Stage) -> None:
 
 @case("writer", session_refused=True)
 def person_act(stage: Stage) -> None:
+    """A merge with the person's account. The agent names the account and sends no sealed request, as its tool does: the
+    hub takes one in the body only from the person's browser (ADR-3726)."""
     acts = Acts(stage.checkpoints, sealer=stage.desk)
-    # an agent brings no sealed request of its own: the person's confirmation seals it (`personacts.models.asked`)
-    own: dict[str, Any] = {"request": None} if stage.as_agent else {"request": acts.sealed(by=stage.actor)}
-    acts.ask("merge", actor=stage.actor, **own)
+    if stage.as_agent:
+        acts.ask("merge", actor=stage.actor, request=None)
+    else:
+        acts.ask("merge", actor=stage.actor)
 
 
 # --- group D: screens, bridges and secrets ----------------------------------------------------------------------------

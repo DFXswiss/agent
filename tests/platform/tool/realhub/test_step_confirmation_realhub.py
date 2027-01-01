@@ -98,11 +98,14 @@ def test_org_catch_up_trust_passes_with_the_agents_own_proof(real: RealHub, side
     pair(real, carol, "--replace", "--reason", "a new computer")
     revoked = carol.actor.browser.delete(f"/v1/me/agents/{first}")
     assert revoked.status_code == 200, revoked.text
-    (waiting,) = [item for item in run_ok(carol.tool, "status")["unconfirmed_orgs"] if item["org_id"] == org]
+    Passkeys(real.harness, carol.id, carol.actor.browser)
+    # the revoked agent held the person's credential key: the next command replaces it, with the agent's own proof too
+    status = run_ok(carol.tool, "status")
+    assert status["upkeep"]["credentials"]["status"] == "rotated"
+    (waiting,) = [item for item in status["unconfirmed_orgs"] if item["org_id"] == org]
     assert waiting["name"] == "Acme"
     if side == "hosted":
         _hosted(real, carol)
-    Passkeys(real.harness, carol.id, carol.actor.browser)
     run_ok(carol.tool, "org", "catch-up", "--org", org, "--trust", "Acme")
     assert _rows(
         real, "SELECT count(*) FROM hub.membership_entry WHERE org_id = %s AND type = 'trust'", uuid.UUID(org)

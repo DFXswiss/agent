@@ -102,8 +102,8 @@ AUTHOR_DETAILS: Mapping[str, frozenset[str]] = {
     "orchestration.watch": frozenset({"holder", "holder_agent"}),
     "pr.rules_release": frozenset({"session_id"}),
 }
-"""The same for the detail of single audit actions: the orchestrator that asked, and the session the act came
-through."""
+"""The same for the detail of single audit actions: the session of the orchestrator the act came through, and which of
+the person's orchestrators acted (`holder`, `agent_hub.orchestration.routes`; the person is none of them)."""
 VOLATILE = frozenset({"count_xid", "nonce", "rank", "rank_last", "xact"})
 """Fields that differ between two runs of one caller: random values, transaction IDs, places derived from an ID."""
 OWN_TABLES = frozenset(
@@ -128,17 +128,19 @@ the audit rows are not compared for it: each such row moves the later ones on by
 PIPELINE = "request.write"
 """The row the hub writes for a successful write that left no row (ADR-063 section 1). The proof of an agent is a row,
 so it stands for the person's request alone."""
-DRAWN = re.compile(
-    r"SHA256:[A-Za-z0-9+/]{43}|ssh-ed25519 [A-Za-z0-9+/=]+|nonce [0-9a-f]{32}"
-    r"|-----BEGIN SSH SIGNATURE-----.*?-----END SSH SIGNATURE-----",
-    re.DOTALL,
-)
-"""Keys a scene draws anew for each run, their fingerprints and what they signed, inside a longer text."""
 
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d(:?\d\d)?)?")
 SEALED = re.compile(r"(\\x[0-9a-f]*|[A-Za-z0-9_+/=-]{22,})")
 WORDS = re.compile(r"[a-z_-]+")
+DRAWN = re.compile(
+    r"SHA256:[A-Za-z0-9+/]{43}"
+    r"|(?<=ssh-ed25519 )[A-Za-z0-9+/=]{22,}"
+    r"|(?<=-----BEGIN SSH SIGNATURE-----\n)[A-Za-z0-9+/=\n]+(?=-----END SSH SIGNATURE-----)"
+    r"|(?<=\nnonce )[0-9a-f]{32}"
+)
+"""What a run draws anew inside a longer text: the fingerprint and the body of an SSH key, an SSH signature, and the
+nonce line of a release text."""
 
 
 def plain(value: Any, names: Mapping[str, str]) -> Any:
@@ -164,7 +166,8 @@ def text(value: str, names: Mapping[str, str]) -> Any:
             return plain(json.loads(value), names)
         except ValueError:
             pass
-    found = UUID.sub(lambda match: names.get(match.group(0), "<id>"), DRAWN.sub("<drawn>", value))
+    found = DRAWN.sub("<sealed>", value)
+    found = UUID.sub(lambda match: names.get(match.group(0), "<id>"), found)
     found = TIME.sub("<time>", found)
     if found == value and SEALED.fullmatch(value) and not WORDS.fullmatch(value):
         return "<sealed>"

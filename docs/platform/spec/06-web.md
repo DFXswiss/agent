@@ -1928,7 +1928,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
 
   "Model availability" reads what the list of the subscriptions (`/subscriptions/all`) reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the course of the page's period, `useSubscriptionsRead`; the token use per hour, `useTokenUse`), and nothing is computed in the browser.
   Below its two charts a platform admin also sees the section "GitHub quota" (`GitHubQuotaChart.tsx`, the owner's orders of 2026-12-27 and 2026-12-28), from `GET /v1/platform/github-quota`; every figure in it is a free share, never a used one.
-  At its top left stands the large figure of "Model availability" (`FreeShare`): "34.9% free", the share of the hourly requests of all identities together that is free now (`free.percent`), with its bar.
+  At its top left stands the large figure of "Model availability" (`FreeShare`): "36.4% free", the product of the free shares of all identities with a live window (`free.percent`, ADR-1914 section 2), with its bar.
+  So one identity that is used up makes it 0 %, and the figure follows from the rows below it.
   Beside it stand how many of the identities with a live window are usable, when the scarcest one is full again and how many requests were held back in the period; the (i) of the heading says what counts.
   While no identity has a live window (`kept.state` `none`) the sentence `subscriptions.github.none` stands in place of the figure, never 0 %.
   Where the kept figure is not the current one, a sentence of its own says so in that place: `subscriptions.github.renewing` while the hub works it out again (`renewing`; the section then reads again after ten seconds) and `subscriptions.github.behind` with the time of the last pass when its job stands still (`behind`).
@@ -8349,11 +8350,14 @@ A row a person works in stays in the document when the window leaves it or never
 The window keeps its bound meanwhile: the rows in the document are at most the window and the kept ones.
 A focused row the window left stays beside it in the same way until the focus leaves it.
 The window grows past `maxRows` only where a move would drop a row in the visible part or within one height of it, and only while the end it moves to, or the focus that came there, is as near.
+It does not grow for the focus that waits at the end where older rows come in: that focus goes on to the first new row and takes the view with it.
 So a page that arrives after the reader went back drops no such row: where the move would, nothing moves, and its rows come when they return.
 On a list page the window moves by itself while scrolling: near either end of the window the next rows are shown and the
 rows at the other end are dropped, so the number of rows in the document stays bounded.
 In a capped table the rows at the edges of its frame stand for the ends, also after the table was ordered anew or a row that was kept for its focus is gone.
-While a table stands in an order of its own (the heads of the task list), a full window does not grow: each time the reader comes to an end it moves on by one page, and the rows that come and go stand anywhere in that order, also in view.
+The heads of the task list order all loaded tasks, not only the rows of the window: the window moves in that order within its bound, every loaded task can be reached, and a new order is shown from its first row on.
+The tasks of a further page come in anywhere in that order: the last row shown stays where it is, and the focus that waits at the end goes to the first new task, also when that one stands above.
+In every list a page that brings no row behind the last loaded one is followed by the next one while the reader stays at the end: the first five at once, then one per second.
 When the window reaches the loaded end and the hub has more, the list reads the hub's next page by its cursor, one page
 at a time and only while the person scrolls on, never all pages in a loop.
 The hub does the filter, the order or the grouping wherever it can.

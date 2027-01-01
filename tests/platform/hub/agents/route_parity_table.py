@@ -69,6 +69,13 @@ LAPTOP = frozenset({"PUT /v1/me/host", "POST /v1/me/host/poll", "POST /v1/me/hos
 """The routes the person's program on the laptop calls: no browser serves them, so the person acts there through the
 agent the person connected, and the hosted orchestrator is compared with that one."""
 
+CLAIM = "POST /v1/me/orchestration/claim"
+NAMED_CLAIM = f"{CLAIM} by an orchestrator"
+"""The claim on the passes belongs to one of the person's orchestrators, so a browser holds none. A connected agent is
+one of them only when its session gives its name (`agent_hub.orchestration.holder`), the hosted orchestrator always. So
+the connected agent sends the request twice: without a name it is compared with the person, and with one (`NAMED_CLAIM`)
+it is what the hosted orchestrator is compared with."""
+
 Refusal = tuple[int, str]
 """The status and the error code of a refusal."""
 FORBIDDEN: Refusal = (403, "forbidden")
@@ -81,8 +88,6 @@ OWN_ANSWER: Mapping[str, tuple[Refusal, Refusal]] = {
     "POST /v1/me/agents": ((403, "pairing_gesture_required"), (409, "client_outdated")),
     # it holds an assertion, which no agent hands in; the confirmation it names does not exist
     "POST /v1/me/step-confirmations/{confirmation_id}/confirm": (NOT_FOUND, FORBIDDEN),
-    # a claim needs the name of its holder, which the hosted orchestrator always has; nobody took the claim it renews
-    "POST /v1/me/orchestration/claim": (CONFLICT, NOT_FOUND),
 }
 """The answers `(person, agent)` of the routes whose plain request refuses each side for a reason of its own: the two
 prove themselves differently there (ADR-5003). Nobody succeeds with it; what each side does is played by its case."""

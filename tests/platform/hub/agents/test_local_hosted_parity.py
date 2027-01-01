@@ -160,10 +160,6 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         " makes one; the hosted orchestrator is its user, like a local agent (ADR-4749, ADR-5003)",
     ),
     "capacity/marks.py": (1, "a session's capacity mark, no admission of an action of the user"),
-    "mergepolicy/constraints.py": (
-        1,
-        "who wrote the settings a person publishes: a local agent and the hosted orchestrator alike, no session",
-    ),
     "monitorops/notices.py": (1, "the delivery of a monitor notice to the hosted orchestrator's chat, no admission"),
     "sessions/starts.py": (2, "names the session a task's creating agent runs in; attribution, no admission"),
     "orgs/access.py": (

@@ -31,6 +31,7 @@ class _Scene:
 
 
 def _scene(desk: Desk, private: OrgDraft | None = None) -> _Scene:
+    """`private`: the writer's private organization where the scene has it already."""
     writer = desk.scene.writer
     own = _own(desk, private)
     item = _stored(writer, _record(writer, "cred", writer.id, kind="telegram_account"))
