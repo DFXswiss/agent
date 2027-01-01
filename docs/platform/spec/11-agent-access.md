@@ -1191,11 +1191,14 @@ commands and options as `agent-platform <group> --help` lists them):
     or the task's `urgency_hold` naming the session,
     which the hub marks `session_held` after five minutes and never hands to a next attempt) and the other reasons are no finding -,
     and `session_resume_stuck` while one of its sessions has been `resuming` for more than ten minutes, also when no prompt waits (ADR-1495 section 7, addendum of 2026-12-26);
+    a task whose turn the model provider refused is `task_continues` with the `retry_at` of the next try, or `task_needs_person` when nothing continues it, each with the `cause` (the reason of the stop, null when unknown; `model_access_unavailable` while a subagent waits for an access that does not exist) and never healthy (ADR-4686);
     then the task's attention record decides, each finding with the record's `since`:
     `task_waking` for `wake_pending`, `task_wake_unknown` for `wake_unknown` and `task_wake_undelivered` for `wake_undelivered`, the last two not healthy (ADR-4685),
     and its own name for `pulls_unheard` (its computer is silent, so the state of its agent is unknown) and `pulls_unfinished` (the platform's wakes changed nothing), both not healthy (ADR-1517 section 10);
     else `task_running`;
-    the reason `model_quota_exhausted` alone holds nothing: it stays on a `suspended` session after the hub lifted its wait (2026-12-19)
+    the reason `model_quota_exhausted` alone holds nothing: it stays on a `suspended` session after the hub lifted its wait (2026-12-19);
+    a task that neither failed nor is closed nor names the reason it waits for is `session_start_undecided`, before any other finding of it, while one of its sessions has been `requested` for more than 30 seconds although an online device has it, or while its main session has no device and names no reason;
+    `access_decisions_late` (check `access`, also without `--task`) while `access_decisions` of `GET /v1/me` names a decision open for more than 60 seconds that has not failed: the platform is late with the live sessions' subscriptions, no start waits for it (ADR-818 section 6)
 - Command: `models [--org]`, `task model --task --model <model_id|default>`, `task create|start --model`, `window new --model` (ADR-641)
   - Effect: the task's model: `models` prints the hub's one list (`GET /v1/orgs/{org}/models`; without `--org` the only organization, else `org_ambiguous`): the default of the settings, every model of the list with label, `model_id`, its `provider_family` as the hub names it (null when the hub names none or a malformed one;
     ADR-1027 §4), `retires`, context window, output limit, list prices and per access (`subscription`, `operator`, `api_key`, `platform`) whether it offers the model now and why not (`not_offered`, `no_access`, `quota_used_up` with `until`, `not_preferred` when the access preference does not use that access, `dfx_setting` when the fallback settings bar that DFX access, each also as a sentence;

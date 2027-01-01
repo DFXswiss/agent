@@ -34,9 +34,11 @@ module names the sessions of each occasion:
   current version was named with, `agent_hub.subscriptions.accounts.same`). In the write, not in
   `credential_sessions`: the end of a mark is part of the write's fact, so it never waits for the decision after the
   answer (`agent_hub.models.pending`) nor depends on whether that decision succeeds;
-- `serving(...)` - new readings of some accesses reached the hub: the live sessions without an access that such an
-  access may serve (`unserved`) and whose order would change. An order without an access is no placement and names
-  no access key, so neither a limit nor a reading of an access leads to its session by that key;
+- `unserved(...)` - new readings of some accesses reached the hub, or an answered request ended the block of one: the
+  live sessions without an access that such an access may serve. A reading can end what left such a session without
+  one - the block of a record, a subscription used up without a known release -, and nothing else would tell: an order
+  without an access is no placement and names no access key, so neither a limit nor a reading of an access leads to its
+  session by that key;
 - `review(context)` - the periodic job `models.access_review` (`agent_hub.models.jobs`): release times pass without
   any event, so every `REVIEW_SECONDS` the hub decides again for the sessions whose wait has ended, and for the live
   sessions on a subscription of the organization: a release also ends by a membership, by the platform log or by a
@@ -146,8 +148,7 @@ _RENEWED = (
     " AND a.applied AND a.kind = 'subscription' AND a.source = 'own' ORDER BY s.id"
 )
 """The owner's live sessions among some that still run on the own subscription by an order a runner carried out:
-all of them are sessions of `_OF_OWNER`, whose task rows `credential_sessions` locks before it writes for any of
-them."""
+all of them are sessions of `_OF_OWNER`, whose task rows `end_blocks` locks before it writes for any of them."""
 
 
 def _sessions(connection: Connection, query: str, *values: object) -> list[UUID]:
@@ -200,7 +201,7 @@ def _renewed(
     program's record: the blocks of its key the hub kept by then end (`limits.renewed`; a block made after the store
     holds, also when the decision is made again later), and each live session that kept its order through the
     block gets the row `renewed` (module docstring; `access._holds` keeps such a session of either program). The
-    caller holds the task rows of all the owner's live sessions already (`credential_sessions`): the first row written
+    caller holds the task rows of all the owner's live sessions already (`end_blocks`): the first row written
     here takes the lock of the audit chain, and no task row may be locked after it - `lock_task` only reads a row
     this transaction holds."""
     blocked = limits.renewed(connection, owner, now, family, stored=stored)
@@ -234,17 +235,57 @@ def credential_sessions(
     if record is not None:
         found.update(limits.sessions_on(connection, [str(record)]))
         found.update(_waiting_for(connection, record, config))
-    asked = sorted(found)
+    if record is None and not removed:
+        end_blocks(connection, owner, kind, now, stored)
+    return sorted(found)
+
+
+def end_blocks(connection: Connection, owner: UUID, kind: str, now: datetime, stored: datetime) -> None:
+    """The owner's own record of `kind` was stored at `stored`: for a subscription, the blocks of its key end and the
+    sessions that ran on through them get their row (`_renewed`). Whether a block is there to end is looked up without a
+    lock first: most logins end none, and such a one takes neither the lock of the audit chain nor a task row, however
+    many live sessions its owner has (#4724)."""
     family = SUBSCRIPTION if kind == SUBSCRIPTION else PROGRAM_SUBSCRIPTIONS.get(kind)
-    if record is None and family is not None and not removed:
-        # every task row first, in one order: the rows `renewed` take the lock of the audit chain, and every other
-        # writer of a session takes its task row before that lock
-        access.lock_tasks(connection, asked)
-        # the second program's own record ends the blocks of its family's key alone (`limits.own_key`), and a pinned
-        # session that kept its order through such a block (`access._holds`) gets the row `renewed`, as the first
-        # program's
-        _renewed(connection, owner, now, None if family == SUBSCRIPTION else family, stored)
-    return asked
+    if family is None:
+        return
+    # the second program's own record ends the blocks of its family's key alone (`limits.own_key`), and a pinned
+    # session that kept its order through such a block (`access._holds`) gets the row `renewed`, as the first program's
+    further = None if family == SUBSCRIPTION else family
+    if not limits.renews(connection, owner, further, stored=stored):
+        return
+    # the lock of the audit chain and then every task row, in one order, before the first row `renewed` is written
+    access.lock_tasks(connection, _sessions(connection, _OF_OWNER, owner))
+    _renewed(connection, owner, now, further, stored)
+
+
+_STORED = (
+    "SELECT kind, requested_at FROM hub.access_pending WHERE user_id = %s AND decided_at IS NULL"
+    " AND occasion = 'credential' AND NOT removed AND record_id IS NULL ORDER BY pos"
+)
+"""The open rows of a person's own stored logins, by `access_pending_user_open` (`end_stored`)."""
+STORED_TRIES = 2
+"""How often `end_stored` looks at one stored login before the child is decided without it."""
+
+
+def end_stored(connection: Connection, owner: UUID, now: datetime) -> None:
+    """End the blocks that the own logins `owner` stored end while their rows of `hub.access_pending` are still open,
+    for the first decision of a child in the caller's transaction, which holds the lock of the audit chain: a child
+    never starts without an access only because the queue has not come to the login stored before it (#4724). Nearly
+    always one read of an index that finds nothing. The rows stay open for the live sessions, and the end of a block is
+    written once, whoever comes first. None of them ends at a time before its store: a login stored after `now` but
+    committed before this read ends its blocks at its own time. A login that cannot be looked at is tried once more, so
+    a passing failure does not decide the child by a block that is over; a lasting one is logged and holds no start. A
+    lock that is not free is the caller's (`turns.REFUSED`)."""
+    for kind, stored in connection.execute(_STORED, (owner,)).fetchall():
+        for _ in range(STORED_TRIES):
+            try:
+                with connection.transaction():  # a savepoint: a failure leaves the caller's transaction as it was
+                    end_blocks(connection, owner, str(kind), max(now, stored), stored)
+                break
+            except turns.REFUSED:
+                raise
+            except Exception as error:
+                LOG.warning("access.stored_login_failed kind=%s error=%s", kind, type(error).__name__)
 
 
 def _waiting_for(connection: Connection, record: UUID, config: HubConfig) -> list[UUID]:
@@ -324,37 +365,6 @@ def unserved(
         served = {org for release in released if str(release.id) in records for org in release.orgs()}
         found.update(_sessions(connection, _WITHOUT_IN, _with_private(connection, served, config)))
     return sorted(found)
-
-
-def serving(
-    connection: Connection,
-    keys: Sequence[str],
-    now: datetime,
-    config: HubConfig,
-    verified: access.Pass,
-    *,
-    fact: datetime,
-    seen: Seen | None = None,
-) -> list[UUID]:
-    """New readings of the accesses `keys` reached the hub (`agent_hub.models.outbox`), or an answered request ended
-    the block of one (trigger `observation`): the live sessions without an access they may serve (`unserved`) whose
-    order would change, to decide again. A reading can end what left such a session without an access - the block of
-    a record, a subscription used up without a known release -, and nothing else would tell: its
-    order names no access. Each session is looked at without any lock first (`access.changes`, with the pass
-    `verified` of the caller: the platform state, each organization's figure and the open holds are read once):
-    readings arrive all the time, and a session whose order stays takes no lock. One that `seen` covers for the time
-    `fact` of the readings is not looked at again: the readings of many subscriptions concern the same sessions."""
-    seen = Seen() if seen is None else seen
-    asked = unserved(connection, keys, config, verified, seen)
-    found = [session for session in asked if not seen.covers(session, fact)]
-    verified.holds.expect(found)
-    changed: list[UUID] = []
-    for session in found:
-        if access.changes(connection, session, now, verified):
-            changed.append(session)
-        else:
-            seen.looked[session] = now
-    return changed
 
 
 def review(context: Any) -> int:

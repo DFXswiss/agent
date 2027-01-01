@@ -1197,6 +1197,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/home (the section "GitHub quota" below the model availability on `/o/:org`, for platform admins, role operator or inviter: the free share of all identities together, one row per App installation and account with the full list `/o/:org/github-quota`, and the free share over the section's period, one named line each; ADR-1914)
   - Command: `github quota [--range]`
   - State: done
+- Action: platform-operations
+  - Screen: screens/platform-operations (the state of every item the hub knows for platform admins, role operator or inviter: the number of items per colour and the ten worst on `/platform/operations`, every item by kind on `/platform/operations/all`; ADR-4753)
+  - Command: `platform operations`
+  - State: done
 - Action: platform-device-retire
   - Screen: screens/platform-fleet (retire an offline device that will not return, for platform operators, at the end of `/platform/fleet/:device`, confirmed with a reason; ADR-1006, feature `device_retirement`)
   - Command: `device retire --device --reason`
@@ -2226,6 +2230,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: platform-invites
 - Route: `GET /v1/platform/log`
   - Actions: devices-assign, platform-invites, platform-fleet
+- Route: `GET /v1/platform/operations`
+  - Actions: platform-operations
 - Route: `GET /v1/platform/ops-sources`
   - Actions: platform-ops-sources
 - Route: `POST /v1/recovery/begin`

@@ -7,7 +7,7 @@
   "properties": {
     "alerts": {
       "type": "array",
-      "maxItems": 1407,
+      "maxItems": 1449,
       "items": {
         "$ref": "#/$defs/alert"
       }

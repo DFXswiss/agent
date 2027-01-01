@@ -1,0 +1,19 @@
+{
+  "as_of": "2026-12-31T10:00:05.000Z",
+  "summary": null,
+  "items": [
+    {
+      "key": "hub",
+      "kind": "hub",
+      "ref": null,
+      "name": null,
+      "state": "ok",
+      "colour": "blue",
+      "value": {},
+      "measured_at": "2026-12-31T10:00:00.000Z",
+      "stale_at": "2026-12-31T10:01:00.000Z",
+      "changed_at": "2026-12-31T08:00:00.000Z"
+    }
+  ],
+  "truncated": false
+}

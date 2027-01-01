@@ -1229,6 +1229,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " decision; the decisions are in session_access and the audit chain (models.pending, migration"
             " 20261218193348_access_pending)",
         ),
+        "hub_wait": (
+            "3c",
+            "a measurement of the running process: which lock or queue its own work waited for, and which work held it;"
+            " a ring that overwrites its oldest row, as the log of the process does (agent_hub.db.lockwatch, migration"
+            " 20261231143000_hub_wait)",
+        ),
         "access_candidate": (
             "3c",
             "derived from the records, uses and logs (ADR-1963, job access.candidate_rows): a rebuild overwrites a"
@@ -2078,6 +2084,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the identity with the smallest current share of a GitHub quota left and the free share of all of them,"
             " computed anew from the kept words by the job github_budgets.quota (20261227150750_github_quota_shares,"
             " 20261228161000_github_quota_free)",
+        ),
+        "ops_item": (
+            "3c",
+            "the state of each item of the operations page, found anew by its writer from what the hub knows elsewhere;"
+            " what only the row held, whether the log store answers the hub, is in the audit on each change"
+            " (ops.log_access); the row of an item that is gone is removed (20261231113500_ops_item)",
         ),
         "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
         "github_budget_hour": (

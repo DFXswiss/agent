@@ -1,17 +1,20 @@
 """The sections `model_fallback`, `dfx_keys` and `dfx_key_held` of `GET /v1/device/state` (ADR-081, KOR-50; ADR-027
 section 4 `<area>/device_state.py:SECTION`).
 
-- `model_fallback: {api: 5}` for every active device: this hub accepts the items `operator_quota`, `dfx_key_*`, the
-  field `limited` of `quota`, the wait of `session_transition` and the audit action `session.model_switched` (1), with
-  the causes `renewed` and `model_unavailable` (2, HOT-26), the cause `github_quota` of `session_wait` (3, HOT-52) and
-  its cause `model_retry` (4, FIX-02 amendment 2026-12-11: when the platform continues a turn a model error ended)
+- `model_fallback: {api: 6, retry, child_login}` for every active device: this hub accepts the items `operator_quota`,
+  `dfx_key_*`, the field `limited` of `quota`, the wait of `session_transition` and the audit action
+  `session.model_switched` (1),
+  with the causes `renewed` and `model_unavailable` (2, HOT-26), the cause `github_quota` of `session_wait` (3, HOT-52)
+  and its cause `model_retry` (4, FIX-02 amendment 2026-12-11: when the platform continues a turn a model error ended)
   and `retry_after` of a `429` in `access_observation`, and `record_version` of a `401`, `403` or `402` in
-  `access_observation` (5, the amendment of 2026-12-14 of ADR-818 section 6);
+  `access_observation` (5, the amendment of 2026-12-14 of ADR-818 section 6), and sends `retry`, the schedule of the
+  continuations after a refusal of the model provider (6, ADR-4686, `agent_hub.models.refusals`);
   a runner sends them only when it sees the field and version (the per-session `fallback` and `model_consent` come
   with `sessions`). `child_login: {backoff_s}` orders the continuations of a subagent's turn a refused login ended
   (contracts/changes/CHILD-LOGIN-RETRY.md): the hub decides that schedule and the device carries it out (KONZEPT E-76,
   ADR-820 section 4). A renewal of a subscription revokes the former access token at once, so such a turn goes on once
-  the new token or another access is there; after the last wait the subagent fails.
+  the new token or another access is there; after the last wait the subagent fails. A runner that knows `retry` follows
+  that schedule for a refused login as well and reads `child_login` only from a hub that sends none.
 - `dfx_keys` only for the elected issuer (`agent_hub.models.dfx.issuer_state`, headroom capped by
   `AGENT_HUB_DFX_KEY_HEADROOM_USD`).
 - `dfx_key_held` for every org device: the sealed key of each organization it holds one for.
@@ -24,16 +27,17 @@ from typing import Any
 
 from agent_hub.db.kept import Read
 from agent_hub.device.state import OMIT, Section, StateRequest
-from agent_hub.models import dfx
+from agent_hub.models import dfx, refusals
 
-API = 5
+API = 6
 CHILD_LOGIN_BACKOFF_S = (10, 180, 600)
-"""Seconds before each continuation of a subagent's turn a refused login ended; one continuation per wait."""
+"""Seconds before each continuation of a subagent's turn a refused login ended; one continuation per wait. For a runner
+that does not know `retry` (ADR-4686)."""
 
 
 def fallback() -> dict[str, Any]:
     """The field `model_fallback`, the same for every device."""
-    return {"api": API, "child_login": {"backoff_s": list(CHILD_LOGIN_BACKOFF_S)}}
+    return {"api": API, "retry": refusals.body(), "child_login": {"backoff_s": list(CHILD_LOGIN_BACKOFF_S)}}
 
 
 def _platform(request: StateRequest) -> bool:
