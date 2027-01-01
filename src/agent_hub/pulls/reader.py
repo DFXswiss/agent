@@ -160,8 +160,8 @@ moved, so its delivery has as long after the reconciliation found it (`Reader._j
 LOST_METRIC = "pulls_reconcile_lost"
 COVERED_SECONDS = 30.0
 """How long a dropped reconciliation waits for the later one to complete or fail, before its reader asks whether anybody
-still reconciles the repository (`Reader._ended`): a process that ended, or a hold, leaves neither. It decides nothing by
-itself. It gives a later one that could not take its lock, or that runs in a process of an older release, time to
+still reconciles the repository (`Reader._ended`): a process that ended, or a hold, leaves neither. It decides nothing
+by itself. It gives a later one that could not take its lock, or that runs in a process of an older release, time to
 complete. Half of the shorter period."""
 
 

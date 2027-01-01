@@ -6,8 +6,8 @@ takes (`agent_hub.pulls.reader.Reconciling`). No time decides that. Each reader 
 reconciliation is under way it holds a session-level advisory lock of the repository, shared, since two readers may
 reconcile one repository at once. Who wants to know asks for the same lock exclusively (`abandoned`).
 
-- **One connection per reader**, borrowed from the reader's own pool while it holds at least one lock and given back with
-  the last one; one session holds the locks of every repository.
+- **One connection per reader**, borrowed from the reader's own pool while it holds at least one lock and given back
+  with the last one; one session holds the locks of every repository.
 - **It ends with the work**: `keep` brings the locks to exactly the repositories the reader names, so no path of the
   reader has to remember an unlock. A process that ends, however it ends, loses its session and every lock with it.
 - **It never stops a reader**: a connection that is not there within `BORROW_SECONDS`, a lock not granted within
@@ -35,15 +35,16 @@ HOLD = "SELECT pg_advisory_lock_shared(hashtextextended('core_repo_reconcile:' |
 RELEASE = "SELECT pg_advisory_unlock_shared(hashtextextended('core_repo_reconcile:' || %s::text, 0))"
 PROBE = "SELECT pg_try_advisory_xact_lock(hashtextextended('core_repo_reconcile:' || %s::text, 0))"
 LOCK_TIMEOUT = "80ms"
-"""The longest wait for one lock. Only a probe stands in its way, for two statements of its transaction; a mere try would
-fail beside one and leave the reconciliation without its lock."""
+"""The longest wait for one lock. Only a probe stands in its way, for two statements of its transaction; a mere try
+would fail beside one and leave the reconciliation without its lock."""
 BORROW_SECONDS = 1.0
 
 
 def abandoned(connection: Any, repo_id: UUID) -> bool:
     """Whether no reader reconciles the repository now. A reader writes its mark before it gives its lock back, so what
-    the caller reads after a True holds the mark of every reconciliation that completed. The lock the question takes ends
-    with the transaction of `connection`; of two questions at once one may hear False and asks again in its next pass."""
+    the caller reads after a True holds the mark of every reconciliation that completed. The lock the question takes
+    ends with the transaction of `connection`; of two questions at once one may hear False and asks again in its next
+    pass."""
     return bool(connection.execute(PROBE, (str(repo_id),)).fetchone()[0])
 
 

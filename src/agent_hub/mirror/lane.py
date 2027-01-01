@@ -6,8 +6,8 @@ A `Lane` runs one job alone: `begin` lets its passes run, one after another with
 `halt` ends that after the running pass.
 A pass that fails is logged and the next one runs after the interval, as in the job runner.
 A lane never runs two passes at once, also when `begin` follows a `halt` before the running pass ended.
-After the last pass before a halt the lane calls the job's `on_halt` on the same thread, so what the job keeps between its
-passes does not outlast its duty.
+After the last pass before a halt the lane calls the job's `on_halt` on the same thread, so what the job keeps between
+its passes does not outlast its duty.
 """
 
 from __future__ import annotations
