@@ -656,15 +656,17 @@ def test_the_result_shapes_are_the_contract_s() -> None:
 OTHER_TASK = "01930009-0000-7000-8000-0000000000aa"
 
 
-def remote_result(kit_: OKit, seq: int, outcome: dict[str, Any], *, task: str = TASK) -> str:
+def remote_result(
+    kit_: OKit, seq: int, outcome: dict[str, Any], *, task: str = TASK, second: int = 0, event_id: str = ""
+) -> str:
     """The verified `operation.result` event another device of the workgroup wrote for one of its operations (the
-    signed header names `task`); the operation's ID."""
+    signed header names `task`), signed at `second`; the operation's ID."""
     org = kit_.env.world.orgs[ORG]
     op = uuid7()
     body = {"operation_id": op, **outcome}
-    kit_.env.world.add_event(
-        WG, seq, seal(org, "rdev", "operation.result", label=f"r{seq}", body=body, ref=op, task=task)
-    )
+    ts = f"2026-11-21T12:30:{second:02}.000Z"
+    named: dict[str, Any] = {"ref": op, "task": task, "event_id": event_id}
+    kit_.env.world.add_event(WG, seq, seal(org, "rdev", "operation.result", label=f"r{seq}", body=body, ts=ts, **named))
     return op
 
 
@@ -812,6 +814,130 @@ def test_the_result_of_a_commit_comes_from_this_device_or_from_the_attested_one(
         assert await found("d" * 40) is None
         answer.clear()
         assert await found("a" * 40) is None
+
+    run(rig, body)
+
+
+def test_a_commit_is_named_by_no_operation_only_when_the_whole_history_was_read(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`results.commit_result` with `whole`: a hub that does not answer and a result that is not here are `Unread`,
+    never a commit the task did not make; a commit that was found needs no other result."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        remote = remote_result(kit_, 1, succeeded(commit_result("a" * 40)))
+        await pull(env)
+        every: list[records.Attested] | None = None
+
+        async def hub(_context: Any, _task_id: str, types: Any) -> list[records.Attested] | None:
+            assert tuple(types) == ("github.commit",)
+            return every
+
+        monkeypatch.setattr(device_api, "task_operations", hub)
+
+        async def found(sha: str) -> dict[str, Any] | None:
+            key = env.sync.storage_key
+            return await results.commit_result(None, env.pool, TASK, sha, wg_id=WG, storage_key=key, whole=True)
+
+        with pytest.raises(results.Unread):
+            await found("a" * 40)
+        every = [records.Attested(remote, "github.commit", await event_of(env, remote))]
+        assert await found("a" * 40) == commit_result("a" * 40)
+        assert await found("b" * 40) is None
+        every.append(records.Attested(uuid7(), "github.commit", uuid7()))
+        assert await found("a" * 40) == commit_result("a" * 40)
+        with pytest.raises(results.Unread):
+            await found("b" * 40)
+
+    run(rig, body)
+
+
+def push_result(branch: str, where: str, **extra: Any) -> dict[str, Any]:
+    """A `github.push` result of the contract's shape (`result_github_push`) of `branch` in the repository `where`."""
+    return {"branch": branch, "sha": "a" * 40, "url": f"https://github.example/{where}/tree/{branch}", **extra}
+
+
+def ended(at: int) -> str:
+    """The ID of an `operation.result` event of an operation that ended at `at`."""
+    return f"01940000-{at:04x}-7000-8000-000000000000"
+
+
+def test_where_a_branch_was_written_last_is_read_on_whichever_device_it_was(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`results.branch_fork`: the newest write of the branch counts, this device's or an attested push of another one.
+    A session that came back to this device (A, B, A) finds older rows here."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        sid = await kit_.session()
+        repo = "Example-Org/Example-Repo"
+        forked = {"fork": "octo-user/example-repo", "fork_of": repo}
+        there, here = push_result("work", "octo-user/example-repo", **forked), push_result("work", repo)
+        pushes = [
+            there,
+            push_result("back", "octo-user/example-repo", **forked),
+            push_result("back", repo, commits=[], before=None, boundaries=None, base=None),
+            push_result("else", "octo-user/other", fork="octo-user/other", fork_of="example-org/other"),
+            # the same bare name of another owner, each newer than the branch of this repository
+            push_result("twin", repo),
+            push_result(
+                "twin", "octo-user/example-repo", fork="octo-user/example-repo", fork_of="other-org/example-repo"
+            ),
+            push_result("twin", "other-org/example-repo"),
+            push_result("mine", "octo-user/example-repo-1", fork="octo-user/example-repo-1", fork_of=repo.lower()),
+            push_result("older", repo),
+            push_result("older", "octo-user/example-repo", fork="octo-user/example-repo"),
+        ]
+        remote = [
+            remote_result(kit_, seq, succeeded(made), event_id=ended(seq * 16)) for seq, made in enumerate(pushes, 1)
+        ]
+        await pull(env)
+        every: list[records.Attested] | None = [
+            records.Attested(op, "github.push", await event_of(env, op)) for op in remote
+        ]
+
+        async def hub(_context: Any, _task_id: str, types: Any) -> list[records.Attested] | None:
+            assert tuple(types) == ("github.push",)
+            return every
+
+        monkeypatch.setattr(device_api, "task_operations", hub)
+
+        async def found(branch: str) -> tuple[bool, str] | None:
+            key = env.sync.storage_key
+            return await results.branch_fork(None, env.pool, TASK, repo, branch, wg_id=WG, storage_key=key)
+
+        async def local(result: dict[str, Any], at: int) -> records.Attested:
+            op = await kit_.request(sid, "github.push", {"repo": repo.lower(), "branch": "work"})
+            async with env.pool.connection() as conn:
+                await records.update(conn, op, state="succeeded", result=result, result_event_id=ended(at))
+            return records.Attested(op, "github.push", ended(at))
+
+        # each with the event of the write that decided
+        assert await found("work") == (True, ended(1 * 16))
+        assert await found("back") == (False, ended(3 * 16))  # its newest push went to the repository
+        assert await found("else") is None  # another repository
+        assert await found("twin") == (False, ended(5 * 16))  # neither push for the other owner's repository decides
+        assert await found("mine") == (True, ended(8 * 16))  # the fork has a name of its own
+        with pytest.raises(results.Unread):  # a runner of before `fork_of`: a fork of which repository?
+            await found("older")
+        assert await found("none") is None
+
+        assert every is not None
+        every.append(await local(here, 1))
+        assert await found("work") == (True, ended(1 * 16))  # pushed here first, then on the other device
+        every.append(await local(here, 100))
+        assert await found("work") == (False, ended(100))  # and here again, without an event of this device to open
+        unread = records.Attested(uuid7(), "github.push", ended(90))
+        every.append(unread)
+        assert await found("work") == (False, ended(100))  # older than this device's: it changes nothing
+        every[-1] = records.Attested(unread.operation_id, "github.push", ended(200))
+        with pytest.raises(results.Unread):  # the newest, and nobody knows of which branch
+            await found("work")
+        every = None
+        with pytest.raises(results.Unread):  # the hub does not answer
+            await found("work")
 
     run(rig, body)
 

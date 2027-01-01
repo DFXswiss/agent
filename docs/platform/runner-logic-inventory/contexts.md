@@ -655,7 +655,8 @@
 - where: `src/agent_runner/queries/tools/list_operations.py` `list_operations` (64-91); `src/agent_runner/queries/tools/get_operation.py` `get_operation` (33-36)
 - names: `agent_runner.queries.tools.list_operations:list_operations`, `agent_runner.queries.tools.get_operation:get_operation`, `agent_runner.queries.tools.get_operation:MAX_WAIT_S`
 - kind: local-state
-- decides: that `list_operations` and `get_operation` know only operations this device registered; one registered on another device is absent or `not_found`.
+- decides: that `list_operations` knows only operations this device registered, so one registered on another device is absent, and how long `get_operation` waits at most.
+  Since ADR-4685 (#4917) `get_operation` asks the hub for an operation of the own task this device does not know, and for the end of one it holds as running.
 - inputs: `runner.operation`.
 - hub knows today: every operation of the task (`GET /v1/device/tasks/{task}`, `src/agent_hub/device/tasks.py`), without its creation time.
 - two devices differ: after a task moved, the agent cannot find its earlier operations on the new device.

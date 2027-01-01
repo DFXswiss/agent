@@ -100,7 +100,8 @@ On that day 58 of 80 open pull requests were drafts, the facts of 51 were older 
 6. **The report**: facts nothing changed since count as waiting from 780 seconds on, so a breach of the bound shows in the same gauge, error and alert as a late change.
    A pull request that becomes due with older facts, because its repository can be read again or a task names it again, waits from then on and not since that age; so does every one after a start of the hub.
 
-The page of the merge conditions says which facts are read again by the flag the job `evaluation.decide` stores with its decision, never by comparing their age itself ([ADR-1869](1869-e93-agent-db-authority-implementation.md) decision 1, amended on 2026-12-31, #4664).
+The page of the merge conditions says which facts are read again by the flag the job `evaluation.decide` stores when they age or are outdated, never by comparing their age itself ([ADR-1869](1869-e93-agent-db-authority-implementation.md) decision 1, amended on 2026-12-31, #4664).
+A build that was kept or failed names its pull request to that job after its commit, so an open page shows what the build says in under one second and not with the job's next cycle ([E-105](../KONZEPT.md#e-105), #4848).
 
 A change of `changed_at` that no merge fact stands behind still causes a build (86 of 234 repeated builds on 2026-12-27).
 None of its causes could be left out without loosening the decision:
@@ -140,6 +141,7 @@ In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads
      Amended on 2026-12-31 (#4715): an open gap that names another repository holds no build any more; one that names this repository or none does, until it is closed.
      Before, any open gap of any repository stopped the mirror for every pull request, so 71 gaps of five repositories the hub does not read stopped it for days.
      A gap whose content no hook of the hub is proven for ([ADR-2032](2032-webhook-deliveries-replace-github-reads.md)) is one of those: it holds its own repository until it expires, and then counts as a lost delivery.
+     Amended on 2027-01-01 (#4959, #4976): a gap whose delivery arrived holds the build until the projector wrote that delivery, also when it was stored after the build began, and a gap refused for its owner stays a lost delivery where the mirror holds its repository or where it names none.
      More than `ledger.MAX_MISSING` open gaps, a webhook not compared in time, a failed list and a due import still hold every repository;
    - the reader read the repository without an error at most 120 seconds ago, and its row and the mirror's name the same state, draft, head, base and checks;
    - comments, reviews, draft events, the workflow runs of the head and the checks of the merge commit: the mirror holds the delivery that opened the pull request, and no delivery of the repository with such a fact was lost since.
@@ -186,6 +188,7 @@ In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads
    Only a mirror that proves every list and the checks of the head renews anything, and facts it cannot prove younger than `REBUILD_S` are built.
    Each build remembers what it was built from: the mirror's rows, the tips of the branches it read, the shared answers of the repository, and what it took from the hub's own tables.
    It is not remembered when it made any other read, when a read failed, or when GitHub's answer may still change without an event: a merge not computed yet, or a state other than `clean` or `dirty` for one that is no draft.
+   Facts without the state of the base are built once more when the hub's base merge covers the pull request by then ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, `basestate.owed`).
    A whole build runs at least once an hour all the same, and once after a restart.
    A merge of the hub leaves the base's tip unproven until its push shows, so the next migration is always judged on the base after the merge.
 8. The builds of one pass share only answers about the repository, its branches and what a SHA fixes (`hubfacts.one_build`, follow-up of #3313).

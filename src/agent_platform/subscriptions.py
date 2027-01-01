@@ -210,7 +210,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlencode
 
-from agent_platform import devicereq, subaddresses, sublist, subsummary, vnc, weblinks
+from agent_platform import devicereq, refusals, resign, subaddresses, sublist, subsummary, vnc, weblinks
 from agent_platform.account import Account, Names, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import (
@@ -1059,7 +1059,11 @@ def _org_names(account: Account, org: str) -> Names | None:
     address (`_shared_entry`)."""
     try:
         return account.names(org)
-    except (PlatformError, KeyError, TypeError):
+    except PlatformError as error:
+        refusals.not_read("org_name", error, org_id=org)
+        return None
+    except (KeyError, TypeError):
+        refusals.not_read("org_name", unverified("response_invalid"), org_id=org)
         return None
 
 
@@ -1432,6 +1436,7 @@ def _used(account: Account, record_id: str, entry: dict[str, Any], result: dict[
     try:
         change(account, record_id, edit)
     except PlatformError as error:  # the subscription is logged in: its use alone is missing
+        refusals.refuse("use", error, subscription_id=record_id)
         return {**result, "use_failed": {"error": error.code, **error.fields}, "then": then}
     return {**result, "use": shown_use(account, wanted)}
 
@@ -1761,6 +1766,7 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
             started.append((record_id, entry, _send(account, targets[entry["kind"]], record_id, entry)))
         except PlatformError as error:
             started.append((record_id, entry, None))
+            refusals.settled(error)  # named below with the others that failed (`_name_failed`)
             results[record_id] = {"subscription_id": record_id, "error": error.code, **error.fields}
     deadline = time.monotonic() + args.wait
     while True:
@@ -1795,7 +1801,19 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
         }
         for record_id, entry, _prepared in started
     ]
+    _name_failed(results)
     return {"subscriptions": shown}
+
+
+def _name_failed(results: dict[str, dict[str, Any]]) -> None:
+    """The logins of `add-many` that did not happen, in `refused`: refused at the start (`error`) or ended by the device
+    (`step` `failed`). One still waiting is no failure: its row says so."""
+    failed = {key: row for key, row in results.items() if "error" in row or row.get("step") == "failed"}
+    for record_id, row in failed.items():
+        fields = {name: value for name, value in row.items() if name not in ("error", "subscription_id")}
+        refusal = PlatformError(str(row.get("error", "device_request_failed")), **fields)
+        name = refusals.not_done if len(failed) == len(results) else refusals.refuse
+        name("login", refusal, subscription_id=record_id)
 
 
 def _point(text: str) -> dict[str, float]:
@@ -2325,6 +2343,8 @@ def resign_replaced(account: Account, resigner: Resigner) -> int:
         except PlatformError as error:
             if not left(error):
                 failure = failure or error
+            elif resign.named(error):  # it stays signed by the replaced agent
+                refusals.refuse("subscriptions_rewrap", error, subscription_id=meta["id"])
     if failure is not None:
         raise failure
     return done
@@ -2338,7 +2358,7 @@ def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     answer = fetch(account, record_id)
     asked = None if answer is None else sublist.named_kind(answer)
     by_kind = answer is not None and sublist.BY_KIND in answer
-    kind = sublist.discard(account, record_id, by_kind=by_kind) or asked
+    kind = sublist.discard(account, record_id, by_kind=by_kind, known=answer is not None) or asked
     removed = {"subscription_id": record_id, "status": "removed"}
     # nobody knows the provider of a record that was gone before or whose kind is not known here: no page is named
     # rather than the wrong one

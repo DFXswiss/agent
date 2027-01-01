@@ -57,6 +57,8 @@ describe('viewOf', () => {
     ['/community', '', 'community'],
     ['/platform/invites', '', 'platform-invites'],
     ['/platform/invites/all', '', 'platform-invites'],
+    ['/platform/operations', '', 'platform-operations'],
+    ['/platform/operations/all', '', 'platform-operations'],
     ['/platform/fleet', '', 'platform-fleet'],
     ['/platform/fleet/all', '?online=offline', 'platform-fleet'],
     ['/platform/fleet/01930014-0000-7000-8000-000000000014', '?broken=1', 'platform-fleet'],

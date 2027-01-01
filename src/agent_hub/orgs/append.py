@@ -23,7 +23,9 @@
    (`org.admitted`);
 6. storage: the entries (`membership_entry`), the projections (`agent_hub.orgs.projection`), the wraps, the deletion
    of the wraps of removed principals in this org, the head, `platform_access` and `rotation_pending` of the org and
-   one audit row `log.<type>` per entry, appended after the last entry, `AUDIT_ROWS` at a time (`persist_range`);
+   one audit row `log.<type>` per entry, appended after the last entry, `AUDIT_ROWS` at a time (`persist_range`); a
+   batch after which other users are admins lets who can merge the org's held pull requests outside the core
+   repositories follow (`agent_hub.records.outside_follow.follow`);
 6a. a batch that assigns a device to the whole organization, or that adds a device (other than by its own `accept`)
    to an org that has such an assignment, only when every active device of the org after the batch reports the
    feature `log.org_assign` on its live channel (`409 peer_outdated`, ADR-075 §5: older runners cannot read the new
@@ -80,6 +82,7 @@ from agent_hub.log.verify import VerifiedLog, platform_join
 from agent_hub.notifications.rules import Notification
 from agent_hub.orgs import logs, projection
 from agent_hub.orgs.admit import MAX_DETAIL_DEVICES, admitted_notices, check_admits
+from agent_hub.records import outside_hold
 from agent_hub.support import notify as support_notify
 from agent_hub.support import store as support
 
@@ -147,6 +150,12 @@ class AppendResult:
     organization, ADR-082 section 9.6); their streams are closed after the commit."""
     hints: list[tuple[UUID, UUID]] = field(default_factory=list)
     """`(device, session)` of those orchestrators: the hint `session.orchestrator` after the commit."""
+    holds_moved: bool = False
+    """Another admin than before changed who can merge a held pull request (`outside_follow.follow`); the frame `pulls`
+    after the commit."""
+    admins_changed: bool = False
+    """Other users are admins after the batch: the job that lets the holds follow is woken after the commit, whether or
+    not the batch moved one itself, since it passes over a row another transaction holds."""
 
 
 Extra = Callable[[Connection, AppendResult], None]
@@ -304,6 +313,12 @@ def members(state: OrgState) -> tuple[frozenset[str], frozenset[str]]:
         frozenset(p.id for p in active if p.kind == USER),
         frozenset(p.id for p in active if p.kind == DEVICE),
     )
+
+
+def admins_of(state: OrgState) -> frozenset[str]:
+    """The active users of the org with the role `admin`: whose pull requests the hub merges by itself
+    (`agent_hub.automerge.admins`)."""
+    return frozenset(p.id for p in state.principals.values() if p.active and p.kind == USER and p.role == "admin")
 
 
 def wants_platform_device(entries: Sequence[object]) -> bool:
@@ -541,6 +556,13 @@ def append_batch(
         notices += account_change(connection, UUID(appender.actor_id), "role_changed", now, target=org_id)
     stored = store_batch_events(connection, events, after, root_key=root_key, author=appender.id, now=now)
     projection.update_org(connection, org_id, after, platform, access)
+    holds_moved = False
+    admins_changed = admins_of(log.state) != admins_of(after.state)
+    if admins_changed:
+        from agent_hub.records import outside_follow  # noqa: PLC0415 - it imports the merging area, which imports this
+
+        outside_follow.follow(connection, org_id)
+        holds_moved = bool(outside_hold.moved(connection))
     revoked = orchestrator.revoke_unfit(connection, now, org=org_id)
     hints = orchestrator.session_hints(connection, [agent for _user, agent in revoked])
     users, devices = members(after.state)
@@ -555,6 +577,8 @@ def append_batch(
         notices=notices,
         revoked=revoked,
         hints=hints,
+        holds_moved=holds_moved,
+        admins_changed=admins_changed,
     )
     if extra is not None:
         extra(connection, result)

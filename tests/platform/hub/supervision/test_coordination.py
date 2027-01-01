@@ -23,10 +23,13 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import features
 from agent_hub.crypto.ids import uuid7
+from agent_hub.jobs.turns import REFUSED, WAITS_MS
 from agent_hub.openpulls import jobs as guard_jobs
 from agent_hub.openpulls import store as guard
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import ROW_LOCK
 from agent_hub.supervision import store
+from agent_hub.supervision.facts import pull_lock
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.supervision.test_supervision import (
     BACKEND,
@@ -57,11 +60,15 @@ def _first_pass() -> Iterator[None]:
     guard_jobs._after[0] = guard.FIRST
 
 
-def _guard(ops: Ops, switches: features.Switches) -> dict[str, int]:
+def _context(ops: Ops, switches: features.Switches) -> Any:
     online = ops.hub.app.state.hub.config.device_online_seconds
     config = SimpleNamespace(features=switches, device_online_seconds=online)
     now = _now(ops)
-    return guard_jobs.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=config))
+    return SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=config)
+
+
+def _guard(ops: Ops, switches: features.Switches) -> dict[str, int]:
+    return guard_jobs.sweep(_context(ops, switches))
 
 
 def _orders(ops: Ops) -> list[tuple[Any, ...]]:
@@ -79,7 +86,7 @@ def _pull_id(ops: Ops, number: int) -> str:
 
 
 def _supervised(ops: Ops, scene: Scene, event: str, heads: list[tuple[int, str]]) -> None:
-    """A row of the supervision naming the pull requests `heads` (number, head), as `store._append` writes it."""
+    """A row of the supervision naming the pull requests `heads` (number, head), as `store.append` writes it."""
     named = [{"id": _pull_id(ops, number), "head": head, "review1": None, "review2": None} for number, head in heads]
     ops.desk.execute(
         "INSERT INTO hub.task_supervision (id, org_id, task_id, session_id, event, key, person_at, heads, reason, at)"
@@ -201,27 +208,42 @@ def test_both_off_nothing_acts(ops: Ops) -> None:
     assert (_orders(ops), _rows(ops, scene.task)) == ([], [])
 
 
+def _repo_id(ops: Ops, number: int) -> UUID:
+    sql = "SELECT repo_id::text FROM hub.core_pull WHERE org_id = %s AND number = %s"
+    [(found,)] = ops.desk.rows(sql, ops.desk.org, number)
+    return UUID(found)
+
+
 def _guard_step(connection: Any, ops: Ops, number: int) -> guard.Step:
-    repo = ops.desk.rows("SELECT repo_id FROM hub.core_pull WHERE org_id = %s AND number = %s", ops.desk.org, number)
     online = ops.hub.app.state.hub.config.device_online_seconds
     return guard.step(
-        connection, repo[0][0], number, _now(ops), online_seconds=online, effects=Effects(), supervision=True
+        connection, _repo_id(ops, number), number, _now(ops), online_seconds=online, effects=Effects(), supervision=True
     )
 
 
+def _refused(ops: Ops, number: int) -> None:
+    """The guard's job decides the pull request while another transaction holds the global audit lock: it waits for its
+    first short bound, and its step is refused and rolled back, so the job leaves it to its next pass
+    (`agent_hub.jobs.turns`, ADR-4716)."""
+    with pytest.raises(REFUSED):
+        guard_jobs._decide(_context(ops, BOTH), _repo_id(ops, number), number, _now(ops), WAITS_MS[0])
+
+
 def test_a_concurrent_decision_of_the_other_sweep_skips_the_task_and_decides_on_its_next_pass(ops: Ops) -> None:
-    """Concurrency: both decide a task only under its row, taken without waiting. While the supervision's decision
-    holds the row (its wake not committed yet), the guard skips the task (`busy`) and on its next pass leaves the woken
-    heads alone; while the guard's decision holds it, the supervision skips the task and then takes no case for the
-    head the guard ordered for. Nobody orders twice."""
+    """Concurrency: both decide a task only under the global audit lock and its row. While the supervision's decision
+    holds them (its wake not committed yet), the guard's job skips the task and on its next pass leaves the woken heads
+    alone; while the guard's decision holds them, the supervision skips the task and then takes no case for the head
+    the guard ordered for. The row alone makes the guard skip the task as well (`busy`). Nobody orders twice."""
     scene = _due(ops)
     task = UUID(scene.task)
+    with ops.hub.pool.connection() as first, first.transaction():
+        first.execute(f"SELECT 1 FROM hub.task WHERE id = %s {ROW_LOCK}", (task,))
+        assert _decide(ops, 2184) == guard.Step("busy")
     with ops.hub.pool.connection() as first, first.transaction():
         stepped = store.step(first, task, _now(ops), Effects(), guard=True)
         assert stepped is not None
         assert stepped.event == "woken"
-        with ops.hub.pool.connection() as second, second.transaction():
-            assert _guard_step(second, ops, 2184) == guard.Step("busy")
+        _refused(ops, 2184)
     assert _orders(ops) == []
     with ops.hub.pool.connection() as connection, connection.transaction():
         assert _guard_step(connection, ops, 2184) == guard.Step("left", why="supervision")
@@ -361,17 +383,22 @@ def test_the_switches_decide_alone_across_tasks(ops: Ops) -> None:
 
 
 def test_two_sweeps_deciding_the_two_tasks_at_once_wake_once_per_head(ops: Ops) -> None:
-    """Concurrency: the supervision decides B while the guard decides #7026 for A, two different task rows. The lock
-    of the pull request makes the later one skip (`busy`, None) and decide on its next pass, after the other
-    committed; one wake per head results, either way round."""
+    """Concurrency: the supervision decides B while the guard decides #7026 for A, two different task rows. The global
+    audit lock makes the later one skip and decide on its next pass, after the other committed; one wake per head
+    results, either way round. The lock of the pull request alone makes each of them skip as well (`busy`, None)."""
     creator, pusher = _two(ops)
     task = UUID(pusher.task)
+    with ops.hub.pool.connection() as first, first.transaction():
+        assert pull_lock(first, UUID(_pull_id(ops, 7026)))
+        assert _decide(ops, 7026) == guard.Step("busy")  # A's row is free, the pull request is not
+        with ops.hub.pool.connection() as second, second.transaction():
+            assert store.step(second, task, _now(ops), Effects(), guard=True) is None  # nor for B
+    assert (_order_tasks(ops), _rows(ops, pusher.task)) == ([], [])
     with ops.hub.pool.connection() as first, first.transaction():
         stepped = store.step(first, task, _now(ops), Effects(), guard=True)
         assert stepped is not None
         assert stepped.event == "woken"
-        with ops.hub.pool.connection() as second, second.transaction():
-            assert _guard_step(second, ops, 7026) == guard.Step("busy")  # A's row is free, the pull request is not
+        _refused(ops, 7026)
     assert _decide(ops, 7026) == guard.Step("left", why="supervision")
     assert _order_tasks(ops) == []
     # the other way round, for a new head of #7026 nobody woke yet

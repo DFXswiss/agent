@@ -1,5 +1,6 @@
-"""The duration of every hub request and of every database statement (owner rule of 2026-12-14: every API call of the
-hub answers within 100 ms; 08-monitoring.md section 3.1). `tests/platform/hub/core/test_timing.py` pins what follows.
+"""The duration of every hub request and of every database statement (owner rule of 2026-12-30: every request
+answers within the maximum of its endpoint; ADR-1191, 08-monitoring.md section 3.1).
+`tests/platform/hub/core/test_timing.py` pins what follows.
 
 **Requests.** The outermost hub middleware (`agent_hub.http.headers.SecurityHeaders`) opens the clock of a request
 (`begin`). A `plain` request and a `long_poll` are timed to the last body message of their response, a `stream` to
@@ -8,7 +9,9 @@ the response start, a `websocket` to its accept or close; a request that sends n
 and a method outside `METHODS` is `OTHER`. Every request writes one line `hub.request` on the logger `LOGGER` (INFO)
 and adds to the figures of its route. Its status is that of its response start; a WebSocket has 101 when it is
 accepted, 403 when it is closed before, and 500 when its app failed before either; a request or WebSocket that ends,
-also by a cancellation, without any of these has `CLIENT_GONE` (499).
+also by a cancellation, without any of these has `CLIENT_GONE` (499). It is over the budget when it took longer than the
+maximum of its route (`agent_hub.http.maximum.route_seconds`, the default for a route without one of its own), which its
+line names (`max_ms`).
 
 **Statements.** Timed on the connections of a pool of `agent_hub.db.pool.open_pool`, and only there: `execute` and
 `executemany` of a client-side cursor (`TimedCursor`) and every command psycopg sends on the connection itself
@@ -25,17 +28,18 @@ Each statement adds to the figures of its shape and its owner (`CURRENT`): the r
 context, named `(open)` or `(late)` once its line is written, or the work named where it leaves the context
 (`attributed`, `owned`, `owned_context`) - `job <name>`, `signal <area>`, `thread live_bus.listen`, `thread
 live_bus.send`, `thread pool`, `thread orgs.later_logs`, `task lifespan`, `task read_log`, `task live.leases`. A
-statement of no owner counts under `UNATTRIBUTED`; the running hub has none. A statement over `BUDGET_SECONDS` writes
-one line `hub.statement` (WARNING). Its shape (`shape_of`) is the text of the query without its parameters, its quoted
-and numeric constants replaced by `?`.
+statement of no owner counts under `UNATTRIBUTED`; the running hub has none. A statement is over the budget when it took
+longer than the default maximum, or than the maximum of its request where that is higher
+(`agent_hub.http.maximum.statement_seconds`); it writes one line `hub.statement` (WARNING). Its shape (`shape_of`) is
+the text of the query without its parameters, its quoted and numeric constants replaced by `?`.
 
 **Figures.** `Timings` keeps per route (method, template, kind) the count, the count over the budget, the sum, the
 largest of the interval and a histogram with the bounds `BUCKETS`, and per statement shape and owner the same without
 the histogram. The interval of a written maximum begins at the copy behind the file written before (`Timings.snapshot`
 with `interval`, then `Timings.written`); a failed write keeps the maximum for the next file. The job
-`storage.textfile` writes the figures into `agent_hub.prom` (`prom_lines`), with one line per open call of ADR-1191
-section 5 (`agent_hub.http.open_calls`), so the alarms and the operator's view tell them apart from the other calls;
-they alarm too (08-monitoring.md section 3.1).
+`storage.textfile` writes the figures into `agent_hub.prom` (`prom_lines`), each longest duration beside the maximum it
+is judged by (`..._limit_seconds`), so the alarms and the operator's view compare the two and hold no number of their
+own (08-monitoring.md section 3.1).
 
 **Slow requests.** A request over `SLOW_SECONDS` (`AGENT_HUB_SLOW_REQUEST_MS`, `configure`) writes one more line
 `hub.slow` (WARNING) that says where its time went: its statements (`db_ms`), the wait for a connection of the pool
@@ -74,12 +78,10 @@ from psycopg.abc import Params, PQGen
 from starlette.types import Scope
 
 from agent_hub.audit.chain import detached
-from agent_hub.http import open_calls
+from agent_hub.http import maximum
 
 LOGGER = "agent_hub.timing"
 LOG = logging.getLogger(LOGGER)
-BUDGET_SECONDS = 0.1
-"""The owner's bound of an answer (100 ms) and of a statement: a duration above it counts as over the budget."""
 DEFAULT_SLOW_SECONDS = 1.0
 SLOW_SECONDS = DEFAULT_SLOW_SECONDS
 """A request that took longer writes its line `hub.slow` (`configure`, `AGENT_HUB_SLOW_REQUEST_MS`)."""
@@ -206,6 +208,8 @@ class _Route:
     buckets: list[int]
     count: int = 0
     over: int = 0
+    limit: float = maximum.DEFAULT_SECONDS
+    """The maximum the requests of the route are judged by."""
     seconds: float = 0.0
     largest: float = 0.0
     """The longest of the interval the textfile writes next (since the copy behind the file written before)."""
@@ -217,6 +221,7 @@ class _Route:
 class _Statement:
     count: int = 0
     over: int = 0
+    limit: float = maximum.DEFAULT_SECONDS
     seconds: float = 0.0
     largest: float = 0.0
     recent: float = 0.0
@@ -234,6 +239,7 @@ class RouteFigures:
     over: int
     seconds: float
     largest: float
+    limit: float = maximum.DEFAULT_SECONDS
 
 
 @dataclass(frozen=True)
@@ -246,6 +252,7 @@ class StatementFigures:
     over: int
     seconds: float
     largest: float
+    limit: float = maximum.DEFAULT_SECONDS
 
 
 @dataclass(frozen=True)
@@ -269,28 +276,29 @@ class Timings:
         self._reported = False
 
     def request(self, method: str, route: str, kind: str, seconds: float) -> None:
-        """Add one request of the route."""
-        index = bucket_index(seconds)
+        """Add one request of the route, judged by the maximum of the route."""
+        index, limit = bucket_index(seconds), maximum.route_seconds(method, route)
         with self._lock:
             found = self._routes.get((method, route, kind))
             if found is None:
-                found = self._routes[(method, route, kind)] = _Route(buckets=[0] * (len(BUCKETS) + 1))
+                found = self._routes[(method, route, kind)] = _Route([0] * (len(BUCKETS) + 1), limit=limit)
             found.buckets[index] += 1
             found.count += 1
-            found.over += seconds > BUDGET_SECONDS
+            found.over += seconds > limit
             found.seconds += seconds
             found.largest = max(found.largest, seconds)
             found.recent = max(found.recent, seconds)
 
-    def statement(self, owner: str, shape: Shape, seconds: float) -> None:
-        """Add one statement of the shape under the owner (`OVERFLOW` once `max_statements` pairs are kept)."""
+    def statement(self, owner: str, shape: Shape, seconds: float, limit: float = maximum.DEFAULT_SECONDS) -> None:
+        """Add one statement of the shape under the owner (`OVERFLOW` once `max_statements` pairs are kept), judged by
+        `limit`, which is the same for every statement of an owner."""
         with self._lock:
             found = self._statements.get((owner, shape))
             if found is None:
                 key = (owner, shape) if len(self._statements) < self._max_statements else (owner, OVERFLOW)
-                found = self._statements.setdefault(key, _Statement())
+                found = self._statements.setdefault(key, _Statement(limit=limit))
             found.count += 1
-            found.over += seconds > BUDGET_SECONDS
+            found.over += seconds > limit
             found.seconds += seconds
             found.largest = max(found.largest, seconds)
             found.recent = max(found.recent, seconds)
@@ -321,11 +329,11 @@ class Timings:
         released."""
         with self._lock:
             kept_routes = [
-                ((method, route, kind), tuple(found.buckets), found.count, found.over, found.seconds, found.largest)
-                for (method, route, kind), found in self._routes.items()
+                (key, tuple(found.buckets), found.count, found.over, found.seconds, found.largest, found.limit)
+                for key, found in self._routes.items()
             ]
             kept_statements = [
-                StatementFigures(owner, shape, found.count, found.over, found.seconds, found.largest)
+                StatementFigures(owner, shape, found.count, found.over, found.seconds, found.largest, found.limit)
                 for (owner, shape), found in self._statements.items()
             ]
             failures = self.failures
@@ -335,8 +343,8 @@ class Timings:
                 for each in self._statements.values():
                     each.recent = 0.0
         routes = tuple(
-            RouteFigures(method, route, kind, cumulative(buckets), count, over, seconds, largest)
-            for (method, route, kind), buckets, count, over, seconds, largest in sorted(kept_routes, key=_route_order)
+            RouteFigures(*key, cumulative(buckets), count, over, seconds, largest, limit)
+            for key, buckets, count, over, seconds, largest, limit in sorted(kept_routes, key=_route_order)
         )
         statements = tuple(sorted(kept_statements, key=_statement_order))
         return Snapshot(routes, statements, failures)
@@ -346,7 +354,9 @@ TIMINGS = Timings()
 """The figures of this process."""
 
 
-def _route_order(item: tuple[tuple[str, str, str], tuple[int, ...], int, int, float, float]) -> tuple[str, str, str]:
+def _route_order(
+    item: tuple[tuple[str, str, str], tuple[int, ...], int, int, float, float, float],
+) -> tuple[str, str, str]:
     return item[0]
 
 
@@ -433,14 +443,17 @@ class RequestClock:
         owner = self.owner
         TIMINGS.request(owner.method, owner.route, owner.kind, seconds)
         if LOG.isEnabledFor(logging.INFO):  # its arguments are not even computed for a logger that writes no INFO
+            limit = maximum.route_seconds(owner.method, owner.route)
             LOG.info(
-                "hub.request method=%s route=%s kind=%s status=%d ms=%.1f budget=%s statements=%d db_ms=%.1f",
+                "hub.request method=%s route=%s kind=%s status=%d ms=%.1f max_ms=%.10g budget=%s statements=%d"
+                " db_ms=%.1f",
                 owner.method,
                 owner.route,
                 owner.kind,
                 self.status,
                 seconds * 1000,
-                "over" if seconds > BUDGET_SECONDS else "ok",
+                limit * 1000,
+                "over" if seconds > limit else "ok",
                 owner.statements,
                 owner.statement_seconds * 1000,
             )
@@ -983,10 +996,11 @@ def statement_done(query: Any, seconds: float, *, command: bool = False, fixed: 
         owner = CURRENT.get()
         name = owner.name if owner is not None else UNATTRIBUTED
         shape = fixed if fixed is not None else command_shape(query) if command else shape_of(query)
-        TIMINGS.statement(name, shape, seconds)
+        limit = maximum.DEFAULT_SECONDS if owner is None else maximum.statement_seconds(owner.method, owner.route)
+        TIMINGS.statement(name, shape, seconds, limit)
         if owner is not None:
             owner.add(seconds)
-        if seconds > BUDGET_SECONDS:
+        if seconds > limit:
             LOG.warning(
                 "hub.statement owner=%s ms=%.1f statement=%s sql=%s",
                 json.dumps(name),
@@ -1168,7 +1182,8 @@ def prom_lines(found: Snapshot) -> list[str]:
         lines.append(f"agent_hub_request_duration_seconds_sum{{{named}}} {_seconds(item.seconds)}")
         lines.append(f"agent_hub_request_duration_seconds_count{{{named}}} {item.count}")
     lines += [
-        "# HELP agent_hub_requests_over_budget_total Hub requests by route that took longer than 100 ms.",
+        "# HELP agent_hub_requests_over_budget_total Hub requests by route that took longer than the maximum of"
+        " their endpoint.",
         "# TYPE agent_hub_requests_over_budget_total counter",
         *(
             f'agent_hub_requests_over_budget_total{{method="{i.method}",route="{label(i.route)}",kind="{i.kind}"}}'
@@ -1182,6 +1197,13 @@ def prom_lines(found: Snapshot) -> list[str]:
             f" {_seconds(i.largest)}"
             for i in found.routes
         ),
+        "# HELP agent_hub_request_limit_seconds The maximum response time of the endpoint of those requests.",
+        "# TYPE agent_hub_request_limit_seconds gauge",
+        *(
+            f'agent_hub_request_limit_seconds{{method="{i.method}",route="{label(i.route)}",kind="{i.kind}"}}'
+            f" {_seconds(i.limit)}"
+            for i in found.routes
+        ),
     ]
     statements = [(f'owner="{label(i.owner)}",statement="{i.shape.digest}"', i) for i in found.statements]
     lines += [
@@ -1191,12 +1213,16 @@ def prom_lines(found: Snapshot) -> list[str]:
         "# HELP agent_hub_statement_seconds_total Time of those statements.",
         "# TYPE agent_hub_statement_seconds_total counter",
         *(f"agent_hub_statement_seconds_total{{{named}}} {_seconds(i.seconds)}" for named, i in statements),
-        "# HELP agent_hub_statements_over_budget_total Those statements that took longer than 100 ms.",
+        "# HELP agent_hub_statements_over_budget_total Those statements that took longer than the default maximum"
+        " or the higher one of their request.",
         "# TYPE agent_hub_statements_over_budget_total counter",
         *(f"agent_hub_statements_over_budget_total{{{named}}} {i.over}" for named, i in statements),
         "# HELP agent_hub_statement_duration_seconds_max Longest such statement since the copy of the file before.",
         "# TYPE agent_hub_statement_duration_seconds_max gauge",
         *(f"agent_hub_statement_duration_seconds_max{{{named}}} {_seconds(i.largest)}" for named, i in statements),
+        "# HELP agent_hub_statement_limit_seconds The maximum those statements are judged by.",
+        "# TYPE agent_hub_statement_limit_seconds gauge",
+        *(f"agent_hub_statement_limit_seconds{{{named}}} {_seconds(i.limit)}" for named, i in statements),
         "# HELP agent_hub_statement_info The start of a statement shape's text.",
         "# TYPE agent_hub_statement_info gauge",
         *(
@@ -1206,11 +1232,5 @@ def prom_lines(found: Snapshot) -> list[str]:
         "# HELP agent_hub_timing_failures_total Failures of the hub's duration measurement (the work went on).",
         "# TYPE agent_hub_timing_failures_total counter",
         f"agent_hub_timing_failures_total {found.failures}",
-        "# HELP agent_hub_request_open_call An open call of ADR-1191 section 5 (alarmed apart from the other calls).",
-        "# TYPE agent_hub_request_open_call gauge",
-        *(
-            f'agent_hub_request_open_call{{method="{method}",route="{label(route)}"}} 1'
-            for method, route in sorted(open_calls.OPEN_CALLS)
-        ),
     ]
     return lines

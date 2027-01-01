@@ -1575,6 +1575,19 @@ def test_a_run_that_proves_to_be_a_display_leaves_the_head(writer: Connection) -
     assert deliver(writer, 6, 41, "success", display, at=1300) == []
 
 
+def test_a_run_that_proves_to_be_a_display_names_the_repository_of_its_branch(writer: Connection) -> None:
+    repo = listed(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    deliver(writer, 1, 40, "success", VENDOR, at=1100)
+    deliver(writer, 2, 41, None, TORN, at=1200)
+    payload = gh.check_run(double(), CheckRun(41, "build", HEAD, "completed", "success"), "completed", 1300, [12])
+    payload["check_run"]["app"] = {"id": 6080269, "slug": "dfx-agent"}
+    named: list[UUID] = []
+    with writer.transaction():
+        handoff.hand_off(writer, "check_run", payload, 3, FIXED_NOW, branches=named)
+    assert named == [repo]
+
+
 @pytest.mark.parametrize("known", ["mirror", "display", "light"])
 def test_a_start_that_comes_after_the_display_leaves_no_row(writer: Connection, known: str) -> None:
     """Review 2 of #4628: the row of the run was gone, so a late start that contradicts itself stood pending for ever.
@@ -2232,6 +2245,30 @@ def test_the_chain_of_a_branch_starts_anew_with_every_push_that_does_not_follow_
     assert push(FAR, "0" * 40, 8, 80) == (None, since(80))  # deleted
 
 
+def test_every_delivered_push_of_a_listed_branch_counts_whatever_it_changed(writer: Connection) -> None:
+    """Follow-up of #4838: `delivered_pushes` counts each push the hand-off takes for a listed branch, also one that
+    leaves the kept head and the chain as they were - the plain push forward to the kept head again after a push forced
+    back to an ancestor that was never delivered - so a read of the branches that began before it sees the move
+    (`store.write_branch`). A check of the branch counts nothing."""
+    listed(writer)
+
+    def delivered() -> Any:
+        found = writer.execute("SELECT delivered_pushes FROM hub.core_branch WHERE name = 'develop'").fetchone()
+        assert found is not None
+        return found[0]
+
+    assert delivered() == 0
+    hand(writer, "push", gh.push(double(), "refs/heads/develop", "0" * 40, DEVELOP, 1001), 1)
+    before = (chain(writer), delivered())
+    assert before == ((DEVELOP, FIXED_NOW), 1)
+    # the forced push back to FAR was never delivered; the plain one from FAR to the kept head again is
+    hand(writer, "push", {**gh.push(double(), "refs/heads/develop", FAR, DEVELOP, 1002), "forced": False}, 2)
+    assert (chain(writer), delivered()) == ((DEVELOP, FIXED_NOW), 2)
+    checked = gh.check_run(double(), CheckRun(1, "test", DEVELOP, "completed", "success"), "completed", 1003)
+    hand(writer, "check_run", checked, 3)
+    assert delivered() == 2
+
+
 # --- no one-review waiver for merge_ready (ADR-1153) ----------------------------------------------------------------
 
 
@@ -2460,3 +2497,63 @@ def test_enqueue_puts_the_reads_into_the_queue(monkeypatch: pytest.MonkeyPatch) 
         (Key.pull(repo, 1), frozenset({"check"})),
         (Key.repo(repo), frozenset({"issues"})),
     ]
+
+
+def test_a_push_says_where_its_branch_is_whatever_else_fails(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4995: a hand-off that is rolled back, and a time in which the repository is not listed, lose no
+    deletion; the same row is listed again later."""
+    listed(writer)
+    gone = gh.push(double(), "refs/heads/work", HEAD, "0" * 40, 1000)
+    there = gh.push(double(), "refs/heads/work", HEAD, NEW_HEAD, 1000)
+
+    def broken(_hand: handoff.Hand) -> list[Read]:
+        raise OverflowError("x")
+
+    def place() -> tuple[Any, ...] | None:
+        return writer.execute("SELECT name, present FROM hub.core_branch_place").fetchone()
+
+    hand(writer, "push", there)
+    assert place() == ("work", True)
+    with monkeypatch.context() as patched:
+        patched.setitem(handoff.HANDLERS, "push", broken)
+        assert hand(writer, "push", gone, 2) == []
+    assert failures(writer) == [("push", 1)]
+    assert place() == ("work", False)
+    hand(writer, "push", there, 3)
+    writer.execute("UPDATE hub.core_repo SET unlisted_at = %s", (FIXED_NOW,))
+    assert hand(writer, "push", gone, 4) == []
+    assert place() == ("work", False)
+
+
+def test_a_push_and_a_deletion_of_every_branch_say_whether_it_is_there(writer: Connection) -> None:
+    """`hub.core_branch_place` (HOT-33 addendum of 2026-12-31): also of a branch that is not listed, in the order GitHub
+    made the pushes in, whatever order they are delivered in."""
+    listed(writer)
+    gone = "0" * 40
+
+    def moved(name: str, after: str, seconds: int, pushed: int | None = None) -> None:
+        payload = gh.push(double(), f"refs/heads/{name}", HEAD, after, 1000)
+        if pushed is not None:
+            payload = {**payload, "repository": {**payload["repository"], "pushed_at": pushed}}
+        hand(writer, "push", payload, at=seconds)
+
+    def places() -> dict[str, tuple[bool, int]]:
+        rows = writer.execute("SELECT name, present, at FROM hub.core_branch_place").fetchall()
+        return {name: (present, int((when - FIXED_NOW).total_seconds())) for name, present, when in rows}
+
+    moved("work", NEW_HEAD, 1, 5000)
+    moved("develop", DEVELOP_NEXT, 2)
+    assert places() == {"work": (True, 1), "develop": (True, 2)}
+    moved("work", gone, 3, 5100)
+    assert places()["work"] == (False, 3)
+    moved("work", NEW_HEAD, 4, 5050)  # a push from before the deletion, delivered after it
+    assert places()["work"] == (False, 3)
+    moved("work", NEW_HEAD, 5)  # no time of GitHub: the order of the deliveries
+    assert places()["work"] == (True, 5)
+    moved("work", gone, 6, 5200)
+    assert places()["work"] == (False, 6)
+    hand(writer, "push", gh.push(double(), "refs/tags/v1", HEAD, NEW_HEAD, 1000))
+    hand(writer, "push", gh.push(double("Other"), "refs/heads/elsewhere", HEAD, NEW_HEAD, 1000))
+    assert set(places()) == {"work", "develop"}

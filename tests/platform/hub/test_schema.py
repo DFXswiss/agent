@@ -155,7 +155,11 @@ NOT_PULL_REQUEST_NAMES = frozenset(
         "done_pull_id",
         # whose pull requests a rule of `hub.core_merge_rule` holds for, `all` or `admins`: an organization's setting
         # that names no pull request (ADR-1153, amendment of 2026-12-26, migration 20261227090552_core_merge_rule)
+        # Also the numbers of the pull requests merged before a listed branch of a core repository turned red, in the
+        # clear like `core_pull` (`hub.core_branch_red_cause`, ADR-4679, migration 20261231070500_core_branch_red)
         "pulls",
+        # the count of the heads there whose pull request the hub does not know, beside those numbers: it names none
+        "pulls_unnamed",
         # the index of the acts of a person on GitHub by their pull request, of a listed core repository, whose pull
         # requests the hub keeps in the clear (ADR-1137, ADR-3726, migration 20261228123000_person_acts), or of one the
         # person named themselves (`person_pull` above)
@@ -481,6 +485,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("vault_send_subject",),
             # what the hub derives from a VM's switch status (KONZEPT E-101, migration 20261229181000_vm_upgrade_shown)
             ("vm_upgrade_shown",),
+            # what the merge constraints of a workgroup are worth now (KONZEPT E-101, migration
+            # 20261231214800_merge_constraints_state): moved by a settings event and by a publication or a dispute
+            ("wg_merge_constraints_state_event",),
+            ("wg_merge_constraints_state_kept",),
             # the note of an archive by a writer that records no move (migration 20261223205700_topic_move: the
             # trigger `workflow_status_archive_noted`)
             ("workflow_status_archive_noted",),
@@ -604,6 +612,8 @@ def test_closed_value_lists(owner: psycopg.Connection[Any], table: str, column: 
         tied = {"read"}
     if (table, column) == ("core_pull_open_slot", "state"):  # the state of its figures by age follows it (ADR-1516)
         tied = {"absent"}
+    if (table, column) == ("core_pull_person_figure", "name"):  # a figure of everybody names no person (ADR-1516)
+        tied = {""}
     assert set(listed) - set(values) <= {"session.state"} | tied
 
 
@@ -854,6 +864,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "release_request_one_rollout",  # migration 20261230215000_release_request_one_rollout
         "merge_request_one_rollout_record",  # migration 20261230215100_merge_request_one_rollout_record
         "task_combination_program",  # migration 20261231053644_task_agent_program
+        "wg_merge_constraints_state_event",  # migration 20261231214800_merge_constraints_state
+        "wg_merge_constraints_state_kept",
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

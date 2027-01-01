@@ -1,4 +1,4 @@
-"""U-HUB-models (timing, rule E-87, ADR-1191 section 6): the calls ADR-1882 changes answer within 100 ms each at a
+"""U-HUB-models (timing, rule E-87, ADR-1191 section 6): the calls ADR-1882 changes answer within the maximum each at a
 volume like production's.
 
 The changed calls: the registration of a `subagent.request` (H4b with `review_child.decide`, the child's placement on a
@@ -35,7 +35,7 @@ import pytest
 
 from agent_hub.agents.combinations import LOG_PROVIDERS
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.loki import service as loki_service
 from agent_hub.models import access
 from agent_hub.notifications import signals as notifications
@@ -67,8 +67,8 @@ HUB_LINE = re.compile(
     r" statements=(\d+) db_ms=([0-9.]+)"
 )
 """The hub's line of one request of the device state (`agent_hub.http.timing.RequestClock`)."""
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 CHILDREN = 20_000
 LOG_QUERIES = 50_000
@@ -214,7 +214,7 @@ def test_the_outside_check_of_a_log_query_scans_no_session_and_no_combination(
 
 @pytest.mark.timing
 @pytest.mark.usefixtures("estate")
-def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
+def test_the_calls_of_a_review_child_answer_within_the_maximum_at_production_volume(
     keys: Keys,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,

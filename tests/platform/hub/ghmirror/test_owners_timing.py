@@ -1,5 +1,5 @@
 """U-HUB-ghmirror (timing, ADR-1191): every statement of the owner mapping (ADR-2032 S3b, `agent_hub.ghmirror.owners`)
-stays within 100 ms on each single call, on a real PostgreSQL, with `MAPPINGS` rows of `hub.gh_owner_map` of which
+stays within the maximum on each single call, on a real PostgreSQL, with `MAPPINGS` rows of `hub.gh_owner_map` of which
 every `OPEN_EVERY`th is open - far more GitHub owners than the platform's organizations will ever map. Each statement
 reads its row by the partial unique index `gh_owner_map_open` or by the primary key (asserted from its plan). Each
 call of `CONFIRM` and `END`, the untimed first one as well, takes an open row of its own and updates exactly that row,
@@ -19,11 +19,12 @@ import psycopg
 import pytest
 
 from agent_hub.ghmirror import owners
+from agent_hub.http import maximum
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.ghmirror.test_timing import _uses
 from tests.platform.hub.quiet import quiet
 
-BOUND = 0.100
+BOUND = maximum.DEFAULT_SECONDS
 CALLS = 20
 MAPPINGS = 100_000
 OPEN_EVERY = 10
@@ -99,7 +100,7 @@ def test_every_statement_of_the_owner_mapping_reads_its_row_by_its_index(
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_owner_mapping_stays_within_100_ms(
+def test_every_statement_of_the_owner_mapping_stays_within_the_maximum(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     _seed(owner, MAPPINGS)

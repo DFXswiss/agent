@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/o/{org}/costs/people` | anon | plain | open, section 5 |
+| GET | `/o/{org}/costs/people` | anon | plain | not measured |

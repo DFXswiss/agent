@@ -1,5 +1,5 @@
 """U-HUB-subscriptions (timing, rule E-87, ADR-1191 sections 2 and 6): the routes of a person's subscriptions answer
-within 100 ms for every single call while both agent programs are full (ADR-1882 as amended on 2026-12-27: the same
+within the maximum for every single call while both agent programs are full (ADR-1882 as amended on 2026-12-27: the same
 limit, use and account check for both): an admin holds the primary record and `FURTHER` further ones of each program
 (`agent_hub.credentials.records.MAX_SUBSCRIPTIONS` with the primary one), each released for the organization, with a
 reading, a need of a login, the naming of its account and `ENDED` ended limits.
@@ -226,7 +226,7 @@ def _moves(studio: Studio, routes: Routes, kind: str, ids: list[str]) -> None:
         assert studio.rows(kept, record_id) == [(admin.id, False)]
 
 
-def test_the_routes_answer_within_100_ms_while_a_person_holds_both_programs_full(
+def test_the_routes_answer_within_the_maximum_while_a_person_holds_both_programs_full(
     desk: Any, owner: Any, migrated_db: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert FURTHER + 1 == MAX_SUBSCRIPTIONS

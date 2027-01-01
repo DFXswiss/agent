@@ -297,8 +297,8 @@ def _signed_epoch(header_text: str, ct: bytes, sig: bytes, key: bytes, *, check:
     """The epoch the header of a stored record names when its signature verifies under `key`, else None (step 3 of
     the module docstring). Kept by the digest of the exact stored bytes and the key (`_signed_digest`, the last
     `SIGNED_KEPT` checks): the check of the same bytes under the same key always gives the same answer, while the
-    list, the figures and the hours of every page load ask it for every record again (owner rule 2026-12-12: the page
-    loads within 100 ms). Which key is the author's and which epochs count are read from the database at every
+    list, the figures and the hours of every page load ask it for every record again (rule E-87: the page
+    loads within its maximum). Which key is the author's and which epochs count are read from the database at every
     verdict, so a changed key or a removed epoch takes effect at once. With `check` off a missing check is not made:
     the answer is `_NOT_MADE`."""
     found = _signed_digest(header_text, ct, sig, key)
@@ -554,7 +554,7 @@ def of_records(
     written between the two reads is judged as it is stored now."""
     pairs = list(records)
     asked = [record for record, _owner in pairs]
-    # every record in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
+    # every record in one read (rule E-87: the page loads within its maximum, also with hundreds of them)
     rows = connection.execute(_DIGESTS, (asked, sorted(kinds))).fetchall() if asked else []
     stored = {row[0]: row for row in rows}
     owners: dict[UUID, list[Any]] = {}

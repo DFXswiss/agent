@@ -1470,6 +1470,8 @@ machine-id at first boot (cloud-init new instance-id).
   When that start fails and no call waits for it, or the session does not get the answer of the call that did, the next call within 120 s hears why, once, before the VM is started anew.
   Both kept failures outlast a restart of the runner in `runner.workvm_unheard` (migration `20261231221100_workvm_unheard`), with the time of the failure, so the 120 s go on over the restart.
   A failure leaves the table before it is told, so a restart does not tell it again, and what drops it in memory drops it there as well: a VM whose volume opened or that started again since is not refused (`manager.UnheardStore`).
+  The first read after a restart removes those of a VM that is `deleted`, because its row stays and the cascade does not reach them.
+  It takes none of a VM deleted while it runs either, and the store drops those right after it (`UnheardStore.remove`).
   When the store does not answer within 0.5 s, the call goes on without it, the log says `unheard_store_failed`, and the next change or call tries again.
   `workvm.request` waits for a stopped VM to its end, on every device, and opens the task volume before it answers; one that does not open ends the request with the message of section 12.2d, and the VM stays with its files.
   `workvm_output` and `workvm_kill` of a job whose VM ended there answer `not_found` and say that its end is not known.

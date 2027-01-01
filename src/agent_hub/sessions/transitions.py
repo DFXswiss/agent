@@ -10,7 +10,8 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
 3. checks the state machine (`agent_hub.sessions.derive.step`; for the runner's full current state after a refused
    transition, `resync`, `derive.resync_step`, HOT-44): the current state again is no change (`Applied.changed`
    False), a refused step raises `TransitionRefused` with the hub's and the reported state (`400 request_invalid`: the
-   outbox acknowledges such an item as `rejected` and names the hub's state in its result);
+   outbox acknowledges such an item as `rejected` and names the hub's state in its result) - except the step of a start
+   the hub took before, ahead of the device's outbox, which changes nothing (`taken`, ADR-048);
 4. appends `session_transition` (`at` = device clock, `received_at` = hub clock, `reported_by`), updates the session
    (`state`, `state_reason` - the reported reason, except that an `idle`, a `suspended` or a `resuming` reported
    without one keeps the stop by the model provider that still holds the session, `_STOP_HELD`, ADR-4581: through a
@@ -82,7 +83,17 @@ from agent_hub.contexts import start_failures
 from agent_hub.errors import HubError
 from agent_hub.models.families import FAMILIES
 from agent_hub.scheduler import delivery, load
-from agent_hub.sessions import child_retry, failover, model_kinds, model_retry, prompts, recovery, retry, rows
+from agent_hub.sessions import (
+    child_retry,
+    child_wait,
+    failover,
+    model_kinds,
+    model_retry,
+    prompts,
+    recovery,
+    retry,
+    rows,
+)
 from agent_hub.sessions.derive import (
     ALLOWED,
     CLOSED,
@@ -90,9 +101,11 @@ from agent_hub.sessions.derive import (
     FINAL,
     IDLE,
     MODEL_STOP_REASONS,
+    MODEL_STOPS,
     REFUSED,
     RESUMING,
     SAME,
+    STARTUP,
     STATES,
     STOPPED,
     SUSPENDED,
@@ -147,6 +160,10 @@ MODEL_QUOTA = "model_quota_exhausted"
 RESTED_SIGNAL = "session.rested"
 """The signal (`agent_hub.signals`, after the commit) that the turn of a session of the task `task_id` ended, or the
 session did; once per task of a call (`record_all`)."""
+LOGIN_REFUSED_SIGNAL = "session.login_refused"
+"""The signal that the model provider refused the sign-in of the session `session_id`, whose turn ended with it
+(ADR-4686; `agent_hub.sessions.model_wake.on_refused`)."""
+LOGIN_REFUSED = MODEL_STOPS["authentication_failed"]
 NO_WAIT: tuple[datetime | None, bool] = (None, False)
 Details = dict[str, str | None]
 """What a transition reports of the program, access and model of its session: a name left out is unchanged, None clears
@@ -161,11 +178,12 @@ _FAMILY_OF = (
 )
 """SQL: the family of the reported model access (`k.model_access`), NULL when none is reported."""
 _STORE_ALL = (
-    "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by, ready_since)"
+    "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by, ahead,"
+    " ready_since)"
     " SELECT k.id, (SELECT COALESCE(MAX(t.seq), 0) + 1 FROM hub.session_transition t WHERE t.session_id = k.id),"
-    " k.state, k.reason, k.at, k.received_at, k.reported_by, {ready} FROM unnest(%b::uuid[], %b::text[], %b::text[],"
-    " %b::timestamptz[], %b::timestamptz[], %b::uuid[]) WITH ORDINALITY AS k(id, state, reason, at, received_at,"
-    " reported_by, n) JOIN hub.session s ON s.id = k.id ORDER BY k.n"
+    " k.state, k.reason, k.at, k.received_at, k.reported_by, k.ahead, {ready} FROM unnest(%b::uuid[], %b::text[],"
+    " %b::text[], %b::timestamptz[], %b::timestamptz[], %b::uuid[], %b::boolean[]) WITH ORDINALITY AS k(id, state,"
+    " reason, at, received_at, reported_by, ahead, n) JOIN hub.session s ON s.id = k.id ORDER BY k.n"
 )
 """The transitions of several sessions (each once) in one statement, each after the session's newest. Before the session
 rows change (`_UPDATE_ALL`): `{ready}` reads them (`agent_hub.scheduler.delivery.READY_SINCE_SQL`)."""
@@ -204,7 +222,9 @@ _UPDATE_ALL = (
     " ELSE s.bound_model_id END,"
     f" wait_until = CASE WHEN k.sets THEN k.wait_until WHEN {_CLEARS} THEN NULL ELSE s.wait_until END,"
     f" dfx_choice = CASE WHEN k.sets THEN k.dfx_choice WHEN {_CLEARS} THEN false ELSE s.dfx_choice END,"
-    f" wait_at = CASE WHEN k.sets OR {_CLEARS} THEN k.at ELSE s.wait_at END"
+    f" wait_at = CASE WHEN k.sets OR {_CLEARS} THEN k.at ELSE s.wait_at END,"
+    # a turn that began ends the announced continuation of the refused one, the runner's and the hub's (ADR-4686)
+    " retry_wait_until = CASE WHEN k.state = 'working' THEN NULL ELSE s.retry_wait_until END"
     " FROM unnest(%b::uuid[], %b::text[], %b::text[], %b::timestamptz[], %b::text[], %b::text[], %b::text[],"
     " %b::boolean[], %b::timestamptz[], %b::boolean[], %b::boolean[], %b::timestamptz[], %b::boolean[],"
     " %b::boolean[]) AS k(id, state, reason, received_at, agent_version, model_access, model_id, sets, wait_until,"
@@ -229,6 +249,8 @@ class Step:
     received_at: datetime
     details: Details | None = None
     wait: tuple[datetime | None, bool] = NO_WAIT
+    ahead: bool = False
+    """The step of a start that came before older reports of its device (`agent_hub.outbox.ahead`)."""
 
 
 class TransitionRefused(HubError):
@@ -253,11 +275,29 @@ class SessionRow:
 
 @dataclass
 class Applied:
-    """The outcome of `apply`: whether the state changed and the effects to send after the commit."""
+    """The outcome of `apply`: whether the state changed and the effects to send after the commit. `taken`: it did not,
+    because the hub took this very step before (`taken`)."""
 
     changed: bool
     state: str
     effects: Effects = field(default_factory=Effects)
+    taken: bool = False
+
+
+TAKEN = (
+    "SELECT 1 FROM hub.session_transition t WHERE t.session_id = %s AND t.state = %s AND t.at = %s"
+    " AND t.reported_by = %s LIMIT 1"
+)
+
+
+def taken(connection: Connection, session: SessionRow, state: str, at: datetime, reported_by: UUID | str) -> bool:
+    """Whether the hub stored this very step of the start of a locked session before: the steps of a start come ahead
+    of the device's outbox and once more with it (`agent_hub.outbox.ahead`), and the session may have gone on since.
+    The same step is one of the same device with the same state and the same device time; the session's transitions are
+    read by their primary key, and only for a step the state machine refuses."""
+    return (
+        state in STARTUP and connection.execute(TAKEN, (session.id, state, at, str(reported_by))).fetchone() is not None
+    )
 
 
 def lock_session(connection: Connection, session_id: UUID | str) -> SessionRow | None:
@@ -306,13 +346,14 @@ def record(
     derive: bool = True,
     wait: tuple[datetime | None, bool] = NO_WAIT,
     audits: list[AuditRow] | None = None,
+    ahead: bool = False,
 ) -> None:
     """Store one allowed transition of a locked session of a locked task (module docstring, step 4-5); `derive` False
     leaves the task derivation to the caller, `audits` takes its audit row instead of appending it (`record_all` of
-    the one step)."""
+    the one step); `ahead`: `Step.ahead`."""
     record_all(
         connection,
-        [Step(task, session, state, reason, at, received_at, details, wait)],
+        [Step(task, session, state, reason, at, received_at, details, wait, ahead)],
         actor=actor,
         effects=effects,
         derive=derive,
@@ -355,6 +396,7 @@ def record_all(
             [each.at for each in steps],
             [each.received_at for each in steps],
             [actor.id if actor.kind == "device" else None for _each in steps],
+            [each.ahead for each in steps],
         ),
     )
     updated = connection.execute(
@@ -424,12 +466,18 @@ def _rested(steps: Sequence[Step], effects: Effects) -> None:
     """Signal each task once of whose sessions a turn or the session itself ended (`RESTED_SIGNAL`)."""
     for task_id in dict.fromkeys(each.task.id for each in steps if each.state in (IDLE, SUSPENDED, *FINAL)):
         effects.signal(RESTED_SIGNAL, task_id=task_id)
+    for each in steps:
+        if each.state == IDLE and each.reason == LOGIN_REFUSED:
+            effects.signal(LOGIN_REFUSED_SIGNAL, session_id=each.session.id)
 
 
 def _after(connection: Connection, entry: Step, *, ending: bool, effects: Effects) -> None:
     """What one stored transition needs beyond its rows (`record_all`): the orchestrator of a session that ends or is
-    suspended, the restore of a session back from a pause, the children of a session that ends on other devices."""
+    suspended, the restore of a session back from a pause, the children of a session that ends on other devices, the
+    parent's device of a child whose turn the model provider refused."""
     session, received_at = entry.session, entry.received_at
+    if entry.state == IDLE and entry.reason in MODEL_STOP_REASONS:
+        child_wait.tell_parent(connection, session.id, effects)  # ADR-4686: its parent reads what it waits for
     if ending or (entry.state == SUSPENDED and not hosted.keeps_on_suspend(connection, session.id)):
         # a suspended VM holds no orchestrator keys either: the place is never held by a dead agent (ADR-082 §9.9);
         # the hosted orchestrator keeps its keys across a pause (ADR-320 section 4), and its main session that ended by
@@ -520,6 +568,7 @@ def apply(
     after_turn: rebalance.AfterTurn | None = None,
     move_plan: room.Plan | None = None,
     clock: Clock | None = None,
+    ahead: bool = False,
 ) -> Applied:
     """Apply a reported transition in the caller's transaction (module docstring).
 
@@ -537,7 +586,7 @@ def apply(
     room of the task of a session a move released, computed by the outbox handler before the locks
     (`prompts.move_plan`), with which the end's carry-over places the next session (`prompts.moved_to`). `clock`: the
     hub's, read under the locks for what follows a failure for want of a model access: which devices are online then
-    decides which access serves the next attempt. Without it that is judged at `received_at`.
+    decides which access serves the next attempt. Without it that is judged at `received_at`. `ahead`: `Step.ahead`.
     """
     if state not in STATES:
         raise HubError("request_invalid")
@@ -557,6 +606,8 @@ def apply(
     details = _details(agent_version, model_access, model_id, resets)
     result = (resync_step if resync else step)(session.state, state)
     if result == REFUSED:
+        if reported_by is not None and taken(connection, session, state, at, reported_by):
+            return Applied(changed=False, state=session.state, taken=True)
         raise TransitionRefused(session.state, state)
     actor = Actor("device", UUID(str(reported_by))) if reported_by is not None else Actor("hub")
     if result == SAME:
@@ -590,6 +641,7 @@ def apply(
         details=details,
         derive=attempt is None and not lost and plan is None and child is None,
         wait=wait,
+        ahead=ahead,
     )
     if attempt is not None:
         retry.start(connection, task, attempt, applied.effects, attempt_reason)

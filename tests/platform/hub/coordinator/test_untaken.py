@@ -891,8 +891,9 @@ def test_a_fix_never_reported_replaces_its_session_beside_work_on_another_pull_r
 
     given = order(now)
     assert (given["kind"], given["delivered_at"]) == (machine.FIX_CHECKS, None)
-    assert order(now + timedelta(minutes=16))["told"] == 1
-    order(now + ABLE)
+    first = order(now + timedelta(minutes=16))
+    assert (first["overdue"], first.get("told", 0)) == (True, 0)  # told as overdue; `told` counts the times after it
+    assert order(now + ABLE)["told"] == 1
     assert _main_sessions(ops, task) == [(session, "idle", None)]
     late = order(now + HOUR)
     old, new = _main_sessions(ops, task)
@@ -1074,7 +1075,7 @@ def test_a_hand_back_no_session_takes_is_told_again_and_replaces_the_session(
 
 
 @pytest.mark.timing
-def test_the_pass_that_replaces_a_session_stays_below_100_ms(
+def test_the_pass_that_replaces_a_session_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The whole decision with the end of the old session, the placement and the start (`store.step`), in every one of

@@ -1,7 +1,7 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6): the next attempt of a refused reviewer judges an
-organization's 201 records of the second program again (`agent_hub.sessions.child_retry`) and answers within 100 ms for
-every single call: in the device's report of the refusal, and in the sweep for each of `WAITING` waiting attempts, on
-the organization's records and the volume of `test_org_program_records_timing` (its fixture `free`). Split from that
+organization's 201 records of the second program again (`agent_hub.sessions.child_retry`) and answers within the maximum
+for every single call: in the device's report of the refusal, and in the sweep for each of `WAITING` waiting attempts,
+on the organization's records and the volume of `test_org_program_records_timing` (its fixture `free`). Split from that
 file so each file fits a run of its own. Every
 statement the hub runs over the bound fails the test by itself (`tests/platform/hub/statement_budget.py`). Marked
 `timing`: it runs only in a measuring run."""
@@ -87,7 +87,7 @@ def _attempts(keys: Keys, children: list[str]) -> list[tuple[str, str | None, st
     ]
 
 
-def test_the_next_attempts_of_refused_reviewers_over_201_program_records_answer_within_100_ms(
+def test_the_next_attempts_of_refused_reviewers_over_201_program_records_answer_within_the_maximum(
     keys: Keys, free: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The device's report that it refused a reviewer (`child_retry.planned` judges the 201 records again): its attempt
