@@ -15,6 +15,7 @@ from agent_hub.attention.derive import Attention, Inputs, Operation
 from agent_hub.orchestration.events import kind_of
 from agent_hub.sessions.derive import MODEL_STOP_REASONS
 from agent_hub.sessions.transitions import SESSION_FAILURE_REASONS
+from agent_hub.tasks.pending import FILES_UNKNOWN, FILES_UNSAVED, PULL_MISSING, TERMINAL_OPEN
 from tests.platform.contracts.harness import CONTRACTS
 
 MAIN = uuid.UUID(int=1)
@@ -655,6 +656,42 @@ def test_a_subagent_that_stands_still_without_an_access_is_a_wait_with_its_cause
     assert derive.derive(_inputs("working", main_state="working", main_working=True, instruction_until=until)) == (
         Attention("working", "working")
     )
+
+
+def test_a_turn_that_stopped_early_or_that_nobody_checked_is_no_plain_idle() -> None:
+    """ADR-4681 section 7: only a task that rests carries the reasons, what its pull requests lack comes first, and an
+    ended session leaves nothing unchecked."""
+    early = Attention("blocked", "ended_early", "session", MAIN)
+    assert derive.derive(_inputs("idle", main_state="idle", ended_early=True)) == early
+    assert derive.derive(_inputs("idle", main_state="idle", ended_early=True, end_unchecked=True)) == early
+    unchecked = Attention("blocked", "end_unchecked", "session", MAIN)
+    assert derive.derive(_inputs("idle", main_state="idle", end_unchecked=True)) == unchecked
+    assert derive.derive(_inputs("idle", main_state="stopped", end_unchecked=True)) == Attention("done", "idle")
+    for field in ("ended_early", "end_unchecked"):
+        lacking = _inputs("idle", main_state="idle", pull="pull_review_missing", **{field: True})
+        assert derive.derive(lacking) == Attention("done", "pull_review_missing")
+        assert derive.derive(_inputs("working", main_state="working", **{field: True})).category == "working"
+        assert derive.derive(_inputs("closed", **{field: True})) == Attention("done", "closed")
+    unread = _inputs("idle", main_state="idle", result_unread=True, unsaved="files_unknown")
+    assert derive.derive(unread) == Attention("blocked", "result_unread", "session", MAIN)
+    for word in derive.UNSAVED:
+        # its files stay on the device after the session ended as well
+        for state in ("idle", "stopped"):
+            found = derive.derive(_inputs("idle", main_state=state, unsaved=word))
+            assert found == Attention("blocked", word, "session", MAIN)
+        assert derive.derive(_inputs("closed", unsaved=word)) == Attention("done", "closed")
+    assert set(derive.UNSAVED) == {PULL_MISSING, TERMINAL_OPEN, FILES_UNSAVED, FILES_UNKNOWN}
+    assert derive.situation_of(*derive.ENDED_EARLY) == derive.SITUATION_STUCK
+    assert derive.agent_state(*derive.ENDED_EARLY) == "failed"
+
+
+def test_an_end_nobody_proved_never_counts_as_a_result() -> None:
+    assert len(derive.UNPROVEN) == 6
+    for reason in derive.UNPROVEN:
+        assert derive.agent_state("blocked", reason) == "unknown"
+        assert derive.situation_of("blocked", reason) == derive.SITUATION_STUCK
+        assert derive.work_state_of("blocked", reason) == derive.WORK_NO_AGENT
+        assert derive.next_action("blocked", reason) is None
 
 
 def test_a_wake_the_hub_gave_up_is_shown_while_the_task_rests() -> None:

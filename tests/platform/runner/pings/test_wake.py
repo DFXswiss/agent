@@ -22,7 +22,7 @@ from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
 from agent_runner.errors import RunnerError
 from agent_runner.modes import drivers, state
-from agent_runner.pings import note, op_finished, subagent_finished, wake
+from agent_runner.pings import note, op_finished, same_end, subagent_finished, wake
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.prompts import speaker
 from agent_runner.prompts import wake as prompts_wake
@@ -541,6 +541,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
     for module in (subagent_finished, op_finished):
         monkeypatch.setattr(module, "send_ping", send_ping)
     monkeypatch.setattr(wake, "expect", expect)
+    monkeypatch.setattr(same_end, "pinger_for", lambda _context: None)  # its own suite: `test_same_end.py`
     return found
 
 

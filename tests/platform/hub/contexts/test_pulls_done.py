@@ -61,7 +61,7 @@ def working(checkpoints: Checkpoints, task: str, session: str) -> None:
 
 def candidates(checkpoints: Checkpoints) -> list[UUID]:
     with transaction(checkpoints.outbox.hub.pool) as connection:
-        return completion.pulls_ended(connection)
+        return completion.pulls_ended(connection, checkpoints.outbox.hub.clock())
 
 
 def closed_by_system(checkpoints: Checkpoints, task: str) -> bool:
@@ -303,12 +303,7 @@ def test_the_reconciliation_reads_the_transitions_of_its_candidates_alone(
     scene = checkpoints.scene
     for step in DONE_TASKS.split(";\n"):
         owner.execute(step, {"org": scene.org, "wg": scene.wg, "person": scene.writer.id})
-    parameters = {
-        "final": list(completion.FINAL_OUTCOMES),
-        "running": list(completion.RUNNING),
-        "calm": list(completion.NO_AGENT),
-        "limit": completion.RECONCILE_MAX,
-    }
+    parameters = completion.ended_params(checkpoints.outbox.hub.clock())
     for statement in (completion._ENDED_TODOS, completion._ENDED):
         row = owner.execute("EXPLAIN (FORMAT JSON) " + statement, parameters).fetchone()
         assert row is not None

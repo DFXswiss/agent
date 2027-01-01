@@ -13,7 +13,7 @@ from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.attention.support import Situation, attention_frames
-from tests.platform.hub.held_lock import brief, held
+from tests.platform.hub.held_lock import brief, held, passes_until, queued
 
 
 def test_the_job_is_discovered() -> None:
@@ -156,6 +156,28 @@ def test_a_held_audit_lock_neither_holds_the_recheck_nor_loses_its_work(
     jobs.recheck(context)
     assert situation.kind(waiting) == ("needs_decision", "device_missing")
     assert [data["task_id"] for _, data in attention_frames(published)] == [waiting]
+    assert jobs.RECORDS.left() == {}
+
+
+def test_the_recheck_derives_every_record_while_writers_queue_for_the_audit_lock(
+    situation: Situation, published: MemoryPublisher
+) -> None:
+    """ADR-4716 section 7: the audit lock is never free and several writers wait for it; every record that changes is
+    derived all the same, and each change is announced once."""
+    wg, owner = situation.desk.wg, situation.scene.writer.id
+    waiting = [situation.insert_task(wg, owner, state="scheduling") for _ in range(3)]
+    context = situation.hub.app.state.hub
+    jobs.backfill(context)
+    situation.desk.execute("UPDATE hub.wg_device SET unassigned_seq = 1 WHERE wg_id = %s", wg)
+    published.clear()
+
+    def derived() -> bool:
+        return all(situation.kind(task) == ("needs_decision", "device_missing") for task in waiting)
+
+    with queued(context.config.database):
+        passes_until(derived, lambda: jobs.recheck(context))
+    jobs.recheck(context)
+    assert sorted(data["task_id"] for _, data in attention_frames(published)) == sorted(waiting)
     assert jobs.RECORDS.left() == {}
 
 

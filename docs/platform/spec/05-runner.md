@@ -2124,6 +2124,9 @@ A conversation that then holds no complete turn (no `user` and no
 `assistant` record) is `409 state_conflict`: there is nothing to save yet (KOR-33 E2E: the `Stop` hook reports
 `idle` before Claude Code has written the turn; such checkpoints held only a few hundred bytes and their restore
 failed the agent's start).
+An export with `trees` that is refused for its conversation (`409 state_conflict`, or `413 size_exceeded` over the
+transcript limit) counts the workspace all the same and names it as `detail.cause`: `workspace_clean` when git holds
+every file or there is none, else `workspace_unsaved`; none when it could not be counted (ADR-4681 section 8).
 
 ### 4.5 Sandbox self-test
 
@@ -2816,6 +2819,12 @@ A combined `runtime` item such a hub refused for its `ticks` goes once more too,
   `vm/extensions.py`, bounded to 120 s; a stopped VM with due checkpoints is restarted instead of replaced by a newer
   golden).
   A due checkpoint of a VM that exists but does not run stays due until the VM runs or is deleted.
+- After the checkpoint of a turn's end the runner reports the session at rest: outbox audit `session.rest {workspace: "git"|"git_unsaved"|"unknown", terminal}` (`contexts/rest.py`, ADR-4681 section 8).
+  It sends it once per rest and again when an answer changes, and an attached terminal at once.
+  When a terminal left, a new checkpoint is due before the next report.
+  `workspace` is the newest answer of this rest (`context_session.workspace_state`), also from an export refused for its conversation (section 4.4); a later request without an answer takes none away.
+  A request that was `dropped` without an answer is made again an hour later while the VM exists (`store.mark_unanswered`).
+  Only a hub with `contexts.api` 3 gets it.
 - The daemon task `contexts` runs two loops: exports (up to four at a time, one per session, coalesced) and uploads.
   Every mark of a request numbers it (`runner.context_session.due_seq`).
   A take reads the request again under the session's lock right before the export (`store.current`; one taken or
@@ -3488,8 +3497,12 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   This wake
   needs nothing of the hub.
   The hub lists the same end in `pings` as well, with the ID of the runner's own ping, so the device stores and wakes once; for a session that ended, or a step the hub ended itself, that listed ping is the only one (ADR-4685).
+  The end of a subagent's turn nobody told the hub lists under an ID of its own, since it cannot read the instruction the runner's ID comes from.
+  When the device knows that instruction, the listed end takes the runner's own ping (`pings/same_end.py`, `runner.ping.hub_id`), which may wake the session again for an hour; both IDs are acknowledged with the delivery, at once when the session saw the ping before.
+  When the hub's ping was stored first, after the end of that turn, the device makes no second one.
 - Delivery journaled (`ping.delivered`) and audited (`ping.delivered`) for every ping; for a hub ping the audit also
   marks the hub `session_ping` row delivered; a ping only the runner made has no hub row (KOR-07).
+  The accepted wake prompt of a ping delivers that ping as well, `via` `hook` (`pings/session_state.py`, ADR-4685): the guest reports only a ping it holds, and after a move or a resume it may not hold this one.
   Never via `Stop` (a `Stop` hook answer with context would force the session to continue).
 
 ## 10. Model access (ADR-010, ADR-025, ADR-081)
@@ -5905,11 +5918,12 @@ Pipeline for every `request_operation`:
    executor.
    Only a `404` of `GET /repos/{r}/installation` says so (`app.AppTokens.located`): when GitHub refuses the mint for the repository, or no longer knows the installation the record names, the runner asks there first.
    The one exception is `github.release_review`, which reads nothing at GitHub (`ops.write_client`): a refused mint is its `review_not_connected`.
+   It asks there as well when GitHub answers a read of the repository itself `404` although it minted the token for it (`ops.app_client`), and drops both tokens: an installation GitHub still names makes that `404` a failure of the moment.
    Another installation GitHub names is used; an installation it names but mints no token for, and a lookup that fails for the moment, are failures of the moment (`upstream_error`, held as `github_unavailable` in a pre-check).
    **A renamed repository.**
-   GitHub answers a former name with a redirect (`301`, a write `307`), which the runner does not follow, since the workgroup's list and the hub's rules go by the name.
+   When GitHub answers a request for a repository with a permanent or method-keeping redirect (`301`, `307` or `308`, `client.MOVED`), the runner takes the name for a former one and does not follow the redirect, since the workgroup's list and the hub's rules go by the name.
    With every kind of connection the operation is refused at once with `repo_not_accessible` and the request to use the current name (`reach.renamed`): without a next step for a person and never held.
-   A redirect of a request for one issue, branch or commit (which a branch may name) does not count (`client.moved_repo`): GitHub also redirects a transferred issue and a renamed branch, so that stays an ordinary failure.
+   A redirect of a request for one issue, branch or commit (which a branch may name) does not count (`client.moved_repo`): it may concern a transferred issue or a renamed branch alone, so that stays an ordinary failure.
    The account check of ADR-078 section 4 is `GET /app` with the JWT naming the record's `app_id`, once per record
    version.
    An App record counts as a signer (FIX-03): `keyed` lists it, `may_write` is its installation's

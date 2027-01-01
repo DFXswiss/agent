@@ -1,4 +1,0 @@
-9327372e,2026-12-29T17:08:26.363Z,2.0,,GET /v1/device/state
-9327372e,2026-12-29T17:10:19.367Z,10.2,,POST /v1/device/work-placements/cancel
-9327372e,2026-12-29T17:09:23.019Z,3.1,,POST /v1/device/work-placements/report
-9327372e,2026-12-29T17:27:10.497Z,4.0,,POST /v1/device/work-start

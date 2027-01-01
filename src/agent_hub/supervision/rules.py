@@ -53,7 +53,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from agent_hub.attention.derive import PULL_LACKS
+from agent_hub.attention.derive import PULL_LACKS, RESTING
 
 GRACE = timedelta(seconds=120)
 """How long the hub waits after a turn ended before it decides: the review comment a session posts at the end of its
@@ -70,13 +70,14 @@ TURN_ENDED = ("idle", "suspended")
 QUIET = frozenset(
     {
         ("needs_decision", "merge"),
-        ("done", "idle"),
         *(("done", reason) for reason in PULL_LACKS),
         ("blocked", "pulls_unfinished"),
         # ADR-4581: a turn the model provider refused and nothing continues; before that reason existed the record
         # was `done/idle` or what a pull request lacks, and the supervision woke the task as it does now
         ("needs_decision", "model_refused"),
         ("blocked", "model_refused"),  # stored before ADR-4686
+        # ADR-4681: each of them was `done/idle` before, and a wake is what such a task needs
+        *RESTING,
         # ADR-1517 section 10: the device takes no notice of the guard; before that reason existed the record was
         # `done/idle` or what a pull request lacks, and the supervision decides the task as it did then
         ("blocked", "pulls_unheard"),
@@ -151,11 +152,29 @@ class Facts:
 
 
 @dataclass(frozen=True)
+class Todo:
+    """An open to-do of a task whose pull requests all ended (`agent_hub.supervision.todos`), by its row."""
+
+    todo_id: UUID
+
+    def json(self) -> dict[str, Any]:
+        """The entry of a row's `heads`: the to-do by its row. The member `todo` is what tells the rows of the to-dos
+        from those of the pull requests (`agent_hub.supervision.store`)."""
+        return {"todo": str(self.todo_id)}
+
+
+OF_TODOS = "COALESCE(({row}.heads -> 0) ? 'todo', false)"
+"""SQL: the row `row` of `hub.task_supervision` is one of the task's open to-dos (`Todo.json`), decided by
+`agent_hub.supervision.todos` alone; every other row is one of its pull requests (`agent_hub.supervision.store`). Each
+kind has a newest row of its own: a reader that takes the newest row of either lets one kind hide the other."""
+
+
+@dataclass(frozen=True)
 class Case:
-    """Unfinished pull requests of a task, by their key (`key_of`)."""
+    """Unfinished pull requests of a task, by their key (`key_of`), or its open to-dos (`Todo`)."""
 
     key: str
-    pulls: tuple[Pull, ...]
+    pulls: tuple[Pull, ...] | tuple[Todo, ...]
 
 
 @dataclass(frozen=True)
@@ -212,7 +231,13 @@ def case(facts: Facts, now: datetime) -> Case | str:
 
 def decide(facts: Facts, rows: Sequence[Row], now: datetime) -> Decision | None:
     """The row to append for the task, None for none (module docstring). `rows` are the task's rows, oldest first."""
-    found = case(facts, now)
+    return decided(case(facts, now), facts, rows, now)
+
+
+def decided(found: Case | str, facts: Facts, rows: Sequence[Row], now: datetime) -> Decision | None:
+    """`decide` of what the caller found (`RESOLVED`, `WAIT` or a `Case`): the one count of wakes, escalations and
+    ends, for the pull requests here and for a task's open to-dos (`agent_hub.supervision.todos`), each with the rows
+    of its own kind."""
     held = newest(rows)
     if found == RESOLVED:
         # an escalation is cleared, a wake ended; nothing else is open

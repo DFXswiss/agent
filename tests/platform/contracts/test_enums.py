@@ -192,6 +192,8 @@ SPEC_OUTBOX_AUDIT = (
     " session.context_fact"  # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md)
     " session.target_moved"  # ADR-1316 P9b decision D-5 (contracts/changes/ADR-1316-P9b.md)
     " session.stopped_early"  # #2194, the early-stop check (contracts/changes/EARLY-STOP.md)
+    " session.turn_checked"  # ADR-4681 section 7 (contracts/changes/ADR-4681-session-rest.md)
+    " session.rest"  # ADR-4681 section 8 (contracts/changes/ADR-4681-session-rest.md)
     " vault.ssh"  # ADR-904 stage S1d (contracts/changes/ADR-904.md)
     " vault.telegram"  # ADR-904 stage S2b (contracts/changes/ADR-904.md)
     " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
@@ -458,7 +460,9 @@ SPEC_ATTENTION = {
         " pulls_unfinished"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
         " wake_undelivered wake_pending wake_unknown"  # ADR-4685 (contracts/changes/STEP-WAKE.md)
         " pulls_unheard"  # ADR-1517 section 10 (contracts/changes/ADR-1517.md)
-        " model_retry",  # ADR-4686: a wait is no work (before: working; contracts/changes/ADR-4686.md)
+        " model_retry"  # ADR-4686: a wait is no work (before: working; contracts/changes/ADR-4686.md)
+        " ended_early end_unchecked"  # ADR-4681 section 7 (contracts/changes/ADR-4681-delivered-tasks.md)
+        " result_unread pull_missing terminal_open files_unsaved files_unknown",  # ADR-4681 sections 2 and 8
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait"),  # HOT-52
     "done": (
@@ -726,6 +730,9 @@ EARLY_STOP_AUDIT = "session.early_stop session.stopped_early"
 ADR4686_AUDIT = "session.model_wake"
 """The hub planned, a device delivered or the hub gave up a continuation after a refusal of the model provider
 (contracts/changes/ADR-4686.md)."""
+ADR4681_AUDIT = "session.turn_checked session.rest"
+"""A device reported what it proved about a main session at rest (ADR-4681, contracts/changes/ADR-4681-session-rest.md):
+its guest checked the end of the turn; whether git holds its files and whether a terminal is attached."""
 ADR1517_AUDIT = "pr.unattended"
 """The guard of open pull requests ordered a notice, a start or gave up on a head, or a device reported its notice
 delivered (ADR-1517, contracts/changes/ADR-1517.md)."""
