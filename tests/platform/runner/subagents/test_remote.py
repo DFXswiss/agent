@@ -623,7 +623,8 @@ def test_an_end_after_a_failed_ping_of_the_last_turn_keeps_the_turns_id_and_wake
 def test_an_end_after_a_stored_ping_of_the_last_turn_has_a_ping_of_its_own(rig: Rig, lost: str) -> None:
     """Review 2 of #5133: the ping of the last turn is stored for the parent, which has it or gets it with the next
     flush. That the call which stored it failed afterwards, or that this daemon no longer remembers it, changes nothing
-    of that: the end with that turn's ID would be dropped as a repeat, so it has the ID of a release and wakes nobody."""
+    of that: the end with that turn's ID would be dropped as a repeat, so it has the ID of a release and wakes nobody.
+    """
 
     async def body(env: Any) -> None:
         found = await setup(env)
