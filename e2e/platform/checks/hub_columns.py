@@ -431,6 +431,9 @@ operator_newest: metrics | device_id:uuid label:operator read:flag at:time start
   fable:numbers
 subscription_overview: metrics | user_id:uuid org_ids:uuids releases:json tenths:numbers paused:codes
   lowest_free_percent:number low_runs_again_at:time zone:code day:time tokens:json tokens_prepared:flag computed_at:time
+alert_state: metrics | rule:code labels:json state:code rank:number listed:flag since:time value:number reason:code
+  evaluated_at:time stale_at:time
+alert_input: metrics | metric:code at:time labels:json value:number
 subscription_course: metrics | credential_id:uuid step:number owner_id:uuid since:time at:times general:numbers
   fable:numbers
 operator_course: metrics | device_id:uuid label:operator step:number since:time at:times read:flags general:numbers
