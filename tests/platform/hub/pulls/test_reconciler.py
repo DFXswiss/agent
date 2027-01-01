@@ -698,6 +698,94 @@ def test_a_slow_reconciliation_is_not_repeated_while_it_is_alive(slow: Slow, mar
     assert (slow.reading.reconciling, slow.two.job.dropped, slow.two.job.repeated) == ({}, {}, set())
 
 
+def test_an_older_slow_reconciliation_masks_no_abandoned_one(
+    two: Two, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Three readers: a mirror process lost the duty while its read is under way and keeps the lock of it, the new
+    holder's read is dropped for a later one of the hub's reader, and a full queue refuses that one the pull request it
+    found, so nobody will mark it. The mirror's read began before the dropped one and covers nothing: the list is read
+    again after `COVERED_SECONDS`, and once. Red before: the one lock of the repository was still held."""
+    scene, job, reading, repo = two.scene, two.job, two.scene.reader, two.scene.repo()
+    for _ in range(4):
+        two.both()
+    scene.clock.advance(56)
+    change(scene, 12, "Found by all three", event=False)
+    beside = open_pool(parse_connection_string(migrated_db.writer_url), min_size=1, max_size=2)
+    context = SimpleNamespace(**{**vars(scene.context), "pool": beside})
+    mirror = Reconciler(scene.reader.app, queue=DirtyQueue(clock=scene.now), beside=True)
+
+    def later() -> None:
+        scene.clock.advance(1)
+        reading.queue = DirtyQueue(bound=1, clock=scene.now)
+        reading.queue.enqueue(Key.pull(repo.id, 99), "comment")
+        reading.loop.run_until_complete(reading.reconcile(scene.context, repo))
+
+    def after(seconds: float) -> int:
+        scene.clock.advance(seconds)
+        reconciler.reconcile(scene.context)
+        return lists(scene, count)
+
+    try:
+        held = {(repo.id, scene.clock())}
+        mirror.loop.run_until_complete(mirror.reconcile(context, repo))
+        scene.clock.advance(1)
+        overtake(two, monkeypatch, later)
+        count = len(scene.github.queries)
+        assert after(0) == 2
+        assert (set(job.dropped), reading.under_way.held, mirror.under_way.held) == ({repo.id}, set(), held)
+        assert after(reader.COVERED_SECONDS - 1) == 2
+        assert after(1) == 3
+        assert (job.dropped, job.repeated) == ({}, set())
+        assert scene.pull(12, "title") == ("Found by all three",)
+        assert after(5) == 3
+        assert mirror.under_way.held == held
+    finally:
+        mirror.under_way.release()
+        mirror.loop.run_until_complete(mirror.loop.shutdown_default_executor())
+        beside.close()
+
+
+@pytest.mark.parametrize("completes", [True, False])
+def test_a_new_holder_waits_for_the_read_under_way_it_finds(slow: Slow, completes: bool) -> None:
+    """Another process takes the job over while the later one that covers the dropped read still works. Red before: the
+    new holder knew of neither and asked GitHub a third time at once. It asks only when that read is given up, and
+    then in the next pass."""
+    two, repo, period = slow.two, slow.repo, timedelta(seconds=60)
+    assert slow.asked(1) == 2
+    two.taken_over()
+    assert slow.asked(10) == 2
+    began = read_at(two.scene, repo)
+    assert two.job.dropped == {repo.id: reader.Dropped(began, None)}
+    assert two.job.due[repo.id] == (began + period).timestamp()
+    if completes:
+        slow.read = True
+        assert slow.asked(20) == 2
+    else:
+        slow.runs = False
+        slow.reading.reconciling.clear()
+        slow.reading.under_way.release()
+        assert slow.asked(1) == 3
+        assert slow.asked(20) == 3
+    assert (two.job.dropped, two.job.repeated) == ({}, set())
+    assert two.scene.pull(12, "title") == ("Found by the later one",)
+
+
+def test_a_new_holder_waits_for_no_read_older_than_a_period(slow: Slow) -> None:
+    """The read under way began more than a period ago, so the repository is due whatever becomes of it."""
+    assert slow.asked(1) == 2
+    slow.two.scene.clock.advance(60)
+    slow.two.taken_over()
+    assert slow.asked(1) == 3
+    assert slow.two.job.dropped == {}
+
+
+def read_at(scene: Scene, repo: store.Repo) -> datetime:
+    """When the read began whose first page the row of the repository holds."""
+    [found] = scene.one("SELECT read_at FROM hub.core_repo WHERE id = %s", repo.id)
+    assert isinstance(found, datetime)
+    return found
+
+
 def backend(slow: Slow) -> int:
     """The database's process of the session that holds the later one's locks."""
     return int(slow.reading.under_way.session.info.backend_pid)
@@ -711,7 +799,7 @@ def test_a_slow_reconciliation_that_ends_without_its_mark_is_repeated_in_the_nex
     Until then it is alive, long after `COVERED_SECONDS`; from then on the next pass asks once."""
     scene, job, reading, repo = slow.two.scene, slow.two.job, slow.reading, slow.repo
     assert slow.asked(40) == 2
-    assert (set(job.dropped), reading.under_way.held) == ({repo.id}, {repo.id})
+    assert (set(job.dropped), reading.under_way.held) == ({repo.id}, {(repo.id, read_at(scene, repo))})
 
     async def end(*_args: Any) -> bool:
         if ends == "held":
@@ -747,7 +835,7 @@ def test_a_broken_session_stops_no_reader_and_its_locks_are_taken_again(
     assert slow.two.scene.one("SELECT pg_terminate_backend(%s, 10000)", broken) == (True,)
     assert slow.asked(30) == 2
     assert "the session of the reconciliations under way broke" in caplog.text
-    assert slow.reading.under_way.held == {slow.repo.id}
+    assert slow.reading.under_way.held == {(slow.repo.id, read_at(slow.two.scene, slow.repo))}
     assert backend(slow) != broken
     slow.read = True
     assert slow.asked(5) == 2
@@ -782,12 +870,15 @@ def test_a_mark_written_between_the_two_looks_is_seen(two: Two, monkeypatch: pyt
     two.both()
     now = scene.clock()
     job.dropped[repo.id] = reader.Dropped(now, now - timedelta(seconds=reader.COVERED_SECONDS))
+    with scene.writer.transaction():  # the first page of the later one
+        scene.writer.execute("UPDATE hub.core_repo SET read_at = %s WHERE id = %s", (now + BEAT, repo.id))
     abandoned = underway.abandoned
 
-    def completes(connection: Any, repo_id: UUID) -> bool:
+    def completes(connection: Any, repo_id: UUID, began: datetime) -> bool:
+        assert began == now + BEAT
         with scene.writer.transaction():
-            store.write_reconciled(scene.writer, repo, now)
-        return abandoned(connection, repo_id)
+            store.write_reconciled(scene.writer, repo, began)
+        return abandoned(connection, repo_id, began)
 
     monkeypatch.setattr(underway, "abandoned", completes)
     due = job.due[repo.id]
@@ -795,30 +886,55 @@ def test_a_mark_written_between_the_two_looks_is_seen(two: Two, monkeypatch: pyt
     assert (job.dropped, job.repeated, job.due[repo.id]) == ({}, set(), due)
 
 
-def free(scene: Scene, repo: store.Repo) -> bool:
+BEAT = timedelta(microseconds=1)
+"""The least by which two reads differ in the database."""
+
+
+def free(scene: Scene, repo: store.Repo, began: datetime = FIXED_NOW) -> bool:
     with transaction(scene.context.pool) as connection:
-        return underway.abandoned(connection, repo.id)
+        return underway.abandoned(connection, repo.id, began)
 
 
-def test_a_repository_is_abandoned_once_no_reader_holds_its_lock(two: Two) -> None:
-    """Two readers reconcile it at once, over one connection each however many repositories they read; the first that
-    ends leaves the other one alive."""
+def test_a_reconciliation_is_abandoned_once_no_reader_holds_its_lock(two: Two) -> None:
+    """Two readers begin one at the same time, over one connection each however many repositories they read; the first
+    that ends leaves the other one alive, and neither says anything of a read that began a microsecond later."""
     scene, repo, docs = two.scene, two.scene.repo(), two.scene.repo(DOCS_NAME)
     first, second, pool = underway.UnderWay(), underway.UnderWay(), scene.context.pool
+    one, other = (repo.id, FIXED_NOW), (docs.id, FIXED_NOW)
     try:
-        first.keep(pool, {repo.id, docs.id})
+        first.keep(pool, {one, other})
         session = first.session
-        second.keep(pool, {repo.id})
+        second.keep(pool, {one})
         assert (free(scene, repo), free(scene, docs)) == (False, False)
-        first.keep(pool, {repo.id})
+        first.keep(pool, {one})
         assert first.session is session
         assert (free(scene, repo), free(scene, docs)) == (False, True)
         first.release()
-        assert free(scene, repo) is False
+        assert (free(scene, repo), free(scene, repo, FIXED_NOW + BEAT)) == (False, True)
+        second.keep(pool, {(repo.id, FIXED_NOW + BEAT)})  # the next one replaces it
+        assert (free(scene, repo), free(scene, repo, FIXED_NOW + BEAT)) == (True, False)
     finally:
         first.release()
         second.release()
-    assert (first.session, second.session, free(scene, repo)) == (None, None, True)
+    assert (first.session, second.session, free(scene, repo, FIXED_NOW + BEAT)) == (None, None, True)
+
+
+def test_the_time_the_row_holds_names_the_lock_of_the_read_that_wrote_it(two: Two) -> None:
+    """Who asks reads the begin back from the database, to the microsecond and in the time zone of its own session."""
+    scene, repo, held = two.scene, two.scene.repo(), underway.UnderWay()
+    began = FIXED_NOW.replace(microsecond=123457)
+    try:
+        held.keep(scene.context.pool, {(repo.id, began)})
+        with scene.writer.transaction():
+            scene.writer.execute("SET LOCAL TIME ZONE 'Asia/Kolkata'")
+            scene.writer.execute("UPDATE hub.core_repo SET read_at = %s WHERE id = %s", (began, repo.id))
+            assert store.covering(scene.writer, repo.id, began + BEAT) is None
+            found = store.covering(scene.writer, repo.id, began)
+            assert found == began
+            assert found.utcoffset() == timedelta(hours=5, minutes=30)
+            assert underway.abandoned(scene.writer, repo.id, found) is False
+    finally:
+        held.release()
 
 
 def test_a_lock_that_is_not_granted_in_time_is_taken_with_the_next_look(
@@ -826,14 +942,15 @@ def test_a_lock_that_is_not_granted_in_time_is_taken_with_the_next_look(
 ) -> None:
     """A question of another reader stands in the way for longer than `LOCK_TIMEOUT`."""
     scene, repo, held = two.scene, two.scene.repo(), underway.UnderWay()
+    read = (repo.id, FIXED_NOW)
     try:
         with scene.writer.transaction():
-            assert underway.abandoned(scene.writer, repo.id)
-            held.keep(scene.context.pool, {repo.id})
+            assert underway.abandoned(scene.writer, *read)
+            held.keep(scene.context.pool, {read})
             assert (held.held, held.session) == (set(), None)
         assert "is read without its lock" in caplog.text
-        held.keep(scene.context.pool, {repo.id})
-        assert held.held == {repo.id}
+        held.keep(scene.context.pool, {read})
+        assert held.held == {read}
     finally:
         held.release()
 
@@ -841,15 +958,15 @@ def test_a_lock_that_is_not_granted_in_time_is_taken_with_the_next_look(
 def test_a_lock_that_cannot_be_given_back_ends_with_its_session(two: Two) -> None:
     """The session does not hold what it should: it is closed, and what is still under way is held by a new one."""
     scene, repo, docs, held = two.scene, two.scene.repo(), two.scene.repo(DOCS_NAME), underway.UnderWay()
-    pool = scene.context.pool
+    pool, read = scene.context.pool, (repo.id, FIXED_NOW)
     try:
-        held.keep(pool, {repo.id, docs.id})
+        held.keep(pool, {read, (docs.id, FIXED_NOW)})
         broken = held.session
         broken.execute("SELECT pg_advisory_unlock_all()")
         broken.commit()
-        held.keep(pool, {repo.id})
+        held.keep(pool, {read})
         assert broken.closed
-        assert held.held == {repo.id}
+        assert held.held == {read}
         assert free(scene, repo) is False
     finally:
         held.release()
@@ -873,20 +990,21 @@ def test_a_reader_that_halts_gives_its_locks_back_and_takes_them_again_with_its_
     scene, job, repo = two.scene, two.job, two.scene.repo()
     for _ in range(4):
         two.both()
+    read = (repo.id, scene.clock())
     for reading in (job, scene.reader):
         change(scene, 12, f"Found {id(reading)}", event=False)
         reading.loop.run_until_complete(reading.reconcile(scene.context, repo))
-        assert reading.under_way.held == {repo.id}
+        assert reading.under_way.held == {read}
     assert reconciler.JOB.on_halt is reconciler.rest
     reconciler.rest()
     assert (job.under_way.held, set(job.reconciling)) == (set(), {repo.id})
     job._say_under_way(scene.context)
-    assert job.under_way.held == {repo.id}
+    assert job.under_way.held == {read}
     reconciler.reset()
     assert job.under_way.held == set()
     reconciler.rest()  # there is none any more
     reader.set_apart(False)
-    assert (scene.reader.under_way.held, free(scene, repo)) == (set(), True)
+    assert (scene.reader.under_way.held, free(scene, repo, read[1])) == (set(), True)
     scene.reader._say_under_way(scene.context)
     assert scene.reader.under_way.held == set()
 
