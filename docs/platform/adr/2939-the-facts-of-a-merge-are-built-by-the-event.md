@@ -100,7 +100,8 @@ On that day 58 of 80 open pull requests were drafts, the facts of 51 were older 
 6. **The report**: facts nothing changed since count as waiting from 780 seconds on, so a breach of the bound shows in the same gauge, error and alert as a late change.
    A pull request that becomes due with older facts, because its repository can be read again or a task names it again, waits from then on and not since that age; so does every one after a start of the hub.
 
-The page of the merge conditions says which facts are read again by the flag the job `evaluation.decide` stores with its decision, never by comparing their age itself ([ADR-1869](1869-e93-agent-db-authority-implementation.md) decision 1, amended on 2026-12-31, #4664).
+The page of the merge conditions says which facts are read again by the flag the job `evaluation.decide` stores when they age or are outdated, never by comparing their age itself ([ADR-1869](1869-e93-agent-db-authority-implementation.md) decision 1, amended on 2026-12-31, #4664).
+A build that was kept or failed names its pull request to that job after its commit, so an open page shows what the build says in under one second and not with the job's next cycle ([E-105](../KONZEPT.md#e-105), #4848).
 
 A change of `changed_at` that no merge fact stands behind still causes a build (86 of 234 repeated builds on 2026-12-27).
 None of its causes could be left out without loosening the decision:

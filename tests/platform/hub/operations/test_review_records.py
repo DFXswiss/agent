@@ -644,8 +644,8 @@ def test_a_record_puts_its_pull_request_into_the_readers_queue_after_its_commit(
 
 def test_the_signal_of_a_record_queues_the_pull_request_and_nothing_more(monkeypatch: pytest.MonkeyPatch) -> None:
     """`pulls.signals.on_recorded`, as `agent_hub.signals` delivers it: the key of the pull request with the reason
-    `review` into the dirty queue (`handoff.enqueue`) and to the next pass of the stored decisions (`decide.again`,
-    KONZEPT E-101), in memory, no statement; the signal is the area's subscriber."""
+    `review` into the dirty queue (`handoff.enqueue`) and once to the next pass of the stored decisions
+    (`decide.again`, KONZEPT E-101), in memory, no statement; the signal is the area's subscriber."""
     waiting = DirtyQueue()
     monkeypatch.setattr(handoff, "QUEUE", waiting)
     named: list[tuple[UUID, int]] = []

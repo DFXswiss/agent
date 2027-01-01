@@ -47,6 +47,7 @@ from agent_hub.modes.choice import session_agent
 from agent_hub.orgs import rights
 from agent_hub.pulls import frames
 from agent_hub.records import outside_hold
+from agent_hub.sessions.effects import Effects
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -59,9 +60,13 @@ def _get(context: HubContext, user: UUID, wg: UUID) -> dict[str, Any]:
 
 def _put(context: HubContext, user: UUID, wg: UUID, body: ReleaseRequest) -> dict[str, Any]:
     identity = None if body.identity_id is None else UUID(body.identity_id)
+    effects = Effects()
     with context.pool.connection() as connection, connection.transaction():
         now = context.clock()
-        answer = store.set_release(connection, user, wg, enabled=body.enabled, identity_id=identity, now=now)
+        answer = store.set_release(
+            connection, user, wg, enabled=body.enabled, identity_id=identity, now=now, effects=effects
+        )
+    effects.flush()
     hubdecide.again(wg=wg)  # after the commit: a link the switch held is decided again at once
     linkstates.wake()  # for the links beyond those the change stored itself (`linkstates.SWITCHED`)
     return answer
@@ -155,6 +160,7 @@ def _create_order(context: HubContext, principal: Principal, wg: UUID, body: Ord
             session=session_agent(connection, principal),
         )
     hubdecide.again(every=True)  # after the commit: the order may cover links of every workgroup of its repository
+    linkstates.wake()  # and the row of each link it covers shows it
     return answer
 
 
@@ -171,6 +177,7 @@ def _end_order(context: HubContext, principal: Principal, wg: UUID, order: UUID)
         session = session_agent(connection, principal)
         answer = orders.end(connection, user, wg, order, now=context.clock(), session=session)
     hubdecide.again(every=True)  # after the commit: the hub's stop of the order's attempts is taken at once
+    linkstates.wake()  # and no row shows the order any more
     return answer
 
 

@@ -255,6 +255,7 @@ from agent_hub.pulls import held
 
 if TYPE_CHECKING:
     from agent_hub.operations import readying
+    from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
 Key = tuple[str, int, str]
@@ -2617,11 +2618,19 @@ def _merge_account(connection: Connection, identity_id: UUID, org: UUID, wg: UUI
 
 
 def set_release(
-    connection: Connection, user: UUID, wg: UUID, *, enabled: bool, identity_id: UUID | None, now: datetime
+    connection: Connection,
+    user: UUID,
+    wg: UUID,
+    *,
+    enabled: bool,
+    identity_id: UUID | None,
+    now: datetime,
+    effects: Effects | None = None,
 ) -> dict[str, Any]:
     """`PUT /v1/workgroups/{wg}/auto-merge` (an admin of the organization, not on an archived workgroup). What the lists
     show of the workgroup's links and the figures change in this transaction
-    (`agent_hub.contexts.linkstates.renew_auto`), whose lock is taken before the audit lock."""
+    (`agent_hub.contexts.linkstates.renew_auto`), whose lock is taken before the audit lock; `effects` takes the frame
+    that says so (`linkstates.tell`), none for a request that changes nothing."""
     from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this module
 
     org = rights.wg_org(connection, wg)
@@ -2647,6 +2656,8 @@ def set_release(
     )
     linkstates.hold(connection, wg)
     linkstates.renew_auto(connection, wg)
+    if effects is not None:
+        linkstates.tell(connection, wg, effects)
     append_audit(
         connection,
         AuditRow(
