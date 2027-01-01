@@ -2549,7 +2549,7 @@
         "ci_checks": {
           "type": "array",
           "maxItems": 1000,
-          "description": "ADR-1316 P11b (agent_hub.cicontrol, only for a runner that announced ci.hub_check): the checks of the hub's own CI queue placed on this device that have not ended - ID, workgroup, cores, state, the hub's cancel, the run of its head, who bears it, the check with its command from the base branch, the head, and GitHub's short-lived download link of the head's code (null until the hub fetched it, and once the device claimed the check); absent otherwise",
+          "description": "ADR-1316 P11b (agent_hub.cicontrol, only for a runner that announced ci.hub_check): the checks of the hub's own CI queue placed on this device that have not ended - ID, workgroup, cores, state, the hub's cancel, the run of its head, who bears it, the check with its command from the base branch, the head, GitHub's short-lived download link of the head's code (null until the hub fetched it, and once the device claimed the check), and in `base` the merge base of the head with its base branch and the link of its code (null as long as `url` is null; absent from a hub before PR-5140); absent otherwise",
           "items": {
             "type": "object",
             "properties": {
@@ -2695,6 +2695,32 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 4096
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "base": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "sha": {
+                        "type": "string",
+                        "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                      },
+                      "url": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 4096
+                      }
+                    },
+                    "required": [
+                      "sha",
+                      "url"
+                    ],
+                    "additionalProperties": false
                   },
                   {
                     "type": "null"

@@ -41,6 +41,8 @@ FINAL = ("passed", "failed", "timed_out", "cancelled", "error")
 STARTS_AT_ONCE = 100
 NO_LINK = "transfer_failed"
 """The end of a placement that got no download link in time (`give_up_link`), one of `ci_retry.REASONS`."""
+UNLINKED = "url = NULL, url_at = NULL, base_url = NULL"
+"""Empties the links of a check its device claimed or that is over; the commit of the merge base stays (`base_sha`)."""
 
 PULLS = {
     records: (
@@ -302,7 +304,7 @@ def end_head(connection: Connection, head: UUID, reason: str, now: datetime) -> 
         (told, head),
     ).fetchall()
     ended = connection.execute(
-        "UPDATE hub.ci_check SET state = 'cancelled', reason = %s, ended_at = %s, url = NULL, url_at = NULL"
+        f"UPDATE hub.ci_check SET state = 'cancelled', reason = %s, ended_at = %s, {UNLINKED}"
         " WHERE head_id = %s AND state IN ('queued', 'running') RETURNING id, cpus, started_at",
         (reason, now, head),
     ).fetchall()
@@ -386,20 +388,20 @@ def follow(connection: Connection, now: datetime) -> list[str] | None:
     for check, head, attempt, cpus, placement, reason, result, started in rows:
         if placement == "running":
             connection.execute(
-                "UPDATE hub.ci_check SET state = 'running', started_at = %s, url = NULL, url_at = NULL WHERE id = %s",
+                f"UPDATE hub.ci_check SET state = 'running', started_at = %s, {UNLINKED} WHERE id = %s",
                 (started, check),
             )
             continue
         if placement in ("requested", "placed"):  # its device refused it after the claim: nothing ran
             connection.execute(
-                "UPDATE hub.ci_check SET state = 'queued', started_at = NULL, url = NULL, url_at = NULL WHERE id = %s",
+                f"UPDATE hub.ci_check SET state = 'queued', started_at = NULL, {UNLINKED} WHERE id = %s",
                 (check,),
             )
             continue
         end = _end_of(placement, reason, result)
         connection.execute(
             "UPDATE hub.ci_check SET state = %s, reason = %s, exit_code = %s, duration_ms = %s, counts = %s,"
-            " started_at = COALESCE(%s, started_at), ended_at = %s, url = NULL, url_at = NULL WHERE id = %s",
+            f" started_at = COALESCE(%s, started_at), ended_at = %s, {UNLINKED} WHERE id = %s",
             (
                 end.state,
                 end.reason,
@@ -527,21 +529,50 @@ def refuse(connection: Connection, start: Start, reason: str, now: datetime) -> 
 # -- the downloads -----------------------------------------------------------------------------------------------------
 
 
-def without_link(connection: Connection, before: datetime) -> list[tuple[Any, ...]]:
-    """The placed checks whose device has no download link, or one from before `before`: check, organization,
-    repository, its alias, commit and device."""
-    return connection.execute(
-        "SELECT c.id, h.org_id::text, r.full_name, r.alias, h.head_sha, p.target_id::text FROM hub.ci_placement p"
+@dataclass(frozen=True)
+class Unlinked:
+    """A placed check whose device has no download link, or an old one. `tip` is the commit the hub knows the base
+    branch at, None for a branch it does not know."""
+
+    check: UUID
+    org: str
+    repo: str
+    alias: str | None
+    sha: str
+    base: str
+    tip: str | None
+    device: str
+
+
+@dataclass(frozen=True)
+class Links:
+    """GitHub's short-lived download links of a head and of its merge base, and the commit of the merge base."""
+
+    url: str
+    base_sha: str
+    base_url: str
+
+
+def without_link(connection: Connection, before: datetime) -> list[Unlinked]:
+    """The placed checks whose device has no download link, or one from before `before`."""
+    rows = connection.execute(
+        "SELECT c.id, h.org_id::text, r.full_name, r.alias, h.head_sha, h.base, b.head_sha, p.target_id::text"
+        " FROM hub.ci_placement p"
         " JOIN hub.ci_check c ON c.id = p.check_id JOIN hub.ci_head h ON h.id = c.head_id"
-        " JOIN hub.core_repo r ON r.id = h.repo_id WHERE p.state IN ('placed', 'running') AND p.state = 'placed'"
+        " JOIN hub.core_repo r ON r.id = h.repo_id"
+        " LEFT JOIN hub.core_branch b ON b.repo_id = r.id AND b.name = h.base AND b.unlisted_at IS NULL"
+        " WHERE p.state IN ('placed', 'running') AND p.state = 'placed'"
         " AND (c.url_at IS NULL OR c.url_at <= %s) ORDER BY p.priority, p.placed_at, p.id",
         (before,),
     ).fetchall()
+    return [Unlinked(*row) for row in rows]
 
 
-def keep_link(connection: Connection, check: UUID, url: str, now: datetime) -> bool:
+def keep_link(connection: Connection, check: UUID, links: Links, now: datetime) -> bool:
     done = connection.execute(
-        "UPDATE hub.ci_check SET url = %s, url_at = %s WHERE id = %s AND state = 'queued'", (url, now, check)
+        "UPDATE hub.ci_check SET url = %s, url_at = %s, base_sha = %s, base_url = %s"
+        " WHERE id = %s AND state = 'queued'",
+        (links.url, now, links.base_sha, links.base_url, check),
     )
     return done.rowcount > 0
 
@@ -564,7 +595,8 @@ def orders_read(device: UUID) -> kept.Read:
     return kept.Read(
         "SELECT p.id::text, p.wg_id::text, p.cpus, p.state, p.cancel, h.id::text, h.org_id::text, h.task_id::text,"
         " h.session_id::text, c.id::text, c.name, c.command, c.cwd, c.timeout_seconds, r.full_name, h.number,"
-        " h.head_sha, h.base, c.created_at, CASE WHEN p.state = 'placed' THEN c.url END, p.placed_at"
+        " h.head_sha, h.base, c.created_at, CASE WHEN p.state = 'placed' THEN c.url END, p.placed_at,"
+        " CASE WHEN p.state = 'placed' AND c.url IS NOT NULL THEN c.base_url END, c.base_sha"
         " FROM hub.ci_placement p"
         " JOIN hub.ci_check c ON c.id = p.check_id JOIN hub.ci_head h ON h.id = c.head_id"
         " JOIN hub.core_repo r ON r.id = h.repo_id"
@@ -574,8 +606,8 @@ def orders_read(device: UUID) -> kept.Read:
 
 
 def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
-    """The open checks of the hub's queue placed on the device (`ci_checks` of its desired state). The link stands only
-    in an order the device has not claimed yet."""
+    """The open checks of the hub's queue placed on the device (`ci_checks` of its desired state). The links stand only
+    in an order the device has not claimed yet; `base` is the merge base of the head."""
     return [
         {
             "id": row[0],
@@ -597,6 +629,7 @@ def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
             "queued_at": row[18],
             "url": row[19],
             "placed_at": row[20],
+            "base": None if row[21] is None else {"sha": row[22], "url": row[21]},
         }
         for row in kept.rows(connection, orders_read(device))
     ]

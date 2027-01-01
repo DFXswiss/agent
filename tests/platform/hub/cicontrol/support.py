@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.cicontrol import checkruns, definition, jobs, lead, statuses, texts
+from agent_hub.cicontrol import checkruns, definition, jobs, lead, mergebase, statuses, texts
 from agent_hub.ciplace import jobs as places
 from agent_hub.dfx_app import ci_checks, display
 from agent_hub.dfx_app.identity import CI_CHECKS
@@ -33,6 +33,8 @@ NUMBER = 7
 BASE = "e" * 40
 APPROVAL = frozenset({"agent/approval"})
 LINK = "https://codeload.github.com/dfxswiss/backend/legacy.tar.gz/x"
+MERGE_BASE = "d" * 40
+BASE_LINK = "https://codeload.github.com/dfxswiss/backend/legacy.tar.gz/y"
 ORIGIN = "https://hub.invented.example"
 """The hub's address in the links of the controller. A check run links only to a page under `https`
 (`display.form_holds`), and the address of the test hub is `http`."""
@@ -91,7 +93,8 @@ class GitHub:
         self.links = 0
         self.fault: Exception | None = None
         self.answer, self.arrives = checkrun.DONE, True
-        self.linked = True
+        self.linked = self.based = True
+        self.compared: list[tuple[str, str | None, str]] = []
 
     def available(self) -> bool:
         return True
@@ -101,11 +104,17 @@ class GitHub:
             raise self.fault
         return None if self.raw is None else definition.parse(self.raw)
 
-    def link(self, _commit: sources.Commit) -> str:
+    def link(self, commit: sources.Commit) -> str:
         self.links += 1
         if not self.linked:
             raise NotWritten("source_http_404")
-        return LINK
+        return BASE_LINK if commit.head == MERGE_BASE else LINK
+
+    def of(self, _org: str, _repo: str, base: str, tip: str | None, head: str) -> str:
+        self.compared.append((base, tip, head))
+        if not self.based:
+            raise NotWritten("merge_base_http_404")
+        return MERGE_BASE
 
     def post(self, _head: Any, entry: statuses.Entry, url: str) -> None:
         if self.fault is not None:
@@ -421,6 +430,7 @@ def github(monkeypatch: pytest.MonkeyPatch) -> GitHub:
     monkeypatch.setattr(live, "PACE", [live.Pace(burst=200)])  # `test_checkruns.py` tests the real one
     monkeypatch.setattr(checkruns, "_TRIED", {})
     monkeypatch.setattr(sources, "SOURCE", [found])
+    monkeypatch.setattr(mergebase, "READER", [found])
     return found
 
 

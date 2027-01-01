@@ -4,7 +4,7 @@ This document is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-githu
 It was read from the code at commit `a3896471`.
 
 It lists every request that `src/agent_hub`, `src/agent_platform` and `src/agent_core` send to GitHub, without tests and without `src/agent_doubles`.
-The IDs H-01 to H-128 are stable; H-67 to H-70 are not used.
+The IDs H-01 to H-129 are stable; H-67 to H-70 are not used.
 
 Three findings shape the plan:
 
@@ -152,6 +152,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   A build that left such a run out asks for the tip once more at its end; H-124 answers that read of the tip where the build makes it already.
   It also asks for the workflow runs (H-24) of a head with a skipped check run where the lifecycle names no workflow, which such a build did not ask before.
   In such a repository `warm` then also asks for them ahead for the next head built there and its merge commit, whether or not that one has a skipped check run.
+- Amended on 2027-01-01: #5140 lets `cicontrol.links` ask for the merge base of the head as well (H-129, role `reader`, operation `measuring.source`) and for the download link of that commit (H-114); no new caller and no new exit.
 - Amended on 2026-12-23 (#2187): package S1c adds to the same job `deliveryledger.compare`, with no new exit:
   - E2, the App's JWT: `DfxAppProvider.hook_redeliver` (`POST /app/hook/deliveries/{id}/attempts`) and `DfxAppProvider.hook_address` (`GET /app/hook/config`, at most once an hour per hook), sent like `hook_page` as requests of the ledger.
   - E3, the reader App's JWT: `AppHookDeliveries.redeliver` and `AppHookDeliveries.address`, the same two endpoints.
@@ -320,6 +321,7 @@ One row per distinct call site: one endpoint in one function.
 | H-126 | src/agent_hub/automerge/hubfacts.py | `_left_out`, `_tip`, `_jobs_of` | REST | `GET …/contents/{path}?ref={sha}`, `GET …/compare/{sha}...{head}`, `GET …/git/ref/heads/{branch}`, a run's jobs | Facts build of a skipped run (note 27) | Once per commit or run, ref ≤ 4 per build | Reader, core bucket; ref 304 free (note 1) | Whether the base deleted the workflow | Now: a push may change it |
 | H-127 | src/agent_hub/automerge/basestate.py | `state` | REST, GraphQL | H-124; two `GET …/compare/{a}...{b}`, `GET …/git/commits/{head}`; for 300 files the directories | Facts build of a pull of the hub's own accounts (#4680) | Per build: ≤ 3, 1 more per 20 directories | Reader, core and graphql bucket (note 1) | What the base changed (`base_state`) | Until the next merge |
 | H-128 | src/agent_hub/merging/base_writer.py | `sender` | REST | `PUT …/pulls/{n}/update-branch` with `expected_head_sha` | `merging.execute` 10 s, a finished pull that is behind in a file of its own (#4680) | Once per head and base tip, ≤ 3 in a row until a push | WRITE; DFX Agent App `pull.base` | The base merge; its new head comes by the delivery | Not replaceable |
+| H-129 | src/agent_hub/cicontrol/mergebase.py | `MergeBases.of` | REST | `GET …/compare/{base}...{head}?per_page=1&page=2` | `cicontrol.links` 3 s, a placed check without fresh links (#5140) | Once per head and pass, again after `LINK_FRESH` 2 min while its device has not claimed it | DFX Agent App `measuring.source` | The merge base the check runs beside | Seconds: the base may move |
 
 Notes:
 
@@ -675,6 +677,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-126 | 2 per commit of a base or default branch, 1 per head and commit, 1 per run left out, ≤ 4 ref reads per build (note 27) |
 | H-127 | ≤ 3 × the builds of B of pulls of the hub's own accounts, 1 more per 20 directories only from 300 files on |
 | H-128 | One per base merge, each with one exchange of H-07 (`workflows` is never kept); for a merge owner H-105 to H-108 too |
+| H-129 | Mostly one per head of `light.PLATFORM` the hub checks, one more per 2 min a check waits for the claim of its device |
 
 Notes to the formulas:
 
@@ -923,6 +926,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-126 | `c-key` | No delivery carries a listing, a comparison or a file, and the mirror keeps no address of a check run | Once per commit, the comparison also per head, the jobs per run, kept; the tips again at the end of such a build | S6 |
 | H-127 | `b` | `push` names the files of a commit; no delivery names a merge base or a signature of a base merge | At a build of the facts, never at the merge | S8 |
 | H-128 | `write` | Its own `pull_request` delivery (`synchronize`) confirms it | The write | - |
+| H-129 | `c-key` | No delivery names a merge base | Once per head and claim; a gap of E-93 until the hub's own rows answer it | - |
 
 Notes to the verdicts:
 

@@ -31,7 +31,18 @@ from agent_hub.measuring.writer import NotWritten
 from agent_hub.prflow import checkrun
 from agent_hub.scheduler import diskroom, occupancy
 from tests.platform.hub.capacity.test_moves import ROOM
-from tests.platform.hub.cicontrol.support import BACKEND, LINK, NUMBER, Scene, document, github, scene
+from tests.platform.hub.cicontrol.support import (
+    BACKEND,
+    BASE,
+    BASE_LINK,
+    LINK,
+    MERGE_BASE,
+    NUMBER,
+    Scene,
+    document,
+    github,
+    scene,
+)
 from tests.platform.hub.cistart.support import device_open
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.merging.support import HEAD
@@ -63,11 +74,12 @@ def test_a_reviewed_head_runs_its_light_checks_on_a_device_and_shows_them(scene:
     }
     assert order["head"] == {"repo": BACKEND, "number": NUMBER, "sha": HEAD, "base_ref": "develop"}
     assert (order["state"], order["url"], order["owner"]["task_id"]) == ("placed", LINK, scene.task)
+    assert order["base"] == {"sha": MERGE_BASE, "url": BASE_LINK}
     assert scene.report(order, "running")["claimed"] is True
     scene.turn()
     assert scene.github.last("agent/checks") == ("pending", "running")
     [claimed] = [item for item in scene.orders() if item["id"] == order["id"]]
-    assert (claimed["state"], claimed["url"]) == ("running", None)
+    assert (claimed["state"], claimed["url"], claimed["base"]) == ("running", None, None)
     scene.report(order, "ended")
     scene.carry()
     scene.turn()
@@ -955,8 +967,25 @@ def test_an_old_link_is_fetched_again_until_the_device_claims(scene: Scene) -> N
     assert jobs.links(scene.context) == 0
     scene.hub.clock.advance(int((jobs.LINK_FRESH + timedelta(seconds=1)).total_seconds()))
     assert jobs.links(scene.context) == 2
-    assert scene.github.links == fetched + 1  # one link serves both checks of the head
+    assert scene.github.links == fetched + 2  # that of the head and that of its merge base serve both checks
+    assert scene.github.compared == [("develop", BASE, HEAD)] * 2  # once per pass, by the name of the branch
     assert scene.desk.rows("SELECT count(*) FROM hub.row_history WHERE old_values::text LIKE '%%codeload%%'")[0][0] == 0
+    scene.carry()
+    scene.turn()
+    kept = scene.desk.rows("SELECT name, state, url, base_url, base_sha FROM hub.ci_check WHERE state = 'passed'")
+    assert sorted(kept) == [(name, "passed", None, None, MERGE_BASE) for name in ("checks", "format")]
+    assert scene.desk.rows("SELECT count(*) FROM hub.row_history WHERE old_values::text LIKE '%%codeload%%'")[0][0] == 0
+
+
+def test_a_check_waits_until_its_merge_base_is_there_as_well(scene: Scene) -> None:
+    scene.review()
+    scene.github.based = False
+    scene.turn()
+    assert [(order["url"], order["base"]) for order in scene.orders()] == [(None, None)] * 2
+    assert len(scene.github.compared) == 1  # asked once in a pass, also after a failure
+    scene.github.based = True
+    assert jobs.links(scene.context) == 2
+    assert {order["base"]["sha"] for order in scene.orders()} == {MERGE_BASE}
 
 
 def test_a_check_that_gets_no_link_leaves_its_device_and_is_tried_again_within_the_bounds(scene: Scene) -> None:

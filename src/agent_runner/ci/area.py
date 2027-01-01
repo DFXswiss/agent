@@ -100,7 +100,9 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
      checks as its environment when the controller named it (the optional `head`: `repo`, `number`, `sha`,
      `base_ref`; `head_env`, ADR-817): `AGENT_CI_REPOSITORY`,
      `AGENT_CI_PULL_REQUEST`, `AGENT_CI_HEAD_SHA` and `AGENT_CI_BASE_REF` - names and numbers the controller read at
-     GitHub, no credential - so a command can rebuild the history GitHub's archive leaves out; the area follows
+     GitHub, no credential - so a command can rebuild the history GitHub's archive leaves out; a check of the hub's own
+     queue also finds the merge base of its head unpacked in `AGENT_CI_BASE_DIR` (`/base`), the commit in
+     `AGENT_CI_BASE_SHA` (`Base`); the area follows
      it every `POLL_S` seconds until it ended, `timeout_seconds` passed on the **host clock** (`timed_out`: the job is
      killed), the credit of the organization was used up (`cancelled`, `credit_exhausted`), the controller cancelled
      it (`cancelled`, e.g. `superseded` by a newer head) or the VM stopped answering (`error`, `vm_lost`).
@@ -252,6 +254,10 @@ MEASURING_COMMAND = (
 )
 BESIDE_SCRIPT = 'umask 022 && exec mkdir -- "$1"'
 """The directory of a repository beside the measured one: a new one, so no name from the hub fills one of the VM's."""
+BASE_FOLDER = "base"
+BASE_DIR = f"/{BASE_FOLDER}"
+"""Where a check finds the merge base of its head (`Base`): outside of `/workspace`, so no command of the repository
+takes it for a part of the head."""
 PUT_SCRIPT = 'umask 077 && mkdir -p "$(dirname "$1")" && exec cat > "$1"'
 REPORT_MAX = 4 * 1024**2
 """The most bytes of a report: 200 rows with a line of 4 KiB each and their names."""
@@ -622,6 +628,20 @@ def head_env(value: object) -> tuple[tuple[str, str], ...]:
     )
 
 
+@dataclass(frozen=True)
+class Base:
+    """The merge base of a check's head with its base branch: the commit and its short-lived codeload link, which the CI
+    VM downloads itself into `BASE_DIR`."""
+
+    sha: str
+    url: str
+
+    @property
+    def env(self) -> tuple[tuple[str, str], ...]:
+        """What the command finds of it: the directory and the commit, never the link."""
+        return (("AGENT_CI_BASE_DIR", BASE_DIR), ("AGENT_CI_BASE_SHA", self.sha))
+
+
 @dataclass
 class Check:
     check_id: str
@@ -672,6 +692,8 @@ class Check:
     fetch: str | None = None
     """A check the hub placed on this device (ML-20, `Area.placed_check`): the head's short-lived codeload link, which
     its CI VM downloads itself (`FETCH_SCRIPT`)."""
+    base: Base | None = None
+    """A check of the hub's own queue: the merge base its CI VM downloads beside the head."""
     sources: Callable[[], Awaitable[list[Source] | None]] | None = None
     """A measuring run: asks for the links the VM downloads, once it is there; None: there are none."""
     files: tuple[tuple[str, bytes], ...] = ()
@@ -1509,22 +1531,32 @@ class Area:
         found.task.add_done_callback(lambda task: self._settled(found, task))
 
     def placed_check(
-        self, owner: Owner, key: str, spec: Spec, url: str, head: object, *, order: str | None = None
+        self,
+        owner: Owner,
+        key: str,
+        spec: Spec,
+        url: str,
+        head: object,
+        *,
+        order: str | None = None,
+        base: Base | None = None,
     ) -> Check:
         """A check the hub placed on this device (ML-20, `agent_runner.ci.placed.carry`), run exactly as a check of the
         controller's device (`_run`: a fresh CI VM of the owner, the same unpacking, command, environment, limits and
         end states), its VM placed by the hub - except that its CI VM downloads the head from `url` itself
         (`FETCH_SCRIPT`): nothing is downloaded or kept on this host. Answers the record at once; its task runs to the
-        check's end. `order`: the hub's placement, by which a restarted runner finds the check again (`take_up`)."""
+        check's end. `order`: the hub's placement, by which a restarted runner finds the check again (`take_up`). `base`:
+        the merge base of the head, which the VM downloads into `BASE_DIR`."""
         found = Check(
             "ck-" + secrets.token_hex(6),
             key,
             owner,
             spec,
             None,
-            head_env(head),
+            head_env(head) + (() if base is None else base.env),
             hub_placed=True,
             fetch=url,
+            base=base,
             kept=self.keep is not None and order is not None,
             order=order,
         )
@@ -1786,8 +1818,8 @@ class Area:
                 self.log(f"runner.ci check_left check_id={found.check_id} workvm_id={vm.id}")
 
     async def _filled(self, shell: jobs.Shell, found: Check) -> bool:
-        """The commit unpacked in the VM, and a measuring run's files and repositories beside it; False ended the
-        check."""
+        """The commit unpacked in the VM, and beside it a measuring run's files and repositories or the merge base of a
+        check; False ended the check."""
         sources: list[Source] | None = None
         if found.sources is not None:
             sources = await found.sources()
@@ -1796,6 +1828,8 @@ class Area:
                 return False
         elif found.fetch is not None:  # placed here (ML-20): the VM downloads the head itself
             sources = [(None, found.fetch)]
+            if found.base is not None:
+                sources.append((BASE_FOLDER, found.base.url))
         steps: list[tuple[str, list[str], bytes | Path | None]] = []
         for folder, url in sources or ():
             if folder is not None:

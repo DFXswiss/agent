@@ -1104,10 +1104,10 @@ class Estate:
             (
                 "INSERT INTO hub.ci_check (id, head_id, org_id, name, place, command, cwd, cpus,"
                 " timeout_seconds, n, attempt, held, state, not_before, counts, exit_code, duration_ms, posted,"
-                " created_at, started_at, ended_at) SELECT %s, h.id, h.org_id, 'light', 0, 'make light', '.', 2,"
-                " 600, 1, 1, false, 'passed', %s, '{}', 0, 1000, 'success [0123456789ab] passed in 0m01s', %s, %s, %s"
-                " FROM hub.ci_head h WHERE h.session_id = %s",
-                (new_id(), now, now, now, now, self.session),
+                " created_at, started_at, ended_at, base_sha) SELECT %s, h.id, h.org_id, 'light', 0, 'make light', '.',"
+                " 2, 600, 1, 1, false, 'passed', %s, '{}', 0, 1000, 'success [0123456789ab] passed in 0m01s', %s, %s,"
+                " %s, %s FROM hub.ci_head h WHERE h.session_id = %s",
+                (new_id(), now, now, now, now, "b" * 40, self.session),
             ),
             (
                 # the check run that reported it and that GitHub ended before the hub did, every column filled

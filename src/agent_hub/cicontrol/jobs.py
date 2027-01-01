@@ -5,8 +5,8 @@ When one comes back, the hub brings the heads it took to their end: it follows t
 - `cicontrol.plan` reads the open pull requests from the hub's own records, takes their heads (`store.open_head`), ends
   those that were pushed over or closed, follows the checks on the devices, carries out the starts and fills the queue.
   GitHub is asked only for `.agent/ci.json` of a base it has not read yet (`definition`), outside every transaction.
-- `cicontrol.links` fetches the short-lived download link of the head for each placed check. The device downloads the
-  code itself; the hub never holds it.
+- `cicontrol.links` fetches the short-lived download links of the head and of its merge base for each placed check
+  (`mergebase`). The device downloads the code itself; the hub never holds it.
 - `cicontrol.statuses` writes `agent/<check>` and `agent/ci` as check runs, and while the hub leads ends those a
   device's controller left (`statuses`, `checkruns`).
 - `cicontrol.migrations` writes the commit status `agent/migrations` (`migrations`).
@@ -29,7 +29,18 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
-from agent_hub.cicontrol import PLAN_JOB, STATUSES_JOB, definition, lead, migrations, releases, statuses, store, waits
+from agent_hub.cicontrol import (
+    PLAN_JOB,
+    STATUSES_JOB,
+    definition,
+    lead,
+    mergebase,
+    migrations,
+    releases,
+    statuses,
+    store,
+    waits,
+)
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.features import CI_START_ACTION, RECORDS_DECIDE
@@ -209,34 +220,64 @@ def plan(context: Any) -> int:
     return found.done
 
 
+class Fetched:
+    """What one pass of `links` asked GitHub: the links of the heads with their merge bases, each asked once, also after
+    a failure."""
+
+    def __init__(self) -> None:
+        self._urls: dict[sources.Commit, str | DfxAppError | NotWritten] = {}
+        self._links: dict[tuple[Any, ...], store.Links | DfxAppError | NotWritten] = {}
+
+    def _url(self, commit: sources.Commit) -> str:
+        if commit not in self._urls:
+            try:
+                self._urls[commit] = sources.SOURCE[0].link(commit)
+            except (NotWritten, DfxAppError) as error:
+                self._urls[commit] = error
+        found = self._urls[commit]
+        if not isinstance(found, str):
+            raise found
+        return found
+
+    def _read(self, wanted: store.Unlinked) -> store.Links:
+        org, repo = wanted.org, wanted.repo
+        url = self._url(sources.Commit(org, repo, wanted.alias, wanted.sha))
+        base = mergebase.READER[0].of(org, repo, wanted.base, wanted.tip, wanted.sha)
+        return store.Links(url, base, self._url(sources.Commit(org, repo, wanted.alias, base)))
+
+    def links(self, wanted: store.Unlinked) -> store.Links | None:
+        """None when GitHub did not give one of them: a check runs with both or waits."""
+        key = (wanted.repo, wanted.base, wanted.sha)
+        if key not in self._links:
+            try:
+                self._links[key] = self._read(wanted)
+            except (NotWritten, DfxAppError) as error:
+                self._links[key] = error
+                LOG.warning("cicontrol.links check=%s not_fetched=%s", wanted.check, error.code)
+        found = self._links[key]
+        return found if isinstance(found, store.Links) else None
+
+
 def links(context: Any) -> int:
-    """Fetch the download link of every placed check that has none or an old one; the number fetched. One that never got
-    any for `sources.GIVE_UP` leaves its device."""
+    """Fetch the download links of every placed check that has none or old ones, of its head and of the merge base; the
+    number of checks that got them. One that never got any for `sources.GIVE_UP` leaves its device."""
     now = context.clock()
     with transaction(context.pool) as connection:
         waiting = store.without_link(connection, now - LINK_FRESH)
-    known: dict[sources.Commit, str | None] = {}
-    count = 0
-    for check, org, repo, alias, sha, device in waiting:
-        commit = sources.Commit(org, repo, alias, sha)
-        if commit not in known:
-            try:
-                known[commit] = sources.SOURCE[0].link(commit)
-            except (NotWritten, DfxAppError) as error:
-                known[commit] = None
-                LOG.warning("cicontrol.links check=%s not_fetched=%s", check, error.code)
-        url = known[commit]
-        if url is None:
+    fetched, count = Fetched(), 0
+    for wanted in waiting:
+        found = fetched.links(wanted)
+        if found is None:
             with transaction(context.pool) as connection:
-                freed = store.give_up_link(connection, check, now - sources.GIVE_UP, now)
+                freed = store.give_up_link(connection, wanted.check, now - sources.GIVE_UP, now)
             if freed is not None:
                 _tell([freed])
             continue
         with transaction(context.pool) as connection:
-            kept = store.keep_link(connection, check, url, now)
+            kept = store.keep_link(connection, wanted.check, found, now)
         if kept:
             count += 1
-            _tell([device])
+            _tell([wanted.device])
     return count
 
 

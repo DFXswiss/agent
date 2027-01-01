@@ -7,6 +7,10 @@ downloads the code from the link itself, and reports the end with the plain fact
 gets its states and the masked failure tail as events `ci.check` of the session, through the device's outbox, as for a
 check a CI controller on a device ordered.
 
+An order also names the merge base of the head with its base branch (`base`: the commit and its link). The VM unpacks it
+beside the head, and the command finds it by `AGENT_CI_BASE_DIR` and `AGENT_CI_BASE_SHA` (`area.Base`). A hub before this
+field sends none, and the command runs without these two.
+
 An order whose link the hub has not fetched yet waits. A device without work VMs, or whose VM was refused before it
 existed, gives the check back (`refused`) and the hub takes another device.
 
@@ -23,7 +27,19 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agent_runner.ci import keep, placed
-from agent_runner.ci.area import CANCEL_REASONS, FINAL, STOPPED, Area, Check, class_of, head_env, owner_of, spec_of
+from agent_runner.ci.area import (
+    CANCEL_REASONS,
+    FINAL,
+    SHA,
+    STOPPED,
+    Area,
+    Base,
+    Check,
+    class_of,
+    head_env,
+    owner_of,
+    spec_of,
+)
 from agent_runner.ci.link import LinkRefused
 
 FEATURE = "ci.hub_check"
@@ -98,6 +114,20 @@ async def _refuse(hub: placed.Hub, ident: str, kept: HubState) -> None:
     await placed._report(hub, kept.outcomes[ident], None if kept.area is None else kept.area.log)
 
 
+def base_of(value: object) -> Base | None:
+    """The merge base an order names, None from a hub that names none; one out of form refuses the order."""
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise LinkRefused("request_invalid")
+    sha, url = value.get("sha"), value.get("url")
+    if not isinstance(sha, str) or SHA.fullmatch(sha) is None:
+        raise LinkRefused("request_invalid")
+    if not isinstance(url, str) or not placed.allowed(url):
+        raise LinkRefused("url_refused")
+    return Base(sha, url)
+
+
 async def carry(hub: placed.Hub, order: Mapping[str, Any], kept: HubState) -> None:
     """One check from its order to its reported end (module docstring)."""
     area: Area = kept.area
@@ -107,6 +137,7 @@ async def carry(hub: placed.Hub, order: Mapping[str, Any], kept: HubState) -> No
         head_env(head)
         if not placed.allowed(order["url"]):
             raise LinkRefused("url_refused")
+        base = base_of(order.get("base"))
     except (LinkRefused, KeyError, TypeError) as error:  # an order out of form ends, it never waits in silence
         area.log(f"runner.ci hub_check_order_failed placement={ident} error={type(error).__name__}")
         if ident not in kept.dropped:
@@ -118,7 +149,7 @@ async def carry(hub: placed.Hub, order: Mapping[str, Any], kept: HubState) -> No
         return
     await _said(area, order, "queued")
     key = f"{head['repo']}#{head['number']}@{head['sha']}/{spec.name}"
-    found = area.placed_check(owner, key, spec, str(order["url"]), head, order=keep.QUEUED + ident)
+    found = area.placed_check(owner, key, spec, str(order["url"]), head, order=keep.QUEUED + ident, base=base)
     kept.checks[ident] = found
     assert found.task is not None  # `placed_check` starts it
     while found.started is None and not found.task.done():

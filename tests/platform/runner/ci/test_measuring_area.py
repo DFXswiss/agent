@@ -13,14 +13,17 @@ import pytest
 
 from agent_runner.ci import area as ci_area
 from agent_runner.ci.area import (
+    BASE_DIR,
     BESIDE_SCRIPT,
     MEASURING_COMMAND,
     MEASURING_DIR,
     MEASURING_PROGRAM,
     SECONDS_ENV,
     Area,
+    Base,
     Check,
     Source,
+    Spec,
     owner_of,
 )
 from agent_runner.store.migrate import migrate
@@ -169,6 +172,45 @@ def test_a_directory_the_vm_has_already_takes_no_repository(world: World) -> Non
     assert (found.state, found.reason) == ("error", "transfer_failed")
     assert world.browser.uploads == [(WORKSPACE, FILES)]
     assert world.started == []
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_a_check_finds_the_merge_base_of_its_head_beside_it(world: World, there: bool) -> None:
+    """A check of the hub's own queue (`Area.placed_check` with `base`) gets a directory beside the head the same way;
+    without it nothing of the command runs."""
+    vm = Vm(world, ShellResult(0, b"", False))
+    world.helper = vm
+    world.scripts["make checks"] = (b"", "exited", 0)
+    if not there:
+        del world.browser.codeload[BESIDE]
+    head = {"repo": "invented-org/core", "number": 7, "sha": "a" * 40, "base_ref": "develop"}
+
+    async def main(workvms: WorkVms) -> Check:
+        area = Area(workvms, _no_audit, world.logs.append, poll_s=0.0)
+        owner = owner_of({"org_id": ORG, "wg_id": WG, "task_id": PR_TASK, "session_id": PR_SESSION})
+        spec = Spec("checks", "make checks", ".", 1, 600)
+        found = area.placed_check(owner, "k", spec, URL, head, base=Base("d" * 40, BESIDE))
+        assert found.task is not None
+        await found.task
+        return found
+
+    found = world.run(main)
+    assert vm.made == [BASE_DIR]
+    assert not any("token=" in line for line in world.logs)
+    if not there:
+        assert (found.state, found.reason, world.started) == ("error", "transfer_failed", [])
+        return
+    assert found.state == "passed"
+    assert world.browser.uploads == [(WORKSPACE, FILES), (BASE_DIR, FILES)]
+    [started] = world.started
+    assert started["env"] == {
+        "AGENT_CI_REPOSITORY": "invented-org/core",
+        "AGENT_CI_PULL_REQUEST": "7",
+        "AGENT_CI_HEAD_SHA": "a" * 40,
+        "AGENT_CI_BASE_REF": "develop",
+        "AGENT_CI_BASE_DIR": "/base",
+        "AGENT_CI_BASE_SHA": "d" * 40,
+    }
 
 
 def test_a_vm_without_a_source_starts_nothing(world: World) -> None:
