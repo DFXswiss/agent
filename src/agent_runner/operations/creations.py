@@ -12,7 +12,9 @@ of the pull request (`records.DEVICE_ONLY`).
   `422` that answers the `POST` of a first attempt), or it opened another one - `settle` takes both keys away, and the
   row is A's creation for every reader: `ci.area.Area.pull`, the link (`contexts.prlinks`) and the involvement
   (`contexts.involvement`). These two wait for it as long as an adoption waits (`contexts.store.ADOPTED_WAIT_S`).
-- Where both lost an answer, or B failed without a result, nothing tells who opened it: nobody is its creator.
+- Where both lost an answer, or B failed without a result, nothing tells who opened it: nobody is its creator. Such a
+  find stays undecided and is judged again with every question, by the indexes `operation_undecided` and
+  `operation_creation` (runner migration `20270101080000_operation_creation`): a few index steps each.
 """
 
 from __future__ import annotations

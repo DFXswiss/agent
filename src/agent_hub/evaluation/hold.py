@@ -50,6 +50,7 @@ from agent_hub.features import RECORDS_DECIDE
 from agent_hub.jobs import wake
 from agent_hub.mergepolicy import engine, tree
 from agent_hub.merging import policy
+from agent_hub.openpulls import noted
 from agent_hub.pulls import frames, overview, review_source
 
 Connection = psycopg.Connection[Any]
@@ -158,6 +159,7 @@ class Changed:
 
     id: UUID
     org: UUID
+    key: tuple[UUID, int]
     head: str
     changed_at: datetime | None
     hold: dict[str, Any] | None
@@ -198,7 +200,7 @@ def page(
     """One page of `READ` after a place: the pull requests whose hold changed, the last row of a full page and the times
     of the facts behind the holds."""
     rows = connection.execute(READ, {**params, "repo": after[0], "number": after[1]}).fetchall()
-    found = [Changed(row[0], row[1], row[4], row[5], row[6]) for row in rows if row[7]]
+    found = [Changed(row[0], row[1], (row[2], int(row[3])), row[4], row[5], row[6]) for row in rows if row[7]]
     return found, rows[-1] if len(rows) == PAGE else None, [row[8] for row in rows if row[8] is not None]
 
 
@@ -218,7 +220,8 @@ def _again(built: Sequence[datetime], now: datetime) -> float | None:
 
 
 def run_job(context: Any) -> int:
-    """One pass of the job (module docstring); the number of pull requests whose hold it changed."""
+    """One pass of the job (module docstring); the number of pull requests whose hold it changed. The status of their
+    resting tasks rests on it as well and follows each page (`agent_hub.openpulls.noted`)."""
     now = context.clock()
     params = asked(of_hub(context), now)
     after = decide.FIRST
@@ -230,12 +233,15 @@ def run_job(context: Any) -> int:
             connection.execute(overview.NO_JIT)
             changed, last, times = page(connection, params, after)
         built += times
+        stored: list[tuple[UUID, int]] = []
         for item in changed:
             with transaction(context.pool) as connection:
                 written = write(connection, item)
             if written:
                 orgs.add(item.org)
-                count += 1
+                stored.append(item.key)
+        noted.note_pulls(stored)
+        count += len(stored)
         if last is None:
             break
         after = (last[2], last[3])

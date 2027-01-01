@@ -675,7 +675,7 @@ coordinator_figures: modes | id:uuid org_id:uuid wg_id:uuid question:code tasks:
   asked_by:uuid asked_at:time state:code attempts:number computed_at:time figures:json
 core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:time unlisted_at:time head_sha:code
   ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code light_state:code
-  light_since:time
+  light_since:time delivered_pushes:number
 core_branch_head: corepulls | branch_id:uuid org_id:uuid head_sha:code before_sha:code seen_at:time kinds:codes
   green_at:time unsure:codes
 core_branch_red: corepulls | id:uuid org_id:uuid branch_id:uuid since:time head_sha:code checks:clear ended_at:time
@@ -967,7 +967,7 @@ measuring_run: measuring | id:uuid org_id:uuid repo_id:uuid head:code night:time
   beside_heads:codes follows_sha:code text_base:code text_sha:code open_text:clear text_again_at:time
   stands_since:time stands_at:time stands_why:code
 measuring_setting: measuring | org_id:uuid task_id:uuid free_percent:number set_by:uuid set_at:time device_vms:number
-  device_cores:number total_vms:number total_cores:number
+  device_cores:number total_vms:number total_cores:number renew_hours:number given_up:clear given_up_at:time
 measuring_source: measuring | org_id:uuid job_id:uuid placement:number wanted:flag asked_at:time links:clear
   fetched_at:time
 merge_freeze: corepulls | org_id:uuid frozen:flag set_by:uuid set_at:time revision:number

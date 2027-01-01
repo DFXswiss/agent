@@ -20,6 +20,7 @@ from agent_hub.evaluation import decide, hold
 from agent_hub.features import E93_AGENT_DB_AUTHORITY, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
 from agent_hub.http import timing
 from agent_hub.merging import policy
+from agent_hub.openpulls import noted
 from agent_hub.pulls import told
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubDatabase
 from tests.platform.hub.pulls.decisions import EARLIER, JUDGE, NO_EXECUTOR, UNJUDGED, UNREAD, judge
@@ -95,8 +96,16 @@ def held(entry: dict[str, Any]) -> tuple[Any, ...]:
 
 @pytest.mark.usefixtures("executor")
 def test_a_pass_stores_every_change_once_and_tells_the_browsers_of_these_organizations(
-    seed: Seed, clock: FixedClock, woken: list[tuple[str, float]], framed: list[str]
+    seed: Seed,
+    clock: FixedClock,
+    woken: list[tuple[str, float]],
+    framed: list[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The status of the resting tasks follows each change as well (rule E-105): it is noted once, and a pass that
+    changed nothing notes nothing."""
+    told_of: list[int] = []
+    monkeypatch.setattr(noted, "note_pulls", lambda keys: told_of.extend(sorted(number for _repo, number in keys)))
     judged(seed, 1)
     judged(seed, 2, verdict="wait", blockers=["checks"], hold=EARLIER)
     other = Seed(seed.pool, OTHER, seed.now)
@@ -106,7 +115,7 @@ def test_a_pass_stores_every_change_once_and_tells_the_browsers_of_these_organiz
     hub = context(seed.pool, clock)
     assert shown(seed.pool)[1] == held(UNJUDGED)  # what the insert says itself
     assert hold.run_job(hub) == 3
-    assert framed == [ORG, OTHER]
+    assert (framed, told_of) == ([ORG, OTHER], [1, 2, 3])
     assert shown(seed.pool) == {
         1: NOTHING_HOLDS,
         2: held(EARLIER),
@@ -114,8 +123,9 @@ def test_a_pass_stores_every_change_once_and_tells_the_browsers_of_these_organiz
         4: (UNJUDGED, None, False, "waiting"),
     }
     framed.clear()
-    assert hold.run_job(hub) == 0  # nothing changed: no write, no frame
-    assert framed == []
+    told_of.clear()
+    assert hold.run_job(hub) == 0  # nothing changed: no write, no frame, no note
+    assert (framed, told_of) == ([], [])
     assert woken == []  # the facts are good for ten more minutes
 
 
