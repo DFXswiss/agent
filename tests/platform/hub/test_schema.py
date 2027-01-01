@@ -613,6 +613,8 @@ def test_closed_value_lists(owner: psycopg.Connection[Any], table: str, column: 
         tied = {"read"}
     if (table, column) == ("core_pull_open_slot", "state"):  # the state of its figures by age follows it (ADR-1516)
         tied = {"absent"}
+    if (table, column) == ("core_pull_person_figure", "name"):  # the bars belong to no one person (ADR-1516)
+        tied = {""}
     assert set(listed) - set(values) <= {"session.state"} | tied
 
 
