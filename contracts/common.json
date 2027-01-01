@@ -139,7 +139,7 @@
       ]
     },
     "event_ref": {
-      "description": "the ref of an event header: a UUID, empty, or the mark content-free:1 by which a runner states that it reduced the body of a session.tool or session.file event to metadata (events/kinds.json receipt_ref; the hub takes these two kinds only with it, 409 client_outdated otherwise; owner decision of 2026-12-12, ADR-025 addendum)",
+      "description": "the ref of an event header: a UUID, empty, or the mark content-free:1 by which a runner states that it reduced the body of a session.tool or session.file event to metadata (events/kinds.json receipt_ref; the hub takes these two kinds only with it, 409 client_outdated otherwise; owner decision of 2026-12-12, ADR-025 addendum), or mc1: and the SHA-256 in hex of the canonical JSON of the merge constraints of a settings.workgroup event (merge_criteria, protected_branches and separate_duties as merge_constraints_publication names them; the hub takes such an event of an agent only with it, 409 client_outdated otherwise, and keeps its constraints only for a publication with that digest; ADR-1316 D-7, amendment of 2027-01-01)",
       "anyOf": [
         {
           "$ref": "#/$defs/uuid_or_empty"
@@ -147,6 +147,10 @@
         {
           "type": "string",
           "const": "content-free:1"
+        },
+        {
+          "type": "string",
+          "pattern": "^mc1:[0-9a-f]{64}$"
         }
       ]
     },

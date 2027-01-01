@@ -467,8 +467,8 @@ def test_the_hub_sets_only_the_constraints_the_settings_event_names(checkpoints:
 
 
 def test_an_agents_event_that_names_no_constraints_sets_nothing_and_kept_ones_stay(checkpoints: Checkpoints) -> None:
-    """A settings event of the person's connected agent without the digest of its constraints, as a client from before
-    it writes one: no publication sets its row (`not_settings_author`), neither the person's nor the agent's, and the
+    """A settings event of the person's connected agent without the digest of its constraints, stored before the hub
+    asked an agent's event for one (`agent_hub.events.store`, check 6b): no publication sets its row (`not_settings_author`), neither the person's nor the agent's, and the
     next save that names the digest is kept. Constraints the hub kept for such an event before stay as they are: the
     same publication confirms them, the state stays `current` and the merge is judged on them."""
     scene_, desk = checkpoints.scene, checkpoints.outbox.desk

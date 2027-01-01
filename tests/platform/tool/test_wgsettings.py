@@ -13,7 +13,7 @@ import pytest
 
 from agent_platform import eventio, wgsettings
 from agent_platform.account import Account
-from agent_platform.errors import PlatformError
+from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto.encoding import body_json, format_time, parse_time
 from agent_runner.crypto.event import new_header, seal_event
 from agent_runner.crypto.ids import uuid7
@@ -420,6 +420,24 @@ def test_a_settings_event_names_the_digest_of_its_merge_constraints(tool: Tool, 
     header = hub.events[wg][-1]["event"]["header"]
     assert (header["kind"], header["ref"]) == (wgsettings.KIND, strict)
     assert wgsettings.constraints_ref(saved["settings"]) == strict
+
+
+def test_a_save_the_hub_does_not_take_for_its_form_names_the_update(tool: Tool, hub: HubFake, account: User) -> None:
+    """The hub refuses a settings event for its form (`409 client_outdated`): the command fails, says that nothing was
+    stored and that a newer `agent-platform` saves it, and publishes nothing."""
+    wg = default_wg(hub, account)
+    hub.hooks[("POST", "/v1/events")] = lambda body, request: (409, {"error": "client_outdated"})
+    code, failed = tool.run("wg", "settings", "--wg", wg, "--merge-approvals", "1")
+    assert code != 0
+    assert (failed["error"], failed["hub_error"], failed["reason"]) == (
+        "hub_refused",
+        "client_outdated",
+        wgsettings.TOOL_OUTDATED,
+    )
+    assert failed["next"] == NEXT_FOR_REASON[("hub_refused", wgsettings.TOOL_OUTDATED)]
+    assert "Update `agent-platform`" in failed["next"]
+    assert sent_constraints(hub, wg) == []
+    assert settings_events(hub, wg) == []
 
 
 def test_a_save_publishes_the_merge_constraints_to_the_hub(tool: Tool, hub: HubFake, account: User) -> None:

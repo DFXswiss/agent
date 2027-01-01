@@ -146,7 +146,8 @@ def work(stage: Stage) -> None:
 def events(stage: Stage) -> None:
     """Sealed settings and profiles of the workgroup and of the organization."""
     scene, actor = stage.scene, stage.actor
-    scene.post(actor, scene.wg_event(actor, "settings.workgroup"))
+    named = merge_constraints_suite.ref_of(merge_constraints_suite.body())
+    scene.post(actor, scene.wg_event(actor, "settings.workgroup", ref=named))
     scene.post(actor, scene.org_event(actor, "wg.profile", wg=scene.wg), scene.org_event(actor, "org.profile"))
 
 

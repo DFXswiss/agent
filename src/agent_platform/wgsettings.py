@@ -84,6 +84,9 @@ UNPUBLISHED = "constraints_unpublished"
 MISMATCH = "constraints_mismatch"
 CONSTRAINTS_REF = "mc1:"
 """What the `ref` of a settings event begins with: the digest of its merge constraints follows (`constraints_ref`)."""
+TOOL_OUTDATED = "settings_tool_outdated"
+"""The reason of `hub_refused` when the hub did not take the settings event because of its form (`409
+client_outdated`): nothing was stored and the workgroup is as it was; a newer `agent-platform` saves it."""
 INVALID = "settings_invalid"
 UNCONFIRMED = "state_unconfirmed"
 """The reason of `constraints_unpublished` when the hub does not confirm that they are published (`cause` says why)."""
@@ -458,7 +461,13 @@ def save(account: Account, wg: str, settings: dict[str, Any], newest: str | None
         raise PlatformError("no_write_access")
     ref = constraints_ref(settings)
     event = seal(account, org, (WG, wg), KIND, settings, ts=signed_after(newest), wg=wg, ref=ref)
-    seq = post_event(account, event)
+    try:
+        seq = post_event(account, event)
+    except PlatformError as error:
+        if error.code == "hub_refused" and error.fields.get("hub_error") == "client_outdated":
+            # the hub takes a settings event of a connected agent only in a form this version does not write
+            raise PlatformError("hub_refused", **{**error.fields, "reason": TOOL_OUTDATED}) from error
+        raise
     saved = {
         "org_id": org,
         "wg_id": wg,

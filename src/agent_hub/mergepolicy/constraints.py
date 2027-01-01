@@ -32,9 +32,10 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
     canonical JSON, 04-crypto.md section 1), which the hub verified with the event and stores in the clear
     (`hub.event.ref`). The hub sets the row of such an event only for a publication with exactly that digest; any
     other one sets nothing and is `409 conflict` `constraints_mismatch`. An event without the digest is one of a client
-    from before it: a person's own one is set as the person publishes it, and an agent's one sets nothing
-    (`not_settings_author`) - the person saves the settings again with a current client, and a row kept for such an
-    event before stays as it is;
+    from before it: a person's own one is set as the person publishes it. An agent's one is not taken any more
+    (`409 client_outdated` at `POST /v1/events`, `agent_hub.events.store` check 6b, so the event selected before and
+    its kept row stay); one stored before sets nothing (`not_settings_author`) - the person saves the settings again
+    with a current client, and a row kept for such an event before stays as it is;
   - the same rule holds at any later time, without a new settings event: the author, or their agent, publishes the
     newest event again to repair a publication that was lost or refused;
   - the same constraints again change nothing; other constraints for the same event, from anyone, dispute the row
@@ -146,6 +147,9 @@ REASONS = (CRITERIA, PROTECTED, VERDICTS, DUTIES, UNREAD, NOT_GREEN, APPROVALS)
 HEADS = "refs/heads/"
 BOUND = "mc1:"
 """What the `ref` of a settings event begins with when it names the digest of its merge constraints (`reference`)."""
+_BOUND_RE = re.compile(re.escape(BOUND) + "[0-9a-f]{64}")
+"""Such a `ref`, whole (the pattern of `agent_hub.events.store.CONSTRAINTS_REF_RE`, which refuses an agent's new
+settings event without one)."""
 
 COLUMNS = (
     "wg_id, org_id, scope_seq, event_id, passed_verdicts, verdict_profile, checks_green, github_approvals,"
@@ -301,7 +305,7 @@ def newest(connection: Connection, wg: UUID) -> Newest:
     row = connection.execute(NEWEST, (wg,)).fetchone()
     if row is None:
         return Newest(0, None, None, None)
-    ref = row[4] if isinstance(row[4], str) and row[4].startswith(BOUND) else None
+    ref = row[4] if isinstance(row[4], str) and _BOUND_RE.fullmatch(row[4]) is not None else None
     return Newest(int(row[0]), cast(UUID, row[1]), str(row[2]), cast(UUID, row[3]), ref)
 
 

@@ -300,7 +300,9 @@ The hub took such a publication for one of a stranger and refused it (`not_setti
   The hub sets the constraints of such an event only for a publication with exactly that digest, whoever of the author and the author's connected agent sends it; any other publication sets nothing and is `409 conflict` `constraints_mismatch`.
   An event without the digest is one of a client from before it.
   A person's own one is set as the person publishes it, as before.
-  A connected agent's one sets nothing (`409 conflict` `not_settings_author`): the workgroup is `stale`, its admins are told at once, and the next save with a current client, or by the person in the web client, is kept.
+  A connected agent's one is not taken: `POST /v1/events` refuses a `settings.workgroup` event an agent signed whose `ref` is not such a digest with `409 client_outdated` (`agent_hub.events.store`, check 6b, the form of the refusal of check 6a) and stores nothing.
+  The save fails as a whole, so the workgroup stays as it was: the settings event selected before stays selected, its kept constraints stay `current` and its merges go on; the agent's tool is updated and the settings are saved again.
+  Only a new event is checked: a replay of a stored event is not checked again, a restore writes the stored events without this check, and an agent's event without the digest that was stored before stays valid and sets nothing when it is published (`409 conflict` `not_settings_author`).
   Constraints the hub kept for an event before stay as they are, with or without the digest, so no workgroup changes its state with this amendment.
 - **Compared by the clients (amendment of 2027-01-01).**
   The hub cannot open the settings, so it cannot compare the digest an event names with the settings the event seals; every client that can open them does.
