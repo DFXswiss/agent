@@ -9,7 +9,6 @@ its past is known the answer is `building` without a point."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from datetime import datetime, timedelta
 from itertools import pairwise
 from typing import Any
@@ -59,7 +58,7 @@ def points(answer: Json) -> list[tuple[datetime, int]]:
     return [(datetime.fromisoformat(point["at"]), point["open"]) for point in answer["points"]]
 
 
-def check(story: Story, actor: Any, who: str | None, days: int, age: str | None, wgs: list[str]) -> None:
+def check(story: Story, actor: Any, who: str | None, days: int, *, age: str | None, wgs: list[str]) -> None:
     """The answer, point for point."""
     said = (who, days, age)
     answer = read(story, actor, who, days, age)
@@ -86,7 +85,7 @@ def check_all(story: Story, *actors: Any) -> None:
         for who in (None, history.MINE, other, persons.NOBODY, persons.HIDDEN):
             for age in HOURS:
                 for days in history.DAYS:
-                    check(story, actor, who, days, age, wgs)
+                    check(story, actor, who, days, age=age, wgs=wgs)
 
 
 def test_every_point_of_every_filter_is_the_count_of_the_pull_requests_open_then(story: Story) -> None:
@@ -221,7 +220,7 @@ def test_a_changed_access_shows_no_line_of_the_access_before(story: Story) -> No
     assert story.count() == 1
     wgs = reads(story, reader)
     for who in (writer, persons.HIDDEN):
-        check(story, reader, who, 30, None, wgs)
+        check(story, reader, who, 30, age=None, wgs=wgs)
 
 
 def test_a_course_that_stands_still_or_was_never_counted_is_no_line(story: Story, desk: Desk) -> None:
@@ -254,10 +253,10 @@ def test_a_page_without_a_repository_and_a_refused_query(desk: Desk) -> None:
 
 
 @pytest.fixture
-def sent(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[list[UUID]]]:
+def sent(monkeypatch: pytest.MonkeyPatch) -> list[list[UUID]]:
     found: list[list[UUID]] = []
     monkeypatch.setattr(frames, "send", lambda orgs: found.append(list(orgs)))
-    yield found
+    return found
 
 
 def test_a_pass_tells_the_pages_only_of_another_course(story: Story, sent: list[list[UUID]]) -> None:

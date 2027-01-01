@@ -285,6 +285,7 @@ def follow(
     repos: Mapping[UUID, Mapping[str, Any]],
     read: Mapping[UUID, datetime],
     since: datetime,
+    *,
     now: datetime,
 ) -> list[Open]:
     """Every pull request of `repos` that was open at some time since `since`, after what the hub's own rows say of them

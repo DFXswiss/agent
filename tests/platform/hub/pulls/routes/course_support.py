@@ -48,7 +48,7 @@ class Past:
 
     @property
     def updated(self) -> datetime:
-        return max(*self.opened, *self.closed)
+        return max((*self.opened, *self.closed))
 
     def was_open(self, at: datetime, age: str | None) -> bool:
         """Whether it was open at `at` and older than `age` then."""

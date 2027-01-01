@@ -69,7 +69,7 @@ def test_a_read_takes_every_page_of_the_window_and_nothing_older(story: Story) -
         }
         asked = [given["cursor"] for _, given in story.github.queries if given["name"] == name.partition("/")[2]]
         # each page once, and the first one again for what changed meanwhile
-        assert asked[0] is None and asked[-1] is None and len(set(asked)) == len(asked) - 1
+        assert (asked[0], asked[-1], len(set(asked))) == (None, None, len(asked) - 1)
     # nothing is due before the next day
     assert story.read() == 0
     assert story.github.queries == []

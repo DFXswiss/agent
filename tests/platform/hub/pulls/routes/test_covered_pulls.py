@@ -389,6 +389,15 @@ def repository_delivery(
     seed.insert("github_delivery_raw", {**row, **stored, "received_at": desk.hub.clock()})
 
 
+def wakes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The jobs a delivery wakes from now on: `pulls.covered_created` (ADR-4675) and the course of the open pull
+    requests (ADR-1516 section 17)."""
+    woken: list[str] = []
+    monkeypatch.setattr(created, "wake", lambda: woken.append("pulls.covered_created"))
+    monkeypatch.setattr(frames, "wake", woken.append)
+    return woken
+
+
 def test_an_archived_repository_leaves_the_page_with_its_delivery_and_the_browsers_are_told(
     desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -418,17 +427,13 @@ def test_an_archived_repository_leaves_the_page_with_its_delivery_and_the_browse
         sent.append((frame, {"body": body, "counts": counts, "states": states_now}))
 
     monkeypatch.setattr(frames, "publish", answered)
-    woken: list[str] = []  # the job `pulls.covered_created` (ADR-4675), woken for a delivery that changed a state
-    monkeypatch.setattr(created, "wake", lambda: woken.append("pulls.covered_created"))
-    courses: list[str] = []  # the chart over time, counted by the same event (ADR-1516 section 17)
-    monkeypatch.setattr(frames, "wake", courses.append)
+    woken = wakes(monkeypatch)
 
     repository_delivery(desk, seed, hook, "example-org/tool", "archived", seq=1)
     assert relay.drain(context) == 1
-    assert courses == [frames.COURSE]
     # Review 1 of #4657 at `da769804`: the hub reads the repository no more, so the end a device reported of a pull
     # request the platform created there counts from now on, and not only with that job's timed pass
-    assert woken == ["pulls.covered_created"]
+    assert sorted(woken) == [frames.COURSE, "pulls.covered_created"]
     [(frame, read)] = sent
     assert (frame, read["body"]) == ("pulls", {"org_id": org})
     counts, said = read["counts"], read["states"]
@@ -459,8 +464,8 @@ def test_an_archived_repository_leaves_the_page_with_its_delivery_and_the_browse
     repository_delivery(desk, seed, hook, "example-org/tool", "edited", seq=4)
     assert relay.drain(context) == 2
     assert sent == []
-    assert woken == ["pulls.covered_created"] * 2  # the two that changed a state, and no other
-    assert courses == [frames.COURSE] * 2
+    # the two that changed a state, and no other
+    assert sorted(woken) == [frames.COURSE] * 2 + ["pulls.covered_created"] * 2
 
 
 def test_a_late_delivery_of_the_repository_that_had_the_name_before_tells_nobody(

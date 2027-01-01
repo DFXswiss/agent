@@ -257,7 +257,7 @@ def build(connection: Connection, org_id: UUID, now: datetime, *, other: bool = 
         if young and reaches == set(before.reaches) and all(at <= before.built_at for at in read.values()):
             return Built(False)
     begins = ends - (SLOTS - 1) * SLOT
-    cells = steps(lives.follow(connection, org_id, repos, read, begins, now), begins)
+    cells = steps(lives.follow(connection, org_id, repos, read, begins, now=now), begins)
     wgs = sorted({wg for wg, _person, _older in cells if wg is not None})
     sets = _reaches(connection, org_id, wgs)
     changed = _keep_lines(connection, org_id, lines(cells, sets), now)
