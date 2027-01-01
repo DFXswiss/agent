@@ -833,7 +833,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: n/a
 - Action: wg-settings
   - Screen: screens/wg-settings
-  - Command: `repos list --wg`, `repos allow|disallow --wg --repo`, `wg settings --wg --protected-branch --pr-draft-default`
+  - Command: `repos list --wg`, `repos allow|disallow --wg --repo`, `wg settings --wg --protected-branch --pr-draft-default`, `wg settings publish --wg`
   - State: done
 - Action: devices-list
   - Screen: screens/devices
@@ -1322,7 +1322,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: wg-merge-criteria
   - Screen: screens/wg-settings (merge criteria and separate duties, ADR-094 sections 5 and 6)
-  - Command: `wg settings --wg --merge-verdicts --merge-verdict-profile --merge-checks-green --merge-approvals --separate-duties`
+  - Command: `wg settings --wg --merge-verdicts --merge-verdict-profile --merge-checks-green --merge-approvals --separate-duties`, `wg settings publish --wg`
   - State: done
 - Action: review-verdicts
   - Screen: task-tabs/operations (review verdicts and security reports of a task)
@@ -1569,12 +1569,12 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `repo merge-owner list --org`, `repo merge-owner set --org --person --merges`
   - State: done
 - Action: measuring-runs
-  - Screen: screens/repos (`/o/:org/repos/measuring` and its list page `/runs/all`: the runs of develop per repository with their state, counts and pull request, since when and why one stands still, the start for one repository or all, the stop and the task and free share of the VMs, all three for org admins; the nights without a run with their reason and their list page `/nights/all`; ADR-2852)
-  - Command: `measure list --org --before --nights-before --nights-sort`, `measure start --org --repo`, `measure stop --org`, `measure setting --org --task --free`
+  - Screen: screens/repos (`/o/:org/repos/measuring` and its list page `/runs/all`: the runs of develop per repository with state, counts and pull request, since when and why one stands still; start, stop and the task and free share of the VMs for org admins; the nights without a run with their reason, list page `/nights/all`; the rows that need a person, list page `/given/all`; ADR-2852)
+  - Command: `measure list --org --before --nights-before --nights-sort --given-from`, `measure start --org --repo`, `measure stop --org`, `measure setting --org --task --free`
   - State: done
 - Action: measuring-bounds
-  - Screen: screens/repos (the dialog of the setting on `/o/:org/repos/measuring`: how many measuring VMs with how many cores run at the same time, on one device and in all, for org admins; ADR-2852)
-  - Command: `measure setting --org --task --device-vms --device-cores --total-vms --total-cores`
+  - Screen: screens/repos (the dialog of the setting on `/o/:org/repos/measuring`: how many measuring VMs with how many cores run at the same time, on one device and in all, and how many hours before a row is too old the hub renews it, for org admins; ADR-2852)
+  - Command: `measure setting --org --task --device-vms --device-cores --total-vms --total-cores --renew-hours`
   - State: done
 - Action: pull-ignores
   - Screen: screens/repos ("Ignore", "Unignore" and "Show ignored" on a repository's page: a person's own list of ignored core pull requests, left out of that person's lists, counts and changes; ADR-1035 amendment 1 as ADR-1137 re-keys it)
@@ -2645,6 +2645,9 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Kind: built
 - Step: next:mention_not_reader
   - Way without a person: `wg grant` (an admin of the organization, person or agent, gives the access), then `task mention --event` again
+  - Kind: built
+- Step: next:not_settings_author
+  - Way without a person: `wg settings publish --wg` (the connected agent of the person whose save it was), or `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup saves the settings again as its own; ADR-1316 D-7)
   - Kind: built
 - Step: next:worklog_not_yours
   - Way without a person: `task log-work --task --user`, `task worklogs --task --void` (another person's work: an admin of the organization, person or agent, logs, corrects or voids it; ADR-906 section 9)

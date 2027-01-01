@@ -14,7 +14,7 @@ All times are in ms.
 `thread` and `connection` are the mean wait for a worker thread and for a database connection.
 `Longest thread` and `Longest connection` are the longest single wait of whichever request had it.
 `Longest db` is no wait: it is the largest sum of the statements of one request.
-`Over 100 ms` counts the requests above the one value the script compares every request with (`BUDGET_MS` of `docs/platform/measurements/device-lane/measure.py`, which it also gives the hub as the threshold of its line for a slow request).
+`Over 100 ms` counts the requests above the one value the script compares every request with (`BUDGET_MS` of `docs/platform/measurements/device-lane/measure.py`).
 It is a comparison value of this measurement and not the maximum response time of a call: those are kept per endpoint and per statement, and this note checks none of them.
 
 ## Phase 1: the requests of production

@@ -675,9 +675,9 @@ coordinator_figures: modes | id:uuid org_id:uuid wg_id:uuid question:code tasks:
   asked_by:uuid asked_at:time state:code attempts:number computed_at:time figures:json
 core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:time unlisted_at:time head_sha:code
   ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code light_state:code
-  light_since:time
+  light_since:time delivered_pushes:number
 core_branch_head: corepulls | branch_id:uuid org_id:uuid head_sha:code before_sha:code seen_at:time kinds:codes
-  green_at:time unsure:codes
+  green_at:time unsure:codes green_kinds:codes
 core_branch_red: corepulls | id:uuid org_id:uuid branch_id:uuid since:time head_sha:code checks:clear ended_at:time
   green_sha:code
 core_branch_red_cause: corepulls | id:uuid org_id:uuid red_id:uuid kind:code reason:code since:time ended_at:time
@@ -966,7 +966,7 @@ measuring_run: measuring | id:uuid org_id:uuid repo_id:uuid head:code night:time
   beside_heads:codes follows_sha:code text_base:code text_sha:code open_text:clear text_again_at:time
   stands_since:time stands_at:time stands_why:code
 measuring_setting: measuring | org_id:uuid task_id:uuid free_percent:number set_by:uuid set_at:time device_vms:number
-  device_cores:number total_vms:number total_cores:number
+  device_cores:number total_vms:number total_cores:number renew_hours:number given_up:clear given_up_at:time
 measuring_source: measuring | org_id:uuid job_id:uuid placement:number wanted:flag asked_at:time links:clear
   fetched_at:time
 merge_freeze: corepulls | org_id:uuid frozen:flag set_by:uuid set_at:time revision:number
@@ -1265,6 +1265,8 @@ wg_hub_leads: modes | wg_id:uuid org_id:uuid enabled:flag set_by:uuid set_at:tim
 wg_merge_constraints: corepulls | wg_id:uuid org_id:uuid scope_seq:number event_id:uuid passed_verdicts:number
   verdict_profile:code checks_green:flag github_approvals:number separate_duties:flag protected_branches:clear
   published_kind:code published_by:uuid published_at:time disputed_at:time
+wg_merge_constraints_state: corepulls | wg_id:uuid state:code newest_seq:number since:time told_seq:number
+  held_since:time
 work_placement: operations | id:uuid work_start:number session_id:uuid task_id:uuid source:uuid target:uuid cpus:number
   memory_mib:number disk_mib:number state:code reason:code created_at:time expires_at:time accepted_at:time
   started_at:time ended_at:time missing_since:time kept_until:time resumed_at:time scope:code

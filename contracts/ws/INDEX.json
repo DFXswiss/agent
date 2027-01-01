@@ -99,12 +99,20 @@
           "data": "ws/sse/org.json"
         },
         {
+          "type": "merge_constraints",
+          "data": "ws/sse/merge_constraints.json"
+        },
+        {
           "type": "platform_alerts",
           "data": "ws/sse/platform_alerts.json"
         },
         {
           "type": "platform_ops_sources",
           "data": "ws/sse/platform_ops_sources.json"
+        },
+        {
+          "type": "device_waiting",
+          "data": "ws/sse/device_waiting.json"
         }
       ],
       "from_client": []

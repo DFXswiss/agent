@@ -30,6 +30,7 @@ from agent_hub.mirror.link import KEYS_PER_MESSAGE, Link
 from agent_hub.pulls import queue, reconciler, told
 from agent_hub.pulls.github_app import PAUSE_BELOW, RateGuard
 from agent_hub.pulls.queue import DirtyQueue, Key
+from agent_hub.pulls.redbranch import told as red_told
 from agent_hub.pulls.underway import UnderWay
 from agent_hub.stream import bus
 from agent_hub.stream.publish import Audience, Published, publish
@@ -51,6 +52,7 @@ def clean() -> Iterator[None]:
     merge_asked.ASKED.clear()
     yield
     told.relay(None)
+    red_told.relay(None)
     heads.relay(None)
     merge_asked.relay(None)
     queue.relay(None)
@@ -110,6 +112,31 @@ def test_a_pull_request_the_mirror_process_changed_is_announced_in_the_hub(
         hub.take(text)
     assert list(told.TOLD.known()) == keys
     assert woken.count(told.JOB) == 4
+
+
+def test_the_hub_judges_the_branches_the_mirror_process_found_changed(
+    context: SimpleNamespace, writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-4679: the judge of the red branches runs in the hub alone, so its job is woken there, for every repository
+    the mirror process named; an announcement without one is no message."""
+    woken: list[str] = []
+    monkeypatch.setattr(red_told, "wake", lambda name, after=0.0: woken.append(name))
+    monkeypatch.setattr(red_told, "TOLD", red_told.Told())
+    writer.execute(f"LISTEN {duty.CHANNEL}")
+    mirror, hub = Link(context, MIRROR), Link(context, HUB)
+    repos = {UUID(int=number) for number in range(1, KEYS_PER_MESSAGE + 2)}
+    mirror.attach()
+    red_told.announce([])
+    red_told.announce(repos)
+    mirror.detach()
+    texts = heard(writer, 2)
+    assert max(len(text) for text in texts) < bus.NOTIFY_LIMIT
+    for text in texts:
+        Link(context, MIRROR).take(text)  # a second mirror process judges nothing either
+    assert (red_told.TOLD.take(), woken) == (set(), [])
+    for text in texts:
+        hub.take(text)
+    assert (red_told.TOLD.take(), woken) == (repos, [red_told.JOB] * 2)
 
 
 def test_the_hub_decides_again_what_the_mirror_process_found_changed(
