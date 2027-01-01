@@ -1103,9 +1103,10 @@ class Reader:
                     connection, repo, branch, now, written=context.clock(), known=tips
                 )
                 changed, outdated, relisted = wrote or changed, outdated | moved, relisted or listed
-                if older:  # it moved while GitHub was asked: read the branch again (`store.BranchWritten`)
-                    refused.add(branch.name)
-                if older or waits:  # or a run that began since GitHub was asked waits for its place (`sync.end_apart`)
+                refused.update([branch.name] if older else [])
+                # it moved while GitHub was asked, or a run that began since then waits for its place
+                # (`sync.end_apart`): read the branch again (`store.BranchWritten`)
+                if older or waits:
                     self.queue.enqueue(Key.branch_of(repo.id, branch.name), "push")
                 if moved and self.beside and self.reconciles:  # the hub's reader comes here by an event alone
                     pushed = store.pushed_sha(connection, repo.id, branch.name)
