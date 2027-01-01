@@ -137,7 +137,9 @@ Starts ahead (ADR-048, amendment of 2027-01-01): a start waits until the hub too
 stood behind every older item. While the newest device state names `starts_ahead`, `start_ahead` sends the steps of such
 a start, `vm_assigning` and `vm_ready`, at once in a request of their own with `ahead`. They stay in the outbox with
 their numbers, go with it as well and are answered `replayed` then: the order of the outbox, the acknowledged position
-and every other item are untouched, and a request whose answer is lost costs nothing.
+and every other item are untouched, and a request whose answer is lost costs nothing. The steps after them, up to
+`working` or the `failed` of the start, go the same way while the device state names `start_steps_ahead`
+(`sync.starts`, `steps_ahead`).
 """
 
 from __future__ import annotations
@@ -146,7 +148,7 @@ import asyncio
 import statistics
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
 from typing import Any, TextIO
 
@@ -159,6 +161,7 @@ from agent_runner.sync.codes import HUB_ERROR_CODES, SESSION_STATES
 from agent_runner.sync.confirm import CONFIRMED_BY, Confirmations
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError, encode_body
 from agent_runner.sync.seal import Sealer
+from agent_runner.sync.starts import Starts
 
 MAX_ITEMS = 500
 MAX_BATCH_BYTES = 4 * 1024 * 1024
@@ -294,7 +297,11 @@ class Pusher:
         # whether the hub takes the steps of a start ahead of the outbox (`SyncRuntime.take`)
         self.starts_ahead = False
         # the starts that wait until the hub took their `vm_ready` (ADR-2928)
-        self.confirmations = Confirmations(lambda: client.request("GET", STATE_TARGET), ahead=self.start_ahead)
+        # the starts whose later steps go ahead of the outbox as well
+        self.starts = Starts(states=self._session_states, begun=self._begun, send=self.steps_ahead, line=self.line)
+        self.confirmations = Confirmations(
+            lambda: client.request("GET", STATE_TARGET), ahead=self.start_ahead, begun=self.starts.follow
+        )
         self._answer_times: deque[float] = deque(maxlen=HEDGE_WINDOW)
         self._last_hedge: float | None = None
         # origin_seq -> refused epoch of items the hub answered with `reseal` (lost on restart: the hub asks again).
@@ -330,8 +337,9 @@ class Pusher:
         self.log.flush()
 
     def notify(self) -> None:
-        """Wake the push loop (new items committed, reconnect)."""
+        """Wake the push loop and the starts that go ahead of it (new items committed, reconnect)."""
         self.wake.set()
+        self.starts.notify()
 
     # --- one batch ---------------------------------------------------------------------------------------------
 
@@ -931,26 +939,64 @@ class Pusher:
                     return
                 after = max(pushed, self._acked or 0)
                 items = await outbox.starting(conn, self.storage_key, after, session_id)
-            if not items:
-                return
-            wire: list[dict[str, Any]] = [
-                {"origin_seq": item.origin_seq, "item_kind": item.item_kind, "body": item.body} for item in items
-            ]
-            answer = await self.client.request("POST", OUTBOX_TARGET, {"items": wire, "ahead": True})
-            results = answer.get("results")
-            if not isinstance(results, list) or len(results) != len(wire):
-                raise HubTransportError("response_invalid")
-            for entry, result in zip(wire, results, strict=True):
-                if (
-                    not isinstance(result, dict)
-                    or result.get("origin_seq") != entry["origin_seq"]
-                    or result.get("status") not in STATUSES - {"reseal"}
-                ):
-                    raise HubTransportError("response_invalid")
+            if items:
+                await self._send_ahead(session_id, items)
         except (HubRefusal, HubTransportError, psycopg.Error, CryptoError) as error:
-            code = error.code if isinstance(error, HubRefusal) else type(error).__name__
-            self.line(f"start_ahead_failed session_id={session_id} error={code}")
-            return
+            self._ahead_failed(session_id, error)
+
+    async def steps_ahead(self, session_id: str) -> bool:
+        """Send the steps of a start the hub has not acknowledged, up to its first turn or its failure, before the
+        items in front of them (`agent_runner.sync.starts`), like `start_ahead`. Nothing is sent when the hub has them
+        all, or when no older item waits before the first: then the next push brings them. False when they have to go
+        again: without a usable answer, and while the position is not known."""
+        if self.fatal is not None:
+            return False
+        try:
+            async with self.pool.connection() as conn:
+                pushed = await outbox.pushed_origin_seq(conn)
+                if pushed is None:
+                    return False
+                after = max(pushed, self._acked or 0)
+                items = await outbox.start_steps(conn, self.storage_key, after, session_id)
+            if items and items[0].origin_seq > after + 1:
+                await self._send_ahead(session_id, items)
+        except (HubRefusal, HubTransportError, psycopg.Error, CryptoError) as error:
+            self._ahead_failed(session_id, error)
+            return False
+        return True
+
+    async def _begun(self) -> list[str] | None:
+        """The starts whose steps wait in the outbox (`outbox.begun`); None while the position is not known."""
+        async with self.pool.connection() as conn:
+            pushed = await outbox.pushed_origin_seq(conn)
+            if pushed is None:
+                return None
+            return await outbox.begun(conn, self.storage_key, max(pushed, self._acked or 0))
+
+    async def _session_states(self, session_ids: Collection[str]) -> dict[str, str]:
+        async with self.pool.connection() as conn:
+            return await outbox.session_states(conn, list(session_ids))
+
+    def _ahead_failed(self, session_id: str, error: Exception) -> None:
+        code = error.code if isinstance(error, HubRefusal) else type(error).__name__
+        self.line(f"start_ahead_failed session_id={session_id} error={code}")
+
+    async def _send_ahead(self, session_id: str, items: list[outbox.StoredItem]) -> None:
+        """One request with `ahead`; its answer is checked whole before any of it counts."""
+        wire: list[dict[str, Any]] = [
+            {"origin_seq": item.origin_seq, "item_kind": item.item_kind, "body": item.body} for item in items
+        ]
+        answer = await self.client.request("POST", OUTBOX_TARGET, {"items": wire, "ahead": True})
+        results = answer.get("results")
+        if not isinstance(results, list) or len(results) != len(wire):
+            raise HubTransportError("response_invalid")
+        for entry, result in zip(wire, results, strict=True):
+            if (
+                not isinstance(result, dict)
+                or result.get("origin_seq") != entry["origin_seq"]
+                or result.get("status") not in STATUSES - {"reseal"}
+            ):
+                raise HubTransportError("response_invalid")
         self.line(f"start_ahead session_id={session_id} items={len(wire)} status={results[-1]['status']}")
         for entry, result in zip(wire, results, strict=True):
             self._confirm(entry, result)
@@ -1011,9 +1057,12 @@ class Pusher:
         failed push the loop waits the whole `Retry-After` or backoff: new items (`notify()`) end only the idle wait
         (KOR-13; a reconnect drains on its own, `agent_runner.sync.ws`). The position the hub acknowledged goes with
         the next transaction (module docstring), so the loop waits for new items only when none is left to store."""
+        starts = asyncio.ensure_future(self.starts.run())
         try:
             await self._run(stopping)
         finally:
+            starts.cancel()
+            await asyncio.gather(starts, return_exceptions=True)
             async with self.lock:
                 await self._store_acked()
 

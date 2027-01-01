@@ -5,6 +5,13 @@ stood in the device's outbox behind every older item, so on a device whose outbo
 waited half an hour. The runner therefore sends the steps of the start, `vm_assigning` and `vm_ready`, once more in a
 push of their own (`ahead`), which names nothing else, and they stay in the outbox as well.
 
+The steps after them come the same way: `sandbox_ready`, `agent_starting`, `prompt_delivering` and `working`, or the
+`failed` that ends the start. Nothing on the device waits for these, but the hub, a parent session and people do: behind
+a backlog a session that had long worked stood `vm_ready` for hours, and one whose start had failed kept its parent
+waiting. They name no event and no operation, and the hub takes a session's older events also after its end
+(`agent_hub.events.store.session_device`). The end of a turn or of a session that worked is no step of a start: its
+readers need the outputs before it, so it stays in the queue.
+
 - **Nothing of the queue changes.** The push neither reads nor moves the stream position, writes no receipt and never
   asks for an item that is missing before it: the order check of `agent_hub.outbox.process` (rule 1) holds for the
   queue as before. The device's stream row is not locked, so neither push waits for the other.
@@ -14,7 +21,10 @@ push of their own (`ahead`), which names nothing else, and they stay in the outb
 - **Nothing counts twice.** When a step comes again - with the queue, or because the answer of this push was lost - the
   hub finds it among the session's transitions by its state and its device time and changes nothing
   (`agent_hub.sessions.transitions.taken`). It is then answered `replayed`, which says only that the hub has it: the
-  session may have ended since, and the runner reads its state (`agent_runner.sync.confirm`).
+  session may have ended since, and the runner reads its state (`agent_runner.sync.confirm`). That holds also for a
+  repeated push that arrives after the queue brought the same `working` and the end of that turn.
+- **Only a start fails ahead.** A `failed` of a session the hub does not read in a state of the start chain is refused
+  here and comes with the queue.
 - **A withdrawn session stays withdrawn.** The state machine refuses the step of a session the hub ended, or placed on
   another device; the answer names the hub's state. Nothing is stored or audited for it here: its item in the queue is
   refused and audited as before.
@@ -32,26 +42,30 @@ from uuid import UUID
 
 from agent_hub.clock import Clock
 from agent_hub.errors import HubError
+from agent_hub.outbox import handlers_session
 from agent_hub.outbox.base import Connection, ItemContext, PushContext
 from agent_hub.outbox.bodies import RawItem
 from agent_hub.outbox.process import Outcome, Result, keep, run_item
+from agent_hub.sessions.derive import FAILED, STARTUP, WORKING
 
 KIND = "session_transition"
-STATES = ("vm_assigning", "vm_ready")
-"""The steps of a start up to the one the runner waits for (`agent_runner.sync.confirm.CONFIRMED_BY`)."""
+STATES = (*(state for state in STARTUP if state != "requested"), WORKING)
+"""The steps a device reports of a start, in their order."""
+ORDERS = (STATES, (*STATES[:-1], FAILED))
+"""How a start goes: to its first turn, or to its failure before it."""
 POSITION = "SELECT last_origin_seq FROM hub.device_stream WHERE device_id = %s"
 """The stream position the answer names (`acked_through`), unchanged by this push."""
 
 
 def check(items: Sequence[RawItem]) -> None:
-    """`400 request_invalid` unless the items are steps of `STATES` of one session, each once and in their order."""
+    """`400 request_invalid` unless the items are steps of one session's start, each once and in an order of `ORDERS`."""
     sessions = {str(item.body.get("session_id")) for item in items}
     steps = [item.body.get("state") for item in items]
     numbers = [item.origin_seq for item in items]
     if (
         any(item.item_kind != KIND or "resync" in item.body for item in items)
         or len(sessions) != 1
-        or steps != [state for state in STATES if state in steps]
+        or all(steps != [state for state in order if state in steps] for order in ORDERS)
         or numbers != sorted(set(numbers))
     ):
         raise HubError("request_invalid")
@@ -62,6 +76,7 @@ def process(
 ) -> Outcome:
     """Take the checked steps in the caller's transaction (module docstring)."""
     push = PushContext(connection=connection, device=device, now=now, root_key=root_key, clock=clock, ahead=True)
+    handlers_session.prepare(push, items)  # the room of the next session after a `failed`, read before any lock
     row = connection.execute(POSITION, (device,)).fetchone()
     outcome = Outcome(acked_through=0 if row is None else int(row[0]), results=[])
     for raw in items:

@@ -67,7 +67,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -548,7 +548,17 @@ async def starting(
     items before them (`sync.push.Pusher.start_ahead`, ADR-048); nothing while `vm_ready` is not among them. Nothing
     either while any other transition of the session waits after `after`: the order within a session is the outbox's,
     so such a start goes with the outbox alone. Every waiting transition is opened for that, a batch at a time."""
-    found: list[StoredItem] = []
+    found = [item async for item in _transitions(conn, storage_key, after, batch) if _session(item) == session_id]
+    steps = tuple(item.body.get("state") for item in found)
+    if steps not in (START_STEPS, START_STEPS[1:]) or any("resync" in item.body for item in found):
+        return []
+    return found
+
+
+async def _transitions(
+    conn: AsyncConnection[Any], storage_key: bytes, after: int, batch: int = 256
+) -> AsyncGenerator[StoredItem]:
+    """Every session transition after `after`, opened, ascending."""
     async with conn.transaction(), conn.cursor(name="outbox_starting") as cur:
         await cur.execute(
             "SELECT origin_seq, body_ct FROM runner.outbox WHERE origin_seq > %s AND item_kind = %s"
@@ -558,12 +568,62 @@ async def starting(
         while rows := await cur.fetchmany(batch):
             for seq, blob in rows:
                 body = open_item(storage_key, int(seq), SESSION_TRANSITION, bytes(blob))
-                if body.get("session_id") == session_id:
-                    found.append(StoredItem(int(seq), SESSION_TRANSITION, body, None))
-    steps = tuple(item.body.get("state") for item in found)
-    if steps not in (START_STEPS, START_STEPS[1:]) or any("resync" in item.body for item in found):
-        return []
+                yield StoredItem(int(seq), SESSION_TRANSITION, body, None)
+
+
+def _session(item: StoredItem) -> object:
+    return item.body.get("session_id")
+
+
+FIRST_TURN = "working"
+START_FAILED = "failed"
+STEPS = (*START_STEPS, "sandbox_ready", "agent_starting", "prompt_delivering")
+"""The steps of a start before its first turn (`FIRST_TURN`) or its failure (`START_FAILED`), in their order."""
+
+
+def leading_steps(waiting: Sequence[StoredItem]) -> list[StoredItem]:
+    """The steps of a start the waiting transitions of its session begin with, up to its first turn or its failure:
+    what stands behind them, such as the end of that turn, goes with the outbox. A transition that is no next step of a
+    start ends them, so the order within the session stays the outbox's."""
+    found: list[StoredItem] = []
+    place = -1
+    for item in waiting:
+        state = item.body.get("state")
+        if "resync" in item.body:
+            break
+        if state in (FIRST_TURN, START_FAILED):
+            return [*found, item]
+        if state not in STEPS or STEPS.index(str(state)) <= place:
+            break
+        place = STEPS.index(str(state))
+        found.append(item)
     return found
+
+
+async def start_steps(conn: AsyncConnection[Any], storage_key: bytes, after: int, session_id: str) -> list[StoredItem]:
+    """The steps of a start the hub has not acknowledged (`leading_steps`), for `sync.push.Pusher.steps_ahead`."""
+    return leading_steps(
+        [item async for item in _transitions(conn, storage_key, after) if _session(item) == session_id]
+    )
+
+
+async def begun(conn: AsyncConnection[Any], storage_key: bytes, after: int) -> list[str]:
+    """The sessions with a step of `STEPS` among their waiting transitions: starts an earlier daemon made
+    (`sync.starts`)."""
+    found = {str(_session(item)): None async for item in _transitions(conn, storage_key, after) if _is_step(item)}
+    return list(found)
+
+
+def _is_step(item: StoredItem) -> bool:
+    return item.body.get("state") in STEPS
+
+
+async def session_states(conn: AsyncConnection[Any], session_ids: Sequence[str]) -> dict[str, str]:
+    """The local states of sessions, which a transaction changes together with the transition it writes here."""
+    cur = await conn.execute(
+        "SELECT id::text, state FROM runner.session WHERE id = ANY(%s::uuid[])", (list(session_ids),)
+    )
+    return {str(row[0]): str(row[1]) for row in await cur.fetchall()}
 
 
 async def store_sealed(conn: AsyncConnection[Any], origin_seq: int, sealed: Mapping[str, object]) -> None:

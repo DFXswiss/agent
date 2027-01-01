@@ -1,0 +1,264 @@
+"""U-RUN-outbox-steps-ahead (ADR-048, a start passes the backlog): the steps of a start after `vm_ready` go to the hub
+ahead of the outbox as well, up to `working` or the `failed` that ends the start (`agent_runner.sync.starts`). The
+outbox keeps them and its order."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Callable, Collection
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from typing import Any
+
+import psycopg
+
+from agent_runner.sessions import records
+from agent_runner.sync import outbox
+from agent_runner.sync.outbox import StoredItem
+from agent_runner.sync.starts import Starts
+
+from .conftest import Env, Harness, run, uuid
+from .test_outbox import fixture_body
+from .test_push import adopt, enqueue_many
+from .test_start_ahead import outbox_position, sent_ahead, step
+
+BOTH = {"starts_ahead": True, "start_steps_ahead": True}
+LATER = ("sandbox_ready", "agent_starting", "prompt_delivering")
+ALL = ("vm_assigning", "vm_ready", *LATER, "working")
+OLDER = 30
+"""Items in front of the start."""
+
+
+async def until(holds: Callable[[], bool]) -> None:
+    async with asyncio.timeout(8):
+        while not holds():
+            await asyncio.sleep(0.01)
+
+
+async def session_row(env: Env, session: str) -> None:
+    async with env.pool.connection() as conn, conn.transaction():
+        await records.insert(
+            conn,
+            session_id=session,
+            task_id=uuid(),
+            org_id=uuid(),
+            wg_id=uuid(),
+            parent_id=None,
+            depth=0,
+            owner_id=uuid(),
+            created_at=datetime.now(UTC),
+        )
+
+
+async def advance(env: Env, session: str, *states: str) -> None:
+    """The steps as the session area writes them: the row and its transition in one transaction, then the wake."""
+    for state in states:
+        async with env.pool.connection() as conn, conn.transaction():
+            reason = "sandbox_failed" if state == "failed" else None
+            at = f"2027-01-01T12:00:{records.START_CHAIN.index(state) if state in records.START_CHAIN else 30:02d}.000Z"
+            moved = await records.advance(conn, env.sync, session, state, at=at, reason=reason)
+            assert moved is not None
+        env.sync.pusher.notify()
+
+
+@asynccontextmanager
+async def following(env: Env, *, older: int = OLDER) -> AsyncIterator[str]:
+    """A followed start behind `older` items, without the push of the queue, so only what goes ahead is sent."""
+    await adopt(env)
+    env.sync.take(BOTH)
+    await enqueue_many(env, "metrics", [fixture_body("metrics")] * older)
+    sid = uuid()
+    await session_row(env, sid)
+    env.sync.pusher.confirmations.begin(sid)
+    loop = asyncio.ensure_future(env.sync.pusher.starts.run())
+    try:
+        yield sid
+    finally:
+        loop.cancel()
+        await asyncio.gather(loop, return_exceptions=True)
+
+
+def told(env: Env) -> list[str]:
+    """The states that went ahead, each once, in the order the hub got them first."""
+    return list(dict.fromkeys(state for push in sent_ahead(env) for _seq, state in push))
+
+
+def test_the_first_turn_reaches_the_hub_before_the_backlog(harness: Harness) -> None:
+    async def body() -> None:
+        async with harness.env() as env, following(env) as sid:
+            await advance(env, sid, "vm_assigning", "vm_ready")
+            await asyncio.sleep(0.05)
+            assert sent_ahead(env) == []  # these two belong to the wait for the hub (`sync.confirm`)
+            for count, state in enumerate((*LATER, "working"), start=3):
+                await advance(env, sid, state)
+                await until(lambda expected=ALL[:count]: tuple(told(env)) == expected)  # type: ignore[misc]
+            await advance(env, sid, "idle")
+            await asyncio.sleep(0.05)
+            assert "idle" not in told(env)
+            assert (env.hub.last, await outbox_position(env)) == (0, 0)
+            # the queue brings everything once and in its order
+            await env.sync.pusher.drain()
+            assert [item["origin_seq"] for item in env.hub.items()] == list(range(1, OLDER + len(ALL) + 2))
+            assert env.sync.pusher.rejected == 0
+
+    run(body)
+
+
+def test_a_failed_start_reaches_the_hub_before_the_backlog(harness: Harness) -> None:
+    """Also one that fails before its VM is ready: a parent waits for it all the same."""
+
+    async def body() -> None:
+        async with harness.env() as env, following(env) as sid:
+            await advance(env, sid, "vm_assigning", "failed")
+            await until(lambda: told(env) == ["vm_assigning", "failed"])
+
+    run(body)
+
+
+def test_without_older_items_the_queue_alone_brings_the_steps(harness: Harness) -> None:
+    async def body() -> None:
+        async with harness.env() as env, following(env, older=0) as sid:
+            await advance(env, sid, *ALL)
+            await asyncio.sleep(0.1)
+            assert sent_ahead(env) == []
+
+    run(body)
+
+
+def test_a_lost_answer_sends_the_steps_again(harness: Harness) -> None:
+    async def body() -> None:
+        async with harness.env() as env, following(env) as sid:
+            env.sync.pusher.starts.again_s = 0.05
+            env.hub.tamper = ["unsigned"]
+            await advance(env, sid, *ALL)
+            await until(lambda: len(sent_ahead(env)) >= 2 and "status=replayed" in env.log())
+            assert f"start_ahead_failed session_id={sid}" in env.log()
+
+    run(body)
+
+
+def test_an_older_hub_gets_only_the_steps_it_takes(harness: Harness) -> None:
+    """The newer field is missing: nothing goes ahead, and a start that is past its first turn is forgotten."""
+
+    async def body() -> None:
+        async with harness.env() as env, following(env) as sid:
+            env.sync.take({"starts_ahead": True})
+            await advance(env, sid, *ALL)
+            await asyncio.sleep(0.05)
+            env.sync.take({**BOTH, "start_steps_ahead": 1})  # only `true` counts
+            await asyncio.sleep(0.05)
+            assert sent_ahead(env) == []
+            assert env.sync.pusher.starts.enabled is False
+
+    run(body)
+
+
+def test_a_daemon_takes_up_the_starts_an_earlier_one_left(harness: Harness) -> None:
+    """Their steps wait in the outbox; the turn has even ended since."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            await enqueue_many(env, "metrics", [fixture_body("metrics")] * OLDER)
+            sid, resting = uuid(), uuid()
+            for session in (sid, resting):
+                await session_row(env, session)
+            await advance(env, sid, *ALL, "idle")
+            await env.enqueue("session_transition", step(resting, "working"))  # a later turn, no start
+            loop = asyncio.ensure_future(env.sync.pusher.starts.run())
+            env.sync.take(BOTH)
+            await until(lambda: bool(sent_ahead(env)))
+            await asyncio.sleep(0.05)
+            assert sent_ahead(env) == [[(OLDER + place, state) for place, state in enumerate(ALL, start=1)]]
+            loop.cancel()
+            await asyncio.gather(loop, return_exceptions=True)
+
+    run(body)
+
+
+def test_the_push_loop_runs_it_and_ends_it(harness: Harness) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            env.sync.take(BOTH)
+            env.hub.stores = 0  # the queue stands still
+            await enqueue_many(env, "metrics", [fixture_body("metrics")] * OLDER)
+            sid = uuid()
+            await session_row(env, sid)
+            env.sync.pusher.confirmations.begin(sid)
+            stopping = asyncio.Event()
+            pushing = asyncio.ensure_future(env.sync.pusher.run(stopping))
+            await advance(env, sid, *ALL)
+            await until(lambda: "working" in told(env))
+            stopping.set()
+            env.sync.pusher.notify()
+            async with asyncio.timeout(8):
+                await pushing
+
+    run(body)
+
+
+def test_a_position_not_known_yet_and_a_stopped_push_send_nothing(harness: Harness) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            pusher = env.sync.pusher
+            assert await pusher.steps_ahead(uuid()) is False
+            assert await pusher._begun() is None
+            pusher.fatal = "origin_seq_conflict"
+            assert await pusher.steps_ahead(uuid()) is False
+            assert env.hub.requests == []
+
+    run(body)
+
+
+def test_the_order_within_a_session_is_kept() -> None:
+    sid = uuid()
+
+    def leading(*states: str, **extra: Any) -> list[object]:
+        items = [
+            StoredItem(seq, "session_transition", step(sid, state, seq, **extra), None)
+            for seq, state in enumerate(states, start=1)
+        ]
+        return [item.body["state"] for item in outbox.leading_steps(items)]
+
+    assert leading(*ALL, "idle", "working") == [*ALL]
+    assert leading("working", "failed") == ["working"]
+    assert leading("prompt_delivering", "failed") == ["prompt_delivering", "failed"]
+    assert leading("sandbox_ready", "stopping", "stopped") == ["sandbox_ready"]
+    assert leading("idle", "failed") == []
+    assert leading("agent_starting", "sandbox_ready", "working") == ["agent_starting"]  # never out of order
+    assert leading("sandbox_ready", resync=True) == []
+
+
+def test_an_unreadable_store_is_asked_again_and_a_session_it_lacks_is_forgotten() -> None:
+    """The loop outlives a failed read."""
+
+    async def body() -> None:
+        lines: list[str] = []
+        asked: list[list[str]] = []
+
+        async def states(ids: Collection[str]) -> dict[str, str]:
+            asked.append(list(ids))
+            if len(asked) == 1:
+                raise psycopg.OperationalError("gone")
+            return {}
+
+        async def begun() -> list[str]:
+            return []
+
+        async def send(_session: str) -> bool:
+            raise AssertionError("nothing to send")
+
+        starts = Starts(states=states, begun=begun, send=send, line=lines.append, again_s=0.01)
+        starts.follow("s")
+        loop = asyncio.ensure_future(starts.run())
+        starts.take(True)
+        await until(lambda: len(asked) == 2)
+        starts.notify()
+        await asyncio.sleep(0.05)
+        assert asked == [["s"], ["s"]]
+        assert lines == ["starts_unread error=OperationalError"]
+        loop.cancel()
+        await asyncio.gather(loop, return_exceptions=True)
+
+    run(body)

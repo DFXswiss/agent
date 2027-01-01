@@ -187,4 +187,32 @@ Rejected:
 - Reading the session's state more often: the hub does not know of the VM before the report, so it has nothing to say.
 - An endpoint of its own: the same body, the same right, the same pacing and the same handlers as the outbox.
 - Every session transition ahead: the later ones refer to events and operations that must reach the hub first, and nothing waits for them.
+  The next amendment changes this for the steps of a start.
 - Only a shorter backlog: the amendments above shorten it, but a device that was offline has one all the same.
+
+## Amendment: every step of a start passes the backlog
+
+2027-01-01 (PR #5364), the same evening; it extends the amendment above and changes none of its rules.
+
+Context: with `vm_ready` on time and every later step behind the backlog, the hub read sessions as `vm_ready` for hours.
+In the hub's audit of 2027-01-01 one session has `vm_ready` at 17:42:43 and `sandbox_ready`, `agent_starting`, `prompt_delivering` and `working` all at 20:18:13, while its device's queue ran about two and a half hours behind.
+Eight sessions were stopped within that evening as hanging; in each of them event batches had arrived after `vm_ready`, and all of them ran on devices whose queue was late.
+People, a parent session and the watchdog do wait for these steps, and a start that failed kept its parent waiting as long.
+
+Decision:
+
+1. The steps after `vm_ready` go ahead as well: `sandbox_ready`, `agent_starting`, `prompt_delivering` and `working`, or the `failed` that ends a start at any step.
+   They name no event and no operation, and the hub takes the older events of a session also after its end.
+2. Nothing on the device waits for their answer.
+   The runner sends them while an older item waits in front of them, again after 10 s without an answer, and keeps them in the outbox.
+3. The hub looks a step that comes ahead up before it applies it, not only when the state machine refuses it: a late repeat of `working` would otherwise set a session back whose turn has ended.
+4. A `failed` comes ahead only for a session the hub reads in the start chain.
+5. The hub names `start_steps_ahead` in the device state, since a hub of the amendment above refuses these steps.
+6. The limits of the watchdog stay ([ADR-371](371-stuck-tasks-the-platform-repairs-itself.md)): it ends or places again a start that makes no progress, by the state the heartbeat names.
+
+Rejected:
+
+- The end of a turn ahead, so that a parent is woken at once: the parent's device closes the turn by the child's end mark and last outputs, which are events of the queue, so an early `idle` would wake nobody and name a turn as over whose result is missing.
+  That delay ends only with the backlog.
+- Shorter limits of the watchdog: on a device with a late queue they end sessions that work.
+- Only reading the heartbeat's state for the display: the state of a session would then have two sources.

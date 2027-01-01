@@ -36,7 +36,7 @@ from agent_runner import hardware, registry
 from agent_runner.crypto.storage import storage_key
 from agent_runner.encoding import b64u_decode
 from agent_runner.httpshare import SharedTransport
-from agent_runner.sync import confirm, extensions, outbox, resync
+from agent_runner.sync import confirm, extensions, outbox, resync, starts
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubClient, HubEvent, LaneStats
 from agent_runner.sync.push import Pusher
@@ -82,9 +82,11 @@ class SyncRuntime:
         return self.pusher.transition_resets
 
     def take(self, desired: Mapping[str, Any]) -> None:
-        """Keep what the hub of this device state says it takes from the outbox (`resync.RESETS`, `confirm.AHEAD`)."""
+        """Keep what the hub of this device state says it takes from the outbox (`resync.RESETS`, `confirm.AHEAD`,
+        `starts.AHEAD`)."""
         self.pusher.transition_resets = desired.get(resync.RESETS) is True
         self.pusher.starts_ahead = desired.get(confirm.AHEAD) is True
+        self.pusher.starts.take(desired.get(starts.AHEAD) is True)
 
     async def close(self) -> None:
         await self.client.aclose()

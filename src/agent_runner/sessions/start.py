@@ -441,6 +441,8 @@ class Starter:
             )
         if not created:
             return StartReport(session_id=sid, started=False, reason="known")
+        if env.confirm is not None:
+            env.confirm.begin(sid)
         return await self._run(desired)
 
     async def take_up(self, session: records.LocalSession, desired: Desired) -> StartReport:
@@ -460,6 +462,8 @@ class Starter:
         sid = session.id
         await operation_records.task_key(desired.task_id)
         self.env.line(f"start_taken_up session_id={sid} state={session.state}")
+        if self.env.confirm is not None:
+            self.env.confirm.begin(sid)
         if session.vm_id is None or session.state in ("requested", "vm_assigning"):
             return await self._run(desired)
         timer = self.timers[sid] = StartTimer(started=self.env.clock())
