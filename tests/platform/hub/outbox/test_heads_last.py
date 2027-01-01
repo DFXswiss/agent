@@ -388,7 +388,7 @@ def test_a_push_without_a_turn_that_gave_the_audit_lock_back_with_a_savepoint_ne
     items = [refused, outbox.output(2, session)]
     turns: list[bool] = []
     held_at: list[bool] = []
-    original, stored, alone = vars(routes)["process"], store._store, process.check_alone
+    original, stored, alone = vars(routes)["process"], store._store, store.check_alone
 
     def run(*args: Any, **kwargs: Any) -> Any:
         turns.append(kwargs["turn"])

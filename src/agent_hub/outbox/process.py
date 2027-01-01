@@ -1054,6 +1054,12 @@ def _without_own_rows(planned: Sequence[Planned]) -> int:
     return len(planned)
 
 
+def _taken(planned: Sequence[Planned], limit: int | None, *, audited: bool) -> int:
+    """How many of `planned` the part takes after what its earlier runs found (`process`: `limit`, `audited`)."""
+    size = len(planned) if limit is None else _shortened(planned, limit)
+    return _without_own_rows(planned[:size]) if audited else size
+
+
 def _reached(items: Sequence[RawItem]) -> int:
     """The last `origin_seq` of the items a push compared or took so far: the most it may acknowledge (rule 2)."""
     return max(item.origin_seq for item in items)
@@ -1130,10 +1136,7 @@ def process(
         lambda item: mixes and _free(push, item, parsed[item.origin_seq]),
         lambda item: _unlogged(parsed[item.origin_seq]),
     )
-    if limit is not None:
-        size = _shortened(planned[:size], limit)
-    if audited:
-        size = _without_own_rows(planned[:size])
+    size = _taken(planned[:size], limit, audited=audited)
     planned = claim_workvms(connection, now, planned[:size])
     fresh = [entry for entry in planned if not entry.resend]
     unlogged = {entry.origin_seq for entry in fresh if _unlogged(parsed[entry.origin_seq])}  # rule 3a
