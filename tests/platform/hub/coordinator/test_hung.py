@@ -20,6 +20,7 @@ from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.coordinator.support import lead
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
+    NUMBER,
     _driver,
     _ended,
     _helper,
@@ -34,10 +35,11 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _session,
     _state,
     _sweep,
+    _tied,
     _turn,
 )
 from tests.platform.hub.coordinator.test_coordinator_timing import LINKS, OPERATIONS, RED, _timed
-from tests.platform.hub.coordinator.test_leads import _test_run
+from tests.platform.hub.coordinator.test_leads import _test_run, _wrote
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.support import audit_rows
@@ -79,8 +81,9 @@ def _in_a_turn(ops: Ops, *, conflict: bool = False) -> tuple[str, str, datetime]
     """A task whose head has a Review 1 with defects while the turn of its session, begun at the returned time, runs:
     the fix is not ordered before the end of that turn, and the job of a `conflict` waits for it."""
     task, session = _on(ops)
-    repo, now = _pull(ops, task, **({"mergeable": "conflict"} if conflict else {})), _now(ops)
-    ops.desk.execute("UPDATE hub.core_pull_task SET at = %s WHERE task_id = %s", now, task)
+    now = _now(ops)
+    # the link is of the hub's clock: one of the database's time, which is later, would be a sign of work
+    repo = _pull(ops, task, repo=_tied(ops, task, now), **({"mergeable": "conflict"} if conflict else {}))
     _review(ops, repo, 1, "defects", comment=None, at=now, record=(task, session))
     _ended(ops, session, "working", now)
     _online(ops, now)
@@ -141,7 +144,8 @@ def test_a_turn_with_a_sign_of_work_or_a_reason_to_wait_never_hangs(ops: Ops, si
             *(session, recent),
         )
     elif sign == "push":
-        ops.desk.execute("UPDATE hub.core_pull_task SET at = %s WHERE task_id = %s", recent, task)
+        [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
+        _wrote(ops, task, session, repo, number=NUMBER, at=recent)
     elif sign == "quota":
         ops.desk.execute("UPDATE hub.session SET wait_until = %s WHERE id = %s", later + MINUTE, session)
     else:

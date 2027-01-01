@@ -468,7 +468,8 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   retry_wait_at:time requested_by_role:flag@profiles retry_of:uuid active_at:time parent_device_id:uuid
   join_vm_id:code
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
-  delivered_at:time attempts:number next_at:time gave_up_at:time gave_up_reason:code
+  delivered_at:time attempts:number next_at:time gave_up_at:time gave_up_reason:code step_ended_at:time
+step_wake_cursor: notifications | id:number looked_at:time
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time
   reported_by:uuid ready_since:time
 session_release: tasks | session_id:uuid seq:number kind:code at:time requested_at:time target:uuid cut:flag
@@ -661,6 +662,8 @@ ci_placement: cichecks | id:uuid source_id:uuid ticket:code session_id:uuid wg_i
   memory_mib:number order_sealed:code@ciphertext target_id:uuid refused:uuids state:code reason:code cancel:code
   result_sealed:code@ciphertext created_at:time placed_at:time started_at:time ended_at:time check_id:uuid
   priority:number result:json waits:json
+ci_creation: cichecks | id:uuid org_id:uuid device_id:uuid repo:code head_sha:code name:code sent_at:time
+  attempts:number attempted_at:time sent:code granted:number reason:code unproven:codes
 ci_report: cichecks | id:uuid head_id:uuid org_id:uuid name:code n:number check_run_id:number phase:code said:clear
   asked_at:time ended_at:time failure:code
 ci_start: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number head_sha:code checks:clear actor_id:uuid
@@ -671,7 +674,17 @@ context_start_failure: contexts | session_id:uuid task_id:uuid object_id:uuid fa
 coordinator_figures: modes | id:uuid org_id:uuid wg_id:uuid question:code tasks:uuids since:time until:time
   asked_by:uuid asked_at:time state:code attempts:number computed_at:time figures:json
 core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:time unlisted_at:time head_sha:code
-  ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code
+  ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code light_state:code
+  light_since:time
+core_branch_head: corepulls | branch_id:uuid org_id:uuid head_sha:code before_sha:code seen_at:time kinds:codes
+  green_at:time unsure:codes
+core_branch_red: corepulls | id:uuid org_id:uuid branch_id:uuid since:time head_sha:code checks:clear ended_at:time
+  green_sha:code
+core_branch_red_cause: corepulls | id:uuid org_id:uuid red_id:uuid kind:code reason:code since:time ended_at:time
+  entries:json entries_total:number first_red_sha:code last_good_sha:code unjudged:number pulls:numbers
+  pulls_unnamed:number checks:clear before_lists:flag late_checks:clear
+core_branch_rule: corepulls | id:uuid org_id:uuid repo:code tests_check:clear times_check:clear list_branches:clear
+  carriers:clear ignored_checks:clear stuck_minutes:number lists_after_checks:flag set_at:time
 core_check: corepulls | id:uuid org_id:uuid repo_id:uuid head_sha:code kind:code workflow:clear name:clear status:code
   conclusion:code github_id:number started_at:time completed_at:time updated_at:time heavy:flag read_at:time
 core_default_answer: corepulls | org_id:uuid repo_id:uuid base:code wanted_at:time number:number cycle:number

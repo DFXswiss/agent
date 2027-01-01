@@ -223,6 +223,7 @@ NEVER: dict[str, str] = {
     "step_failed": "the row of a decision that fails (addendum of 2026-12-31)",
     "undelivered": "the reason of a job's own audit row",
     "session_ended": "the reason of a job's own audit row",
+    **dict.fromkeys(machine.JOB_REASONS, "the reason of a job's own audit row (ADR-4700)"),
 }
 """Every reason of the machine that never hands back, each named explicitly with why: a pull request the machine drives
 is never a candidate of `store.hand_backs` (`_DRIVEN`), so its waits never hand back; the others are job rows."""

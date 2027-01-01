@@ -18,8 +18,8 @@ The times hold while the hub leads the pull request (`Facts.leads`); a task that
 
 ## How one pull request is led
 
-1. A push, a review record, a check result or the end of a turn changes the facts the hub keeps.
-2. The job `coordinator.step` decides the pull request's task after the hub rebuilt its facts, and the job `coordinator.sweep` decides the tasks again, at most 500 in a pass, 60 seconds after its last pass ended.
+1. A push, a review record, a check result, the end of a merge request or the end of a turn changes the facts the hub keeps.
+2. The job `coordinator.step` decides the pull request's task after the hub rebuilt its facts or a merge request of it ended, and the job `coordinator.sweep` decides the tasks again, at most 500 in a pass, 60 seconds after its last pass ended.
    The waits `coordinator.step` adds itself stay below one second; its pass decides the noted tasks one after another, so with many noted at once the later ones wait for those before them too.
    With more than 500 tasks each pass of `coordinator.sweep` goes on after the last task of the pass before, and a new process starts at the first one.
 3. One transaction per task holds the row of its mode, reads the facts of every pull request and asks the pure machine (`machine.py`) for the next step.
@@ -326,7 +326,7 @@ The other sections describe the state at the commit named at the top unless a se
 - **G26**: A change of the responsible task starts the state of a pull request anew.
   - Repaired after this investigation: the new task goes on from the state kept for the same head (the same addendum).
 - **G27**: No alert was found that uses the late and silent steps.
-  - Closed on 2026-12-31: the alert rule `agent-hub-coordinator-standstill` fires once the count of a cause stays above 0 for 5 minutes (`agent_hub.coordinator.standstill`).
+  - Closed on 2026-12-31: the alert rule `agent-hub-coordinator-standstill` fires once the count of a cause stays above 0 for 5 minutes (`agent_hub.coordinator.standstill`); it also counts the decisions that keep failing (G6).
 - **G28**: One webhook delivery that always fails would hold every later one; no such delivery was found.
 
 ## What no test could show here

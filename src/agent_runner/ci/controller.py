@@ -1922,11 +1922,15 @@ class Controller:
             self.metrics.link[op] += 1
             raise
 
-    async def mirrored(self, repo: str, sha: str) -> dict[str, Any] | None:
-        """What the hub holds of the controller's own reports on a commit (op `reports`, `ci.reports`); None while the
-        runner or the hub does not say, as an older one never does: `AppGitHub` then waits."""
+    async def mirrored(
+        self, repo: str, sha: str, age: int, creations: list[dict[str, Any]], refused: dict[str, str] | None
+    ) -> dict[str, Any] | None:
+        """What the hub holds of the controller's own reports on a commit and decides on its creations without an answer
+        and on the report GitHub refused as a check run (op `reports`, `ci.reports`); None while the runner
+        or the hub does not say: `AppGitHub` then waits, as it does for an answer without a decision, which is all an
+        older one gives."""
         try:
-            return await self._call("reports", repo=repo, sha=sha)
+            return await self._call("reports", repo=repo, sha=sha, age=age, creations=creations, refused=refused)
         except (LinkDown, LinkRefused) as error:
             self.log(f"ci.reports_unknown error={getattr(error, 'code', type(error).__name__)}")
             return None

@@ -10,11 +10,11 @@ decision fails as a whole is logged with its ID, its transaction rolled back and
 workgroups where the hub leads them (`enrol`, the workgroup's setting `agent_hub.coordinator.hubleads`), so the same
 pass decides them; each decision reads that setting of its task's workgroup with the mode's row (`store.STEP_ROW`).
 
-A task whose pull request changed, or whose session ended its turn, does not wait for the next pass: the job
-`coordinator.step` is woken by the event (`noted`) and takes the same step for the noted tasks, each once per pass,
-whatever number of its pull requests changed (`step_noted`, ADR-3487). A task it decided less than `REST_S` ago, or
-whose row another transaction holds, waits until it is due (`_waiting`), whatever wakes the job before that. Both jobs
-record how long their passes take (`passes`).
+A task whose pull request changed, of whose pull request a merge request ended or a link was stopped, or whose session
+ended its turn, does not wait for the next pass: the job `coordinator.step` is woken by the event (`noted`) and takes
+the same step for the noted tasks, each once per pass, whatever number of its pull requests changed (`step_noted`,
+ADR-3487). A task it decided less than `REST_S` ago, or whose row another transaction holds, waits until it is due
+(`_waiting`), whatever wakes the job before that. Both jobs record how long their passes take (`passes`).
 
 The same job answers for a pull request the hub no longer leads (ADR-1417, addendum "The way back"). When the mode of a
 noted task is off or the task is closed, the other tasks in the mode that share an open pull request with it are decided
