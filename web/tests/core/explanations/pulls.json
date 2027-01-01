@@ -248,6 +248,7 @@
     "repos.open.empty": "empty",
     "repos.open.history.building": "state",
     "repos.open.history.building-failed": "state",
+    "repos.open.history.building-held": "state",
     "repos.open.history.failed": "error",
     "repos.open.history.none": "state",
     "repos.open.history.person-note": "state",

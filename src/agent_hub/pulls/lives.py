@@ -15,7 +15,8 @@ times (`closed`). Two sources write it:
 A read asks one page of 100 pull requests per request, so one point of GitHub's budget each. It takes the client and the
 rules of the reader of the covered repositories (`agent_hub.pulls.covered.reader.Budget`): beside core repositories it
 stops below `FLOOR` remaining points, far above where the core reader slows down, also between two pages of one
-repository.
+repository. Since when the budget holds the read of a repository stands in its row (`held_since`), so a page that waits
+for its past names the cause and its beginning (`waits`).
 
 **Another repository under the name.** A read asks by name, and GitHub answers its ID of the repository (`github_id`).
 An answer of another repository than the hub's own row names is refused. Once that row names another one than the past
@@ -98,7 +99,8 @@ NOTE: LiteralString = (
     " SELECT x.id, %(org)s, %(now)s, %(now)s FROM unnest(%(repos)s::uuid[]) AS x(id) ORDER BY x.id"
     " ON CONFLICT (repo_id) DO UPDATE SET counted_at = EXCLUDED.counted_at,"
     " read_at = CASE WHEN r.counted_at < %(away)s THEN NULL ELSE r.read_at END,"
-    " due_at = CASE WHEN r.counted_at < %(away)s THEN EXCLUDED.due_at ELSE r.due_at END"
+    " due_at = CASE WHEN r.counted_at < %(away)s THEN EXCLUDED.due_at ELSE r.due_at END,"
+    " held_since = CASE WHEN r.counted_at < %(away)s THEN NULL ELSE r.held_since END"
     " WHERE r.counted_at < %(before)s"
 )
 _NAMED: LiteralString = (
@@ -115,9 +117,9 @@ TAKEN: LiteralString = (
 NAMED_ID: LiteralString = "SELECT x.github_id FROM " + _NAMED + " x"
 HOLD: LiteralString = "SELECT r.github_id FROM hub.pull_life_repo r WHERE r.repo_id = %s FOR NO KEY UPDATE"
 FORGET: LiteralString = "DELETE FROM hub.pull_life WHERE repo_id = %s"
-FAILING: LiteralString = (
-    "SELECT r.failed_at FROM hub.pull_life_repo r WHERE r.repo_id = ANY(%s) AND r.read_at IS NULL"
-    " AND r.failed_at IS NOT NULL ORDER BY r.failed_at LIMIT 1"
+WAITS: LiteralString = (
+    "SELECT min(r.failed_at), min(r.held_since) FROM hub.pull_life_repo r WHERE r.repo_id = ANY(%s)"
+    " AND r.read_at IS NULL"
 )
 READ_TIMES: LiteralString = (
     "SELECT r.repo_id, r.read_at FROM hub.pull_life_repo r WHERE r.repo_id = ANY(%s) AND r.read_at IS NOT NULL"
@@ -133,12 +135,18 @@ SOON: LiteralString = (
 """A repository whose newest read failed waits for its next try (`RETRY`), whatever asks for it meanwhile."""
 READ: LiteralString = (
     "UPDATE hub.pull_life_repo SET read_at = %(asked)s, due_at = %(due)s, github_id = %(github_id)s, failure = NULL,"
-    " failed_at = NULL WHERE repo_id = %(repo)s"
+    " failed_at = NULL, held_since = NULL WHERE repo_id = %(repo)s"
 )
 FAILED: LiteralString = (
-    "UPDATE hub.pull_life_repo SET due_at = %(due)s, failure = %(code)s, failed_at = coalesce(failed_at, %(now)s)"
-    " WHERE repo_id = %(repo)s"
+    "UPDATE hub.pull_life_repo SET due_at = %(due)s, failure = %(code)s, failed_at = coalesce(failed_at, %(now)s),"
+    " held_since = NULL WHERE repo_id = %(repo)s"
 )
+HELD: LiteralString = (
+    "WITH due AS (SELECT r.repo_id FROM hub.pull_life_repo r WHERE r.repo_id = ANY(%(repos)s) AND r.held_since IS NULL"
+    " ORDER BY r.repo_id FOR NO KEY UPDATE) UPDATE hub.pull_life_repo r SET held_since = %(now)s FROM due"
+    " WHERE r.repo_id = due.repo_id RETURNING r.read_at IS NULL"
+)
+"""The budget holds the read of these repositories from now on; of each one held newly whether its past is not known."""
 
 
 CREATED: LiteralString = (
@@ -177,11 +185,19 @@ def note(connection: Connection, org_id: UUID, repos: Collection[UUID], now: dat
     return dict(connection.execute(READ_TIMES, (list(repos),)).fetchall())
 
 
-def failed_since(connection: Connection, repos: Collection[UUID]) -> datetime | None:
-    """Since when the read of a repository of `repos` whose past is not known fails, the longest one; None where none
-    does."""
-    row = connection.execute(FAILING, (list(repos),)).fetchone()
-    return None if row is None else row[0]
+class Waits(NamedTuple):
+    """Why the past of a repository is not known yet beyond the read itself, each with the longest one's beginning."""
+
+    failed_since: datetime | None = None
+    """Its read fails."""
+    held_since: datetime | None = None
+    """The budget of GitHub holds its read."""
+
+
+def waits(connection: Connection, repos: Collection[UUID]) -> Waits:
+    """Since when the read of a repository of `repos` whose past is not known fails or is held."""
+    row = connection.execute(WAITS, (list(repos),)).fetchone()
+    return Waits() if row is None else Waits(*row)
 
 
 # ------------------------------------------------------------------------------------------------------ the lives
@@ -253,12 +269,14 @@ def _pages(connection: Connection, statement: LiteralString, repo: UUID, since: 
 
 
 _TASK_CORE: LiteralString = "hub.core_pull_responsible_now(v.repo_id, v.number, v.org_id, v.title)"
+_SINCE: LiteralString = "(SELECT " + covered_store.SINCE + " FROM hub.covered_repo c WHERE c.id = v.repo_id)"
+"""When the repository of the pull request `v` took its name."""
 _TASK_COVERED: LiteralString = (
     "coalesce((SELECT q.task_id FROM hub.pull_record_pull q WHERE q.org_id = v.org_id AND q.repo = %(name)s"
-    " AND q.number = v.number),"
+    " AND q.number = v.number AND coalesce(q.registered_at, q.head_at) >= " + _SINCE + "),"
     " (SELECT k.task_id FROM hub.pr_link_pull n JOIN hub.pr_link k ON k.wg_id = n.wg_id AND k.epoch = n.epoch"
     " AND k.tag = n.tag WHERE n.repo = %(name)s AND n.number = v.number AND n.org_id = v.org_id"
-    " ORDER BY k.created_at DESC, k.task_id LIMIT 1),"
+    " AND n.named_at >= " + _SINCE + " ORDER BY k.created_at DESC, k.task_id LIMIT 1),"
     " (SELECT (array_agg(z.id))[1] FROM (SELECT t.id FROM hub.task t WHERE t.org_id = v.org_id AND t.id BETWEEN"
     " CASE WHEN v.title ~ '^[0-9a-f]{8} - ' THEN (left(v.title, 8) || '-0000-0000-0000-000000000000')::uuid END"
     " AND CASE WHEN v.title ~ '^[0-9a-f]{8} - ' THEN (left(v.title, 8) || '-ffff-ffff-ffff-ffffffffffff')::uuid END"
@@ -266,7 +284,8 @@ _TASK_COVERED: LiteralString = (
 )
 """The responsible task of a pull request `v` by the rule of its kind of repository: the function that keeps
 `hub.core_pull.responsible_task`, and `agent_hub.pulls.covered.store.TASKS`, here also by a link whose pull request
-ended, as those read here mostly have."""
+ended, as those read here mostly have. As there, a record or a link from before the repository took its name is of the
+repository before (`_SINCE`)."""
 
 
 def _write(task: LiteralString) -> LiteralString:
@@ -414,14 +433,30 @@ class Reader:
             listed = connection.execute(covered_repos.LISTED, (self.scope.org_id,)).fetchall()
         budget = Budget.of(self.app, [str(name) for name, _github_id in listed])
         done = 0
+        held: list[UUID] = []
         for repo in due:
             name = str(repos[repo]["name"]).lower()
             if self.monotonic() >= ends:
                 break
-            if self.scope.reaches(name) and budget.admits(name, context.clock()):
-                admits = partial(self._admits, context, budget, name)
-                done += await self._guarded(context, repo, name, shown.source_of(repos[repo]), admits=admits)
+            if not self.scope.reaches(name):
+                continue
+            if not budget.admits(name, context.clock()):
+                held.append(repo)
+                continue
+            admits = partial(self._admits, context, budget, name)
+            done += await self._guarded(context, repo, name, shown.source_of(repos[repo]), admits=admits)
+        self._hold(context, held)
         return done
+
+    def _hold(self, context: Any, repos: Collection[UUID]) -> None:
+        """Keep since when the budget holds the read of `repos`, which stay due, and tell the pages that wait for the
+        past of one of them."""
+        if not repos:
+            return
+        with transaction(context.pool) as connection:
+            new = connection.execute(HELD, {"repos": list(repos), "now": context.clock()}).fetchall()
+        if any(unknown for (unknown,) in new):
+            frames.send([self.scope.org_id])
 
     @staticmethod
     def _admits(context: Any, budget: Budget, name: str) -> None:
@@ -430,8 +465,8 @@ class Reader:
             raise GitHubAppError("throttled")
 
     async def _guarded(self, context: Any, repo: UUID, name: str, source: shown.Source, *, admits: Admits) -> int:
-        """Read one repository; 1 when it was stored. A hold of the budget leaves it due; any other failure is kept with
-        it, told to the pages, which wait for its past, and tried again after `RETRY`."""
+        """Read one repository; 1 when it was stored. A hold of the budget leaves it due (`_hold`); any other failure is
+        kept with it, told to the pages, which wait for its past, and tried again after `RETRY`."""
         try:
             await self.read(context, repo, name, source, admits=admits)
             wake(frames.COURSE)
@@ -440,12 +475,14 @@ class Reader:
             code: str | None = str(refusal)
         except Exception as error:
             code = failure_of(error)
-        if code is not None:
-            LOG.warning("pulls.lives repo=%s failed: %s", repo, code)
-            now = context.clock()
-            with transaction(context.pool) as connection:
-                connection.execute(FAILED, {"due": now + RETRY, "code": code, "now": now, "repo": repo})
-            frames.send([self.scope.org_id])
+        if code is None:
+            self._hold(context, [repo])
+            return 0
+        LOG.warning("pulls.lives repo=%s failed: %s", repo, code)
+        now = context.clock()
+        with transaction(context.pool) as connection:
+            connection.execute(FAILED, {"due": now + RETRY, "code": code, "now": now, "repo": repo})
+        frames.send([self.scope.org_id])
         return 0
 
     async def read(self, context: Any, repo: UUID, name: str, source: shown.Source, *, admits: Admits) -> None:

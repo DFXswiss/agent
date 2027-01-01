@@ -375,18 +375,19 @@ def course(
     """The answer of `GET /v1/orgs/{org}/pulls/open-history` with `form=3` (module docstring): `who` is a person's ID or
     one of `persons.GROUPS`, None for everybody. One point per slot of the window and the page's total as the last one;
     no point while the state is not `READY`. While it is `BUILDING`, `failed_since` says since when the read of a past
-    the course waits for fails."""
+    the course waits for fails, and `held_since` since when the budget of GitHub holds one."""
     counted = shown.counted(connection, org_id)
     points = _points(connection, org_id, user, counted, who=who, days=days, aged=older or shown.ALL)
     state = NONE if not counted.known else BUILDING if points is None else READY
-    failed = lives.failed_since(connection, lives.whole(counted)) if state == BUILDING else None
+    waits = lives.waits(connection, lives.whole(counted)) if state == BUILDING else lives.Waits()
     return {
         "slot_seconds": SLOT_SECONDS,
         "days": days,
         "counts": {"wg": None, "person": who, "age": older},
         "state": state,
         "counted_at": overview.time_of(counted.counted_at),
-        "failed_since": overview.time_of(failed),
+        "failed_since": overview.time_of(waits.failed_since),
+        "held_since": overview.time_of(waits.held_since),
         "points": points or [],
     }
 

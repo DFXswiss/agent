@@ -53,6 +53,7 @@ const course = (query: URLSearchParams, values: readonly number[], state = 'read
   state,
   counted_at: slot(values.length),
   failed_since: null as string | null,
+  held_since: null as string | null,
   points: values.map((open, index) => ({ at: slot(index), open })),
 });
 
@@ -154,18 +155,22 @@ describe('the course of the open pull requests over time', () => {
     expect(screen.queryByTestId(`open-pulls.history.${state}`)).toBeNull();
   });
 
-  it('says since when GitHub gives no usable answer for a past the line waits for', async () => {
+  it.each([
+    ['failed', /^Since .*\d.* the hub has had no usable answer from GitHub for it\./],
+    ['held', /^Since .*\d.* the hub has been waiting with it, because only a few of its requests to GitHub are left\./],
+  ])('says why and since when a past the line waits for is %s', async (cause, text) => {
     const t = await taskWorld();
-    let failed: string | null = null;
-    serve(t, (query) => ({ ...course(query, [], 'building'), failed_since: failed }));
+    let since: string | null = null;
+    serve(t, (query) => ({ ...course(query, [], 'building'), [`${cause}_since`]: since }));
     mount(t, PAGES, `/o/${t.org}/pulls`);
     const said = await screen.findByTestId('open-pulls.history.building');
-    expect(screen.queryByTestId('open-pulls.history.building-failed')).toBeNull();
-    failed = slot(0);
+    expect(screen.queryByTestId(`open-pulls.history.building-${cause}`)).toBeNull();
+    since = slot(0);
     act(() => void window.dispatchEvent(new Event('focus')));
-    const sentence = await screen.findByTestId('open-pulls.history.building-failed');
+    const sentence = await screen.findByTestId(`open-pulls.history.building-${cause}`);
     expect(said).toContainElement(sentence);
-    expect(sentence).toHaveTextContent(/^Since .*\d.* the hub has had no usable answer from GitHub for it\./);
+    expect(sentence).toHaveTextContent(text);
+    expect(said.querySelectorAll('span')).toHaveLength(1);
   });
 
   it('takes the default window for an unknown one and writes no window for the default', async () => {
@@ -259,6 +264,8 @@ describe('the core read of the course', () => {
       { ...good, state: 'complete' },
       { ...good, failed_since: undefined },
       { ...good, failed_since: 'x' },
+      { ...good, held_since: undefined },
+      { ...good, held_since: 'x' },
       { ...good, points: 'x' },
       { ...good, points: [] },
       { ...good, state: 'building' },

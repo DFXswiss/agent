@@ -610,6 +610,8 @@ The job `pulls.lives` asks GitHub, as part of the central synchronizer ([KONZEPT
 - Every other opening and end follows from the hub's own rows without a request to GitHub.
 - A read that fails is tried again after five minutes.
   While a past the chart waits for is not known because of it, the answer names since when (`failed_since`) and the page says so.
+- A read the budget holds stays due and goes on by itself.
+  The hub keeps since when it is held; while the chart waits for that past, the answer names this time (`held_since`) and the page names the cause with it.
 - **Another repository under the name.**
   The read asks by name and keeps GitHub's ID of the repository it got.
   An answer for another repository than the hub's row names is refused; once the row names another one, the past is not known, and the next read deletes the former times and starts anew.

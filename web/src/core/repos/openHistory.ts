@@ -5,7 +5,8 @@
 // - `loadOpenHistory`: `GET /v1/orgs/{org}/pulls/open-history?form=3&days=&person=&age=`. The answer names the filter
 //   its points count (`counts`), and one of another filter than the page asked for is refused. While the hub works out
 //   the past of the repositories that count now it answers `building` without a point
-//   and since when GitHub gives no usable answer, if it does not (contracts/changes/PULLS-COURSE.md).
+//   and since when GitHub gives no usable answer, or since when the hub waits for its budget of requests to GitHub, if
+//   it does (contracts/changes/PULLS-COURSE.md).
 // - `historyChartData`: the points as the shared chart takes them.
 import type { ChartData } from '../monitoring/series';
 import { isRecord } from '../registry';
@@ -35,6 +36,8 @@ export interface OpenHistory {
   /** Since when the hub gets no usable answer from GitHub for a past it still needs, in Unix milliseconds; null while
    *  none fails and unless `state` is `building`. */
   readonly failedSince: number | null;
+  /** Since when the hub's budget of requests to GitHub holds the read of such a past, likewise. */
+  readonly heldSince: number | null;
   /** Oldest first, the page's total as the last one; empty unless `state` is `ready`. */
   readonly points: readonly HistoryPoint[];
 }
@@ -90,6 +93,7 @@ export async function loadOpenHistory(
   return {
     state: body.state as HistoryState,
     failedSince: body.failed_since === null ? null : time(body.failed_since),
+    heldSince: body.held_since === null ? null : time(body.held_since),
     points: body.points.map(point),
   };
 }

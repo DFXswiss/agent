@@ -3060,9 +3060,9 @@ The backup exports none of them: a restored hub projects its audit again.
     `repo_id` is a row of `core_repo` or `covered_repo`; `task_id` counts only where the hub keeps no row of the pull request itself.
     The four tables are derived (§2.10, class `3c`) and in no export: a restored hub reads and counts them again.
 - Table: `pull_life_repo` **(new, ADR-1516 section 17)**
-  - Columns: `repo_id` PK, `org_id`, `read_at` NULL, `due_at`, `counted_at`, `failure` NULL (a code), `failed_at` NULL (only with `failure`), `github_id` NULL; writer grants SELECT, INSERT, UPDATE
+  - Columns: `repo_id` PK, `org_id`, `read_at` NULL, `due_at`, `counted_at`, `failure` NULL (a code), `failed_at` NULL (only with `failure`), `github_id` NULL, `held_since` NULL; writer grants SELECT, INSERT, UPDATE
   - Notes: when GitHub last answered all pull requests of the repository that changed within 31 days (null while its past is not known), when that is read again, and when the repository last counted.
-    `failed_at` is the time of the first read that failed since the last one that did not.
+    `failed_at` is the time of the first read that failed since the last one that did not, and `held_since` the time since which the budget of requests to GitHub holds the read that is due.
     `github_id` is GitHub's ID of the repository the read answered for: once the row of the repository names another one, its past is not known and the next read deletes the former rows of `pull_life`.
 - Table: `pull_course` **(new, ADR-1516 section 17)**
   - Columns: `org_id` PK, `repos` uuid, `wgs` uuid[], `reaches` uuid[], `ends_at`, `ready`, `built_at`, `reads` uuid; writer grants SELECT, INSERT, UPDATE

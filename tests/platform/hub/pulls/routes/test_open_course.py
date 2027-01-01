@@ -26,6 +26,7 @@ from agent_hub.coordinator import nextstore
 from agent_hub.http import limits
 from agent_hub.pulls import course, frames, history, lives, persons, shown, signals
 from agent_hub.pulls.covered import store as covered_store
+from agent_hub.pulls.covered.reader import Budget
 from agent_hub.pulls.jobs import JOBS
 from agent_hub.sessions.taskstate import LINKS_SIGNAL
 from tests.platform.hub.credentials.support import Desk
@@ -267,6 +268,37 @@ def test_a_past_github_does_not_answer_for_is_said_with_its_time(story: Story, s
     assert (read(story)["state"], read(story)["failed_since"]) == ("ready", None)
 
 
+@pytest.mark.parametrize("within", [False, True])
+def test_a_past_the_budget_of_github_holds_is_said_with_its_time(
+    story: Story, sent: list[list[Any]], monkeypatch: pytest.MonkeyPatch, within: bool
+) -> None:
+    """Before the first request for a repository, and between two pages of it."""
+    story.count()
+    assert (read(story)["state"], read(story)["held_since"]) == ("building", None)
+    admits = Budget.admits
+    left = iter((True,) if within else ())
+    monkeypatch.setattr(Budget, "admits", lambda *_asked: next(left, False))
+    story.github.page = 1
+    first = story.desk.hub.clock()
+    sent.clear()
+    assert story.read() == 0
+    assert sent
+    assert all(orgs == [str(story.seed.org)] for orgs in sent)  # a page that waits is told
+    sent.clear()
+    for _again in range(2):
+        answer = read(story)
+        assert (answer["state"], answer["points"], answer["failed_since"]) == ("building", [], None)
+        assert timedelta() <= first - datetime.fromisoformat(answer["held_since"]) < timedelta(milliseconds=1)
+        story.later(lives.PASS_SECONDS)
+        assert story.read() == 0
+    assert sent == []  # once
+    monkeypatch.setattr(Budget, "admits", admits)
+    assert story.read() == 2
+    story.count()
+    assert (read(story)["state"], read(story)["held_since"]) == ("ready", None)
+    assert story.desk.fleet.rows("SELECT 1 FROM hub.pull_life_repo WHERE held_since IS NOT NULL") == []
+
+
 def test_the_past_of_a_pull_request_counts_for_the_person_responsible_today(story: Story) -> None:
     story.complete()
     writer, admin = str(story.desk.scene.writer.id), str(story.desk.scene.admin.id)
@@ -406,6 +438,7 @@ def test_a_page_without_a_repository_and_a_refused_query(desk: Desk) -> None:
         "state": "none",
         "counted_at": answer["counted_at"],
         "failed_since": None,
+        "held_since": None,
         "points": [],
     }
     for name, value in (("wg", str(desk.scene.wg)), ("person", "nobody"), ("days", "90"), ("form", "4")):

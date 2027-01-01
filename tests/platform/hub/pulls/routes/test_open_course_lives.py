@@ -19,7 +19,7 @@ from agent_hub.pulls.covered import reader as covered_reader
 from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer
 from agent_hub.pulls.graphql import AnswerInvalid, lives_repository, parse_lives
 from tests.platform.hub.credentials.support import Desk
-from tests.platform.hub.pulls.routes.course_support import CORE, COVERED, Story, tell
+from tests.platform.hub.pulls.routes.course_support import CORE, COVERED, Past, Story, tell
 from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
 
 NOON = datetime(2026, 11, 21, 12, tzinfo=UTC)
@@ -147,6 +147,43 @@ def test_an_answer_of_another_repository_than_the_hub_s_is_refused(story: Story)
     story.later(lives.RETRY.total_seconds())
     assert story.read() == 1
     assert state(story, COVERED)[0]
+
+
+def _link(story: Story, past: Past, task: str) -> None:
+    """A link of the task that names the pull request now."""
+    key = {"wg_id": past.wg, "epoch": 1, "tag": "B" * 42 + "A"}
+    now = story.desk.hub.clock()
+    story.seed.insert("pr_link", {**key, "task_id": task, "session_id": story.seed.id(), "created_at": now})
+    named = {"org_id": story.seed.org, "repo": past.repo, "number": past.number, "source": "device", "named_at": now}
+    story.seed.insert("pr_link_pull", {**key, **named})
+
+
+@pytest.mark.parametrize("source", ["record", "link"])
+def test_a_task_of_the_repository_that_had_the_name_before_is_not_taken(story: Story, source: str) -> None:
+    """A record or a link names a pull request by the repository's name: one from before the repository took it is of
+    the pull request with that number in the repository before (`agent_hub.pulls.covered.store.SINCE`)."""
+    past = next(past for past in story.pasts if past.repo == COVERED and past.wg is not None and not past.kept)
+    assert past.wg is not None
+    assert past.person is not None
+    task = story.task(past.wg, past.person)
+    if source == "link":
+        story.seed.run("DELETE FROM hub.pull_record_pull WHERE number = %(number)s", {"number": past.number})
+        _link(story, past, task)
+
+    def owner(taken: timedelta) -> str | None:
+        """The stored task when the repository took its name this long after the record or the link."""
+        values = {"at": story.desk.hub.clock() + taken, "repo": story.repos[COVERED], "number": past.number}
+        story.seed.run("UPDATE hub.covered_repo SET name_taken_at = %(at)s WHERE id = %(repo)s", values)
+        story.seed.run("DELETE FROM hub.pull_life WHERE repo_id = %(repo)s", values)
+        story.due(COVERED)
+        story.read()
+        [(found,)] = story.desk.fleet.rows(
+            "SELECT task_id::text FROM hub.pull_life WHERE repo_id = %s AND number = %s", values["repo"], past.number
+        )
+        return None if found is None else str(found)
+
+    assert owner(timedelta(seconds=1)) is None
+    assert owner(-timedelta(hours=1)) == task
 
 
 def test_a_name_taken_between_two_pages_is_refused(story: Story, monkeypatch: pytest.MonkeyPatch) -> None:

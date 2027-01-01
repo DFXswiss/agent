@@ -154,6 +154,7 @@
   "open.history.failed": "The history of the open pull requests could not be read: {reason}",
   "open.history.building": "The hub is still working out the past for this selection. The line appears here as soon as it is complete.",
   "open.history.building-failed": "Since {time} the hub has had no usable answer from GitHub for it. It asks again every five minutes.",
+  "open.history.building-held": "Since {time} the hub has been waiting with it, because only a few of its requests to GitHub are left. It goes on by itself once there are enough again.",
   "open.history.none": "The hub counts no repository yet, so there is no line.",
   "open.history.person-note": "Each pull request counts for the person responsible for it today, also in the past.",
   "open.age.label": "Age",

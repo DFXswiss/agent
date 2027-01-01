@@ -16,7 +16,8 @@
 -- `pull_life_repo`: per repository when GitHub last answered all of its pull requests changed within the chart's longest
 -- window (`read_at`, null while its past is not known), when that is read again (`due_at`), when the repository last
 -- counted (`counted_at`), GitHub's ID of the repository that read answered for (`github_id`: another one under the same
--- name starts the past anew), why the newest read failed and since when each one does (`failure`, `failed_at`).
+-- name starts the past anew), why the newest read failed and since when each one does (`failure`, `failed_at`), and
+-- since when the budget of requests to GitHub holds the read that is due (`held_since`, null while it does not).
 --
 -- `pull_course`: per organization the counted course: `repos` a value made of the IDs of the repositories it counts,
 -- `wgs` the workgroups of the responsible tasks in it, `reaches` the sets of them its members read
@@ -60,6 +61,7 @@ CREATE TABLE hub.pull_life_repo (
   failure    text        CHECK (failure ~ '^[a-z_]{1,32}$'),
   failed_at  timestamptz,
   github_id  bigint,
+  held_since timestamptz,
   CHECK ((failure IS NULL) = (failed_at IS NULL))
 );
 
