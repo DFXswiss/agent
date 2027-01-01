@@ -24,7 +24,7 @@
   setting yet: the row a pass stored before any setting, which the first save's insert leaves as it is, and the row
   a pass that held it commits from its snapshot without the new setting (Review 2 of #4672). So every save that
   changed the setting wakes the job `coordinator.saved_settings` after its commit (`nextstore.saved`): it settles
-  that one organization by what the last pass worked out (`shown.settle` with `after_save`) and sends
+  that one organization from the stored state of any hub's passes (`nextstore.settle_saved`) and sends
   the frame `pulls` again, so the page reads the new setting with its counts within one second, pushed by the save
   and not by a timer (CONTRIBUTING E-105). Its size lies beside its names: the statement that
   writes them sets `size` (the trigger of migration `20261231082400_pull_overview_size`), so these reads count nothing

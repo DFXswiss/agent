@@ -38,7 +38,7 @@ organizations: the save's ordering question (`readwait._EARLIER`) must read none
 LIMIT_SECONDS = maximum.DEFAULT_SECONDS
 """The bound of every single request and statement (ADR-1191)."""
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
-SEED = f"""
+PULLS_SEED = f"""
 INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, reconciled_at, reader, reconcile_seconds)
 SELECT {V7}, %(org)s, 'example-org/repo-' || r, %(now)s, %(now)s, %(now)s, 'ok', 60 FROM generate_series(1, {REPOS}) r;
 INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head, head_sha,
@@ -47,6 +47,11 @@ SELECT {V7}, %(org)s, r.id, n, 'Pull ' || n, 'author-' || (n %% 20), n %% 5 = 0,
   CASE WHEN n %% 10 = 0 THEN 'merged' ELSE 'open' END, 'develop', 'feature-' || n, repeat('b', 40), %(now)s, %(now)s,
   'success', 'waiting', true, false, false, %(now)s, 'reconcile'
 FROM hub.core_repo r CROSS JOIN generate_series(1, {PULLS}) n WHERE r.org_id = %(org)s;
+"""
+"""The repositories and pull requests of one organization at the volume."""
+SEED = (
+    PULLS_SEED
+    + f"""
 INSERT INTO hub.audit_read_wait (at, actor_kind, action, result, detail)
 SELECT %(now)s, 'hub', 'read.me', 'ok', '{{}}'::jsonb FROM generate_series(1, {WAITING});
 INSERT INTO hub.audit_read_wait (at, actor_kind, action, result, org_id, target_kind, target_id, detail)
@@ -54,6 +59,13 @@ SELECT %(now)s, 'hub', 'org.pull_overview', 'ok', o.id, 'org', o.id::text, '{{"b
 FROM (SELECT {V7} AS id FROM generate_series(1, {OTHER_ORGS})) o;
 ANALYZE hub.core_repo, hub.core_pull, hub.audit_read_wait;
 """
+)
+SAVED_AT_ONCE = 3
+"""The organizations saved in the same moment, each at the volume and its setting at 50 entries: the job settles them
+one after the other, so the settlement of the last one ends only after those before it (Review 2 of #4932)."""
+OTHER_SETTING = (
+    "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%(org)s, %(repos)s, %(by)s, %(now)s)"
+)
 HISTORY = 3000
 """The person's closed tasks beside the working one: a person's tasks of years, every one a task of the filter."""
 CLAIMED = 10
@@ -84,22 +96,33 @@ FACTS = ("hub.core_pull_shown", "hub.core_pull_figure", "hub.core_pull_person_fi
 BATCH = 1000
 
 
-def settled(pool: Any, org: UUID, now: datetime, worked: list[UUID], whole: list[float] | None = None) -> float:
+def settled(
+    pool: Any,
+    org: UUID,
+    now: datetime,
+    worked: list[UUID],
+    whole: list[float] | None = None,
+    together: tuple[UUID, ...] = (),
+) -> float:
     """The end of a pass of the job `coordinator.next_steps` for the organization, as the job runs it: the settlement
-    with every figure counted again; with `whole` the one of the job `coordinator.saved_settings` after a save
-    (`nextstore.settle_saved`, `after_save`), by the pass that worked out `worked` and ended at `now`. The longest of
-    its statements in seconds, each measured at the hub (`agent_hub.http.timing`); `whole` gets the seconds of the
-    whole transaction."""
+    with every figure counted again, of the pass that worked out `worked`; with `whole` the one of the job
+    `coordinator.saved_settings` after a save, which works nothing out (`nextstore.settle_saved`), run by that job
+    itself, with the organizations `together` saved in the same moment after it. The longest of its statements in
+    seconds, each measured at the hub (`agent_hub.http.timing`); `whole` gets the seconds of the whole run of the job."""
     figures = timing.Timings()
     saving = whole is not None
     end = timing.owned("job", nextstore.SAVED_JOB if saving else nextstore.JOB.name, shown.settle)
-    context: Any = SimpleNamespace(pool=pool)
+    context: Any = SimpleNamespace(pool=pool, clock=lambda: now)
     started = time.perf_counter()
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(timing, "TIMINGS", figures)
-        nextstore._written(
-            context, [org], lambda connection: end(connection, org, now, worked=worked, after_save=saving)
-        )
+        if saving:
+            patch.setattr(shown, "settle", end)
+            nextstore.SAVED.put([org, *together])
+            nextstore.settle_saved(context)
+            assert nextstore.SAVED.take() == []
+        else:
+            nextstore._written(context, [org], lambda connection: end(connection, org, now, worked=worked))
     if whole is not None:
         whole.append(time.perf_counter() - started)
     found = figures.snapshot()
@@ -186,10 +209,11 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum(
 ) -> None:
     """The settlement of the job `coordinator.next_steps` at the volume, every figure counted again: with nothing
     changed, at the first count, which counts each row, and after the setting lost its last repository and got it
-    back. Then the settlement of the job `coordinator.saved_settings` after a save of a new order and after a save that
-    added the last repository back, by the pass and the stored rows (`shown.PRESENT`): each statement below 100 ms,
-    and the whole settlement below one second, so the page reads the saved setting with its counts within one second
-    of the save (CONTRIBUTING E-105)."""
+    back. Then the run of the job `coordinator.saved_settings` after a save of a new order, after a save that added the
+    last repository back, and after saves of `SAVED_AT_ONCE` organizations at the volume in the same moment, from the
+    stored state (`nextstore.settle_saved`): each statement below 100 ms, and the whole run below one second, so the
+    page of each reads the saved setting with its counts within one second of the save (CONTRIBUTING E-105, Review 2
+    of #4932)."""
     now, org = desk.hub.clock(), desk.scene.org
     seeded(desk, owner, migrated_db)
     saved = desk.scene.admin.browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": SETTING})
@@ -222,12 +246,26 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum(
             owner.execute("UPDATE hub.core_pull_overview SET repos = repos || 'example-org/repo-50'::text")
         quiet(migrated_db, *FACTS)
         took[change] = settled(pool, ident, now, pulls, whole)
+    others = tuple(UUID(int=index) for index in range(1, SAVED_AT_ONCE))
+    for other in others:
+        asked = {"org": str(other), "now": now, "repos": SETTING, "by": str(desk.scene.admin.id)}
+        for statement in PULLS_SEED.split(";"):
+            if statement.strip():
+                owner.execute(statement, asked)
+        owner.execute(OTHER_SETTING, asked)
+    owner.execute("ANALYZE hub.core_repo, hub.core_pull")
+    quiet(migrated_db, *SEEDED)
+    for other in others:
+        counted(owner, migrated_db, str(other), now)
+    owner.execute("UPDATE hub.core_pull_overview SET repos = repos[2:] || repos[1:1]")  # every organization saves
+    quiet(migrated_db, *FACTS)
+    took["after saves of several organizations"] = settled(pool, ident, now, pulls, whole, others)
     [(rows,)] = owner.execute("SELECT count(*) FROM hub.core_pull_shown WHERE counted").fetchall()
-    assert rows == len(pulls)
-    [(uncounted, at)] = owner.execute(
-        "SELECT uncounted, counted_at FROM hub.core_pull_counted WHERE org_id = %s", (org,)
-    ).fetchall()
-    assert (uncounted, at) == (0, now)  # every repository counted by the save's settlement
+    assert rows == len(pulls) * SAVED_AT_ONCE
+    found = owner.execute("SELECT org_id, uncounted, counted_at, repos->0->>'name' FROM hub.core_pull_counted")
+    # every repository counted, and the saved order stored by the job: the first organization saved a new order twice
+    wanted = [(ident, 0, now, SETTING[2]), *((other, 0, now, SETTING[1]) for other in others)]
+    assert sorted(found.fetchall()) == sorted(wanted)
     maxima = {name: round(seconds * 1000, 1) for name, seconds in took.items()}
     print("the longest statement of a settlement in ms:", maxima)
     wholes = [round(seconds * 1000, 1) for seconds in whole]

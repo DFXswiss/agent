@@ -308,6 +308,14 @@ LOCK: LiteralString = (
 UNLOCK: LiteralString = (
     "SELECT pg_catalog.pg_advisory_unlock(pg_catalog.hashtextextended('core_pull_figure:' || %s::uuid, 0))"
 )
+WAIT_LOCK: LiteralString = (
+    "SELECT pg_catalog.pg_advisory_lock(pg_catalog.hashtextextended('core_pull_figure:' || %s::uuid, 0))"
+)
+"""`LOCK` as a wait in the queue of the lock, bounded by the `lock_timeout` of `_BOUND_WAIT` (`held` with `wait_ms`)."""
+_BOUND_WAIT: LiteralString = "SELECT pg_catalog.set_config('lock_timeout', %s, true)"
+WAIT_MS = 50
+"""The longest wait of `held` with `wait_ms` for a writer that holds an organization: longer than one page of a pass
+holds it, and half the bound of a statement (ADR-1191), which the waiting statement keeps with its own work."""
 
 
 class Contended(Exception):
@@ -315,7 +323,7 @@ class Contended(Exception):
 
 
 @contextmanager
-def held(connection: Connection, orgs: Iterable[UUID]) -> Iterator[None]:
+def held(connection: Connection, orgs: Iterable[UUID], *, wait_ms: int = 0) -> Iterator[None]:
     """Hold the rows and figures of the organizations for the block, whose transaction the caller opens in it on this
     `connection`, idle until then. The one serialization point of every writer of this module: two hubs of a deployment
     write the rows, the figures and the setting's state of an organization one after the other.
@@ -326,16 +334,30 @@ def held(connection: Connection, orgs: Iterable[UUID]) -> Iterator[None]:
     asks for the lock already sets it, and PostgreSQL refuses only a write to the same row (Review 2 of #4386). An
     unlock that fails closes the connection, and the lock ends with it (`agent_hub.db.advisory`).
 
-    No request waits for it, as only the job takes it, and no writer does (ADR-1191: a statement that waits for another
-    transaction has no bound): where another hub holds one of them, `Contended`, and the caller comes again. The order
-    of the organizations is the same everywhere."""
+    No request waits for it, as only the jobs take it, and no writer waits without a bound (ADR-1191: a statement that
+    waits for another transaction has no bound): where another writer holds one of them, `Contended`, and the caller
+    comes again. With `wait_ms` the lock is asked for in its queue (`WAIT_LOCK`) and waited for at most that long
+    (`lock_timeout`, set for the lock's own transaction alone): a writer that gives it back between two of its
+    transactions, as a pass of `coordinator.next_steps` does between its pages, hands it to the one that waits before it
+    can take it again, since PostgreSQL grants a freed lock to the queue first. The settlement after a save waits so
+    (`agent_hub.coordinator.nextstore.settle_saved`); every other writer only tries. The order of the organizations is
+    the same everywhere."""
     taken: list[UUID] = []
     try:
         with connection.transaction():
+            if wait_ms:
+                connection.execute(_BOUND_WAIT, (f"{wait_ms}ms",))
             for org in sorted(set(orgs)):
-                row = connection.execute(LOCK, (org,)).fetchone()
-                if row is None or not row[0]:
-                    raise Contended(str(org))
+                if wait_ms:
+                    try:
+                        with connection.transaction():  # a savepoint: the refused wait leaves the block usable
+                            connection.execute(WAIT_LOCK, (org,))
+                    except psycopg.errors.LockNotAvailable:
+                        raise Contended(str(org)) from None
+                else:
+                    row = connection.execute(LOCK, (org,)).fetchone()
+                    if row is None or not row[0]:
+                        raise Contended(str(org))
                 taken.append(org)
         yield
     finally:
@@ -671,16 +693,6 @@ OPENED: LiteralString = (
 )
 """One page of the open pull requests of a repository after the number `after`, by the partial index
 `core_pull_open_number`."""
-PRESENT: LiteralString = (
-    "SELECT p.number, CASE WHEN s.pull_id IS NOT NULL"
-    " AND s.changed_at IS NOT DISTINCT FROM coalesce(p.changed_at, p.read_at) THEN p.id END"
-    " FROM hub.core_pull p LEFT JOIN hub.core_pull_shown s ON s.pull_id = p.id WHERE p.repo_id = %(repo)s"
-    " AND p.state = 'open' AND p.number > %(after)s ORDER BY p.number LIMIT %(limit)s"
-)
-"""`OPENED` with the ID only of a pull request that has a stored row of its present facts, else null: the test of
-`settle` after a save (`after_save`), beside the pull requests the last pass worked out. A row alone proves nothing:
-a pass that could not work a pull request out keeps its last row, whose facts may still be the present ones (Review 1
-of #4932)."""
 COUNTED: LiteralString = (
     "INSERT INTO hub.core_pull_counted AS c (org_id, repos, size, uncounted, known, counted_at)"
     " VALUES (%(org)s, %(repos)s, %(size)s, %(uncounted)s, %(known)s, %(at)s)"
@@ -859,15 +871,14 @@ def outside(connection: Connection, org_id: UUID, names: bool) -> dict[str, Any]
     }
 
 
-def _whole(connection: Connection, repo: UUID, worked: Collection[UUID], *, after_save: bool = False) -> bool:
+def _whole(connection: Connection, repo: UUID, worked: Collection[UUID]) -> bool:
     """Whether every open pull request of the repository is in `worked`, read `WRITE` per statement (`OPENED`). One is
     not when its page failed or was left to another hub, or when it was opened or reopened after the pass had listed the
-    open ones. `after_save`: and every one still has the stored row of its present facts (`PRESENT`), so none changed
-    since the pass that worked it out."""
-    after, statement = 0, PRESENT if after_save else OPENED
+    open ones."""
+    after = 0
     while True:
-        rows = connection.execute(statement, {"repo": repo, "after": after, "limit": WRITE}).fetchall()
-        if any(pull is None or pull not in worked for _number, pull in rows):
+        rows = connection.execute(OPENED, {"repo": repo, "after": after, "limit": WRITE}).fetchall()
+        if any(pull not in worked for _number, pull in rows):
             return False
         if len(rows) < WRITE:
             return True
@@ -885,15 +896,13 @@ def _flip(connection: Connection, statement: LiteralString, asked: Mapping[str, 
         after = max(row[0] for row in rows)
 
 
-def settle(
-    connection: Connection, org_id: UUID, now: datetime, *, worked: Collection[UUID], after_save: bool = False
-) -> bool:
+def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Collection[UUID]) -> bool:
     """Store which repositories of the setting have a current count, which rows count, and the figures; True when any of
-    it changed. `worked` are the pull requests of the core repositories this pass worked out and stored. `after_save`:
-    no pass runs, a save of the setting asks for its figures (`agent_hub.coordinator.nextstore.settle_saved`); `worked`
-    and `now` are then those of the last pass that ended, and a core repository is whole only when that pass worked out
-    every open pull request of it and each still has the row of its present facts (`_whole`, `PRESENT`). So a save
-    moves no `worked_at` or `counted_at` past that pass and counts no repository that pass did not count whole.
+    it changed. `worked` are the pull requests of the core repositories this pass worked out and stored. Empty between
+    two passes - after a save of the setting (`agent_hub.coordinator.nextstore.settle_saved`) or a `repository`
+    delivery (`settle_between`) -: then a core repository with an open pull request keeps what the stored row of the
+    organization says of it, its count by the same rule as below and its `worked_at`, and `counted_at` stays, so the
+    settlement reads only what the passes of any hub stored and counts nothing at the event (KONZEPT E-101).
 
     A repository gets a current count only here, with a current read and every open pull request of it in `worked` - of
     a covered one, which a pass works out only when it is due, with a row of its present facts and none later than
@@ -912,9 +921,7 @@ def settle(
     kept = {repo["id"]: repo for repo in before[0] if repo["id"] is not None} if before is not None else {}
     read = [(one.repo, one.source) for one in present if one.repo is not None and one.current and not one.only_created]
     done = frozenset(worked)
-    behind = {
-        repo for repo, source in read if source is CORE and not _whole(connection, repo, done, after_save=after_save)
-    }
+    behind = {repo for repo, source in read if source is CORE and not _whole(connection, repo, done)}
     asked = {
         "repos": [repo for repo, source in read if source is COVERED],
         "old": now - timedelta(seconds=LATE_SECONDS),
