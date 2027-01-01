@@ -16,10 +16,11 @@ installed by `HubFake.start`:
   holds already answers its `seq` again with `200` when it is the same entry, `409 event_conflict` when it is another;
 - `GET /v1/workgroups/{wg}/release-approvals?repo=&number=`: the requests of `approvals[(wg, number)]` and
   `target`, the ID of the target an operator bound: `bound`, by default the newest target of the workgroup in use;
-- `GET /v1/workgroups/{wg}/release-overview?repo=&number=`: `overviews[(wg, number)]`, `404` without one.
+- `GET /v1/workgroups/{wg}/release-overview?repo=&number=`: `overviews[(wg, number)]`, `404` without one;
+- `GET /v1/orgs/{org}/deploy-attention?before=&limit=`: `attention[org]` as one page.
 
 `answers` replaces the answer of a route by its name (`create`, `list`, `get`, `ask`, `retire`, `entries`, `signatures`,
-`approvals`, `overview`)
+`approvals`, `overview`, `attention`)
 with `(status, body)`, and `once` answers the next requests of a route from its list before the route itself (a
 `403 confirmation_required` of a step of the person, ADR-1750); every request body is kept in `bodies` and every
 query in `queries`.
@@ -48,6 +49,7 @@ class Deploy:
     entries: dict[str, list[Json]] = field(default_factory=dict)
     approvals: dict[tuple[str, int], list[Json]] = field(default_factory=dict)
     overviews: dict[tuple[str, int], Json] = field(default_factory=dict)
+    attention: dict[str, list[Json]] = field(default_factory=dict)
     bound: str | None = "newest"
     answers: dict[str, tuple[int, Any]] = field(default_factory=dict)
     once: dict[str, list[tuple[int, Any]]] = field(default_factory=dict)
@@ -232,5 +234,14 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
     hub.add_route("POST", rf"/v1/deploy-targets/(?P<target>{UUID})/retire", retire)
     hub.add_route("GET", rf"/v1/deploy-targets/(?P<target>{UUID})/entries", entries)
     hub.add_route("POST", rf"/v1/deploy-targets/(?P<target>{UUID})/signatures", signatures)
+
+    def attention(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        found.queries.append(("attention", dict(request.query)))
+        if (answer := answered("attention")) is not None:
+            return answer
+        rows = found.attention.get(org, [])
+        return 200, {"items": rows, "next_before": None, "total": len(rows)}
+
+    hub.add_route("GET", rf"/v1/orgs/(?P<org>{UUID})/deploy-attention", attention)
     hub.add_route("GET", rf"/v1/workgroups/(?P<wg>{UUID})/release-approvals", approvals)
     hub.add_route("GET", rf"/v1/workgroups/(?P<wg>{UUID})/release-overview", overview)
