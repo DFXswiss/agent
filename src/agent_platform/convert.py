@@ -12,7 +12,11 @@ sections 5 and 9.10), done before every command of such an account (`ensure`, fr
   the agent under its own `r` (kept in the state as `converting` before it is sent, so a repeat after a crash sends
   the same `user_ct`, which the hub answers unchanged), every organization gets `agent_add{by: user}` with the wraps of
   every epoch held and the `CK` wraps (`delegate.delegation`), all in one `POST /v1/agent/identity`; then the state is
-  rewritten as above;
+  rewritten as above. The certificate names the full access the agent has (ADR-4880): until now it signs its person's
+  acts on GitHub with the identity, afterwards with its own key, and the executor takes that only from an agent whose
+  log names it (ADR-4749, group C). Nobody else gains by it, because the identity that signs it can do all of that
+  already. While a device of an organization does not read such a certificate (`peer_outdated`) the agent stays as it
+  is, with everything it can do, and a later command converts it;
 - otherwise (the registering agent of an account of an agent alone): nothing.
 
 The opened account is replaced by the converted one: from then on the agent signs as itself.
@@ -22,12 +26,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent_platform import delegate
+from agent_platform import delegate, refusals
 from agent_platform.account import OWN, Account, open_anchor, unverified
+from agent_platform.errors import PlatformError
+from agent_runner.crypto.agent import ACCESS_FULL
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.errors import CryptoError
 
 CONVERTING = "converting"
+OUTDATED = "peer_outdated"
 
 
 def _adopt(account: Account, user_ct: object, gen: object) -> Account:
@@ -47,26 +54,35 @@ def _adopt(account: Account, user_ct: object, gen: object) -> Account:
 
 def _convert(account: Account, gen: int) -> Account:
     pending = account.state.get(CONVERTING)
-    kept = pending.get("user_ct") if isinstance(pending, dict) and pending.get("gen") == gen else None
+    named = {"gen": gen, "access": ACCESS_FULL}
+    # an anchor an earlier version of the tool prepared seals a certificate that names no access: it is made anew
+    same = isinstance(pending, dict) and {name: pending.get(name) for name in named} == named
+    kept = pending["user_ct"] if same else None
     secret = b64u_decode(account.state["secret"], 32)
     pub = account.agent.public()
-    first = delegate.delegation(account, agent_id=account.agent_id, pub=pub, gen=gen, secret=secret, user_ct=kept)
-    account.state[CONVERTING] = {"gen": gen, "user_ct": first["user_ct"]}
+
+    def build(user_ct: str | None) -> delegate.Body:
+        return delegate.delegation(
+            account, agent_id=account.agent_id, pub=pub, gen=gen, secret=secret, user_ct=user_ct, access=ACCESS_FULL
+        )
+
+    first = build(kept)
+    account.state[CONVERTING] = {**named, "user_ct": first["user_ct"]}
     account.home.save(account.state)
 
     built = [first]
 
     def send() -> dict[str, Any]:
-        body = (
-            built.pop()
-            if built
-            else delegate.delegation(
-                account, agent_id=account.agent_id, pub=pub, gen=gen, secret=secret, user_ct=first["user_ct"]
-            )
-        )
+        body = built.pop() if built else build(first["user_ct"])
         return account.call("POST", "/v1/agent/identity", body)
 
-    delegate.submit(account, send)
+    try:
+        delegate.submit(account, send)
+    except PlatformError as error:
+        if error.fields.get("hub_error") != OUTDATED:
+            raise
+        refusals.settled(error)  # the agent keeps the identity and with it every ability; a later command converts it
+        return account
     return _adopt(account, first["user_ct"], gen)
 
 

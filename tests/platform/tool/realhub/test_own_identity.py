@@ -56,9 +56,9 @@ def test_an_agent_converts_itself_once_its_account_has_a_passkey(
     # the agent is in its organization under its own ID and writes as itself
     org = str(made["org_id"])
     log = run_ok(bot, "api", "GET", f"/v1/orgs/{org}/log?limit=1000")["answer"]["entries"]
-    assert [item["entry"]["body"]["subject"] for item in log if item["entry"]["body"]["type"] == "agent_add"] == [
-        made["agent_id"]
-    ]
+    added = [item["entry"]["body"] for item in log if item["entry"]["body"]["type"] == "agent_add"]
+    # the log names its full access, so it goes on signing its person's acts on GitHub with its own key (ADR-4749)
+    assert [(item["subject"], item.get("access")) for item in added] == [(made["agent_id"], "full")]
     assert run_ok(bot, "whiteboard", "add", "--org", org, "--text", "as myself")["scope_seq"] > 0
     # a run interrupted after the hub converted the agent but before the state was rewritten adopts the hub's anchor
     write_state(bot, before)

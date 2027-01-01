@@ -24,11 +24,11 @@ The tool never calls GitHub and decides nothing (KONZEPT E-58):
 - **Who signs it** (`_signed`, ADR-4749). An agent with full access seals the act to the central executor and signs it
   itself: with its own key, whose access the executor proves from its own verified logs, or with the person's identity
   when it holds that one. It needs no browser, no sign-in and no passkey of the person, who is told of the act. Where
-  that is not possible - no log names the agent's full access yet, or no executor takes such a request - the order goes
-  with `request` null and is a step of the person: the hub shows them exactly this act, their browser signs it with the
-  confirmation, and only then the same request goes through. A
-  local agent and the hosted orchestrator act alike; an agent acting as a session is refused
-  (`mode_needs_instruction`).
+  that is not possible - no log names the agent's full access yet, or every executor is of a version from before - the
+  order goes with `request` null and is a step of the person: the hub shows them exactly this act, their browser signs
+  it with the confirmation, and only then the same request goes through. Where no executor is there at all nobody is
+  asked (`no_device`): the person's signature would reach none either. A local agent and the hosted orchestrator act
+  alike; an agent acting as a session is refused (`mode_needs_instruction`).
 - **The outcome.** The tool reads the page until the act ended. A merge or a Ready that GitHub took is `verified` once
   the hub's own read of the pull request shows it.
 """
@@ -127,9 +127,10 @@ TEXTS = {
     "account_changed": "Another GitHub account of yours is connected by now; run the command again to confirm it.",
     "conditions_changed": "More is open than you were shown; run the command again to confirm the new list.",
     "human_only": (
-        "No log of your organizations names this agent's full access yet, or no executor takes its signature. Confirm"
-        " the full access once in the web client (Settings, Agents); the agent then signs such an act itself. This one"
-        " act you can also confirm with a passkey, or give on the pull request's page."
+        "No log of your organizations names this agent's full access yet, or the platform's central executor is not"
+        " updated yet and takes only your own signature. Confirm the full access once in the web client (Settings,"
+        " Agents); the agent then signs every such act itself. This one act you can also give on the pull request's"
+        " page."
     ),
     "confirmation_declined": "The person declined it.",
     "confirmation_required": "The person has not confirmed it in time; run the command again.",
@@ -324,7 +325,10 @@ def unread(found: dict[str, Any]) -> str | None:
 
 
 def _refusal(error: PlatformError) -> str:
-    """The code of a refusal of the hub that says nothing was ordered; anything else is raised."""
+    """The code of a refusal of the hub that says nothing was ordered, or `no_device`, before the hub was asked at all;
+    anything else is raised."""
+    if error.code == "no_device":
+        return error.code
     reason = error.detail.get("reason") or error.fields.get("reason") or error.fields.get("hub_error")
     if error.code != "hub_refused" or reason not in TEXTS:
         raise error
@@ -376,9 +380,20 @@ def _full(account: Account) -> bool:
     return False
 
 
+def _reachable(account: Account) -> bool:
+    """Whether a central executor is there that takes the person's own signature, which every version does."""
+    try:
+        devicereq.serving_device(account, None, "person_act")
+    except PlatformError as error:
+        if error.code == "no_device":
+            return False
+        raise
+    return True
+
+
 def _signed(account: Account, order: dict[str, Any]) -> dict[str, Any] | None:
     """The act sealed to the central executor and signed by this agent (module docstring, "Who signs it"); None where
-    the person signs it."""
+    the person signs it, `no_device` where nobody's signature reaches an executor."""
     own = account.identity is None
     if own and not _full(account):
         return None
@@ -386,7 +401,7 @@ def _signed(account: Account, order: dict[str, Any]) -> dict[str, Any] | None:
         # the person's own signature every executor takes
         device, keys, _can = devicereq.serving_device(account, None, "person_act", feature=SIGNS if own else None)
     except PlatformError as error:
-        if error.code == "no_device":
+        if own and error.code == "no_device" and _reachable(account):
             return None
         raise
     act = {name: value for name, value in order.items() if name != "account_id"}

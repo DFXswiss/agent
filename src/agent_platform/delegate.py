@@ -72,12 +72,21 @@ def _batch(account: Account, org: str, add: dict[str, object]) -> Body:
 
 
 def delegation(
-    account: Account, *, agent_id: str, pub: dict[str, str], gen: int, user_ct: str | None = None, secret: bytes
+    account: Account,
+    *,
+    agent_id: str,
+    pub: dict[str, str],
+    gen: int,
+    user_ct: str | None = None,
+    secret: bytes,
+    access: str | None = None,
 ) -> Body:
     """`{gen, cert, user_ct, batches, cred_wraps}` for the agent `agent_id` with the keys `pub` (module docstring);
-    `user_ct` given keeps a sealed anchor made before (a repeat must send the same one)."""
+    `user_ct` given keeps a sealed anchor made before (a repeat must send the same one). With `access` the certificate
+    and the entries name the kind of access (ADR-4880)."""
     identity, user = holder(account), account.user_id
-    cert = agent_crypto.sign_cert(identity.sig, agent_id, pub, user, gen)
+    version = agent_crypto.CERT_VERSION if access is None else agent_crypto.CERT_VERSION_ACCESS
+    cert = agent_crypto.sign_cert(identity.sig, agent_id, pub, user, gen, version=version, access=access)
     kem = b64u_decode(pub["kem"], 32)
     if user_ct is None:
         user_ct = agent_crypto.seal_user(kem, secret, agent_id, user, user_pub=identity.public(), cert=cert)
@@ -90,6 +99,7 @@ def delegation(
         "gen": gen,
         "cert": cert,
         "alongside": True,
+        **({} if access is None else {"access": access}),
     }
     batches = [_batch(account, org, add) for org in _orgs(account)]
     cred = [

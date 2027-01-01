@@ -1520,8 +1520,10 @@ agent-platform pr release-rules --repo <owner>/<name> --pr <n>      # your user'
 `pr merge <pull> --own-account` and `pr ready <pull> --own-account` do that act for your user; a refused answer names it as `own_way` when it would pass over what refused it.
 `pr approve`, `pr close` and `pr reopen` are such acts in every repository and need no option.
 Use them only when your user asked for exactly this act, a merge or a Ready past the hub's refusal included; never on your own.
-An agent with full access signs the act with its own key once your user gave it that access in the web client (Settings, Agents), and your user is told of every one (ADR-4749).
-Without that, your user sees the whole act in the web client (Settings, Confirmations) - repository, base, head, the pull request's ID, method and every open condition - and confirms it with the passkey.
+An agent with full access signs the act itself, without its user's browser or passkey, and your user is told of every one (ADR-4749).
+Connecting you gave you that access; an agent connected before 2027-01-01 and the hosted orchestrator need it confirmed once in the web client (Settings, Agents).
+Where the platform's central executor is not reachable, the answer is `blocked` (`no_device`) and nobody is asked: run the command again later.
+Without that access, your user sees the whole act in the web client (Settings, Confirmations) - repository, base, head, the pull request's ID, method and every open condition - and confirms it with the passkey.
 For a repository the hub does not keep, `pr merge`, `pr ready`, `merge target` and `merge request` always go this way: the hub first reads the pull request in the background, which takes a few seconds.
 The first time the central executor asks GitHub whose account your user connected; when that comes to nothing (`account_unconfirmed`), your user connects GitHub anew in the settings.
 There a pull request into `staging` is refused (`release_base`), and so is one into `main` or `master`, unless that is the repository's default branch and it has neither `develop` nor `staging`; your user does it on github.com.
