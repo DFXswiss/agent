@@ -390,9 +390,9 @@ def running(
 
 
 WORKFLOW_RED = "workflow_red"
-"""The kept fact whether a required workflow ended without `success` (`workflow_red`). `red_checks` counts the check runs
-and statuses alone, and such a workflow may have none that failed, so only this fact tells a real failure from checks
-that only run (`agent_hub.automerge.store._told`). Absent in the facts of a build before it: nobody knows."""
+"""The kept fact whether a required workflow ended without `success` (`workflow_red`). `red_checks` counts the check
+runs and statuses alone, and such a workflow may have none that failed, so only this fact tells a real failure from
+checks that only run (`agent_hub.automerge.store._told`). Absent in the facts of a build before it: nobody knows."""
 
 
 def workflow_red(workflows: tuple[str, ...], workflow_runs: list[dict[str, Any]] | None) -> dict[str, bool]:
