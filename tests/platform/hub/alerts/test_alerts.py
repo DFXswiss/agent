@@ -1,6 +1,7 @@
 """U-HUB-alerts, the job and the route against a real PostgreSQL (ADR-4754): `alerts.evaluate` stores one row per rule
 and series, tells the platform's admins of every evaluation and of a change only when there is one, keeps the values of
-a window and removes them after it, and stores nothing when it fails; `GET /v1/platform/alerts` gives the stored rows to
+a window and removes them after it, and stores nothing when it fails; `alerts.connections` judges a connection with the
+event of its change; `GET /v1/platform/alerts` gives the stored rows to
 platform admins alone."""
 
 from __future__ import annotations
@@ -12,7 +13,9 @@ from typing import Any
 
 import pytest
 
+from agent_hub import signals
 from agent_hub.alerts import inputs, jobs, rules
+from agent_hub.alerts import signals as subscribers
 from agent_hub.alerts.evaluate import STALE_SECONDS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
@@ -28,6 +31,7 @@ ROUTE = "/v1/platform/alerts"
 USED = "agent_hub_data_volume_used_ratio"
 VOLUME = "agent-hub-data-volume-critical"
 FAILING = "agent-hub-device-start-failing"
+DISCONNECTED = rules.DISCONNECTED.id
 
 
 def context(watch: Watch, directory: Path | None) -> Any:
@@ -276,6 +280,129 @@ def test_the_devices_count_by_their_connection_and_their_fresh_samples(watch: Wa
     hub.clock.advance(SAMPLE_SECONDS)  # a device that no longer reports proves nothing
     found = devices()
     assert (found.set_aside, found.memory) == ({}, {})
+
+
+@pytest.fixture
+def woken(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """After how many seconds the job `alerts.connections` was woken, per wake."""
+    found: list[float] = []
+
+    def wake(name: str, after: float = 0.0) -> bool:
+        assert name == jobs.CONNECTIONS
+        found.append(after)
+        return True
+
+    monkeypatch.setattr(jobs, "wake", wake)
+    monkeypatch.setattr(subscribers, "wake", wake)
+    return found
+
+
+def connections(watch: Watch, tmp_path: Path) -> bool:
+    return jobs.run_connections(context(watch, tmp_path))
+
+
+def test_a_lost_connection_is_judged_with_its_event(
+    watch: Watch, tmp_path: Path, published: publish.MemoryPublisher, woken: list[float]
+) -> None:
+    """KONZEPT E-105: the pass the event begins judges the rule about the connections alone, tells the admins of a change
+    only, and comes back at the moment a pending one fires; it never claims that the other rules were evaluated."""
+    reader, device = admin(watch), watch.shared
+    assert connections(watch, tmp_path) is False  # the first whole pass begins the list
+    assert read(reader) == []
+    figures(watch, f"{USED} 0.4")
+    evaluate(watch, tmp_path)
+    begun = watch.now()
+    assert [row["state"] for row in of(read(reader), DISCONNECTED)] == ["ok"]
+    published.clear()
+
+    def told() -> dict[str, Any]:
+        [sent] = [dict(item.data) for item in frames(published) if str(item.audience.id) == reader.id]
+        published.clear()
+        return sent
+
+    watch.hub.clock.advance(10)
+    watch.desk.offline(device)
+    assert connections(watch, tmp_path) is True
+    lost = watch.now()
+    [row] = of(read(reader), DISCONNECTED)
+    assert (row["state"], row["labels"], row["since"]) == ("pending", {"device": device.id}, format_time(lost))
+    assert of(read(reader), VOLUME)[0]["evaluated_at"] == format_time(begun)
+    assert told() == {
+        "evaluated_at": format_time(begun),
+        "stale_at": format_time(begun + timedelta(seconds=STALE_SECONDS)),
+        "changed": True,
+    }
+    assert connections(watch, tmp_path) is False  # the same again
+    assert frames(published) == []
+
+    for _ in range(9):
+        assert woken == []  # not due before the next whole passes
+        watch.hub.clock.advance(60)
+        figures(watch, f"{USED} 0.4")
+        assert evaluate(watch, tmp_path) is False
+    assert woken == [pytest.approx(60, abs=0.1)]
+    published.clear()
+    watch.hub.clock.advance(60)
+    assert connections(watch, tmp_path) is True
+    [row] = of(read(reader), DISCONNECTED)
+    assert (row["state"], row["since"]) == ("firing", format_time(watch.now()))
+    assert told()["evaluated_at"] == format_time(watch.now() - timedelta(seconds=60))
+
+    watch.hub.clock.advance(1)
+    watch.desk.online(device)
+    assert connections(watch, tmp_path) is True
+    [row] = of(read(reader), DISCONNECTED)
+    assert (row["state"], row["labels"]) == ("ok", {})
+
+
+def test_the_events_of_a_connection_wake_its_job(woken: list[float]) -> None:
+    names = ("device.presence", "device.certified", "device.retired", "device.decertified")
+    for name in names:
+        assert subscribers.on_connection in signals.subscribers()[name]
+    subscribers.on_connection(names[0], {})
+    assert woken == [0.0]
+    assert [job.name for job in jobs.JOBS if job.wakeable] == [jobs.CONNECTIONS]
+
+
+def test_an_event_during_a_whole_pass_is_judged_right_after_it(
+    watch: Watch, tmp_path: Path, woken: list[float]
+) -> None:
+    figures(watch, f"{USED} 0.4")
+    evaluate(watch, tmp_path)
+    watch.desk.offline(watch.shared)
+    with transaction(watch.hub.pool) as other:
+        other.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (jobs.ROWS_LOCK,))
+        assert connections(watch, tmp_path) is False
+    assert woken == [jobs.BUSY_SECONDS]
+    assert connections(watch, tmp_path) is True
+
+
+def test_the_whole_pass_logs_a_connection_change_no_event_told(
+    watch: Watch, tmp_path: Path, woken: list[float], caplog: pytest.LogCaptureFixture
+) -> None:
+    device = watch.shared
+    settles = jobs.SETTLES.total_seconds()
+
+    def missed(after: float) -> list[str]:
+        """What a whole pass so many seconds later logs."""
+        watch.hub.clock.advance(after)
+        figures(watch, f"{USED} 0.4")
+        caplog.clear()
+        evaluate(watch, tmp_path)
+        return [item.getMessage() for item in caplog.records if jobs.MISSED_METRIC in item.getMessage()]
+
+    assert missed(0) == []
+    watch.desk.offline(device)
+    assert missed(settles - 1) == []  # the event path may still be at it
+    watch.desk.online(device)
+    [line] = missed(settles)
+    assert device.id in line
+    assert missed(1) == []
+    watch.desk.offline(device)
+    assert len(missed(settles)) == 1
+    # a device that left is none whose connection changed
+    watch.desk.execute("UPDATE hub.device SET state = 'decertified' WHERE id = %s", device.id)
+    assert missed(settles) == []
 
 
 def test_a_label_that_is_no_device_of_the_hub_has_no_name(watch: Watch, tmp_path: Path) -> None:

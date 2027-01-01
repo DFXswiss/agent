@@ -1547,6 +1547,15 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
 - From `stale_at` on, 150 s after the evaluation, a row counts as unknown whatever its state.
   A violation that was pending before such a gap starts anew, because nobody knows whether it lasted.
 
+**When a rule is evaluated.**
+
+- Once a minute: every rule, because the figures they are written over are sampled once a minute.
+- With its event: `agent-runner-hub-disconnected` ([E-105](../KONZEPT.md#e-105)).
+  The signal that a device was certified, connected, lost its connection or left wakes the job `alerts.connections`, which judges this rule alone; the state is stored and told within a second.
+  A connection whose heartbeat stops ends when `stream.presence_expire` ends it, and that is its event.
+  The job also wakes itself at the moment a pending row has lasted the rule's `for`.
+- The pass once a minute is the safety net for the connections: a change it finds 15 s or more after it happened is logged as a defect, `metric agent_alert_connection_missed_total` with the ID of the device.
+
 **Inputs.**
 
 - The hub's own rules read the text of `agent_hub.prom` as the job `storage.textfile` measured it last, so both evaluations judge the same numbers and the longest durations are taken once; without `AGENT_HUB_TEXTFILE_DIR` the pass measures them itself.
@@ -1555,7 +1564,7 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
   While that process runs the jobs and its file is missing or older than 120 s, the four rules about these counters are `no_data` (`figures_old`), for the hub's own part alone would show them in order.
 - The values a rule compares over time are kept in `hub.alert_input` as long as the longest window that reads them.
   A counter that is lower than before restarted with its process, so its new value counts as growth, as in `increase()`.
-- The hub samples once a minute, Grafana's source every 15 s: a condition shorter than a minute can be seen by one of them alone.
+- The hub samples these figures once a minute, Grafana's source every 15 s: a condition shorter than a minute can be seen by one of them alone.
 
 **The rules the hub evaluates (32).**
 

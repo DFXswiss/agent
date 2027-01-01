@@ -808,3 +808,5 @@ RULES = (
     _ci("controller-polls-failing", "CI controller cannot poll GitHub", "warning", "gt", 900, 5 * MINUTE),
 )
 """Every rule, in the order of the provisioned files."""
+DISCONNECTED = next(rule for rule in RULES if rule.measure is _connected)
+"""The rule about the connections of the devices, whose input changes by an event (`agent_hub.alerts.jobs`)."""

@@ -13,6 +13,7 @@ It sends no alert.
 ## Stream
 
 New frame `platform_alerts` `{evaluated_at, stale_at, changed}` to the platform's admins after every evaluation; it names no rule and no device.
+The change of a device's connection is evaluated at once, and the frame is then sent when it changed the list; `evaluated_at` and `stale_at` are those of the oldest row of the list.
 
 ## Audit
 
