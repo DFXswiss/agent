@@ -57,7 +57,8 @@ seeds the unread signatures as real stored approvals (point 4).
 The follow-up of #4837 added three tests, each red on develop: a cancel after the second check ends a request whose
 send the check right before it stops, and one after the look ends a request the merge queue gave back, instead of
 putting it back with its mark for ever (point 1); and an offer kept as `facts_missing` turns once the mirror names the
-merge, also after the job's two days (point 7)."""
+merge, also after the job's two days (point 7). Review 1 of #4907 added one, red at ed2f0f92: a merge the facts prove
+before a cancel stops a retry ends it `merged`."""
 
 from __future__ import annotations
 
@@ -76,6 +77,7 @@ import psycopg
 import pytest
 
 from agent_hub.audit import chain
+from agent_hub.automerge import rulesrelease
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import P256_ORDER
@@ -1285,11 +1287,12 @@ def test_a_cancel_after_the_second_check_ends_a_request_whose_send_is_stopped(
     checkpoints: Checkpoints, tried: bool, lost: str
 ) -> None:
     """Follow-up of #4837, point 1: the cancel comes after the second check passed, and the check right before the send
-    stops the write (the kept facts moved, or the merge owner's authority went): nothing was sent, and where the request
-    was tried before, this claim read GitHub's answer first and found no merge (`_retried`). The request ends
-    `cancelled` in that same pass, as the second check would have ended it a moment earlier. Red on develop: it went
-    back to `queued` with its mark (`facts_pending` or `owner_changed`), and without a writer and without proof no pass
-    ever ended it."""
+    stops the write (the kept facts moved, or the merge owner's authority went), so nothing was sent. Without an attempt
+    the request ends `cancelled` in that same pass, as the second check would have ended it a moment earlier. One that
+    was tried before waits for the hub's facts like `S`, since its earlier write may still merge after this claim read
+    GitHub's answer (`_retried`), and ends `cancelled` after the wait without them, also without a writer. Red on
+    develop: it went back to `queued` with its mark (`facts_pending` or `owner_changed`), and without a writer and
+    without proof no pass ever ended it."""
     engine, desk = Engine(), checkpoints.outbox.desk
     ident = queued(checkpoints, 3130 + 2 * int(tried) + int(lost == executor.OWNER_CHANGED), engine)
     first = Counted(answer="unclear")
@@ -1300,7 +1303,7 @@ def test_a_cancel_after_the_second_check_ends_a_request_whose_send_is_stopped(
     stopping = CancelledAtTheSend(desk=desk, lost=lost)
     run(checkpoints, engine, stopping)
     assert stopping.stopped == [ident]
-    assert state(checkpoints, ident) == ("cancelled", "cancelled", int(tried))
+    assert state(checkpoints, ident) == (("queued", UNCONFIRMED, 1) if tried else ("cancelled", "cancelled", 0))
     off = Counted(on=False)
     later(checkpoints, CONFIRM_SECONDS + 1)
     run(checkpoints, engine, off)
@@ -1308,6 +1311,47 @@ def test_a_cancel_after_the_second_check_ends_a_request_whose_send_is_stopped(
     read = [ident] if tried else []  # GitHub's answer, read first at the claim after an attempt (`_retried`)
     assert (len(first.calls), stopping.reads, stopping.calls) == (int(tried), read, [])  # nothing sent
     assert (off.reads, off.calls) == ([], [])
+
+
+@pytest.mark.parametrize("seen", ["facts-moved", "rules-document", "second-check"])
+def test_a_merge_the_facts_prove_before_a_cancel_stops_a_retry_ends_it_merged(
+    checkpoints: Checkpoints, seen: str
+) -> None:
+    """Review 1 of #4907: the request was tried once (an unclear answer), and its next claim reads GitHub and finds no
+    merge. During the assessment or the preparation of the send the merge lands - of the late first write or by hand -,
+    its delivery is stored, and a cancel comes. Whatever stops the claim then - the facts that moved with the merge, a
+    condition on rules documents, or the cancel the second check sees itself - the request ends `merged` with the commit
+    the mirror names, never `cancelled`, and nothing is written again. Red at ed2f0f92: it ended `cancelled` for good;
+    the second check did so on develop already."""
+    number = {"facts-moved": 3138, "rules-document": 3139, "second-check": 3140}[seen]
+    engine, desk = Engine(), checkpoints.outbox.desk
+    ident = queued(checkpoints, number, engine)
+    first = Counted(answer="unclear")
+    run(checkpoints, engine, first)
+    assert state(checkpoints, ident) == ("queued", executor.UNCLEAR, 1)
+    later(checkpoints, executor.RECHECK_SECONDS + 1)
+
+    def merged_and_cancelled() -> None:
+        merged_in_facts(checkpoints, number, commit="e" * 40)
+        desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", ident)
+
+    @dataclass
+    class MergedAtTheSend(CancelledAtTheSend):
+        """The merge lands and its delivery is stored while the writer prepares the send."""
+
+        def merge(self, request: Pinned, method: str) -> Written:
+            merged_and_cancelled()
+            return super().merge(request, method)
+
+    lost = rulesrelease.REASONS[0] if seen == "rules-document" else policy.FACTS_PENDING
+    stopping = MergedAtTheSend(desk=desk, lost=lost)
+    if seen == "second-check":
+        engine.during = merged_and_cancelled
+    run(checkpoints, engine, stopping)
+    assert state(checkpoints, ident) == ("merged", None, 1)
+    assert desk.rows("SELECT merge_sha FROM hub.merge_request WHERE id = %s", ident) == [("e" * 40,)]
+    assert stopping.stopped == ([] if seen == "second-check" else [ident])
+    assert (len(first.calls), stopping.reads, stopping.calls) == (1, [ident], [])
 
 
 def test_a_cancel_after_the_look_ends_a_request_the_merge_queue_gave_back(checkpoints: Checkpoints) -> None:
