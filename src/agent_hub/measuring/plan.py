@@ -24,7 +24,7 @@ from agent_hub import signals, vm_size
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import repositories as config
 from agent_hub.measuring import rules, settings, store
-from agent_hub.pulls.lists import LISTS, TESTS, TIMES, refusal
+from agent_hub.pulls.lists import LISTS, TESTS, TIMES, mark
 
 BRANCH = "develop"
 TIME_CORES = 2
@@ -43,7 +43,7 @@ LISTS_MOVED = "lists_moved"
 """The reason of a run whose lists changed on develop before the hub planned it; the next start measures them."""
 LISTS_REFUSED = "lists_refused"
 """The reason of a run with a list this hub refused (`agent_hub.pulls.lists.refuse`): it does not read that file again,
-so only a push that changes the file, or a hub that reads other columns, gives the repository a run."""
+so only a push that changes the file, or a hub that reads by other rules, gives the repository a run."""
 LISTS_WITHIN = timedelta(minutes=15)
 """How long a run waits for the hub to hold the lists of its commit: the reader asks for the content of a
 changed list at most every five minutes."""
@@ -260,16 +260,17 @@ def unheld(connection: store.Connection, org_id: UUID, repo: Listed) -> str | No
 
 
 def held(connection: store.Connection, repo_id: UUID, lists: list[str], *, locks: bool = True) -> str | None:
-    """Whether the hub holds the rows of these lists of a repository: None when it does, else the reason of a run that
-    waited for them too long, or one no wait changes: `LISTS_MOVED` and `LISTS_REFUSED`. `lists` lacks a list the hub
-    has not read (`_REPOSITORIES`), which is no change of the lists: `LISTS_NOT_READ`.
+    """Whether the hub holds the rows of these lists of a repository, read by its own rules
+    (`agent_hub.pulls.lists.mark`): None when it does, else the reason of a run that waited for them too long, or one
+    no wait changes: `LISTS_MOVED` and `LISTS_REFUSED`. `lists` lacks a list the hub has not read (`_REPOSITORIES`),
+    which is no change of the lists: `LISTS_NOT_READ`.
 
     The reader keeps the blob IDs of the lists with the head they belong to, and the rows of a list with its ID in
     another transaction (`agent_hub.pulls.reader`); both write the row of the list. This transaction holds these rows,
     so until it ends the IDs and the rows it reads belong together. It skips a row that is held, so it never waits.
     Without `locks` it holds none, for a caller that plans nothing (`unheld`)."""
     kept = connection.execute(
-        "SELECT seen_sha, blob_sha, failed_at IS NOT NULL, list, refused_sha FROM hub.core_list"
+        "SELECT seen_sha, blob_sha, failed_at IS NOT NULL, refused_sha FROM hub.core_list"
         " WHERE repo_id = %s AND branch = %s AND list = ANY(%s) ORDER BY list"
         + (" FOR SHARE SKIP LOCKED" if locks else ""),
         (repo_id, BRANCH, list(LISTS)),
@@ -278,9 +279,11 @@ def held(connection: store.Connection, repo_id: UUID, lists: list[str], *, locks
         return LISTS_NOT_READ
     if [row[0] for row in kept] != lists:
         return LISTS_MOVED
-    if any(not failed and seen != blob and refusal(name, seen) == mark for seen, blob, failed, name, mark in kept):
+    # every ID is there: they are those of `lists`
+    lacking = [(mark(seen), failed, refused) for seen, blob, failed, refused in kept if failed or mark(seen) != blob]
+    if any(not failed and own == refused for own, failed, refused in lacking):
         return LISTS_REFUSED
-    return LISTS_NOT_READ if any(seen != blob or failed for seen, blob, failed, *_ in kept) else None
+    return LISTS_NOT_READ if lacking else None
 
 
 def _plan(

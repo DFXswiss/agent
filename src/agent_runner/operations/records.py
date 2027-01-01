@@ -41,7 +41,7 @@ session.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -403,7 +403,7 @@ RESULT_KEYS = {
     ),
     "github.push": (
         frozenset({"branch", "sha", "url"}),
-        frozenset({"fork", "commits", "before", "boundaries", "base"}),
+        frozenset({"fork", "fork_of", "commits", "before", "boundaries", "base"}),
     ),
     "review.verdict": (
         frozenset({"verdict_id", "repo", "number", "head_sha", "outcome", "profile"}),
@@ -479,17 +479,28 @@ BRANCH_TYPES = ("github.create_branch", "github.commit", "github.push")
 """The types that write a task's branch where the acting identity may write: the repository or its fork (`fork`)."""
 
 
-async def branch_fork(conn: AsyncConnection[Any], task_id: str, repo: str, branch: str) -> bool | None:
-    """The task's newest succeeded write of the branch **on this device** (`BRANCH_TYPES`) was made in a fork of
-    `repo`; None without one (`results.branch_fork` reads those of another device)."""
+async def branch_fork(conn: AsyncConnection[Any], task_id: str, repo: str, branch: str) -> tuple[bool, str] | None:
+    """Whether the task's newest succeeded write of the branch **on this device** (`BRANCH_TYPES`) was made in a fork of
+    `repo`, with the ID of its `operation.result` event; None without one. The ID is a UUIDv7 made when the write ended,
+    so it orders this device's writes among those of another device (`results.branch_fork`)."""
     cur = await conn.execute(
-        "SELECT result->>'fork' IS NOT NULL FROM runner.operation WHERE task_id = %s AND type = ANY(%s)"
+        "SELECT result->>'fork' IS NOT NULL, coalesce(result_event_id, id)::text FROM runner.operation"
+        " WHERE task_id = %s AND type = ANY(%s)"
         " AND state = 'succeeded' AND lower(params->>'repo') = lower(%s) AND params->>'branch' = %s"
-        " ORDER BY id DESC LIMIT 1",
+        " ORDER BY coalesce(result_event_id, id) DESC LIMIT 1",
         (task_id, list(BRANCH_TYPES), repo, branch),
     )
     row = await cur.fetchone()
-    return None if row is None else bool(row[0])
+    return None if row is None else (bool(row[0]), str(row[1]))
+
+
+async def ran_here(conn: AsyncConnection[Any], operations: Sequence[str]) -> set[str]:
+    """Those of `operations` that ran **on this device**: their rows are read, never their events."""
+    cur = await conn.execute(
+        "SELECT id::text FROM runner.operation WHERE id = ANY(%s::uuid[])",
+        (list(operations),),
+    )
+    return {str(row[0]) for row in await cur.fetchall()}
 
 
 async def pull_opener(conn: AsyncConnection[Any], task_id: str, repo: str, number: int) -> str | None:

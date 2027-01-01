@@ -1,16 +1,19 @@
 // Loading the situation view by person (06-web.md section 4.0a, ADR-095 section 5; 03-api.md section 4.6):
 //
 // - `loadPeople`: the person rows of an org, `GET /v1/orgs/{org}/people/agents?limit=50`, then `after` = the previous
-//   page's `next_after`. After a reconnect (`refresh`, KOR-11) every page the list holds is read again and replaces it
-//   at once, so the reader keeps the place. Of two reads that start the list over, the later one counts; a further page
-//   and a failure that were asked for before the list was replaced belong to the old list and are dropped;
+//   page's `next_after`. When the view opens again and after a reconnect (`refresh`, KOR-11) every page the list holds
+//   is read again and replaces it at once, so the reader keeps the place and its order. Of two reads that start the list
+//   over, the later one counts; a further page and a failure that were asked for before the list started over belong to
+//   the old list and are dropped;
 // - the order the view shows: the signed-in user's own row first, the others of the loaded pages by their shown name
 //   (`orderPeople`, the names are known in the browser only).
 // A person's agents are read by `core/agents/ofPerson.ts`.
-// Failures are recorded in the list, never thrown; a list that is loading, or has no further page, is left alone.
+// Failures are recorded in the list, never thrown; a list that starts over, or has no further page, is left alone, and
+// while a further page loads only a read that starts the list over is asked for.
+import { nextRead } from '../lists/reads';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
-import { nextRead, peopleFailed, peopleList, peopleLoading, peoplePage } from './state';
+import { peopleFailed, peopleList, peopleLoading, peoplePage } from './state';
 import type { PersonRow } from '../store/slices/mainAgents';
 import type { TasksContext } from '../tasks/pull';
 import { sendErrorCode } from '../tasks/send';
@@ -59,9 +62,9 @@ async function readPage(context: TasksContext, org: string, after: string | null
 }
 
 /**
- * Loads the first page (`further` false) or the next page of the person rows, or with `refresh` every page the list holds
- * again; returns the number of rows the read brought. After a failed first read there is no next page: the rows held are
- * older than that read, so the first page is read instead.
+ * Loads the list from its first page, as far as it is held (`further` false; with `refresh` quietly), or the next page of
+ * the person rows; returns the number of rows the read brought. After a failed first read there is no next page: the
+ * rows held are older than that read, so the list is read from its first page instead.
  */
 export async function loadPeople(
   context: TasksContext,
@@ -73,19 +76,20 @@ export async function loadPeople(
   const held = () => peopleList(store.getState().mainAgents, org);
   const list = held();
   const more = further && !list.stale;
-  if (!refresh && (list.status === 'loading' || (more && list.nextAfter === null))) return 0;
+  const busy = list.status === 'loading' && (further || list.stale);
+  if (!refresh && (busy || (more && list.nextAfter === null))) return 0;
   const generation = store.generation;
   const read = more ? list.read : nextRead();
-  /** Whether a sign-out or another read replaced the list since this one was asked for. */
-  const replaced = () => store.generation !== generation || held().read !== list.read;
   /** Whether this answer is older than the list held: a read that starts it over yields only to a later one. */
   const outdated = () => store.generation !== generation || (more ? held().read !== read : held().read > read);
-  if (!refresh) peopleLoading(store, org);
+  // a list that held every person is read to its end again: a part of it would lose the order of the whole one
+  const whole = list.owners.length > 0 && list.nextAfter === null;
+  if (!refresh) peopleLoading(store, org, more ? null : read);
   try {
     let { rows, next } = await readPage(context, org, more ? list.nextAfter : null);
     for (
       let pages = 1;
-      refresh && next !== null && !outdated() && pages * PAGE_SIZE < held().owners.length;
+      !more && next !== null && !outdated() && (whole || pages * PAGE_SIZE < held().owners.length);
       pages += 1
     ) {
       const page = await readPage(context, org, next);
@@ -96,7 +100,7 @@ export async function loadPeople(
     peoplePage(store, { org, rows, nextAfter: next, first: !more, read });
     return rows.length;
   } catch (error) {
-    if (!refresh && !replaced()) peopleFailed(store, org, sendErrorCode(error), !more);
+    if (!refresh && !outdated()) peopleFailed(store, org, sendErrorCode(error));
     return 0;
   }
 }

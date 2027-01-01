@@ -8,14 +8,16 @@
     ["told", "ARRAY"],
     ["state", "text"],
     ["attempts", "integer"],
-    ["tried_at", "timestamp with time zone"]
+    ["tried_at", "timestamp with time zone"],
+    ["place", "bigint"]
   ],
   "primary_key": ["red_id", "side"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
       "the notice of the begin (`red`) or the end (`green`) of a red phase, the people it was written for and how far its",
-      "delivery is (ADR-4979, migration 20270101040000_core_branch_notice)"
+      "delivery is (ADR-4979, migration 20270101040000_core_branch_notice); `place` is the order they were written in",
+      "(20270101133500_core_branch_notice_place)"
     ]
   }
 }

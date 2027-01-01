@@ -69,6 +69,13 @@ LAPTOP = frozenset({"PUT /v1/me/host", "POST /v1/me/host/poll", "POST /v1/me/hos
 """The routes the person's program on the laptop calls: no browser serves them, so the person acts there through the
 agent the person connected, and the hosted orchestrator is compared with that one."""
 
+CLAIM = "POST /v1/me/orchestration/claim"
+NAMED_CLAIM = f"{CLAIM} by an orchestrator"
+"""The claim on the passes belongs to one of the person's orchestrators, so a browser holds none. A connected agent is
+one of them only when its session gives its name (`agent_hub.orchestration.holder`), the hosted orchestrator always. So
+the connected agent sends the request twice: without a name it is compared with the person, and with one (`NAMED_CLAIM`)
+it is what the hosted orchestrator is compared with."""
+
 Refusal = tuple[int, str]
 """The status and the error code of a refusal."""
 FORBIDDEN: Refusal = (403, "forbidden")
@@ -555,6 +562,7 @@ BASELINE = frozenset(
         "POST /v1/platform/invites",
         "POST /v1/platform/invites/search",
         "POST /v1/platform/invites/{id}/revoke",
+        "POST /v1/platform/operations/search",
         "POST /v1/session/end",
         "POST /v1/session/renew",
         "POST /v1/sessions/{session}/control",
@@ -633,6 +641,7 @@ REFUSALS: Mapping[str, tuple[str, ...]] = {
         "POST /v1/platform/invites",
         "POST /v1/platform/invites/search",
         "POST /v1/platform/invites/{id}/revoke",
+        "POST /v1/platform/operations/search",
         "PUT /v1/platform/decisions",
         "PUT /v1/platform/devices/{device}/pause",
         "PUT /v1/platform/devices/{device}/vm-class",

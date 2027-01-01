@@ -403,7 +403,7 @@ def test_an_overview_list_of_an_older_hub_keeps_what_the_hub_listed(world: World
 
 
 SHARED = Path(__file__).resolve().parents[3] / "contracts/fixtures/api/orgs-attention.response/valid/agent-states.json"
-SERVED = ("agent_state", "since_kind", "overview", "situation", "next_action", "waits_for")
+SERVED = ("agent_state", "since_kind", "overview", "situation", "next_action", "hub_next", "stands_since", "waits_for")
 
 
 def test_the_tool_prints_the_hubs_values_of_the_shared_fixture(world: World, hub: HubFake, tool: Tool) -> None:
@@ -429,6 +429,9 @@ def test_the_tool_prints_the_hubs_values_of_the_shared_fixture(world: World, hub
     for item in items:
         expected = item["attention"]
         assert {key: printed[expected["task_id"]][key] for key in SERVED} == {key: expected[key] for key in SERVED}
+        # beside a failure: the wakes for an open pull request are used up (ADR-1517 section 10), absent otherwise
+        assert printed[expected["task_id"]].get("pulls_unfinished") == expected.get("pulls_unfinished")
+    assert any("pulls_unfinished" in row for row in printed.values())
 
 
 def _step(world: World, hub: HubFake, title: str, urgency: str, since: str, *, person: str = "") -> str:

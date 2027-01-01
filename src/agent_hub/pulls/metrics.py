@@ -160,8 +160,9 @@ class Facts:
     request became due), as the reader last measured them (`hubfacts.look`, every `hubfacts.WAITING_EVERY_S`), and
     `agent_hub_pull_facts_failing` (open heads whose last build failed with nothing changed since, which wait for no
     change and are measured apart, Reviews 1 and 2 of #2576); the histogram `agent_hub_pull_facts_lag_seconds` of the
-    lag of each build of a change when it was taken, and the counter `agent_hub_pull_facts_late_total` of those taken
-    later than `hubfacts.LATE_S`. Cumulative since the start of the hub process where it counts, written by the job
+    lag of each build of a change when its facts were kept (`hubfacts._lagged`, Review 2 of #2617: before, when it was
+    taken, without the time of the build), and the counter `agent_hub_pull_facts_late_total` of those kept later than
+    `hubfacts.LATE_S`. Cumulative since the start of the hub process where it counts, written by the job
     `storage.textfile`; the alert rule `agent-hub-pull-facts-late` fires on the wait. Thread-safe."""
 
     def __init__(self) -> None:
@@ -179,7 +180,7 @@ class Facts:
             self._waiting, self._wait, self._failing = max(0, count), max(0.0, oldest_s), max(0, failing)
 
     def taken(self, lag_s: float, *, late: bool) -> None:
-        """One build of a change taken `lag_s` after the change."""
+        """The facts of one build of a change kept `lag_s` after the change."""
         slot = next((index for index, bound in enumerate(LAG_BUCKETS) if lag_s <= bound), len(LAG_BUCKETS))
         with self._lock:
             self._counts[slot] += 1
@@ -212,7 +213,7 @@ class Facts:
         lines += [
             f"{FACTS_LAG}_sum {round(total, 3)}",
             f"{FACTS_LAG}_count {running}",
-            f"# HELP {FACTS_LATE} Builds of the facts of auto-merge taken more than 120 s after the head changed.",
+            f"# HELP {FACTS_LATE} Builds of the facts of auto-merge kept more than 120 s after the head changed.",
             f"# TYPE {FACTS_LATE} counter",
             f"{FACTS_LATE} {late}",
         ]

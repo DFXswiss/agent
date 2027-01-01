@@ -10,6 +10,7 @@ platform log (`tests/platform/runner/central/kit.py`)."""
 from __future__ import annotations
 
 import asyncio
+import http.client
 import io
 from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
@@ -162,7 +163,7 @@ def test_the_task_serves_and_passes(store_dsn: str, monkeypatch: pytest.MonkeyPa
         serving(monkeypatch, service)
         stopped = _stops(monkeypatch)
         second = central(env, DEVICE)
-        replaced: list[Any] = []
+        unloaded: list[bool] = []
         original_sleep = found.host.sleep
 
         async def sleep(seconds: float) -> None:
@@ -173,7 +174,7 @@ def test_the_task_serves_and_passes(store_dsn: str, monkeypatch: pytest.MonkeyPa
                 service.desired = second
             if found.host.rounds == 1:
                 relay = getattr(found, tasks.ATTRIBUTE)
-                monkeypatch.setattr(relay.book, "replace", lambda *args: replaced.append(args))
+                monkeypatch.setattr(relay.book, "unload", lambda: unloaded.append(True))
                 relay.run_entries = ({b"digest": ("grant", "run:1")}, {})
                 service.desired = {"central": {}}
 
@@ -183,7 +184,7 @@ def test_the_task_serves_and_passes(store_dsn: str, monkeypatch: pytest.MonkeyPa
         assert passes == [desired, second, second]
         assert flushes == []
         assert stopped == ["server", "runs"]  # what the runs used is counted once no request comes any more
-        assert replaced == [({}, {})]
+        assert unloaded == [True]
         text = found.log.getvalue()
         assert "runner.relay central_executor named=true" in text
         assert "runner.relay central_executor named=false" in text
@@ -192,6 +193,77 @@ def test_the_task_serves_and_passes(store_dsn: str, monkeypatch: pytest.MonkeyPa
         relay = getattr(found, tasks.ATTRIBUTE)
         assert isinstance(relay, loop.Relay)
         assert relay.run_entries == ({}, {})  # a certificate that comes back brings no run of before with it
+
+    in_world(store_dsn, body)
+
+
+def test_a_token_gets_no_final_answer_before_the_first_whole_pass(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The running task over its real socket: `503` while the first pass waits for the hub, after a failed first pass
+    and while no certificate names the device, also right after one names it again; `401` after each pass that loaded
+    the book."""
+
+    async def body(env: Env) -> None:
+        found = relay_ready(env, 5)
+        named = central(env, DEVICE, relay={"sessions": []})
+        service = SimpleNamespace(desired=named, clock=lambda: 0.0, outbox=SimpleNamespace(enqueue=None))
+        ports: list[int] = []
+        seen: list[tuple[str, int]] = []
+        passes: list[int] = []
+        original_start = server.Server.start
+
+        def start(self: server.Server) -> None:
+            ports.append(self.port)
+            original_start(self)
+
+        def ask(when: str) -> None:
+            connection = http.client.HTTPConnection("127.0.0.1", ports[0], timeout=10)
+            bearer = {"Authorization": "Bearer " + "A" * 43}
+            connection.request("POST", "/relay/v1/anthropic-messages/v1/messages", body=b"{}", headers=bearer)
+            seen.append((when, connection.getresponse().status))
+            connection.close()
+
+        async def refresh(_held: Any, _hub: Any) -> None:
+            ask("waiting")
+
+        async def run_pass(self: loop.Relay, _desired: Any) -> None:
+            passes.append(1)
+            if len(passes) == 1:
+                raise RuntimeError("pass")
+            self.book.replace({}, {})
+
+        async def no_withdrawal(self: loop.Relay, _desired: Any) -> None:
+            return None
+
+        monkeypatch.setattr(server.Server, "start", start)
+        monkeypatch.setattr(loop.Relay, "run_pass", run_pass)
+        monkeypatch.setattr(loop.Relay, "withdraw", no_withdrawal)
+        monkeypatch.setattr(secrets, "refresh", refresh)
+        _stops(monkeypatch)
+        serving(monkeypatch, service)
+        original_sleep = found.host.sleep
+        # after the rounds: a failed pass, a whole one, no certificate, the same state as before with a whole pass
+        states = [named, {"central": {}}, named, {"central": {}}]
+
+        async def sleep(seconds: float) -> None:
+            ask("after")
+            if states:
+                service.desired = states.pop(0)
+            await original_sleep(seconds)
+
+        found.host.sleep = sleep
+        await tasks.run(found)
+        assert seen == [
+            ("waiting", 503),
+            ("after", 503),  # the first pass failed
+            ("waiting", 503),
+            ("after", 401),
+            ("after", 503),  # no certificate names the device
+            ("waiting", 503),  # named again
+            ("after", 401),
+            ("after", 503),
+        ]
 
     in_world(store_dsn, body)
 

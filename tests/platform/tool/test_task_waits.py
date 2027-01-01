@@ -38,8 +38,8 @@ def test_the_wait_goes_on_for_a_task_that_waits_or_is_unknown(
 def test_a_task_that_waits_for_its_continuation_names_its_stop_and_a_waiting_one_none(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
-    """ADR-4686: the task keeps the state and the reason of its stop while the platform continues the turn; a task of
-    which another part waits is `pending` and names no stop."""
+    """A task that waits for nothing but its continuation is `pending` with that reason (ADR-4759), from an older hub
+    `idle` with the class of its stop; one of which another part waits is `pending` for it and names no stop."""
     task, _write = working_task(tool, hub, account)
     hub.tasks[task]["task"] |= {"state": "idle", "state_reason": "model_overloaded", "state_at": STOPPED_AT}
     record(hub, task, "blocked", "model_retry", wait_until=RETRY_AT)
@@ -49,6 +49,16 @@ def test_a_task_that_waits_for_its_continuation_names_its_stop_and_a_waiting_one
         "retry_at": RETRY_AT,
         "continues": True,
     }
+    told = {"reason": "model_overloaded", "at": STOPPED_AT, "retry_at": RETRY_AT, "continues": True}
+    hub.tasks[task]["task"] |= {"state": "pending", "state_reason": "model_retry"}
+    hub.tasks[task]["main_stop"] = "model_overloaded"
+    assert tasks.provider_stop(hub.tasks[task]) == told
+    hub.tasks[task]["main_stop"] = None  # a subagent's turn was refused: its own row names the class
+    rows = [{"state_reason": None}, {"state_reason": "model_rate_limit"}]
+    hub.tasks[task]["sessions"] = [{"session": row} for row in rows]
+    assert tasks.provider_stop(hub.tasks[task]) == {**told, "reason": "model_rate_limit"}
+    hub.tasks[task]["sessions"] = []
+    assert tasks.provider_stop(hub.tasks[task]) == {**told, "reason": None}
     hub.tasks[task]["task"] |= {"state": "pending", "state_reason": "test_vm"}
     record(hub, task, "pending", "test_vm")
     assert tasks.provider_stop(hub.tasks[task]) is None

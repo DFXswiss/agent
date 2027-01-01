@@ -193,7 +193,7 @@ export function PullCard({ pull }: { readonly pull: GlancePull }) {
   const [tone, icon] = PULL_MARK[pull.state];
   const [mergeTone, mergeIcon] = MERGE_MARK[pull.mergeable];
   const open = pull.state === 'open' || pull.state === 'draft';
-  const hold = pull.merge_hold ?? null;
+  const hold = pull.merge_hold;
   const headingId = useId();
   return (
     <article

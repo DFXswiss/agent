@@ -1283,6 +1283,11 @@ pull request, or one nobody reported, such as a person's link) and the task's `l
 The entries of `status --attention` and `task list --org --state` carry the same fields of each
 record (the reason as `reason`) with its `since_kind`, `overview`, `situation` and the person it `waits_for`.
 `task wait` answers with the same `agent_state`, `agent_reason` and `next_action`.
+Why a task stands still and what comes next (`task show` and `task wait`): `agent_reason` is the reason, and `agent_since` the time that reason began.
+`stands_since` is since when nothing of the task has worked (null while something works), `wait_until` when the task goes on by itself where that is known, and `hub_next` what the hub does next.
+`hub_next` is `works` (an agent works), `continues` (the task waits and goes on by itself), `person` (a person has the next step), `merges` (the hub merges the pull request) or `watches_pull` (the task rests and the hub follows its open pull request).
+It is `nothing` when the hub starts nothing by itself (write to the task), `unknown` when the device it depends on is silent or carries out a test the hub cannot see, and null for a closed task and from an older hub.
+`agent-platform diagnose --task` names a resting task by the same `hub_next`: `task_idle` for `nothing`, else `task_continues`, `task_needs_person`, `task_merges`, `task_watches_pull` or `task_unknown`.
 No session asks a new question; one asked before that rule stays open until a person answers it, also while the agent works on in a turn the platform started (a subagent finished): `agent_state` stays `question`.
 While the task no longer works and waits for that answer (`next_action` `answer` or `approve`), `task wait` returns at once, without waiting for the final message of the turn.
 A prompt still in the task's queue is waited for also then, as for every waiting task: `prompt_pending` is true when the time runs out first.
@@ -1292,7 +1297,7 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `task.state` says whether the task works: `scheduling` (it waits for a device), `starting`, `working`, `pending`, `unknown`, `idle`, `failed` or `closed`.
 - `working` holds only while something demonstrably runs: a turn of any session of the task, or a machine that carries out an operation of it, such as a test run whose VM runs it.
 - `pending` means that nothing of the task runs now and that it goes on by itself: `task.state_reason` names the cause of the oldest wait (for example `queued`, `starting`, `test_vm`, `checks` or `github_wait`) and `task.state_at` its beginning.
-  A task whose refused turn the platform continues stays `idle` with the class of the stop as its reason: its wait is listed in `task.waits` with the cause `model_retry`, and its record is `blocked/model_retry`.
+  The reason `model_retry` means that the task waits for nothing but the continuation of a turn the model provider refused: its record is `blocked/model_retry`, and `stop` names the class of the refusal.
 - `unknown` with the reason `device_silent` means that the device which carries the work does not answer: nobody knows whether the task still runs.
   With the reason `test_unreported` the runner of a test is of an older version and does not report whether the test runs or still waits for its VM.
 - `task.waits` lists every part that waits or is unknown, the oldest first, also while another part of the task works.
@@ -1313,7 +1318,7 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `stop.at` is the time the hub received the stop that still holds, also after a pause and a resume of the session without a turn.
 - `stop.continues` true with `stop.retry_at` says that the platform continues the turn by itself at that time (`agent_state` `paused`, `agent_reason` `model_retry`).
 - The same holds while another state stands in front of the continuation, such as a wait for quota or an operation that waits for a person: `agent_state` and `agent_reason` then name that state, and `stop.retry_at` still names the time of the continuation.
-- `stop.continues` true without `stop.retry_at` says that the platform itself still waits for GitHub in front of the stop (`agent_reason` `github_wait`) and goes on by itself.
+- `stop.continues` true without `stop.retry_at` says that the platform itself still waits for GitHub in front of the stop (`agent_state` `waits`, `agent_reason` `github_wait`) and goes on by itself.
 - `stop.continues` false says that nothing continues it at a known time: the task waits for a person (`agent_state` `question` with `agent_reason` `model_refused`, `failed` with `model_access_missing`) or for quota with no continuation due, and a new prompt starts the next turn.
 - `model_access_missing` on an `idle` task says that a subagent of it waits since `since` for a model access that does not exist: it goes on by itself once a login or a key is stored that serves it.
 - A task that waits for its next try after a refusal never counts as working: its attention record is `blocked/model_retry` with `since`, the beginning of the wait.
@@ -1324,6 +1329,7 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - One more wake exists: while a pull request the task changed lacks a clean review, the hub's supervision wakes a task stopped so after two minutes, at most twice.
 - `agent_state` `unknown` with `agent_reason` `pulls_unheard` says that the computer of the task's agent has not taken the platform's reminder about an open pull request, so nobody knows whether the agent still works; `since` is the beginning of that silence.
 - `agent_state` `failed` with `agent_reason` `pulls_unfinished` says that the platform's wakes for an open pull request changed nothing and that it sends no further one for this state: write to the task what to do next.
+- `pulls_unfinished` true beside another `agent_reason` says the same of a failed task, whose reason stays that of its failure; the field is absent otherwise.
 - `diagnose --task` names both under the same words.
 - `task wait` returns only when the task no longer works in this sense: it goes on while the task is `working`, `pending` or `unknown`, so also while a continuation of a refused turn is due (`timed_out` true when the time runs out first), and returns at once for a stop nothing continues.
 - It also goes on while the platform is waking the agent for the end of a step (`wake_pending`, `wake_unknown`).
@@ -1673,7 +1679,7 @@ A person merges that pull request: until then `measure list` names each such row
 A row gets three such runs at most; then `given_up` names it with the reason of the last one, and no further run starts for it by itself.
 Two more reasons name rows no run can renew because the hub does not hold develop's lists: `lists_refused`, when it refused one, and `lists_not_read`, when it could not read them for 15 minutes.
 The VMs of a run for rows that are soon too old go before every other measuring VM and, on one device per repository at a time, before a `test.run` that waits, but never before a check of a pull request.
-They still need room beside the free share; when no device took one for an hour, `given_up` names its rows with `not_placed`, and the hub goes on trying.
+They still need room beside the free share; when one is not there for an hour, `given_up` names its rows with `not_placed`, and the hub goes on trying, or with `no_room` or `too_late` once it gave that VM up.
 One answer holds ten rows of `given_up`; `next_given_from` is the place of the next ones, null after the last.
 First an org admin names the task its VMs belong to and are billed to, and the share of each device they leave free for other work; without it no run starts (`no_task`), at night neither, and `measure list` says so in `note`.
 
@@ -1682,7 +1688,7 @@ agent-platform measure setting --org <org_id> --task <task_id> [--free 30]   # o
 agent-platform measure setting --org <org_id> --task <task_id> --device-vms 2 --device-cores 4 --total-vms 8 --total-cores 24   # the bounds; what is not named stays, the free share as well
 agent-platform measure setting --org <org_id> --task <task_id> --renew-hours 12   # how many hours before a row of develop is too old the hub renews it
 agent-platform measure start --org <org_id> [--repo <owner/name>]     # org admins; without --repo every measured repository
-agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, `stands` (`since`, `at` when the hub noticed, `reason` as of then) for one that makes no progress, and what can be measured
+agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, `stands` (`since`, `at` when the hub noticed, `reason` as of then) for one that makes no progress, `stands_failed` (`since`, `reason`) while the hub cannot record that, and what can be measured
 agent-platform measure list --org <org_id> --nights-before <night_id> # its `nights`: the nights without a run, each with its `reason`; the next ten
 agent-platform measure list --org <org_id> --nights-sort oldest       # the nights without a run, the oldest first; every further page (`--nights-before`) needs the same `--nights-sort`
 agent-platform measure list --org <org_id> --given-from <place>      # the next ten rows of `given_up`, from the `next_given_from` of the page before
@@ -2064,9 +2070,16 @@ agent-platform repos disallow --wg <wg_id> --repo owner/name
 
 A change of the workgroup settings (`wg settings` with an option, `repos allow`, `repos disallow`) is two steps: the sealed settings are stored, then their merge constraints are published to the hub, which merges nothing for the workgroup until it holds those of the newest settings.
 The command succeeds only when both are done.
+Every save names the digest of its merge constraints in the signed header of the settings event, and the hub sets the constraints of the event only for a publication with that digest.
+The hub does not take a save a connected agent makes with a version of this tool from before that: the command fails with `hub_refused` and `hub_error` `client_outdated`, nothing is stored, and the settings, their merge constraints and the workgroup's merges stay as they were; update `agent-platform` and run the command again.
 When only the first is, it fails with `constraints_unpublished`: `seq` names the stored settings event, `reason` says why, and `next` names the step, mostly `wg settings publish`, which makes no new settings event.
 `repos allow` and `repos disallow` that change nothing (`changed` false) fail the same way unless the hub confirms the constraints of the stored settings as `current`; the reason `state_unconfirmed` means that the hub did not say (`cause`).
 `wg settings --wg <wg_id>` shows the hub's state in `merge_constraints.state`: `current`, `stale` (those of the newest save are missing), `disputed` (save the settings again) or `unpublished` (nothing was ever saved or published); null when the hub does not say.
+The same read compares what the hub keeps for the stored settings event with the settings themselves, and so do `repos allow` and `repos disallow` that change nothing.
+When they differ, the command publishes those of the stored settings where its account has write access to the workgroup, which the hub answers with the dispute (`disputed`; the hub merges nothing for the workgroup and tells the admins until the settings are saved again).
+Where that is not possible, the state is null with the reason `constraints_differ` and its `cause`, and a change of nothing fails with `constraints_unpublished` and that reason.
+A publication the hub refused for another reason is also named in `refused` of the answer (`contest_merge_constraints`), which then ends with `partly_refused`.
+Settings this user cannot read and settings that do not fit their contract are never compared or published.
 
 **Devices**
 
@@ -2942,7 +2955,8 @@ agent-platform platform fleet-series --range 24h [--device <id>] # the platform'
 agent-platform platform fleet-series --range 7d --device <id>    # one device's CPU, memory, disk and load per step
 agent-platform platform alerts                                   # every alert rule with its state (platform admins)
 agent-platform platform operations [--order kind]                # the state of every item in operation (platform admins)
-agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example  # register a hub environment; its report token is shown once (operators)
+agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example  # register a hub environment; its report token is shown once (operators); --no-log-store for one without a log store
+agent-platform platform source add --kind live_tests --name live-a --interval-seconds 300  # register live tests with how often they run; a missing run is seen after three intervals (operators)
 agent-platform platform source list                              # every operations source with its newest results, never a token (admins)
 agent-platform platform source retire <source_id>                # end a source at once; its token is refused from then on (operators)
 agent-platform platform list

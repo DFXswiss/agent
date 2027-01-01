@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from itertools import pairwise
 from typing import Any
@@ -123,8 +123,9 @@ def test_another_question_while_waiting_is_a_new_occasion_in_the_same_group(
         ("needs_decision", "approval"),
         approval,
         first.seq + 1,
-        first.since,
+        situation.hub.clock(),  # its own beginning, not that of the question (ADR-4783)
     )
+    assert second.since > first.since
     assert [item["reason"] for item in occasions] == ["question", "approval"]
     assert situation.refresh(task) is False  # the same derivation again changes nothing
     assert len(occasions) == 2
@@ -155,7 +156,7 @@ def test_a_question_stays_open_through_the_turns_the_platform_starts(
         ("needs_decision", "approval"),
         approval,
         4,
-        asked.since,
+        situation.hub.clock(),  # its own beginning, not that of the question (ADR-4783)
     )
     situation.step(session, "working", prompts.PLATFORM_TURN)
     situation.step(session, "idle")
@@ -239,6 +240,11 @@ def test_the_question_of_a_failed_main_session_stays_open_for_the_next_one(
         situation.hub.clock(),
     )
     situation.desk.execute("UPDATE hub.task SET state = 'working' WHERE id = %s", task)
+    stands = "SELECT stands_since IS NULL FROM hub.task_attention WHERE task_id = %s"
+    assert situation.desk.rows(stands, task) == [(False,)]
+    assert situation.refresh(task) is True  # only the standstill ended (ADR-4783): the next session works
+    assert situation.desk.rows(stands, task) == [(True,)]
+    assert situation.record(task) == asked
     assert situation.refresh(task) is False
     record = situation.record(task)
     assert record is not None
@@ -521,16 +527,34 @@ def test_concurrent_refreshes_of_one_task_serialize_on_the_row(situation: Situat
     assert (record.kind, record.seq) == (("done", "idle"), 3)
 
 
+def test_the_inputs_of_a_record_are_read_without_compilation(situation: Situation) -> None:
+    """The estimate of the statement passes the limits of the JIT compilation by a part most tasks never read, and the
+    compilation took about two seconds under the audit lock: every way that reads the inputs turns it off first. The
+    rehearsal alone does not: its transaction begins without it (`agent_hub.operations.rehearsal.BEGIN`)."""
+    task, _session = situation.working()
+    hub, key = situation.hub, UUID(task)
+    ways: dict[str, Callable[[Any], object]] = {
+        "refresh": lambda connection: store.refresh(connection, task, hub.clock(), Effects()),
+        "moved": lambda connection: store.moved(connection, [key], hub.clock()),
+        "read": lambda connection: store.read_inputs_all(connection, [key], hub.clock()),
+    }
+    for name, way in ways.items():
+        with hub.pool.connection() as connection, connection.transaction():
+            connection.execute("SET LOCAL jit = on")
+            way(connection)
+            assert connection.execute("SHOW jit").fetchone() == ("off",), name
+
+
 def test_the_inputs_of_a_task_are_read_beside_many_rows_of_another_one(
     migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Another task holds 20,000 links and operations. Whether the planner knows the task or not (its custom and its
-    generic plan), the statement finds an open link and a running operation by the indexes that lead with the task and
-    scans neither table. The other task's rows are never read as this task's."""
+    generic plan), the statement finds an open link, one that is not closed and a running operation by the indexes that
+    lead with the task and scans neither table. The other task's rows are never read as this task's."""
     monkeypatch.setattr(test_inputs_timing, "ROWS", 20_000)
     task, other = test_inputs_timing._seed(migrated_db)
     now = datetime.now(UTC)
-    query = store._INPUTS_ALL.format(person=store.person_input("t.id"))
+    query, _params = store._inputs_query([task], now)
     numbered = query.replace("%(tasks)s", "$1").replace("%(now)s", "$2").replace("%%", "%")
     with migrated_db.admin() as admin:
         admin.execute(f"VACUUM (ANALYZE) {', '.join(test_inputs_timing.SEEDED)}")
@@ -540,9 +564,12 @@ def test_the_inputs_of_a_task_are_read_beside_many_rows_of_another_one(
             found = psycopg.ClientCursor(admin).execute("EXPLAIN EXECUTE inputs(%s, %s)", ([task], now)).fetchall()
             plan = "\n".join(str(line) for (line,) in found)
             assert not [scan for scan in test_inputs_timing.SCANNED if scan in plan], (mode, plan)
-            for index in ("pr_link_task_open", "operation_task_running"):
+            for index in ("pr_link_task_open", "pr_link_task_kept", "operation_task_running"):
                 # an index named without this condition would be walked over the rows of every task
                 keys = {key.strip() for scan, key in pairwise(plan.splitlines()) if index in scan}
+                if index == "operation_task_running":
+                    # an instruction to a subagent of the task is found through that subagent (ADR-4686)
+                    keys.discard("Index Cond: (task_id = c.task_id)")
                 assert keys == {"Index Cond: (task_id = t.id)"}, (mode, index, plan)
         reads = store.read_inputs_all(admin, [task, other], now)
     # no link of the other task is named, so nothing is known of its pull requests

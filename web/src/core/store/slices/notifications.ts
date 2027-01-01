@@ -63,8 +63,10 @@ export const NOTIFICATION_KINDS = [
   'automation.notice',
   // an open deploy request waits for the person's approval (ADR-849 section 7), once per request and person
   'deploy.attention',
-  // a measuring run of the organization stands still, to the person of its task (ADR-2852), once per standstill
+  // a measuring run of the organization stands still, to the person of its task (ADR-2852), and that is over, to whoever
+  // was told, each once per standstill
   'measuring.standstill',
+  'measuring.standstill_over',
   // the hub cannot merge for a workgroup without the merge rules of its newest settings (ADR-1316 D-7), to the admins
   'workgroup.merge_constraints',
   // a listed branch of a core repository turned red, and it is green again (ADR-4979), each once per red phase
@@ -263,7 +265,7 @@ export function setListError(store: Store, code: string): void {
 }
 
 /** A live notification: the bell takes the frame's `unread`; a new unread row opens a toast, a known row is only
- *  updated. */
+ *  updated, and a row the hub marked read by itself (ADR-4686) closes its toast. */
 export function receive(store: Store, data: unknown): void {
   if (!isNotificationRow(data)) return;
   const { unread, ...row } = data as NotificationRow & { readonly unread?: unknown };
@@ -272,7 +274,10 @@ export function receive(store: Store, data: unknown): void {
     const known = Object.hasOwn(state.rows, row.notification_id);
     const counted = withUnread(whole, state, hubCount(unread));
     const rows = { ...state.rows, [row.notification_id]: row };
-    if (known || row.read_at !== null) return { ...counted, rows };
+    if (row.read_at !== null) {
+      return { ...counted, rows, toasts: state.toasts.filter((id) => id !== row.notification_id) };
+    }
+    if (known) return { ...counted, rows };
     return { ...counted, rows, toasts: [...state.toasts, row.notification_id].slice(-MAX_TOASTS) };
   });
 }

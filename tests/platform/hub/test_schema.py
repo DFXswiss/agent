@@ -134,6 +134,11 @@ NOT_PULL_REQUEST_PREFIXES = (
     # `covered_pull_shown` with their indexes, for display only and in the clear like those of the core repositories
     # (ADR-4518, migration 20261230120622_covered_pulls)
     "covered_pull",
+    # when the pull requests of these and of the core repositories were open, `pull_life` and `pull_life_repo`, and the
+    # counts of them over time, `pull_course` and `pull_course_line`, with their indexes: numbers, times and IDs of what
+    # the hub keeps in the clear above (ADR-1516 section 17, migration 20261231104300_pull_course)
+    "pull_life",
+    "pull_course",
     # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of the core
     # repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
     "pr_fix",
@@ -289,6 +294,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # how many blockers a stored decision holds (KONZEPT E-101, migration
             # 20261229125830_decision_blockers_total)
             ("core_pull_decision_blockers_total",),
+            # what holds a pull request's merge, as the pages show it (KONZEPT E-101, migration
+            # 20261231145500_core_pull_merge_state)
+            ("core_pull_merge_state",),
             # the stored size of an overview setting (KONZEPT E-101, migration 20261231082400_pull_overview_size)
             ("core_pull_overview_size",),
             # the stored responsible task (ADR-1191 V47, migration 20261222190503_core_pull_responsible_task)
@@ -845,6 +853,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "release_own_conditions_total",
         "core_pull_decision_blockers_total",  # migration 20261229125830_decision_blockers_total
         "core_pull_overview_size",  # migration 20261231082400_pull_overview_size
+        "core_pull_merge_state",  # migration 20261231145500_core_pull_merge_state
         "renewal_handover_proof",  # migration 20261229090300_renewal_proof
         "core_head_chain",  # migration 20261229120000_owner_head_writes
         "core_default_line",  # migration 20261229214500_core_default_head_confirmed
