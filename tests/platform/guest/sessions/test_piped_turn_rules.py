@@ -112,6 +112,10 @@ def started(
     return launcher
 
 
+ANSWERED = {"state": "idle", "early_stop_checked": hub_rule.VERSION, "early_stop_scope": "only"}
+"""The record of a checked turn whose last instruction of a person asked only for an answer (ADR-4681 section 7)."""
+
+
 def idles(context: ControlContext) -> list[dict[str, Any]]:
     """The `session.state idle` records of the session, without their time and thread."""
     found = [body for body in records(context, "session.state") if body.get("state") == "idle"]
@@ -141,7 +145,7 @@ def test_a_piped_turn_names_the_early_stop_by_rule_and_kind_and_keeps_the_person
     prompted(manager, context, "What is the state?", SPEAKER)
     wait_for(lambda: len(idles(context)) == 3)
     # the rule was applied and found nothing: the turn is proven checked (#4681)
-    assert idles(context)[-1] == {"state": "idle", "early_stop_checked": hub_rule.VERSION}
+    assert idles(context)[-1] == ANSWERED
     manager.stop(SESSION)
 
 
@@ -150,7 +154,7 @@ def test_a_piped_turn_after_an_answer_only_instruction_is_never_an_early_stop(
 ) -> None:
     started(manager, [QUESTION], "Just explain the failure.")
     wait_for(lambda: len(idles(context)) == 1)
-    assert idles(context) == [{"state": "idle", "early_stop_checked": hub_rule.VERSION}]
+    assert idles(context) == [ANSWERED]
     manager.stop(SESSION)
 
 
