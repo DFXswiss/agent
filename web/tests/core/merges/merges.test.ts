@@ -247,7 +247,7 @@ describe('the tree of the merge conditions', () => {
     const client = new FakeClient();
     client.on(PATH, () => treeAnswer(pointsWith(mixedChecks())));
     const found = await loadConditions(context(client), WG, 'DFXswiss/agent', 42);
-    expect(found).toMatchObject({ headSha: HEAD, judged: true, done: 9 });
+    expect(found).toMatchObject({ headSha: HEAD, base: 'develop', judged: true, done: 9 });
     const point = found.points[6]!;
     expect(point).toMatchObject({ kind: 'checks', state: 'open' });
     expect(point.children[3]).toMatchObject({

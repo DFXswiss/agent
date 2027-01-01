@@ -266,6 +266,10 @@ RERUN_HEAVY = "rerun.heavy"
 """The runner reads the reason `heavy_workflow` of a refused `github.rerun` (contracts/changes/RERUN-HEAVY.md): the hub
 names it (`agent_hub.operations.rerun.answered`) only to such a device; an older runner's parser refuses a reason it
 does not know, so it gets the same refusal without one and reads the general sentence."""
+HOLD_FILES = "hold.files"
+"""The runner has a text for the reasons of auto-merge about the changed files of a head, `rules_mixed`,
+`rules_release` and `files_unread` (ADR-4767): the hub tells them (`agent_hub.automerge.store.FILE_HOLDS`) only to such
+a device. An older runner drops a waiting reason it has no text for, so the hub keeps the notice untold for it."""
 IDLE_LIVE = "idle.live"
 """The runner takes a new `idle.session_s` and `idle.vm_s` of `decisions` without a restart of its daemon
 (contracts/changes/IDLE-LIVE.md): the hub shortens the two while sessions wait for room (`agent_hub.device.decisions`,
@@ -615,13 +619,13 @@ Since `rerun.heavy` (contracts/changes/RERUN-HEAVY.md) every runner announces on
 announcement is 75 tokens and 80 leaves room for five. A hub of 72 or less cuts one more token for it, only of a fully
 configured central executor.
 
-Since `run.relay` (ADR-4674) and `log.agent_access` (ADR-4880) every runner announces one more for each, so the largest
-valid announcement is 77 tokens and 80 leaves room for three. `log.agent_access` sorts early and stays; a hub of 72 or
-less cuts one more token for each, only of a fully configured central executor.
+Since `hold.files` (ADR-4767) every runner announces one more, so the largest valid announcement is 76 tokens and 80
+leaves room for four. The token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully
+configured central executor.
 
-Since `log.agent_chain` (ADR-5003) every runner announces one more, so the largest valid announcement is 78 tokens and
-80 leaves room for two. It sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully
-configured central executor."""
+Since `run.relay` (ADR-4674), `log.agent_access` (ADR-4880) and `log.agent_chain` (ADR-5003) every runner announces one
+more for each, so the largest valid announcement is 79 tokens and 80 leaves room for one. The two of the log sort early
+and stay; a hub of 72 or less cuts one more token for each, only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

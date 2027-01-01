@@ -328,6 +328,7 @@
     "notifications.text.device.needed": "content",
     "notifications.text.host.waiting": "content",
     "notifications.text.measuring.standstill": "content",
+    "notifications.text.measuring.standstill_over": "content",
     "notifications.text.model.access_none": "content",
     "notifications.text.model.access_none.until": "content",
     "notifications.text.model.switched.until": "content",

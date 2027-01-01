@@ -1414,6 +1414,10 @@ EXCLUDED: Mapping[str, str] = {
         " 20261231214800_merge_constraints_state), derived from event and wg_merge_constraints: a restore's triggers"
         " fill it, and the admins of a workgroup that is not current are told once more"
     ),
+    "community_reader": (
+        "the community figures of each reader (KONZEPT E-101, migration 20270101140428_community_reader), derived from"
+        " community_member and community_message: a restore's triggers fill it"
+    ),
     "list_total_due": (
         "the scopes whose totals wait for that job (same migration): a restore's triggers mark every restored scope"
     ),

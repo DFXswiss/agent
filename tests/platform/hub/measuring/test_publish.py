@@ -898,6 +898,22 @@ def test_a_text_an_earlier_version_of_the_hub_left_open_waits_for_the_next_commi
     assert "**Newer on develop: 1**" in scene.body()
 
 
+@pytest.mark.parametrize("left", [timedelta(hours=-1), timedelta(hours=1)])
+def test_a_time_an_earlier_version_of_the_hub_left_changes_nothing_for_a_newer_text(
+    scene: Scene, left: timedelta
+) -> None:
+    """Back after a rollback, that version keeps a newer commit with its text and leaves the time of the text before as
+    it was. The newer text goes out at once, and once more when its own time has come."""
+    run = stopped_before(scene, "PATCH pulls/7")
+    scene.connection.execute("UPDATE hub.measuring_run SET text_again_at = %s WHERE id = %s", (scene.now + left, run))
+    kept = scene.text(run)
+    for asked, then in (([MOVE, "PATCH pulls/7"], kept), ([MOVE, "PATCH pulls/7"], (None, None)), ([], (None, None))):
+        scene.github.asked.clear()
+        assert scene.publish() == 0
+        assert (scene.github.asked, scene.text(run)) == (asked, then)
+        scene.now += publish.AGAIN
+
+
 @pytest.mark.parametrize("case", ["read", "not read", "no branch"])
 def test_an_open_text_is_never_written_for_another_head(scene: Scene, case: str) -> None:
     """Of a commit somebody added, whether the hub read it already or not, or of a branch that is gone."""
@@ -970,7 +986,8 @@ def test_the_provider_refuses_a_refresh_that_is_no_longer_open_when_it_asks(
         ({}, "UPDATE hub.core_pull SET head_sha = repeat('f', 40)"),  # a commit of somebody else is the head
         ({}, "UPDATE hub.measuring_run SET text_base = NULL, text_sha = NULL, open_text = NULL"),  # it is finished
         ({}, "UPDATE hub.measuring_run SET text_sha = follows_sha"),  # the text is another commit's
-        ({}, "UPDATE hub.measuring_run SET text_again_at = '2027-01-10'"),  # it goes out once more, but not yet
+        # GitHub took it; it goes out once more, but not yet
+        ({}, "UPDATE hub.measuring_run SET text_base = NULL, text_again_at = '2027-01-10'"),
     ],
 )
 def test_only_the_refresh_the_hub_recorded_is_pending(scene: Scene, changed: dict[str, Any], change: str) -> None:

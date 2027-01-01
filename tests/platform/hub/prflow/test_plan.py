@@ -3,6 +3,7 @@ and 5; `agent_hub.prflow.plan`, `agent_hub.prflow.routes`), without a database."
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
@@ -140,7 +141,11 @@ def test_a_lost_start_is_recovered_once_where_retries_are_a_person_s() -> None:
         assert found(early) == []  # such facts prove nothing: wait for the next build
         assert found(early, recovered=True) == []  # nor that the recovery brought no run
     [recover] = found(at + runs.KNOWN_AFTER)
-    assert (recover.kind, recover.detail) == ("ci_recover", {"cycle": "0", "records": "true", planner.NO_RUN: "true"})
+    marks = {"cycle": "0", "records": "true", planner.NO_RUN: "true"}
+    proven = (at + runs.KNOWN_AFTER).isoformat()
+    assert (recover.kind, recover.detail) == ("ci_recover", {**marks, planner.PROVEN: proven})
+    [later] = found(NOW)  # it keeps what its own facts prove, not only what the start asks for
+    assert (later.key, later.detail) == (recover.key, {**marks, planner.PROVEN: NOW.isoformat()})
     assert found(NOW, dispatched_at=at + timedelta(seconds=1)) == []  # the start still has its time
     [asked] = found(at + runs.KNOWN_AFTER, recovered=True)
     assert (asked.kind, asked.detail["reason"]) == ("ask", "ci_lost")
@@ -186,6 +191,23 @@ def test_the_platform_runs_the_light_checks_only_of_the_listed_repositories() ->
     assert light.platform_runs("DFXswiss/Backend")
     assert not light.platform_runs("DFXswiss/agent")  # its light workflows run on GitHub's runners
     assert not light.platform_runs(REPO)
+
+
+def test_a_re_run_keeps_the_runs_its_triage_names() -> None:
+    """All of them or none, within the octets the column of the detail takes; the key does not depend on them. Where the
+    triage names only later attempts the list is empty, not absent: an absent one asks for every red run."""
+
+    def rerun(*named: int) -> planner.Intent:
+        red = assessment(light="failed", light_rerunnable=True, light_reruns=named)
+        [found] = [i for i in plan(view(), red, FULL, Done(), now=NOW, budget=9).intents if i.kind == "ci_rerun"]
+        return found
+
+    assert rerun().detail == {planner.RERUNS: ""}
+    assert rerun(41, 42).detail == {planner.RERUNS: "41,42"}
+    assert rerun(41).key == rerun(41, 42).key
+    largest = [2**63 - 1] * planner.RERUNS_LIMIT
+    assert len(json.dumps({**rerun(*largest).detail, planner.TRY: "1000"})) <= 1024  # the check of `detail`
+    assert rerun(*largest, 1).detail == {}
 
 
 def test_a_lost_dispatch_is_recovered_once_after_the_wait() -> None:
