@@ -398,6 +398,23 @@ def test_a_reconciliation_writes_the_stored_state(scene: Scene, frames: MemoryPu
     assert scene.changes(11) == [("opened", None, "open", "reconcile")]
 
 
+def test_a_reconciliation_announces_a_repository_whose_branches_changed(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-4679: the judge of the red branches learns what only the reader found, and nothing of an unchanged read."""
+    told: list[UUID] = []
+    monkeypatch.setattr("agent_hub.pulls.redbranch.told.announce", told.extend)
+    scene.run()
+    assert scene.repo().id in told
+    told.clear()
+    scene.run(61)
+    assert scene.repo().id not in told
+    scene.github.repos[NAME].branches["staging"].contexts[0]["conclusion"] = "SUCCESS"
+    scene.github.repos[NAME].branches["staging"].rollup = "SUCCESS"
+    scene.run(61)
+    assert scene.repo().id in told
+
+
 def test_a_pass_reads_only_what_is_due_and_differs(scene: Scene, frames: MemoryPublisher) -> None:
     scene.run()
     frames.clear()

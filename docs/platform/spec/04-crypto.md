@@ -2374,6 +2374,9 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: The two lists of a core repository, also of a private one, on `develop` and `staging` (ADR-2784, `hub.core_list`, `hub.core_list_row`): per file its fixed path, blob IDs, times and why it was refused;
   per row the name of the test run or endpoint, its time, duration, cores, result and until when it is ignored; never the file itself
   - Purpose: the overview page of a GitHub owner, what is red, due or ignored
+- Data: The red phases of a listed branch of a core repository, also of a private one (ADR-4679, `hub.core_branch_head`, `hub.core_branch_red`, `hub.core_branch_red_cause`, `hub.core_branch_rule`):
+  the commits the branch had, since when and why it is red, the names of its red checks and of the rows of its lists that do not pass, the numbers of the pull requests in question, and what its check names mean; never a log, a text or code
+  - Purpose: the state of each branch with its cause on the page of the repositories
 - Data: What happens next on an open pull request of a core repository (ADR-3368, `hub.core_pull_shown`; `hub.core_pull_next` of the release before): the kind of its state, the step, the ID of the session or operation that has it, the times since when and until when, and the workgroups it names
   - Purpose: the list of every open pull request, which reads the stored answer
 - Data: What the next step of an own open pull request waits for (ADR-1517 section 10, `hub.core_pull_wait`): the head commit, one word for the step or the ID of the session or operation that has it, and since when the hub sees that; never a title or a text

@@ -124,6 +124,7 @@ from agent_hub.pulls.graphql import (
     variables,
 )
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Item, Key
+from agent_hub.pulls.redbranch import told as red_told
 from agent_hub.records import contained
 
 LOG = logging.getLogger("agent_hub.pulls")
@@ -865,6 +866,8 @@ class Reader:
             if file not in named:
                 LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
         self.wanted_lists[repo.id] = wanted
+        if changed or seen:
+            red_told.announce([repo.id])
         return changed or seen, outdated, default_branch
 
     async def _read_lists(self, context: Any, repos: list[store.Repo], changed: set[UUID]) -> None:
@@ -922,6 +925,7 @@ class Reader:
                 continue
             with transaction(context.pool) as connection:
                 lists.write(connection, repo, item, rows, context.clock())
+            red_told.announce([repo.id])
         return True
 
     async def _read_queue(self, context: Any, repos: Mapping[UUID, store.Repo], changed: set[UUID]) -> None:

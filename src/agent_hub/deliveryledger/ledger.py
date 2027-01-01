@@ -41,7 +41,9 @@ show, as in S1a.
    sweep compares). An open gap whose delivery a later listed attempt shows refused for one of the settled reasons
    closes `settled` with that reason in the same transaction (`store.settle_listed`): the route would refuse every
    further redelivery too. So a delivery that failed first, while the hub was not reachable, and that the hub then
-   refuses for its owner keeps no gap open (amendment of 2026-12-31).
+   refuses for its owner keeps no gap open (amendment of 2026-12-31). Where the mirror holds the repository of such a
+   delivery the hub reads it, so the refusal settles nothing: that gap closes `expired` with the reason it had and
+   stays a loss for every reader (`store.OURS`, amendment of 2027-01-01).
 3. **The closing.** A gap closes `stored` when its delivery arrives (`store.close_stored`, reading the stored deliveries
    after the hook's cursor in the order they arrived): GitHub does not deliver a failed delivery again by itself, so
    the redelivery of step 5 (or a person's from GitHub's list) brings it, after the last of them the read of its
@@ -560,8 +562,9 @@ def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
             opened = compare_page(connection, run.hook, relevant, run.now_of())
             beyond = compare_page(connection, run.hook, below, run.now_of()) if below else []
             refused = store.settle_listed(connection, run.hook, inside, run.now_of())
-            store.count_open(connection, run.hook, (), refused, run.now_of())
-        STATS.add("closed", run.hook, "settled", len(refused))
+            store.count_open(connection, run.hook, (), [was for was, _ in refused], run.now_of())
+        STATS.add("closed", run.hook, "settled", sum(how == "settled" for _, how in refused))
+        STATS.add("closed", run.hook, "expired", sum(how == "expired" for _, how in refused))
         found = [*opened, *beyond]
         if found:
             asked.every()  # a lost delivery is a sign against the proofs of a head (`agent_hub.automerge.heads`)
