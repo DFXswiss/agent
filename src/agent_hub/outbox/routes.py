@@ -10,8 +10,8 @@ runs in a worker thread in consecutive parts of one transaction each (`agent_hub
 as a rule, more where an item that may wait for a lock meets an event, so that no append of the workgroup waits for the
 push's items. At most `PARTS` of them hold an event or took the audit lock, and at most `QUIET_PARTS` quiet ones run
 beside these (`_Run`). A failure of the first part fails the push; one of a later part is logged and ends the push at
-the part before, whose items are stored and acknowledged. How many parts a push stored and whether it ended at the limit with
-items left is counted in memory (`agent_hub.outbox.parts`). After the last commit its frames, hints and
+the part before, whose items are stored and acknowledged. How many parts a push stored and whether it ended at the
+limit with items left is counted in memory (`agent_hub.outbox.parts`). After the last commit its frames, hints and
 signals go out through `agent_hub.stream.publish` and `agent_hub.signals`, also in a worker thread (subscribers may do
 I/O); then the work an item left for after the commit runs, each call on a connection of its own (`Outcome.follow`). A
 part that PostgreSQL aborts as a deadlock victim (the global audit lock meets row locks of other writers,

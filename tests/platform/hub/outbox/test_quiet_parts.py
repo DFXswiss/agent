@@ -127,7 +127,8 @@ def test_a_push_stores_the_charging_usage_between_its_events_in_one_request(
     assert wanted["usage_counter"]
     assert len(wanted["charge"]) == (PAIRS if platform else 0)  # an org device's cost waits for its key's spend
     before = _now(outbox)
-    assert before != wanted and not before["charge"]
+    assert before != wanted
+    assert not before["charge"]
 
     response = outbox.push(*items, pace=False)
     assert response.status_code == 200, response.text
