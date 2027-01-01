@@ -2649,7 +2649,8 @@ From 04:45 on the night ends such a run and measures its rows with its own.
    An urgent VM no free device takes goes to a device that test runs alone wait for, beyond the share below and without its pause (`agent_hub.measuring.place._preferred`).
    It does so on one device per repository at a time: the one its run has its VMs on, any one while it has none, and no further one while it has VMs on two.
    A device a CI check waits for stays closed to it, and it needs the same room as every measuring VM: nothing is ended and no device is kept free for it.
-   When no device took it for an hour, its rows stand in `given_up` with the reason `not_placed` until one does (`renewal.PATIENT`).
+   When it is not there for an hour (`renewal.PATIENT`), its rows stand in `given_up` with the reason `not_placed` until its device asks for its source, or with that of its end once the hub gave it up.
+   A VM repeated after a loss is urgent only for rows it still has to measure.
    The guaranteed share is the other exception: while an organization has fewer placed measuring VMs than half of its `total_vms`, rounded up, the next one is placed although something waits (`Bounds.guaranteed`, 4 of the default 8).
    It goes to a device nothing waits for when one has room, else to one that is waited for.
    The latter gets it only while it hosts no measuring VM of any organization, also none the hub gave up, and none ended there within the last 60 seconds (`agent_hub.measuring.place.FREED`).

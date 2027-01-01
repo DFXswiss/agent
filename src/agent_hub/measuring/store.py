@@ -239,9 +239,12 @@ def _end_jobs(connection: Connection, run_id: UUID, reason: str, now: datetime) 
 
 
 def ended(connection: Connection, at: datetime) -> list[UUID]:
-    """The organizations with a run that ended at exactly this time, as after a `settle` of it."""
+    """The organizations with a run that ended at exactly this time, or a VM of a run under way that did, as after a
+    `settle` and a `give_up` of it."""
     rows = connection.execute(
-        "SELECT DISTINCT org_id FROM hub.measuring_run WHERE ended_at = %s ORDER BY org_id", (at,)
+        "SELECT org_id FROM hub.measuring_run WHERE ended_at = %(at)s UNION SELECT j.org_id FROM hub.measuring_run r"
+        " JOIN hub.measuring_job j ON j.run_id = r.id WHERE r.ended_at IS NULL AND j.ended_at = %(at)s ORDER BY 1",
+        {"at": at},
     ).fetchall()
     return [row[0] for row in rows]
 
