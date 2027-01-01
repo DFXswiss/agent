@@ -6581,7 +6581,7 @@ The device's requests are unsigned for the hub's gate, so the anonymous limit of
 
 Rate limits per target, counted only after the authentication: entry reads 60 per minute, proposals 30 per hour, status 120 per hour, signatures 30 per hour and person (`429 rate_limited` with `Retry-After`).
 
-Audit (ADR-849 section 8): `deploy.target {target, wg, action: created|people_changed|retired, by}`, `deploy.entry {target, seq, kind, request, fingerprint?, by}`, `deploy.auth_refused {target, reason}` and the three reads.
+Audit (ADR-849 section 8): `deploy.target {target, wg, action: created|people_changed|retired|taken_over, by}`, `deploy.entry {target, seq, kind, request, fingerprint?, by}`, `deploy.auth_refused {target, reason}` and the three reads.
 In `deploy.entry`, `by` is the person of a signature or `device`, and `request` of a status is its `meta.deployed`; `deploy.auth_refused` is written at most once per target and minute.
 In `deploy.target`, `by` is the person also when the person's own-identity agent wrote, whose ID is the row's `agent_id`.
 A `deploy.entry` row of the device has the actor kind `anonymous`, a signature's row the actor kind `user`; an idempotent repeat of an entry writes no `deploy.entry` row, and the write log's `request.write` (`agent_hub.http.writelog`, ADR-063) is its audit.

@@ -16,9 +16,9 @@ access to any target.
 - `retire`: a member with write access sets `retired_at`; nothing else changes and nothing is deleted (E-66). A retired
   target accepts no entry; its entries stay readable for members.
 - A target that the person's agent with full access stores is bound to that agent (`made_by_agent`, `made_by_gen`) and
-  reads as retired from the revocation of the agent on (`ENDED_AT`, `Target.retired`; ADR-5312). `take_over`: a member
-  with write access makes such a target theirs, so it no longer ends with the agent; an agent that takes it over binds
-  it to itself.
+  reads as retired from the revocation of the agent on (`ENDED_AT`, `Target.retired`; ADR-5312). `take_over` (the
+  field `take_over` of the request that sets the people to ask): a member with write access makes such a target theirs,
+  so it no longer ends with the agent; an agent that takes it over binds it to itself.
 - `listing` and `one`: members who read the workgroup (`wg:read`), retired targets included; `total` counts them up to
   `TOTAL_MAX` + 1, which says more than `TOTAL_MAX`.
 
@@ -26,7 +26,7 @@ Another module reads a target with `load` (any state) or `active` (`404 not_foun
 `Target.wg_id`, `Target.org_id` and `Target.device_sig_raw` (the 32 raw bytes of the device's Ed25519 key, the key of
 `agent_hub.deploy.mailbox.verify_device_request` and `verify_device_body`).
 
-Audit `deploy.target {target, wg, action: created|people_changed|retired, by}` (ADR-849 section 8), never a label, a
+Audit `deploy.target {target, wg, action: created|people_changed|retired|taken_over, by}` (ADR-849 section 8), never a label, a
 repository or a text.
 """
 
@@ -359,22 +359,26 @@ def take_over(
     connection: Connection,
     *,
     target_id: UUID,
+    expected_version: int,
     author: Author,
     user: UUID,
     now: datetime,
     made_by: Callable[[UUID], production.Bound | None] | None = None,
-) -> bool:
-    """Take a target an agent registered over (ADR-5312 section 5), so that it no longer ends with that agent: a member
-    who writes the workgroup makes it theirs (`taken_over_by`, `taken_over_at`); an agent with full access
-    (`made_by(target)`, asked once the target's row is locked) binds it to itself instead, and it then ends with that
-    agent. False for a target that is bound to no agent, or to the taking agent already (no change); `404 not_found`
-    for a retired or ended one."""
+) -> int:
+    """Take a target an agent registered over (ADR-5312 section 5; `PUT .../ask` with `take_over`), so that it no
+    longer ends with that agent: a member who writes the workgroup makes it theirs (`taken_over_by`, `taken_over_at`);
+    an agent with full access (`made_by(target)`, asked once the target's row is locked) binds it to itself instead,
+    and it then ends with that agent. The target's version: a new one, or the stored one for a target that is bound to
+    no agent or to the taking agent already (no change). Another `expected_version` is `409 version_conflict`, a
+    retired or ended target `404 not_found`."""
     found = _writable(connection, user, target_id)
+    if expected_version != found.version:
+        raise HubError("version_conflict", detail={"expected": found.version})
     bound = None if made_by is None else made_by(target_id)
     if found.agent is None or (bound is not None and bound.agent_id == found.agent):
         if bound is None:
             unchanged()
-        return False
+        return found.version
     # the version moves, so the history trigger keeps the row as it was (E-66)
     if bound is None:
         connection.execute(
@@ -389,7 +393,7 @@ def take_over(
             (bound.agent_id, bound.gen, user, now, target_id),
         )
     _audit(connection, target_id, org=found.org_id, wg=found.wg_id, action="taken_over", author=author, now=now)
-    return True
+    return found.version + 1
 
 
 def _writable(connection: Connection, user: UUID, target_id: UUID) -> Target:

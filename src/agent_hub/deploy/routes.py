@@ -7,7 +7,6 @@
 | `GET /v1/deploy-targets/{id}` | a member who reads the target's workgroup |
 | `PUT /v1/deploy-targets/{id}/ask` | a member who writes the workgroup: the people to ask (`targets.set_ask`) |
 | `POST /v1/deploy-targets/{id}/retire` | a member who writes the workgroup (`targets.retire`) |
-| `POST /v1/deploy-targets/{id}/take-over` | a member who writes the workgroup (`targets.take_over`, ADR-5312) |
 | `GET /v1/deploy-targets/{id}/entries?after=&before=&limit=` | the device (section 3.6) or a reader of the workgroup |
 | `POST /v1/deploy-targets/{id}/proposals` | the device |
 | `PUT /v1/deploy-targets/{id}/status` | the device |
@@ -80,6 +79,9 @@ class AskBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ask: list[Uuid] = Field(max_length=targets.MAX_ASK)
     expected_version: int = Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)
+    take_over: bool = Field(default=False, strict=True)
+    """True: the request takes over a target an agent registered (`targets.take_over`, ADR-5312) and changes nothing
+    else; `ask` is not read."""
 
 
 class EmptyBody(BaseModel):
@@ -225,6 +227,18 @@ async def put_ask(id: str, body: AskBody, context: Context, principal: CurrentPr
 
     def work(connection: Any) -> tuple[int, list[Any]]:
         now = context.clock()
+        if body.take_over:  # the explicit step that binds a target an agent registered to the one who takes it
+            told: list[Any] = []
+            version = targets.take_over(
+                connection,
+                target_id=target_id,
+                expected_version=body.expected_version,
+                author=user_author(connection, principal),
+                user=user,
+                now=now,
+                made_by=_taking(connection, principal, production.TARGET_TAKE, now, told),
+            )
+            return version, told
         version = targets.set_ask(
             connection,
             target_id=target_id,
@@ -255,22 +269,6 @@ async def retire_target(id: str, body: EmptyBody, context: Context, principal: C
 
     await _in_transaction(context, work)
     return {}
-
-
-@router.post("/v1/deploy-targets/{id}/take-over", auth="browser", right="wg:write")
-async def take_over_target(id: str, body: EmptyBody, context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
-    target_id, user = _path(id, write=True), user_id(principal)
-
-    def work(connection: Any) -> tuple[bool, list[Any]]:
-        author, now = user_author(connection, principal), context.clock()
-        told: list[Any] = []
-        made_by = _taking(connection, principal, production.TARGET_TAKE, now, told)
-        taken = targets.take_over(connection, target_id=target_id, author=author, user=user, now=now, made_by=made_by)
-        return taken, told
-
-    taken, notified = await _in_transaction(context, work)
-    await rules.publish_rows_async(context, notified)
-    return {"taken_over": taken}
 
 
 # --- the attention of open requests (ADR-849 section 7) ---

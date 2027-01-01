@@ -48,7 +48,7 @@ import secrets
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import psycopg
 from pydantic import model_validator
@@ -134,9 +134,16 @@ _START: dict[str, Position] = {
 
 class ApprovalBegin(Strict):
     """`{assertion}`: a fresh assertion of an active sign-in passkey of the caller (KOR-01). An agent with full access
-    sends `{}` and gets the challenge of its own proof (`auth.approval_agent`)."""
+    sends `{own_key: true}` and gets the challenge of its own proof (`auth.approval_agent`)."""
 
     assertion: RecoveryAssertion | None = None
+    own_key: Literal[True] | None = None
+
+    @model_validator(mode="after")
+    def _one_way(self) -> ApprovalBegin:
+        if (self.assertion is None) == (self.own_key is None):
+            raise ValueError("assertion")
+        return self
 
 
 class ApprovalFinish(Strict):
@@ -296,7 +303,9 @@ def begin(context: HubContext, principal: Principal, body: ApprovalBegin) -> dic
     (`approval_agent.begin`, ADR-5312). A request with an assertion is judged by the assertion, whoever sends it."""
     user_id = _user(principal)
     now = context.clock()
-    if principal.kind == "agent" and body.assertion is None:
+    if body.own_key:
+        if principal.kind != "agent":  # the own key is the agent's signing key: a browser session has none
+            raise HubError("request_invalid", detail={"pointers": ["/own_key"]})
         with transaction(context.pool) as connection:
             return approval_agent.begin(connection, principal, now)
     if body.assertion is None:

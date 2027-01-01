@@ -29,9 +29,9 @@ The person's step confirmation decides none of them.
 | Step | Route | The agent's proof |
 |---|---|---|
 | B2, an approval key | `POST /v1/me/approval-passkeys/register/begin` and `/finish`, `DELETE /v1/me/approval-passkeys/{credential_id}` | the proof of ADR-4880 over its own key |
-| B3, a deploy device | `POST /v1/workgroups/{wg}/deploy-targets`, `POST /v1/deploy-targets/{id}/take-over` | the signature of its request |
+| B3, a deploy device | `POST /v1/workgroups/{wg}/deploy-targets` | the signature of its request |
 | B4, a deploy signature | `POST /v1/deploy-targets/{id}/signatures` | the signature of its request, and inside the sealed entry the signature of its approval key |
-| B1, a release approval | `POST /v1/workgroups/{wg}/release-approvals` | the proof of ADR-4880 over the release text |
+| B1, a release approval | `POST /v1/workgroups/{wg}/release-approvals` | the signature of its approval key over the release text, and the proof of ADR-4880 over the same text |
 | B5, the canary of a release | `POST /v1/tasks` with `release_request` | the approval of B1 |
 
 ### 2. One check inside each step
@@ -65,14 +65,13 @@ What ends:
 - **A release approval whose merge or rollout has not happened.** It counts no longer, at the approval route, at the executor's check right before its write and for the canary.
   A merge the executor has written stays.
 
-The revocation's audit row and its notification name how many of each ended.
-
 ### 4. The approval key of an agent (B2)
 
 A person approves with a passkey.
 An agent approves with its own signing key, the one its certificate names; it makes no new key and holds none of the person.
 
-- `register/begin` of an agent answers a challenge of ADR-4880 over the agent, its key and its person instead of creation options.
+- `register/begin {own_key: true}` of an agent answers a challenge of ADR-4880 over the agent, its key and its person instead of creation options.
+  Every other body gets the answer a person gets, and a person who sends `own_key` is refused (`400 request_invalid`).
 - `register/finish {proof_id, signature}` takes the signature and marks the agent's key as its approval key.
 - The key's public form is an `ssh-ed25519` line, and its fingerprint is the one of that line.
   `GET /v1/me/approval-passkeys` lists it under `agent_keys` with the agent it belongs to.
@@ -90,7 +89,8 @@ The person registers a key of their own instead.
 
 An agent registers a deploy target through the same route, and the target is bound to it.
 
-`POST /v1/deploy-targets/{id}/take-over` is the step that lets a target outlive the agent.
+`PUT /v1/deploy-targets/{id}/ask` with `take_over: true` is the step that lets a target outlive the agent.
+It is an explicit field of the request, so no change of the ask takes a target over by the way, and such a request changes nothing else.
 A member who writes the workgroup takes the target over, and it is theirs from then on (`taken_over_by`, `taken_over_at`).
 An agent that takes a target over binds it to itself, so it then ends with that agent.
 Only a target that is neither retired nor ended is taken over; an ended one is registered again.
@@ -106,16 +106,17 @@ An agent therefore never stores an entry in the name of a passkey.
 
 ### 7. A release approval (B1) and its canary (B5)
 
-The agent sends the same body as the person without `credential_id` and `signature`.
+The agent sends the same body as the person without `credential_id`, in two rounds on the same route.
 
-1. Without `agent_proof` the hub checks the caller's right and the release text and answers a challenge of ADR-4880: the act `release_approve`, the target `<org>/<request>` and the SHA-256 of the exact text.
-2. With `agent_proof {proof_id, signature}` the hub runs every check of the person's approval.
-   In the place of the passkey it takes the agent's signature over that challenge, once.
+1. Without `signature` and `agent_proof` the hub checks the caller's right and the release text and answers a challenge of ADR-4880: the act `release_approve`, the target `<org>/<request>` and the SHA-256 of the exact text.
+2. With both the hub runs every check of the person's approval.
+   `signature` is the SSHSIG of the agent's approval key over the release text in the namespace `dfx-deploy-prd`, the form every device that verifies with the operator's list reads.
+   `agent_proof {proof_id, signature}` is the agent's signature over the challenge, taken once; it stands in the place of the passkey's gesture.
 3. The approval counts under the fingerprint of the agent's approval key.
    That key must be the agent's active approval key (`400 credential_invalid`), the operator's list must name it (`403 forbidden`, `key_not_allowlisted`), and the agent itself must have stored the sealed signature entry in the device's mailbox (`409 conflict`, `signature_undelivered`).
-4. The executor's check right before its write verifies the stored signature again over the statement the hub rebuilds from its own row, and asks that the agent is still active.
+4. The executor's check right before its write verifies the stored SSHSIG again with the agent's own key over the release text, and asks that the agent is still active.
 
-A person and their agent are one approver, never two: the approvals of one person count once, whatever keys gave them.
+A person and their agent are one approver, never two: an approval of an agent adds none beside an approval its person gave with a key of their own.
 
 The canary task of a release needs an approval of the caller that counts now; an agent's approval counts for its person.
 
@@ -136,14 +137,14 @@ The person approves the same request with a key of their own; both approvals sta
 
 A deploy gate that verifies an approval itself decides on its own list of keys and its own clock.
 ADR-4880 section 7 says what such a receiver checks before it takes an agent on its certificate, and nothing of this decision replaces that.
-A device that fetched a signature entry before the revocation decides without the hub; ADR-4880 names that risk as O2.
+A device that fetched a signature entry decides without the hub, on its own list: its operator removes the line of an agent's key when the agent is revoked, as for a retired passkey.
+The open points of ADR-4880 hold for this group unchanged.
 
-## What stays open
+## What stays with the tool and the runner
 
-- **The key of the hosted orchestrator** lies on a device of the platform (ADR-4880, O1, severity high).
-  Its approvals are as safe as that device until the key never leaves hardware.
-- **A device that already holds an entry** of an agent revoked since acts on its own list (ADR-4880, O2, severity high, accepted).
-  Its operator removes the line of the agent's key, as for a retired passkey.
+- The agent tool has no command yet for the release approval, the deploy signature and the release of production (ADR-4749 section 4, B1, B4 and B5); the hub's routes are open.
+- The executor that writes the platform's approving review on GitHub takes the request of a person's device.
+  A release an agent approved is merged when GitHub's own rules of the target branch are met without that review.
 
 ## Rejected
 

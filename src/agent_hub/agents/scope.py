@@ -116,7 +116,6 @@ PRODUCTION_STEPS: Mapping[tuple[str, str], str] = {
     ("POST", "/v1/me/approval-passkeys/register/finish"): "approval_key_add",
     ("DELETE", "/v1/me/approval-passkeys/{credential_id}"): "approval_key_remove",
     ("POST", "/v1/workgroups/{wg}/deploy-targets"): "deploy_target_add",
-    ("POST", "/v1/deploy-targets/{id}/take-over"): "deploy_target_take_over",
     ("POST", "/v1/deploy-targets/{id}/signatures"): "deploy_sign",
     ("POST", "/v1/workgroups/{wg}/release-approvals"): "release_approve",
 }

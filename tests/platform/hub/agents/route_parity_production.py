@@ -74,7 +74,7 @@ def ssh_signed(stage: Stage, message: str) -> tuple[str, str]:
 def registered(stage: Stage) -> str:
     """The agent's own key registered as its approval key; its credential ID."""
     client = unrecorded(stage)
-    begun = client.post(f"{KEYS}/register/begin", json={})
+    begun = client.post(f"{KEYS}/register/begin", json={"own_key": True})
     assert begun.status_code == 200, begun.text
     done = client.post(f"{KEYS}/register/finish", json=signed(stage, begun.json()["proof"]))
     assert done.status_code == 200, done.text
@@ -93,7 +93,7 @@ def approval_passkey(stage: Stage) -> None:
     """An approval key added and removed: the person's new passkey, the agent's own key."""
     client = stage.actor.browser
     if stage.as_agent:
-        begun = client.post(f"{KEYS}/register/begin", json={}).json()
+        begun = client.post(f"{KEYS}/register/begin", json={"own_key": True}).json()
         made = client.post(f"{KEYS}/register/finish", json=signed(stage, begun["proof"])).json()["credential_id"]
     else:
         key = Person(stage.hub, stage.person.id, stage.person.browser)
@@ -106,10 +106,8 @@ def approval_passkey(stage: Stage) -> None:
 
 @case("writer", session_refused=True)
 def deploy_target(stage: Stage) -> None:
-    """A deploy device registered, and taken over by the one who registered it, which changes nothing."""
-    response, target, _device = Bench(stage.desk).create(stage.actor)
-    assert response.status_code == 200, response.text
-    stage.actor.browser.post(f"/v1/deploy-targets/{target}/take-over", json={})
+    """A deploy device registered."""
+    Bench(stage.desk).create(stage.actor)
 
 
 @case("writer", session_refused=True)

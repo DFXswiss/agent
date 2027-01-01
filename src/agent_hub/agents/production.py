@@ -13,8 +13,7 @@ for all of them:
 - **Bound to the agent.** The row of what the agent made stores the agent's ID and generation (`Bound`).
 - **Ends with the agent.** A bound row counts only while its agent is active with that generation. Every reader asks for
   the agent's row in its own statement (`alive`), so the revocation of the agent ends all of it in its own transaction,
-  on every way an agent is revoked, with no second statement and no further lock. `ended` counts what a revocation ends,
-  for its audit row and its notification.
+  on every way an agent is revoked, with no second statement and no further lock.
 
 The approval key of an agent is its own signing key, marked in its own row (`register_key`, `own_key`); its public form
 is an `ssh-ed25519` line (`key_line`), its fingerprint the one of that line, and its credential ID the SHA-256 of its key
@@ -203,22 +202,3 @@ _KEYS = (
 def keys_of(connection: Connection, person: UUID, limit: int) -> list[tuple[UUID, bytes, datetime]]:
     """The active approval keys of the active agents of `person`, oldest first, at most `limit`."""
     return [(row[0], bytes(row[1]), row[2]) for row in connection.execute(_KEYS, (person, limit)).fetchall()]
-
-
-_ENDED = (
-    "SELECT (SELECT count(*) FROM (SELECT 1 FROM hub.deploy_target t WHERE t.made_by_agent = %(agent)s"
-    " AND t.taken_over_at IS NULL AND t.retired_at IS NULL LIMIT %(most)s) targets),"
-    " (SELECT count(*) FROM (SELECT 1 FROM hub.release_approval p JOIN hub.release_request q ON q.id = p.release_id"
-    " LEFT JOIN hub.merge_request m ON m.id = q.merge_request_id"
-    " WHERE p.agent_id = %(agent)s AND q.state <> 'void' AND m.state IS DISTINCT FROM 'merged' LIMIT %(most)s)"
-    " approvals)"
-)
-ENDED_MOST = 100
-"""The most rows of each kind `ended` counts; one more says that there are more."""
-
-
-def ended(connection: Connection, agent_id: UUID) -> dict[str, int]:
-    """How many deploy devices and how many release approvals without a merge end with the agent `agent_id`, each up to
-    `ENDED_MOST`: the partial indexes `deploy_target_made_by_agent` and `release_approval_agent`."""
-    row = connection.execute(_ENDED, {"agent": agent_id, "most": ENDED_MOST}).fetchone()
-    return {"deploy_targets": int(row[0]) if row else 0, "release_approvals": int(row[1]) if row else 0}
