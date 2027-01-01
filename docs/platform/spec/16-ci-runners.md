@@ -2404,7 +2404,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    It has no time limit and no rule of its own for this, so without a decision it creates nothing and asks again.
    That holds for a later state of the check as well: it goes out only when the hub lets the open creation be sent once more.
    Where the hub does not decide for the device, or GitHub refuses check runs (`403`, `ci.check_run_forbidden`), the hub answers `status`: the report goes out as a commit status (`ci.check_run_as_status`), and the unfinished check run of the name gets the same report.
-   Without that answer the controller changes the form of no report.
+   Without that answer the controller changes the form of no report, and after a `403` it writes no check run of that name on the commit, also after a restart; it asks the hub again.
+   Where the report went out as a commit status meanwhile (`both`, `statuses`), the first poll after the answer writes its check run.
    A check the definition no longer names ends as `neutral`.
    After every poll the controller ends each unfinished run that no followed head and no last word reports, with "no result: this head is no longer checked".
    Where a status of the app stands on the commit already, from before the change of the setting, it is kept up to date beside the check run until the next push.
