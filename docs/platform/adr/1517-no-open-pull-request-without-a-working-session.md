@@ -112,7 +112,7 @@ The amendment of 2026-12-21 of [ADR-1882](1882-review-2-prefers-the-accepted-sec
 - That record is the newest valid Review 2 record of the pull request's author at the head (`hub.core_review`), and it must not block the merge: no defect, or defects with `blocks_merge` false.
 - Review 1 is not read, since such a head needs a new Review 2 whatever Review 1 says.
 - A Review 2 of an earlier head the gate counts over Markdown-only commits, and an `n_a` Review 2 of a Markdown-only pull request, are no ground: the hub keeps no commits or changed files of a pull request (the limits of the ADR-1882 amendment).
-- After the rules of section 2 that leave a pull request alone, the guard orders such a head at once and once per pull request and head, without waiting for `REPEAT_AFTER` after an earlier order of the head.
+- After the rules of section 2 that leave a pull request alone, the guard orders such a head at once and once per pull request, head and responsible task, without waiting for `REPEAT_AFTER` after an earlier order of the head.
 - It orders a `notice` to the newest main session whose turn has ended, unless a notice of the head still waits for that session undelivered.
 - It orders a `start` of a new main session for a closed task or one whose session ended, also after a `gave_up` of the head.
 - The order keeps the model (`hub.core_pull_order.review2_model`), which marks the once, and the notice names it and asks for a new Review 2 of exactly this head with it; the hourly repeats of section 6 name it as well while the head stays so.
@@ -185,7 +185,15 @@ Nobody saw that these wakes changed nothing.
   The next pass retires it (`hub.core_pull_order.retired_at`, audited `pr.unattended` with the step `retired`), so the step that is open then gets a notice of its own.
   The same pass retires the orders of a resting session whose task has a subagent or an operation at work, whose base the hub takes in, or which a person stopped.
   A retired notice woke nobody: it counts neither as a wake nor as told, and for the silence of the device only when it was on offer for ten minutes (`GUARD_AFTER`).
+  A retired `start` always counts as a wake, whether its text was handed or not, since its session ran; what the comment of migration `20270101090000_core_pull_order_retired` says of no wake holds for a notice alone.
   The listing writes nothing, and a device that had fetched the notice a moment before still reports it delivered; then it counts.
+  The runner keeps that open report with the prompt and sends it until the hub took it, listed or not, also after a restart (#5303, [05-runner.md](../spec/05-runner.md)).
+  An older runner forgets it once the order is no longer listed, and goes on working with this hub: the minimum runner version stays.
+  An order is taken back and recorded by the task it was made for (#5303).
+  When another task becomes responsible for the pull request at the same head, the next pass retires the orders nobody took yet of the former one, also while the new one works or the pull request waits for a person, and audits them on the former task.
+  This holds for the pull requests of every author, since otherwise both tasks get the same work.
+  What the guard orders next asks only what the responsible task was given: the starts, the refused rows (section 9) and the model of a new Review 2 (section 7) told to another task do not count for it.
+  `gave_up`, `waits` and `no_task` stay once per head, and so does the lead of the head between guard and supervision (section 5).
   While the stored step is outdated, or the end of the work waits again after a push to the base, an order of that end is only kept back: the same step follows, so a busy base does not replace it each time.
   When it is on offer again, the pass that follows the event or the deadline tells the device with the hint `notice_now`, as every pass does while the notice is on offer and not taken (amendment of 2027-01-01, rule [E-105](../KONZEPT.md#e-105)).
   Before, only a new order sent the hint, so a notice kept back while the device asked waited for the device's own tick of up to two minutes.

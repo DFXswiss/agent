@@ -175,7 +175,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/encoding.py",
-      "sha256": "77fea3e31001bdc03bfb04c9e51be110de62592a769e0530055204492a14bfed",
+      "sha256": "90c696dc8d838092436e7080a6c79c76e1245c7a1011bf4d44b8ab8d02341e90",
       "source": "src/agent_hub/crypto/encoding.py"
     },
     {
@@ -259,7 +259,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/log/entries.py",
-      "sha256": "b20db3d73ac2a9362fded428dcb03ca7ab925c43631022a2a2f2aec6031e344f",
+      "sha256": "8524456effbd714898989bc2c1a71f94babb36b4b211feee4640eb6701cc1342",
       "source": "src/agent_hub/log/entries.py"
     },
     {
@@ -271,7 +271,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/log/platform.py",
-      "sha256": "c9a5c45ad984837d48418a33ec6073ee0ada027beec31842de32965ad63ac616",
+      "sha256": "488f3164f59986dd650f26e0c5e83d367da36a9d87677aaa4e2adce64af70e1f",
       "source": "src/agent_hub/log/platform.py"
     },
     {
@@ -490,8 +490,8 @@
     },
     {
       "copy": "tests/platform/runner/crypto/log/test_platform.py",
-      "copy_sha256": "d7307072c1e5b7f8645c31a9c92070b149ceb32063533e1c36093466ec632723",
-      "sha256": "d0fabf7810d29358a2bb255563627d2ed71d907a6a928c7a81f63ea8c623d29b",
+      "copy_sha256": "867fa58fad4351ca75cc4f4f1239c87d2ea0682186f03a9fdcf7d89a2aef3714",
+      "sha256": "63ffaa0ae369a4140c40152964b0b7a27f6e217a44b6347ef303b2340b139b14",
       "source": "tests/platform/hub/log/test_platform.py"
     },
     {
@@ -604,8 +604,8 @@
     },
     {
       "copy": "tests/platform/runner/crypto/test_primitives.py",
-      "copy_sha256": "b1fa5cb28a3a8e8a6ea97d325e7fd92e38e6e88532d18d26cce6d9657e745732",
-      "sha256": "c3289ee5531a2e101eafe745259e3bdcef2e399886b5052bb26442e4a2de538a",
+      "copy_sha256": "5c4672ad17ff4be5d078ff7bff1df6e56a67650abaa7a5935ad9be557f49a528",
+      "sha256": "f4fc945a0acedb1bbcad9e42c74b9d8e1d69a59119c7aaa8d5d1cc037c557a24",
       "source": "tests/platform/hub/crypto/test_primitives.py"
     },
     {
