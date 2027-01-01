@@ -6,6 +6,7 @@ import asyncio
 import dataclasses
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_runner.crypto.log import vectors as v
@@ -344,6 +345,37 @@ def test_a_failing_consumer_holds_its_scope_and_is_retried(rig: Rig) -> None:
             assert "consumer down" not in env.log()
             assert await inbox.pull_all() == 2
             assert [e.scope_seq for e in recorder.seen if e.kind == "prompt"] == [1, 2]
+
+    asyncio.run(body())
+
+
+def test_what_a_consumer_does_after_the_commit_finds_the_event_committed(rig: Rig) -> None:
+    """`Consumer.committed`: it runs once for each event the consumer took and could open, after the transaction that
+    moved the cursor; a failed one leaves nothing to wake a loop for."""
+
+    async def body() -> None:
+        world, spec = one_org()
+        wg = spec.default_wg
+        world.add_event(wg, 1, prompt(spec, label="p1"))
+        world.add_event(wg, 2, prompt(spec, label="list", body=["not", "an", "object"]))
+        async with rig.env(world) as env:
+            recorder = Recorder(fail=1)
+            seen: list[tuple[int, int]] = []
+
+            def committed(_context: Any, event: VerifiedEvent) -> None:
+                with psycopg.connect(env.pool.conninfo) as conn:
+                    found = conn.execute("SELECT scope_seq FROM runner.inbox_cursor WHERE scope_id = %s", (wg,))
+                    [(cursor,)] = found.fetchall()
+                seen.append((event.scope_seq, int(cursor)))
+
+            await ready(env, recorder)
+            inbox = Inbox(env.context, [dataclasses.replace(recorder.consumer, committed=committed)])
+            env.context.inbox = inbox
+            await inbox.pull_all()
+            assert seen == []  # the consumer failed
+            await inbox.pull_all()
+            assert seen == [(1, 1)]
+            assert await cursors(env) == {wg: 2}
 
     asyncio.run(body())
 

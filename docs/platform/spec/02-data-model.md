@@ -395,6 +395,8 @@ Size limits from `04-crypto.md` E8.
     It serves the search of the job `notifications.wake_steps` for the turns of subagents that ended since its last pass (ADR-4685); built concurrently, hub migration `20261231071100_step_wake_indexes`.
   - Partial index `session_main_rested` (`active_at`, `id`) WHERE `depth` = 0 AND `state` IN ('idle', 'suspended'): the resting main sessions by their newest transition.
     It serves the same search for a main session whose rest its device reported late (ADR-4685); built concurrently, hub migration `20270101031600_session_main_rested`.
+  - Partial index `session_main_vm` (`vm_id`) WHERE `depth` = 0 AND `vm_id` IS NOT NULL: the main sessions of a VM.
+    It serves the read of the tasks a deleted VM may have held open (`agent_hub.tasks.signals`, ADR-4681 section 8); built concurrently, hub migration `20270101222600_session_main_vm`.
   - Partial index `session_overflowed` (`task_id`, `created_at` DESC, `id` DESC) WHERE `state` = `failed` AND `state_reason` = `context_overflow`: a task's sessions that failed for an overflowed context, newest first.
     It serves `overflowed_sessions` of the device state (`agent_hub.contexts.start_failures.OVERFLOWED_OF_SQL`, which names the state and the reason as constants), read from the index alone and never through the task's other sessions (V1, ADR-1191); built concurrently, hub migration `20261223025214_session_overflowed`.
   - The sequence `placement_turn` (writer USAGE, hub migration `20261217120940_placement_turn`): the round of every placement decision, the tie key of equal devices (`agent_hub.scheduler.occupancy.next_turn`); it only grows.

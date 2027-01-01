@@ -13,6 +13,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_runner.contexts import env as context_env
 from agent_runner.contexts import gittree
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors
@@ -25,7 +26,7 @@ from agent_runner.sessions.journal import JournalRecordInvalid
 from ..reconcile.rig import Rig, pid, seal
 from ..sessions.kit import ORG, TASK, WG, WG_OTHER, session_id
 from ..sync.fakehub import CONTRACTS
-from .kit import REQUESTED_AT, OKit, pull, run, setup
+from .kit import REQUESTED_AT, OKit, Rounds, pull, run, setup
 
 REPO = "example-org/example-repo"
 TAG = "q2-ZbJp1y8xN0vT4kLm7Wc3sRf5Hd9Ge6Ua2Yo0PiaQ"
@@ -897,7 +898,12 @@ def test_a_push_on_another_device_saves_the_commits_made_here(
         checked = {"verified": True, "reason": "valid"}
         commits = [{"sha": sha * 40, "verification": checked} for sha in "ac"]
         remote_result(kit_, 1, succeeded(push_result("work", REPO, commits=commits)), task=task)
-        await pull(env)
+        rounds = Rounds(env.pool.conninfo)
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setattr(context_env, "existing", lambda _context: rounds)
+            await pull(env)
+        # the export loop runs once the result is committed, not up to 15 seconds later; it finds what is due by then
+        assert rounds.due == [{sid} if after[1] else set()]
         rows = await env.rows(
             "SELECT t.pushed, c.due_at IS NOT NULL, c.workspace_state FROM runner.context_session c"
             " JOIN runner.git_tree t ON t.session_id = c.session_id AND t.commit_sha = %s",

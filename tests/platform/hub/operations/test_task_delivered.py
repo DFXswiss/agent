@@ -22,6 +22,7 @@ from pydantic import ValidationError
 
 from agent_hub import signals
 from agent_hub.attention import jobs as attention_jobs
+from agent_hub.attention import signals as records
 from agent_hub.attention import store as attention
 from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.contexts import jobs
@@ -36,13 +37,16 @@ from agent_hub.outbox import bodies
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion, delivered, looks, pending
+from agent_hub.tasks import signals as task_signals
 from agent_hub.terminal import routes
 from agent_runner.contexts import rest
 from agent_runner.pings import note, wake
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG
+from tests.platform.hub.failover.test_retired_device import operator, retire
 from tests.platform.hub.measuring.support import prompted
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_task_todos import HEAD, NUMBER, _added, _repo
+from tests.platform.hub.orgs.support import World
 from tests.platform.hub.resting_sessions import unreported
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -1105,9 +1109,52 @@ def test_an_earlier_main_session_that_may_lose_something_keeps_its_task_open(
     assert _record(ops, task)[:2] == ("blocked", reason)
     assert audit_rows(ops.desk, "task.close") == []
     _vm_deleted(ops, first)
-    _restart()  # the end of a VM is no event of the task: the hourly look finds it
+    _restart()  # nobody told this deletion: a hub that just started looks at the task
     assert _pass(ops) == 1
     assert _closed(ops, task)
+
+
+def _ran_elsewhere(ops: Ops, session: str) -> str:
+    """The session ran on the scene's other device, which still has its VM and has not said anything about it."""
+    vm = str(ops.desk.vm(ops.scene.other_device, "running"))
+    ops.desk.execute(
+        "UPDATE hub.session SET device_id = %s, vm_id = %s WHERE id = %s", ops.scene.other_device.id, vm, session
+    )
+    return vm
+
+
+def _deletion_reported(ops: Ops, vm: str) -> None:
+    device = ops.scene.other_device
+    item = ops.outbox.vm(ops.outbox.position(device) + 1, vm, "deleted")
+    [(_seq, status, error)] = ops.outbox.statuses(item, device=device)
+    assert status == "ok", error
+
+
+@pytest.mark.parametrize("retired", [False, True])
+def test_the_deletion_of_an_earlier_sessions_vm_closes_the_task_in_the_next_pass(
+    ops: Ops, owner: psycopg.Connection[Any], world: World, caplog: pytest.LogCaptureFixture, *, retired: bool
+) -> None:
+    """Red before: the report of the device and the retirement name no task, so the task stayed blocked for up to an
+    hour, and the hourly look called it a lost event."""
+    unreported(owner)
+    task, first, newest = _followed(ops, lambda _ops, _session: None)
+    vm = _ran_elsewhere(ops, first)
+    _turn(ops, newest)
+    assert reported(ops, newest) == "ok"
+    _wait(ops)
+    _unwatched(ops, task)
+    assert (_pass(ops), _record(ops, task)[:2]) == (0, ("blocked", "files_unknown"))
+    user = operator(world, ops.outbox.fleet, ops.desk) if retired else None
+    ops.desk.offline(ops.scene.other_device)
+    with prompted(ops.hub.app.state.hub):
+        if user is None:
+            _deletion_reported(ops, vm)
+        else:
+            assert retire(user, ops.scene.other_device)["changed"] is True
+    assert _record(ops, task)[0] != "blocked"
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    assert not [line for line in caplog.messages if "its event was lost" in line]
 
 
 def test_the_newest_session_needs_its_proof_although_its_vm_is_deleted(
@@ -1145,6 +1192,26 @@ def test_the_agents_own_report_does_not_speak_for_an_earlier_session(ops: Ops, o
     attention_jobs.recheck(ops.hub.app.state.hub)
     assert _state(ops, task)[0] == "idle"
     assert reported(ops, first) == "ok"  # its files are saved
+    attention_jobs.recheck(ops.hub.app.state.hub)
+    assert _state(ops, task) == ("closed", "completed", "agent")
+
+
+def test_the_agents_own_report_is_booked_once_the_earlier_sessions_vm_is_deleted(
+    ops: Ops, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: the booking waited for the next pass that looks at every report."""
+    unreported(owner)
+    task, first, newest = _followed(ops, lambda _ops, _session: None)
+    vm = _ran_elsewhere(ops, first)
+    _turn(ops, newest, report=True)
+    assert reported(ops, newest) == "ok"
+    attention_jobs.recheck(ops.hub.app.state.hub)
+    assert _state(ops, task)[0] == "idle"
+    woken: list[str] = []
+    monkeypatch.setattr(task_signals, "wake", woken.append)
+    with prompted(ops.hub.app.state.hub):
+        _deletion_reported(ops, vm)
+    assert woken == [records.RECHECK]
     attention_jobs.recheck(ops.hub.app.state.hub)
     assert _state(ops, task) == ("closed", "completed", "agent")
 

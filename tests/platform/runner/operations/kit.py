@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_runner.crypto.encoding import b64u_decode, parse_json
@@ -42,6 +43,22 @@ from ..sessions.kit import ORG, OWNER, TASK, WG, FakeGuest, Kit, kit, session_id
 MODEL = "deepseek/deepseek-v4.1-flash-1017"
 REQUESTED_AT = "2026-11-21T12:00:01.000Z"
 Json = dict[str, Any]
+
+
+class Rounds:
+    """The rounds of the contexts area (`contexts.env.ContextEnv`) for a test that sets them as `contexts.env.existing`.
+    Each `wake` of the export loop keeps the sessions another connection then finds due: none before the commit."""
+
+    def __init__(self, dsn: str) -> None:
+        self.dsn = dsn
+        self.involved = asyncio.Event()
+        self.wake = self
+        self.due: list[set[str]] = []
+
+    def set(self) -> None:
+        with psycopg.connect(self.dsn) as conn:
+            found = conn.execute("SELECT session_id FROM runner.context_session WHERE due_at IS NOT NULL").fetchall()
+        self.due.append({str(row[0]) for row in found})
 
 
 @dataclass

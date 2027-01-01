@@ -100,8 +100,9 @@ The job `supervision.todos` wakes the main session of a resting task that has op
 Both jobs run every minute, and each reads its candidates with one statement over the tasks that are not closed, by a partial index.
 
 - A pass looks at a task only during five minutes after something of it changed or its waiting time passed: its state, its attention record, a to-do, or the bound of an undelivered wake.
-- An event elsewhere that may have finished a resting task names it and begins the pass at once (`agent_hub.tasks.looks`, `agent_hub.tasks.signals`): a final decision of the early-stop check, the end of a pull request the task took part in, the return of its device, the report of its rest (section 8) and a change of its working mode.
+- An event elsewhere that may have finished a resting task names it and begins the pass at once (`agent_hub.tasks.looks`, `agent_hub.tasks.signals`): a final decision of the early-stop check, the end of a pull request the task took part in, the return of its device, the report of its rest (section 8), the deletion of the VM of one of its main sessions and a change of its working mode.
   An event names a task only; the pass decides from the rows as they are.
+  The deletion counts whether the device reports it or the retirement of the device records it, and it also begins the job that books the agent's own report if that waited for it.
   A task without an open to-do is named once it rested 15 minutes, because no close is due before; one with an open to-do is named at any time, because its wake is due two minutes after the end of the turn.
 - Otherwise it looks at the task once an hour, in the minute its ID names, as the safety net for a lost event and for a hub that did not run.
   What that look alone finds is logged as an error, because the event that should have shown it was lost ([E-105](../KONZEPT.md#e-105)).
@@ -229,6 +230,7 @@ The first of these that holds keeps the task open and is the reason of its recor
   Its signed result names the pushed commit and the task's commits below it, at most 100, and every device of the workgroup receives that result.
   A device that made one of them takes the result as the proof and asks GitHub nothing; a result of another workgroup proves nothing.
 - The device then asks each resting session whose commit was saved again, and the pushing session too, whose turn may have ended before its push.
+  It asks as soon as the push is stored, not at its next poll.
   An export that is under way at the push may have read the commits before it, so its answer does not count and the session is asked once more.
   A session that ended and whose VM does not run is not asked: it is `files_unknown` until the VM runs again or is deleted.
 - A commit the push did not name stays unsaved, which keeps a task open and loses nothing.
@@ -266,7 +268,7 @@ These four reasons, `result_unread` (section 2) and `end_unchecked` (section 7) 
 
 The words are those the rules return (`agent_hub.tasks.delivered.held`, `agent_hub.tasks.completion.waits`, `pending`); a rule that finds none of them closes the task.
 "No limit" says that no time ends the reason: the task stays open, visible in the overview, until what the third column names happens.
-For every row a person can close the task at once, and the close by the hub follows within about a minute after the reason ended (after an urgency hold or the deletion of an earlier session's VM, which are no events, within an hour).
+For every row a person can close the task at once, and the close by the hub follows within about a minute after the reason ended (after an urgency hold, whose end is no event, within an hour).
 
 | What keeps it open | Holds | Who ends it, and after what time |
 |---|---|---|

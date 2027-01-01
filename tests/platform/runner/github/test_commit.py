@@ -24,6 +24,7 @@ import pytest
 
 from agent_guest.schema import SchemaSet
 from agent_runner import bulkio
+from agent_runner.contexts import env as context_env
 from agent_runner.contexts import gittree
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import client as github_client
@@ -35,6 +36,7 @@ from agent_runner.operations.extensions import CheckFailed, OperationContext, Op
 from agent_runner.operations.pipeline import ATTRIBUTE as PIPELINE_ATTRIBUTE
 from agent_runner.sessions import records as session_records
 
+from ..operations.kit import Rounds
 from ..sync.fakehub import CONTRACTS
 from .conftest import REPO, GitHub
 from .run10_kit import R10, MockDouble, NoGit, known_user, no_git, no_pushes, refused, run10, world, writes
@@ -146,6 +148,17 @@ async def rests_unsaved(r: R10, sid: str) -> None:
         )
 
 
+async def pushed_and_told(r: R10, sid: str, sha: str, rests: str) -> None:
+    """The push wakes the export loop for the session at rest, only once the loop can see that it is due. Red before:
+    the loop slept until its next poll, up to 15 seconds later."""
+    rounds = Rounds(r.ok.env.pool.conninfo)
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(context_env, "existing", lambda _context: rounds)
+        await pushed(r, sid, "work", sha)
+    assert rounds.due
+    assert all(rests in due for due in rounds.due)
+
+
 async def asked_again(r: R10, sid: str, commit_sha: str) -> None:
     """The session's commit is saved, and its rest is due for a new answer."""
     async with r.ok.env.pool.connection() as conn:
@@ -172,7 +185,7 @@ def test_a_push_by_the_next_session_asks_the_one_that_made_the_commit_again(
         assert made.result is not None, made.answer
         pusher = first if itself else await r.session(2)
         await rests_unsaved(r, first)
-        await pushed(r, pusher, "work", made.result["commit_sha"])
+        await pushed_and_told(r, pusher, made.result["commit_sha"], first)
         await asked_again(r, first, made.result["commit_sha"])
 
     run10(store_dsn, github, tmp_path, body)
@@ -199,7 +212,7 @@ def test_a_push_of_a_commit_made_on_an_unpushed_one_saves_both(
         (r.guest.work(newest) / "repos" / "octo-org" / "hello" / README).write_text("changed again\n")
         above = await committed(r, newest, "work", below)
         await rests_unsaved(r, first)
-        await pushed(r, newest, "work", above)
+        await pushed_and_told(r, newest, above, first)
         await asked_again(r, first, below)
 
     run10(store_dsn, github, tmp_path, body)
