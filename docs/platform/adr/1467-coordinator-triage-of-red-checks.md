@@ -60,6 +60,7 @@ Amended on 2026-12-31 (#4696): that start covers a proven failure of a runner or
 
 - Proof is GitHub's own word on every red check run of the head: the conclusion `startup_failure`, or an annotation that the runner was lost, never came or was shut down, or that a job was stopped with no word of who cancelled it (`coordinator.checks.ended_outside`, the kept fact `runner`).
 - A step that ended by itself, a cancellation by a person or by a newer run, and annotations that do not read or fill the page read are no proof: the head gets `fix_checks` as before.
+  A cancellation counts also when the same run names its time limit or a lost runner.
 - DFXswiss/backend gets no such start: its CI controller already repeats a check that an infrastructure error ended (`capacity.ci_retry`), and the platform's CI start takes only heads whose checks never began or stopped (`cistart.jobs`).
 - For every other red check the change did not cause, the job names a way that ends: the failed SHA, the cause and its proof in the pull request's text, then one new head per cause by a merge of the base or one empty commit (`texts.OUTSIDE_STEP`).
   The job looks for the cause in the text before it writes, and a SHA named there stays: a later one in its place would allow a further head each time.
@@ -81,6 +82,7 @@ The rules below for automatic retries still apply to other repositories.
 - While the attempts the job named are still the red ones, it waits up to `RERUN_WAIT` (15 minutes) after the job's delivery; then, or when the re-run failed again (a higher attempt), it gives `fix_checks` as before.
 - The rules of ADR-692 hold: a run still going is never re-run, a run at its third attempt is left failed, and a run held for Review 1 (`gate`) or a stale run is never re-run - a stale run would fail again in its first step, since a re-run keeps the event and its inputs.
   The hub's own `ci_rerun` therefore takes only the runs `rerun` names, never another red run beside them.
+  Of these it takes only those at their first attempt, by `rerun` and by the webhook mirror alike (#4916).
 
 ### 3. Who carries out the re-run, and the gap
 

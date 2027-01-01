@@ -6,9 +6,9 @@ All changes are additive (ADR-027 section 3).
 ## Task row
 - `task_state` has two new values: `pending` (nothing of the task works now and it goes on by itself) and `unknown` (the hub cannot see whether it works: its device does not answer, or the runner of a test does not report whether the test runs).
 - `working` now holds only while the hub knows that a part of the task works: a session in a turn, an operation a machine carries out, or a subagent in a turn.
-- New optional field `waits` of the `task_row`: every part of the task that waits or is unknown, the oldest first, at most 20, also while another part works.
+- New optional field `waits` of the `task_row`: every part of the task that waits or is unknown, the oldest first, at most 20 with the oldest of every cause among them, also while another part works.
   An entry is `{cause, since, until, session_id, operation_id}` (`objects.json#/$defs/task_wait`, `common.json#/$defs/wait_cause`).
-- `state_reason` of `pending` and `unknown` is the cause of the oldest wait (`common.json#/$defs/wait_cause`).
+- `state_reason` of `pending` and `unknown` is the cause of the oldest wait (`common.json#/$defs/wait_cause`); `model_retry` is named only when nothing else waits.
 - `state_at` of `pending` and `unknown` is the beginning of the oldest wait, not the time the hub noticed it.
 
 ## Session rows
@@ -23,7 +23,7 @@ All changes are additive (ADR-027 section 3).
 ## Attention
 - New category `pending` with the causes of a wait as its reasons, and new category `unknown` with the reasons `device_silent` and `test_unreported`.
 - The reasons `queued`, `starting` and `github_wait` leave the category `working` and stand in `pending`.
-  `model_retry` stays in `blocked`, where [ADR-4686](ADR-4686.md) put it; the task of such a record keeps the state `idle` with the class of its stop as its reason, and lists the wait in `waits` with the cause `model_retry`.
+  `model_retry` stays in `blocked`, where [ADR-4686](ADR-4686.md) put it; the task of such a record is `pending` with the reason `model_retry`, and `idle` with the class of its stop once nothing continues the turn.
 - `model_refused` moves from `blocked` to `needs_decision`: nothing goes on by itself, so a person decides.
 - New reason `confirmation` of `needs_decision`: a `mail.send` or `telegram.send` waits until a person confirms it.
   `ref_kind` is `user`, and `ref_id` and `waits_for` name that person, who need not own the task.

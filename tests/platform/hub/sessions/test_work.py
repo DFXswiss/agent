@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import pytest
 
+from agent_hub.db import migrate
 from agent_hub.operations.types import OPERATION_TYPES
 from agent_hub.sessions import derive, work
 from agent_hub.sessions.work import Parts, Wait
@@ -352,6 +354,30 @@ def test_the_stored_waits_are_the_oldest_ones_and_match_the_contract() -> None:
     contract = json.loads((CONTRACTS / "api" / "objects.json").read_text(encoding="utf-8"))["$defs"]
     assert set(found[0]) == set(contract["task_wait"]["required"])
     assert contract["task_row"]["properties"]["waits"]["maxItems"] == work.WAITS_MAX
+
+
+def test_the_stored_waits_keep_the_oldest_of_every_cause() -> None:
+    """A confirmation and an unknown part behind more waits than the list holds stay named (ADR-4759)."""
+    rows = []
+    for number in range(work.WAITS_MAX + 5):
+        row = _operation("mail.find")
+        row[0], row[4] = str(UUID(int=100 + number)), _iso(CREATED + timedelta(seconds=number))
+        rows.append(row)
+    unreported = _operation("test.run")
+    unreported[4] = _iso(CREATED + timedelta(minutes=5))
+    held = _operation("mail.send", held=(CREATED + timedelta(minutes=6), LATER))
+    found = work.stored(work.parts(None, [*rows, unreported, held], NOW))
+    assert len(found) == work.WAITS_MAX
+    assert [wait["cause"] for wait in found[-2:]] == ["test_unreported", "confirmation"]
+    assert [wait["since"] for wait in found] == sorted(wait["since"] for wait in found)
+    assert len(work.CAUSES) + len(work.UNKNOWNS) <= work.WAITS_MAX
+
+
+def test_the_index_of_the_unsettled_sessions_names_what_the_parts_are_read_by() -> None:
+    """The planner takes a partial index only for the very condition it was built with."""
+    assert work.MORE_THAN_RESTS_SQL in work.parts_sql("%(task)s").replace("s.", "")
+    (path,) = (Path(migrate.__file__).parent / "migrations").glob("*_session_unsettled.sql")
+    assert f"ON hub.session (task_id)\n  WHERE {work.UNSETTLED_SQL};" in path.read_text(encoding="utf-8")
 
 
 def test_the_machine_types_are_read_as_work_by_the_statement_of_the_record() -> None:

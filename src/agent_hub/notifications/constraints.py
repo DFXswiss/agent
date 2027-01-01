@@ -2,17 +2,18 @@
 merge constraints of the workgroup's newest settings event.
 
 Such a workgroup's merges all wait (`constraints_unjudged`) or are refused (`merge_criteria`) until a person publishes
-the constraints or saves the settings again, so every admin of the organization is told, at most once per workgroup and
-settings event, whatever its causes. The row is content-free like every notification: `wg_id` names the workgroup and
-`ref` = `<cause>:<scope_seq of the settings event>` (`reference`) the cause, `stale` or `disputed` (`TOLD`). A
-workgroup without settings event and publication (`unpublished`) alarms nobody: nothing was lost, and every merge that
-waits for it says so.
+the constraints or saves the settings again, so every admin of the organization is told, at most once per workgroup,
+settings event and cause: a dispute needs another repair than the stale event before it. The row is content-free like
+every notification: `wg_id` names the workgroup and `ref` = `<cause>:<scope_seq of the settings event>` (`reference`)
+the cause, `stale` or `disputed` (`TOLD`). A workgroup without settings event and publication (`unpublished`) alarms
+nobody: nothing was lost, and every merge that waits for it says so.
 
 Two ways lead here:
 
 - **At once** (`told_now`, called by `PUT /v1/workgroups/{wg}/merge-constraints` after its transaction): a publication
   was refused because its sender wrote the newest settings event neither themselves nor through their connected agent
-  (`not_settings_author`), or publications of one event differ and the constraints are disputed. A publication for an
+  (`not_settings_author`), also an agent's event that names no digest of its constraints, or its constraints are not
+  those the event names or publications of one event differ (`constraints_mismatch`). A publication for an
   event that is not the newest (`settings_stale`) alarms nobody: the save that overtook it publishes its own.
 - **By the hub's own pass** (`overdue`, called by `automerge.hubdecide.sweep`): the save whose publication never came,
   whether a merge waits for it or not, and what the first way lost to a restart. Every normal save is `stale` for the
@@ -22,8 +23,10 @@ Two ways lead here:
 Both only queue the work on the notification worker (`agent_hub.notifications.signals.queue`), which locks the stored
 state and reads it again in a transaction of its own (`rule`): constraints repaired meanwhile alarm nobody, an outcome
 the caller rolls back tells nothing untrue, and `told_seq`, written with the notifications, lets no second pass and no
-other process tell the same event again. A notification already written stays when the constraints are current again,
-like every other one: the notifications have no state "resolved".
+other process tell the same cause again. The trigger that stores a dispute clears `told_seq` in the same transaction
+(migration `20270101124100_merge_constraints_dispute_told`), and an event once disputed stays so, so its dispute is told
+once as well. A notification already written stays when the constraints are current again, like every other one: the
+notifications have no state "resolved".
 """
 
 from __future__ import annotations
@@ -56,7 +59,7 @@ _UNTOLD = (
     "SELECT wg_id FROM hub.wg_merge_constraints_state WHERE state <> 'current' AND told_seq IS DISTINCT FROM newest_seq"
     " AND since < %s ORDER BY since LIMIT %s"
 )
-"""The workgroups whose admins were not told of the newest settings event: the partial index
+"""The workgroups whose admins were not told of the newest settings event's present state: the partial index
 `wg_merge_constraints_state_untold`, which holds only them."""
 _STATE = "SELECT state, newest_seq, told_seq FROM hub.wg_merge_constraints_state WHERE wg_id = %s FOR UPDATE"
 _TOLD = "UPDATE hub.wg_merge_constraints_state SET told_seq = %s WHERE wg_id = %s"
@@ -74,7 +77,7 @@ def reference(cause: str, scope_seq: int) -> str:
 
 def rule(connection: Connection, wg: UUID, now: datetime) -> list[Notification]:
     """`workgroup.merge_constraints` to the admins of the workgroup's organization by what the hub keeps now, unless
-    they were told of the newest settings event already (module docstring)."""
+    they were told of this state of the newest settings event already (module docstring)."""
     from agent_hub.notifications.rules import _write  # noqa: PLC0415 - `rules` reaches this module through its imports
 
     found = connection.execute(_STATE, (wg,)).fetchone()

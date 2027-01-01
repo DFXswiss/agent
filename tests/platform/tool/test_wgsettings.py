@@ -13,7 +13,7 @@ import pytest
 
 from agent_platform import eventio, wgsettings
 from agent_platform.account import Account
-from agent_platform.errors import PlatformError
+from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto.encoding import body_json, format_time, parse_time
 from agent_runner.crypto.event import new_header, seal_event
 from agent_runner.crypto.ids import uuid7
@@ -22,6 +22,7 @@ from agent_runner.sync.http import TIME_WINDOW_S
 
 from .conftest import Tool
 from .fakes.merge_constraints import kept_constraints
+from .fakes.merge_constraints import newest as newest_event
 from .hubfake import HubFake, User, now_ms_text
 from .seeding import default_wg, private_org, reader
 
@@ -378,6 +379,65 @@ def test_fixed_tasks_of_repositories(tool: Tool, hub: HubFake, account: User) ->
     ]
     for bad in bads:
         assert wgsettings.check_body({**wgsettings.DEFAULTS, "fixed_tasks": bad}) is None, bad
+
+
+def test_a_settings_event_names_the_digest_of_its_merge_constraints(tool: Tool, hub: HubFake, account: User) -> None:
+    """Every settings event this tool writes names the digest of its merge constraints in its signed header field
+    `ref`, in the form of the publication; the hub's and the web client's tests hold the same two digests. Red without
+    it: the header's `ref` is empty, and the hub sets nothing for an event a connected agent signed."""
+    none = "mc1:deb6065397e7c59616ac33c47ccc317306d2e42b2816c1fdaf3929745c52276b"
+    strict = "mc1:f7fc62578af52012121bbdb733faee5c2e9db03a6c40252aafb38b6a73a6b4cd"
+    assert wgsettings.constraints_ref(wgsettings.DEFAULTS) == none
+    assert wgsettings.constraints_ref({**wgsettings.DEFAULTS, "merge_criteria": {}, "separate_duties": False}) == none
+    settings = {
+        **wgsettings.DEFAULTS,
+        "protected_branches": ["main", "release/*"],
+        "merge_criteria": {"passed_verdicts": 1, "checks_green": True, "github_approvals": 2},
+        "separate_duties": True,
+    }
+    assert wgsettings.constraints_ref(settings) == strict
+    assert wgsettings.constraints_ref({**settings, "protected_branches": ["release/*", "main"]}) != strict
+    wg = default_wg(hub, account)
+    code, saved = tool.run(
+        "wg",
+        "settings",
+        "--wg",
+        wg,
+        "--protected-branch",
+        "main",
+        "--protected-branch",
+        "release/*",
+        "--merge-verdicts",
+        "1",
+        "--merge-checks-green",
+        "true",
+        "--merge-approvals",
+        "2",
+        "--separate-duties",
+        "true",
+    )
+    assert code == 0, saved
+    header = hub.events[wg][-1]["event"]["header"]
+    assert (header["kind"], header["ref"]) == (wgsettings.KIND, strict)
+    assert wgsettings.constraints_ref(saved["settings"]) == strict
+
+
+def test_a_save_the_hub_does_not_take_for_its_form_names_the_update(tool: Tool, hub: HubFake, account: User) -> None:
+    """The hub refuses a settings event for its form (`409 client_outdated`): the command fails, says that nothing was
+    stored and that a newer `agent-platform` saves it, and publishes nothing."""
+    wg = default_wg(hub, account)
+    hub.hooks[("POST", "/v1/events")] = lambda body, request: (409, {"error": "client_outdated"})
+    code, failed = tool.run("wg", "settings", "--wg", wg, "--merge-approvals", "1")
+    assert code != 0
+    assert (failed["error"], failed["hub_error"], failed["reason"]) == (
+        "hub_refused",
+        "client_outdated",
+        wgsettings.TOOL_OUTDATED,
+    )
+    assert failed["next"] == NEXT_FOR_REASON[("hub_refused", wgsettings.TOOL_OUTDATED)]
+    assert "Update `agent-platform`" in failed["next"]
+    assert sent_constraints(hub, wg) == []
+    assert settings_events(hub, wg) == []
 
 
 def test_a_save_publishes_the_merge_constraints_to_the_hub(tool: Tool, hub: HubFake, account: User) -> None:
@@ -848,3 +908,126 @@ def test_a_publication_counts_only_with_the_answer_that_confirms_it(
     assert (failed["cause"], failed["stored"]) == ("response_invalid", True)
     assert failed["seq"] == settings_events(hub, listed)[-1]["scope_seq"]
     assert PUBLISH in failed["next"]
+
+
+# ------------------------------------------------------------ the kept constraints are those of the saved settings
+
+
+def kept_row(hub: HubFake, wg: str, **values: Any) -> dict[str, Any]:
+    """The constraints the hub keeps for the newest settings event of `wg`, published by somebody else: every default
+    written out unless `values` say otherwise."""
+    seq, event = newest_event(hub, wg)
+    published = {"published_kind": "user", "published_by": uuid7(), "published_at": now_ms_text()}
+    row = {**wgsettings.constraints_body({}, seq, event), **values, **published, "disputed": False}
+    kept_constraints(hub).rows[wg] = row
+    return row
+
+
+@pytest.mark.parametrize("unset", [{}, {"merge_criteria": None, "separate_duties": None}], ids=["absent", "null"])
+def test_settings_that_name_no_criterion_equal_the_kept_defaults(
+    tool: Tool, hub: HubFake, account: User, unset: dict[str, Any]
+) -> None:
+    """Saved settings without merge criteria and without the separation of duties, and kept constraints with every
+    default written out, are the same: reading them publishes nothing and disputes nothing, and the state stays
+    `current`. Settings that hold nulls there do not fit the contract and are not compared at all."""
+    wg = default_wg(hub, account)
+    own_event(hub, account, wg, {**wgsettings.DEFAULTS, **unset})
+    row = kept_row(hub, wg)
+    assert row["merge_criteria"] == {
+        "passed_verdicts": 0,
+        "verdict_profile": "review",
+        "checks_green": False,
+        "github_approvals": 0,
+    }
+    assert (row["separate_duties"], row["protected_branches"]) == (False, [])
+    code, shown = tool.run("wg", "settings", "--wg", wg)
+    assert (code, shown["status"]) == (0, "invalid" if unset else "set"), shown
+    assert shown["merge_constraints"] == {"state": "current", "scope_seq": 1, "newest_seq": 1}
+    code, unchanged = tool.run("repos", "disallow", "--wg", wg, "--repo", "acme/none")
+    assert (code, unchanged["changed"], unchanged["merge_constraints"]["state"]) == (0, False, "current"), unchanged
+    assert (sent_constraints(hub, wg), row["disputed"], len(settings_events(hub, wg))) == ([], False, 1)
+
+
+def test_kept_constraints_other_than_the_saved_ones_are_contested(tool: Tool, hub: HubFake, account: User) -> None:
+    """Whoever reads the settings with write access compares what the hub keeps for that settings event with them, the
+    patterns in their order: on a difference the constraints of the saved settings are published, which the hub answers
+    with the dispute, and no command reports `current` until the settings are saved again."""
+    wg = default_wg(hub, account)
+    code, saved = tool.run(
+        "wg", "settings", "--wg", wg, "--protected-branch", "main", "--protected-branch", "release/*"
+    )
+    assert code == 0, saved
+    own = wgsettings.constraints_body(saved["settings"], saved["seq"], saved["event_id"])
+    assert tool.run("wg", "settings", "--wg", wg)[1]["merge_constraints"]["state"] == "current"
+    assert sent_constraints(hub, wg) == [own]  # the save's own publication: the read of equal ones sends none
+    row = kept_constraints(hub).rows[wg]
+    row["protected_branches"] = ["release/*", "main"]
+    found = tool.run("wg", "settings", "--wg", wg)[1]["merge_constraints"]
+    assert (found["state"], found["scope_seq"], found["newest_seq"]) == ("disputed", saved["seq"], saved["seq"])
+    assert SAVE_AGAIN in found["next"]
+    assert (sent_constraints(hub, wg), row["disputed"]) == ([own, own], True)
+    code, failed = tool.run("repos", "disallow", "--wg", wg, "--repo", "acme/none")
+    assert (code, failed["reason"], failed["changed"]) == (1, "constraints_mismatch", False)
+    # the next save ends the dispute; a change of nothing finds a difference as well
+    assert tool.run("wg", "settings", "--wg", wg, "--merge-checks-green", "true")[0] == 0
+    kept_constraints(hub).rows[wg]["merge_criteria"] = own["merge_criteria"]  # without the green checks
+    code, failed = tool.run("repos", "disallow", "--wg", wg, "--repo", "acme/none")
+    assert (code, failed["error"], failed["reason"]) == (1, "constraints_unpublished", "constraints_mismatch"), failed
+    assert kept_constraints(hub).rows[wg]["disputed"] is True
+    assert tool.run("wg", "settings", "--wg", wg, "--pr-draft-default", "true")[0] == 0
+    code, unchanged = tool.run("repos", "disallow", "--wg", wg, "--repo", "acme/none")
+    assert (code, unchanged["merge_constraints"]["state"]) == (0, "current"), unchanged
+
+
+def test_a_difference_that_is_not_contested_is_never_shown_as_current(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+) -> None:
+    """A reader publishes nothing, and a publication the hub refuses for another reason disputes nothing: the read
+    names the difference instead of `current`, and a change of nothing fails."""
+    other, _bob, _org, wg = reader(tool, hub, tmp_path)
+    assert tool.run("wg", "settings", "--wg", wg, "--merge-checks-green", "true")[0] == 0
+    row = kept_constraints(hub).rows[wg]
+    row["separate_duties"] = True
+    sent = len(sent_constraints(hub, wg))
+    found = other.run("wg", "settings", "--wg", wg)[1]["merge_constraints"]
+    assert (found["state"], found["reason"], found["cause"]) == (None, "constraints_differ", "no_write_access")
+    assert (len(sent_constraints(hub, wg)), row["disputed"]) == (sent, False)
+    refuse(hub, wg, conflict("not_settings_author"))
+    code, shown = tool.run("wg", "settings", "--wg", wg)
+    found = shown["merge_constraints"]
+    assert (found["state"], found["reason"], found["cause"]) == (None, "constraints_differ", "not_settings_author")
+    named = [(item["step"], item["reason"]) for item in shown["refused"]]
+    assert (code, shown["error"]) == (1, "partly_refused")
+    assert named == [("contest_merge_constraints", "not_settings_author")]
+    code, failed = tool.run("repos", "disallow", "--wg", wg, "--repo", "acme/none")
+    assert (code, failed["error"], failed["reason"]) == (1, "constraints_unpublished", "constraints_differ"), failed
+    assert (failed["cause"], failed["changed"], failed["stored"]) == ("not_settings_author", False, True)
+    assert SAVE_AGAIN in failed["next"]
+
+
+def test_settings_this_user_cannot_read_are_never_compared(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without the key of the settings event there is nothing to compare: the defaults this user sees instead are
+    never published, whatever the hub keeps and whichever event it names."""
+    wg = default_wg(hub, account)
+    hidden = own_event(hub, account, wg, {**wgsettings.DEFAULTS, "protected_branches": ["main"]})
+    row = kept_row(hub, wg, protected_branches=["main"], separate_duties=True)
+    real = eventio.open_all
+
+    def without_key(*args: Any, **kwargs: Any) -> tuple[list[dict[str, Any]], int]:
+        events, skipped = real(*args, **kwargs)
+        locked = [{**{k: v for k, v in e.items() if k != "body"}, "locked": True} for e in events if e["id"] == hidden]
+        return [e for e in events if e["id"] != hidden] + locked, skipped
+
+    monkeypatch.setattr(wgsettings, "open_all", without_key)
+    shown = tool.run("wg", "settings", "--wg", wg)[1]
+    assert (shown["status"], shown["seq"], shown["merge_constraints"]["state"]) == ("none", 0, "current"), shown
+    # also when the hub names no settings event and keeps other constraints than the defaults
+    kept = {**wgsettings.constraints_body({"separate_duties": True}, 0, None), "current": True, "disputed": False}
+    hub.hooks[("GET", constraints_path(wg))] = lambda body, request: (
+        200,
+        {"constraints": kept, "newest_seq": 0, "state": "current"},
+    )
+    assert tool.run("wg", "settings", "--wg", wg)[1]["merge_constraints"]["state"] == "current"
+    assert (sent_constraints(hub, wg), row["disputed"]) == ([], False)

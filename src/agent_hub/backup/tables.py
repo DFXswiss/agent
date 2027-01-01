@@ -1026,6 +1026,22 @@ EXCLUDED: Mapping[str, str] = {
         " 20261231092500_pull_person_figures), derived: the restored hub's job coordinator.next_steps counts them"
         " again within seconds"
     ),
+    "pull_life": (
+        "when each pull request of the counted repositories was open (migration 20261231104300_pull_course), derived"
+        " from GitHub and the exported pull requests: the restored hub's jobs pulls.lives and pulls.course fill it"
+        " again"
+    ),
+    "pull_life_repo": (
+        "when GitHub was last asked for these times (migration 20261231104300_pull_course): a restored hub asks again"
+    ),
+    "pull_course": (
+        "which repositories the chart of open pull requests counts (migration 20261231104300_pull_course), derived: the"
+        " restored hub's job pulls.course counts it again"
+    ),
+    "pull_course_line": (
+        "the lines of that chart (migration 20261231104300_pull_course), derived: the restored hub's job pulls.course"
+        " counts them again"
+    ),
     "core_pull_open_slot": (
         "the slots of the chart of open pull requests (migration 20261229140500_pull_figures), derived: the restored"
         " hub's job pulls.open_history settles them again from the restored snapshots"

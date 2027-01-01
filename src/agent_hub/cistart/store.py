@@ -77,7 +77,8 @@ controller, or the runner before it, takes none, and they expire.
 is judged by the row its task keeps (`hub.pull_record_pull`, `PULL_OUTSIDE`, `KEPT`): its state, its head and the Review
 1 record that decides for the head. Its checks are charged to the workgroup whose session created the pull request
 (`agent_runner.ci.links`), which the hub knows from the creating device's link; without such a link the hub does not
-know it, and the start is taken in the workgroup of the row's task. Every start there names its workgroup to the device,
+know it, and the start is taken in the workgroup of the row's task, or in the one an admin of the organization names
+(`_borne`). Every start there names its workgroup to the device,
 and the controller refuses one that does not bear the checks. An ordinary one and a rerun stand in a list of
 their own (`poll_only`), never in `starts` or `reruns`: a controller from before it would start the checks without that
 comparison, so it gets no such start, which expires.
@@ -406,6 +407,9 @@ class Pull:
     rows_only: bool = False
     """Whether the whole change of the head is result rows of test runs, which owe no Review 1 (`result_rows.KEPT`);
     always false outside the core repositories."""
+    creator_known: bool = True
+    """False only outside the core repositories while no device named the session that created the pull request: `wg`
+    is then the workgroup of the row's task, which the hub only takes for the one that bears the checks (`_borne`)."""
 
 
 @dataclass(frozen=True)
@@ -475,6 +479,7 @@ def pull(
         review1_held=clean is True,
         led=True,
         wg=bearers[0],
+        creator_known=bool(creators),
     )
 
 
@@ -637,6 +642,20 @@ def _not_here(
     return "other_workgroup", _readable(connection, user, org, found.wg)
 
 
+def _borne(connection: Connection, user: UUID, org: UUID, found: Pull, *, rerun: bool, session: bool) -> bool:
+    """Whether a start of the pull request may be given in the workgroup the caller named. That is the one that bears
+    its checks as far as the hub knows it (`Pull.linked`), and any for the rerun of a release no task leads, which the
+    controller compares with the one that bears the head's run. Outside the core repositories the hub knows the bearer
+    only from a device's word of the creating session. Without one the row's task is its guess, and where the controller
+    charges another workgroup neither a start there nor one in the guessed workgroup would ever run: an admin of the
+    organization then names the workgroup, and the controller compares it as every start there (ADR-4463 point 2). The
+    right is asked for itself, since `by_admin` is false for an admin who also writes in the workgroup. Never for the
+    operation of a session (`session`), which has its task's workgroup alone."""
+    if found.linked or (rerun and found.release and not found.led):
+        return True
+    return not (session or found.creator_known) and rights.can(connection, user, rights.ORG_ADMIN, org_id=org)
+
+
 def create(
     connection: Connection,
     user: UUID,
@@ -677,7 +696,7 @@ def create(
     found = pull(connection, org=org, wg=wg, repo=name, number=number, records=records, beyond=beyond)
     # a release no task leads has no workgroup of its own: its rerun is taken, and the controller compares the workgroup
     # with the one that bears the head's run; one a task of another workgroup leads is that workgroup's alone
-    if found is None or not (found.linked or (rerun and found.release and not found.led)):
+    if found is None or not _borne(connection, user, org, found, rerun=rerun, session=by is not None):
         if by is not None:
             raise HubError("not_found")
         raise refuse(*_not_here(connection, user, org, found, {"org": org, "repo": name, "number": number}))

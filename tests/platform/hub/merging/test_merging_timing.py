@@ -480,6 +480,15 @@ def _decided_reads(pool: Any, owner: psycopg.Connection[Any], org: UUID, admin: 
     return measured
 
 
+def _overdue_one(connection: psycopg.Connection[Any], ran_out: datetime) -> UUID:
+    """The oldest request whose wait for the base ran out, which `basetake.OVERDUE_NOW` finds as well."""
+    found = connection.execute(basetake.OVERDUE, {"orgs": [], "since": ran_out, "limit": 1}).fetchone()
+    assert found is not None
+    keys = {"orgs": [], "since": ran_out, "request": found[0]}
+    assert connection.execute(basetake.OVERDUE_NOW, keys).fetchall() == [found]
+    return UUID(str(found[0]))
+
+
 def _base_waits_found(connection: psycopg.Connection[Any], ran_out: datetime, keys: Any) -> None:
     """The measured waits for the base are there, each kind, and the state of the base found what it looks for."""
     assert connection.execute(basetake.ANY_WAIT).fetchone() == (True,)
@@ -555,6 +564,11 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
         "basetake.OVERDUE": (
             basetake.OVERDUE,
             {"orgs": [], "since": ran_out, "limit": executor.BASES_PER_PASS},
+        ),
+        # the same question for each one found, under the lock of its base
+        "basetake.OVERDUE_NOW": (
+            basetake.OVERDUE_NOW,
+            {"orgs": [], "since": ran_out, "request": _overdue_one(owner, ran_out)},
         ),
         "basetake._STATE": (
             basetake._STATE,

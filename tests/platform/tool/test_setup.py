@@ -1367,6 +1367,22 @@ def _requested(created: _Ago, device: str | None = "d", **extra: Any) -> dict[st
             [_requested(_at(40), None, recovery_not_before=_at(-60))],
             "task_waiting",
         ),
+        # an automatic attempt: its wait is over since a moment, or since longer than a decision takes
+        (
+            {"state": "scheduling", "state_reason": "recovering"},
+            [_requested(_at(90), None, recovery_not_before=_at(10))],
+            "task_waiting",
+        ),
+        (
+            {"state": "scheduling", "state_reason": "recovering"},
+            [_requested(_at(90), None, recovery_not_before=_at(40))],
+            "session_start_undecided",
+        ),
+        (
+            {"state": "scheduling", "state_reason": "recovering"},
+            [_requested(_at(90), None, recovery_not_before=None)],
+            "task_waiting",
+        ),
         ({"state": "closed"}, [_requested(_at(40))], "task_closed"),
     ],
 )
@@ -1379,6 +1395,42 @@ def test_diagnose_a_start_without_a_decision(  # noqa: PLR0917 - the fixtures an
     document = tool.run("diagnose", "--task", task_id)[1]
     assert document["findings"][-1]["reason"] == reason
     assert document["healthy"] is False or reason == "task_running"
+
+
+def test_diagnose_names_a_hub_that_no_longer_looks_for_late_starts_to_a_platform_admin(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """The rule that fires is a finding; one in order, one whose evaluation no longer counts and a refusal of the hub
+    are none, and nobody else asks for the rules."""
+    route = ("GET", "/v1/platform/alerts")
+    row = {"rule": "agent-hub-start-unmeasured", "state": "firing", "stale_at": "2999-01-01T00:00:00.000Z"}
+    roles: list[str] = ["support"]
+    original = hub.r_me
+
+    def me(request: Any, body: Any) -> tuple[int, Any]:
+        status, answer = original(request, body)
+        return status, {**answer, "platform_roles": roles}
+
+    hub.override("r_me", me)
+    answers: list[tuple[int, Any]] = [(200, {"alerts": [row]})]
+    hub.hooks[route] = lambda body, request: answers[-1]
+
+    def named() -> bool:
+        return "starts_unmeasured" in [item["reason"] for item in tool.run("diagnose")[1]["findings"]]
+
+    assert named() is False
+    assert route not in [(request.method, request.path) for request in hub.requests]
+    roles[:] = ["operator"]
+    assert named() is True
+    for other in (
+        (200, {"alerts": [{**row, "state": "ok"}]}),
+        (200, {"alerts": [{**row, "stale_at": "2026-01-01T00:00:00.000Z"}]}),
+        (403, {"error": "forbidden"}),
+    ):
+        answers.append(other)
+        assert named() is False, other
+    answers.append((200, {"alerts": None}))
+    assert tool.run("diagnose")[1]["reason"] == "response_invalid"
 
 
 @pytest.mark.parametrize(

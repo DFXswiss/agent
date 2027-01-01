@@ -220,6 +220,7 @@ A failure stays where it happened:
 - **The chart:** a covered repository without a current read at the end of a slot is not counted in that slot.
   The slot stays complete with the others, and its coverage says how many repositories it counts.
   A core repository without a current read makes the slot partial, as before.
+  Superseded 2026-12-31 by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 17 for the one page: its chart counts the past anew for the repositories that count now.
 
 ### 6. The rate limit
 
@@ -252,6 +253,7 @@ The worst case has every covered repository in the fastest lane its installation
 - **21gifts:** both repositories are entries of the core list as soon as the App reaches them ([ADR-2869](2869-a-core-repository-of-a-second-organization-counts-once-the-app-reaches-it.md)), so the covered reader never reads them.
 - **Full reads** come on top: ten pull requests with constant deliveries add 900 points an hour.
 - **Without lanes**, a poll of all 89 covered repositories every 60 seconds would cost 89 × 180 = 16,020 points an hour.
+- **The chart over time** (job `pulls.lives`, [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 17): one point per 100 pull requests that changed within 31 days, once a day and under the same floor of 2,000 points.
 - **The first pass:** 1,000 pull requests cost about 1,500 points once, spread over the installations; a pass reads at most 30 new ones and 30 known ones.
 
 An installation that waits holds no other one.

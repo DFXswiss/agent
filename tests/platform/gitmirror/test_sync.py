@@ -295,6 +295,38 @@ def test_the_looks_at_the_objects_share_the_bound_of_a_missing_commit(
     assert made.metrics.value("gitmirror_sync_total", repo=REPO, trigger="miss", result="failed") == 0
 
 
+def test_a_look_after_the_fetch_that_runs_out_of_the_bound_is_a_miss_and_the_next_request_a_hit(
+    upstream: Upstream, made: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5173: the fetch brought the commit, but the look after it used the bound up. The request is a miss
+    and the miss is remembered; the commit is here all the same, so the next request finds it without a fetch."""
+    first = upstream.create()
+    assert made.sync(REPO, "start")
+    late = upstream.branch("main", {"README.md": "late\n"}, first)
+    made.settings = replace(made.settings, miss_fetch_seconds=2)
+    run = made.git.run
+    looks: list[float] = []
+
+    def looked(args: Any, *, timeout: float, **more: Any) -> Done:
+        if "cat-file" in args:
+            looks.append(timeout)
+            if len(looks) == 2:  # the look after the fetch: as a call its time limit ended
+                time.sleep(timeout)
+                return Done(None, b"", b"")
+        return run(args, timeout=timeout, **more)
+
+    monkeypatch.setattr(made.git, "run", looked)
+    assert made.ensure(REPO, [late]) == "miss"
+    assert len(looks) == 2
+    assert 0 < looks[1] <= 2
+    assert made.metrics.value("gitmirror_sync_total", repo=REPO, trigger="miss", result="failed") == 1
+    assert (REPO, late) in made._absent
+    assert made.ensure(REPO, [late]) == "hit"  # the look finds it: the remembered miss only spares a fetch
+    assert len(looks) == 3
+    assert made.metrics.value("gitmirror_sync_total", repo=REPO, trigger="miss", result="failed") == 1
+    assert made.metrics.value("gitmirror_sync_total", repo=REPO, trigger="miss", result="ok") == 0
+
+
 def test_the_log_names_the_failure(upstream: Upstream, made: Store, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO, "agent_gitmirror")
     assert not made.sync(REPO, "start")

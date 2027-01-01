@@ -24,7 +24,6 @@ from tests.platform.hub.automation import support as automation
 from tests.platform.hub.cistart import support as checks
 from tests.platform.hub.community.conftest import Member
 from tests.platform.hub.directmessages.conftest import Scene as Messages
-from tests.platform.hub.events.support import stored_org
 from tests.platform.hub.invites.support import create_invitation, revoke_invitation
 from tests.platform.hub.merging import support as merging
 from tests.platform.hub.merging import test_merge_constraints as merge_constraints_suite
@@ -146,7 +145,8 @@ def work(stage: Stage) -> None:
 def events(stage: Stage) -> None:
     """Sealed settings and profiles of the workgroup and of the organization."""
     scene, actor = stage.scene, stage.actor
-    scene.post(actor, scene.wg_event(actor, "settings.workgroup"))
+    named = merge_constraints_suite.ref_of(merge_constraints_suite.body())
+    scene.post(actor, scene.wg_event(actor, "settings.workgroup", ref=named))
     scene.post(actor, scene.org_event(actor, "wg.profile", wg=scene.wg), scene.org_event(actor, "org.profile"))
 
 
@@ -156,7 +156,7 @@ def merge_constraints(stage: Stage) -> None:
     applies to its own merges. Then the constraints of settings the person saved with another client."""
     scene, actor, suite = stage.scene, stage.actor, merge_constraints_suite
     for author, criteria in ((actor, {"checks_green": True}), (stage.person, {"github_approvals": 1})):
-        event = scene.wg_event(author, "settings.workgroup")
+        event = scene.wg_event(author, "settings.workgroup", ref=suite.ref_of(suite.body(merge_criteria=criteria)))
         scene.post(author, event)
         ident = event["header"]["id"]
         [(seq,)] = scene.rows("SELECT scope_seq FROM hub.event WHERE id = %s", ident)
@@ -257,9 +257,8 @@ def orchestration(stage: Stage) -> None:
 @case("writer", session_refused=True)
 def laptop_release(stage: Stage) -> None:
     """The person's laptop released to a workgroup of the person's private organization and taken back."""
-    private = stored_org(stage.world, stage.person, private=True)
     for enabled in (True, False):
-        stage.actor.browser.put(f"/v1/workgroups/{private.default_wg}/host", json={"enabled": enabled})
+        stage.actor.browser.put(f"/v1/workgroups/{stage.private.default_wg}/host", json={"enabled": enabled})
 
 
 @case("writer")

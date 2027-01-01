@@ -25,8 +25,9 @@ that the acting account goes on as before.
 
 Everything else is no decision, and without one nothing is written and nothing goes to a fork: the operation fails
 visibly (`upstream_error`) and says what is missing and what helps. So it is with a hub that does not know where the
-branch is (`unknown`) or which App reaches the repository (`unread`), one that does not know the session (`session`),
-one of before this route (`404`) and one that cannot answer now.
+branch is (`unknown`) or which App reaches the repository (`unread`, and an account named without `installed` true,
+`_writer`), one that does not know the session (`session`), one of before this route (`404`) and one that cannot answer
+now.
 """
 
 from __future__ import annotations
@@ -189,10 +190,19 @@ async def _named(request: PrecheckRequest, repo: str, facts: Mapping[str, str]) 
         raise CheckFailed("upstream_error", message=UNDECIDED[reason])
     if found is None and reason in GOES_ON:
         return None
+    return _writer(found)
+
+
+def _writer(found: Any) -> identity.Writer:
+    """The account of an answer that names one. Only one whose installation the hub knows (`installed` exactly true):
+    the hub of #4889 also named an App it had not verified and left the look at GitHub to the runner of its time, which
+    is no decision any more (`UNREAD`)."""
     named = found if isinstance(found, Mapping) else {}
-    record, login = named.get("identity"), named.get("login")
-    if not (isinstance(record, str) and RECORD_RE.fullmatch(record)):
+    record, login, installed = named.get("identity"), named.get("login"), named.get("installed")
+    sound = isinstance(record, str) and RECORD_RE.fullmatch(record) is not None
+    sound = sound and isinstance(login, str) and BOT_RE.fullmatch(login) is not None
+    if not sound or not isinstance(installed, bool):
         raise CheckFailed("upstream_error", message=BROKEN)
-    if not (isinstance(login, str) and BOT_RE.fullmatch(login)):
-        raise CheckFailed("upstream_error", message=BROKEN)
-    return identity.Writer(record, login)
+    if not installed:
+        raise CheckFailed("upstream_error", message=UNREAD)
+    return identity.Writer(cast(str, record), cast(str, login))

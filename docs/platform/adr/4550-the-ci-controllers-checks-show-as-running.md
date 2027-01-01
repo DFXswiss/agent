@@ -309,7 +309,7 @@ It also left a check run that was unfinished already beside that status for as l
 
    | What happens | Who ends the run, and when |
    |---|---|
-   | The hub answers `status` | The controller with the report of the end; a refused end is sent again at every poll |
+   | The hub answers `status` | The controller with the report of the end, again at every poll, after a `403` once the hub answered |
    | Nobody follows the commit any more | The controller at the next poll, `cancelled` |
    | A lost creation made a run after all | The controller, once the hub decides again and names it |
    | GitHub refuses every write of a check run | The controller, once GitHub takes them again |
@@ -325,3 +325,20 @@ It also left a check run that was unfinished already beside that status for as l
    The hub keeps what the newest attempt said (`hub.ci_creation`, `sent`), so the ended run of that attempt is taken up although the file does not know it, and the same result is not created a second time.
 6. **A lost creation holds up its own name and `agent/ci` alone, also where a head is over** (`cicontrol/statuses.py`; point 6 of amendment 2).
    The checks a new definition no longer names end all the same, and so do the older runs of a name on a head that is over for more than an hour.
+
+## Amendment 4 (2027-01-01, #5066)
+
+The review of #4670 found three ways in which a run could stand for another one or be made twice.
+
+1. **A lost creation is known again by what it said**, its phase included (it adds to point 1 of amendment 2).
+   - The device's side (`ghmirror/cireports.py`): with the answers to `queued` and to the granted `in_progress` both lost, the run that waited could be delivered first.
+     The hub named it for the newest attempt, and the controller then made the one that runs a second time.
+     Now the hub waits for a run that shows what that attempt sent; the earlier one is ended after it.
+   - The hub's own side (`cicontrol/checkruns.py`, `_FIND`): it took the newest run of the name that it did not know.
+     A green one the device's controller left right before the hub took over could stand for a lost red one.
+   - The controller keeps in its file what it asked the run to show (`report`), since the words of `agent/ci` between two checks say `queued` or `in_progress` by what stood before.
+2. **No check run is created without a note on the disk**, the first time as little as later.
+   Before, a first one went out all the same; with its answer lost, a restart knew of nothing and made it again without asking.
+   While the file cannot be written a check that begins shows no new check run, and a result whose run stands is written.
+3. **A late run that is the newest of its name takes the last report.**
+   Before, it was ended as `cancelled` and stood over the result.
