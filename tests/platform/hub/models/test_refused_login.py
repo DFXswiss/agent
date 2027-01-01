@@ -303,7 +303,7 @@ def test_a_renewal_wakes_through_the_notification_worker(keys: Keys, monkeypatch
         _stopped(keys, session)
     keys.hub.clock.advance(30)
     _new_version(keys, keys.bill.scene.writer.id)
-    monkeypatch.setattr(model_wake, "LOGIN_PAGE", 1)
+    monkeypatch.setattr(model_wake, "LOGIN_PAGE_LIMIT", 1)
     with real_decisions(keys.hub.app.state.hub):
         model_wake.on_access("access.pending", {})
         worker.wait()
@@ -358,7 +358,7 @@ def _two_waiting(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> list[str]:
         _stopped(keys, session)
     keys.hub.clock.advance(30)
     _new_version(keys, keys.bill.scene.writer.id)
-    monkeypatch.setattr(model_wake, "LOGIN_PAGE", 1)
+    monkeypatch.setattr(model_wake, "LOGIN_PAGE_LIMIT", 1)
     return sessions
 
 

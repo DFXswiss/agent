@@ -32,8 +32,8 @@ it reads their stops and their due continuations as well, and it writes only whi
 login was refused is continued by its runner alone; `on_refused` tells the person who can renew it, also when its task
 never stood still for it. Each stop is decided in a transaction of its own under its task's lock.
 
-**The tasks that wait for a login** are looked at in one circle of the process (`_Look`), `LOGIN_PAGE` tasks per pass
-(`_look`). `on_access` is the event path of a renewed login: after the changes of the accesses were decided, the
+**The tasks that wait for a login** are looked at in one circle of the process (`_Look`), `LOGIN_PAGE_LIMIT` tasks per
+pass (`_look`). `on_access` is the event path of a renewed login: after the changes of the accesses were decided, the
 notification worker goes round once, however many events came (`signals.queue_last`), and page after page lets the
 decisions that came meanwhile go first. A change that falls into an open circle adds one further circle after it.
 `logins` is the safety net, a job of its own every `LOGIN_JOB_SECONDS`: it goes on with an open circle or begins one,
@@ -106,9 +106,9 @@ HINTED = timedelta(hours=1)
 """How long a due continuation its device has not handed is hinted by `_DUE`; one a limit held for longer is hinted once
 nothing holds it any more (`_holding`)."""
 PAGE_LIMIT = 100
-LOGIN_PAGE = 25
+LOGIN_PAGE_LIMIT = 25
 """The tasks that wait for a login one pass looks at: each may take two transactions of its own."""
-HISTORY_PAGE = 500
+HISTORY_PAGE_LIMIT = 500
 """The transitions of a session one statement reads of its chain (`_history`), which ends at `refusals.LONGEST`."""
 _REASON_LIST = ", ".join(f"'{reason}'" for reason in REASONS)
 _STOP_LIST = ", ".join(f"'{reason}'" for reason in sorted(MODEL_STOP_REASONS))
@@ -242,7 +242,7 @@ def _history(connection: Connection, stop: Stop) -> Iterator[tuple[str, str | No
     """The transitions before `stop`, newest first, read page by page as far as the caller asks. No number bounds them:
     a session whose device pauses in every wait writes several per refusal, and a chain cut short would begin anew."""
     seq = stop.seq
-    while rows := connection.execute(_HISTORY, (stop.session, seq, HISTORY_PAGE)).fetchall():
+    while rows := connection.execute(_HISTORY, (stop.session, seq, HISTORY_PAGE_LIMIT)).fetchall():
         yield from ((state, reason, at) for _seq, state, reason, at in rows)
         seq = rows[-1][0]
 
@@ -577,15 +577,15 @@ def _close(context: Any, wait_ms: int) -> None:
 
 def _look(context: Any) -> tuple[dict[str, int], bool]:
     """One pass of the circle: at its beginning the notices of the logins that work again end (the step `_FIRST`), then
-    `LOGIN_PAGE` tasks that wait for a login, and the notices of refused subagents a lock left over. The number of steps
-    written by step, and whether the caller has to go on. A pass that a lock cut short stays at its page, and the job
-    goes on with it: it is woken for what was left over (`LOGINS`)."""
+    `LOGIN_PAGE_LIMIT` tasks that wait for a login, and the notices of refused subagents a lock left over. The number of
+    steps written by step, and whether the caller has to go on. A pass that a lock cut short stays at its page, and
+    the job goes on with it: it is woken for what was left over (`LOGINS`)."""
     now = context.clock()
     with _LOOK_LOCK:
         start = _Look.after
         if start == _FIRST:
             _Look.again = False  # the circle that begins now sees every change until here
-    after, tasks, found = _page(context, (LOGIN,), start, now, decided=(LOGIN,), limit=LOGIN_PAGE)
+    after, tasks, found = _page(context, (LOGIN,), start, now, decided=(LOGIN,), limit=LOGIN_PAGE_LIMIT)
     steps: list[str | None] = []
     with LOGINS.round() as pass_:
         for task in pass_.turns([_FIRST, *tasks] if start == _FIRST else tasks):

@@ -42,7 +42,7 @@ def waiting(keys: Keys) -> Iterator[list[str]]:
     settings.bind(keys.hub.config)
     _restarted()
     with statement_budget.fixture_setup("refused_logins"):
-        sessions = _on_own(keys, keys.kind, model_wake.LOGIN_PAGE)
+        sessions = _on_own(keys, keys.kind, model_wake.LOGIN_PAGE_LIMIT)
         tries = TRANSITIONS // 5
         values = {"sessions": sessions, "tries": tries, "reason": refused_login.REASON, "since": keys.hub.clock()}
         with keys.hub.pool.connection() as connection, connection.transaction():
