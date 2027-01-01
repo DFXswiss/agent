@@ -139,6 +139,9 @@ def test_an_owner_keeps_its_longest_single_statement_and_pipeline_wait(load: Mod
     assert not {load.LONGEST, load.LONGEST_WAIT} & set(other.__dict__)  # an owner without a statement has none
     timing.statement_done("SELECT 1", 0.09)  # a statement of no owner is nobody's maximum
     assert owner.__dict__[load.LONGEST][0] == 0.030
+    assert timing.TIMINGS.failures == 0  # the hub's own measurement went on: what the script hangs on it takes its call
+    [kept] = [found for found in timing.TIMINGS.snapshot().statements if found.shape.text.startswith("UPDATE")]
+    assert kept.limit == timing.maximum.statement_seconds("POST", "/v1/device/outbox")  # with the maximum it named
 
 
 def test_the_control_notes_each_device_request_with_its_longest_statement(
@@ -169,6 +172,7 @@ def test_the_control_notes_each_device_request_with_its_longest_statement(
     silent = timing.Owner("GET", "/v1/device/pull")  # a request without a statement
     owned(silent, lambda: timing.TIMINGS.request("GET", "/v1/device/pull", "plain", 0.005))
     assert control.requests[-1][5:] == [0, 0.0, "", 0.0]
+    assert timing.TIMINGS.failures == 0
 
 
 def test_the_table_tells_the_longest_single_statement(load: ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
