@@ -1363,7 +1363,7 @@ def test_an_ask_gives_up_while_the_live_request_is_being_cancelled(ops: Ops) -> 
     ready(ops)
     assert merged(ops) == {"asked": 1}
     # an older ask holds the pull request, and the row may be asked again
-    ops.desk.execute("UPDATE hub.merge_request SET idempotency_key = 'an older ask'")
+    ops.desk.execute("UPDATE hub.merge_request SET idempotency_key = 'an-older-ask-of-the-row'")
     ops.desk.execute("UPDATE hub.pull_record_pull SET merge_asked = NULL")
     results: list[Any] = []
     job = threading.Thread(target=lambda: results.append(merged(ops)), daemon=True)
