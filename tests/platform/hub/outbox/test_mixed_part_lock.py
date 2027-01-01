@@ -20,13 +20,13 @@ from tests.platform.hub.outbox.support import Outbox, item
 from tests.platform.hub.outbox.test_job_memory import job
 
 ROUTE = "/v1/device/outbox"
-LOCK, MEMORY, AUDIT, HEADS = "lock", "job_memory", "audit", "heads"
+LOCK, MEMORY, USAGE, AUDIT, HEADS = "lock", "job_memory", "usage", "audit", "heads"
 
 
 @pytest.fixture
 def order(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The audit lock, the `job_memory` rows, the appends to the audit chain and the scope heads of the pushes, in the
-    order of their statements."""
+    """The audit lock, the `job_memory` rows, the counters of the `usage` items, the appends to the audit chain and the
+    scope heads of the pushes, in the order of their statements."""
     found: list[str] = []
     done = timing.statement_done
     named = {timing.shape_of(WAIT_AUDIT_LOCK).digest: LOCK, timing.shape_of(handlers_job_memory.INSERT).digest: MEMORY}
@@ -39,6 +39,8 @@ def order(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         shape = timing.shape_of(query)
         if shape.digest in named:
             found.append(named[shape.digest])
+        elif "INSERT INTO HUB.USAGE_COUNTER" in shape.text.upper():
+            found.append(USAGE)
         elif shape.text.upper().startswith("INSERT INTO HUB.AUDIT"):
             found.append(AUDIT)
         elif "hub.scope_head" in shape.text and "FOR UPDATE" in shape.text.upper():
@@ -70,6 +72,17 @@ def test_the_measurements_of_a_part_run_before_the_audit_lock(outbox: Outbox, or
     assert kept.count(MEMORY) == 4
     assert outbox.position() == 8
     assert outbox.desk.rows("SELECT count(*) FROM hub.job_memory") == [(4,)]
+
+
+def test_the_usage_behind_a_report_is_counted_before_the_audit_lock(outbox: Outbox, order: list[str]) -> None:
+    _task, session = outbox.session()
+    assert outbox.statuses(outbox.usage(1, session)) == [(1, "ok", None)]
+    order.clear()
+    items = [outbox.output(2, session), alert(outbox, 3), outbox.usage(4, session), outbox.usage(5, session)]
+    assert outbox.statuses(*items, outbox.output(6, session)) == [(seq, "ok", None) for seq in range(2, 7)]
+    assert [name for name in order if name != HEADS][:4] == [USAGE, USAGE, LOCK, AUDIT], order
+    rows = "SELECT requests FROM hub.usage_counter WHERE session_id = %s"
+    assert outbox.desk.rows(rows, session) == [(3,)]
 
 
 def test_a_measurement_behind_a_transition_of_its_session_keeps_its_place(outbox: Outbox, order: list[str]) -> None:
