@@ -1,11 +1,11 @@
 """U-HUB-outbox-timing (ADR-1191 section 6) for rule 2c of `agent_hub.outbox.process`: a push whose parts meet the held
 audit lock and run again, each shorter, until it has run its most parts (`PARTS`).
 
-The push holds three reports of stopped VMs, a malformed item and a `usage` item that ends the block of an access. Another
-connection holds the audit lock at the first run of every part and gives it back before the second: the part is rolled
-back behind the limit and runs again with its first VM report alone, so the push makes eight runs in four parts. The same
-push without that connection runs once and is the comparison. The time in which the other connection takes and gives back
-the lock counts as the push's.
+The push holds three reports of stopped VMs, a malformed item and a `usage` item that ends the block of an access.
+Another connection holds the audit lock at the first run of every part and gives it back before the second: the part is
+rolled back behind the limit and runs again with its first VM report alone, so the push makes eight runs in four parts.
+The same push without that connection runs once and is the comparison. The time in which the other connection takes and
+gives back the lock counts as the push's.
 
 The volume is the one of `test_program_limits_timing._estate` (300,000 sessions, 2,000,000 decisions, 500,000 limits,
 2,000,000 observations), `VMS` rows of `hub.vm` on the pushing device and `AUDIT_ROWS` rows of `hub.audit`, all quieted.
