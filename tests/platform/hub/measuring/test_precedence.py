@@ -624,8 +624,8 @@ def between(monkeypatch: pytest.MonkeyPatch, happens: Callable[[], None]) -> Non
 def test_a_vm_a_pass_beside_it_took_does_not_hide_the_next_one_of_its_run(
     scene: Moves, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Two hubs read the same VMs. The second one finds the first VM taken and goes on with the next row that is too old,
-    not with a later one of another run."""
+    """Two hubs read the same VMs. The second one finds the first VM taken and goes on with the next row that is too
+    old, not with a later one of another run."""
     in_all(scene, 2)
     renews(scene, {"first": 3, "second": 4})
     renews(scene, {"later": 5}, name=SECOND)
@@ -646,8 +646,8 @@ def test_a_vm_a_pass_beside_it_took_does_not_hide_the_next_one_of_its_run(
 def test_a_renewal_that_is_not_urgent_any_more_goes_before_no_test_run(
     scene: Moves, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
-    """Somebody renewed its row, or an admin shortened the lead time, after the pass had read what waits. Another run has
-    used the guaranteed share."""
+    """Somebody renewed its row, or an admin shortened the lead time, after the pass had read what waits. Another run
+    has used the guaranteed share."""
     one_host(scene)
     in_all(scene, 2)
     run_of(scene, *vms(1, 2))
