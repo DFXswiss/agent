@@ -57,6 +57,15 @@ def untouched(store: Store, database: HubDatabase, before: list[tuple[Any, ...]]
     assert owner_sees(database, f"SELECT count(*) FROM pg_trigger WHERE tgname = '{swap.CAPTURE}'") == 0
 
 
+def doing(run: swap.Swap, statement: str) -> Callable[[float], None]:
+    """A pause of the run in which `statement` runs."""
+
+    def sleep(_seconds: float) -> None:
+        run.worker.execute(statement.encode())
+
+    return sleep
+
+
 def filled(store: Store, events: int = 40) -> None:
     session = store.session()
     for number in range(events):
@@ -194,7 +203,7 @@ def test_a_copy_that_differs_is_never_exchanged(store: Store, migrated_db: HubDa
     filled(store, 5)
     before = rows(store)
     with run_of(migrated_db) as run:
-        run.sleep = lambda _seconds: None if run.worker.execute(damage.encode()) else None
+        run.sleep = doing(run, damage)
         with pytest.raises(swap.SwapError, match="1 rows of the copy differ"):
             swap.swap(run)
     untouched(store, migrated_db, before)
@@ -205,9 +214,7 @@ def test_a_copy_that_is_built_otherwise_is_never_exchanged(store: Store, migrate
     before = rows(store)
     with run_of(migrated_db) as run:
         # the last pause is the one of the check, when the indexes are there
-        run.sleep = lambda _seconds: (
-            None if run.worker.execute("DROP INDEX IF EXISTS event_swap_new.event_task") else None
-        )
+        run.sleep = doing(run, "DROP INDEX IF EXISTS event_swap_new.event_task")
         with pytest.raises(swap.SwapError, match="event_task"):
             swap.swap(run)
     untouched(store, migrated_db, before)

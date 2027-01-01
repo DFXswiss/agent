@@ -112,10 +112,12 @@ ORDER BY 1
 """One line for everything the copy must have like the table."""
 
 OLDER_SNAPSHOTS = """
-SELECT count(*) FROM pg_stat_activity a WHERE a.datname = current_database() AND a.backend_type = 'client backend'
+SELECT count(*) FROM pg_stat_activity a WHERE a.datname = current_database() AND a.usesysid IS NOT NULL
   AND a.backend_xmin IS NOT NULL AND a.pid <> ALL (%(own)s::int[]) AND age(a.backend_xmin) >= age(%(xid)s::text::xid)
   AND NOT pg_blocking_pids(a.pid) && %(own)s::int[]
 """
+"""The snapshots at least as old as the last row of the copy. A session of another role shows its type to nobody else, so
+the workers of the server are told apart by having no user (`usesysid`)."""
 
 
 class SwapError(Exception):
