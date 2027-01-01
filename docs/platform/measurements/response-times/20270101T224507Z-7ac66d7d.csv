@@ -1,1 +1,1 @@
-cat: docs/platform/measurements/response-times/20261231T174701Z-ba27ad5e.csv: No such file or directory
+7ac66d7d,2027-01-01T22:44:53.456Z,25.9,,PUT /v1/device/credentials/{owner}/{kind}
