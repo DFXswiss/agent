@@ -41,23 +41,29 @@ attempt 3 after 10 more (`WAITS`). Meanwhile the resting task shows that wait wi
 of the step (`step_ended_at`, however late the ping was written or taken over): `blocked/wake_pending`, or
 `blocked/wake_unknown` while its device is away and nobody knows what its session does (`agent_hub.attention.derive`,
 KONZEPT E-106); neither notifies anybody. Another 10 minutes later the hub gives up, stores the reason on the ping
-(`gave_up_reason`) and the task shows `blocked/wake_undelivered` until it works again.
+(`gave_up_reason`) and the task shows `blocked/wake_undelivered` until the session was told or a prompt that is not the
+platform's began a turn.
 No attempt is counted while the session cannot be woken: it is on its way to a turn of its own, it holds its prompts on
 purpose (credit, budget, model quota, `watchdog.HOLDS_SQL`; a continuation of a refused turn that is due goes first,
 ADR-4686), or its device is offline - after `OFFLINE_LIMIT` the hub gives up with `device_offline`. That holds for the
 first attempt too: a ping written then has none yet (NULL, `_write`), is listed to the device all the same, and the job
-asks for the first time once the session can be woken. A ping the hub gave up stays in the desired state, so a device
-that comes back still delivers it, and the next main session of the task takes it over like that of a session that
-ended. Everything is stored, so a restart of the hub changes nothing.
+asks for the first time once the session can be woken. A ping the hub gave up stays in the desired state, also one it
+never asked for (attempt 0, `pings.undelivered_read`), so a device that comes back still delivers it, and the next main
+session of the task takes it over like that of a session that ended. Everything is stored, so a restart of the hub
+changes nothing.
 
-**A wake whose turn began is never given up** (`_turn_read`, `_settle`). A runner of before `pings.session_state` does
-not acknowledge a wake its guest accepted when that guest holds no ping, as after a move of its virtual machine, and it
-never hands the same wake over again. So before the hub gives up it reads what such a runner reports as well: a turn a
-prompt of the platform started after the ping was written, and the reads of the session since. A read of this very step
-by the tool the wake names proves that the session was told, and the ping ends as delivered. Without it the turn may
-have been one of another prompt: the hub asks once more with a ping of another ID, which the device holds for a new one
-and delivers. Only a wake no such turn followed is stored and shown as undelivered; of the second ping the turn alone
-counts.
+**What proves that the session was told.** The acknowledgement, or a read of this very step by the tool the wake names
+(`READS`) in a turn that began after the ping was written. A turn alone proves nothing: a conflict notice and a
+continuation begin one too. A runner of before `pings.session_state` does not acknowledge a wake its guest accepted when
+that guest holds no ping, as after a move of its virtual machine, and it never hands the same wake over again; its reads
+reach the hub all the same. So a read ends the ping when it arrives (`read_open`, `told`), also one the read log only
+counts and also after the hub gave up. Before the hub gives up it looks for a read an earlier hub only stored
+(`_turn_read`).
+
+**A turn of the platform without such a read** (`_settle`) may have been one of another prompt, or the wake whose result
+the session did not read: the hub asks once more with a ping of another ID (`second_id`), which the device holds for a
+new one and delivers. It is the last. Without a proof the hub gives it up like any other, whatever turns followed, so
+the failure is stored and shown, and a late acknowledgement of either ping or a read still settles it.
 
 **One faulty ping stops no other** (`_alone`). The job handles every ping in a savepoint of its own, as the coordinator
 does its pull requests (`agent_hub.coordinator.failing`): a fault of one - an audit row the chain refuses, a statement
@@ -90,7 +96,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, cast
@@ -166,14 +172,16 @@ the session was still not told."""
 READS = {OPERATION: "read.session.get_operation", SUBAGENT: "read.session.get_subagent_result"}
 """The audit action of the read a wake of each kind asks for (`agent_runner.pings.wake.TEXTS`), which every runner
 reports with the step it read as the target."""
+READ_KINDS = {action: kind for kind, action in READS.items()}
 READ_ROWS_MAX = 1_000
 """How many of the session's newest audit rows are looked through for that read."""
 _TURN_SQL = (
     "SELECT EXISTS (SELECT 1 FROM (SELECT a.action, a.result, a.target_id, a.at FROM hub.audit a"
     " WHERE a.session_id = %(session)s ORDER BY a.seq DESC LIMIT %(rows)s) a"
     " WHERE a.action = %(read)s AND a.target_id = %(ref)s AND a.result = 'ok'"
-    # an audit row keeps whole milliseconds, and the turn and its read may arrive in one push
-    " AND a.at >= date_trunc('milliseconds', w.received_at)) FROM hub.session_transition w"
+    # one push gives all its items one time, so a read of the same push may be one of before the turn: `read_open`
+    # judges those in their order when they arrive
+    " AND a.at > w.received_at) FROM hub.session_transition w"
     " WHERE w.session_id = %(session)s AND w.state = 'working'"
     " AND w.reason = %(platform)s AND w.received_at > %(created)s"
     " AND (w.at >= %(created)s OR w.received_at - w.at <= %(late)s) ORDER BY w.received_at LIMIT 1"
@@ -181,6 +189,18 @@ _TURN_SQL = (
 """The first turn a prompt of the platform started after the ping was written, and whether the session read the result
 of the step since (`session_transition_working`, `audit_session`). A turn of before that a device away reports late is
 none: it began before the ping by the clock of the device and arrived more than `LATE` after that time."""
+READ_OPEN_SQL = (
+    "SELECT p.id, p.kind, p.ref, COALESCE(p.step_ended_at, p.created_at) FROM hub.session_ping p"
+    " CROSS JOIN LATERAL (SELECT w.at, w.received_at FROM hub.session_transition w WHERE w.session_id = p.session_id"
+    " AND w.state = 'working' ORDER BY w.seq DESC LIMIT 1) w"
+    " WHERE p.ref = %(ref)s AND p.session_id = %(session)s AND p.kind = %(kind)s AND p.delivered_at IS NULL"
+    " AND w.received_at > p.created_at AND (w.at >= p.created_at OR w.received_at - w.at <= %(late)s)"
+)
+"""The undelivered pings of a step a read of it proves as told (`session_ping_ref_undelivered`, and the newest turn by
+the primary key): those written before the turn the read belongs to, judged like the turn of `_TURN_SQL`."""
+TOLD_SQL = (
+    "UPDATE hub.session_ping SET delivered_at = %s, next_at = NULL WHERE id = ANY(%s::uuid[]) AND delivered_at IS NULL"
+)
 
 
 def ping_id(kind: str, ref: UUID, *scope: object) -> UUID:
@@ -193,6 +213,27 @@ def ping_id(kind: str, ref: UUID, *scope: object) -> UUID:
     digest[6] = 0x70 | (digest[6] & 0x0F)
     digest[8] = 0x80 | (digest[8] & 0x3F)
     return UUID(bytes=bytes(digest))
+
+
+def second_id(session: UUID, kind: str, ref: str, ended: datetime) -> UUID:
+    """The ID of the ping that asks the session once more for the step that ended at `ended` (`_settle`). It names that
+    end, so the second ping is known as such and the same end never gets a third."""
+    return ping_id(kind, UUID(ref), AGAIN, session, ended.timestamp())
+
+
+def read_open(connection: Connection, session: UUID, kind: str, ref: str) -> list[tuple[Any, ...]]:
+    """`(id, kind, ref, end of the step)` of the pings a read of the step `ref` that the session's device reports now
+    proves as told. A device reports in its order, so the newest turn the hub knows is that of the read. Without a lock:
+    nearly every read finds none."""
+    values = {"session": session, "kind": kind, "ref": ref, "late": LATE}
+    return connection.execute(READ_OPEN_SQL, values).fetchall()
+
+
+def told(connection: Connection, session: UUID, pings: Iterable[tuple[Any, ...]], now: datetime) -> None:
+    """The session was told the ends of `pings` (rows of `read_open`): end them, and the second ping of the same end
+    with each, whichever of the two was proved. The caller holds the audit lock."""
+    ids = [found for ping, kind, ref, ended in pings for found in (ping, second_id(session, kind, ref, ended))]
+    connection.execute(TOLD_SQL, (now, ids))
 
 
 _ASKER = (
@@ -649,24 +690,21 @@ def _turn_params(session: UUID, kind: str, ref: str, created: datetime) -> dict[
 
 def _turn_read(connection: Connection, session: UUID, kind: str, ref: str, created: datetime) -> bool | None:
     """Whether the session read the result of the step `ref` in or after a turn of the platform that began after the
-    ping was written at `created`; None when no such turn began (module docstring, "A wake whose turn began")."""
+    ping was written at `created`; None when no such turn began (module docstring, "What proves")."""
     row = connection.execute(_TURN_SQL, _turn_params(session, kind, ref, created)).fetchone()
     return None if row is None else bool(row[0])
 
 
 def _settle(connection: Connection, row: tuple[Any, ...], read: bool, now: datetime, effects: Effects) -> bool:
-    """End the ping of the `_step` row, whose turn began: the session was told, or a second ping asks once more (module
-    docstring, "A wake whose turn began"); whether one was written. The ID of the second names the end of the step, so
-    it is known as the second one and the same end never gets a third."""
+    """End the ping of the `_step` row, whose turn began: the session was told (`read`), or a second ping takes its
+    place and asks once more (module docstring, "A turn of the platform"); whether one was written."""
     ping, session, kind, ref = row[:4]
     state, device, org, wg, task, ended = (*row[6:11], row[15])
     connection.execute("UPDATE hub.session_ping SET delivered_at = %s, next_at = NULL WHERE id = %s", (now, ping))
-    second = ping_id(kind, UUID(ref), AGAIN, session, ended.timestamp())
-    asks = not read and ping != second
-    LOG.info("step_wake_turn_began session=%s kind=%s ref=%s read=%s asks_again=%s", session, kind, ref, read, asks)
-    return asks and _write(
+    LOG.info("step_wake_turn_began session=%s kind=%s ref=%s read=%s", session, kind, ref, read)
+    return not read and _write(
         connection,
-        second,
+        second_id(session, kind, ref, ended),
         kind,
         UUID(ref),
         (session, state, device),
@@ -679,14 +717,15 @@ def _settle(connection: Connection, row: tuple[Any, ...], read: bool, now: datet
 
 
 def _give_up(connection: Connection, row: tuple[Any, ...], reason: str, now: datetime, effects: Effects) -> bool:
-    """Stop asking for the ping of the `_step` row, keep why and show it on the task, unless its turn began (`_settle`);
-    whether the device was asked with another ping."""
+    """Stop asking for the ping of the `_step` row, keep why and show it on the task, unless the session read the step
+    or a turn of the platform began after the first ping (`_settle`); whether the device was asked with another ping.
+    Of the second ping such a turn proves nothing: it is given up visibly."""
     from agent_hub.attention import store as attention  # noqa: PLC0415 - the attention area reads sessions
 
     ping, session, kind, ref, created, attempts = row[:6]
     device, org, wg, task = row[7:11]
     read = _turn_read(connection, session, kind, ref, created)
-    if read is not None:
+    if read or (read is not None and ping != second_id(session, kind, ref, row[15])):
         asked = _settle(connection, row, read, now, effects)
         attention.refresh(connection, task, now, effects)
         return asked

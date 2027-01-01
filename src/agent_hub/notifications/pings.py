@@ -108,7 +108,9 @@ def asker_hints(connection: Connection, ref: str) -> list[tuple[UUID, dict[str, 
 
 def undelivered_read(device_id: UUID, now: datetime) -> Read:
     """The read of `undelivered`. A ping the hub only keeps, since the device told its working session itself (attempt
-    0, `agent_hub.notifications.steps`), is not listed: the device has it already.
+    0, `agent_hub.notifications.steps`), is not listed: the device has it already. Once the hub gave it up it is listed
+    like every other one: its device stayed away before the hub asked once, so perhaps no device ever had it, and one
+    that has it takes the same ID for the same ping.
 
     A full page is shared, so that no kind of ping and no session hides another one for good (ADR-4685, section 4):
 
@@ -153,7 +155,8 @@ def undelivered_read(device_id: UUID, now: datetime) -> Read:
         " CROSS JOIN LATERAL (SELECT p.kind = %(entry)s AND NOT EXISTS (SELECT 1 FROM hub.task c WHERE c.id ="
         " CASE WHEN p.kind = %(entry)s AND p.level = 'task' THEN p.ref::uuid END) AS entry OFFSET 0) e"
         " WHERE s.device_id = %(device)s"
-        " AND p.delivered_at IS NULL AND p.attempts IS DISTINCT FROM 0 AND s.state <> ALL(%(final)s)) t) o) r) f"
+        " AND p.delivered_at IS NULL AND (p.attempts IS DISTINCT FROM 0 OR p.gave_up_at IS NOT NULL)"
+        " AND s.state <> ALL(%(final)s)) t) o) r) f"
         # a round has the turns that all that wait need, `turning` of them at each, and starts at a hashed place
         " CROSS JOIN LATERAL (SELECT (f.waiting - 1) / GREATEST(%(turning)s, 1) + 1 AS turns) n"
         " CROSS JOIN LATERAL (SELECT mod(%(now_turn)s::bigint"
