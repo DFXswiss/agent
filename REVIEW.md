@@ -246,7 +246,7 @@ While records decide (`docs/platform/pull-request-records.md`), the hub takes th
 A missing confirmation never counts as confirmed, and a class added or changed after the reviews of the head is never merged on.
 A declared `bugfix` that adds a new function, or whose test would pass without the fix, is a defect.
 A declared `feature_off` whose new behaviour is not completely behind its named switch, or that changes anything that runs while the switch is off (an unswitched job, a query rework, a data backfill), is a defect.
-A change that clearly is a bug fix or a switched feature but declares no class is no defect; a person, or their agent with full access on that person's order, then merges it.
+A change that clearly is a bug fix or a switched feature but declares no class is no defect; a person then merges it.
 
 ## Every view in one place (web client)
 
@@ -736,7 +736,6 @@ Try each of these against the change, and take a way through as a `merge_blocker
 Not a defect of a change: a limit of a session or subagent that was not given full access (E-72), a protection against a revoked or replaced agent, and a text or an audit row that only names the agent.
 A working rule on when an agent acts, such as who merges into `main`, and a demand of a third party or of hardware outside the platform (ADR-4749 section 6) are none either.
 An existing place of the [inventory](docs/platform/agent-parity-inventory/README.md) the change neither touches nor copies is a known defect, not one of the change.
-A missing feature switch is no defect here either.
 
 ## Local agents and the hosted orchestrator are equal (E-91)
 

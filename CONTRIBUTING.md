@@ -115,23 +115,17 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   The agent has exactly its person's rights, never more and never another person's: a right the person lacks, the agent lacks.
   Full access have the locally connected agent and the hosted orchestrator of the same person; an ordinary task session or subagent keeps its limits, and a revoked or replaced agent has no access.
   The audit names the agent and its person, and the person can revoke the agent at any time; informing the person never delays or blocks an act.
-  Today the hub informs the person in the app of the acts of their agent that `account_change` of `src/agent_hub/agents/notify.py` is called for, with a name out of `ACCOUNT_ACTIONS` of `src/agent_hub/notifications/view.py`.
-  These are a removed passkey, a replaced recovery code, a revoked agent, a changed role, a changed credential, a replaced key bundle, a created invitation, a request to a device and a confirmed pairing from another computer.
-  That notice is written with the act and sent after it; for an act outside that list the hub writes no such notice today.
-  Pull request #4880 builds the notice `agent_act` of the acts an agent proves with its own key, and opens no step.
-  The pull requests that open the steps write it for each step they open: #5003 for agents, sign-in and keys, #5312 for approval keys, deploy devices, deploy signatures and the release approval, and #4990 for acts on GitHub.
-  The notice of every other security-relevant act has no pull request yet.
+  The person hears of security-relevant acts of their agent (ADR-4749 section 2), but the hub does not tell them of every one yet.
+  Which ones it tells today only the code says: the calls of `account_change` in `src/agent_hub/agents/notify.py`.
   Today a revocation ends the agent's access at once, deletes its sealed identity, closes its open streams and screens and tells the device of a revoked session orchestrator to end it (`src/agent_hub/agents/revocation.py`).
-  That it also ends the agent's pending requests and every approval of it whose merge or rollout has not happened yet is not built yet.
-  Pull request #4880 builds the part every step shares: a revocation voids the agent's open challenges and proven acts (`agents/proofend.py`) and ends its sealed requests to a device.
-  #5003, #5312 and #4990 build on it for what their steps leave open.
+  That it also ends the agent's pending requests and every approval of it whose merge or rollout has not happened yet is not built yet (ADR-4749 section 7).
   A step that is still to be opened is opened to the agent only together with both, the notice and that end (ADR-4749 sections 2 and 7).
-  Open today without a notice are the grants into a release base and the merge freeze: of the agents, `src/agent_hub/merging/grants.py` and `freeze.py` refuse only one that acts as a session, and they write the audit row and no notice, and no pull request builds that notice yet.
-  A grant the agent set stays when the agent is revoked, as one the person set; the person revokes it like any other.
+  Open today without a notice are the grants into a release base and the merge freeze: of the agents, `src/agent_hub/merging/grants.py` and `freeze.py` refuse only one that acts as a session, and they write the audit row and no notice (ADR-4749 section 4, B7).
   A person and their agent are one approver, never two, wherever a second one is asked for.
   Being able to is not being told to: the agent acts on its person's order, and the working rules on when an agent acts, for example who merges into `main`, stay as they are.
-  Where this file or [REVIEW.md](REVIEW.md) leaves a step to a person, their agent with full access may take it on that person's word as well, and where either says that an agent is refused such a step, it means a session or a subagent without full access.
-  A decision or an order that a rule asks of a person stays that person's; the agent passes it on and carries it out.
+  Where this file or [REVIEW.md](REVIEW.md) names only a person for a step, the platform still never refuses that step to their agent with full access; when the agent is to take it, the working rules say.
+  They leave the merge into `main` to a person ([docs/a38.md](docs/a38.md#ready-and-who-merges), ADR-4749 section 2).
+  Where either file says that the platform refuses an agent such a step, it means a session or a subagent without full access.
   What a third party or hardware outside the platform demands is named with the closest possible way (ADR-4749 section 6).
   The steps the code still keeps for the person, each gesture it does not yet take as the agent's own signature among them, are defects, listed with the group that opens each in ADR-4749 section 4; never add one.
   Parity is measured by the effect and not by the existence of a command: a new writing route comes with its case in the guard that runs the action once as the person and once as their agent.
@@ -338,20 +332,19 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   From 2026-12-14 to 2026-12-21 two valid approvals were required; the owner will introduce two approvals again later.
   Once [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) is accepted and built, the approval of this repository's production comes before the merge of its release pull request `staging` -> `main` instead, and the target deploys exactly that merge commit (the exception under "Release flow" below).
   A change reaches `staging` and `main` only through the release pull requests `develop` -> `staging` and `staging` -> `main`, which the release automation (`.github/workflows/auto-release-pr.yaml`) opens.
-  Never open a pull request into `staging` or `main` yourself - not on GitHub, not with `gh pr create`, not with an operation of the platform - and never merge into `main` without an order: the owner does.
-  The only other merge into `main` is the hub's executor under the exception of ADR-1821 below, once it is accepted and built; a session does not merge into `main`, and an agent with full access does so only on its person's order.
+  Never open a pull request into `staging` or `main` yourself - not on GitHub, not with `gh pr create`, not with an operation of the platform - and never merge into `main`: the owner does.
+  The only other merge into `main` is the hub's executor under the exception of ADR-1821 below, once it is accepted and built; no session and no agent ever merges into `main`.
   A person whom GitHub lets merge there gives the release on the platform as well (**Release flow** below).
 - **Release flow** (the same flow as in app, backend, wallet-api and front-api): Every pull request targets `develop`.
   The release path is `develop` -> `staging` -> `main`: a merge into `develop` releases DEV and a merge into `staging` releases STG; `main` holds what may go to production, and production is released only after the approval named in the point above.
   `.github/workflows/auto-release-pr.yaml` runs after every push to `develop` or `staging` (and by hand) and opens the release pull requests `develop` -> `staging` and `staging` -> `main` whenever the head has commits the base lacks and no such pull request is open; nobody opens a release pull request by hand.
   The check `release source branch` (`.github/workflows/platform-release-source.yml`) fails a pull request into `staging` whose head is not this repository's `develop`, one into `main` whose head is not this repository's `staging`, and one the release automation did not open.
   The release automation starts that check itself right after it opened a release pull request, so its result stands on the head at once.
-  It opens `develop` -> `staging` as a draft and `staging` -> `main` ready for review, because the one approval of [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) is the only step left to take there; marking the draft ready starts no further run.
+  It opens `develop` -> `staging` as a draft and `staging` -> `main` ready for review, because the one approval of [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) is the only step a person takes there; marking the draft ready starts no further run.
   Release pull requests are merged with a merge commit.
-  An agent merges the finished one into `staging`; the one into `main` a person merges, or their agent with full access on that person's order, never without one; the way to do it is in [docs/a38.md](docs/a38.md#ready-and-who-merges).
-  The one narrow exception is [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) for the release pull request `staging` -> `main` of this repository, in force once that decision is accepted and built; until then it is merged as above.
-  Then the hub's executor merges it once a person with a release grant, or their agent with full access on that person's order, gave one approval with an allowlisted approval key over its signed release request, and the target deploys only the merge commit that approval names.
-  The agent signs with a key of its own, never with the person's; that the code still takes this approval from the person alone is one of the defects **An authorized agent marks ready and asks the hub to merge** below names.
+  An agent merges the finished one into `staging` and only a person the one into `main`; the way to do it is in [docs/a38.md](docs/a38.md#ready-and-who-merges).
+  The one narrow exception is [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) for the release pull request `staging` -> `main` of this repository, in force once that decision is accepted and built; until then a person merges it as above.
+  Then the hub's executor merges it once a person with a release grant gave one approval with an allowlisted approval key over its signed release request, and the target deploys only the merge commit that approval names.
   An admin of the organization may give that approval although checks did not pass that GitHub itself does not require on `main`, with a logged exception that names each of them (ADR-1821 section 12).
   A person whom GitHub lets merge into `main` gives the release with the same button also with any other open condition and without a release grant (ADR-1821 section 16).
   The approval of the release text with an allowlisted key stays necessary, because it decides what production runs, and the person's own account then writes the merge.
@@ -363,7 +356,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   A task that already holds written files without a draft opens it immediately, as the next rule says for a commit.
 - As soon as the first signed task commit exists, push and open a **draft** pull request immediately ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md)).
   Stay draft until **Ready for review** (below).
-  The merge completes the pull request: the hub's merge of a finished pull request (**Auto-merge** below), or, for what the hub does not merge by itself, that of a person or of their agent with full access on that person's order.
+  The merge completes the pull request: the hub's merge of a finished pull request (**Auto-merge** below), or a person's for what stays with a person.
 - Sign commits with the GitHub identity that owns the commits.
 - Public repository: English for commits and comments.
   Everything in this repository is written in English: documentation, rule texts, ADRs, code comments, commit messages, pull request titles and texts.
@@ -459,7 +452,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   The one exception is the platform's own Review 1: when it posts a defect-free Review 1 comment the A38 guard counts on a draft without `ci`, it sets `ci` right before the comment, so the gate finds the label (ADR-1145).
   So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
   In these lines on the label, an agent means a session, a subagent or a bot; the step left to a person is open to their agent with full access on that person's word as well.
-  The hub still refuses the operation whoever asks, because `refusal` of `src/agent_hub/operations/labels.py` takes no actor: a defect and no permission, which pull request #4990 opens for the main session of the hosted orchestrator.
+  The hub still refuses the operation whoever asks, because `refusal` of `src/agent_hub/operations/labels.py` takes no actor: a defect and no permission.
   Before each dispatch the gate reads the light workflow's file at the head SHA and dispatches only a file that declares the input `head`, with `head` and, where declared, `pr`: its first step then checks the head, and its run is in the group a newer commit's canceller joins.
   Any other file - one without inputs (a branch created before this rule carries the old light workflows, which would run without head check, and no newer commit of that branch cancels them), one without `workflow_dispatch`, or a missing one - is skipped with the notice "take develop once; the new head needs its own dispatch".
   There is no dispatch without inputs and no second try: any dispatch or read error fails the gate.
@@ -557,6 +550,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
 - **A person's own act** ([KONZEPT E-102](docs/platform/KONZEPT.md#e-102), [ADR-3726](docs/platform/adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md), [ADR-3819](docs/platform/adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)):
   what GitHub lets a person do with a pull request, that person can do on its page of agent.dfx.swiss as well, and their agent with full access on that person's word, also past the platform's own conditions.
   This is the one place that says so; every other condition of this file binds the hub's own merges, automatic paths and sessions, and a person and their agent with full access as far as they do not pass it over here.
+  It says what they are able to do; who merges into `main` stays as the working rule says (**Release flow** above).
   - The acts are to merge, mark ready, approve, close and reopen a pull request, to re-run a run and to start a workflow.
     The central executor writes each one with the person's own connected GitHub account, and GitHub judges that account's right at the write, so whoever GitHub refuses stays refused.
   - The page shows each open condition of the platform as a warning, for example a check that is not green, a missing review, a draft, a freeze, an opt-out, a protected path, a fork or the form of the text, and the person names every one they pass over.
@@ -568,7 +562,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   - The act is written once and never blindly a second time, and the audit keeps it as `pr.person_act` with who, when, the role, what was passed over and the outcome.
     GitHub pins the head of a merge and an approval only; Ready, a close and a reopening take the pull request as it stands then, and a draft stays ready when GitHub refuses its merge.
   - The person gives such an act in the browser, and their agent with full access gives it on that person's word with its own signature, recorded as the agent's act.
-    The code still takes it from the person alone, who confirms with the passkey exactly the request their local agent or hosted orchestrator asks for and whose browser then signs: a defect to be opened (ADR-4749 section 4, group C), and no permission; pull request #4990 opens it.
+    The code still takes it from the person alone, who confirms with the passkey exactly the request their local agent or hosted orchestrator asks for and whose browser then signs: a defect to be opened (ADR-4749 section 4, group C), and no permission.
     No session without full access, no subagent and no automatic path gives one.
   - It works for every repository the organization's GitHub connection reaches.
     In one the hub does not keep, no condition of the platform but the freeze exists, GitHub alone says who passes its rules, and nothing is written on a pull request into `main`, `master` or `staging`.
@@ -673,7 +667,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
 - **Auto-merge only for changes that alter nothing in production** ([ADR-1276](docs/platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md)): auto-merge is only for tests, for features behind a switch that is off in production, and for bug fixes.
   Bug fixes and features behind a feature switch are merged directly as well, not only pull requests of tests ([correction of ADR-1276](docs/platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md#correction-of-2026-12-16-bug-fixes-and-switched-features-merge-too)).
   The platform merges a pull request automatically only when its head is in a class, whatever the pull request's setting, the task's mode or the workgroup switch say; `off` on the pull request always wins.
-  It holds in every workgroup of the organization, and it narrows **Auto-merge** below: a finished pull request in no class is not merged by the hub by itself; a person merges it, or their agent with full access on that person's order.
+  It holds in every workgroup of the organization, and it narrows **Auto-merge** below: a finished pull request in no class is not merged by the hub, and a person merges it.
   One exception is a person's merge order (ADR-1433, next rule): a pull request it covers needs no class.
   The other is a rules pull request: it declares no class, and the hub merges it on an admin's release of exactly its head ([Rules documents](#rules-documents)).
   - `tests`: every changed file is a test file of the class of the trusted `.github/auto-merge.json` (the acceptance and measurement records of the class `markdown` count as tests); the paths alone decide.
@@ -686,7 +680,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   - `feature_off`: declared with `Auto-merge class: feature_off` and one line `Feature flag: <name>` per switch of `src/agent_hub/features.json`; the hub checks only that each named switch exists, that no value of `stg` or `prd` changes against the merge base, that each named switch is off there, and that no CI, deploy, image, dependency, lock or migration file changes.
     That the feature is completely behind its switch is judged by both reviews.
     In DFXswiss/app the switches are the camelCase names of `src/config/feature-flags.ts` with the values of `src/config/features/stg.json` and `prd.json` (ADR-1276 addendum of 2026-12-21, runbook auto-merge).
-  - Everything else - a change that switches a feature on (or off) for staging or production, a migration, CI, deploy or dependency changes, a refactoring, a mix - is merged by a person, or by their agent with full access on that person's order, also with auto-merge switched on.
+  - Everything else - a change that switches a feature on (or off) for staging or production, a migration, CI, deploy or dependency changes, a refactoring, a mix - is merged by a person, also with auto-merge switched on.
     A pull request a person's merge order covers is merged by the hub on the mechanical conditions alone (ADR-1433).
   - The pull request then shows "Auto-merge: waiting - not_eligible: <reason>" on the platform (`no_class`, or why the declared class does not hold); the task's session is not told of it (ADR-1276 section 4).
   - The hub reads the class itself for every pull request, also one set `on` or of a task with the mode (ADR-1316 P5, ADR-1276 addendum of 2026-12-16); `not_eligible: not_asked` stays only for facts the hub kept without a class.
@@ -708,7 +702,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   - A locally connected agent and the hosted orchestrator do the same for their person, on that person's word, with the opt-out, grants into a release base (`staging`, `main`) and the freeze; the hub refuses none of these to them (ADR-4749 section 4, B7).
     These are open today; the hub does not yet tell the person of such an act of their agent (**An agent with full access is never restricted compared with its person** above).
     The code still keeps these steps to production for the person: approving a release, the approval keys, registering a deploy target, signing a deploy and, through the approval it needs, the canary of a release.
-    Each is a defect to be opened and no permission (ADR-4749 section 4, B1 to B5), and pull request #5312 opens them; for **A person's own act** the mark stands there.
+    Each is a defect to be opened and no permission (ADR-4749 section 4, B1 to B5); for **A person's own act** the mark stands there.
     An agent acting as a platform session stays refused every write of grants, managers and the freeze (`mode_needs_instruction`).
   - A pull request without a grant of its task owner gets `no_grant`, which names who provides the grant.
 - **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), "Owner decision of 2026-12-14: merge by default"; [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
@@ -725,9 +719,8 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   A finished pull request in a class (**Auto-merge only for changes that alter nothing in production** above) that a person has to merge by hand is a bug of the hub.
   The hub records the class of each head in the audit, and after it merged a head in the class `markdown` or `tests` the merge account posts one comment that names the class and the head.
   A new test that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration is added to the `except` list of the tests class in `.github/auto-merge.json` in the same pull request, so that such a change is never tests-only.
-  A person, or their agent with full access on that person's order, still merges the release pull request into `main`, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
-  The person merges them on the platform or on GitHub; the agent with full access merges them through the platform, with the same result.
-  Both are **A person's own act** above; today the person still confirms each such act their agent asks for, a step that is not opened yet and that the same point names.
+  A person still merges the release pull request into `main`, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
+  That person merges them on the pull request's page of the platform or on GitHub (**A person's own act** above).
   The hub merges no release pull request by itself; who merges the one into `staging` says [docs/a38.md](docs/a38.md#ready-and-who-merges).
   A person may set a pull request's auto-merge `off` (the opt-out) or stop the workgroup's auto-merge (the emergency stop); an agent that acts as a session never writes a merge itself and never switches auto-merge on, and it may switch it off.
   An authorized agent asks the hub's executor for one merge as its person (ADR-1905, above); that is no auto-merge setting.
@@ -1381,11 +1374,10 @@ Ready for review requires all of:
    When spine and pr-review are attached, `agent allow --action pr-ready` only checks task state (`pushing` or `pr-review`); it is not the leave-draft verdict.
    Do not mark ready if it denies.
    Ready for review is still not merge and not completion.
-8. The hub's executor merges, only with every check of the head green and the reviews a merge needs (**Merge** above): by itself for a pull request in a class or under a merge order (**Auto-merge** above), and on request of an authorized agent or a person under that person's merge grant (ADR-1905).
-   Beyond that, a person merges by hand only what the hub may not merge, or has their agent with full access merge it through the platform.
+8. The hub's executor merges, only with every check of the head green and the reviews a merge needs (**Merge** above): by itself for a pull request in a class or under a merge order (**Auto-merge** above), and on request of an authorized agent or a person under that person's merge grant (ADR-1905); a person merges by hand only what the hub may not merge.
    An admin's own request into a base that is no release branch needs no merge grant ([ADR-1660](docs/platform/adr/1660-merge-requests-merge-grants-and-one-merge-executor.md), amendment of 2026-12-29).
    A rules pull request waits for an admin's release of exactly its head on each of these ways ([Rules documents](#rules-documents)).
-   A person, or their agent with full access on that person's word, may merge past open conditions (**A person's own act** above).
+   On the pull request's page a person may merge past open conditions (**A person's own act** above).
    This holds for every opener: `one_review_authors` does not waive Review 2 for a merge.
    Claim pull-request completion only after that merge is verified.
    When spine is attached, `agent allow --action task-done` still needs the workflow checklist and both summary sentences; that ledger state is not proof of pull-request completion.
