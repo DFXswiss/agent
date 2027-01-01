@@ -526,6 +526,28 @@ def test_a_restarted_daemon_keeps_a_continuation_the_hub_orders_no_more_behind_t
     run(store_dsn, body)
 
 
+def test_the_own_time_of_an_earlier_failure_never_holds_a_later_one(store_dsn: str) -> None:
+    """The turn is refused again and the hub stops ordering it before the next look at the access order."""
+
+    async def body(found: FKit) -> None:
+        orders_login(found, [42, 42])
+        child = await child_of(found)
+        await failed(found, child, retry.LOGIN_REFUSED)
+        env = found.kit.session_env
+        async with found.env.pool.connection() as conn:
+            await retry.align(env, conn, child, None)
+        found.wall.now = T0 + 42
+        await retry.run_once(found.deliverer)
+        found.wall.now = T0 + 50
+        await failed(found, child, retry.LOGIN_REFUSED)
+        orders_login(found, None)
+        async with found.env.pool.connection() as conn:
+            await retry.align(env, conn, child, None)
+        assert (await row(found, child) or ())[2] == at(T0 + 92)
+
+    run(store_dsn, body)
+
+
 def test_without_the_hubs_schedule_a_refused_login_ends_the_turn_at_once(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
