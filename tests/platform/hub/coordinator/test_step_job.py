@@ -37,6 +37,7 @@ def _fresh(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(jobs, "_waiting", {})
     monkeypatch.setattr(jobs, "_alarm", [math.inf])
     monkeypatch.setattr(jobs, "_unread", [0])
+    monkeypatch.setattr(jobs, "_retry", [-math.inf])
     monkeypatch.setattr(passes, "PASSES", passes.Passes())
 
 
@@ -196,6 +197,8 @@ def test_a_failed_read_of_the_tasks_loses_no_note(ops: Ops, monkeypatch: pytest.
     other, other_session = base._on(ops)
     base._session(ops, other_session, "idle")
     steps, again, woken = _steps(monkeypatch), cast(list[float], []), cast(list[float], [])
+    clock = [100.0]
+    monkeypatch.setattr(jobs, "_monotonic", lambda: clock[0])
     monkeypatch.setattr(jobs, "wake", lambda _name, after=0.0: again.append(after))
     monkeypatch.setattr(noted, "wake", lambda _name, after=0.0: woken.append(after))
 
@@ -206,13 +209,47 @@ def test_a_failed_read_of_the_tasks_loses_no_note(ops: Ops, monkeypatch: pytest.
     jobs._waiting[UUID(other)] = 0.0  # one an earlier pass left
     with monkeypatch.context() as patched:
         patched.setattr(jobs, "transaction", broken)
-        assert [jobs.step_noted(_context(ops, now)) for _ in range(2)] == [0, 0]
+        for _ in range(2):
+            assert jobs.step_noted(_context(ops, now)) == 0
+            clock[0] = jobs._retry[0]
     assert again == [jobs.HELD_S, 2 * jobs.HELD_S]
     _built(repo, base.NUMBER)
     assert woken == [noted.SETTLE_S] * 2  # a new note waits for no retry
     jobs.step_noted(_context(ops, now))
     assert {found[0] for found in steps} == {task, other}
     assert jobs._unread == [0]
+
+
+def test_the_failed_reads_of_an_outage_share_one_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """New notes wake further passes during an outage. Red before: each of them set a retry of its own, so the timers
+    piled up."""
+    clock, again = [100.0], cast(list[float], [])
+    context: Any = SimpleNamespace(pool=None)
+
+    def broken(*_args: Any, **_named: Any) -> None:
+        raise psycopg.OperationalError("no connection")
+
+    monkeypatch.setattr(jobs, "transaction", broken)
+    monkeypatch.setattr(jobs, "_monotonic", lambda: clock[0])
+    monkeypatch.setattr(jobs, "wake", lambda _name, after=0.0: again.append(after))
+
+    def read() -> None:
+        noted.note_task(UUID(int=1))
+        assert jobs.step_noted(context) == 0
+
+    for passed in (0.0, 0.05, 0.1, 0.15):
+        clock[0] = 100.0 + passed
+        read()
+    assert again == [jobs.HELD_S]
+    clock[0] = math.nextafter(jobs._retry[0], 0.0)  # the retry itself, a rounding step early: it sets the next one
+    read()
+    read()
+    assert again == [jobs.HELD_S, 2 * jobs.HELD_S]
+    # a read in between worked, so the next failure waits the short time again: the later retry does not stand for it
+    jobs._unread[0] = 0
+    read()
+    assert again == [jobs.HELD_S, 2 * jobs.HELD_S, jobs.HELD_S]
+    assert set(noted.NOTED.take()[1]) == {UUID(int=1)}  # no note is lost
 
 
 def test_a_task_just_decided_waits_and_is_not_forgotten(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:

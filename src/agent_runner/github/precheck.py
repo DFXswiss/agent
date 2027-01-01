@@ -21,7 +21,8 @@ identity's token:
 - `repo_access(request)` (every type with `repo`): additionally `GET /repos/{repo}` with the resolved identity's
   token: an access refusal (`404`, SAML single sign-on, an organisation's restriction of OAuth Apps or classic tokens)
   -> `repo_not_accessible` with the one next step (`reach.refusal`, KOR-65: the pipeline holds the operation and asks
-  the owner of the task's GitHub identity to take that step), `401` -> `github_not_connected`; any other failure ->
+  the owner of the task's GitHub identity to take that step), a renamed repository -> `repo_not_accessible` at once
+  (`reach.renamed`), `401` -> `github_not_connected`; any other failure ->
   `upstream_error` (`access_failed`: a failure of the moment, `GitHubError.retryable`, marks the step's note
   transient, so the pipeline holds the operation as `github_unavailable` and checks it again, HOT-52; only a lasting
   failure is refused, and the session may request it again). Types that write to the repository go
@@ -32,7 +33,7 @@ identity's token:
   executor knows without a read of its own whether the company App writes the label (`labeller.labeller`).
   `github.create_pull_request` opens a pull request from that fork when the identity may only read the repository
   and its fork holds the head (`fork.pull_route`). Before either way through a fork the repository itself is taken
-  while another account of the task may write it (`branch_home.writes_here`, HOT-33 addendum of 2026-12-31), and the
+  while the hub names an account that writes it (`branch_home.writes_here`, HOT-33 addendum of 2026-12-31), and the
   changes of a pull request that account opened are made with it (`branch_home.changes_here`).
 
 RUN-10 registers its own pre-checks for `github.checkout`, `github.commit` and `github.push` (the registry allows one
@@ -139,7 +140,9 @@ async def repo_access(request: PrecheckRequest) -> PrecheckResult:
     except ops.NotConnected:
         raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None
     except GitHubError as error:
-        refused = None if client is None else reach.refusal(client, repo, error)
+        refused = reach.renamed(error)
+        if refused is None and client is not None:
+            refused = reach.refusal(client, repo, error)
         if refused is not None:
             try:
                 raise refused from None

@@ -172,10 +172,14 @@ PLACES: Mapping[str, str] = {
     "attempts_exhausted": "last_attempt",
     "unclear": "last_attempt",  # GitHub gave the merge no clear answer (`merging.executor.UNCLEAR`)
     "cancelled": "last_attempt",
-    "superseded": "last_attempt",  # ended for the merge of a person's own account (`merging.requests._end_stopped`)
+    "superseded": "last_attempt",  # ended for the merge a person asked for (`merging.requests.SUPERSEDED`)
     "refused": "last_attempt",
     "outdated": "last_attempt",
     "stopped": "last_attempt",
+    # the hub takes the base in before the merge (ADR-1660 section 4): it runs while the request waits, then opens
+    **dict.fromkeys(("base_taking", "base_place", "base_session", "base_unread", "base_unconfirmed"), "last_attempt"),
+    **dict.fromkeys(("base_rounds", "base_unwritable", "base_unverified", "base_refused"), "last_attempt"),
+    **dict.fromkeys(("base_unknown", "base_occupied", "base_unsent", "base_lost"), "last_attempt"),
     # the GitHub approval of a release (ADR-1821 section 7): `last_attempt` runs while the request waits for it
     "github_approval_pending": "last_attempt",
     "review_not_connected": "last_attempt",
@@ -239,6 +243,14 @@ ATTEMPT_REASONS = frozenset(
         "act_unclear",
         "act_unanswered",
         "act_unconfirmed",
+        "base_rounds",
+        "base_unwritable",
+        "base_unverified",
+        "base_refused",
+        "base_unknown",
+        "base_occupied",
+        "base_unsent",
+        "base_lost",
     }
 )
 """The reasons of an ended merge request that say something no other entry says (`link_conditions` is none of them: it
@@ -246,7 +258,18 @@ holds no merge of auto-merge, and the entries of the extra conditions say which 
 not hold)."""
 RULE_REASON = "rule_"
 """The prefix of the reason that names a protection rule the hub does not know (`automerge.release_hold.RULE`)."""
-WAIT_REASONS = frozenset({"github_approval_pending", "merge_unconfirmed", "merge_unconfirmed_workflows"})
+WAIT_REASONS = frozenset(
+    {
+        "github_approval_pending",
+        "merge_unconfirmed",
+        "merge_unconfirmed_workflows",
+        "base_taking",
+        "base_place",
+        "base_session",
+        "base_unread",
+        "base_unconfirmed",
+    }
+)
 """The reasons a queued merge request waits for that no other entry says."""
 RELEASE_WAIT_REASONS = frozenset({"facts_pending"})
 """The reasons only a queued release waits for that no other entry says: `fresh_facts` is of the facts of the head,
@@ -657,15 +680,15 @@ DRIVER_WAITS = (
     "checks_pending", "checks_held", "light_missing", "fork_head", "auto_fix", "conflict_list", "rerun_pending",
     "turn_open", "no_change_yet", "merge_unknown", "review_running", "quick_running", "work_running", "fix_running",
     "other_job", "person_asked", "person_wait", "ready_pending", "merge_pending", "change_unread", "carry_pending",
-    "review2_unread", "silent", "person_merge", "earlier_open", "not_read_yet", "read_failed", "read_throttled",
+    "review2_unread", "silent", "person_merge", "earlier_open", "heavy_queue", "base_red", "session_asked",
+    "review_waits_device", "rounds_pause", "not_read_yet", "read_failed", "read_throttled",
 )  # fmt: skip
 """The reasons of its waits (`machine.WAITS`) and of a read the hub could not make (`automerge.reads`)."""
 DRIVER_LATE = ("carry_pending", "change_unread", "light_missing", "merge_unknown", "review2_unread", "silent")
 """The causes of a late start (`machine.LATE_CAUSES`)."""
-DRIVER_PERSON = frozenset(
-    {"driver_job_ask", "driver_waits_person_asked", "driver_waits_person_wait", "driver_waits_person_merge"}
-)
-"""What only a person ends."""
+DRIVER_PERSON = frozenset({"driver_waits_person_asked", "driver_waits_person_wait", "driver_waits_person_merge"})
+"""What only a person ends. The job `ask` is none of it: a session gets it and looks for another way out (ADR-4700
+point 7)."""
 
 FOUND: frozenset[str] = frozenset(
     {
@@ -747,10 +770,13 @@ class Tree:
         self.current = judged and same_base
         """The stored rules judged exactly the current commit for the current base."""
         fresh = self.current and "facts" not in _outcomes(rules) and bool(rules.get("rules"))
-        self.fresh = fresh
-        """The decision judged fresh facts of the current commit for the current base."""
         # a row of the hub from before the flag holds no view: its decision alone counts until the next one is stored
         kept = shown.get("head") == source.head_sha and shown.get("base") == source.base and "refreshing" in shown
+        # a view without a time beside judged facts: the background found them built for another base
+        # (`agent_hub.evaluation.decide.view_of`), so nothing they say is shown, also not the stage
+        elsewhere = fresh and kept and source.shown_at is None
+        self.fresh = fresh and not elsewhere
+        """The decision judged fresh facts of the current commit for the current base."""
         found = shown if kept else (rules if fresh else {})
         self.refreshing = found.get("refreshing") is True
         """The hub reads the facts behind `rules` again, as the background stored it."""
@@ -767,7 +793,8 @@ class Tree:
         self.facts_at = source.shown_at if kept else (source.facts_at if fresh else None)
         """When the facts behind `rules` were built; None while the hub never read any of this head for this base."""
         self.path_known = self.facts_at is not None and found.get("stage") in STAGE_RULES
-        stage = found.get("stage") if self.path_known else (rules.get("stage") if self.current else None)
+        judged_stage = rules.get("stage") if self.current and not elsewhere else None
+        stage = found.get("stage") if self.path_known else judged_stage
         self.stage = str(stage) if stage in STAGE_RULES else guessed(source.base)
 
     def own(self, code: str, holds: bool, met: str, missing: str, **values: str | int) -> Node:
@@ -1284,7 +1311,8 @@ class Tree:
     def last_attempt(self) -> Node:
         attempt = self.source.attempt
         if attempt is not None and attempt.head_sha == self.source.head_sha:
-            reason = "cancelled" if attempt.state == "cancelled" else attempt.reason
+            stopped = attempt.state == "cancelled" and attempt.reason != "superseded"  # which names its own reason
+            reason = "cancelled" if stopped else attempt.reason
             named = reason is not None and (reason in ATTEMPT_REASONS or reason.startswith(RULE_REASON))
             if attempt.state in ("refused", "failed", "cancelled") and reason is not None and named:
                 return Node("last_attempt", OPEN, "attempt_failed", values={"reason": reason}, read_at=attempt.at)
@@ -1588,7 +1616,9 @@ def held(
         Source(
             head_sha=str(rules["head"]),
             base=base,
-            state="open",
+            # the tree reads these two from the pull request's row (`Tree.ready`), so the decision says them here
+            state="closed" if {"closed", "not_open"}.intersection(blockers) else "open",
+            draft="draft" in blockers,
             mergeable=None,
             now=now,
             pull_read_at=now,

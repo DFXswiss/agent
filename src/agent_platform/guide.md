@@ -548,6 +548,15 @@ agent-platform task create --wg <wg_id> --text - --model <model_id>  < prompt.tx
 agent-platform task model --task <task_id> --model <model_id>   # change it (the task's owner only); default clears it
 ```
 
+A model that only DFX access runs - the DeepSeek models over OpenRouter, for example
+`deepseek/deepseek-v4.1-flash-1214` - pins a new task to DFX access by itself, also when you have an own subscription:
+naming it is your choice of paid DFX access for that task, and the fallback settings do not bar it (ADR-1027,
+amendment of 2026-12-31).
+Such a task stays there: every session and subagent of it runs a model of DFX access, and a model of another access is
+refused with `combination_fixed`; create a new task for another model.
+A task without a combination (`task show`: no `combination`) is not pinned by a later `task model`: it walks its
+owner's settings, so give it such a model only while `models` names the model's `unpinned.selectable` as true.
+
 The main session and every subagent that names no model of its own run on the task's model - unless the task's owner
 set a model for their subagents (ADR-1032):
 
@@ -1251,7 +1260,8 @@ one of them lacks something else, waiting for the `assigned` person, `starting`,
 started; null while the hub has sent no attention record; for `pull` the field `agent_reason` names what is missing for the
 pull request furthest from its merge: `pull_late_` and the cause (the hub did not start its review or light checks in
 time, an error of the hub: `silent`, `change_unread`, `merge_unknown`, `carry_pending`, `light_missing`,
-`review2_unread`), `pull_draft`, `pull_conflict`, `pull_checks_red`, `pull_review_defects`,
+`review2_unread`), `pull_many_rounds` (it does not converge), `pull_job_again` (its job came again and again without a
+result), `pull_draft`, `pull_conflict`, `pull_checks_red`, `pull_review_defects`,
 `pull_review_missing`, `pull_checks_missing`, `pull_checks_running`, `pull_person`, `pull_held`, `pull_undecided`,
 `pull_unread`, or `pull_hub_merge` when the hub merges it by itself) -, the record's next step (`next_action`:
 `answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, `urgency`, or null), the step of a
@@ -1296,6 +1306,8 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `diagnose --task` names both under the same words.
 - `task wait` returns only when the task no longer works in this sense: it goes on while a subagent or an operation of the task runs and while a continuation of a refused turn is due (`timed_out` true when the time runs out first), and returns at once for a stop nothing continues.
 - It also goes on while the platform is waking the agent for the end of a step (`wake_pending`, `wake_unknown`).
+- Whether the refused turn was the main session's own, so that no final message of it is waited for, is the hub's answer (`main_stop` of the task), read over the session's whole history; after a refused turn of a subagent alone the final message of the main turn is waited for as usual.
+- Only against a hub before that answer `task wait` reads the main session's row and its newest 100 transitions instead, and may then wait up to 300 seconds for a final message and answer `timed_out` true.
 
 Markdown you write in a repository whose rules ask for it - DFXswiss/agent does (ADR-1040) - has one sentence per line.
 No line is longer than 400 characters, and a table holds short facts only; a table whose cells hold prose is a list with one entry per row.
@@ -1563,7 +1575,8 @@ organization's core repositories - every open pull request of every author, open
 One call answers it within a second; you need no GitHub token and never ask GitHub per repository.
 Open pull requests are those from a feature branch into `develop` (the default branch where
 there is none); release pull requests (head `develop` or `staging`) are not counted and appear only with `--release` or `--class release`.
-A red CI on `develop` or `staging` (`blocked`) blocks every merge there.
+`blocked` names a repository whose `develop` or `staging` is red by the hub's verdict; it holds no merge.
+`light` of a branch says since when it is red and why, with the first red commit, the last good one and the pull requests in question, as far as the hub knows them (ADR-4679).
 Each repository names its newest read and the hub's reader state: `ok`, `throttled` with `reset_at`, or
 `not_configured` (the hub's GitHub App is not set up, so nothing is read).
 `repo overview` reads no switch; only `repo watch`, the watched list of ADR-1035 that ADR-1137 retires, still ends as
@@ -2877,6 +2890,7 @@ agent-platform platform settings                                 # switches, org
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
 agent-platform platform fleet-series --range 24h [--device <id>] # the platform's load and work per step (platform admins)
 agent-platform platform fleet-series --range 7d --device <id>    # one device's CPU, memory, disk and load per step
+agent-platform platform alerts                                   # every alert rule with its state (platform admins)
 agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example  # register a hub environment; its report token is shown once (operators)
 agent-platform platform source list                              # every operations source with its newest results, never a token (admins)
 agent-platform platform source retire <source_id>                # end a source at once; its token is refused from then on (operators)
@@ -2942,11 +2956,15 @@ platform counted before the lists are cut.
 Each device's `active` and the summary's `active_sessions` and `active_vms` count only the work its VMs carry now (a fresh sample, an agent VM with an occupying session or a running work VM); pool, stopped, set-aside and stale VMs count in `group_counts` and `vms` only, and `paused` counts the paused devices.
 Each device has one `status` (ADR-3035): its `state` is `offline`, `paused`, `restricted` or `online`, in that precedence, and `reasons` names every reason that applies; `summary.states` counts the devices per state and always adds up to `summary.devices`.
 Each device's `load_use` is its one load figure: `pct` is 100 less the hub's free figure of its newest measurement, with the resource that binds it (`binding`), or null while the device reports no disk figures; `free_pct` beside it is what is free, 100 less `pct`, and `free_shares` the free parts 0 to 1 of its CPU, memory and disk.
+Each device's `storage_notice` is null or names what fills its disk: `held_vms`, the stopped VMs held for longer than `after_seconds` with their bytes and per reason the VMs and the oldest `since`, and `low_disk`, the free and the needed bytes of a disk that takes no further VM (`need` `start`) or not the next image build (`need` `build`).
 `free` is the free capacity of the whole platform now (`pct`, the newest 300-second step of its series; null without a current measurement), and `summary.usable` counts the devices usable by their state alone: online, or restricted by low capacity alone, also one whose starts keep failing.
 `platform fleet-series --range` (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`) gives per step the platform's load weighted by CPU cores and what it leaves free (`load_pct`, `free_pct`), the devices measured and the CPU core-hours of the sessions and work VMs.
 With `--device` it gives one device's CPU, memory and disk use and its load figure, each with its free counterpart (`free_cpu_pct`, `free_memory_pct`, `free_disk_pct`, `free_pct`).
 A step the hub's background pass has not computed, also one before the oldest measurement where its back-fill stops, says `computed: false`.
 It also names the hub time the answer was built for (`built_at`) and whether it is `outdated` (built more than 5 s before the read, as after a pause in reading); while it is outdated, or the hub has not stored an answer yet (`unavailable` with `retry_after`), the command reads again after a second, at most five times, and then prints the last answer with its `outdated` (or the refusal).
+`platform alerts` gives every alert rule of the platform with the state the hub evaluated last (`firing`, `pending`, `no_data` or `ok`), the most urgent first.
+A rule with `no_data` names its `reason`, and a row with `stale: true` was not evaluated again in time: its state no longer counts, also an `ok`.
+The hub only shows these states and sends no message about them.
 
 Subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
 there and never comes to a computer of your user.
