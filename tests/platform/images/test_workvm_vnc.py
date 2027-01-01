@@ -29,6 +29,7 @@ if args[0] == "-storepasswd":
     sys.exit(0)
 port = int(args[args.index("-rfbport") + 1])
 assert "-localhost" in args and "-rfbauth" in args and args[args.index("-display") + 1] == ":99"
+assert args[args.index("-seldir") + 1] == "recv"  # sends the viewer no clipboard (ADR-106 section 4c)
 server = socket.socket()
 server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 server.bind(("127.0.0.1", port))

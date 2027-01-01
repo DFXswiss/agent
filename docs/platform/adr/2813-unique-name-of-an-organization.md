@@ -60,7 +60,7 @@ Status: Accepted (2026-12-26), on the owner's order of that day.
 ## Consequences
 
 - Links with the ID stay valid for ever; nothing that was sent or stored has to change.
-- A name taken by mistake cannot be given to another organization, not even by an operator: the hub deletes nothing, and there is no command for it.
+- A name taken by mistake cannot be given to another organization, not even by an operator: there is no command for it.
 - An admin who tries names can find out which are taken; each organization can take 20 names at most, but a refused try costs none, and the refusals are in the write log.
 - A backup carries both tables, and a restore inserts the names before the current one, which refers to them.
 - Every read of the current name joins one more table by its primary key.

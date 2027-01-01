@@ -72,6 +72,7 @@ server=postgresql://postgres:postgres@127.0.0.1:55432/postgres
   echo "export PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH"
   echo "export HOME=/home/measuring"
 } >> "$env"
+# it waits for the disk as in production (no scripts/ci_postgres_throwaway.sql): some of the runs report times
 psql "$server" -q -v ON_ERROR_STOP=1 -f scripts/ci_postgres_observe.sql > /dev/null
 
 useradd --create-home --shell /bin/bash --groups docker measuring

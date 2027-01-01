@@ -31,7 +31,6 @@ from agent_runner.metrics import workvm as workvm_metrics
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace.source import Keys
 from agent_runner.runplace.target import REPORT_TRIES
-from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.vm.lima import EXIT_TIMEOUT
 from agent_runner.workvm import browser_helper, calls, hints, jobs, placed_target, reconcile, records, remote
@@ -51,9 +50,8 @@ AWAY = HubTransportError("hub_unreachable")
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    return World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path) -> World:
+    return World(dsn=migrated_dsn, tmp=tmp_path)
 
 
 class Reports:

@@ -191,6 +191,7 @@ WRITES: dict[str, Case] = {
     "repo merge-rule set": "--org {org} --repo octo-org/demo --merge-after review1",
     "repo release-branches set": "--org {org} --branch main --branch staging",
     "repo merge-owner set": "--org {org} --person {unknown} --merges on",
+    "repo repair-owner set": "--org {org} --repo octo-org/demo --wg {wg}",
     "measure start": "--org {org} --repo octo-org/demo",
     "measure setting": "--org {org} --task {task} --free 30",
     "sprint start": "--org {org} --sprint {unknown} --start 2026-12-14 --end 2026-12-27",

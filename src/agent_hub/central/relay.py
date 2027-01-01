@@ -52,6 +52,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.central import store
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.db import kept
 from agent_hub.device.features import announced
 from agent_hub.errors import HubError
 
@@ -143,14 +144,18 @@ def serves(connection: Connection, device: UUID, root_key: bytes, online: Online
 
 
 def _current_keys(connection: Connection, sessions: Iterable[UUID]) -> dict[UUID, tuple[UUID, bytes]]:
-    wanted = sorted({str(session) for session in sessions})
-    rows = connection.execute(CURRENT_KEYS, (wanted,)).fetchall()
+    rows = kept.rows(connection, grant_reads(sessions)[0])
     return {cast(UUID, row[0]): (cast(UUID, row[1]), bytes(row[2])) for row in rows}
 
 
-def _newest_grants(connection: Connection, sessions: Iterable[UUID]) -> dict[tuple[UUID, bytes], Grant]:
+def grant_reads(sessions: Iterable[UUID | str]) -> tuple[kept.Read, kept.Read]:
+    """The reads of `_current_keys` and `_newest_grants`, which `grants_for` needs of a runner with `model.relay`."""
     wanted = sorted({str(session) for session in sessions})
-    rows = connection.execute(NEWEST_GRANTS, (wanted,)).fetchall()
+    return kept.Read(CURRENT_KEYS, (wanted,)), kept.Read(NEWEST_GRANTS, (wanted,))
+
+
+def _newest_grants(connection: Connection, sessions: Iterable[UUID]) -> dict[tuple[UUID, bytes], Grant]:
+    rows = kept.rows(connection, grant_reads(sessions)[1])
     return {
         (cast(UUID, row[0]), bytes(row[1])): (cast(UUID, row[2]), bytes(row[3]), cast(UUID, row[4])) for row in rows
     }

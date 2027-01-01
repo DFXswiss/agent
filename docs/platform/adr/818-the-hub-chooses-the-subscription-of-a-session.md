@@ -465,6 +465,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The request that ended the block does not end the probation; a record that really works leaves it with the next answer of the session placed on it.
   While it is on probation the decision places one session at a time on it: a further session finds it deferred until 600 s after the newest order that placed a session on it since the end.
   A block made within 24 hours after an earlier block of the same record version was ended, by a reading or an answered request, is confirmed when the refused session ran on an order the hub made since that end: only a new version ends it.
+  Amended 2027-01-01: the earlier block is one of the same login, so a write that raises the version and keeps the login confirms as well, and it neither ends the proof nor lets a reading end a later block of that login (ADR-4686 section 3).
   A session on an older order may still hold a token a renewal revoked, so its refusal makes an ordinary block that the next reading ends.
   So a version whose model requests the provider really refuses costs, per 24 hours, the sessions refused before its first block moved them, the one session on probation (one more for each further 600 s in which it made no request), and, only when an answered request after the end ends the probation, the sessions placed at once after it.
   The next block of that version by a session placed since the end is confirmed.
@@ -529,7 +530,8 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   This departs from section 2 for this one state: the state `r` of `walk-vectors.json` is no longer answered like a free own subscription, and `test_walk_parity.py` checks those cases against the same walk with the own subscription skipped.
   A block of the own subscription ends with its record's next version (`limits.renewed`, the renewal or the login) or, while it is not confirmed, with a readable reading of its current version taken after the block (`limits.read`), so one wrong `401` keeps the owner's sessions away no longer than until the next reading.
   Amended 2026-12-16 after the Review 2 of #1426: by the rule of a record of the organization ("Bounded flapping" above) the block is confirmed, and only the next version ends it, when a session whose order in effect was made since an earlier end made it within 24 hours after that end.
-  The earlier end is one by a reading of a block of the same version, made since the record's current version was written (`limits._OWN_WORKS`); no answered request ends a block of an own subscription.
+  The earlier end is one by a reading of a block of the same version, made since the login of the record was written (`limits._OWN_WORKS`); no answered request ends a block of an own subscription.
+  Amended 2027-01-01: both blocks are ones of the same record, which a block of an own subscription names in `identity`, so a block of another record of the owner confirms nothing (ADR-4686 section 3).
   The own subscription has no probation as a record of the organization has (`limits.probation` reads records only).
   So an own subscription whose usage endpoint answers while its model requests are refused costs, per version and 24 hours, one round: every session placed on it between the end by a reading and the first refusal of such a session, which confirms the block - not one round after every reading.
   A refusal of the own subscription that names the version its gateway held is judged by that version, as a refusal of a record of the organization (amendment 2026-12-14): a late `401` of a token a rotation replaced blocks nothing.
@@ -556,6 +558,8 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   It is written when a subscription of the organization answers `429` to a session that acted against no subscription within 600 s before and that is past the grace of its order.
   The grace begins with the order that put the session on the subscription; an order that only begins, moves or ends a wait there starts no new one (since 2027-01-01, `limits._ORDERED`).
   Otherwise each refusal of a session that waits for its only subscription and resumes there would fall within the grace of its own newest order, and no streak would ever mark that subscription.
+  *Amended 2027-01-01 by #5193: this holds for a subagent as well, whose waiting order names no access and is stored as not applied.*
+  *Such an order provisions nothing: it begins no grace, and a session that then moves to another subscription has the grace of the order that names it.*
   Within the grace a `429` marks nothing for anybody, also on a first placement: the time of an observation is the device's word, so a session could date its first refusal where it costs it no act and mark a second subscription with its next one.
   A used-up subscription that no reading shows yet therefore refuses each new start once, and each of them leaves it at once; counting a first placement's `429` on the time the hub received it is left to a later change.
   A `429` of a subscription that is marked used up already writes none and is no act of its session: in a wave each session stays able to mark the next subscription it is refused on.
@@ -585,6 +589,8 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The block is what its owner sees: "My subscriptions" names the need `provider_refused` of the blocked record and its tile "Needs a decision" counts it, as before.
   No further notification is sent, because a renewal or the next readable reading ends many blocks by itself.
   *Amended 2026-12-28 (amendment entry below): a `model_not_in_plan` of such a session counts within the grace as well.*
+  *Amended 2027-01-01 by #5193: only an earlier order that named an access has to have been carried out.*
+  *So the first real placement after orders without an access is a first placement too, and its `401`/`403` blocks a dead token at once.*
 - **Amendment 2026-12-28: a model refused at the start of a first placement counts within the grace.**
   Review 1 of pull request #3768 found the same gap for a refused model: every observation within the grace but a `401`/`403` of a first placement was graced, also `model_not_in_plan`.
   A model the provider refuses fails the session at its start, within seconds, so no `refused_model` limit was made, the task showed no wait for the model, and the hub's next attempt (`agent_hub.sessions.recovery`) ran the same model on the same access again - for both agent programs, and on 2026-12-28 for every session of the second program on a subscription.

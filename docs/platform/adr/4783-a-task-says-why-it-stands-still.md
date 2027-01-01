@@ -34,7 +34,7 @@ Builds on [ADR-4759](4759-a-wait-has-a-state-of-its-own.md), whose task states s
 | `works` | the category is `working` | nothing stands still |
 | `merges` | every open pull request only waits for the hub's merge | the hub merges it |
 | `watches_pull` | the task rests and has an open pull request of its own | the hub keeps reading it |
-| `nothing` | everything else | the hub starts nothing by itself |
+| `nothing` | everything else | the hub starts nothing by itself and may close a delivered task |
 | `unknown` | the category `unknown`, a silent device, or a record from before this change | nobody knows |
 
 - A closed task has none.
@@ -48,7 +48,10 @@ Builds on [ADR-4759](4759-a-wait-has-a-state-of-its-own.md), whose task states s
 - A task whose runner does not say whether a test waits or runs (`unknown/test_unreported`) has no `stands_since` and is not counted, since nobody can tell whether it works.
 - `needs_decision/quota_choice` says `continues`: its owner may choose DFX access, and without a choice the task goes on when the quota is back.
 - A stuck task (`blocked`) with an open pull request says `person`, not `watches_pull`: the open pull request must not hide that somebody has to act.
-- A resting task whose session holds a prompt no turn took yet says `continues`, and so does one whose pull requests all ended while nothing else keeps it open: the job `contexts.pulls_done` books it within its next passes.
+- `nothing` says that the hub starts nothing by itself, not that the task stays open: a resting task whose result counts as delivered is closed by the hub ([ADR-4681](4681-the-hub-closes-delivered-tasks.md)).
+  Whether it will be is known only after a quarter of an hour of rest and by reads the record does not hold, so the record promises no close, and the page names the close as a condition behind the i symbol.
+- A resting task whose session holds a prompt no turn took yet says `continues`, also a stuck one or one whose end is not proven, or `unknown` while the device of its session is silent; and so does one whose pull requests all ended while nothing else keeps it open: the job `contexts.pulls_done` books it within its next passes.
+  Reviews the hub read itself as clean count there as in that job.
 - A resting task whose end the hub cannot prove ([ADR-4681](4681-the-hub-closes-delivered-tasks.md)) says `person`, except `result_unread`: the wake for that result may still come, and its bound ends the record, so it says `continues`, or `unknown` while the device of its session is silent.
 - A pull request the hub knows as merged or closed is not open, also while its link is not ended yet.
 - `watches_pull` promises no wake: whether the guard of [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) wakes the task depends on the repository and its rules.
@@ -57,6 +60,10 @@ Builds on [ADR-4759](4759-a-wait-has-a-state-of-its-own.md), whose task states s
 
 - `model_retry` stands in `blocked`, and only for a resting task ([ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md) section 4): a task of which something works shows that work.
   It stays quiet like the wakes of [ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md): no notification, no event of an orchestrator, and a task that has one is not finished (`agent_hub.attention.derive.QUIET_WAITS`).
+- The notice `task.idle` is held back while the task waits that way, and decided when the wait ends.
+  A wait that ends without a turn sends the signal `attention.rested`, also where the task has an open pull request, and the notice follows it.
+  Where a shorter turn follows, its end tells of the long one before it.
+  Both only as long as no person wrote in between and nobody was told since, neither the owner nor an earlier one.
 - A task whose agent the hub is waking says `continues`, while the agent's device is silent `unknown`, and `person` once the hub gave up; all three keep the end of the step as their `since`, and `diagnose` names them with their own findings.
 - `since` of a wait in `blocked` that ends by itself is the beginning of its own reason, also after another such wait (`quota_wait` to `urgency_hold`), and what follows it begins with its end.
   In `pending` and `unknown` it is the beginning of the wait or of the silence, as ADR-4759 sets it.
@@ -105,6 +112,7 @@ Builds on [ADR-4759](4759-a-wait-has-a-state-of-its-own.md), whose task states s
   A task that met a held lock comes first in the next pass, which follows within seconds (`agent_hub.jobs.turns`); a task whose step fails is logged and holds back no other.
 - One pass derives at most 100 records and counts at most 100 standstills (`PER_PASS`), and the job runs again one second later while some are left: the first pass after a deployment finds every resting task.
   A step that failed does not use up that share, so no task is lost behind failing ones.
+  It searches in pages of at most 500 records (`PAGE`), each behind the last record of the one before, and reads the next page only while a part of its share is left.
 - The rows are read with `list_audit` and the action `task.standstill`, as the counts of ADR-1517 are; the rows with `named` true show that the count runs.
 
 ### 6. Records nobody writes to
@@ -123,7 +131,8 @@ Builds on [ADR-4759](4759-a-wait-has-a-state-of-its-own.md), whose task states s
 - `attention.waits` derives the records `blocked/model_retry` whose time has passed and begins again when the next one passes.
   Every other wait with a time ends with the state of its task (`agent_hub.operations.jobs.settle_lagging`).
 - The work of a signal runs after the commit on the notification worker: it looks without a lock, refreshes only the records that would change, each in its own transaction, and waits at most 80 ms for the audit lock; a lock held longer hands the rest to `attention.recheck`, which is woken a second later.
-- The job `attention.recheck` is only the safety net for a signal that was lost: it logs every record it still had to correct as a lost event (`corrected`), and it lets no failing task hold back another.
+- The job `attention.recheck` is the safety net for a signal that was lost or whose work met a held lock: it logs every record it still had to correct (`corrected`), and it lets no failing task hold back another.
+  A record that time alone moved from one rest to another reason, such as `result_unread` past its bound, is no such correction and is not logged.
   It looks, once a minute, at the records whose next step a device decides, those that go on by themselves or whose device is silent, and derives the ones that would change.
 - The job `attention.standstill` derives an open record that has no next step, or one its category and reason never have (`NEXT_STEPS`, beside the derivation): it comes from before this change, or from a hub of the release before during a rolling start.
 

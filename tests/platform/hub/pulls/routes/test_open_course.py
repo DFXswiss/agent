@@ -215,25 +215,60 @@ def test_another_person_of_a_task_whose_pull_requests_all_ended_counts_with_the_
     assert "event lost: the course of organization" in caplog.text
 
 
-@pytest.mark.parametrize("late", [False, True])
-def test_a_change_a_pass_finds_by_itself_is_a_lost_event_unless_the_event_still_comes(
-    story: Story, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, late: bool
+def lost(caplog: pytest.LogCaptureFixture) -> set[str]:
+    """The sources of which the log names a lost event."""
+    return {source for source in course.SOURCES if f"changed without an event of {source}" in caplog.text}
+
+
+@pytest.mark.parametrize(
+    "told",
+    [(), (frames.PAGE,), (course.TASK,), (frames.READ,), (frames.PAGE, course.TASK)],
+    ids=["none", "page", "task", "read", "both"],
+)
+def test_a_change_a_pass_finds_by_itself_is_a_lost_event_unless_one_of_its_source_still_comes(
+    story: Story, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, told: tuple[str, ...]
 ) -> None:
-    """The bars name another person, and the wake for it is missing: the pass counts it all the same, and says so."""
+    """The bars and the ended pull requests name another person, and the wakes for both are missing: the pass counts it
+    all the same, and says which one is missing, whatever another source told meanwhile."""
     scene, tell_it = story.desk.scene, frames.tell
     wg, writer, admin = str(scene.wg), str(scene.writer.id), str(scene.admin.id)
     story.complete()
-    monkeypatch.setattr(frames, "tell", lambda _orgs: None)
-    story.assign(story.tasks[wg, writer], admin)
+    monkeypatch.setattr(frames, "tell", lambda *_asked: None)
+    task = story.tasks[wg, writer]
+    story.assign(task, admin)
     count(story.desk)
     assert course.run_job(story.context) == 1
     assert "event lost" not in caplog.text
-    if late:
-        tell_it([UUID(str(story.seed.org))])
-        course.run_job(story.context)
+    for source in told:
+        if source == course.TASK:
+            course.ask(UUID(task))
+        else:
+            tell_it([UUID(str(story.seed.org))], source)
+    course.run_job(story.context)
     monkeypatch.setattr(course, "TELL_SECONDS", 0.0)
     course.run_job(story.context)
-    assert ("event lost: the course of organization" in caplog.text) is not late
+    assert lost(caplog) == {frames.PAGE, course.TASK} - set(told)
+
+
+def test_a_lost_event_is_named_also_where_a_new_slot_begins_with_its_change(
+    story: Story, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The time alone changes every line then, and the pass still sees that an ended pull request is another one's."""
+    scene = story.desk.scene
+    wg, reader, admin = str(scene.wg), str(scene.reader.id), str(scene.admin.id)
+    story.add(CORE, (200,), (100,), whose=(wg, reader))
+    story.add(COVERED, (150,), (50,), whose=(wg, reader), kept=False)
+    story.complete()
+    monkeypatch.setattr(course, "TELL_SECONDS", 0.0)
+    story.later(history.SLOT_SECONDS)
+    assert story.count() == 1
+    course.run_job(story.context)
+    assert "event lost" not in caplog.text  # a new slot alone is nobody's event
+    story.later(history.SLOT_SECONDS)
+    story.assign(story.tasks[wg, reader], admin)
+    assert story.count() == 1
+    course.run_job(story.context)
+    assert lost(caplog) == {course.TASK}
 
 
 @pytest.mark.parametrize("held", ["the organization", "a row, by a hub of the release before"])
@@ -331,6 +366,40 @@ def test_the_course_ends_at_the_total_s_own_time_also_across_a_slot(story: Story
     story.seed.run("UPDATE hub.pull_course SET ends_at = ends_at + interval '30 minutes'", {})
     assert (read(story)["state"], read(story)["points"]) == ("building", [])
     story.count()
+    check_all(story, story.desk.scene.writer)
+
+
+def test_the_last_point_has_the_time_of_its_total_while_a_repository_is_behind(
+    story: Story, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The core repository keeps its count, and the total follows the other one: the last complete check stays named
+    beside the figures, and the line ends at the time the total is of."""
+    story.complete()
+    before = ask(story.desk, "open-counts")["counted_at"]
+    monkeypatch.setattr(shown, "_whole", lambda *_asked, **_more: False)
+    monkeypatch.setattr(shown, "STALE_SECONDS", 2 * history.SLOT_SECONDS)
+    story.later(history.SLOT_SECONDS)
+    story.add(COVERED, (-0.25,), whose=(str(story.desk.scene.wg), str(story.desk.scene.writer.id)))
+    story.count()
+    assert ask(story.desk, "open-counts")["counted_at"] == before
+    assert datetime.fromisoformat(read(story)["counted_at"]) - datetime.fromisoformat(before) == SLOT
+    check_all(story, story.desk.scene.writer)
+
+
+def test_the_pass_that_moves_the_total_into_another_slot_begins_its_count(
+    story: Story, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Until the slot of the total is counted there is no line, so none has a hole before its last point."""
+    story.complete()
+    woken: list[str] = []
+    monkeypatch.setattr(nextstore, "wake", woken.append)
+    count(story.desk)
+    assert woken == []
+    story.later(history.SLOT_SECONDS)
+    count(story.desk)
+    assert woken == [frames.COURSE]
+    assert (read(story)["state"], read(story)["points"]) == ("building", [])
+    course.run_job(story.context)
     check_all(story, story.desk.scene.writer)
 
 
@@ -569,7 +638,7 @@ def test_a_course_that_stands_still_or_was_never_counted_is_no_line(story: Story
     assert read(story)["state"] == "building"
     story.complete()
     assert read(story)["state"] == "ready"
-    story.later((course.LATE + 2 * SLOT).total_seconds())
+    story.later((3 * SLOT).total_seconds())
     count(desk)
     assert (read(story)["state"], read(story)["points"]) == ("building", [])
     story.count()
@@ -614,12 +683,28 @@ def test_a_page_without_a_repository_and_a_refused_query(desk: Desk) -> None:
 def sent(monkeypatch: pytest.MonkeyPatch) -> list[list[UUID]]:
     found: list[list[UUID]] = []
 
-    def send(orgs: Iterable[UUID]) -> list[UUID]:
+    def send(orgs: Iterable[UUID]) -> None:
         found.append(list(orgs))
-        return [UUID(str(org)) for org in found[-1]]
 
     monkeypatch.setattr(frames, "send", send)
     return found
+
+
+def test_a_changed_count_tells_the_course_whatever_the_frame_answers(
+    sent: list[list[UUID]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5221. Red before: the organizations told were those `send` answered, so a `send` without an answer
+    ended the writer's pass with a `TypeError`. Here they come from an iterator, as text and twice."""
+    woken: list[str] = []
+    monkeypatch.setattr(frames, "wake", woken.append)
+    frames.take()
+    org = UUID(int=5221)
+    named: list[UUID | str] = [org, str(org)]
+    frames.counted(iter(named))
+    assert sent == [named]
+    assert set(frames.take()) == {org}
+    frames.counted([])
+    assert (woken, frames.take()) == ([frames.COURSE], {})
 
 
 def test_a_pass_tells_the_pages_only_of_another_course(story: Story, sent: list[list[UUID]]) -> None:

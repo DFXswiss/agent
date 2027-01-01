@@ -19,7 +19,6 @@ import contextlib
 import io
 import re
 import time
-import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -29,7 +28,6 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 
-from agent_cli.pg import create_database, drop_database
 from agent_runner import lifecycle
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.crypto.ids import uuid7
@@ -52,7 +50,6 @@ from agent_runner.quota.renewal import EARLY_RETRY_S, REFUSED_AGAIN_S, RETRY_S
 from agent_runner.quota.subscription import POLL_S, SubscriptionPoller
 from agent_runner.reconcile import state
 from agent_runner.sessions.records import time_text
-from agent_runner.store.migrate import migrate
 from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
 from agent_runner.supervisor import Supervisor, SupervisorPolicy
 from agent_runner.sync.http import HubTransportError
@@ -61,6 +58,7 @@ from tests.platform.contracts.harness import Contracts
 from ..credentials.identity_kit import ORG_A
 from ..credentials.kit import ALICE, WALL, Env, kit_env, make_record
 from ..credentials.subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub
+from ..storecopy import store_copy
 from .test_program_quota import USAGE, quota_items
 
 NOW = 1_000_000.0
@@ -642,12 +640,9 @@ async def _pair(dsns: tuple[str, str], kind: str, owner: str, *, announced: bool
 
 
 @pytest.fixture
-def two_stores(store_dsn: str, runner_pg_admin: str) -> Iterator[tuple[str, str]]:
-    name = "t_run_" + uuid.uuid4().hex[:12]
-    other = create_database(runner_pg_admin, name)
-    assert migrate(other).status == "applied"
-    yield store_dsn, other
-    drop_database(runner_pg_admin, name)
+def two_stores(store_dsn: str, runner_pg_admin: str, runner_template: str) -> Iterator[tuple[str, str]]:
+    with store_copy(runner_pg_admin, runner_template) as other:
+        yield store_dsn, other
 
 
 def duo(

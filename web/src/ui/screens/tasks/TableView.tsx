@@ -58,6 +58,7 @@ import type { Label } from '../../../core/tasks/labels';
 import { loadTasks, PAGE_SIZE, titles } from '../../../core/tasks/list';
 import {
   clientFiltered,
+  inHubOrder,
   loadOverview,
   loadOverviewMore,
   type OverviewQueryPart,
@@ -132,6 +133,7 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import {
   arranged,
   entryKey,
+  entryTask,
   groupEntries,
   type GroupEntry,
   type GroupProps,
@@ -1541,6 +1543,9 @@ export function TableView(props: TableViewProps) {
       <WindowedList
         listId="tasks.overview"
         items={entries}
+        {...(sort !== null && { order: `${sort.column} ${sort.direction}` })}
+        sent={inHubOrder(filtered, view.merged)}
+        idOf={entryTask}
         loaded={view.merged.length}
         // the rows of the filters: the hub names no number of them (KONZEPT E-101)
         uncounted

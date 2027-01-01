@@ -97,6 +97,7 @@ None beyond ADR-001.
 2026-12-30, a repair of the outbox push; it changes the batch limits of decision 1 for a device with a backlog.
 
 Context: since [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) the hub stores at most four parts of a push and acknowledges those.
+Since #5329 parts that hold no event and never wait for the audit lock have a bound of their own, four as well, so a push runs at most eight parts.
 A part ends where an event meets an item that may wait for a lock, so for a queue that mixes events with session transitions, audit rows and operations four parts may be a few items.
 The runner sent its next 500 items (at most 4 MiB) with every push all the same, and the hub read, checked and hashed all of them, the digests while it held the device's stream row.
 So a push of a device with a backlog cost the most and moved the queue the least.
