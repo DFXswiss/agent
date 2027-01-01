@@ -550,10 +550,12 @@ def listed(tool: Tool, hub: HubFake, account: User) -> str:
         (conflict("not_settings_author"), "not_settings_author", PUBLISH),
         (conflict("settings_stale"), "settings_stale", PUBLISH),
         (conflict("constraints_mismatch"), "constraints_mismatch", SAVE_AGAIN),
+        (conflict("constraints_not_of_event"), "constraints_not_of_event", PUBLISH),
+        (conflict("settings_event_unbound"), "settings_event_unbound", SAVE_AGAIN),
         ((404, {"error": "not_found"}), "not_found", PUBLISH),
         ((409, {"error": "conflict", "detail": {"reason": "A text, no code"}}), "conflict", PUBLISH),
     ],
-    ids=["not-author", "stale", "mismatch", "no-route", "no-code"],
+    ids=["not-author", "stale", "mismatch", "not-of-event", "unbound", "no-route", "no-code"],
 )
 def test_a_refused_publication_fails_every_command_that_saves(
     tool: Tool,
@@ -572,6 +574,10 @@ def test_a_refused_publication_fails_every_command_that_saves(
     assert (code, failed["ok"], failed["error"], failed["reason"]) == (1, False, "constraints_unpublished", reason)
     assert step in failed["next"]
     assert "merges nothing for this workgroup" in " ".join(failed["next"].split())
+    if ("constraints_unpublished", reason) in NEXT_FOR_REASON:
+        # the repair a refusal of the hub names is one the person's connected agent does as well, and the text says so
+        assert "connected agent with full access" in failed["next"]
+        assert "alike" in failed["next"]
     # the settings event is stored, once, and the failure names it; the hub's decision is not asked for again
     stored = settings_events(hub, listed)
     assert len(stored) == before + 1

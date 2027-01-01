@@ -236,6 +236,8 @@ interface KeeperProps {
   readonly keys: readonly string[];
   readonly shown: readonly string[];
   readonly window: readonly string[];
+  /** The caller places the rows (`renderWindow`): a card may change its column while the keys keep their order. */
+  readonly placed: boolean;
   /** The newest row is the first one and the window follows it. */
   readonly follows: boolean;
   /** The list stands below the head of its page (`headAbove`). */
@@ -267,9 +269,9 @@ function sameStart(previous: readonly string[], next: readonly string[]): boolea
  */
 class ScrollKeeper extends Component<KeeperProps> {
   override getSnapshotBeforeUpdate(previous: KeeperProps): Snapshot | null {
-    const { eye, order, keys, shown, follows, head, newest } = this.props;
+    const { eye, order, keys, shown, placed, follows, head, newest } = this.props;
     this.props.onBefore();
-    if (previous.order !== order || sameStart(previous.shown, shown)) return null;
+    if (previous.order !== order || (!placed && sameStart(previous.shown, shown))) return null;
     const rows = eye.rows();
     const first = rows[0];
     // a window of its own may hold no row with a key
@@ -905,6 +907,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
           keys={keys}
           shown={shownKeys}
           window={windowKeys}
+          placed={props.renderWindow !== undefined}
           follows={newest === 'start' && settled.mode === 'follow'}
           head={head}
           newest={newest}

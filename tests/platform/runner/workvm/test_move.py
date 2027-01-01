@@ -16,7 +16,6 @@ import psycopg
 import pytest
 
 from agent_runner.operations.extensions import OperationFailed
-from agent_runner.store.migrate import migrate
 from agent_runner.workvm import manager
 from agent_runner.workvm.manager import WorkVms
 
@@ -24,9 +23,8 @@ from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, WG, Job, World, sessi
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    created = World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path) -> World:
+    created = World(dsn=migrated_dsn, tmp=tmp_path)
     created.settings = dataclasses.replace(created.settings, slots=1, queue_seconds=60)
     return created
 

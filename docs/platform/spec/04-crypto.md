@@ -2377,6 +2377,9 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: The red phases of a listed branch of a core repository, also of a private one (ADR-4679, `hub.core_branch_head`, `hub.core_branch_red`, `hub.core_branch_red_cause`, `hub.core_branch_rule`):
   the commits the branch had, since when and why it is red, the names of its red checks and of the rows of its lists that do not pass, the numbers of the pull requests in question, and what its check names mean; never a log, a text or code
   - Purpose: the state of each branch with its cause on the page of the repositories
+- Data: The repair of each cause of a red branch (ADR-4983, `hub.core_branch_repair`, `hub.core_branch_repair_order`, `hub.core_branch_repair_owner`):
+  its state with a word for the reason, the attempt, the IDs of the task, session, device and measuring run it went to, the times, and who owns the repair tasks of a repository; never a title or a text
+  - Purpose: the one order per attempt, and where the repair stands on the page of the repositories
 - Data: The two notices of such a red phase (ADR-4979, `hub.core_branch_notice`, `hub.notification`): the names of the repository and the branch, the kinds of its causes, the IDs of the people told, and how far sending it is
   - Purpose: each responsible person hears once that a branch is red and once that it is green again
 - Data: What happens next on an open pull request of a core repository (ADR-3368, `hub.core_pull_shown`; `hub.core_pull_next` of the release before): the kind of its state, the step, the ID of the session or operation that has it, the times since when and until when, and the workgroups it names
