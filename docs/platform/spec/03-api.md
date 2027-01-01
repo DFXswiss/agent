@@ -7653,7 +7653,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `session_reruns` are the reruns a session asked for (`ci.rerun`), in the form of `reruns` and in no other list, so a controller from before the rule for heavy checks takes none.
     `past_review` are the starts of an admin past a missing Review 1, in the form of `reruns` and in no other list, so a controller from before that rule takes none and holds none ([ADR-4463](../adr/4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md)).
     The controller releases exactly their checks, and only for the `wg_id` that bears the head's run.
-    Each also has `age_ms`: how long before the answer the hub took it, by the hub's clock alone, rounded up, or `null` when that clock was set back behind it.
+    Each also has `age_ms`: how long before the answer the hub took it, rounded up: the larger of what the hub's wall clock and a clock nobody sets back say, or `null` for a start its process did not take, as after a restart of the hub, and while the wall clock is behind the start (`agent_hub.cistart.age`).
     By it the controller tells whether the pull request left the head after the start was given, and it ends a start without an age (ADR-4463 point 13).
     `poll_only` are the other starts the hub refused before ADR-4463, with `rerun`, `outside` and `by_admin` and in no other list: those of pull requests outside the core repositories (`outside`), and those of an admin in a workgroup they hold no grant in (`by_admin`).
     A start `outside` is never `by_admin`, whoever gave it, because a controller from before `outside` compares no workgroup of one that is.
