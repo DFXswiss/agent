@@ -336,11 +336,11 @@
 - risk: low
 
 ### GB-24  Own creation or adoption of an existing pull request
-- where: `src/agent_runner/github/pulls.py` `_own`, `_earlier_span`, `_open_pull`, `create_pull_request` (244-328); `src/agent_runner/operations/creations.py` `other`, `settle`
-- names: `agent_runner.github.pulls:_own`, `agent_runner.github.pulls:_earlier_span`, `agent_runner.github.pulls:_open_pull`, `agent_runner.github.pulls:create_pull_request`, `agent_runner.operations.creations:OWN_SKEW_S`, `agent_runner.github.pulls:EXISTS_TEXT`
+- where: `src/agent_runner/github/pulls.py` `_own`, `_opened_nothing`, `_send`, `_open_pull`, `create_pull_request` (472-614); `src/agent_runner/operations/creations.py` `judge`, `settle`
+- names: `agent_runner.github.pulls:_own`, `agent_runner.github.pulls:_opened_nothing`, `agent_runner.github.pulls:_send`, `agent_runner.github.pulls:_open_pull`, `agent_runner.github.pulls:create_pull_request`, `agent_runner.operations.creations:OWN_SKEW_S`, `agent_runner.operations.creations:SENT_SPAN_S`, `agent_runner.operations.creations:judge`, `agent_runner.operations.creations:settle`, `agent_runner.github.pulls:EXISTS_TEXT`
 - kind: measure-decide, threshold, local-state, fallback
 - decides: whether an open pull request for the same head and base is the session's own creation or `existing` (adopted), and that a `422` "already exists" is answered with the existing one.
-- inputs: GitHub's `created_at` and author, the device's clock (plus or minus 30 s), earlier operations of the session in this device's journal, the attempt number.
+- inputs: GitHub's `created_at` and author, the device's clock (plus or minus 30 s), every `POST` this device sent for the same head and base with how it ended (`runner.creation_post`).
 - hub knows today: the outcome (`existing` in the result; the link is sealed as adopted).
 - two devices differ: a device with a skewed clock, or one that does not hold the earlier failed operation (session moved), turns the task's own pull request into an adopted one; CI counts only a result without `existing`, and the task shows "no PR".
 - verdict: moves
@@ -741,7 +741,7 @@
   - the identity gap rules (GB-35).
     These need a package of their own or an amendment of P4.
 - **Per-device state that breaks when a session moves devices** (implement together, as one "GitHub working state of a session" at the central side):
-  `runner.merge_prep` and `runner.workspace_state` (GB-02), `runner.branch_keeper` with `runner.platform_prompt` (GB-46, GB-47), `runner.github_minted` (GB-34), `runner.github_selection` / `github_default` / `github_enablement` (GB-35), the journal reads in `pulls._earlier_span` (GB-24) and `watch.LOCAL` (GB-44).
+  `runner.merge_prep` and `runner.workspace_state` (GB-02), `runner.branch_keeper` with `runner.platform_prompt` (GB-46, GB-47), `runner.github_minted` (GB-34), `runner.github_selection` / `github_default` / `github_enablement` (GB-35), `runner.creation_post` (GB-24) and `watch.LOCAL` (GB-44).
   `runner.moved_target` (GB-06) and `moved_target.CANDIDATES` (GB-07) left the list with ADR-1316 P9b: the hub runs the check, and the table is no longer read or written.
 - **Quota (GB-28 to GB-30) depends on a single place of all GitHub calls.**
   Budgets, meter, cache and flights are per daemon; they are only correct once one executor makes every request of an account.

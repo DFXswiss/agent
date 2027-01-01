@@ -172,6 +172,7 @@ from agent_runner.operations import (
     child_refusal,
     ci_rerun,
     contentfree,
+    creations,
     drain,
     failures,
     pull_note,
@@ -1579,6 +1580,8 @@ class Pipeline:
 
         await self._store(write)
         self.line(f"final operation_id={op.id} state={fields['state']} error_code={fields.get('error_code')}")
+        if op.type == "github.create_pull_request" and isinstance(repo := op.params.get("repo"), str):
+            await creations.decided(self.env.context, repo)  # who opened it, and the hub learns it at once
         await self._child_order_settled(op)
         return await self._reload(op.id)
 

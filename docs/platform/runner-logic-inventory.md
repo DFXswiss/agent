@@ -2174,7 +2174,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: measure-decide, threshold, local-state, fallback
-  - Where: `src/agent_runner/github/pulls.py` `_own`, `_earlier_span`, `_open_pull`, `create_pull_request` (244-328); `src/agent_runner/operations/creations.py` `other`, `settle`
+  - Where: `src/agent_runner/github/pulls.py` `_own`, `_opened_nothing`, `_send`, `_open_pull`, `create_pull_request` (472-614); `src/agent_runner/operations/creations.py` `judge`, `settle`
   - Decides: whether an open pull request for the same head and base is the session's own creation or `existing` (adopted), and that a `422` "already exists" is answered with the existing one.
   - Package: WP-27
 - ID: GB-26

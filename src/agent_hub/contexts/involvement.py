@@ -29,6 +29,14 @@ the pull request rows), so it never holds the locks of a link while it waits for
 the key share of its task's row by then (the foreign key), which no writer of the task waits for
 (`agent_hub.sessions.taskstate.ROW_LOCK`).
 
+**An adoption that turns out to be the creation** (`_raise`): a device registers a pull request its session found open
+at once as `adopted`, also while it does not know yet which of its sessions opened it, and the same operation once more
+as `created` when it knows (the runner's `operations.creations`). The row of the same session, operation and pull
+request (its tag, or one of `aliases` after a rotation of the key) then takes the role `created` (`hub.row_history`
+keeps the row before), a core repository's pull request gets one more task link of that role, and the change is audited like a
+new row. Only from `adopted` to `created`: every other pair stays `409 id_conflict`, and the same request again is
+`replayed`.
+
 **A release pull request** (`register_release`, `release` true; ADR-4675, the runner's op `release`): the CI controller
 of the device opened it by a release rule, so no operation created it. The session is the one of the repository's fixed
 task, `role` is `created`, `pull` names it with its head, and `operation_id` is an ID the device derives; one that names
@@ -73,6 +81,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.automerge import store as automerge
 from agent_hub.contexts import same, store, watch
 from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.models.names import label_sql
@@ -286,7 +295,8 @@ def register(
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING RETURNING id",
         (operation_id, session.wg_id, epoch, tag, session.task_id, session.session_id, role, sealed, operation[3], now),
     ).fetchone()
-    if stored is None:
+    raised = stored is None and role == "created" and _raise(connection, session, operation_id, [(epoch, tag), *aliases])
+    if stored is None and not raised:
         _replay(connection, session, device, operation_id, (epoch, tag, role), aliases=aliases, now=now)
         return True
     # the rows of the pull request's links are locked before the audit lock (the lock order of the link writers,
@@ -311,6 +321,7 @@ def register(
             at=operation[3],
             now=now,
             pull_id=pull_id,
+            row_id=uuid7(int(now.timestamp() * 1000)) if raised else None,
         )
         if head is not None and effects is not None:
             outside_hold.tell(connection, effects)  # a new head ends the hold of the one before
@@ -387,6 +398,21 @@ def _link(
         _mark(connection, session, device, changes, now=now)
 
 
+def _raise(
+    connection: Connection, session: store.SessionRow, operation_id: str, tags: Sequence[tuple[int, str]]
+) -> bool:
+    """Give the session's own `adopted` row of the operation, of the pull request one of `tags` names, the role
+    `created` (module docstring); False when there is no such row, also when another request raised it first."""
+    return (
+        connection.execute(
+            "UPDATE hub.pr_involvement SET role = 'created' WHERE id = %s AND session_id = %s AND role = 'adopted'"
+            " AND (epoch, tag) IN (SELECT * FROM unnest(%s::integer[], %s::text[])) RETURNING id",
+            (operation_id, session.session_id, [tag[0] for tag in tags], [tag[1] for tag in tags]),
+        ).fetchone()
+        is not None
+    )
+
+
 def _replay(
     connection: Connection,
     session: store.SessionRow,
@@ -422,6 +448,7 @@ def _pull_rows(
     at: datetime,
     now: datetime,
     pull_id: int | None = None,
+    row_id: str | None = None,
 ) -> bool:
     """The clear rows a new involvement row with `pull` writes, under the audit lock (`register`): the task link of a
     core repository (`tasks.link_operation`, which writes none for a repository the hub does not list); with `head`,
@@ -454,6 +481,7 @@ def _pull_rows(
             at=at,
             pull=pull,
             pull_id=pull_id,
+            row_id=row_id,
         )
     return False
 

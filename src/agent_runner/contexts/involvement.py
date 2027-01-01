@@ -55,6 +55,9 @@ organization reaches the repository (`_listed`, ADR-1316 D-2). A `github.create_
 request open already (`result.existing`) only took it over: its role is `adopted`, never `created`, so no reader takes
 the session for the pull request's creator (as its link is sealed as adopted, CI-02). When its own session created
 that pull request (`store.own_creation`, CI-02 D-12), it is `skipped`: the creation's `created` row says it already.
+One that another session may have opened (`operations.creations`) goes out as `adopted` at once, so the hub knows the
+session works on it while nobody knows yet who opened it; once it is decided to be the session's creation the same
+operation goes out again as `created`, and the hub raises the role of its row.
 
 A push or rebase names a branch, not a pull request: the pull request is the one an operation of the same task on
 this device names with that head (`store.pull_of_branch`: opened, read or merged into; the newest at the push or
@@ -118,11 +121,15 @@ from agent_runner.contexts.env import ContextEnv
 from agent_runner.contexts.store import Touch
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.operations import creations
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 TARGET = "/v1/device/pr-involvement"
 CORE_TARGET = "/v1/device/core-repos"
 RESOLVE_WINDOW = timedelta(days=2)
+SOON_S = 10.0
+"""A failed registration due again within this many seconds wakes the round itself (`_retry`), instead of waiting for
+the next poll (`contexts.tasks.POLL_S`): the first two steps of the backoff (`checkpoint.retry_delay`)."""
 NUMBERED = {
     "github.merge_base": "resolved_conflicts",
     "review.verdict": "reviewed",
@@ -420,6 +427,7 @@ def _sealed(touch: Touch, key: tuple[int, bytes], pull: tuple[str, int], role: s
         origin=f"device:{touch.session_id}",
         repo=repo,
         number=number,
+        adopted=role == "adopted",  # the link the hub makes of the row takes its body (`register` there, `LINKING`)
     )
     return {
         "session_id": touch.session_id,
@@ -523,6 +531,18 @@ async def _post(env: ContextEnv, touch: Touch, pull: tuple[str, int], role: str,
         if refused.code in RETRY_CODES:
             return await _retry(env, touch, f"code={refused.code}")
         return await _state(env, touch, "refused", f"pr_involvement_refused code={refused.code}")
+    if role == "adopted":
+        async with env.sessions.transaction() as conn:
+            if await store.still_adopted(conn, touch.operation_id):
+                await store.involvement_state(conn, touch.operation_id, "done")
+                again = False
+            else:  # decided meanwhile (`operations.creations`): due at once as the creation it is
+                await store.involvement_state(conn, touch.operation_id, "pending", waited=True)
+                again = True
+        env.line(f"pr_involvement_registered role={role} operation_id={touch.operation_id}")
+        if again:
+            env.involved.set()
+        return "done"
     return await _state(env, touch, "done", f"pr_involvement_registered role={role}")
 
 
@@ -536,9 +556,12 @@ async def _state(env: ContextEnv, touch: Touch, state: str, line: str) -> str:
 async def _retry(env: ContextEnv, touch: Touch, why: str, *, waiting: bool = False) -> str:
     """Due again after the backoff: a failure of the hub as long as it lasts, the wait for a pull request (`waiting`)
     until `RESOLVE_WINDOW` ends (`register`). Each keeps its own count, which paces its own backoff."""
-    next_at = env.now() + timedelta(seconds=retry_delay(touch.waits if waiting else touch.attempts))
+    delay = retry_delay(touch.waits if waiting else touch.attempts)
+    next_at = env.now() + timedelta(seconds=delay)
     async with env.sessions.transaction() as conn:
         await store.involvement_state(conn, touch.operation_id, "pending", next_at=next_at, waited=waiting)
+    if not waiting and delay <= SOON_S:  # the hub may only miss the operation's end, which is on its way (`outbox`)
+        asyncio.get_running_loop().call_later(delay, env.involved.set)
     env.line(f"pr_involvement_retry operation_id={touch.operation_id} {why}")
     return "retry"
 
@@ -548,6 +571,8 @@ async def round(env: ContextEnv) -> int:
     and every due row takes the backoff of a failing hub (`_retry`: its attempts count, it is never given up), so the
     list is read again only when a row is due again - no schedule of its own."""
     async with env.sessions.transaction() as conn:
+        # first, whichever round runs first after a restart: what is decided goes out as the creation it is
+        await creations.settle(conn)
         work = await store.involvement_work(conn, env.now())
     if not work:
         return 0
