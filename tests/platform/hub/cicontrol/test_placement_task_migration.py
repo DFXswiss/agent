@@ -1,6 +1,6 @@
-"""MIG-01 for migration 20270101185500_ci_placement_task: the placements of the hub's own checks that have not ended get
-the task of their head, also those the previous hub code inserts on the new schema, and no row of the history comes of
-it."""
+"""MIG-01 for migrations 20270101185500_ci_placement_task and 20270101205000_ci_placement_task_ended: the placements of
+the hub's own checks get the task of their head, the ended ones and those the previous hub code inserts on the new
+schema as well, so a page also goes on behind one that had ended before; and no row of the history comes of it."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from pathlib import Path
 
 from psycopg import Connection
 
+from agent_hub.cicontrol import waits as waits_page
 from agent_hub.db import migrate
 from agent_hub.db.migrate import run_migrate
 from tests.platform.hub.conftest import HubDatabase, uuid7
@@ -37,7 +38,7 @@ PLACEMENT = (
 )
 
 
-def test_the_open_placements_get_the_task_of_their_head(hub_db: HubDatabase, tmp_path: Path) -> None:
+def test_the_placements_of_the_hubs_checks_get_the_task_of_their_head(hub_db: HubDatabase, tmp_path: Path) -> None:
     for path in sorted(MIGRATIONS.glob("*.sql")):
         if path.name < TASK:
             shutil.copy(path, tmp_path / path.name)
@@ -61,6 +62,8 @@ def test_the_open_placements_get_the_task_of_their_head(hub_db: HubDatabase, tmp
         admin.execute("ALTER TABLE hub.ci_placement DROP CONSTRAINT ci_placement_session_id_fkey")
         later = placed(admin, "later", "requested")  # as the previous hub code inserts it
         kept = dict(admin.execute("SELECT id::text, task_id::text FROM hub.ci_placement").fetchall())
-        assert kept == {waits: str(task), over: None, later: str(task)}
+        assert kept == {waits: str(task), over: str(task), later: str(task)}
+        behind = {"before": over, "task": task, "wg": wg}
+        assert admin.execute(waits_page._PLACE, behind).fetchone() == (2, NOW)
         history = "SELECT count(*) FROM hub.row_history WHERE table_name = 'ci_placement'"
         assert admin.execute(history).fetchone() == (0,)
