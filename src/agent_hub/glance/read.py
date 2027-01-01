@@ -6,10 +6,14 @@ waiting task waits on, the main session's model, and the pull requests of the co
 responsible for with their stages and reverts - a few statements over indexes, no call to GitHub.
 
 **The state word** (`state_word`): `done` for a closed task, `failed` for a failed one or one whose attention record
-says `failed`, `unknown` for one whose record says `unknown` (the computer of its agent is silent, or the hub cannot
-prove its end, ADR-4681), `working` while the attention record's category is `working` (or, without a record, while the
-task is scheduled, starting or working),
-`waiting` for every other open task.
+says `failed`, `unknown` for a resting one whose record says so (`blocked/pulls_unheard`: the computer of its agent
+takes no notice of the hub; `attention.derive.UNPROVEN`: the hub cannot prove its end, ADR-4681), `working` while the
+attention record's category is `working` (or, without a record, while
+the task is working), `waiting` for every other open task. A client of before ADR-4759 refuses a word it does not know,
+so `state` stays `waiting` for the states of that decision; `state_word` beside it is the same word, except `pending`
+for a task that waits for something other than a person and `unknown` for one the hub cannot know about, and `wait`
+names the cause and the beginning of either (`wait_of`): as the task row holds them, and for a task that has no place
+yet or starts as its attention record does.
 
 **The task's pull requests** (ADR-1137 section 6): a pull request of a core repository belongs to the task when its
 responsible task (`agent_hub.pulls.tasks.responsible_join`, the rule the pull request reads answer) is this task: the
@@ -40,6 +44,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.attention.derive import NEEDS_DECISION, PENDING, UNKNOWN
 from agent_hub.attention.store import row_json as attention_row_json
 from agent_hub.consumption.totals import usage_totals
 from agent_hub.crypto.encoding import format_time
@@ -49,7 +54,9 @@ from agent_hub.sessions import rows
 
 Connection = psycopg.Connection[Any]
 LIMIT = 100
-WORKING_STATES = frozenset({"scheduling", "starting", "working"})
+WORKING_STATES = frozenset({"working"})
+WAIT_WORDS = frozenset({PENDING, UNKNOWN})
+"""The states of a task and the categories of its record that are no wait for a person (`wait_of`)."""
 READ_ERRORS = frozenset({"alias_unmapped", "not_installed", "forbidden"})
 
 flows = functools.cache(check.flows)
@@ -67,10 +74,25 @@ def state_word(task: Mapping[str, Any], attention: Mapping[str, Any] | None) -> 
     if task["state"] == "failed" or (attention is not None and attention.get("agent_state") == "failed"):
         return "failed"
     if attention is not None:
-        if attention.get("agent_state") == "unknown":
+        if attention.get("agent_state") == "unknown" and attention["category"] != UNKNOWN:
             return "unknown"
         return "working" if attention["category"] == "working" else "waiting"
     return "working" if task["state"] in WORKING_STATES else "waiting"
+
+
+def wait_of(
+    word: str, task: Mapping[str, Any], attention: Mapping[str, Any] | None
+) -> tuple[str, dict[str, Any] | None]:
+    """`state_word` and `wait` (module docstring) from the rows the glance reads anyway. A record that asks a person
+    keeps `waiting`: that is what the task waits for."""
+    category = None if attention is None else attention["category"]
+    if word != "waiting" or category == NEEDS_DECISION:
+        return word, None
+    if task["state"] in WAIT_WORDS:
+        return task["state"], {"cause": task["state_reason"], "since": task["state_at"]}
+    if attention is not None and category in WAIT_WORDS:
+        return attention["category"], {"cause": attention["reason"], "since": attention["since"]}
+    return word, None
 
 
 def last_step(connection: Connection, task_id: UUID) -> dict[str, Any] | None:
@@ -87,7 +109,7 @@ def last_step(connection: Connection, task_id: UUID) -> dict[str, Any] | None:
 
 def waiting(connection: Connection, word: str, attention: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """What a waiting task waits for, from its attention record of the category `needs_decision`."""
-    if word != "waiting" or attention is None or attention["category"] != "needs_decision":
+    if word != "waiting" or attention is None or attention["category"] != NEEDS_DECISION:
         return None
     operation = None
     if attention.get("ref_kind") == "operation" and attention.get("ref_id") is not None:
@@ -370,12 +392,12 @@ INTERNAL = ("repo_id", "read_error", "reader")
 
 
 def pulls_of(
-    connection: Connection, task_id: UUID, org_id: UUID, *, now: datetime, records: bool = False
+    connection: Connection, task_id: UUID, org_id: UUID, *, records: bool = False
 ) -> tuple[list[dict[str, Any]], int]:
-    """The task's pull requests with their stages and reverts (module docstring) as they stand at `now`, and how many
-    there are; `records` is the switch `records_decide` (`review_source.params`)."""
+    """The task's pull requests with their stages and reverts (module docstring), and how many there are; `records` is
+    the switch `records_decide` (`review_source.params`)."""
     prefix = title_prefix(connection, task_id, org_id)
-    params = {"task": task_id, "org": org_id, "prefix": prefix, "limit": LIMIT, **review_source.params(records, now)}
+    params = {"task": task_id, "org": org_id, "prefix": prefix, "limit": LIMIT, **review_source.params(records)}
     found = connection.execute(_PULLS, params).fetchall()
     total = int(found[0][-1]) if found else 0
     pulls = [_pull(row[:-1]) for row in found]
@@ -395,18 +417,21 @@ def pulls_of(
     return answer, total
 
 
-def glance(connection: Connection, task_id: UUID, *, now: datetime, records: bool = False) -> dict[str, Any]:
-    """The glance of a task the caller reads at `now` (module docstring); `records` is the switch `records_decide`."""
+def glance(connection: Connection, task_id: UUID, *, records: bool = False) -> dict[str, Any]:
+    """The glance of a task the caller reads (module docstring); `records` is the switch `records_decide`."""
     task = rows.task_json(connection, task_id)
     assert task is not None
     attention = attention_row_json(connection, task_id)
     word = state_word(task, attention)
-    pulls, total = pulls_of(connection, task_id, UUID(str(task["org_id"])), now=now, records=records)
+    shown, wait = wait_of(word, task, attention)
+    pulls, total = pulls_of(connection, task_id, UUID(str(task["org_id"])), records=records)
     return {
         "task": task,
         "attention": attention,
         "usage": usage_totals(connection, task_id),
         "state": word,
+        "state_word": shown,
+        "wait": wait,
         "state_since": attention["since"] if attention is not None else task["state_at"],
         "last_step": last_step(connection, task_id),
         "waiting": waiting(connection, word, attention),

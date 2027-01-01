@@ -91,6 +91,7 @@ from agent_hub.pulls import linked, tasks
 from agent_hub.pulls.covered import created
 from agent_hub.records import contained, outside, outside_hold
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.work import served
 from agent_hub.tasks import obligations
 
 Connection = psycopg.Connection[Any]
@@ -571,8 +572,8 @@ _ROWS = (
 """The involvement rows of every named place, oldest first, at most `INVOLVED_MAX + 1` each (`pr_involvement_pull`)."""
 _SESSIONS = (
     "SELECT t.id, s.id, s.parent_session_id, s.depth, s.state, s.model_id, s.created_at, s.ended_at,"
-    f" {label_sql('s.model_id')} FROM unnest(%s::uuid[]) AS t(id)"
-    " CROSS JOIN LATERAL (SELECT id, parent_session_id, depth, state, model_id, created_at, ended_at"
+    f" {label_sql('s.model_id')}, s.meaning FROM unnest(%s::uuid[]) AS t(id)"
+    " CROSS JOIN LATERAL (SELECT id, parent_session_id, depth, state, model_id, created_at, ended_at, meaning"
     " FROM hub.session WHERE task_id = t.id ORDER BY created_at, id LIMIT %s) s"
 )
 """The sessions of every listed task, oldest first, at most `SESSIONS_MAX + 1` each (`session_task`)."""
@@ -594,6 +595,7 @@ def session_json(row: tuple[Any, ...]) -> dict[str, Any]:
         "parent_session_id": None if row[2] is None else str(row[2]),
         "depth": row[3],
         "state": row[4],
+        "meaning": served(row[4], row[9]),
         "model_id": row[5],
         "model_label": row[8],
         "created_at": format_time(row[6]),

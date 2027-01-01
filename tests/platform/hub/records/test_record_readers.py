@@ -102,7 +102,12 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     - A merged pull request whose reviews the hub itself holds as clean waits for no device (ADR-4681,
       `tasks/obligations.py`, `_HUB_CLEAN`), and a merge blocker recorded at that head is read under no switch, as by
       the executor: it can only keep the task open, and without a record it finds nothing
-      (`tests/platform/hub/contexts/test_hub_clean_facts.py`)."""
+      (`tests/platform/hub/contexts/test_hub_clean_facts.py`).
+    - The count of the standstills (ADR-4783, `attention/standstill.py`, `_TODO`) reads the kept count and the open
+      to-dos under no switch, as an exception on purpose: an open to-do is open work, so it decides whether a task that
+      stands still is counted, also when the switch was turned off after the to-do was written. It changes no to-do and
+      no task, and without a to-do the count is 0 and the read finds nothing
+      (`tests/platform/hub/attention/test_standstill.py`)."""
     root = Path(agent_hub.__file__).parent
     found = sorted(
         str(path.relative_to(root))
@@ -110,6 +115,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         if NAMES.search(path.read_text(encoding="utf-8")) and path.parent.name != "migrations"
     )
     assert found == [
+        "attention/standstill.py",
         "automerge/review_columns.py",
         "contexts/outbox.py",
         "coordinator/basehold.py",

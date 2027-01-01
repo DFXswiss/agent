@@ -21,6 +21,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.lock_waits import LIMIT, STEP
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.conftest import desk, fleet, fresh_chains, fresh_state, outbox, published, world
 from tests.platform.hub.outbox.support import Outbox, item
 from tests.platform.hub.outbox.test_job_memory import job
@@ -182,6 +183,55 @@ def test_a_push_takes_a_turn_when_one_of_its_items_may_take_the_audit_lock(
         asked.clear()
         assert {found[1] for found in outbox.statuses(*items)} == {"ok"}
         assert len(asked) == expected
+    asked.clear()
+    assert [found[1] for found in outbox.statuses(outbox.usage(7, new_id()))] == ["rejected"]
+    assert asked == []  # the audit row of a refused item, while the lock is free
+
+
+def test_a_refused_item_of_a_push_without_a_turn_waits_for_the_audit_lock_only_in_its_turn(
+    outbox: Outbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing says before a push of measurements or session output runs that one of its items is refused. While another
+    transaction holds the audit lock such a push gives its thread and its connection back and asks for a turn: until it
+    gets one no transaction of it is open, and then it stores its items once."""
+    other_device = outbox.scene.other_device
+    own, foreign = outbox.session()[1], outbox.session(other_device)[1]
+    pushes = [
+        (outbox.device, [outbox.usage(1, own), outbox.usage(2, new_id())]),  # refused by its handler
+        (other_device, [outbox.output(1, foreign, device=other_device), outbox.output(2, own, device=other_device)]),
+    ]  # the second: an event of a session of another device, refused by the checks of the events
+    asked: list[None] = []
+    free = threading.Event()
+    run = turns.PUSHES.run
+
+    async def held(work: Callable[[], Any]) -> Any:
+        asked.append(None)
+        while not free.is_set():
+            await asyncio.sleep(STEP)
+        return await run(work)
+
+    monkeypatch.setattr(turns.PUSHES, "run", held)
+    with ThreadPoolExecutor(len(pushes)) as callers:
+        with outbox.hub.pool.connection() as other, other.transaction():
+            other.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            answers = [callers.submit(outbox.statuses, *items, device=device) for device, items in pushes]
+            until = time.monotonic() + LIMIT
+            try:
+                while len(asked) < len(pushes):
+                    assert not _waiting(other), "a push waits for the audit lock without a turn"
+                    assert time.monotonic() < until, f"{len(asked)} pushes asked for a turn"
+                    time.sleep(STEP)
+                assert _open(other) == 0
+            finally:
+                free.set()  # also after a failure: the callers end, and the test says what failed
+            while _waiting(other) < len(pushes):
+                assert time.monotonic() < until, "the pushes never waited in their turns"
+                time.sleep(STEP)
+        found = [[status for _seq, status, _error in answer.result()] for answer in answers]
+    assert found == [["ok", "rejected"]] * 2
+    assert len(asked) == len(pushes)
+    assert [len(outbox.receipts(device)) for device, _items in pushes] == [2, 2]
+    assert len(outbox.rejected_audit()) == 2
 
 
 def test_the_turns_leave_half_of_the_device_pool() -> None:
@@ -235,6 +285,15 @@ def test_many_registrations_behind_the_audit_lock_leave_connections_to_other_cal
             held()
             assert _waiting(other) == most
         assert [answer.result().json() for answer in answers] == [{"state": "accepted"}] * len(bodies)
+
+
+def _open(connection: Any) -> int:
+    """How many other transactions of this database are open now."""
+    found = connection.execute(
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()"
+        " AND backend_type = 'client backend' AND xact_start IS NOT NULL"
+    ).fetchone()
+    return int(found[0])
 
 
 def _waiting(connection: Any) -> int:

@@ -12,14 +12,23 @@ from agent_hub.measuring import writer
 from agent_hub.measuring.store import Change
 from tests.platform.hub.measuring.support import CORE, TESTS, TIMES, GitHub
 
-RUNS = "test,result\na,fail\nb,pass\n"
-FILES = {TESTS: RUNS, TIMES: "endpoint\nx\n", "README.md": "of develop"}
+HEAD = "test,last_run,duration_seconds,cpu_cores,result,ignored_until\n"
+TIME_HEAD = "endpoint,duration_ms,measured_at,ignored_until\n"
+RUNS = HEAD + "a,fail\nb,pass\n"
+FILES = {TESTS: RUNS, TIMES: TIME_HEAD + "x\n", "README.md": "of develop"}
 A = Change("test-results", "a", "a,fail", "a,pass")
 B = Change("test-results", "b", "b,pass", "b,fail")
 
 
-def text(newer: Mapping[str, tuple[str, ...]], refused: Sequence[Change]) -> tuple[str, str]:
+def text(
+    newer: Mapping[str, tuple[str, ...]],
+    refused: Sequence[Change],
+    unreadable: Sequence[Change],
+    gone: Sequence[Change],
+) -> tuple[str, str]:
     out = f", refused: {[one.entry for one in refused]}" if refused else ""
+    out += f", unreadable: {[one.entry for one in unreadable]}" if unreadable else ""
+    out += f", gone: {[one.entry for one in gone]}" if gone else ""
     return "a title", f"newer: {sorted(entry for entries in newer.values() for entry in entries)}{out}"
 
 
@@ -40,7 +49,7 @@ def test_the_first_run_writes_one_commit_on_develop_and_opens_the_pull_request()
     github = GitHub(FILES)
     written = write(github, A)
     assert written == writer.Written(github.refs[BRANCH], 7, "newer: []")
-    assert github.branch().files == {**FILES, TESTS: "test,result\na,pass\nb,pass\n"}
+    assert github.branch().files == {**FILES, TESTS: HEAD + "a,pass\nb,pass\n"}
     assert github.branch().parents == (github.refs["develop"],)
     [pull] = github.pulls
     assert (pull["title"], pull["body"], pull["draft"]) == ("a title", "newer: []", False)
@@ -53,13 +62,13 @@ def test_the_next_run_brings_the_same_pull_request_up_to_date_with_develop_and_n
     written = write(github, A, B)
     assert (written.number, len(github.pulls)) == (7, 1)
     assert github.branch().parents == (first, moved)
-    assert github.branch().files == {**FILES, TESTS: "test,result\na,pass\nb,fail\nc,pass\n", "README.md": "moved on"}
+    assert github.branch().files == {**FILES, TESTS: HEAD + "a,pass\nb,fail\nc,pass\n", "README.md": "moved on"}
 
 
 def test_a_row_renewed_on_develop_meanwhile_stays_and_is_named() -> None:
-    github = GitHub({**FILES, TESTS: "test,result\na,pass by hand\nb,pass\n"})
+    github = GitHub({**FILES, TESTS: HEAD + "a,pass by hand\nb,pass\n"})
     write(github, A, B)
-    assert github.branch().files[TESTS] == "test,result\na,pass by hand\nb,fail\n"
+    assert github.branch().files[TESTS] == HEAD + "a,pass by hand\nb,fail\n"
     assert github.pulls[0]["body"] == "newer: ['a']"
 
 
@@ -83,7 +92,7 @@ def test_a_run_of_both_lists_sends_at_most_the_requests_of_the_inventory() -> No
         repository = github.repository("org", CORE)
         proposal = writer.Proposal("Enter the results.", text, github.own, github.keep)
         repository.write(repository.standing(), {TESTS: tests, TIMES: [slow]}, proposal)
-    assert github.branch().files[TIMES] == "endpoint\nx,120\n"
+    assert github.branch().files[TIMES] == TIME_HEAD + "x,120\n"
     assert len(github.asked) == 12, github.asked
 
 
@@ -105,7 +114,7 @@ def test_whatever_somebody_put_on_the_branch_never_reaches_the_pull_request() ->
     write(github, A)
     github.refs[BRANCH] = github._commit({**FILES, "evil.py": "code"}, (github.refs[BRANCH],), "not of the hub")
     write(github, A)
-    assert github.branch().files == {**FILES, TESTS: "test,result\na,pass\nb,pass\n"}
+    assert github.branch().files == {**FILES, TESTS: HEAD + "a,pass\nb,pass\n"}
 
 
 def test_a_commit_that_looks_like_the_one_of_the_run_gets_a_commit_of_the_run() -> None:
@@ -113,7 +122,7 @@ def test_a_commit_that_looks_like_the_one_of_the_run_gets_a_commit_of_the_run() 
     github = GitHub(FILES)
     develop = github.refs["develop"]
     github.refs[BRANCH] = other = github._commit(
-        {**FILES, TESTS: "test,result\na,pass\nb,pass\n"}, (develop,), "Enter the results."
+        {**FILES, TESTS: HEAD + "a,pass\nb,pass\n"}, (develop,), "Enter the results."
     )
     written = write(github, A).commit
     assert (written != other, github.branch().parents) == (True, (other, develop))
@@ -148,7 +157,7 @@ def test_a_refresh_that_broke_off_is_finished_without_a_read(moved: bool) -> Non
     """Whether the branch is at the kept commit already or not."""
     github = GitHub(FILES)
     first = write(github, A).commit
-    github.develop({**FILES, TESTS: "test,result\na,pass by hand\nb,pass\n"})
+    github.develop({**FILES, TESTS: HEAD + "a,pass by hand\nb,pass\n"})
     github.refused["PATCH pulls/7" if moved else f"PATCH git/refs/heads/{BRANCH}"] = 502
     assert refusal(github, A, B).endswith("_http_502")
     assert github.own is not None
@@ -197,7 +206,7 @@ def test_a_commit_github_did_not_verify_never_reaches_the_branch() -> None:
 
 
 def test_a_run_whose_rows_are_all_newer_on_develop_writes_nothing() -> None:
-    github = GitHub({**FILES, TESTS: "test,result\na,pass by hand\n"})
+    github = GitHub({**FILES, TESTS: HEAD + "a,pass by hand\n"})
     assert refusal(github, A) == writer.NOTHING_CHANGED
     assert github.writes == []
 
@@ -209,6 +218,26 @@ def test_a_line_the_list_does_not_take_is_named_apart_and_alone_writes_nothing()
     assert github.writes == []
     write(github, wide, B, Change(A.list, "c", "c,pass", "c,fail"))
     assert github.pulls[0]["body"] == "newer: ['b'], refused: ['a']"
+
+
+def test_a_row_a_line_nobody_can_read_holds_back_is_named_apart_and_alone_writes_nothing() -> None:
+    held = HEAD + '"a,fail\nb,pass\n'
+    github = GitHub({**FILES, TESTS: held})
+    assert refusal(github, A) == writer.NOTHING_CHANGED
+    assert github.writes == []
+    write(github, A, B)
+    assert github.branch().files[TESTS] == held.replace("b,pass", "b,fail")
+    assert github.pulls[0]["body"] == "newer: [], unreadable: ['a']"
+
+
+def test_a_row_that_left_the_list_is_named_apart_and_alone_writes_nothing() -> None:
+    left = HEAD + "b,pass\n"
+    github = GitHub({**FILES, TESTS: left})
+    assert refusal(github, A) == writer.NOTHING_CHANGED
+    assert github.writes == []
+    write(github, A, B)
+    assert github.branch().files[TESTS] == left.replace("b,pass", "b,fail")
+    assert github.pulls[0]["body"] == "newer: [], gone: ['a']"
 
 
 def test_a_repository_without_develop_or_with_an_unreadable_answer_is_named() -> None:

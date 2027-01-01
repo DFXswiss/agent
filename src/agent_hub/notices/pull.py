@@ -6,7 +6,10 @@
   order with `review2_model` it asks for a new Review 2 of the head with that model, ADR-1882 decision 8 as amended;
   for a head with rows it may not ignore it names them with their reasons as the kept facts have them now,
   `ignores.told`; an order that keeps the next step names it, `NEXT`, and where only the merge is open the
-  condition that holds it as the hub names it now, `hub.core_pull_shown.merge_hold`). `covers` is the order's ID and
+  condition that holds it as the hub names it now, `hub.core_pull_shown.merge_hold`). An order that keeps a step is
+  listed only while the guard would give it now as well (`_holding`, `agent_hub.openpulls.store.on_offer`): a device
+  that fetches late gets no order of a step that was done meanwhile, that a person has or that runs. The listing writes
+  nothing; the guard's next pass retires such an order. `covers` is the order's ID and
   then the mark of each of those rows (`ignores.marks`).
   `prompt_id` is derived from the order and the session (`agent_hub.autofix.delivery.prompt_id`), so a repeated
   hand-over is the same prompt and the guest takes it once.
@@ -56,8 +59,10 @@ _OPEN = (
     " (SELECT f.facts -> " + ignores.KEPT + " FROM hub.core_pull_facts f WHERE f.repo_id = o.repo_id"
     " AND f.number = o.number AND f.head_sha = o.head_sha),"
     " (SELECT ARRAY[h.merge_hold ->> 'kind', h.merge_hold #>> '{found,code}'] FROM hub.core_pull_shown h"
-    " WHERE h.pull_id = p.id AND h.changed_at = coalesce(p.changed_at, p.read_at)) FROM hub.session s"
-    " JOIN hub.core_pull_order o ON o.session_id = s.id AND o.delivered_at IS NULL AND o.kind IN ('notice', 'start')"
+    " WHERE h.pull_id = p.id AND h.changed_at = coalesce(p.changed_at, p.read_at)),"
+    " o.ordered_at, o.repo_id, o.task_id, p.id, p.org_id, p.base FROM hub.session s"
+    " JOIN hub.core_pull_order o ON o.session_id = s.id AND o.delivered_at IS NULL AND o.retired_at IS NULL"
+    " AND o.kind IN ('notice', 'start')"
     " JOIN hub.task t ON t.id = o.task_id AND t.state <> 'closed' JOIN hub.core_repo r ON r.id = o.repo_id"
     " JOIN hub.core_pull p ON p.repo_id = o.repo_id AND p.number = o.number AND p.state = 'open'"
     " AND p.head_sha = o.head_sha"
@@ -235,13 +240,35 @@ def text(
     )
 
 
-def listed(connection: Any, device: UUID, limit: int, switches: Switches) -> list[dict[str, Any]]:
+_WIDTH = 11
+"""The columns of `_OPEN` a notice is made of; the rest is what `_holding` asks with."""
+
+
+def _holding(connection: Any, rows: Sequence[Sequence[Any]], now: datetime, *, decides: bool) -> list[Sequence[Any]]:
+    """The rows of `_OPEN` whose order still holds: an order that keeps a step only while the guard would give it now
+    (`agent_hub.openpulls.store.on_offer`), every other one as it was ordered."""
+    from agent_hub.openpulls import store  # noqa: PLC0415 - the guard's decision reaches the areas that read this one
+
+    offered = []
+    for row in rows:
+        order, _kind, session, number, head, repo, model, _coordinated, word = row[:9]
+        ordered_at, repo_id, task, pull_id, org, base = row[_WIDTH:]
+        if word is not None:
+            place = (repo_id, int(number), org, str(repo), str(head), False, task, pull_id, str(base))
+            pull = store.Pull(*place, decides=decides, own=True)
+            offered.append(store.Offered(order, session, pull, str(word), model, ordered_at))
+    asked = {one.order for one in offered}
+    standing = store.on_offer(connection, offered, now)
+    return [row for row in rows if row[0] not in asked or row[0] in standing]
+
+
+def listed(connection: Any, device: UUID, limit: int, switches: Switches, now: datetime) -> list[dict[str, Any]]:
     """At most `limit` notices the device is to hand now (module docstring), the oldest first; none while the switch
     is off or for a `limit` below one."""
     if limit < 1 or not switches.enabled(OPEN_PULL_GUARD):
         return []
-    rows = connection.execute(_OPEN, (device, limit)).fetchall()
     records = switches.enabled(RECORDS_DECIDE)
+    rows = _holding(connection, connection.execute(_OPEN, (device, limit)).fetchall(), now, decides=records)
     # `records_decide` acts only on a coordinated repository (`agent_hub.features.RECORDS_DECIDE`)
     deciding = kinds.decides(switches, "notice")
     return [
@@ -265,7 +292,9 @@ def listed(connection: Any, device: UUID, limit: int, switches: Switches) -> lis
             "line": LINE,
             "covers": [str(order), *(str(UUID(mark)) for mark in ignores.marks(ignores.refused(rows_kept)))],
         }
-        for order, kind, session, number, head, repo, model, coordinated, next_step, rows_kept, hold in rows
+        for order, kind, session, number, head, repo, model, coordinated, next_step, rows_kept, hold in (
+            row[:_WIDTH] for row in rows
+        )
     ]
 
 

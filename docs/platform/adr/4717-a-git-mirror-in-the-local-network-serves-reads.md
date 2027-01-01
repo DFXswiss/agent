@@ -144,7 +144,7 @@ The TLS key of the mirror is the one deliberate exception to "no secret on disk"
 What a stolen key is worth:
 
 - Whoever holds it and can pose as the mirror in the local network receives the tickets the runners send as bearer credentials, until the certificate ends.
-- Each ticket is good at the real mirror for the one repository it names and for at most 300 s, so its holder can read that repository there, also a private one.
+- Each ticket is good at the real mirror for the one repository it names and for at most 330 s (its life of 300 s and the 30 s the mirror allows for a difference of the clocks), so its holder can read that repository there, also a private one.
 - Contents stay safe against forgery: the runner takes only objects that have the IDs it asked for.
 
 **E-96, nothing is kept on a runner device.**

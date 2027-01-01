@@ -472,7 +472,7 @@ def test_the_dequeue_carries_no_fact(checkpoints: Checkpoints) -> None:
     class Queue(Scoped):
         out: list[bool | None] = field(default_factory=list)
 
-        def dequeue(self, request: Pinned) -> bool:
+        def dequeue(self, request: Pinned) -> str | None:
             self.out.append(request.workflows)
             return super().dequeue(request)
 

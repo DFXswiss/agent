@@ -1,11 +1,11 @@
 // The task list as the card table of the DFX Work design (the prototype's `PROTO.table` of the Tasks page; 06-web.md
 // section 12.3a, "Tables"): one row per task with exactly the prototype's cells - the title, the workgroup (left out on
-// a phone), the task's state in the five words of the design with its ring (`RowState`, the hub's `work_state`) and the last activity (the calm time label,
+// a phone), the task's state in the seven words of the design with its ring (`RowState`, the hub's `work_state`) and the last activity (the calm time label,
 // a control of its own above the row's hit area). Everything else a task row said stands in the preview of the Tasks
 // page (`TaskPreview`) and on the task's page. The title is the link to the task's tab "Details" covering its row; with
 // `onSelect` (the Tasks page) it is a button that shows the task in the preview instead: from 1100 px in the preview
 // beside the table, the chosen row marked, below in the preview's dialog. Every head orders the rows it shows (`useTableSort`: a click
-// orders by the column, a second one turns the order round); the state orders as the design lists the five states. On
+// orders by the column, a second one turns the order round); the state orders as the design lists the seven states. On
 // a phone each row is two lines: the title, then the state and the time.
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
@@ -82,6 +82,8 @@ export function TaskCardList({
       failed={paging.failed}
       onLoadMore={paging.loadMore}
       renderWindow={(shown) => <CardTable {...table} items={shown} most={shown.length} capped />}
+      // by its heads
+      reorders
     />
   );
 }
@@ -150,7 +152,7 @@ function CardTable({
       header: t('tasks.column.status'),
       kind: 'status',
       sortable: true,
-      // the design's order of the five states; a task the hub names no state for stands last
+      // the design's order of the seven states; a task the hub names no state for stands last
       sortValue: (item) => {
         const state = item.attention?.work_state ?? null;
         return state === null ? null : WORK_STATES.indexOf(state);

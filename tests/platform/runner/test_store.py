@@ -427,6 +427,11 @@ TABLES = {
         "attempts_before",
         "undecided",
         "login_attempts",
+        # 20270101220500_turn_retry_bounds (ADR-4686): the ends of the continuations, and of a hold
+        "chain_until",
+        "class_until",
+        "login_until",
+        "held_until",
     ],
     # 0047 (HOT-34): workgroup VMs set aside after a failed restart, kept for the analysis
     "vm_broken": ["vm_id", "code", "marked_at"],

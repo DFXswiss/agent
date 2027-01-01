@@ -77,6 +77,18 @@ class AuditFirst(Exception):
     again with the audit lock before its first item (`process(..., audited=True)`)."""
 
 
+class SavepointsFirst(Exception):
+    """A part that runs its items without a savepoint each (`PushContext.bare`) met an item that is refused for its
+    content: what the item wrote before its refusal cannot be undone alone. The caller rolls the part back and runs it
+    again with a savepoint per item (`process(..., bare=False)`), which rejects exactly that item."""
+
+
+class TurnFirst(Exception):
+    """A push without a turn (`process(..., turn=False)`) has a refused item, whose audit row needs the audit lock, and
+    another transaction holds that lock. Waiting here would hold a worker thread and a connection, so the part is rolled
+    back, and the push gives both back and goes on with that part in its turn (`agent_hub.outbox.copies`)."""
+
+
 @dataclass
 class PushContext:
     """What every item of one push shares: the transaction, the device, the receive time and the device's view."""
@@ -124,11 +136,20 @@ class PushContext:
     clock: Clock | None = None
     """The hub's clock, for a session transition that judges which devices are online under its locks
     (`agent_hub.sessions.transitions.apply`): `now` is from before the push waited for any lock."""
+    ahead: bool = False
+    """The push brings the steps of a start before older items of its device (`agent_hub.outbox.ahead`)."""
     audited: bool = False
     """Whether the part surely holds the audit lock: taken before its first item (`agent_hub.outbox.process`, rules 2a
     and 2c) or without waiting behind a shared row (`behind_shared_row`)."""
     shared: bool = False
     """Whether the part may hold a row that pushes of other devices write as well (`took_shared_row`)."""
+    bare: bool = False
+    """Whether the part runs its items without a savepoint each (`agent_hub.outbox.process`, rule 3): a savepoint costs
+    two statements per item while the part holds the audit lock the pushes of all devices wait for, and it is needed
+    only for an item that is refused, which ends such a part (`SavepointsFirst`)."""
+    turn: bool = True
+    """Whether the part may wait for the audit lock: its push has its turn (`agent_hub.audit.turns`). One without takes
+    the lock only without waiting (`before_refusal`)."""
     _device_row: DeviceRow | None = None
     _device_read: bool = False
 
@@ -144,13 +165,26 @@ class PushContext:
     def behind_shared_row(self) -> None:
         """What comes next may wait for the audit lock, which a part must not do while it holds a shared row. So the
         part takes the lock here without waiting, or has it already from an earlier item, and goes on; only while
-        another transaction holds it the part ends and runs again with the lock first (`AuditFirst`)."""
-        if self.shared and not self.audited:
-            try:
-                try_audit_lock(self.connection)
-            except AuditHeld as held:
-                raise AuditFirst from held
-            self.audited = True
+        another transaction holds it the part ends and runs again with the lock first (`AuditFirst`), a push without a
+        turn in its turn (`TurnFirst`)."""
+        if self.shared:
+            self._lock_at_once(AuditFirst if self.turn else TurnFirst)
+
+    def before_refusal(self) -> None:
+        """What comes next waits for the audit lock for the audit row of a refused item, which nothing announced before
+        the push began: a push without a turn takes the lock here without waiting, or ends the part (`TurnFirst`)."""
+        if not self.turn:
+            self._lock_at_once(TurnFirst)
+
+    def _lock_at_once(self, otherwise: type[AuditFirst | TurnFirst]) -> None:
+        """The audit lock without waiting, unless the part has it; `otherwise` while another transaction holds it."""
+        if self.audited:
+            return
+        try:
+            try_audit_lock(self.connection)
+        except AuditHeld as held:
+            raise otherwise from held
+        self.audited = True
 
     def view(self) -> DeviceView:
         """What the device may read (`agent_hub.device.access`), loaded once per push from the verified logs, in one
@@ -218,6 +252,14 @@ class ItemContext:
     settles: list[UUID] = field(default_factory=list)
     """The tasks whose state and attention record follow a reported operation step of the item: settled once for all
     items of the part, after the last one (`agent_hub.outbox.process`, rule 3b); a refused item's are dropped."""
+    taken: bool = False
+    """The hub took what the item reports before, in another push: the step of a start that came ahead of the queue
+    (`agent_hub.outbox.ahead`). It changed nothing now."""
+
+    @property
+    def status(self) -> str:
+        """The answer of an item that was not refused: `replayed` for one the hub took before (`taken`)."""
+        return "replayed" if self.taken else "ok"
 
     def together(self, write: Write, rows: list[Any]) -> None:
         """Leave `rows` to be written by `write` with those of the push's other items, once, as the last writes of the

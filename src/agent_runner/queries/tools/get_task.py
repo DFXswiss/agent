@@ -9,13 +9,16 @@ first, each with its run, state, exit code, job, log reference and, for a red ch
 `ci_check` (`ck-<12 hex>`, the `check_id` of a `ci.job` audit row) keeps that one check and `ci_run` (the `run` of an
 entry) that one run, on a page of its own events (ADR-889). Without any of them the answer is as before, so a guest of
 an older version never sees the field.
+
+A session names what it does in `meaning` beside its reported `state`, for a guest with `guest_features.WAITS`
+(ADR-4759).
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from agent_runner.queries import ci, common
+from agent_runner.queries import ci, common, device_api
 from agent_runner.queries.tools.list_tasks import title
 from agent_runner.subagents.extensions import QueryCall, QueryOutcome
 
@@ -38,14 +41,14 @@ async def get_task(call: QueryCall) -> QueryOutcome:
         scope = common.scope_of(call)
         scope.require_workgroup()
         detail = await common.known_task(call.context, scope, task_id)
-        row = detail.task
+        row, waits = detail.task, await common.knows_waits(call)
         result: dict[str, Any] = {
             "id": row.task_id,
             "title": await title(call, row.wg_id, row.task_id),
-            "state": row.state,
+            "state": row.state if waits else device_api.older_state(row.state),
             "owner_id": row.owner_id,
             "created_at": row.created_at,
-            "sessions": detail.sessions,
+            "sessions": detail.sessions if waits else device_api.without_meaning(detail.sessions),
             "operations": detail.operations,
         }
         if wanted or check_id is not None or run is not None or before is not None:

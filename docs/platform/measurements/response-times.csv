@@ -1445,6 +1445,8 @@ POST /v1/platform/log,3.6,2026-12-26T11:11:46.433Z,,500,
 
 GET /v1/platform/operations,0,0,,500,
 
+POST /v1/platform/operations/search,0,0,,500,
+
 GET /v1/platform/ops-sources,0,0,,500,
 
 POST /v1/platform/ops-sources,0,0,,500,
@@ -1791,6 +1793,8 @@ WORK covered.release_kept,0,0,,500,
 
 WORK decisions.STORED_SQL,0,0,,500,
 
+WORK delivery.behind,0,0,,500,
+
 WORK dfx_app.ready_paused,0,0,,500,
 
 WORK earlystop.handed_job,0,0,,500,
@@ -1820,6 +1824,8 @@ WORK merge_owners.answer,0,0,,500,
 WORK merge_owners.attention_follows,0,0,,500,
 
 WORK merge_owners.decide_row,0,0,,500,
+
+WORK merge_owners.deep_proofs,0,0,,500,
 
 WORK merge_owners.default_pushed,0,0,,500,
 
@@ -1867,6 +1873,14 @@ WORK merge_releases.store,0,0,,500,
 
 WORK merge_releases.unlinked_reviewed,0,0,,500,
 
+WORK models.refused_logins,0,0,,500,
+
+WORK models.unserved_child,0,0,,500,
+
+WORK notices.held_page,0,0,,500,
+
+WORK operations.child_waits,0,0,,500,
+
 WORK ops.alerts,0,0,,500,
 
 WORK ops.collect,0,0,,500,
@@ -1878,6 +1892,10 @@ WORK opssources.probe,0,0,,500,
 WORK outcomes.of_former,0,0,,500,
 
 WORK outside_hold.follow,0,0,,500,
+
+WORK outside_hold.opt_out_build_due,0,0,,500,
+
+WORK outside_hold.opt_out_row,0,0,,500,
 
 WORK outside_hold.ready,0,0,,500,
 
