@@ -85,5 +85,6 @@ def items(connection: Connection, now: datetime) -> list[Item]:
         )
     evaluated = connection.execute(EVALUATED_SQL, (rules.FIGURES_OLD,)).fetchone()
     assert evaluated is not None  # an aggregate has one row, always
-    line = evaluation_item(*evaluated, bool(found), now)
+    last, end, missing = evaluated
+    line = evaluation_item(last, end, missing, bool(found), now)
     return found if line is None else [*found, line]
