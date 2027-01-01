@@ -41,7 +41,8 @@ a state in the last steps of a run (`agent_runner.reconcile.engine`) and reads t
 the run (`PERIOD_S` there, a test compares them), so with runs of up to a minute it applies a page of every turn."""
 OPEN_SQL = "p.delivered_at IS NULL AND p.attempts IS DISTINCT FROM 0"
 """SQL over `hub.session_ping p`: the device still has to be sent it. A ping the hub only keeps, since the device told
-its working session itself (attempt 0, `agent_hub.notifications.steps`), is not. The condition of both indexes of
+its working session itself (attempt 0, `agent_hub.notifications.steps`), is not; when the hub gives such a ping up, it
+has no attempt instead (NULL, `steps._stop_asking`) and is sent. The condition of both indexes of
 `20270101180100_session_ping_open`, word for word."""
 TURNING_SESSION_SQL = "(CASE WHEN p.delivered_at IS NULL THEN p.session_id END)"
 """SQL over `hub.session_ping p`: the session of an open ping as the index `session_ping_open` holds it, and no other.

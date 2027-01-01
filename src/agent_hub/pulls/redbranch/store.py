@@ -215,9 +215,10 @@ def episodes(connection: Any, org: UUID) -> list[Episode]:
     return [light.red for light in lights(connection, org) if light.red is not None]
 
 
-def shown(light: Light, *, whole: bool = False) -> dict[str, Any]:
+def shown(light: Light, repairs: Mapping[UUID, Any], *, whole: bool = False) -> dict[str, Any]:
     """`light` of a branch in `GET /v1/orgs/{org}/pulls/summary`: of each list its first `SHOWN_MAX` entries, with
-    `whole` every stored one."""
+    `whole` every stored one; `repairs` are those of the causes (`agent_hub.redrepair.read`), none until the hub decided
+    on it."""
     red, most = light.red, None if whole else SHOWN_MAX
     return {
         "state": light.state,
@@ -241,6 +242,7 @@ def shown(light: Light, *, whole: bool = False) -> dict[str, Any]:
                     "pulls": None if cause.came.pulls is None else list(cause.came.pulls[:most]),
                     "pulls_total": cause.pulls_total,
                     "pulls_unnamed": cause.came.unnamed,
+                    "repair": repairs.get(cause.id),
                 }
                 for cause in red.causes
             ],

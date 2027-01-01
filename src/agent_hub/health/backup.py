@@ -152,7 +152,8 @@ def parse_gauges(text: str) -> dict[str, int]:
 def _read_regular(path: Path, opened: Callable[[], None]) -> bytes | None:
     """At most `MAX_STATUS_BYTES + 1` bytes of the regular file `path`; None when it is missing, unreadable or no
     regular file (a FIFO, a device, a directory). The open never blocks (`_OPEN_FLAGS`); `opened` is called directly
-    after it, also when it failed."""
+    after it, also when it failed. A file that was replaced meanwhile is read again, so the one read was still the
+    current one when `opened` was called."""
     try:
         descriptor = os.open(path, _OPEN_FLAGS)
     except OSError:
@@ -160,7 +161,10 @@ def _read_regular(path: Path, opened: Callable[[], None]) -> bytes | None:
         return None
     try:
         opened()
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        found = os.fstat(descriptor)
+        if not os.path.samestat(found, os.stat(path)):
+            return _read_regular(path, opened)
+        if not stat.S_ISREG(found.st_mode):
             return None
         chunks: list[bytes] = []
         size = 0

@@ -53,7 +53,7 @@ from agent_hub.events.store import StoredEvent
 from agent_hub.sessions.effects import Effects
 
 if TYPE_CHECKING:
-    from agent_hub.billing.charges import Known
+    from agent_hub.billing.charges import Known, TokenReads
     from agent_hub.clock import Clock
     from agent_hub.consumption.prices import Market
     from agent_hub.http.readlog import ReadLog
@@ -98,6 +98,13 @@ class TurnFirst(Exception):
     back, and the push gives both back and goes on with that part in its turn (`agent_hub.outbox.copies`)."""
 
 
+class PartsSpent(Exception):
+    """A push that has run its parts with events or the audit lock (`agent_hub.outbox.process.PARTS`) met a part that
+    is not quiet after all (`process(..., spent=True)`): it holds an event or an item that may take the audit lock, or
+    one of its items is refused, whose audit row needs that lock. The caller rolls the part back and ends the push at
+    the part before, as at the limit: the runner pushes the rest, whose first part this one is then."""
+
+
 @dataclass
 class PushContext:
     """What every item of one push shares: the transaction, the device, the receive time and the device's view."""
@@ -132,6 +139,8 @@ class PushContext:
     charging: Known | None = None
     """What the charges of the push's `quiet` `runtime` items need (`agent_hub.billing.charges`), read once per push on
     a platform device whose VMs are charged; None on every other device."""
+    tokens: TokenReads | None = None
+    """What the charges of the part's `usage` items read (`agent_hub.billing.charges`); None until the first of them."""
     quiet: set[int] = field(default_factory=set)
     """The `origin_seq`s of the items whose chain runs no statement of its own (`agent_hub.outbox.runtime`)."""
     batches: dict[Write, list[Any]] = field(default_factory=dict)
@@ -168,6 +177,9 @@ class PushContext:
     turn: bool = True
     """Whether the part may wait for the audit lock: its push has its turn (`agent_hub.audit.turns`). One without takes
     the lock only without waiting (`before_refusal`)."""
+    spent: bool = False
+    """Whether the push has run its parts with events or the audit lock (`agent_hub.outbox.process.PARTS`): this part
+    is stored only if it stays quiet, so where it would take the audit lock it ends instead (`PartsSpent`)."""
     _device_row: DeviceRow | None = None
     _device_read: bool = False
 
@@ -203,14 +215,20 @@ class PushContext:
 
     def before_refusal(self) -> None:
         """What comes next waits for the audit lock for the audit row of a refused item, which nothing announced before
-        the push began: a push without a turn takes the lock here without waiting, or ends the part (`TurnFirst`)."""
+        the push began: a push without a turn takes the lock here without waiting, or ends the part (`TurnFirst`). A
+        push that has `spent` its parts with the audit lock ends the part instead (`PartsSpent`)."""
+        if self.spent:
+            raise PartsSpent
         if not self.turn:
             self._lock_at_once(TurnFirst)
 
     def _lock_at_once(self, otherwise: type[AuditFirst | TurnFirst]) -> None:
-        """The audit lock without waiting, unless the part has it; `otherwise` while another transaction holds it."""
+        """The audit lock without waiting, unless the part has it; `otherwise` while another transaction holds it, and
+        `PartsSpent` before the try in a push that has `spent` its parts with the audit lock."""
         if self.audited:
             return
+        if self.spent:
+            raise PartsSpent
         try:
             try_audit_lock(self.connection)
         except AuditHeld as held:
