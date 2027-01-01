@@ -554,7 +554,7 @@
   "every.work.step.silent": "Der Hub wartet ohne Grund: ein Fehler",
   "every.work.step.person_merge": "Nur eine Person kann hier weitermachen",
   "every.work.step.earlier_open": "Ein früherer Pull Request, der noch offen ist",
-  "every.work.step.heavy_queue": "Die Reihe bei den langen Tests der Aufgabe",
+  "every.work.step.heavy_queue": "Die Reihe bei den langen Tests des Tasks",
   "every.work.step.base_red": "Die Reparatur eines auch auf der Basis roten Checks",
   "every.work.step.rounds_pause": "Eine Pause vor dem nächsten Review 1",
   "every.work.repeats.many_rounds": "Bisher {count} Runden, kein Ende in Sicht",

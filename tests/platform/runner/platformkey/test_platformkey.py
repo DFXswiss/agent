@@ -18,6 +18,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.keys import ed25519_seed
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.log.platform import verify_platform_log
+from agent_runner.operations import pipeline
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import FORMER_AGENT, load_scope_key, store_scope_key
@@ -201,6 +202,27 @@ def test_a_platform_device_takes_the_key_and_the_credential_keys(rig: Rig) -> No
             await once(env)
             assert len(hub.posts) == 1
             assert await held(env) == found
+
+    asyncio.run(body())
+
+
+def test_a_key_taken_through_the_platform_key_wakes_the_operations_that_wait_for_one(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body() -> None:
+        async with rig.env(world_with_other()) as env:
+            hub = KeyHub(env)
+            hub.keys = [certificate(1, head(env))]
+            hub.wraps = [key_wrap(1)]
+            await once(env)
+            woken: list[Any] = []
+            monkeypatch.setattr(pipeline, "keys_stored", woken.append)
+            hub.cred = [cred_wrap("alice", OTHER)]
+            await once(env)
+            assert ("cred", pid("alice"), 1, "platform") in await held(env)
+            assert woken == [env.context]
+            await once(env)
+            assert woken == [env.context]  # no new key
 
     asyncio.run(body())
 

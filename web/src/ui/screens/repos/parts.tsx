@@ -1,11 +1,13 @@
-// Shared parts of the repository overview's pages (ADR-1035 section 7 as ADR-1137 section 9 keeps it): the CI state of
-// a branch, the state of a repository's newest read with the reader's state in plain words, the table of the
-// repositories and the notes of a red develop or staging and of a reader that does not read.
+// Shared parts of the repository overview's pages (ADR-1035 section 7 as ADR-1137 section 9 keeps it): the state of a
+// branch - the hub's verdict (ADR-4679), its CI while there is none -, the state of a repository's newest read with the
+// reader's state in plain words, the table of the repositories and the notes of a red develop or staging and of a reader
+// that does not read.
 import { Link } from 'react-router-dom';
 import { addressWith } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import {
   BRANCHES,
+  branchState,
   type CiState,
   type Count,
   type Reader,
@@ -18,6 +20,7 @@ import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
 import type { Tone } from '../../calm/tone';
 import { useI18n } from '../../i18n';
+import { CauseWords } from './light';
 
 export const CI_TONE: Readonly<Record<CiState, string>> = {
   success: 'text-green-800',
@@ -39,6 +42,9 @@ export function repoPath(org: string, repo?: string): string {
 
 /** The list page of every pull request of `repo`. */
 export const repoPullsPath = (org: string, repo: string): string => `${repoPath(org, repo)}/pulls`;
+
+/** The list page of everything behind the red branches of `repo` (ADR-4679). */
+export const repoBranchesPath = (org: string, repo: string): string => `${repoPath(org, repo)}/branches`;
 
 /** The key of the address for what the overview shows alone (`RepoShow`), on the page and on its list page. */
 export const SHOW_KEY = 'show';
@@ -76,16 +82,18 @@ const CI_RING: Readonly<Record<CiState, Tone>> = {
   none: 'neutral',
 };
 
-/** The CI of develop, staging and main; `named` puts each branch's name before its state (every place but the table,
- *  whose column header names the branches). */
-export function Branches({ row, named = false }: { readonly row: RepoRow; readonly named?: boolean }) {
+/** The state of develop, staging and main, each after its name; with `unjudged` only of those without a verdict of the
+ *  hub, for the page whose card shows the others. */
+export function Branches({ row, unjudged = false }: { readonly row: RepoRow; readonly unjudged?: boolean }) {
+  const shown = BRANCHES.filter((branch) => !unjudged || !row.lights.some((light) => light.branch === branch));
+  if (shown.length === 0) return null;
   return (
     <span className="flex flex-wrap gap-1" data-testid="repos.branches">
-      {BRANCHES.map((branch, index) => (
+      {shown.map((branch, index) => (
         <span key={branch}>
-          {named && <span className="text-gray-700">{branch} </span>}
-          <CiLabel state={row.branches[branch]} branch={branch} />
-          {index < BRANCHES.length - 1 && <span aria-hidden="true"> / </span>}
+          <span className="text-gray-700">{branch} </span>
+          <CiLabel state={branchState(row, branch)} branch={branch} />
+          {index < shown.length - 1 && <span aria-hidden="true"> / </span>}
         </span>
       ))}
     </span>
@@ -150,7 +158,7 @@ function useCount(): (value: number | null) => string {
 }
 
 /** The columns of the table of repositories as the design's card table (the prototype's `repoTable`): the repository
- *  (a link to its pull requests over the whole row), the CI of develop, staging and main as rings, the hub's figures
+ *  (a link to its pull requests over the whole row), develop, staging and main as rings, the hub's figures
  *  "Open", "Ready" and "Red CI", then "Conflicts", "Drafts" and "Issues" (which the prototype does not have; the latter
  *  two from `lg`) and the newest read. The hub orders the rows, so no column names a value to order them by here. */
 export function useColumns(org: string): Column<RepoRow>[] {
@@ -174,7 +182,12 @@ export function useColumns(org: string): Column<RepoRow>[] {
     id: name,
     header: name,
     kind: 'status',
-    cell: (row) => <CiLabel state={row.branches[name]} branch={name} />,
+    cell: (row) => (
+      <>
+        <CiLabel state={branchState(row, name)} branch={name} />
+        <CauseWords light={row.lights.find((light) => light.branch === name)} />
+      </>
+    ),
   });
   return [
     {
@@ -254,8 +267,8 @@ export function Status({
   );
 }
 
-/** The note of the repositories whose `develop` or `staging` is red: it blocks every merge there. The hub names the
- *  first ten (`names`) of `total`; with more, the link leads to all of them. */
+/** The note of the repositories whose `develop` or `staging` is red; no merge waits for it. The hub names the first ten
+ *  (`names`) of `total`; with more, the link leads to all of them. */
 export function BlockedNote({
   org,
   names,

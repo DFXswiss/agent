@@ -210,6 +210,9 @@
     "agent_runner.github.autofix": {
       "/v1/device/fix-orders": "execution:support"
     },
+    "agent_runner.github.branch_home": {
+      "/v1/device/core-writer/{owner}/{name}?{query}": "execution:session"
+    },
     "agent_runner.github.budgets": {
       "/v1/device/github-budgets": "execution:support"
     },
@@ -399,7 +402,6 @@
     "agent_runner.github.absent": "execution:support",
     "agent_runner.github.app": "credential",
     "agent_runner.github.archives": "execution:session",
-    "agent_runner.github.branch_home": "execution:session",
     "agent_runner.github.branches": "execution:session",
     "agent_runner.github.client": "execution:support",
     "agent_runner.github.comments": "execution:session",

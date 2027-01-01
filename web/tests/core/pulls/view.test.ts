@@ -823,6 +823,11 @@ describe('slice pulls', () => {
     expect(shown().fork).toBe(true);
     applyFrame(store, 'pr_watch', frame, 0);
     expect(shown().fork).toBe(true);
+    // an ended pull request needs no checks any more: the hint goes with the frame that ends it
+    const watch = { state: 'merged', checked_at: '2026-12-31T10:00:00.000Z', conflict_since: null, told_at: null };
+    applyFrame(store, 'pr_watch', { ...frame, watch: { ...watch, current: true } }, 0);
+    expect(shown().watch?.state).toBe('merged');
+    expect('fork' in shown()).toBe(false);
   });
 
   it('sets and clears the untold of a link from the pr_watch frame (ADR-608, the bound)', () => {

@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["id", "smallint"],
+    ["looked_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "up to which transition the job notifications.wake_steps looked for the ends of subagents nobody told, one row",
+      "(ADR-4685, migration 20270101012500_step_wake_ends)"
+    ]
+  }
+}

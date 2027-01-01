@@ -20,6 +20,7 @@
 | `GET /v1/device/core-repos` (ADR-1137 section 6, ADR-1316 D-2, `agent_hub.pulls.tasks.device_list`) | `device:wg` |
 | `GET /v1/device/core-pulls/{owner}/{name}/{number}` (ADR-1417 addendum, `agent_hub.pulls.device_pull`) | `device:wg` |
 | `GET /v1/device/core-reviews/{owner}/{name}/{head}` (records, `agent_hub.pulls.device_reviews`) | `device:wg` |
+| `GET /v1/device/core-writer/{owner}/{name}` (HOT-33 addendum, `agent_hub.pulls.device_writer`) | `device:wg` |
 | `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650) | `wg:read` |
 | `POST /v1/workgroups/{wg}/pr-involvement` (ADR-650) | `wg:write` |
 | `GET /v1/me/pr-involvement` (ADR-930, `agent_hub.contexts.who`) | `user` (and `wg:read` per named workgroup) |
@@ -73,7 +74,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.orgs import rights
 from agent_hub.pulls import age as pull_age
-from agent_hub.pulls import core_repos, device_pull, device_reviews, linked, tasks
+from agent_hub.pulls import core_repos, device_pull, device_reviews, device_writer, linked, tasks
 from agent_hub.pulls import routes as pull_routes
 from agent_hub.pulls.covered import created as created_pulls
 from agent_hub.records import contained, device_local_ci, outside
@@ -537,6 +538,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
     ]
     core_org = context.config.core_repos_org
     counted: list[str] = []
+    acted: list[tuple[tuple[UUID, int], list[str]]] = []
     renamed: set[tuple[UUID, UUID]] = set()
     for index, item in enumerate(items):
         if (item.state == "conflict") != (item.conflict_key is not None):
@@ -570,6 +572,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             online_seconds=online,
             effects=effects,
             counted=counted,
+            acted=acted,
             renamed=renamed,
             core_org=core_org,
         )
@@ -586,6 +589,8 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
     for result in counted:
         metrics.count(result)  # after the commit (agent_hub.automerge.metrics)
     hubdecide.wake_writers(counted)
+    for pull, events in acted:
+        hubdecide.note_end(pull, events)
     return answer
 
 
@@ -1199,6 +1204,77 @@ async def get_core_pull(
         principal,
         lambda connection, view, device: device_pull.device_pull(
             connection, view, device, core_org, pull, now=now, operation=asking
+        ),
+    )
+
+
+@router.get(
+    "/v1/device/core-writer/{owner}/{name}",
+    auth="device",
+    right="device:wg",
+    read_resource="device.core_writer",
+)
+async def get_core_writer(
+    context: Context,
+    principal: ActiveDevice,
+    *,
+    owner: str,
+    name: str,
+    session: str | None = None,
+    act: str | None = None,
+    branch: str | None = None,
+    number: str | None = None,
+    fork: str | None = None,
+    here: str | None = None,
+    chosen: str | None = None,
+    login: str | None = None,
+    opened: str | None = None,
+    passed: str | None = None,
+) -> dict[str, Any]:
+    """The company account that writes a repository in place of the acting account of the device's session
+    `session`, which may only read it (`pulls.device_writer`, HOT-33 addendum of 2026-12-31): a malformed owner or name
+    names nothing (`404 not_found`), as for the device's pull route. `act` is `branch`, `pull` or `change`; `pull` needs
+    `branch` and `change` needs `number`. `fork`, `here` and `chosen` are absent or `1`, `login` is a GitHub login,
+    `opened` and `passed` are the ID of a record. Anything else is `400 request_invalid` with its pointer."""
+    if not (pull_routes.OWNER_RE.fullmatch(owner) and pull_routes.NAME_RE.fullmatch(name)):
+        raise HubError("not_found")
+    named, numbered = act != device_writer.PULL, act != device_writer.CHANGE
+    if branch is not None:
+        named = 1 <= len(branch.encode()) <= device_writer.BRANCH_MAX
+    if number is not None:
+        numbered = pull_routes.NUMBER_RE.fullmatch(number) is not None and int(number) <= pull_routes.NUMBER_MAX
+    checks = {
+        "/session": session is not None and UUID7_RE.fullmatch(session) is not None,
+        "/act": act in device_writer.ACTS,
+        "/branch": named,
+        "/number": numbered,
+        "/fork": fork in (None, "1"),
+        "/here": here in (None, "1"),
+        "/chosen": chosen in (None, "1"),
+        "/login": login is None or device_writer.LOGIN_RE.fullmatch(login) is not None,
+        "/opened": opened is None or UUID7_RE.fullmatch(opened) is not None,
+        "/passed": passed is None or UUID7_RE.fullmatch(passed) is not None,
+    }
+    wrong = [pointer for pointer, valid in checks.items() if not valid]
+    if wrong:
+        raise HubError("request_invalid", detail={"pointers": wrong})
+    asked = device_writer.Asked(
+        session=UUID(str(session)),
+        act=str(act),
+        branch=branch,
+        number=None if number is None else int(number),
+        fork=fork is not None,
+        here=here is not None,
+        chosen=chosen is not None,
+        login=login,
+        opened=None if opened is None else UUID(opened),
+        passed=None if passed is None else UUID(passed),
+    )
+    return await _device_read(
+        context,
+        principal,
+        lambda connection, view, device: device_writer.device_writer(
+            connection, view, device, f"{owner}/{name}", asked=asked
         ),
     )
 
