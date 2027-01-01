@@ -49,8 +49,8 @@ OWN = (
     " AND g.head_repository_id = g.repository_id"
     " WHERE m.full_name = r.full_name AND m.owner = split_part(r.full_name, '/', 1)))"
 )
-"""Whether the head is proven to lie in the repository itself, by the kept facts or by the mirror of GitHub, which has it
-before the first facts are built. An unknown one counts as a fork's."""
+"""Whether the head is proven to lie in the repository itself, by the kept facts or by the mirror of GitHub, which
+has it before the first facts are built. An unknown one counts as a fork's."""
 PULLS = {
     records: (
         "SELECT r.org_id, r.id, r.full_name, p.number, p.head_sha, p.base, p.head, p.title, p.labels, p.draft,"
