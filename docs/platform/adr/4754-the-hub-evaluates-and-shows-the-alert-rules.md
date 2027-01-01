@@ -74,7 +74,8 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
     The clock of the hub process was the alternative: two processes could then find one loss due and not due in turn, and the end of a period came from another clock than its begin.
     The price is one limit: connects, heartbeats and ends are stamped by the hub's clock, so the begin of a loss, and with it its firing, is off by the difference between the two clocks, and a heartbeat counts as too old that much earlier or later.
     The same holds for every other time of the hub beside that of a pass: the age of a figure, and `stale_at` for a reader.
-    A hub process of the release before still begins a firing period by its own clock; where that is ahead, the pass waits for the difference, at most a second, so no period ends before it begins and the same loss fires once.
+    The end of a kept period is never before its begin: a trigger of the history rows of this table takes the later of the two (migration `20270101172500_alert_period_end`).
+    A hub process of the release before begins a firing period by its own clock, so in the first pass of a new release over its rows a period that goes on can be split once into two; no device and no alert is lost by it, and nobody is told twice, since the hub sends none.
     If PostgreSQL's own clock is set back, nothing makes up for it: a violation that fires can be pending again until the clock has caught up, and its period ends there.
     After a stop of the hub for ten minutes or longer the first pass shows every device that is not back yet as firing at once: it was lost that long.
     After a crash nobody stamped the end of the connections, so a loss begins 30 s after the last heartbeat and fires up to 30 s later than after an orderly stop.

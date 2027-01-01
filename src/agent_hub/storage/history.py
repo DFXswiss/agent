@@ -535,7 +535,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         # each period in which an alert rule or one of its series fired (ADR-4754), kept with its end: the old `since`
-        # is its begin, the time of the history row its end, and the period that runs is the live row. The other states
+        # is its begin, the time of the history row its end, never before the begin (migration
+        # `20270101172500_alert_period_end`), and the period that runs is the live row. The other states
         # say less than their rule's input and are computed again. The rows are the platform's alone and name devices by
         # their ID, so they go into no export
         "alert_state": (

@@ -1049,28 +1049,48 @@ def test_a_loss_that_begins_when_the_period_before_did_keeps_that_begin(
 
 @pytest.mark.parametrize("back", [False, True])
 @pytest.mark.parametrize("pass_of", [jobs.run, jobs.run_connections])
-def test_a_period_the_release_before_began_by_a_clock_ahead_ends_after_its_begin(
+def test_a_period_of_the_release_before_never_ends_before_it_begins(
     watch: Watch, tmp_path: Path, woken: list[float], pass_of: Any, back: bool
 ) -> None:
-    """That release fires by the clock of its process, here before the loss is due by PostgreSQL's. The same loss
-    fires no second time, and a device that is back at once ends the period no earlier than it began."""
-    found = context(watch, tmp_path)
-    watch.desk.online(watch.shared)
-    lost_for(watch, rules.DISCONNECTED.for_seconds - 50)
-    pass_of(found)
-    lost_for(watch, rules.DISCONNECTED.for_seconds - 0.5)
-    ahead = "UPDATE hub.alert_state SET state = 'firing', since = clock_timestamp() + interval '0.7 s' WHERE rule = %s"
-    watch.desk.execute(ahead, DISCONNECTED)
-    begin = own_rows(watch)[watch.shared.id][2]
+    """That release begins a period by the clock of its process, here one that is ahead. Whether the device is back or
+    the loss is not due yet by PostgreSQL's clock, the kept period ends at its begin."""
+    device = lost_as_the_release_before_has_it(watch, tmp_path, pass_of, due_in=5, begun_in=6)
     if back:
         reconnected(watch)
-    pass_of(found)
-    if not back:
-        assert (own_rows(watch)[watch.shared.id][::2], kept(watch)) == (("firing", begin), [])
-        return
-    [(state, since, end)] = kept(watch)
-    assert (state, since) == ("firing", begin)
-    assert begin < end
+    begin = own_rows(watch)[device][2]
+    for _ in range(3):
+        pass_of(context(watch, tmp_path))
+        assert own_rows(watch)[device][:2] == (("ok", False) if back else ("pending", True))
+        assert kept(watch) == [("firing", begin, begin)]
+
+
+@pytest.mark.parametrize("pass_of", [jobs.run, jobs.run_connections])
+def test_a_period_of_the_release_before_is_split_once_at_most(
+    watch: Watch, tmp_path: Path, woken: list[float], pass_of: Any
+) -> None:
+    """The accepted limit: that release can begin a period a little before the loss is due by its stored times. The
+    first pass then begins it anew, without a gap, and the device stays listed as firing; no later pass does so."""
+    device = lost_as_the_release_before_has_it(watch, tmp_path, pass_of, due_in=-5, begun_in=-6)
+    begin = own_rows(watch)[device][2]
+    for _ in range(3):
+        pass_of(context(watch, tmp_path))
+        [(state, since, end)] = kept(watch)
+        assert (state, since) == ("firing", begin)
+        assert own_rows(watch)[device] == ("firing", True, end)
+
+
+def lost_as_the_release_before_has_it(
+    watch: Watch, tmp_path: Path, pass_of: Any, *, due_in: float, begun_in: float
+) -> str:
+    """The shared device is lost and that release stored it as firing: when the loss is due and when the period began,
+    in seconds from now by PostgreSQL's clock."""
+    watch.desk.online(watch.shared)
+    lost_for(watch, rules.DISCONNECTED.for_seconds - 50)
+    pass_of(context(watch, tmp_path))
+    lost_for(watch, rules.DISCONNECTED.for_seconds - due_in)
+    begun = "UPDATE hub.alert_state SET state = 'firing', since = now() + make_interval(secs => %s) WHERE rule = %s"
+    watch.desk.execute(begun, begun_in, DISCONNECTED)
+    return watch.shared.id
 
 
 def test_a_pass_that_waited_takes_the_time_after_the_wait(watch: Watch, tmp_path: Path, woken: list[float]) -> None:

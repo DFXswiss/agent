@@ -51,7 +51,6 @@ from __future__ import annotations
 
 import json
 import logging
-import time
 from collections.abc import Collection, Iterator, Mapping
 from datetime import datetime, timedelta
 from typing import Any
@@ -76,8 +75,6 @@ CONNECTIONS_DELAY_SECONDS = 5.0
 EVALUATE_LOCK = 4754_0001
 ROWS_LOCK = 4754_0002
 BUSY_SECONDS = 0.2
-AHEAD_SECONDS = 1.0
-"""The most a pass waits for PostgreSQL's clock (`_now`)."""
 CONNECTIONS_SPACING_SECONDS = 0.2
 """The least time between the beginnings of two passes of `alerts.connections`: devices that reconnect together, as
 after a start of the hub, are at most five passes and frames a second, never one each. Short enough that a change
@@ -105,9 +102,9 @@ def run(context: Any) -> bool:
         if not _turn(connection, EVALUATE_LOCK):
             return False
         window = timedelta(seconds=context.config.device_online_seconds)
-        before = evaluate.load(connection)
-        now = _now(connection, before)  # before the read, never after it (module docstring)
+        now = inputs.clock(connection)  # before the read, never after it (module docstring)
         presences = inputs.presences(connection)
+        before = evaluate.load(connection)
         found = inputs.read(connection, now, context.config, inputs.connections(presences, now, window))
         rows = evaluate.store(connection, evaluate.evaluate(rules.RULES, found, before, now), before)
         admins = connection.execute(ADMINS, (list(ADMIN_ROLES),)).fetchall()
@@ -127,9 +124,9 @@ def run_connections(context: Any) -> bool:
             wake(CONNECTIONS, after=BUSY_SECONDS)
             return False
         window = timedelta(seconds=context.config.device_online_seconds)
-        before = evaluate.load(connection)
-        now = _now(connection, before)  # before the read, never after it (module docstring)
+        now = inputs.clock(connection)  # before the read, never after it (module docstring)
         presences = inputs.presences(connection)
+        before = evaluate.load(connection)
         if not before:
             others = [rule for rule in rules.RULES if rule is not rules.DISCONNECTED]
             before = {row.key: row for row in evaluate.unknown(others, now)}
@@ -154,19 +151,6 @@ def _turn(connection: Any, lock: int) -> bool:
     free = connection.execute("SELECT pg_catalog.pg_try_advisory_xact_lock(%s)", (lock,)).fetchone()
     assert free is not None  # one row, always
     return bool(free[0])
-
-
-def _now(connection: Any, before: Rows) -> datetime:
-    """The time of a pass, never before a firing period in the rows `before` began, so none ends before it begins: a hub
-    of the release before begins one by its own clock, and the pass waits for what that is ahead, up to
-    `AHEAD_SECONDS`."""
-    now = inputs.clock(connection)
-    begun = max((row.since for row in before.values() if row.state == "firing"), default=now)
-    ahead = (begun - now).total_seconds()
-    if not 0 < ahead <= AHEAD_SECONDS:
-        return now
-    time.sleep(ahead + 0.001)
-    return inputs.clock(connection)
 
 
 def _tell(admins: Collection[tuple[Any, ...]], before: Rows, rows: Collection[evaluate.Row], *, changed: bool) -> None:
