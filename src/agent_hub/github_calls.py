@@ -189,6 +189,7 @@ WORDS = frozenset(
         "tarball",
         "timeline",
         "trees",
+        "update-branch",
         "user",
         "workflows",
     }
