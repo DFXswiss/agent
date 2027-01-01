@@ -16,10 +16,10 @@ and runs also when they failed.
   (`agent_hub.scheduler.reschedule.end_leftovers`): a pass of its own that logs and passes over a leftover that fails.
 
 `scheduler.delivery` measures every 15 s how long prompts wait for their delivery on each device and how far its reports
-run behind (`agent_hub.scheduler.delivery`): the placement takes a device whose runner is delayed last, and the hub's
-textfile names the wait for the alarm. A failed pass keeps the measurement before it, which counts for 45 s. Its first
-pass comes one interval after the hub's start (plus its start offset, `agent_hub.jobs.runner`); until then no device
-counts as delayed.
+run behind, also those that do not come at all (`agent_hub.scheduler.delivery`): the placement takes a device whose
+runner is delayed last, and the hub's textfile names the wait for the alarm. A failed pass keeps the measurement before
+it, which counts for 45 s. Its first pass comes one interval after the hub's start (plus its start offset,
+`agent_hub.jobs.runner`); until then no device counts as delayed.
 """
 
 from __future__ import annotations
@@ -51,13 +51,16 @@ def sweep(context: Any) -> int:
 def measure_delivery(context: Any) -> int:
     """Measure the prompts that wait too long per device and how far its reports run behind, and keep the result for the
     placement and the textfile (`agent_hub.scheduler.delivery`); the number of devices with one of both."""
+    from agent_hub.failover import watchdog  # noqa: PLC0415 - the failover area imports the scheduler
+
     now = context.clock()
     after = load.online_after(now, context.config.device_online_seconds)
     with transaction(context.pool) as connection:
         waits = delivery.measure(connection, now, after)
         late = delivery.delivered(connection, after, delivery.STATE.since(now))
-        behind = delivery.behind(connection, now, after)
-    delivery.STATE.keep(delivery.Measured(now, waits, late, behind))
+        unheard = watchdog.unheard(connection, after, delivery.STATE.unheard())
+        behind = delivery.behind(connection, now, after, unheard)
+    delivery.STATE.keep(delivery.Measured(now, waits, late, behind, unheard))
     return len(waits.keys() | behind.keys())
 
 

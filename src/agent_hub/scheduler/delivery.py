@@ -34,6 +34,15 @@ newest transition of the device's open sessions: its hub time less its device ti
 (`agent_hub.failover.watchdog.report_lag`). `behind` names every connected device whose reports run more than
 `BEHIND_SECONDS` behind.
 
+**Reports that do not come at all.** That delay is known only from a report that came. A device whose outbox stands
+still has none within 20 minutes, and would count as on time just then. Its heartbeat does not pass the outbox and
+names the state of every open session: one it names further on than the hub reads proves a report the device wrote
+and the hub does not hold (`watchdog.unheard`). The job keeps when it first saw that, and the time since then is a
+delay the report has at least; the larger of the two delays counts. A device that has nothing to report names its
+sessions as the hub reads them, so its silence is no delay. Neither is a report the hub refused: a later sample of the
+device came through the same outbox (`watchdog.Unheard.waits`). A new hub process begins to look anew, so it finds such
+a device `BEHIND_SECONDS` after its first measurement.
+
 **When.** The job `scheduler.delivery` measures every `INTERVAL_SECONDS` (`measure`, `behind`) and keeps the result in
 the hub process (`STATE`, one process serves the hub; nothing is stored, like `agent_hub.health.restarts.STATE`), so a
 placement reads it without a statement. A result older than `FRESH_SECONDS` says nothing: every device then counts as
@@ -62,6 +71,7 @@ import functools
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 import psycopg
@@ -69,9 +79,12 @@ import psycopg
 from agent_hub.sessions.derive import INTERRUPTED_SQL
 
 if TYPE_CHECKING:
+    from agent_hub.failover import watchdog
     from agent_hub.sessions import prompts
 
 Connection = psycopg.Connection[Any]
+NONE_UNHEARD: Mapping[str, watchdog.Unheard] = MappingProxyType({})
+"""No report is missing (`behind`)."""
 INTERVAL_SECONDS = 15.0
 """The interval of the job, one heartbeat interval as the scheduler's sweep."""
 SLOW_SECONDS = 10
@@ -206,13 +219,15 @@ class Waits:
 @dataclass(frozen=True)
 class Measured:
     """One measurement: the hub's time, the devices with a prompt that waits too long, those where one was delivered
-    too late since the measurement before (`delivered`, for the alarm alone) and the seconds the reports of a device run
-    behind (`behind`, for the placement alone)."""
+    too late since the measurement before (`delivered`, for the alarm alone), the seconds the reports of a device run
+    behind (`behind`, for the placement alone), and the reports the devices owe the hub, by session (`unheard`, for the
+    next measurement)."""
 
     at: datetime
     waits: Mapping[str, Waits]
     delivered: Mapping[str, Waits] = field(default_factory=dict)
     behind: Mapping[str, float] = field(default_factory=dict)
+    unheard: Mapping[str, watchdog.Unheard] = field(default_factory=dict)
 
     def fresh(self, now: datetime) -> bool:
         """The measurement still counts at `now` (`FRESH_SECONDS`)."""
@@ -267,6 +282,12 @@ class State:
         measurement is fresh, else none."""
         recent = self._recent
         return recent[-1].behind if recent and recent[-1].fresh(now) else {}
+
+    def unheard(self) -> Mapping[str, watchdog.Unheard]:
+        """The reports the devices owed the hub at the newest measurement, however old: since when a report is missing
+        stays true until it comes (`watchdog.unheard`)."""
+        recent = self._recent
+        return recent[-1].unheard if recent else {}
 
 
 STATE = State()
@@ -324,12 +345,20 @@ def measure(connection: Connection, now: datetime, online_after: datetime) -> di
     return {device: Waits(len(found), round((now - min(found)).total_seconds(), 3)) for device, found in begins.items()}
 
 
-def behind(connection: Connection, now: datetime, online_after: datetime) -> dict[str, float]:
+def behind(
+    connection: Connection,
+    now: datetime,
+    online_after: datetime,
+    unheard: Mapping[str, watchdog.Unheard] = NONE_UNHEARD,
+) -> dict[str, float]:
     """The connected devices whose reports run more than `BEHIND_SECONDS` behind at the hub's time `now`, each with the
-    seconds (`watchdog.report_lags`, which caps them)."""
+    seconds: the larger of the delay of its newest report (`watchdog.report_lags`) and of the time a report of `unheard`
+    is missing (`watchdog.unheard_lags`), both capped there."""
     from agent_hub.failover import watchdog  # noqa: PLC0415 - the failover area imports the scheduler
 
     lags = watchdog.report_lags(connection, now, online_after)
+    for device, missing in watchdog.unheard_lags(unheard, now).items():
+        lags[device] = max(lags.get(device, missing), missing)
     return {device: lag.total_seconds() for device, lag in lags.items() if lag.total_seconds() > BEHIND_SECONDS}
 
 
