@@ -837,7 +837,7 @@ def run_program_login(
     org: str | None = None,
     mode: str = "manual",
     email: str | None = None,
-    asked: signinpage.Ask = signinpage.Ask(),  # noqa: B008 - a frozen value
+    asked: signinpage.Ask = signinpage.NOT_ASKED,
 ) -> dict[str, Any]:
     """Send the login of the owner's primary record of the second program and follow it for `seconds` (`program_login`);
     a login by the subscription's ID is `subscriptions login`. It goes only to a device that takes the options

@@ -60,6 +60,10 @@ class Ask:
     out: str | None = None
 
 
+NOT_ASKED = Ask()
+"""The caller asked for no page: a person's computer opens it in the browser, a session gets none."""
+
+
 def options(sub: Any) -> None:
     sub.add_argument(
         "--show-page",
@@ -108,7 +112,7 @@ def shown(
     step = result.get("step")
     address, code = result.get("verification_uri", result.get("url")), result.get("user_code")
     paged = step in PAGE_STEPS and isinstance(address, str) and (code is None or isinstance(code, str))
-    if asked == Ask() and relay.relay_path() is None:  # a person's computer: the answer of before
+    if asked == NOT_ASKED and relay.relay_path() is None:  # a person's computer: the answer of before
         if paged and opens:
             show_in_browser(environ, str(address), what(code))
         return result
