@@ -442,10 +442,10 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
   - Scope: wg
   - Author: user
   - Right required at `lh` and at receipt: wg write
-- Kind: `settings.workgroup`
+- Kind: `settings.workgroup` (`ref` = `mc1:` and the SHA-256, in hex, of the canonical JSON of the settings' merge constraints `{merge_criteria, protected_branches, separate_duties}` as published, 03-api.md section 9; ADR-1316 D-7)
   - Scope: wg
   - Author: user
-  - Right required at `lh` and at receipt: wg write
+  - Right required at `lh` and at receipt: wg write; at the hub also: the constraints of the event are kept only for a publication with that digest, and an event an agent signed is taken only with it (`409 client_outdated` otherwise); readers do not check it
 - Kind: `settings.skills`
   - Scope: org
   - Author: user
@@ -2386,6 +2386,9 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: What the page "Pull Requests" shows of the open pull requests (ADR-1516 sections 13 and 16, `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_pull_figure`, `hub.core_pull_person_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window`):
   state, blockers, the condition word of the merge that holds one with what was found, next actor, age class, the IDs of the responsible task, its workgroup and person, the names of the setting's repositories, and counts per workgroup and person, also per person over the workgroups a member reads; never a title or a text
   - Purpose: the lists, figures and charts of that page, which reads the stored values
+- Data: When each pull request of the repositories that page counts was open (ADR-1516 section 17, `hub.pull_life`, `hub.pull_life_repo`, `hub.pull_course`, `hub.pull_course_line`), also of a private one:
+  the repository's ID, the number, the times of its creation, closings and reopenings and the ID of its responsible task, and the counts over time per person, age and workgroups a member reads; never a title or a text
+  - Purpose: the chart of that page over time for exactly the filter that is set
 - Data: By which level Review 2 follows the merge of a pull request of a core repository (ADR-1153, `hub.core_pull_merge_after`): the level, the ID of the admin whose release holds and its time, and the IDs of the released task and its workgroup
   - Purpose: the page of the pull request, which reads the stored value and names the task only to a reader of its workgroup
 - Data: The other repositories of a GitHub owner with an active webhook, also private ones, and their pull requests, and in every further repository the pull requests the platform created (ADR-4518, ADR-4675, `hub.covered_repo`, `hub.covered_pull`, `hub.covered_pull_shown`, `hub.covered_cursor`):
@@ -2485,6 +2488,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: verifying GitHub's deliveries, replay guard, keeping every delivery GitHub sent (E-94), the feed of the platform devices, monitoring
 - Data: Operations sources (ADR-4755): per registered hub environment its name and public origin, per source of the live tests its name; the SHA-256 of the report token, never the token;
   who registered it and when, when it ended; per source and kind the newest state, colour and measured values with their times.
+  Whether an environment has a log store, how often live tests run, and the name, group, result and duration of the single tests a run named.
   Only people with a platform role read them
   - Purpose: the operations page of the platform
 - Data: Context checkpoints (ADR-072): object, task, session, author device and workgroup IDs, epoch, chunk count, sizes, digest and chunk hashes, the manifest (salt, times), upload and commit times; pull-request links: opaque tag, epoch, task and session or the user who linked it (KOR-48), when, and the sealed body of fixed length (§4.11a);

@@ -22,7 +22,7 @@ from agent_hub.alerts.evaluate import STALE_SECONDS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.monitoring.read import STALE_SECONDS as SAMPLE_SECONDS
-from agent_hub.ops import ALERTS_JOB
+from agent_hub.ops import ALERTS_JOB, SPACING_SECONDS
 from agent_hub.ops import alerts as shown
 from agent_hub.storage import textfile
 from agent_hub.stream import publish
@@ -442,7 +442,12 @@ def test_the_events_of_a_connection_wake_its_job(woken: list[float]) -> None:
         assert subscribers.on_connection in signals.subscribers()[name]
     subscribers.on_connection(names[0], {})
     assert woken == [0.0]
-    assert [job.name for job in jobs.JOBS if job.wakeable] == [jobs.CONNECTIONS]
+    [job] = [job for job in jobs.JOBS if job.wakeable]
+    assert job.name == jobs.CONNECTIONS
+    # many devices that reconnect together are few passes and frames (`Job.spacing_seconds`), and a change still reaches
+    # the operations page in under a second, also when the whole pass holds the rows
+    assert job.spacing_seconds == jobs.CONNECTIONS_SPACING_SECONDS >= 0.2
+    assert job.spacing_seconds + max(jobs.BUSY_SECONDS, job.spacing_seconds) + SPACING_SECONDS < 1
 
 
 def test_an_event_during_a_whole_pass_is_judged_right_after_it(

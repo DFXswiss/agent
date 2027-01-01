@@ -1,4 +1,0 @@
-c1641c70,2026-12-31T03:39:18.987Z,6.9,,GET /v1/device/github-mirror/{owner}/{name}/ci-reports
-c1641c70,2026-12-31T03:39:23.132Z,8.2,,GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}
-c1641c70,2026-12-31T03:39:27.273Z,17.9,,POST /v1/device/ci-placements/report
-c1641c70,2026-12-31T03:40:01.491Z,2.1,,POST /v1/workgroups/{wg}/ci-starts

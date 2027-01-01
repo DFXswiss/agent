@@ -373,13 +373,23 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   Without that bound a subscription stored again, which names every live session of its owner, held up the whole queue three times on 2026-12-31, for 11 to 18 minutes each, although it changed no order.
   Its sessions are found once.
   A renewed own subscription still ends the blocks of the one before under the lock of the audit chain and the task rows, in the order of before, but whether there is one to end is read without a lock first, so a login that ends none takes neither.
-  A login stored before a child counts for the child's first decision also while its row is open: whoever decides the child ends those blocks first (`agent_hub.models.occasions.end_stored`).
-  When such a login cannot be looked at, it is tried once more in the same transaction, in place of the further try after 30 seconds for which #4915 held the child, so a passing failure does not decide the child by a block that is over; a lasting one is logged and holds no start.
+  A login stored before a child counts for the child's first decision also while its row is open (below, #5159).
   What a drain read of the hub's state holds for the rows that were open before it read it; a row opened later is decided by a new reading.
   The job `models.access_pending` keeps the shorter bounds of [ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7.
   Until then a drain worked through a list whose rows the devices' reports had opened again meanwhile, so it decided the sessions and closed none of the rows.
   The claim is an advisory lock and no row lock: a report writes the rows of the queue while it holds the lock of the audit chain, so a decision that held a row and waited for that lock would close a circle.
   The hub's textfile names how long a start is without a decision and how long the queue closes nothing, and an alert fires on each (`08-monitoring.md` section 3); `diagnose` names both.*
+
+  *Amended 2027-01-01 by #5159: the blocks a stored own login ends hold no more from the commit of the login on.
+  The one read of the limits that hold leaves them out while the row of the login is open (`agent_hub.models.limits`), so every decision sees it, whoever makes it and on whichever path: the registration of a child, its next attempt, its later placement and the net.
+  Until then the registration of a child ended the blocks itself: it locked the task row of every live session of the owner and wrote an audit row per session, all under the lock of the audit chain.
+  So the row of an unrelated task that another transaction held could stop the registration, and with it every writer behind it.
+  Only the worker of the queue writes the end of the blocks now, with the rows `session.model_switched` of the cause `renewed`, and it locks only the tasks of the sessions whose refusals made the blocks.
+  A block kept after the login was stored holds, as before.
+  A drain reads every page of its list in one snapshot, so rows opened again meanwhile cannot keep it from its first decision.
+  The hub measures a start without a decision also when it decides it, so none that waited more than 10 seconds is missed between two looks of the job.
+  A hub whose job no longer measures names no 0 but the age of its newest measurement, and an alert of its own fires on that age; `diagnose` names it to a platform admin.
+  An automatic attempt is placed when its time comes, not up to 15 seconds later, and counts as a start without a decision from then on.*
 
   *Amended 2026-12-23 with the Review 2 fallback of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md):
   the model the hub decides for may differ from the request's - the hub puts the base's `review2_model` in place of

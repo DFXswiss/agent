@@ -1362,6 +1362,35 @@
                   ],
                   "additionalProperties": false
                 },
+                "within_s": {
+                  "type": "object",
+                  "description": "how many seconds after the first refusal the platform goes on, per error class over the same rows of refusals as attempts, the largest value over all of them; neither a wait nor a time the provider names puts a try behind such an end. Absent (an older hub): attempts alone bound the continuations",
+                  "properties": {
+                    "rate_limit": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "overloaded": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "server_error": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "authentication_failed": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "rate_limit",
+                    "overloaded",
+                    "server_error",
+                    "authentication_failed"
+                  ],
+                  "additionalProperties": false
+                },
                 "worked_s": {
                   "type": "integer",
                   "minimum": 0,

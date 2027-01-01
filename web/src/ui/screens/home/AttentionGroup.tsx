@@ -105,6 +105,11 @@ export function AttentionGroup({
   const known = arranging ? rows : NO_ROWS;
   useTitles(known);
   const info = useRowInfo(known);
+  // before the effect that reads on: a group of an earlier visit starts over with its first page, and while that page
+  // loads no further one is asked for
+  useEffect(() => {
+    void loadGroup(app.tasks, org, category, false, false, filter);
+  }, [app, org, category, filter]);
   // the order by title is one of the whole list, never of a part of it: the further pages are read for it, and until
   // the last one is, also after a failed read, the entries stand in the hub's order (`calm/orders.ts`)
   const waiting = byTitle && group.nextBefore !== null;
@@ -123,9 +128,6 @@ export function AttentionGroup({
     const timer = setTimeout(() => void titles(app.tasks, rows), TITLES_MS);
     return () => clearTimeout(timer);
   }, [app, rows]);
-  useEffect(() => {
-    void loadGroup(app.tasks, org, category, false, false, filter);
-  }, [app, org, category, filter]);
   useLiveReload(app.store, () => void loadGroup(app.tasks, org, category, false, true, filter));
   // the rows of the full list (the shared windowed list renders the same objects again without rendering a row): an
   // entry of a workgroup the verified log does not let the user read is never a row (the hub does not send one; this
@@ -154,7 +156,8 @@ export function AttentionGroup({
           <button
             type="button"
             className="min-h-11 underline"
-            onClick={() => void loadGroup(app.tasks, org, category, group.ids.length > 0, false, filter)}
+            // the read that failed again: the further page, or the first one, also over the entries of an earlier visit
+            onClick={() => void loadGroupMore(app.tasks, org, category, filter)}
             data-testid="attention.reload"
           >
             {t('attention.reload')}

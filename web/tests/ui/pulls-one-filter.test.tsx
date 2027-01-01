@@ -7,11 +7,12 @@
 //   requests, and a read this test does not know fails it);
 // - every number the page shows belongs to the base of the set filter (`numbers` reads the text of the whole page);
 // - the bars add up to the one total;
+// - the course over time draws the points of exactly the set filter, in each of its periods, and ends at the total;
 // - while the page waits for the answer of a new filter it shows no figure of the one before.
 //
 // All of it for every person - everyone, the reader, a colleague and the two groups without a person - with every age.
-import { act, cleanup, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AGE_CHOICES } from '../../src/core/pulls/age';
 import { NEXT, STATES } from '../../src/core/repos/openAll';
 import { UNKNOWN_REASONS } from '../../src/core/store/slices/pulls';
@@ -20,7 +21,15 @@ import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 
+// uPlot draws in the browser alone: here the chart shows the values it is given, which `numbers` reads like any other
+vi.mock('../../src/ui/charts/UPlotChart', () => ({
+  default: (props: { data: { series: { values: (number | null)[] }[] } }) => (
+    <p data-testid="uplot">{props.data.series[0]!.values.join(' ')}</p>
+  ),
+}));
+
 const ROUTES = [...entryRoutes, ...workgroupRoutes] as never as { path: string; element: never }[];
+const PERIODS = { '24h': 1, '7d': 7, '30d': 30 };
 const COLLEAGUE = '0190f000-0000-7000-8000-0000000000e1';
 const PERSONS = ['all', 'mine', COLLEAGUE, 'none', 'hidden'];
 const AGES = ['all', ...AGE_CHOICES];
@@ -51,13 +60,31 @@ function serve(t: TaskWorld, hold: { readonly wait: Promise<void> | null } = { w
       } as never,
     })),
   );
-  const on = (path: string, answer: (base: number, person: string | null) => unknown) =>
+  const on = (path: string, answer: (base: number, person: string | null, query: URLSearchParams) => unknown) =>
     t.client.on(`GET ${path}`, async (_body: unknown, target: string) => {
       const query = new URL(target, 'https://hub.example').searchParams;
-      const found = answer(baseOf(t, query.get('person'), query.get('age')), query.get('person'));
+      const found = answer(baseOf(t, query.get('person'), query.get('age')), query.get('person'), query);
       if (hold.wait !== null) await hold.wait;
       return found;
     });
+  // the course ends at the total; the points before it name their period
+  on(`/v1/orgs/${t.org}/pulls/open-history`, (base, person, query) => {
+    const days = Number(query.get('days'));
+    return {
+      slot_seconds: 1800,
+      days,
+      counts: { wg: null, person, age: query.get('age') },
+      state: 'ready',
+      counted_at: '2026-12-31T10:12:00.000Z',
+      failed_since: null,
+      held_since: null,
+      points: [
+        { at: '2026-12-31T09:30:00.000Z', open: base + 420 + days },
+        { at: '2026-12-31T10:00:00.000Z', open: base + 460 + days },
+        { at: '2026-12-31T10:12:00.000Z', open: base },
+      ],
+    };
+  });
   on(`/v1/orgs/${t.org}/pulls/open-counts`, (base, person) => {
     const kind = (from: number) => ({
       open: base + from,
@@ -130,7 +157,7 @@ function wrongReads(t: TaskWorld, from: number, person: string | null, age: stri
   return t.client.calls.slice(from).flatMap((call) => {
     const { pathname, searchParams } = new URL(call.target, 'https://hub.example');
     if (READS.some((end) => pathname.endsWith(end))) return [];
-    if (!/\/pulls\/open-counts$|\/pr-links$/.test(pathname)) return [`unknown: ${call.target}`];
+    if (!/\/pulls\/open-(counts|history)$|\/pr-links$/.test(pathname)) return [`unknown: ${call.target}`];
     const same = searchParams.get('person') === person && searchParams.get('age') === age;
     return same ? [] : [call.target];
   });
@@ -154,6 +181,19 @@ describe('the filters at the top hold for the whole page', () => {
         const open = await screen.findByTestId('pulls.summary.link.open');
         await waitFor(() => expect(open).toHaveAttribute('data-count', String(base + 409)));
       }
+      // the course over time: its points in every period, the last one the total
+      const line = (days: number) => `${base + 420 + days} ${base + 460 + days} ${base}`;
+      expect(await screen.findByTestId('uplot')).toHaveTextContent(line(30));
+      for (const [period, days] of Object.entries(PERIODS)) {
+        fireEvent.click(screen.getByTestId(`open-pulls.history.range.${period}`));
+        await waitFor(() => expect(screen.getByTestId('uplot')).toHaveTextContent(line(days)));
+      }
+      const section = screen.getByTestId('open-pulls.history');
+      expect([section.dataset.person, section.dataset.age]).toEqual([person ?? '', age ?? '']);
+      // below the bars, and with a person it says for whom the past counts
+      const above = screen.getByTestId('pulls.one.bars');
+      expect(above.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(screen.queryAllByTestId('open-pulls.history.person-note')).toHaveLength(person === null ? 0 : 1);
       expect(wrongReads(t, 0, person, age)).toEqual([]);
       const bars = screen.getAllByTestId('pulls.one.bar').map((bar) => Number(bar.dataset.count));
       expect(bars.reduce((sum, open) => sum + open, 0)).toBe(base);
@@ -161,8 +201,8 @@ describe('the filters at the top hold for the whole page', () => {
       const shown = numbers().filter(({ at }) => at !== 'pulls.one.bar');
       expect(shown.length).toBeGreaterThan(15);
       expect(shown.filter(({ value }) => value < base || value >= base + 500)).toEqual([]);
-      // and the total stands once
-      expect(shown.filter(({ value }) => value === base).map(({ at }) => at)).toEqual(['pulls.one.total']);
+      // and the total stands once, and again only as the end of the course
+      expect(shown.filter(({ value }) => value === base).map(({ at }) => at)).toEqual(['pulls.one.total', 'uplot']);
     },
   );
 
@@ -176,6 +216,7 @@ describe('the filters at the top hold for the whole page', () => {
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&age=24h`);
     await waitFor(() => expect(screen.getByTestId('pulls.one.total')).toHaveAttribute('data-count'));
     await waitFor(() => expect(screen.getByTestId('pulls.summary.link.open')).toHaveAttribute('data-count'));
+    await screen.findByTestId('uplot');
     expect(numbers().length).toBeGreaterThan(15);
     let answer = (): void => undefined;
     hold.wait = new Promise((resolve) => (answer = resolve));
@@ -184,6 +225,7 @@ describe('the filters at the top hold for the whole page', () => {
     await waitFor(() => expect(t.client.calls.length).toBeGreaterThan(from));
     expect(numbers()).toEqual([]);
     expect(screen.queryAllByTestId('pulls.one.bar')).toEqual([]);
+    expect(screen.queryByTestId('uplot')).toBeNull();
     expect(dashes()).toBeGreaterThan(15);
     await act(async () => answer());
     await waitFor(() => expect(numbers().length).toBeGreaterThan(15));

@@ -20,7 +20,7 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
 1. **The hub evaluates and shows; it sends nothing.**
    The delivery stays with Grafana, so the recipients stay as they are and `deploy/monitoring/` does not change.
 2. **The catalogue is code, and a test holds it to the files.**
-   `agent_hub.alerts.rules.RULES` names all 68 rules with severity, threshold and `for`.
+   `agent_hub.alerts.rules.RULES` names all 69 rules with severity, threshold and `for`.
    (One fewer than without [ADR-4525](4525-every-endpoint-has-its-own-maximum-response-time.md), which removed the rule of the open calls; the two rules of the requests and statements compare each duration with the maximum the hub writes beside it.)
    A test compares it with the two files, and another runs every case of the operator's rule tests for the evaluated rules through the hub's evaluation.
 3. **The hub's rules read the text the hub already measures.**
@@ -54,6 +54,7 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
 10. **A connection is judged with its event, a sampled figure with its sample.**
     The rule `agent-runner-hub-disconnected` is the one whose input changes by an event the hub sees itself: a device is certified, connects, loses its connection or leaves.
     E-105 therefore applies to it: the signal of that event wakes the job `alerts.connections`, which judges this rule alone and stores and tells the change within a second.
+    Two of its passes begin at least 0.2 seconds apart, so the events of many devices at once are few passes and few frames.
     It also wakes itself at the moment a pending row has lasted the rule's `for`.
     The pass once a minute stays: it samples the figures of all other rules, and for the connections it is the safety net only.
     A device that came, left or changed its connection and that it finds 15 s or more later is one no event told, and is logged as a defect (`agent_alert_connection_missed_total`).

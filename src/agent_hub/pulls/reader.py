@@ -1099,12 +1099,14 @@ class Reader:
             relisted = False
             store.lock_pulls(connection, repo, page.branches)
             for branch in page.branches:
-                wrote, moved, older, listed = store.write_branch(
+                wrote, moved, older, listed, waits = store.write_branch(
                     connection, repo, branch, now, written=context.clock(), known=tips
                 )
                 changed, outdated, relisted = wrote or changed, outdated | moved, relisted or listed
-                if older:  # it moved while GitHub was asked: read the branch again (`store.BranchWritten`)
-                    refused.add(branch.name)
+                refused.update([branch.name] if older else [])
+                # it moved while GitHub was asked, or a run that began since then waits for its place
+                # (`sync.end_apart`): read the branch again (`store.BranchWritten`)
+                if older or waits:
                     self.queue.enqueue(Key.branch_of(repo.id, branch.name), "push")
                 if moved and self.beside and self.reconciles:  # the hub's reader comes here by an event alone
                     pushed = store.pushed_sha(connection, repo.id, branch.name)
@@ -1189,10 +1191,7 @@ class Reader:
                 LOG.warning("pulls.read lists repo=%s %s of %s: no blob", repo.id, item.spec.list, item.spec.branch)
                 continue
             try:
-                if found.text is None or found.cut:
-                    raise lists.ListUnreadable("too_large" if found.cut else "unreadable")
-                kind = item.spec.list
-                rows = lists.parse(kind, lists.texts(kind, found.text, found.entries, found.production))
+                rows = lists.read(item.spec.list, found.text, found.entries, found.production, cut=found.cut)
             except lists.ListUnreadable as error:
                 LOG.warning("pulls.read lists repo=%s %s of %s: %s", repo.id, item.spec.list, item.spec.branch, error)
                 with transaction(context.pool) as connection:
@@ -1362,7 +1361,7 @@ class Reader:
             self.overtaken.add(Key.pull(repo.id, number))
             self.queue.enqueue(Key.pull(repo.id, number), "reconcile" if by_reconcile else "pull_request")
             return False
-        self._retry_mergeable(Key.pull(repo.id, number), written.pending)
+        self._read_again(Key.pull(repo.id, number), written)
         self._answer(Key.pull(repo.id, number), whole, written.ci, now)
         if self.beside and written.pending:
             self.asked[Key.pull(repo.id, number)] = now
@@ -1395,6 +1394,13 @@ class Reader:
             pull.number,
             age,
         )
+
+    def _read_again(self, key: Key, written: store.Written) -> None:
+        """Order the next read of a pull request whose answer left something open: the merge state, which GitHub still
+        computes, or a run that began since GitHub was asked and waits for its place (`sync.end_apart`)."""
+        self._retry_mergeable(key, written.pending)
+        if written.waits:
+            self.queue.enqueue(key, "check")
 
     def _retry_mergeable(self, key: Key, pending: bool) -> None:
         if not pending:
