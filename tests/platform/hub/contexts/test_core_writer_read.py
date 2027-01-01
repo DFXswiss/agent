@@ -16,13 +16,14 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.device.access import DeviceView
 from agent_hub.dfx_app import identity
-from agent_hub.pulls import device_writer
+from agent_hub.pulls import device_writer, handoff
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.contexts.test_core_pull_read import kept
 from tests.platform.hub.contexts.test_core_pull_task import SHA, CoreOrg, core_org, fresh_budget, link, ops, repo
 from tests.platform.hub.contexts.test_pr_involvement import REPO
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.tasks.support import audit_rows
 
 __all__ = ["core_org", "fresh_budget", "ops"]  # the fixtures of the module they come from
@@ -449,6 +450,29 @@ def test_a_place_the_deliveries_do_not_prove_is_unknown_until_a_write_since(ops:
     assert error(client.get(f"{ask}&here=1&wrote={written(ops, 19)}")) == none("unknown")
     assert error(client.get(f"{ask}&here=1&wrote={written(ops, 21)}")) == named(writer)
     assert error(client.get(path(session, branch="feature"))) == named(writer)  # a write makes the branch
+    wrote(ops, repo_id, task, at=21)
+    assert error(client.get(ask)) == named(writer)
+
+
+def test_a_deletion_without_githubs_time_takes_the_writes_before_its_delivery(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #5185: pushed at 10, written by the task at 11, and a deletion delivered at 20 that names no time. It
+    may be the later one, so neither the kept write nor the device's own proves the branch; one since then does."""
+    repo_id = core(ops, core_org)
+    writer = record(ops)
+    client = ops.fleet.client(ops.device)
+    task, session = ops.session()
+    now = ops.hub.clock()
+    ask = path(session, act="pull", branch="feature")
+    for present, at, pushed in ((True, 10, now + timedelta(seconds=10)), (False, 20, None)):
+        place = {"full_name": REPO.lower(), "name": "feature", "present": present, "pushed": pushed}
+        with storing(ops.hub.pool) as connection:
+            connection.execute(handoff.PLACE, {**place, "now": now + timedelta(seconds=at)})
+        if present:
+            wrote(ops, repo_id, task, at=11)
+            assert error(client.get(ask)) == named(writer)
+    assert error(client.get(ask)) == none("unknown")
+    assert error(client.get(f"{ask}&here=1&wrote={written(ops, 11)}")) == none("unknown")
+    assert error(client.get(f"{ask}&here=1&wrote={written(ops, 21)}")) == named(writer)
     wrote(ops, repo_id, task, at=21)
     assert error(client.get(ask)) == named(writer)
 
