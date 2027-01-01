@@ -165,15 +165,19 @@ async def _pull_operation(
     existing: bool = False,
     minute: int = 0,
     pull_id: int | None = 1,
+    undecided: bool = False,
 ) -> None:
     """A `github.create_pull_request` row as the pipeline stores it; `existing`: the executor found the pull request
     already open (`github/pulls.py`) and opened nothing; `minute`: when the row was created and last updated;
-    `pull_id`: GitHub's ID of the pull request in the result, None for a result without one."""
+    `pull_id`: GitHub's ID of the pull request in the result, None for a result without one; `undecided`: found after a
+    lost answer while another session may have opened it (`operations.creations`)."""
     result: dict[str, Any] = {"number": number, "url": "https://github.test/pr", "draft": True}
     if pull_id is not None:
         result["id"] = pull_id
-    if existing:
+    if existing or undecided:
         result["existing"] = True
+    if undecided:
+        result["undecided_at"] = START.isoformat()
     async with area.db.connection() as conn:
         await conn.execute(
             "INSERT INTO runner.operation"
@@ -335,6 +339,35 @@ def test_a_request_that_found_the_pull_request_open_neither_counts_nor_takes_it_
         assert (await area.handle("pull", {"repo": REPO, "number": 7}))["owner"] is None
         assert (await area.handle("pull", {"repo": REPO, "number": 11}))["owner"] == OWNER
         assert (await area.handle("pull", {"repo": REPO, "number": 12}))["owner"] == OTHER_OWNER.body()
+
+    _run(world, body)
+
+
+def test_an_undecided_find_counts_once_the_other_session_is_excluded(world: World) -> None:
+    """Review 2 of #4875: session A found its own creation again after a lost answer while session B ran for the same
+    head. Once B ended as having only found it, A is the creator CI asks for; while B runs, or where B is undecided as
+    well or failed without a result, nobody is. Another repository's rows stay as they are."""
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        async def owner(repo: str) -> Any:
+            return (await area.handle("pull", {"repo": repo, "number": 7}))["owner"]
+
+        await _pull_operation(area, REPO, 7, undecided=True)
+        await _pull_operation(area, REPO, 7, n=2, owner=OTHER_OWNER, state="executing")
+        await _pull_operation(area, "example-org/both", 7, n=3, undecided=True)
+        await _pull_operation(area, "example-org/both", 7, n=4, owner=OTHER_OWNER, undecided=True)
+        await _pull_operation(area, "example-org/lost", 7, n=5, undecided=True)
+        await _pull_operation(area, "example-org/lost", 7, n=6, owner=OTHER_OWNER, state="failed")
+        assert await owner(REPO) is None
+        async with area.db.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.operation SET state = 'succeeded', result = result || '{\"existing\": true}'"
+                " WHERE state = 'executing'"
+            )
+        assert await owner("Example-Org/Example-Repo") == OWNER
+        assert await owner(REPO) == OWNER  # settled once, and stays
+        assert await owner("example-org/both") is None
+        assert await owner("example-org/lost") is None
 
     _run(world, body)
 

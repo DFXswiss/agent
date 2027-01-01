@@ -4,7 +4,7 @@
 // page by page on demand – never every page in a loop.
 //
 // A hub ends a page early when its events are large or come slowly from its disk, so that each answer stays within
-// 100 ms (ADR-1191), and says so with `short`: `eventsBefore` then reads on behind it until the page holds `limit`
+// its maximum (ADR-1191), and says so with `short`: `eventsBefore` then reads on behind it until the page holds `limit`
 // events, nothing older matches or about `PAGE_CT` of content is read. A caller so gets the page it asked for, in
 // several requests.
 //

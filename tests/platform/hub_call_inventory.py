@@ -14,7 +14,8 @@ parses its files.
 - What a later pull request adds to an entry is a file of its own beside it, `<ID>.PR<pull request>.md`
   (`V7.PR3427.md`), with the line `# <ID>.PR<pull request>`, a blank line and the added text (ADR-3427). `load` appends
   it to the text of the entry, in the order of the numbers. So two pull requests that add to one entry never meet
-  either.
+  either. An addition to a former entry that another entry took over (`TAKEN_OVER`) is appended to that entry, and so
+  is the file of such a former entry that a merge brought back and that names the entry (`TAKEN_BY`).
 - A route file is the table header, the separator and the route's one row (`ROW`), named by `route_file` of its method
   and path; its state names an entry as a link to the entry's file (`../V22.md`, `../M-PR2142.md`).
 - The index holds no entry heading and no table row (`index_problems`): those belong in their files.
@@ -42,7 +43,7 @@ KINDS = {
     "P": "Partly measured",
     "F": "Findings",
     "A": "Statements",
-    "C": "Candidates the owner must decide",
+    "C": "Candidates",
 }
 """The kinds of entries by the letter of their IDs, with the section of the index that describes each."""
 ID = r"[VMPFAC](?:[1-9]\d*|-PR[1-9]\d*(?:-[b-z])?)"
@@ -51,6 +52,13 @@ ID = r"[VMPFAC](?:[1-9]\d*|-PR[1-9]\d*(?:-[b-z])?)"
 ENTRY_FILE = re.compile(rf"^({ID})\.md$")
 ADDITION_FILE = re.compile(rf"^({ID})\.PR([1-9]\d*)\.md$")
 """What a pull request adds to an entry that exists: the entry's ID and the pull request's number."""
+TAKEN_OVER = re.compile(rf"^- ({ID}): ", re.MULTILINE)
+"""A former entry whose calls another entry took over, as a list item of that entry (`- V57: ...` in `M-PR4525.md`,
+ADR-4525). An addition to such a former entry, which a pull request opened before the take-over still brings, is read
+with the entry that took it over, so it does not break the inventory of the branch it is merged into."""
+TAKEN_BY = re.compile(rf"\A- Taken over by: \[({ID})\]\(\1\.md\)$", re.MULTILINE)
+"""The first line of the file of a former entry that stays beside the entry that took it over, because a pull request
+changed it after the take-over: it is no entry of its own and is read with that entry, which lists it."""
 NUMBERED = {
     "V": frozenset({*range(1, 13), 14, *range(16, 68)}),
     "M": frozenset({4, 5, 9, 10, 23, 34, 37, 40, 42, 46, 47, 48, 49, *range(52, 56), *range(57, 74)}),
@@ -67,8 +75,9 @@ HEADER = "| Method | Path | Auth | Kind | State |"
 SEPARATOR = "|---|---|---|---|---|"
 PATH = re.compile(r"^/[A-Za-z0-9/{}_.:-]*$")
 """The characters a route's path may hold; `route_file` maps them to a file name."""
-OPEN = "open, section 5"
-CELLS = "- Cells over 100 ms"
+CELLS = "- Cells over "
+BOUND = re.compile(r"^- Cells over 100 ms", re.MULTILINE)
+"""The label of an entry from before 2026-12-30, when the bound was 100 ms for every call (ADR-4525)."""
 REQUIRED = {
     "V": ("- Call: ", CELLS, "- Repair: "),
     "M": ("- Call",),
@@ -77,9 +86,10 @@ REQUIRED = {
     "F": ("- What: ",),
     "A": (),
 }
-"""The lines an entry of each kind has: a violation its call, the cells over the bound (`- Cells over 100 ms: ...`,
-also `- Cells over 100 ms, <when>: ...`) and its repair (or none yet); a held, partly measured or candidate entry its
-call or calls (`- Call: `, `- Calls: `, `- Calls of ...`); a finding what it is."""
+"""The lines an entry of each kind has: a violation its call, the cells over the maximum
+(`- Cells over the maximum: ...`, in an entry from before 2026-12-30 `- Cells over 100 ms: ...`) and its repair (or
+none yet); a held, partly measured or candidate entry its call or calls (`- Call: `, `- Calls: `, `- Calls of ...`);
+a finding what it is."""
 SOURCE = re.compile(r"^- (Measured|Volume and measurement)\b", re.MULTILINE)
 """The line that names where a violation was measured (`- Measured: ...`, `- Measured for ...`, or `- Volume and
 measurement: as V1 (...)`)."""
@@ -184,10 +194,22 @@ def load(directory: Path = DIRECTORY) -> Inventory:
             continue
         ident, text = read_entry(path)
         entries[ident] = text
+    for former in sorted(entries):
+        named = TAKEN_BY.match(entries[former])
+        if named is None:
+            continue
+        taker = named[1]
+        if former not in TAKEN_OVER.findall(entries.get(taker, "")) or TAKEN_BY.match(entries[taker]):
+            raise InventoryError(f"{former}.md: taken over by {taker}, which does not list it")
+        entries[taker] += f"\n{entries.pop(former)}"
+    taken = {
+        former: ident for ident, text in entries.items() for former in TAKEN_OVER.findall(text) if former not in entries
+    }
     for number, ident, text in sorted(additions):
-        if ident not in entries:
+        home = ident if ident in entries else taken.get(ident)
+        if home is None:
             raise InventoryError(f"{ident}.PR{number}.md: adds to {ident}, which has no file")
-        entries[ident] += f"\n{text}"
+        entries[home] += f"\n{text}"
     # `read_route` ties each file's name to its method and path, so no route is there twice
     routes = dict(read_route(path) for path in sorted((directory / ROUTES).iterdir()))
     return Inventory(entries, routes)
@@ -215,7 +237,7 @@ def entry_problems(ident: str, text: str) -> list[str]:
     if ident[0] == "V":
         if not SOURCE.search(text):
             problems.append(f"{ident}: no line of its source")
-        if not FIGURE.search(text.replace(CELLS, "")):  # the bound in the label is no figure
+        if not FIGURE.search(BOUND.sub("", text)):  # the bound in the label is no figure
             problems.append(f"{ident}: no figure")
     return problems
 
@@ -225,8 +247,6 @@ def counts(inventory: Inventory) -> dict[str, int]:
     states = list(inventory.routes.values())
     found = {
         "routes": len(states),
-        "open calls of section 5": sum(state.split("; ")[0] == OPEN for state in states),
-        "open calls without a figure": sum(state == OPEN for state in states),
         "violation": sum("violation [" in state for state in states),
         "held": sum("holds [" in state for state in states),
         "partly measured": sum("partly measured [" in state for state in states),

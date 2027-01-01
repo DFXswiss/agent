@@ -8,7 +8,9 @@ red one is red again. The world judges by its own truth and never by what the co
 answers say which head was open when, and a start whose head one of them did not show after the hub took it is over
 (`saw`), whether or not anybody read the start, and also where that answer reached a controller that died without a
 write. A pull request that left and came back between two answers was never shown away. The clock of the device may be
-behind or ahead of the world's, or be set in between, and the world never asks it. After every step the world asserts:
+behind or ahead of the world's, or be set in between, and the world never asks it. The hub's wall clock may be set back
+and its process may start again; what it says of a start's age is its own code (`agent_hub.cistart.age`). After every
+step the world asserts:
 
 - a check of an unreviewed head began only by a start past the review rule that the hub recorded `taken`, that no check
   spent before and whose head every answer of GitHub showed since the hub took it;
@@ -19,7 +21,8 @@ behind or ahead of the world's, or be set in between, and the world never asks i
   a controller starts again beside a running check whose draft lost its label: it follows that check to its end
   (`follows`), which the other course never began.
 
-At the end, with everything healthy again, no revoked start is open at the hub, and an admin's new start runs its check.
+At the end, with everything healthy again, no revoked start is open at the hub, an admin's new start runs its check, and
+no status of a check stays `pending` that no Review 1 or workgroup holds.
 
 A theme is an order of events that once let a check through or read GitHub for nothing (Review 2 of #4470), with other
 events between them and some left out; `everything` mixes all of them without an order."""
@@ -28,7 +31,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import math
 import random
 import tempfile
 from collections import Counter
@@ -38,10 +40,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import pytest
 
+from agent_hub.cistart.age import Taken
 from agent_runner.ci import controller as controller_module
+from agent_runner.ci.aggregate import HELD, HELD_RECORD
 from agent_runner.ci.area import Check, Owner
 from agent_runner.ci.controller import LEDGER, Controller
 from agent_runner.ci.github import Pull
@@ -69,6 +74,10 @@ CHANGED = DEFINITION.replace(b"make lint", b"make lint2")
 STEPS = 45
 
 
+def _at(seconds: float) -> datetime:
+    return datetime.fromtimestamp(seconds, UTC)
+
+
 class Rows(Hub):
     """The hub's starts as `agent_hub.cistart.store` keeps them: only an open row of the last hour whose head is the
     open one of the hub's own mirror is listed and ended; every other one reads a derived state, which ends nothing, and
@@ -85,10 +94,22 @@ class Rows(Hub):
         self.crowd = 0
         self.job_at = world.now + JOB_S
 
+        self.off = 0.0
+        """How far the hub's wall clock is off its monotonic one, `World.now`."""
+        self.begin()
+
+    def begin(self) -> None:
+        """The hub's process starts: what the one before noted of the starts it took is gone."""
+        self.ages = Taken(clock=lambda: self.world.now)
+
+    def wall(self) -> float:
+        return self.world.now + self.off
+
     def add(self, given: dict[str, Any]) -> None:
-        taken = datetime.fromtimestamp(self.world.now, UTC).isoformat(timespec="milliseconds")
+        self.ages.note(UUID(given["id"]), self.world.now)
+        taken = _at(self.wall()).isoformat(timespec="milliseconds")
         self.starts[given["id"]] = {**given, "created_at": taken.replace("+00:00", "Z")}
-        self.created[given["id"]] = self.world.now
+        self.created[given["id"]] = self.wall()
 
     def job(self) -> None:
         """The hub stores the derived end of every row nobody can take now, once a minute."""
@@ -100,7 +121,7 @@ class Rows(Hub):
                 self.ended[ident] = ("outdated", None, "hub")
 
     def expired(self, ident: str) -> bool:
-        return self.world.now - self.created[ident] >= OPEN_S
+        return self.wall() - self.created[ident] >= OPEN_S
 
     def listed(self) -> list[dict[str, Any]]:
         rows = [row for row in super().listed() if row["head_sha"] == self.current and not self.expired(row["id"])]
@@ -109,8 +130,8 @@ class Rows(Hub):
         added.sort(key=lambda row: (row["id"] in told, self.created[row["id"]]))
         members = [row for row in rows if row not in added]
         page = [*members, *added[: max(PAGE - self.crowd - len(members), 0)]]
-        # by the hub's own clock alone, as `store.age_ms`: never too low
-        ages = {ident: math.ceil((self.world.now - at) * 1000) for ident, at in self.created.items()}
+        now = _at(self.wall())
+        ages = {ident: self.ages.age_ms(UUID(ident), _at(at), now) for ident, at in self.created.items()}
         return [row | ({"age_ms": ages[row["id"]]} if row["id"] in self.world.link.past else {}) for row in page]
 
     def end(self, device: str, ident: str, outcome: str, reason: str | None) -> str:
@@ -485,6 +506,14 @@ class World:
 
     def do_clock(self, _share: float) -> None:
         self.skew = 0.0
+        self.link.hub.off = 0.0  # type: ignore[attr-defined]
+
+    def do_setback(self, share: float) -> None:
+        """The hub's wall clock is set back, mostly by less than a start of this course is old."""
+        self.link.hub.off -= CLOCK_JUMP_S if share > 0.9 else 1.0 + 90.0 * share  # type: ignore[attr-defined]
+
+    def do_deploy(self, _share: float) -> None:
+        self.link.hub.begin()  # type: ignore[attr-defined]
 
     def do_lag(self, share: float) -> None:
         self.lag = 1.0 + 59.0 * share
@@ -525,10 +554,15 @@ class World:
 
     def settle(self) -> None:
         """Everything is healthy again. No start whose head left stays open, and a new start of an admin runs its check:
-        what was revoked never holds a later order."""
+        what was revoked never holds a later order. No check stays `pending` that nothing holds: a retry decision that
+        waited is over before the label follows the draft again, and at the end every status of the head is final but
+        one that waits for its Review 1 or for the workgroup it was ordered for."""
         for name in ("clock", "hear", "find", "mend", "uncrowd", "room", "label", "open", "mirror", "finish"):
             self.step(name, 0.1)
             self.check()
+            if name == "room":
+                held = json.loads((self.tmp_path / "spool" / LEDGER).read_text(encoding="utf-8"))
+                assert [entry for entry in held.get("ended", []) if "pending" in entry] == [], self.course
         for _ in range(3):
             self.step("finish", 0.2)
             self.check()
@@ -544,18 +578,29 @@ class World:
         self.step("tick", 0.2)
         self.check()
         assert sum(f"/{LINT}" in key for key in self.link.launched) == before + 1, self.course
+        self.step("finish", 0.2)
+        last = {context: (state, text) for sha, context, state, text, _url in self.github.statuses if sha == self.pull}
+        holds = (HELD, HELD_RECORD, "it was started for another workgroup")
+        stuck = {
+            name: text
+            for name, (state, text) in last.items()
+            if name in (f"agent/{LINT}", "agent/unit") and state == "pending" and not any(why in text for why in holds)
+        }
+        assert stuck == {}, self.course
 
 
 @dataclass(frozen=True)
 class Theme:
     """`script`: the events in their order; `noise`: the ones that may stand between them; `outside`: the pull request
-    is outside the core repositories; `foreign`: some starts are of a workgroup that does not bear the checks."""
+    is outside the core repositories; `foreign`: some starts are of a workgroup that does not bear the checks; `rare`:
+    the script lets a check through only for some sizes of its steps, so it has as many seeds as one without one."""
 
     script: tuple[str, ...]
     noise: tuple[str, ...]
     reviewed: bool = False
     outside: bool = False
     foreign: bool = False
+    rare: bool = False
 
     def course(self, seed: random.Random) -> list[tuple[str, float]]:
         """`STEPS` events at most: the script once or twice, seldom without one of its events, noise between them."""
@@ -567,7 +612,15 @@ class Theme:
         return [(name, seed.random()) for name in names[:STEPS]]
 
 
-EVERYTHING = tuple(sorted(name.removeprefix("do_") for name in vars(World) if name.startswith("do_")))
+HUB_EVENTS = ("deploy", "setback")
+"""What happens to the hub's process and its wall clock; apart, so the courses of the older themes stay as they were."""
+EVERYTHING = tuple(
+    sorted(
+        name.removeprefix("do_")
+        for name in vars(World)
+        if name.startswith("do_") and name.removeprefix("do_") not in HUB_EVENTS
+    )
+)
 QUIET = ("tick", "member", "finish", "rerun")
 MISSED = ("late", "tick", "open", "tick", "finish", "unread", "past", "unread", "close", "open", "tick", "finish")
 """A start no poll reads before its pull request closes and opens again: only its age tells it from a new one."""
@@ -605,9 +658,17 @@ THEMES = {
         outside=True,
         foreign=True,
     ),
+    "the hub's clock is set back": Theme(
+        ("crowd", "past", "close", "setback", "open", "uncrowd", "tick", "finish"), QUIET, rare=True
+    ),
+    "everything, and the hub's clock": Theme(
+        (),
+        (*EVERYTHING, *HUB_EVENTS * 4, "past", "past", "past", "late", "tick", "close", "open", "label"),
+        foreign=True,
+    ),
 }
 SEEDS = {True: range(6), False: range(25)}
-"""The seeds of a theme with a script, and of one without."""
+"""The seeds of a theme with a script, and of one without or a `rare` one."""
 
 
 def _run(
@@ -636,7 +697,8 @@ def _run(
 
 
 @pytest.mark.parametrize(
-    ("theme", "seed"), [(name, seed) for name, theme in THEMES.items() for seed in SEEDS[bool(theme.script)]]
+    ("theme", "seed"),
+    [(name, seed) for name, theme in THEMES.items() for seed in SEEDS[bool(theme.script) and not theme.rare]],
 )
 def test_no_course_of_events_runs_a_check_nobody_released(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, theme: str, seed: int

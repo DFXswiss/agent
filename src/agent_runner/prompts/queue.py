@@ -249,6 +249,16 @@ async def sessions_with_open_rows(conn: AsyncConnection[Any]) -> list[str]:
     return [str(row[0]) for row in await cur.fetchall()]
 
 
+async def continuation_due(conn: AsyncConnection[Any], session_id: str) -> bool:
+    """The session's last turn ended on a refusal of the model provider and the platform's continuation of it is still
+    due (`runner.turn_retry`, `model.retry`): every other prompt of the platform waits behind it. Handed over now it
+    would start a turn the provider refuses again. A person's prompt never waits for it."""
+    cursor = await conn.execute(
+        "SELECT 1 FROM runner.turn_retry WHERE session_id = %s AND continued_at IS NULL", (session_id,)
+    )
+    return await cursor.fetchone() is not None
+
+
 async def handed_after(conn: AsyncConnection[Any], task_id: str, scope_seq: int) -> bool:
     """Whether a later prompt of the task was already handed to a guest or accepted (an earlier one is then stale)."""
     cur = await conn.execute(

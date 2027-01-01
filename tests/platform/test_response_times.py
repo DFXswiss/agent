@@ -34,6 +34,8 @@ def load() -> ModuleType:
 times = load()
 
 HEADER = "endpoint,duration_ms,measured_at,ignored_until\n"
+"""The form from before the maxima, which a file keeps; a new file has them (`short`, `test_maximum.py`)."""
+FULL = ",".join(times.HEADER) + "\n"
 REPOSITORY = times.endpoints
 ROUTES = {
     *("GET /v1/config", "GET /v1/me", "GET /v1/a", "GET /v1/health", "POST /v1/tasks", "GET /v1/tasks/{task}"),
@@ -55,12 +57,21 @@ def line(at: str, method: str, route: str, ms: str, *, budget: str = "ok") -> st
     )
 
 
+def short(text: str) -> str:
+    """The text of a new file without the maxima, after every row was seen to have the default."""
+    if not text.startswith(FULL):
+        return text
+    lines = text.removeprefix(FULL).splitlines()
+    assert all(line.endswith(",500,") for line in lines if line), text
+    return HEADER + "".join(line.removesuffix(",500,") + "\n" for line in lines)
+
+
 def run(tmp_path: Path, held: str | None, *lines: str) -> tuple[int, str, Path]:
     path = tmp_path / "response-times.csv"
     if held is not None:
         path.write_text(held, encoding="utf-8")
     code = times.main(["--file", str(path)], stdin=io.StringIO("".join(lines)))
-    return code, path.read_text(encoding="utf-8") if path.exists() else "", path
+    return code, short(path.read_text(encoding="utf-8")) if path.exists() else "", path
 
 
 def test_a_newer_measurement_replaces_the_row_and_the_others_stay(tmp_path: Path) -> None:
@@ -121,23 +132,23 @@ def test_of_two_lines_of_the_same_time_the_slower_decides(tmp_path: Path) -> Non
     assert run(tmp_path, None, second, first)[1] == text
 
 
-COUNTS = "endpoint,requests,over_100_ms,measured_at\n"
+COUNTS = "endpoint,requests,over_max,measured_at\n"
 
 
 def test_the_slowest_request_of_the_log_decides_whatever_the_order_of_its_lines(tmp_path: Path) -> None:
     lines = [
         line("2026-12-24T10:00:02.000Z", "GET", "/v1/me", "3.0"),
         line("2026-12-24T10:00:03.000Z", "GET", "/v1/me", "4.0"),
-        line("2026-12-24T10:00:01.000Z", "GET", "/v1/me", "390.4"),
-        line("2026-12-24T10:00:00.000Z", "GET", "/v1/me", "100.0"),
+        line("2026-12-24T10:00:01.000Z", "GET", "/v1/me", "690.4"),
+        line("2026-12-24T10:00:00.000Z", "GET", "/v1/me", "500.0"),
         line("2026-12-24T10:00:04.000Z", "GET", "/v1/a", "5.0"),
     ]
-    held = HEADER + f"GET /v1/me,460.9,{AT},{UNTIL}\n"
+    held = HEADER + f"GET /v1/me,860.9,{AT},{UNTIL}\n"
     for order in (lines, lines[::-1]):
         code, text, path = run(tmp_path, held, *order)
         assert code == 0
         assert text == HEADER + (
-            f"GET /v1/a,5.0,2026-12-24T10:00:04.000Z,\n\nGET /v1/me,390.4,2026-12-24T10:00:03.000Z,{UNTIL}\n"
+            f"GET /v1/a,5.0,2026-12-24T10:00:04.000Z,\n\nGET /v1/me,690.4,2026-12-24T10:00:03.000Z,{UNTIL}\n"
         ), "the ignore entry stays although the newest request was fast"
         counts = path.with_name(times.COUNTS)
         assert counts.read_text(encoding="utf-8") == COUNTS + "GET /v1/me,4,1,2026-12-24T10:00:03.000Z\n"
@@ -147,10 +158,10 @@ def test_the_slowest_request_of_the_log_decides_whatever_the_order_of_its_lines(
 
 
 def test_the_shorter_of_two_logs_with_one_end_never_hides_the_slow_request_of_the_longer(tmp_path: Path) -> None:
-    slow = line("2026-12-24T10:00:00Z", "GET", "/v1/me", "300.0")
+    slow = line("2026-12-24T10:00:00Z", "GET", "/v1/me", "700.0")
     fast = line("2026-12-24T10:00:01Z", "GET", "/v1/me", "4.0")
     end = line("2026-12-24T10:00:02Z", "GET", "/v1/me", "5.0")
-    want = HEADER + "GET /v1/me,300.0,2026-12-24T10:00:02.000Z,\n"
+    want = HEADER + "GET /v1/me,700.0,2026-12-24T10:00:02.000Z,\n"
     counted = COUNTS + "GET /v1/me,3,1,2026-12-24T10:00:02.000Z\n"
     for logs in (((fast, end), (slow, fast, end)), ((slow, fast, end), (fast, end))):
         path = tmp_path / "response-times.csv"
@@ -158,17 +169,17 @@ def test_the_shorter_of_two_logs_with_one_end_never_hides_the_slow_request_of_th
         path.with_name(times.COUNTS).unlink(missing_ok=True)
         for log in logs:
             run(tmp_path, None, *log)
-        assert path.read_text(encoding="utf-8") == want
+        assert short(path.read_text(encoding="utf-8")) == want
         assert path.with_name(times.COUNTS).read_text(encoding="utf-8") == counted
 
 
 @pytest.mark.parametrize(
     ("one", "two", "ms", "count"),
     [
-        (("3.0", "5.0"), ("300.0", "5.0"), "300.0", "2,1"),
-        (("3.0", "5.0"), ("300.0",), "300.0", ""),
-        (("120.0", "130.0", "5.0"), ("300.0", "5.0"), "300.0", "2,1"),
-        (("300.0", "5.0"), ("300.0", "200.0", "5.0"), "300.0", "3,2"),
+        (("3.0", "5.0"), ("700.0", "5.0"), "700.0", "2,1"),
+        (("3.0", "5.0"), ("700.0",), "700.0", ""),
+        (("620.0", "630.0", "5.0"), ("700.0", "5.0"), "700.0", "2,1"),
+        (("700.0", "5.0"), ("700.0", "600.0", "5.0"), "700.0", "3,2"),
         (("7.0", "5.0"), ("7.0", "6.0", "5.0"), "7.0", "3,0"),
     ],
 )
@@ -197,7 +208,7 @@ def test_of_two_logs_with_one_end_the_count_never_contradicts_the_row(
             if len(rows) == 1:
                 first = feed
         run(tmp_path, None, *first)  # onto the second log
-        assert (path.read_text(encoding="utf-8"), held()) == (HEADER + row, counted)
+        assert (short(path.read_text(encoding="utf-8")), held()) == (HEADER + row, counted)
         for file, head, (ours, base) in ((path, HEADER, rows), (counts, COUNTS, numbers)):
             file.write_text(f"{head}<<<<<<< ours\n{ours}=======\n{base}>>>>>>> base\n", encoding="utf-8")
         assert option(path, "--resolve") == 0
@@ -211,11 +222,11 @@ def test_a_log_with_slow_requests_is_named_also_when_a_newer_row_stays(
     """A value of a test VM of a minute later: its row stays, and the log's requests are neither lost nor silent."""
     held = HEADER + "GET /v1/me,3.1,2026-12-24T11:00:00.000Z,\n"
     lines = [line(f"2026-12-24T10:00:0{at}Z", "GET", "/v1/me", ms) for at, ms in enumerate(("779.1", "3.0"))]
-    entered = line("2026-12-24T10:00:00Z", "GET", "/v1/a", "100.1")
+    entered = line("2026-12-24T10:00:00Z", "GET", "/v1/a", "500.1")
     _, text, path = run(tmp_path, held, *lines, entered)
-    assert text == HEADER + "GET /v1/a,100.1,2026-12-24T10:00:00.000Z,\n\n" + held.removeprefix(HEADER)
+    assert text == HEADER + "GET /v1/a,500.1,2026-12-24T10:00:00.000Z,\n\n" + held.removeprefix(HEADER)
     said = capsys.readouterr().err
-    assert "over 100 ms: GET /v1/a: 1 of 1 requests, the slowest 100.1 ms\n" in said
+    assert "over 500 ms: GET /v1/a: 1 of 1 requests, the slowest 500.1 ms\n" in said
     assert "GET /v1/me: 1 of 2 requests, the slowest 779.1 ms; not entered, its row of 3.1 ms stays\n" in said
     counts = path.with_name(times.COUNTS)
     kept = COUNTS + "GET /v1/me,2,1,2026-12-24T10:00:01.000Z\n"
@@ -454,7 +465,7 @@ def test_a_row_is_ignored_and_counts_again_through_the_script(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = tmp_path / "response-times.csv"
-    held = HEADER + f"GET /v1/a,0,0,\n\nGET /v1/me,460.9,{AT},\n"
+    held = HEADER + f"GET /v1/a,0,0,\n\nGET /v1/me,860.9,{AT},\n"
     path.write_text(held, encoding="utf-8")
     assert option(path, "--ignore", "GET /v1/me", UNTIL) == 0
     assert path.read_text(encoding="utf-8") == held.replace(f"{AT},", f"{AT},{UNTIL}")
@@ -485,9 +496,9 @@ def test_what_cannot_be_set_changes_nothing(
     assert option(path, "--ignore", "GET /v1/me", "2027-01-23T12:00:00Z") == 0  # exactly 30 days
 
 
-@pytest.mark.parametrize(("ms", "until"), [("100.0", ""), ("100.1", UNTIL)])
-def test_a_measurement_within_the_bound_takes_the_time_back(tmp_path: Path, ms: str, until: str) -> None:
-    held = HEADER + f"GET /v1/a,0,0,{UNTIL}\nGET /v1/me,460.9,{AT},{UNTIL}\n"
+@pytest.mark.parametrize(("ms", "until"), [("500.0", ""), ("500.1", UNTIL)])
+def test_a_measurement_within_its_maximum_takes_the_time_back(tmp_path: Path, ms: str, until: str) -> None:
+    held = HEADER + f"GET /v1/a,0,0,{UNTIL}\nGET /v1/me,860.9,{AT},{UNTIL}\n"
     _, text, _ = run(tmp_path, held, line("2026-12-24T10:00:00Z", "GET", "/v1/me", ms))
     assert text == HEADER + f"GET /v1/a,0,0,{UNTIL}\nGET /v1/me,{ms},2026-12-24T10:00:00.000Z,{until}\n"
     _, text, _ = run(tmp_path, held, line("2026-12-24T07:00:00Z", "GET", "/v1/me", ms))  # older: not entered
@@ -499,12 +510,12 @@ REAL = "2026-12-24T08:58:05.583Z"
 
 
 def night(tmp_path: Path, row: str, ms: str, now: str = "2026-12-26T01:30:00Z") -> tuple[int, str]:
-    """Enter `ms` of a test VM at the time `now` for an endpoint whose value in production is 337.3 ms and whose row is
+    """Enter `ms` of a test VM at the time `now` for an endpoint whose value in production is 737.3 ms and whose row is
     `row`."""
     path = tmp_path / "response-times.csv"
     path.write_text(HEADER + row, encoding="utf-8")
     path.with_name(times.PRODUCTION).write_text(
-        f"endpoint,duration_ms,measured_at\nGET /v1/me,337.3,{REAL}\n", encoding="utf-8"
+        f"endpoint,duration_ms,measured_at\nGET /v1/me,737.3,{REAL}\n", encoding="utf-8"
     )
     lines = line("2026-12-26T09:00:00Z", "GET", "/v1/me", ms) + line("2026-12-26T09:00:00Z", "GET", "/v1/a", "3.0")
     at = datetime.fromisoformat(now)
@@ -512,15 +523,15 @@ def night(tmp_path: Path, row: str, ms: str, now: str = "2026-12-26T01:30:00Z") 
     return code, path.read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("ms", ["6.9", "128.7", "337.3"])
+@pytest.mark.parametrize("ms", ["6.9", "628.7", "737.3"])
 @pytest.mark.parametrize(
     ("row", "now"),
     [
-        (f"GET /v1/me,337.3,{REAL},{UNTIL}\n", "2026-12-26T01:30:00Z"),
-        (f"GET /v1/me,337.3,{REAL},2026-12-28T01:30:01Z\n", "2026-12-26T01:30:00Z"),  # more than two days are left
-        (f"GET /v1/me,337.3,{REAL},\n", "2026-12-25T08:58:05Z"),  # a day old, not ignored
-        (f"GET /v1/me,400.0,2026-12-26T01:00:00.000Z,{UNTIL}\n", "2026-12-26T01:30:00Z"),  # a slower one since
-        ("GET /v1/me,400.0,2026-12-26T01:00:00.000Z,\n", "2026-12-26T01:30:00Z"),  # the same, not ignored
+        (f"GET /v1/me,737.3,{REAL},{UNTIL}\n", "2026-12-26T01:30:00Z"),
+        (f"GET /v1/me,737.3,{REAL},2026-12-28T01:30:01Z\n", "2026-12-26T01:30:00Z"),  # more than two days are left
+        (f"GET /v1/me,737.3,{REAL},\n", "2026-12-25T08:58:05Z"),  # a day old, not ignored
+        (f"GET /v1/me,800.0,2026-12-26T01:00:00.000Z,{UNTIL}\n", "2026-12-26T01:30:00Z"),  # a slower one since
+        ("GET /v1/me,800.0,2026-12-26T01:00:00.000Z,\n", "2026-12-26T01:30:00Z"),  # the same, not ignored
     ],
 )
 def test_a_faster_test_value_leaves_a_slow_one_of_production_that_holds_nothing_back(
@@ -536,9 +547,9 @@ def test_a_faster_test_value_leaves_a_slow_one_of_production_that_holds_nothing_
 @pytest.mark.parametrize(
     ("row", "ms", "until"),
     [
-        (f"GET /v1/me,337.3,{REAL},{UNTIL}\n", "337.4", UNTIL),  # slower than production
+        (f"GET /v1/me,737.3,{REAL},{UNTIL}\n", "737.4", UNTIL),  # slower than production
         ("GET /v1/me,20.0,2026-12-26T01:00:00.000Z,\n", "5.0", ""),  # repaired since
-        ("GET /v1/me,128.0,2026-12-26T01:00:00.000Z,\n", "5.0", ""),  # slow in a test VM after the repair
+        ("GET /v1/me,628.0,2026-12-26T01:00:00.000Z,\n", "5.0", ""),  # slow in a test VM after the repair
         ("GET /v1/me,0,0,\n", "5.0", ""),
     ],
 )
@@ -557,14 +568,14 @@ def test_every_other_test_value_is_entered(
         ("", "6.9", ""),
         ("2026-12-25T00:00:00Z", "6.9", ""),  # its time is over
         ("2026-12-28T01:30:00Z", "6.9", ""),  # exactly two days are left: over before the next night is merged
-        ("2026-12-28T01:30:00Z", "128.7", "2026-12-28T01:30:00Z"),  # slow as well: no script ends the ignore
+        ("2026-12-28T01:30:00Z", "628.7", "2026-12-28T01:30:00Z"),  # slow as well: no script ends the ignore
     ],
 )
 def test_a_value_of_production_goes_before_its_row_holds_anything_back(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], until: str, ms: str, left: str
 ) -> None:
     """Nobody renews a kept row, so it would turn develop and the release red for ever once its ignore ends."""
-    code, text = night(tmp_path, f"GET /v1/me,337.3,{REAL},{until}\n", ms)
+    code, text = night(tmp_path, f"GET /v1/me,737.3,{REAL},{until}\n", ms)
     assert code == 0
     assert f"GET /v1/me,{ms},2026-12-26T09:00:00.000Z,{left}\n" in text
     assert capsys.readouterr().out == ""
@@ -578,9 +589,9 @@ def test_a_kept_value_is_renewed_by_the_next_night_before_it_is_too_old() -> Non
 
 def test_a_slow_night_opens_no_way_for_a_fast_value_while_the_row_is_young(tmp_path: Path) -> None:
     path = tmp_path / "response-times.csv"
-    path.write_text(HEADER + f"GET /v1/me,337.3,{REAL},{UNTIL}\n", encoding="utf-8")
+    path.write_text(HEADER + f"GET /v1/me,737.3,{REAL},{UNTIL}\n", encoding="utf-8")
     path.with_name(times.PRODUCTION).write_text(
-        f"endpoint,duration_ms,measured_at\nGET /v1/me,337.3,{REAL}\n", encoding="utf-8"
+        f"endpoint,duration_ms,measured_at\nGET /v1/me,737.3,{REAL}\n", encoding="utf-8"
     )
 
     def enter(at: str, ms: str, *options: str) -> str:
@@ -588,10 +599,10 @@ def test_a_slow_night_opens_no_way_for_a_fast_value_while_the_row_is_young(tmp_p
         assert times.main(["--file", str(path), *options], stdin=lines, now=datetime.fromisoformat(at)) == 0
         return path.read_text(encoding="utf-8").splitlines()[1]
 
-    slower = enter("2026-12-25T01:00:00Z", "400.0", "--keep-production")
-    assert slower == f"GET /v1/me,400.0,2026-12-25T01:00:00.000Z,{UNTIL}"
+    slower = enter("2026-12-25T01:00:00Z", "800.0", "--keep-production")
+    assert slower == f"GET /v1/me,800.0,2026-12-25T01:00:00.000Z,{UNTIL}"
     times.ignore(path, "GET /v1/me", "")
-    assert enter("2026-12-26T01:00:00Z", "5.0", "--keep-production") == "GET /v1/me,400.0,2026-12-25T01:00:00.000Z,"
+    assert enter("2026-12-26T01:00:00Z", "5.0", "--keep-production") == "GET /v1/me,800.0,2026-12-25T01:00:00.000Z,"
     # a pull request that touches the endpoint enters its own value, and the next night renews that one
     assert enter("2026-12-26T09:00:00Z", "20.0") == "GET /v1/me,20.0,2026-12-26T09:00:00.000Z,"
     assert enter("2026-12-26T20:00:00Z", "5.0", "--keep-production") == "GET /v1/me,5.0,2026-12-26T20:00:00.000Z,"
@@ -608,11 +619,51 @@ def test_without_the_values_of_production_nothing_is_written(
     assert "nothing was written" in capsys.readouterr().err
 
 
-def test_the_values_of_production_are_in_form_and_over_the_bound() -> None:
-    """Read by the script itself; one within the bound would keep nothing."""
+def test_the_values_of_production_are_in_form_and_over_their_maximum_or_named() -> None:
+    """Read by the script itself. One within its maximum is there only for another request of its endpoint over it,
+    which the notes name."""
     rows = times.read(times.FILE.with_name(times.PRODUCTION).read_text(encoding="utf-8"))
-    assert rows
-    assert [name for name, row in rows.items() if row.measured_at is None or times.within(row)] == []
+    limits = times.file_rows(times.FILE)
+    notes = times.FILE.with_suffix(".md").read_text(encoding="utf-8")
+    (kept,) = [line for line in notes.splitlines() if line.startswith("Six more stay although")]
+    assert [name for name, row in rows.items() if row.measured_at is None] == []
+    within = {name for name, row in rows.items() if times.within(times.limited(row, limits[name]))}
+    assert within == {name for name in rows if f"`{name}`" in kept}
+
+
+def test_the_kept_values_are_judged_again_by_the_maximum_of_their_row(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`--judge`: what is within its own maximum leaves, what is over it or named stays, and no value changes."""
+    path = tmp_path / "response-times.csv"
+    rows = (
+        *("GET /v1/a,1.0,{},,500,", "GET /v1/config,1.0,{},,900,why"),
+        *("GET /v1/health,1.0,{},,50,", "GET /v1/me,1.0,{},,500,"),
+    )
+    path.write_text(FULL + "\n".join(f"{row.format(AT)}\n" for row in rows), encoding="utf-8")
+    listed = path.read_text(encoding="utf-8")
+    values = ("GET /v1/a,500.1", "GET /v1/config,700.0", "GET /v1/health,60.0", "GET /v1/me,159.9")
+    held = [f"{value},{REAL}\n" for value in values]
+    for name in (times.PRODUCTION, times.VOLUME_VALUES):
+        path.with_name(name).write_text(VALUES + "\n".join(held), encoding="utf-8")
+    counts = path.with_name(times.COUNTS)
+    counts.write_text(
+        f"endpoint,requests,over_100_ms,measured_at\nGET /v1/a,9,0,{AT}\n\nGET /v1/me,2590,1,{AT}\n", encoding="utf-8"
+    )
+    assert option(path, "--judge", "GET /v1/gone") == 2
+    assert "production-values.csv has no value of GET /v1/gone" in capsys.readouterr().err
+    assert option(path, "--judge", "GET /v1/me") == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "production-values.csv: GET /v1/config: 700.0 ms is within its maximum",
+        "volume-values.csv: GET /v1/config: 700.0 ms is within its maximum",
+        "volume-values.csv: GET /v1/me: 159.9 ms is within its maximum",
+    ]
+    production = path.with_name(times.PRODUCTION).read_text(encoding="utf-8")
+    assert production == VALUES + "\n".join((held[0], held[2], held[3]))
+    assert path.with_name(times.VOLUME_VALUES).read_text(encoding="utf-8") == VALUES + "\n".join((held[0], held[2]))
+    # a count of requests over 100 ms says nothing about the maximum; one without any stays
+    assert counts.read_text(encoding="utf-8") == COUNTS + f"GET /v1/a,9,0,{AT}\n"
+    assert path.read_text(encoding="utf-8") == listed
 
 
 AT_VOLUME = "2026-12-27T10:00:00.000Z"
@@ -628,14 +679,14 @@ def test_a_slow_value_of_the_volume_scenes_is_kept_like_one_of_production(
     """The measuring run of develop measures on a small database; only a change that touches the endpoint, or a new
     measurement at volume, replaces such a row."""
     path = tmp_path / "response-times.csv"
-    row = f"GET /v1/me,250.0,{AT_VOLUME},\n"
+    row = f"GET /v1/me,650.0,{AT_VOLUME},\n"
     path.write_text(HEADER + row, encoding="utf-8")
     path.with_name(times.PRODUCTION).write_text(VALUES, encoding="utf-8")
-    path.with_name(times.VOLUME_VALUES).write_text(f"{VALUES}GET /v1/me,250.0,{AT_VOLUME}\n", encoding="utf-8")
+    path.with_name(times.VOLUME_VALUES).write_text(f"{VALUES}GET /v1/me,650.0,{AT_VOLUME}\n", encoding="utf-8")
     night = io.StringIO(line("2026-12-28T01:00:00Z", "GET", "/v1/me", "5.0"))
     assert times.main(["--file", str(path), "--keep-production"], stdin=night, now=NIGHT) == 0
     assert path.read_text(encoding="utf-8") == HEADER + row
-    assert capsys.readouterr().out == "volume value kept: GET /v1/me: 250.0 ms, test VM 5.0 ms\n"
+    assert capsys.readouterr().out == "volume value kept: GET /v1/me: 650.0 ms, test VM 5.0 ms\n"
     second = io.StringIO(line("2026-12-29T01:00:00Z", "GET", "/v1/me", "6.0"))
     later = NIGHT + timedelta(days=1)
     assert times.main(["--file", str(path), "--keep-production"], stdin=second, now=later) == 0  # else too old for ever
@@ -646,21 +697,21 @@ def test_a_slow_value_of_the_volume_scenes_is_kept_like_one_of_production(
     assert path.read_text(encoding="utf-8") == HEADER + "GET /v1/me,5.0,2026-12-28T09:00:00.000Z,\n"
 
 
-def test_a_measuring_run_of_the_volume_scenes_keeps_its_values_over_the_bound(tmp_path: Path) -> None:
+def test_a_measuring_run_of_the_volume_scenes_keeps_its_values_over_their_maximum(tmp_path: Path) -> None:
     """Its own value enters the row unless production's is slower, and only the scenes change `volume-values.csv`."""
     path = tmp_path / "response-times.csv"
-    path.write_text(HEADER + f"GET /v1/a,0,0,\n\nGET /v1/me,337.3,{REAL},\n", encoding="utf-8")
-    path.with_name(times.PRODUCTION).write_text(f"{VALUES}GET /v1/me,337.3,{REAL}\n", encoding="utf-8")
+    path.write_text(HEADER + f"GET /v1/a,0,0,\n\nGET /v1/me,737.3,{REAL},\n", encoding="utf-8")
+    path.with_name(times.PRODUCTION).write_text(f"{VALUES}GET /v1/me,737.3,{REAL}\n", encoding="utf-8")
     young = datetime.fromisoformat(REAL)  # the value of production still stays
     volume = path.with_name(times.VOLUME_VALUES)
-    volume.write_text(f"{VALUES}GET /v1/a,150.0,{AT_VOLUME}\n\nGET /v1/me,500.0,{AT_VOLUME}\n", encoding="utf-8")
+    volume.write_text(f"{VALUES}GET /v1/a,640.0,{AT_VOLUME}\n\nGET /v1/me,900.0,{AT_VOLUME}\n", encoding="utf-8")
     at = "2026-12-28T09:00:00Z"
-    lines = [line(at, "GET", "/v1/me", "7.0"), line(at, "GET", "/v1/me", "120.0"), line(at, "GET", "/v1/a", "3.0")]
+    lines = [line(at, "GET", "/v1/me", "7.0"), line(at, "GET", "/v1/me", "620.0"), line(at, "GET", "/v1/a", "3.0")]
     times.update(path, lines, {"GET /v1/a", "GET /v1/me"}, keep=True, volume=True, now=young)
-    assert path.read_text(encoding="utf-8") == HEADER + f"GET /v1/a,3.0,{at[:-1]}.000Z,\n\nGET /v1/me,337.3,{REAL},\n"
-    assert volume.read_text(encoding="utf-8") == f"{VALUES}GET /v1/me,120.0,{at[:-1]}.000Z\n"
-    times.update(path, [line(at, "GET", "/v1/me", "120.0")], {"GET /v1/me"}, keep=True, now=young)
-    assert volume.read_text(encoding="utf-8") == f"{VALUES}GET /v1/me,120.0,{at[:-1]}.000Z\n"
+    assert path.read_text(encoding="utf-8") == HEADER + f"GET /v1/a,3.0,{at[:-1]}.000Z,\n\nGET /v1/me,737.3,{REAL},\n"
+    assert volume.read_text(encoding="utf-8") == f"{VALUES}GET /v1/me,620.0,{at[:-1]}.000Z\n"
+    times.update(path, [line(at, "GET", "/v1/me", "620.0")], {"GET /v1/me"}, keep=True, now=young)
+    assert volume.read_text(encoding="utf-8") == f"{VALUES}GET /v1/me,620.0,{at[:-1]}.000Z\n"
 
 
 def test_the_values_of_the_volume_scenes_change_only_in_the_order_a_row_is_replaced(tmp_path: Path) -> None:
@@ -669,43 +720,44 @@ def test_the_values_of_the_volume_scenes_change_only_in_the_order_a_row_is_repla
     time puts it in."""
     path = tmp_path / "response-times.csv"
     at, later = AT_VOLUME, "2026-12-27T11:00:00.000Z"
-    path.write_text(HEADER + f"GET /v1/me,250.0,{later},\n", encoding="utf-8")
+    path.write_text(HEADER + f"GET /v1/me,650.0,{later},\n", encoding="utf-8")
     path.with_name(times.PRODUCTION).write_text(VALUES, encoding="utf-8")
     volume = path.with_name(times.VOLUME_VALUES)
-    slow = f"{VALUES}GET /v1/me,250.0,{later}\n"
+    slow = f"{VALUES}GET /v1/me,650.0,{later}\n"
     volume.write_text(slow, encoding="utf-8")
     for older in (at, later):
         times.update(path, [line(older, "GET", "/v1/me", "5.0")], {"GET /v1/me"}, keep=True, volume=True)
-        assert path.read_text(encoding="utf-8") == HEADER + f"GET /v1/me,250.0,{later},\n"
+        assert path.read_text(encoding="utf-8") == HEADER + f"GET /v1/me,650.0,{later},\n"
         assert volume.read_text(encoding="utf-8") == slow
-    times.update(path, [line(later, "GET", "/v1/me", "300.0")], {"GET /v1/me"}, keep=True, volume=True)
-    assert volume.read_text(encoding="utf-8") == f"{VALUES}GET /v1/me,300.0,{later}\n"
+    times.update(path, [line(later, "GET", "/v1/me", "700.0")], {"GET /v1/me"}, keep=True, volume=True)
+    assert volume.read_text(encoding="utf-8") == f"{VALUES}GET /v1/me,700.0,{later}\n"
     newest = "2026-12-27T12:00:00.000Z"
     times.update(path, [line(newest, "GET", "/v1/me", "5.0")], {"GET /v1/me"}, keep=True, volume=True)
     assert volume.read_text(encoding="utf-8") == VALUES
     assert path.read_text(encoding="utf-8") == HEADER + f"GET /v1/me,5.0,{newest},\n"
 
 
-def test_the_values_of_the_volume_scenes_are_in_form_and_over_the_bound() -> None:
-    """Read by the script itself; one within the bound would keep nothing."""
-    rows = times.volume_values(times.FILE)
+def test_the_values_of_the_volume_scenes_are_in_form_and_over_their_maximum() -> None:
+    """Read by the script itself; one within its maximum would keep nothing."""
+    limits = times.file_rows(times.FILE)
+    rows = {name: times.limited(row, limits[name]) for name, row in times.volume_values(times.FILE).items()}
     assert [name for name, row in rows.items() if row.measured_at is None or times.within(row)] == []
 
 
 def test_a_file_from_before_the_last_column_keeps_every_other_line(tmp_path: Path) -> None:
-    old = HEADER.replace(",ignored_until", "") + f"GET /v1/a,0,0\nGET /v1/me,460.9,{AT}\n"
+    old = HEADER.replace(",ignored_until", "") + f"GET /v1/a,0,0\nGET /v1/me,860.9,{AT}\n"
     _, text, path = run(tmp_path, old)
     assert text == old
     assert option(path, "--ignore", "GET /v1/me", UNTIL) == 0
-    ignored = old.replace(f"460.9,{AT}", f"460.9,{AT},{UNTIL}")
+    ignored = old.replace(f"860.9,{AT}", f"860.9,{AT},{UNTIL}")
     assert path.read_text(encoding="utf-8") == ignored
     assert option(path, "--unignore", "GET /v1/me") == 0
     assert path.read_text(encoding="utf-8") == old
     _, text, _ = run(tmp_path, ignored, line("2026-12-24T10:00:00Z", "GET", "/v1/me", "2.0"))
-    assert text == old.replace(f"460.9,{AT}", "2.0,2026-12-24T10:00:00.000Z")
+    assert text == old.replace(f"860.9,{AT}", "2.0,2026-12-24T10:00:00.000Z")
     path.write_text(ignored, encoding="utf-8")
     assert option(path, "--column") == 0
-    assert path.read_text(encoding="utf-8") == HEADER + f"GET /v1/a,0,0,\nGET /v1/me,460.9,{AT},{UNTIL}\n"
+    assert path.read_text(encoding="utf-8") == HEADER + f"GET /v1/a,0,0,\nGET /v1/me,860.9,{AT},{UNTIL}\n"
 
 
 def test_a_row_without_the_last_column_gets_it_in_a_file_that_has_it(tmp_path: Path) -> None:
@@ -723,12 +775,12 @@ def test_the_script_resolves_the_conflicts_of_a_change_from_before_the_last_colu
     late, later = "2026-12-24T10:00:00.000Z", "2026-12-24T11:00:00.000Z"
     old = HEADER.replace(",ignored_until", "")
     texts = {
-        "ancestor": [old + f"GET /v1/a,5.0,{AT}\n", "GET /v1/config,0,0\n", f"GET /v1/me,460.9,{AT}\n"],
-        "ours": [old + f"GET /v1/a,1.0,{late}\n", f"GET /v1/config,2.0,{late}\n", f"GET /v1/me,300.0,{late}\n"],
+        "ancestor": [old + f"GET /v1/a,5.0,{AT}\n", "GET /v1/config,0,0\n", f"GET /v1/me,860.9,{AT}\n"],
+        "ours": [old + f"GET /v1/a,1.0,{late}\n", f"GET /v1/config,2.0,{late}\n", f"GET /v1/me,700.0,{late}\n"],
         "base": [
             HEADER + f"GET /v1/a,3.0,{later},\n",
             f"GET /v1/config,0,0,{UNTIL}\n",
-            f"GET /v1/me,460.9,{AT},{UNTIL}\n",
+            f"GET /v1/me,860.9,{AT},{UNTIL}\n",
         ],
     }
     texts["ours"].append("PUT /v1/new,0,0\n")
@@ -744,7 +796,7 @@ def test_the_script_resolves_the_conflicts_of_a_change_from_before_the_last_colu
         [
             f"GET /v1/a,3.0,{later},\n",
             f"GET /v1/config,2.0,{late},\n",
-            f"GET /v1/me,300.0,{late},{UNTIL}\n",
+            f"GET /v1/me,700.0,{late},{UNTIL}\n",
             "PUT /v1/new,0,0,\n",
         ]
     )
@@ -784,7 +836,7 @@ def test_the_routes_are_those_of_the_inventory_as_the_hub_names_them(tmp_path: P
     head = "| Method | Path | Auth | Kind | State |\n|---|---|---|---|---|\n"
     (directory / "GET_a.md").write_text(head + "| GET | `/a` | anon | plain | not measured |\n", encoding="utf-8")
     (directory / "WEBSOCKET_ws_id.md").write_text(
-        head + "| WEBSOCKET | `/ws/{id}` | device | websocket | open, section 5 |\n", encoding="utf-8"
+        head + "| WEBSOCKET | `/ws/{id}` | device | websocket | measured |\n", encoding="utf-8"
     )
     assert REPOSITORY(tmp_path) == {"GET /a", "GET /ws/{id}"}
     (directory / "GET_b.md").write_text("no table\n", encoding="utf-8")
@@ -853,31 +905,31 @@ def test_a_figure_of_measured_work_is_fed_into_its_row(tmp_path: Path, capsys: p
     write_work(path, "work,test\nhubfacts.due,tests/a.py::test_a\n")
     assert times.main(["--file", str(path), "--routes"]) == 0
     assert "WORK hubfacts.due,0,0,\n" in path.read_text(encoding="utf-8")
-    figure = "2026-12-24T10:00:00.5Z hub.measured work=hubfacts.due ms=120.50 kind=work\n"
+    figure = "2026-12-24T10:00:00.5Z hub.measured work=hubfacts.due ms=620.50 kind=work\n"
     other = "2026-12-24T10:00:01Z hub.measured work=unnamed ms=1.00 kind=work\n"
     broken = "2026-12-24T10:00:02Z hub.measured work=hubfacts.due ms=fast kind=work\n"
     code, text, _ = run(tmp_path, None, figure, other, broken)
     assert code == 0
-    assert "WORK hubfacts.due,120.50,2026-12-24T10:00:00.500Z,\n" in text
+    assert "WORK hubfacts.due,620.50,2026-12-24T10:00:00.500Z,\n" in text
     err = capsys.readouterr().err
     assert "1 hub.request lines skipped" in err
     assert "left out, no route of the hub: WORK unnamed" in err
-    assert "over 100 ms: WORK hubfacts.due: 1 of 1 requests, the slowest 120.50 ms" in err
+    assert "over 500 ms: WORK hubfacts.due: 1 of 1 requests, the slowest 620.50 ms" in err
 
 
-def test_a_figure_just_over_the_bound_stays_over_it_in_its_line(
+def test_a_figure_just_over_its_maximum_stays_over_it_in_its_line(
     caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """`tests/platform/hub/measured.py` rounds only what it prints: the line of 100.004 ms reads over 100 ms, so its row
-    is over the bound (`scripts/response_times_check.py`)."""
+    """`tests/platform/hub/measured.py` rounds only what it prints: the line of 500.004 ms reads over 500 ms, so its row
+    is over its maximum (`scripts/response_times_check.py`)."""
     with caplog.at_level(logging.INFO, logger=timing.LOGGER):
-        figure_of("hubfacts.due", 0.100004)
-    assert capsys.readouterr().out == "hubfacts.due: 100.00 ms\n"
+        figure_of("hubfacts.due", 0.500004)
+    assert capsys.readouterr().out == "hubfacts.due: 500.00 ms\n"
     (line,) = [record.getMessage() for record in caplog.records if "hub.measured" in record.getMessage()]
     row = times.measurement(f"2026-12-24T10:00:00Z INFO: {line}")
     assert row is not None
     assert row.endpoint == "WORK hubfacts.due"
-    assert float(row.duration_ms) > times.BOUND_MS
+    assert float(row.duration_ms) > times.DEFAULT_MAX_MS
     assert not times.within(row)
 
 
@@ -887,4 +939,4 @@ def test_the_file_of_the_repository_reads_back_unchanged_when_it_exists() -> Non
     if not times.FILE.exists():
         pytest.skip("the response-time file is not on this branch yet")
     text = times.FILE.read_text(encoding="utf-8")
-    assert times.text_of(times.merged(times.read(text), {}), every=times.full(text)) == text
+    assert times.text_of(times.merged(times.read(text), {}), header=times.header_of(text)) == text

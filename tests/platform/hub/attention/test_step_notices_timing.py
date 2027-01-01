@@ -1,5 +1,5 @@
 """U-HUB-attention (timing, ADR-1191 section 6): what the wait of an agent on an open step runs (ADR-2911 decision 5)
-answers within 100 ms in every single run at a volume like production's - the refresh that writes the `need` of the
+answers within the maximum in every single run at a volume like production's - the refresh that writes the `need` of the
 record (`store.refresh`, with its write `store._WRITE_ALL`), the notice of the wait and of the step itself
 (`rules.attention_rule`, once as it writes the notice and once as it finds it), and the look whether the record holds
 back `task.idle` (`rules._needs_attention`) - beside `OTHERS` attention records and `NOTICES` unread notices of the
@@ -14,6 +14,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.attention.derive import ASSIGNED, OCCASIONS
+from agent_hub.http import maximum
 from agent_hub.notifications import rules
 from tests.platform.hub import statement_budget
 from tests.platform.hub.attention.support import Situation
@@ -24,8 +25,8 @@ from tests.platform.hub.operations.test_person_request import _worker
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.quiet import quiet
 
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 OTHERS = 200_000
 """The attention records of other tasks."""

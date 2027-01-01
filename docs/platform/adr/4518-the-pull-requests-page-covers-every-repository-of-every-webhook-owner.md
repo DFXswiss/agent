@@ -102,7 +102,11 @@ The event is GitHub's `repository` delivery with the action `archived` or `unarc
   No request waits for such a hold (ADR-1191).
   The registration of a release pull request (`POST /v1/device/pr-involvement`, ADR-4675) adds the row of a repository the hub has none of and takes no lock of a row that exists (`KEEP_NEW_REPO` in `src/agent_hub/pulls/covered/created.py`).
   A retired repository that got such a pull request is brought back by the job `pulls.covered_created`, which the request wakes (`REVIVED`).
+  That holds for a pull request GitHub was never asked for, and for one the hub read before: the request makes the read of such a row due at once (`KEEP_PULL`), and a read that is due and was not asked for since brings the repository back.
+  A read the reader put off itself, due a fixed time after its ask, brings nothing back, so a repository another job retires again is not brought back for ever.
+  A repository the job brings back in a timed pass that no wake announced is a lost event of the request's wake: the job logs it as a defect of the event path, by the ID of the repository's row (`_lost` in `src/agent_hub/pulls/covered/created.py`, rule E-105 point 6).
   The holds take the lock of an update and not the one of a key change, so the insert of a pull request, by a delivery or a request, waits for none of them.
+  The relay's transaction of a `repository` delivery, which goes on to store the row of the repositories outside the figures, holds the rows of the repository the same way (`TOLD` in `src/agent_hub/pulls/covered/delivery.py`).
   A registration of a pull request whose row a delivery wrote already sets `platform` in that row, so it can wait for one write transaction of that same pull request and for nothing else.
   No writer asks GitHub inside such a transaction, and the row `WORK covered.release_kept` of the response times measures how long one lasts beside the registrations themselves.
 - The pull request of the same number in the repository that has the name now inherits nothing of the one before.

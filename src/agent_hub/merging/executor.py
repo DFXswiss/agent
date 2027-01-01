@@ -108,7 +108,8 @@
   changes too, the hub merges the base into the head instead of the head into the base, once per head and base tip, and
   the request waits `queued` without an attempt until its head moves. Others that share a file wait for that place.
   Right before that send everything is checked again, as before a merge write (`_take_lost`). A request that waits here
-  takes no pass from the others of its base (`_goes_on`).
+  takes no pass from the others of its base (`_goes_on`), and its wait ends after `basetake.HELD_SECONDS` also during a
+  freeze or without a writer (`_settle_overdue`).
 - **In the merge queue** (ADR-1471): a base that requires GitHub's merge queue refuses the direct write; the writer
   enqueues the pinned head, and the request waits `queued` with the reason `enqueued` and `enqueued_at`, without an
   attempt (also an enqueue whose answer was lost: GitHub may hold it). It is looked at again at most every
@@ -156,6 +157,7 @@ from psycopg_pool import ConnectionPool
 from agent_hub.automerge import asked, mergerules, owners, release_hold, rulesrelease, selfmerge
 from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
+from agent_hub.mergepolicy import constraints, kept
 from agent_hub.merging import basetake, basewait, freeze, grants, policy, requests
 from agent_hub.merging.github_writer import SCOPE_REFUSED, SCOPE_UNKNOWN, WriterError
 from agent_hub.merging.policy import Assessment, Assessor, Pinned, ProofLost, Writer, Written
@@ -559,7 +561,7 @@ def _end(
 def _requeue(
     connection: Connection,
     row: tuple[Any, ...],
-    reason: str,
+    reason: str | None,
     now: datetime,
     *,
     attempt: bool,
@@ -974,7 +976,8 @@ _SINCE_FACTS = "SELECT coalesce(facts_since, created_at) FROM hub.merge_request 
 def _within(connection: Connection, row: tuple[Any, ...], now: datetime) -> bool:
     """Whether a request may still wait for the hub's facts of its head (`_facts_limit`): from its creation, or, where
     it waited because of its base, from the end of that wait (`facts_since`, `basetake`), which says nothing about the
-    facts. The primary key, read only once the limit from its creation passed."""
+    facts; where it was taken up again (`merging.resume`), from then on. The primary key, read only once the limit from
+    its creation passed."""
     since = now - timedelta(seconds=_facts_limit(connection, row))
     if cast(datetime, row[CREATED]) > since:
         return True
@@ -1248,6 +1251,43 @@ def _moved_since(
     return policy.FACTS_PENDING if _facts_moved(connection, row, assessment.generation, now) else None
 
 
+CONSTRAINTS_CAME = "constraints_came"
+"""What `_cleared` answers for a request whose only failing rule was `merge_criteria` when the constraints became
+current between its assessment and its end (`_came`): back to `queued` without an attempt and without a reason."""
+
+
+def _with_cause(reasons: tuple[str, ...], cause: constraints.Cause) -> tuple[str, ...]:
+    """The failing rules of a refused request with, right behind `merge_criteria`, why the hub keeps no current
+    constraints of the workgroup (`mergepolicy.kept.BLOCKERS`, whose sentence names the repair); unchanged when it
+    keeps them."""
+    if cause.state not in kept.BLOCKERS:
+        return reasons
+    at = reasons.index(constraints.CRITERIA) + 1
+    return (*reasons[:at], kept.BLOCKERS[cause.state], *reasons[at:])
+
+
+def _came(row: tuple[Any, ...], reasons: tuple[str, ...], cause: constraints.Cause) -> bool:
+    """Whether a publication made the workgroup's constraints current while the request was assessed, and nothing else
+    of it failed: the refusal would name a cause that is gone, and no later publication would take it up again
+    (`merging.resume`). Only for one that became current since shortly before the claim (`RECHECK_SECONDS`), so a
+    request the rule refuses for any other reason is refused."""
+    if cause.state != kept.CURRENT or cause.since is None or reasons != (constraints.CRITERIA,):
+        return False
+    return cause.since > cast(datetime, row[UPDATED]) - timedelta(seconds=RECHECK_SECONDS)
+
+
+def _ended(connection: Connection, row: tuple[Any, ...], reason: str, now: datetime, reasons: tuple[str, ...]) -> str:
+    """Settle a request a check of `_cleared` failed. One that failed `merge_criteria` names why the hub keeps no
+    current constraints (`_with_cause`), or is assessed again when they came meanwhile (`_came`)."""
+    if constraints.CRITERIA in reasons:
+        cause = constraints.settled_cause(connection, cast(UUID, row[WG]))
+        if _came(row, reasons, cause):
+            _requeue(connection, row, None, now, attempt=False)
+            return CONSTRAINTS_CAME
+        reasons = _with_cause(reasons, cause)
+    return _settle(connection, row, reason, now, reasons)
+
+
 def _cleared(
     pool: Pool,
     clock: Callable[[], datetime],
@@ -1319,7 +1359,7 @@ def _cleared_now(
         elif reason is None and assessment is not None:
             reason, reasons = _since_assessed(connection, fresh, assessment, now, marked)
         if reason is not None:
-            return _settle(connection, fresh, reason, now, reasons)
+            return _ended(connection, fresh, reason, now, reasons)
         if assessment is not None:
             # the write follows: whether it rests on a merge owner's exemption or goes before its Review 2, checked
             # again at every look in GitHub's merge queue (`_look`)
@@ -1630,13 +1670,22 @@ def _based(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], asse
                 ended = _conclude(connection, fresh, "refused", ended, now)
     if found is None:
         return _proven(pool, clock, row, ended)  # `merged` where the hub's facts prove it (`PROVEN`)
-    if found.reason in (basetake.BUSY, basetake.PLACE):
+    if found.reason in basetake.WAITS or found.reason == policy.FACTS_PENDING:
         basewait.waits()
+    if found.again is not None:
+        _reread(pool, found.again, now)
     if found.call is not None:
         return _take_base(pool, clock, row, assessor, found.call)
     if found.reason in basetake.ENDS:
         basewait.moved()  # it gave its place free (`basetake._end`)
     return _proven(pool, clock, row, ended)
+
+
+def _reread(pool: Pool, pull: UUID, now: datetime) -> None:
+    """Have the facts of a pull request built again (`basetake.reread`) in a transaction of its own, as `_base_moved`:
+    the row of a pull request is never locked in the order opposite to the audit lock."""
+    with pool.connection() as connection, connection.transaction():
+        basetake.reread(connection, pull, now)
 
 
 SOON = frozenset({policy.FACTS_PENDING, basetake.PLACE, basetake.TAKING})
@@ -1703,7 +1752,8 @@ def _take_base(
     The sender calls `check` right before the send, after its token is there, as the writer does before a merge write
     (`_proof`): whatever holds no more raises `ProofLost`, nothing is sent, and the order is taken back
     (`basetake.withdraw`). A sender that fails in any other way than its own answers says nothing: the call may have
-    been made."""
+    been made. After a refusal of GitHub the facts are built again, kept before the request ends, so a conflict or
+    another head GitHub knows of reaches what comes next."""
     sender = cast(basetake.Sender, basetake.SENDER[0])  # `judge` ordered it with one in place
 
     def check() -> None:
@@ -1723,6 +1773,8 @@ def _take_base(
         withdrawn = str(lost)
     except Exception:  # never sent again for this head and base tip
         LOG.exception("merging.execute base merge failed")
+    if refused not in (None, basetake.UNSENT):
+        _reread(pool, call.pull, clock())
     with pool.connection() as connection, connection.transaction():
         now = clock()
         if withdrawn is None:
@@ -2102,6 +2154,53 @@ def _settle_tried(pool: Pool, clock: Callable[[], datetime]) -> int:
     return moved
 
 
+def _settle_overdue(pool: Pool, clock: Callable[[], datetime], orgs: frozenset[str] | None) -> int:
+    """End the requests whose wait for the base lasted `basetake.HELD_SECONDS` and that no pass claims, since their
+    organization is frozen or the writer cannot write for it now (`orgs`, `basetake.OVERDUE`): such a wait is bounded
+    whatever holds the merges. Each is claimed under its base's lock while it still waits the same way, gives its place
+    free and ends as a claim of the normal way would end it (`_conclude`), by the hub's own rows alone: no assessor, no
+    read or write at GitHub. Without a statement while no request waits, but for a few passes of a new process
+    (`basewait.asks`). How many ended."""
+    if not basewait.asks():
+        return 0
+    with pool.connection() as connection:
+        waiting = bool(cast(tuple[bool], connection.execute(basetake.ANY_WAIT).fetchone())[0])
+    basewait.learn(waiting)
+    if not waiting:
+        return 0
+    keys = {
+        "orgs": None if orgs is None else sorted(orgs),
+        "since": clock() - timedelta(seconds=basetake.HELD_SECONDS),
+        "limit": BASES_PER_PASS,
+    }
+    with pool.connection() as connection:
+        found = connection.execute(basetake.OVERDUE, keys).fetchall()
+    moved = 0
+    for ident, org, repo, base, waits, pull, reason in found:
+        try:
+            with pool.connection() as connection, connection.transaction():
+                if not _lock_base(connection, org, repo, base):
+                    continue
+                row = connection.execute(basetake.STILL, (ident, waits)).fetchone()
+                if row is None:
+                    continue
+                now = clock()
+                basetake.free(connection, pull, now)
+                claimed = _running(connection, row, now)
+                ended = _conclude(connection, claimed, "refused", str(reason), now)
+            try:
+                _proven(pool, clock, claimed, ended)
+            finally:  # its end is committed, whatever the proof says
+                requests.note_ended(pool, claimed[ID])
+        except Exception:  # one request's failure never stops the pass; what was not committed waits as before
+            LOG.exception("merging.execute overdue request failed")
+            continue
+        moved += 1
+    if moved:
+        basewait.moved()  # the places they held are free
+    return moved
+
+
 def run_pass(
     pool: Pool,
     clock: Callable[[], datetime],
@@ -2111,15 +2210,17 @@ def run_pass(
 ) -> int:
     """One pass of the executor (module docstring); the number of requests it carried to a new state. First it returns
     every request whose lease ran out (`_EXPIRED`), settles those that wait for the hub's facts (`_settle_waiting`),
-    which no write reaches, and ends `merged` those with an attempt whose merge the facts prove (`_settle_tried`), all
-    also without a writer. Else, without an available writer, it claims nothing and
-    changes nothing more: every other queued request waits as it is (ADR-1660 section 7)."""
+    which no write reaches, ends `merged` those with an attempt whose merge the facts prove (`_settle_tried`), and ends
+    the waits for the base that ran out where no claim does (`_settle_overdue`), all also without a writer. Else,
+    without an available writer, it claims nothing and changes nothing more: every other queued request waits as it is
+    (ADR-1660 section 7)."""
     found_assessor = policy.current() if assessor is None else assessor
     found_writer = policy.writer() if writer is None else writer
     moved = _expire(pool, clock) + _settle_waiting(pool, clock) + _settle_tried(pool, clock)
-    if not found_writer.available():
-        return moved
-    orgs = policy.writable_orgs(found_writer)  # from memory: the organizations it can write for now
+    orgs: frozenset[str] | None = frozenset()  # from memory: the organizations it can write for now
+    if found_writer.available():
+        orgs = policy.writable_orgs(found_writer)
+    moved += _settle_overdue(pool, clock, orgs)
     if orgs is not None and not orgs:
         return moved
     with pool.connection() as connection:

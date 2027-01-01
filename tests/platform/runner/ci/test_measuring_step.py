@@ -116,7 +116,8 @@ def test_a_job_is_started_once_and_its_end_is_reported_until_the_hub_lists_it_no
     assert asked["sources"] == [(None, LINK), ("api", LINK)]
     assert hub.of("sources") == [{**start, "sources": True}]  # the claim of the start
     assert json.loads(asked["order"]) == {
-        name: ORDER[name] for name in ("kind", "timeout_seconds", "head", "rows", "results")
+        **{name: ORDER[name] for name in ("kind", "timeout_seconds", "head", "rows", "results")},
+        "maximum_ms": 500.0,
     }
     assert (kept.tasks, kept.ends) == ({}, {})
 

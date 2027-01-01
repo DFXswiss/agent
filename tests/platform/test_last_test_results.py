@@ -815,7 +815,7 @@ def test_no_time_is_set_without_the_task_that_repairs_the_row(
     assert results.entries.held(file) == {}
 
 
-OVER = "106.2 ms: SELECT 1, 'pulls'"
+OVER = "506.2 ms: SELECT 1, 'pulls'"
 
 
 @pytest.mark.parametrize(
@@ -823,12 +823,13 @@ OVER = "106.2 ms: SELECT 1, 'pulls'"
     [
         ("2027-01-23T12:00:00Z", OVER, "fail", ""),  # exactly 30 days
         ("2027-01-23T12:00:01Z", OVER, "fail", "at most 30 days ahead"),
-        (SOON, "100.001 ms: COMMIT", "fail", ""),
-        (SOON, "100 ms: COMMIT", "fail", "or an overrun of 100 ms"),
-        (SOON, "106.2 ms: ", "fail", "or an overrun of 100 ms"),
-        (SOON, "106.2 ms", "fail", "or an overrun of 100 ms"),
-        (SOON, "106.2 ms: a\nb", "fail", "or an overrun of 100 ms"),
-        (SOON, "too slow", "fail", "or an overrun of 100 ms"),
+        (SOON, "500.001 ms: COMMIT", "fail", ""),
+        (SOON, "500 ms: COMMIT", "fail", "within the default maximum of 500 ms"),
+        (SOON, "106.2 ms: COMMIT", "fail", "within the default maximum of 500 ms"),
+        (SOON, "506.2 ms: ", "fail", "or an overrun"),
+        (SOON, "506.2 ms", "fail", "or an overrun"),
+        (SOON, "506.2 ms: a\nb", "fail", "or an overrun"),
+        (SOON, "too slow", "fail", "or an overrun"),
         (SOON, OVER, "pass", "its last run is not red"),
         (SOON, OVER, "", "its last run is not red"),
     ],
