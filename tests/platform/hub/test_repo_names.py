@@ -15,7 +15,7 @@ import pytest
 from agent_hub import repo_names
 from agent_hub.automerge.rules import policy
 from agent_hub.coordinator import light
-from agent_hub.pulls import lists, renames
+from agent_hub.pulls import lists, renames, result_rows
 from agent_hub.repo_names import Former
 from tests.platform.hub.conftest import FIXED_NOW
 
@@ -99,6 +99,7 @@ def test_every_rule_by_a_constant_name_follows_the_repository() -> None:
         assert light.manual_retry(name)
         assert lists.specs(name, ("develop",))[0].path == lists.PATHS["dfxswiss/agent"][lists.TESTS]
         assert policy._names(name, ("DFXswiss/agent",))
+        assert result_rows.alone([{"filename": "docs/platform/test-results.csv"}], name)
     assert light.takes_base(app, "pr.yml")
     assert not light.takes_base(app, "other.yml")
     assert not light.manual_retry(app)

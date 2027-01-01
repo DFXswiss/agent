@@ -28,11 +28,13 @@ from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import Any
 
+from agent_hub import repo_names
 from agent_hub.pulls import lists
 
 RULED: Mapping[str, str] = MappingProxyType({"dfxswiss/agent": "docs/platform/test-results.csv"})
-"""The list of test runs of each repository whose rules exempt its result rows, by the repository's lower-case name;
-the folder of its entries is the same path without `.csv` (`agent_hub.pulls.lists`, `agent_hub.automerge.ignores`)."""
+"""The list of test runs of each repository whose rules exempt its result rows, by the repository's lower-case name
+(under every name it has or had, `agent_hub.repo_names`); the folder of its entries is the same path without `.csv`
+(`agent_hub.pulls.lists`, `agent_hub.automerge.ignores`)."""
 KEY = "rows_only"
 """The kept fact: exactly `True` for a head whose whole change is result rows (`alone`), absent otherwise."""
 KEPT = f"coalesce(f.head_sha = p.head_sha AND f.failure IS NULL AND f.facts -> '{KEY}' = 'true'::jsonb, false)"
@@ -48,8 +50,8 @@ def _is_row(path: str, name: object) -> bool:
 def alone(files: Sequence[Mapping[str, Any]] | None, repo: str) -> bool:
     """Whether `files`, GitHub's entries of the changed files of a pull request of `repo` (None for a list that may be
     cut or did not read), are result rows alone (module docstring); the old path of a rename counts as a file."""
-    path = RULED.get(repo.lower())
-    if path is None or path != lists.PATHS.get(repo.lower(), lists.DEFAULT)[lists.TESTS] or not files:
+    path = repo_names.entry(RULED, repo)
+    if path is None or path != (repo_names.entry(lists.PATHS, repo) or lists.DEFAULT)[lists.TESTS] or not files:
         return False
     for item in files:
         renamed = item.get("status") == "renamed" or "previous_filename" in item
