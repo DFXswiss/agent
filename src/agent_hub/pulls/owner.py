@@ -586,7 +586,7 @@ def overview(
     """`GET /v1/orgs/{org}/github/{owner}` (module docstring) for the member `user`, `owner` in lower case; `records` is
     the switch `records_decide` (`review_source.params`), `limit` the rows of the table of the ignored, all without
     it."""
-    params = {**_params(org, owner, now), **review_source.params(records, now), "limit": IGNORED_MAX}
+    params = {**_params(org, owner, now), **review_source.params(records), "limit": IGNORED_MAX}
     rows = _repos(connection, params)
     lists = _lists_of(rows, connection.execute(LIST_COUNTS, params).fetchall())
     heads = _heads(connection, rows)
@@ -640,7 +640,7 @@ def entries(
         found = replace(found, list=TESTS, branch="develop")
     params = {
         **_params(org, owner, now),
-        **review_source.params(records, now),
+        **review_source.params(records),
         "branch": found.branch,
         "lists": list(LISTS) if found.list is None else [found.list],
         "repo": None if found.repo is None else f"{owner}/{found.repo}",

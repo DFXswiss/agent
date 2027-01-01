@@ -42,6 +42,12 @@ nothing missing: the next pass decides anew. A check of GitHub's merge commit do
 decision whose facts are older than such a check that did not pass counts as none (as `agent_hub.merging.conditions`
 takes it), and a failed check of the merge commit is named also beside a newer one that runs.
 
+Whether the decision still counts, and what of the hub holds the merge beside it, is what every page shows: the stored
+`hub.core_pull.decision_hold` (`agent_hub.evaluation.hold`). While it says that the hub judges or reads the head again
+(`STALE`: a new head, a changed row, facts that are too old, another merge policy), the decision counts as none, so
+neither `merge` nor `pull_hub_merge` is said of it. A freeze or a gate it names is an open condition although the
+decision does not know it yet (`GATES`), and where the hub's executor cannot merge, a person does (`NO_EXECUTOR`).
+
 The hub merges a ready pull request by itself (`_hub_merges`) while the workgroup has a valid merge account and neither
 it nor a link of the pull request is set off: with the verdict `merge` while the switch `hub_self_merge` is on, and with
 the verdict `person` of a feature head that a person's merge order covers (`agent_hub.automerge.orders`). When its
@@ -107,6 +113,16 @@ GATED = frozenset({"checks", "checks_without_ci"})
 """The rules whose word is `failure` also while a light check is missing or runs (`agent_hub.automerge.hubfacts`,
 `_gate_holds`), so it says nothing: the checks of GitHub's merge commit say it themselves (`merge_known`), and the state
 of the head's own checks is `Pull.ci`."""
+STALE = ("new_commit", "facts_waiting", "policy_changed")
+"""What the stored hold finds when the decision does not judge the present (`agent_hub.evaluation.hold`)."""
+GATES = {
+    "frozen": "frozen",
+    "assessor_unavailable": "assessment_unavailable",
+    "criteria_missing": "merge_criteria",
+}
+"""The findings of the stored hold that close every merge, each with the code a decision names it by."""
+NO_EXECUTOR = "executor_unavailable"
+"""The finding of the stored hold when nothing but the hub's executor is missing."""
 WAITS_FOR = "waits_for"
 GAVE_UP, LINK_HOLDS = "gave_up", "link_holds"
 """What the hub's own merge of the link says of the head (`Pull.attempt`)."""
@@ -351,7 +367,11 @@ def _columns() -> dict[str, str]:
     from agent_hub.records import outside  # noqa: PLC0415 - as above
 
     shown = review_source.SHOWN
-    decided = "d.assessed_sha = p.head_sha AND d.source_changed_at IS NOT DISTINCT FROM p.changed_at"
+    hold = "p.decision_hold -> 'found' ->> 'code'"
+    decided = (
+        "d.assessed_sha = p.head_sha AND d.source_changed_at IS NOT DISTINCT FROM p.changed_at"
+        f" AND coalesce({hold}, '') <> ALL(%(stale)s::text[])"
+    )
     return {
         "created_at": "l.created_at",
         "epoch": "l.epoch",
@@ -373,7 +393,8 @@ def _columns() -> dict[str, str]:
         "waits": personwaits.WAITS,
         "follows": mergerules.FACT,
         "base": "p.base",
-        # the decision on the newest state of the row (`agent_hub.merging.conditions.PULL`, `outdated`)
+        "hold": hold,
+        # the decision on the newest state of the row (`agent_hub.merging.conditions.PULL`, `outdated`), while it counts
         "verdict": f"CASE WHEN {decided} AND d.verdict NOT IN ('unknown', 'ended') THEN d.verdict END",
         "codes": f"CASE WHEN {decided} THEN d.blockers END",
         "rules": f"CASE WHEN {decided} THEN d.rules -> 'rules' END",
@@ -477,6 +498,8 @@ def _pull(row: Mapping[str, Any]) -> Pull:
     codes = frozenset(row["codes"] or ()) if decided else frozenset()
     if row["migrations_unread"] and "migrations" in codes:
         codes = codes - {"migrations"} | {"facts"}  # not judged: the hub waits for GitHub's answer
+    if decided and row["hold"] in GATES:
+        codes |= {GATES[row["hold"]]}  # it may be newer than the decision
     merge_known = {row["merge_known"]} if row["merge_known"] and codes & GATED else set()
     rules = row["rules"] if decided and isinstance(row["rules"], list) else []
     return Pull(
@@ -500,7 +523,7 @@ def _pull(row: Mapping[str, Any]) -> Pull:
             if code in codes & CHECK_CODES and (word != "failure" or code not in GATED)
         )
         | merge_known,
-        hub_merges=_hub_merges(row),
+        hub_merges=row["hold"] != NO_EXECUTOR and _hub_merges(row),
         attempt=_attempt(row["attempt"]),
         review2_after=selfmerge.review2_after({mergerules.KEY: row["follows"]}, str(row["base"])),
         late=row["late"],
@@ -561,9 +584,10 @@ def lacks_sent(
         "settling": now - SETTLES,
         "failure": sorted(pulls_derive.FAILURE),
         "gated": sorted(GATED),
+        "stale": list(STALE),
         "kept": [MERGE[1], HUB_MERGE],
         "outside": outside.kept(),
-        **review_source.params(review_columns.records(), now),
+        **review_source.params(review_columns.records()),
     }
 
     def send(places: Mapping[UUID, tuple[datetime, int, str]]) -> Any:

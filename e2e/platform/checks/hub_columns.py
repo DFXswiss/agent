@@ -720,6 +720,7 @@ core_pull: corepulls | id:uuid org_id:uuid repo_id:uuid number:number title:clea
   merge_ready:flag release:flag read_at:time written_by:code delivery_seq:number claimed:flag changed_at:time
   review2_model:word node_id:code responsible_task:uuid changed_files:number changed_files_head:code
   open_blockers:number todos_left:number contained_open_todos:number record_agreed:number record_differed:number
+  decision_hold:json merge_hold:json shown_merge_ready:flag shown_class:code
 core_pull_build_hour: corepulls | hour:time job:code trigger:code mirror:code reason:code missing:code outcome:code
   builds:number requests:number counted:number not_modified:number
 core_pull_change: corepulls | id:uuid org_id:uuid repo_id:uuid number:number at:time kind:code from_value:clear

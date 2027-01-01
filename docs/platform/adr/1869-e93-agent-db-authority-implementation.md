@@ -115,14 +115,24 @@ The open points of part 1 map onto them as follows:
   The hub's merge knows more, for example that the aggregate status of the light checks judged an earlier definition of the checks (`aggregate_earlier`), so a page and the CLI called a pull request ready to merge that the hub held.
 - **The decision.**
   A read answers `merge_ready`, and the class `merge_ready`, only while nothing of the stored decision holds the pull request; otherwise it answers `merge_hold`, the condition that holds it.
-  The one expression is `held_by` of `agent_hub.pulls.review_source`, which every read of a page takes, so lists, filters and counts follow the same rule.
-- **Nothing holds** a pull request when the decision is of exactly this head and this state of the row, lets it merge (`merge`, or `person` without a blocker) and rests on facts at most 600 seconds old.
+  What holds it is stored on the row before a page asks (below), so lists, filters, counts and the task's attention follow the same rule.
+- **Nothing holds** a pull request when the decision is of exactly this head, this state of the row and the hub's present merge policy, lets it merge (`merge`, or `person` without a blocker) and rests on facts at most 600 seconds old.
+  In addition no freeze and no closed gate holds every merge, no newer check of GitHub's merge commit failed or runs, and the hub's executor can merge for the organization.
 - **`merge_hold`** is the entry of the tree of the merge conditions that holds it: its `kind` and what was `found`, the words of the page of the pull request.
   The job `evaluation.decide` stores it with the decision (`rules.hold`), named by the same tree from the decision's first blocker (`agent_hub.mergepolicy.tree.held`).
   Without a decision of this head it says that the commit is not judged yet, with a changed row or older facts that the hub reads it again, and with a failed assessment that it failed.
+  A decision on older facts names no blocker of before either, whatever its verdict.
+- **Where it is stored (#4878).**
+  Four columns of `hub.core_pull` hold it: `decision_hold`, and `merge_hold`, `shown_merge_ready` and `shown_class`, which follow from it and the row (hub migration `20261231145500_core_pull_merge_state`).
+  The trigger `core_pull_merge_state` ends a hold in the statement that changes the row, so no page shows a decision of an earlier head or state.
+  The job `evaluation.hold` (`agent_hub.evaluation.hold`) stores everything no write of the row says: a new decision, the freeze, the gates, the executor, the merge policy, a check of the merge commit and the age of the facts.
+  It begins at once after the events that change its answer, and orders its own pass for the moment facts end; its interval of 5 s is the safety net.
+  Rejected: the hold in `hub.core_pull_shown` for every page, since that table holds only the pull requests of one page and follows the row up to 5 s later.
+  Rejected: columns of the decision, or a write of the row in the decision's transaction, since both let a writer hold the locks of two tables.
 - **A person's merge is no hold:** a `person` without a blocker has every condition met and is still called ready to merge; a blocker only a person can take, such as a protected path, is named.
 - **A repository read only for the overview** has no decision and no merge by the hub, so its `merge_ready` stays that of the row.
-- **Why the stored decision:** a second derivation could disagree with the merge, and the assessment is too much work for a request; the decision is one row by its primary key, asked for only where the row says `merge_ready`.
-  The columns `merge_ready` and `class` of `hub.core_pull` stay the facts of the row: a hold ends with the age of facts and with other rows, so a stored copy of it would be wrong between two writes.
+- **Why the stored decision:** a second derivation could disagree with the merge, and the assessment is too much work for a request; the decision is one row by its primary key.
+  The columns `merge_ready` and `class` of `hub.core_pull` stay the facts of the row.
 - **The page "Pull Requests"** reads stored rows only ([KONZEPT E-101](../KONZEPT.md#e-101)): the job `coordinator.next_steps` stores the hold in `hub.core_pull_shown.merge_hold` (hub migration `20261231000500_core_pull_shown_merge_hold`), and such a pull request is `waiting`.
+- **Evidence:** `tests/platform/hub/evaluation/test_hold.py` (the job and the trigger) and `tests/platform/hub/pulls/routes/test_merge_hold.py` (each condition as every page answers it).
 - **Not covered**, as in section 3: the conditions of one merge request, which only its own page shows.
