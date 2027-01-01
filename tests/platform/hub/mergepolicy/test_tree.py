@@ -1198,6 +1198,7 @@ def test_nothing_the_pull_request_does_not_touch_is_needed_and_still_counts_as_m
     found = answer(source(rules=rules_of(tree.FEATURE, migrations=("pass", "untouched"))))
     entry = path_of(found, "migrations")[-1]
     assert (entry["state"], entry["found"]["code"]) == (tree.NOT_NEEDED, "migrations_untouched")
+    # the migrations, the protected paths, the two entries on rules documents (ADR-4767) and the class
     assert path_of(found, "files")[-1]["found"]["values"] == {"done": 5, "total": 5}
 
 
