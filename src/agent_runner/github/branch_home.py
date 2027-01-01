@@ -14,9 +14,8 @@ the one the pre-check has already; nothing else is read at GitHub for it (E-93).
 
 With the request go the device's facts: whether the task's own operations wrote the branch last, or made the commit to
 push, in a fork or in the repository, and the event of that write (`_place`; the newest counts on whichever device of a
-moved session it ran, and one that cannot be read refuses the operation visibly where the hub names an account,
-`UNPLACED`), whether the acting identity was chosen (`identity.Resolved.chosen`), the login of the acting
-account, and the record the task opened a pull request with here (`records.pull_opener`), which counts until the hub
+moved session it ran, and one that cannot be read is a fact of its own, `MISSING`), whether the acting identity was
+chosen (`identity.Resolved.chosen`) and whether the operation itself named it, the login of the acting account, and the record the task opened a pull request with here (`records.pull_opener`), which counts until the hub
 keeps that pull request.
 
 An answer with a writer raises `identity.WriterNeeded` with exactly that record: the pre-check runs once more with it,
@@ -26,7 +25,7 @@ that the acting account goes on as before.
 Everything else is no decision, and without one nothing is written and nothing goes to a fork: the operation fails
 visibly (`upstream_error`) and says what is missing and what helps. So it is with a hub that does not know where the
 branch is (`unknown`) or which App reaches the repository (`unread`, and an account named without `installed` true,
-`_writer`), one that does not know the session (`session`), one of before this route (`404`) and one that cannot answer
+`_writer`), one that says the missing history decides (`history`), one that does not know the session (`session`), one of before this route (`404`) and one that cannot answer
 now.
 """
 
@@ -55,7 +54,12 @@ CHANGE_TYPES = frozenset({UPDATE_TYPE, ISSUE_TYPE})
 """The types that change a pull request that exists (`changes_here`)."""
 FORK, HERE, WROTE = "fork", "here", "wrote"
 """The facts where the task's own operations wrote a branch, and by which event (`_place`)."""
-GOES_ON = frozenset({"fork", "chosen", "author", "no_writer"})
+MISSING = "missing"
+"""The fact that `_place` could not be read: the hub decides what that means, never this module (E-76)."""
+CHOSEN = "chosen"
+"""The reason with which a chosen account opens the pull request of a branch of the repository itself: no fork is looked
+for (`precheck.repo_access`, E-93)."""
+GOES_ON = frozenset({"fork", CHOSEN, "author", "no_writer"})
 """The reasons of an answer without a writer with which the acting account goes on (`device_writer.REASONS`)."""
 RECORD_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 BOT_RE = re.compile(r"[A-Za-z0-9-]{1,100}\[bot\]")
@@ -79,15 +83,13 @@ UNREAD = (
     " account to go on with in the parameter github_identity: an App that writes the repository, or the account whose"
     " fork is meant."
 )
-UNDECIDED = {"session": NO_SESSION, "unknown": UNKNOWN, "unread": UNREAD}
-"""The reasons with which the hub decided nothing, each with the text of the refusal."""
 UNPLACED = (
     "The platform could not read where the task wrote this branch on another device, the repository or a fork; nothing"
-    " was written. Try again, or name the account that writes the repository with the parameter github_identity"
-    " ({identity}) when the branch belongs there."
+    " was written. Try again, or name the account to go on with in the parameter github_identity: an App that writes"
+    " the repository for a branch there, the account of the fork for a branch in its fork."
 )
-"""`writes_here`: an account writes the repository, and a result of another device that names the branch's place is
-missing. Without such an account the place changes nothing, so nothing is refused."""
+UNDECIDED = {"session": NO_SESSION, "unknown": UNKNOWN, "unread": UNREAD, "history": UNPLACED}
+"""The reasons with which the hub decided nothing, each with the text of the refusal."""
 
 
 async def writes_here(
@@ -98,28 +100,26 @@ async def writes_here(
     *,
     branch: str | None = None,
     commit: str | None = None,
-) -> None:
+) -> str | None:
     """`identity.WriterNeeded` when the acting identity may only read `repo` and the hub names the account that writes
     it (module docstring). `branch`: the branch the operation goes on with, None for a new one; `commit`: the commit a
-    push moves it to."""
+    push moves it to. Else the reason of `GOES_ON` with which the acting account goes on, None when the hub was not
+    asked because the account writes the repository itself."""
     if fork.app_writes_itself(client) or fork.may_push(answer):
-        return
-    facts, unread = {"act": "pull" if request.operation.type == PULL_TYPE else "branch"}, False
+        return None
+    facts = {"act": "pull" if request.operation.type == PULL_TYPE else "branch"}
     if branch is not None:
         facts["branch"] = branch
         try:
-            place = await _place(request, repo, branch, commit)
+            facts.update(await _place(request, repo, branch, commit))
         except results.Unread:
-            unread = True
-        else:
-            facts.update(place)
+            facts[MISSING] = "1"
         if client.login is not None and LOGIN_RE.fullmatch(client.login):
             facts["login"] = client.login
-    writer = await _named(request, repo, facts)
-    if writer is not None and unread:
-        raise CheckFailed("upstream_error", message=UNPLACED.format(identity=writer.identity))
-    if writer is not None:
-        raise identity.WriterNeeded(fork.read_only(client, repo, "branch_here", rights=fork.rights(answer)), writer)
+    decided = await _decided(request, repo, facts)
+    if isinstance(decided, str):
+        return decided
+    raise identity.WriterNeeded(fork.read_only(client, repo, "branch_here", rights=fork.rights(answer)), decided)
 
 
 async def changes_here(request: PrecheckRequest, client: GitHubClient, repo: str, answer: dict[str, Any]) -> None:
@@ -133,8 +133,8 @@ async def changes_here(request: PrecheckRequest, client: GitHubClient, repo: str
         opened = await records.pull_opener(conn, request.session.task_id, repo, int(number))
     if opened is not None:
         facts["opened"] = opened
-    writer = await _named(request, repo, facts)
-    if writer is not None:
+    writer = await _decided(request, repo, facts)
+    if isinstance(writer, identity.Writer):
         values = {"rights": fork.rights(answer), "author": writer.login, "number": number}
         raise identity.WriterNeeded(fork.read_only(client, repo, "author_here", **values), writer)
 
@@ -168,12 +168,14 @@ async def _place(request: PrecheckRequest, repo: str, branch: str, commit: str |
     return {} if found is None else {FORK if found[0] else HERE: "1", WROTE: found[1]}
 
 
-async def _named(request: PrecheckRequest, repo: str, facts: Mapping[str, str]) -> identity.Writer | None:
-    """The account the hub names for `facts`, None where it decided that the acting account goes on; without a decision
-    of the hub the operation is refused (module docstring)."""
+async def _decided(request: PrecheckRequest, repo: str, facts: Mapping[str, str]) -> identity.Writer | str:
+    """The account the hub names for `facts`, or its reason where it decided that the acting account goes on
+    (`GOES_ON`); without a decision of the hub the operation is refused (module docstring)."""
     query = {"session": str(request.session.id), **facts}
     if identity.current().chosen:
         query["chosen"] = "1"
+        if request.params.get("github_identity") is not None:
+            query["named"] = "1"
     owner, _, name = repo.partition("/")
     target = TARGET.format(owner=quote(owner), name=quote(name), query=urlencode(query))
     try:
@@ -189,7 +191,7 @@ async def _named(request: PrecheckRequest, repo: str, facts: Mapping[str, str]) 
     if found is None and reason in UNDECIDED:
         raise CheckFailed("upstream_error", message=UNDECIDED[reason])
     if found is None and reason in GOES_ON:
-        return None
+        return str(reason)
     return _writer(found)
 
 

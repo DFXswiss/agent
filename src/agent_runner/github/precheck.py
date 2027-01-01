@@ -32,7 +32,7 @@ identity's token:
   `may_label` from the answer's `permissions` (`labeller.may_label_of`): whether the identity may label, so the
   executor knows without a read of its own whether the company App writes the label (`labeller.labeller`).
   `github.create_pull_request` opens a pull request from that fork when the identity may only read the repository
-  and its fork holds the head (`fork.pull_route`). Before either way through a fork the repository itself is taken
+  and its fork holds the head (`fork.pull_route`), unless the hub knows the head in the repository itself. Before either way through a fork the repository itself is taken
   while the hub names an account that writes it (`branch_home.writes_here`, HOT-33 addendum of 2026-12-31), and the
   changes of a pull request that account opened are made with it (`branch_home.changes_here`).
 
@@ -131,8 +131,9 @@ async def repo_access(request: PrecheckRequest) -> PrecheckResult:
                 routed = await fork.route(client, repo, found)
             elif request.operation.type == PULL_TYPE:
                 head = str(request.params["head"])
-                await branch_home.writes_here(request, client, repo, found, branch=head)
-                routed = await fork.pull_route(client, repo, found, head)
+                decided = await branch_home.writes_here(request, client, repo, found, branch=head)
+                if decided != branch_home.CHOSEN:  # the hub knows the head in the repository: no fork is looked for
+                    routed = await fork.pull_route(client, repo, found, head)
             elif request.operation.type in branch_home.CHANGE_TYPES:
                 await branch_home.changes_here(request, client, repo, found)
             if routed is not None:

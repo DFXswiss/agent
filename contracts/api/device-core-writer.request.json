@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-core-writer.request.json",
   "title": "GET /v1/device/core-writer/{owner}/{name} request",
-  "description": "query parameters: session, the device's session whose operation writes; act, what it writes: branch (a commit or a push to branch, or a new branch when branch is absent), pull (a new pull request with the head branch, required) or change (title, text, draft or state of the pull request number, required); branch has at most 255 characters, whatever their bytes in UTF-8. The rest are facts of the device: fork=1, the task's own operations wrote the branch last, or made the commit to push, in a fork; here=1, the same in the repository itself; wrote, with one of them, the ID of the operation.result event of that write, whose time (UUIDv7) the hub compares with a deletion of the branch, absent for a commit to push; chosen=1, the acting identity was chosen for the operation, its session, its task or by a default; login, the acting GitHub account; opened, the record the task's own operation on the device opened the pull request with",
+  "description": "query parameters: session, the device's session whose operation writes; act, what it writes: branch (a commit or a push to branch, or a new branch when branch is absent), pull (a new pull request with the head branch, required) or change (title, text, draft or state of the pull request number, required); branch has at most 255 characters, whatever their bytes in UTF-8. The rest are facts of the device: fork=1, the task's own operations wrote the branch last, or made the commit to push, in a fork; here=1, the same in the repository itself; wrote, with one of them, the ID of the operation.result event of that write, whose time (UUIDv7) the hub compares with a deletion of the branch, absent for a commit to push; missing=1, in place of these three, what the task wrote on another device could not be read; chosen=1, the acting identity was chosen for the operation, its session, its task or by a default; named=1, with chosen, the operation itself named it, which places a branch nothing else places in the fork of that account; login, the acting GitHub account; opened, the record the task's own operation on the device opened the pull request with",
   "type": "object",
   "properties": {
     "session": {
@@ -36,7 +36,15 @@
     "wrote": {
       "$ref": "../common.json#/$defs/uuid"
     },
+    "missing": {
+      "type": "string",
+      "const": "1"
+    },
     "chosen": {
+      "type": "string",
+      "const": "1"
+    },
+    "named": {
       "type": "string",
       "const": "1"
     },
@@ -65,7 +73,9 @@
         "fork": {},
         "here": {},
         "wrote": {},
+        "missing": {},
         "chosen": {},
+        "named": {},
         "login": {},
         "opened": {}
       },
@@ -86,7 +96,9 @@
         "fork": {},
         "here": {},
         "wrote": {},
+        "missing": {},
         "chosen": {},
+        "named": {},
         "login": {},
         "opened": {}
       },
@@ -108,7 +120,9 @@
         "fork": {},
         "here": {},
         "wrote": {},
+        "missing": {},
         "chosen": {},
+        "named": {},
         "login": {},
         "opened": {}
       },
