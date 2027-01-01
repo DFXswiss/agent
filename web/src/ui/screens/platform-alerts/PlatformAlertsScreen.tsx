@@ -146,7 +146,11 @@ export function PlatformAlertsScreen() {
       // the hub's order
       { id: 'urgent', label: t('platform-alerts.sort.urgent'), compare: asGiven },
       { id: 'since', label: t('platform-alerts.sort.since'), compare: (a, b) => b.alert.since - a.alert.since },
-      { id: 'name', label: t('calm.list.sort.name'), compare: byText((item: Judged) => ruleName(t, item.alert), locale) },
+      {
+        id: 'name',
+        label: t('calm.list.sort.name'),
+        compare: byText((item: Judged) => ruleName(t, item.alert), locale),
+      },
     ],
     [t, locale],
   );
