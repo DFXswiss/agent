@@ -95,6 +95,8 @@ The event is GitHub's `repository` delivery with the action `archived` or `unarc
   The turn of the row does not tell this, since the rows of the repository before are set back to the turn 0 of a row no delivery wrote.
   A reconciliation that still waits for pull requests keeps the ID its list named (`Waiting.github_id` in `src/agent_hub/pulls/covered/reader.py`): where the row keeps another one at the start of a pass it is dropped, and its last read never completes the repository that has the name now (`RECONCILED`).
   That repository stays due and without a complete reconciliation, as the writer of the new ID left it, and the next pass asks for its list.
+  Within a pass the same holds for a read that fails: the word of the list is stored only where the list's ID is the one the read was claimed with (`_read` in `src/agent_hub/pulls/covered/reader.py`).
+  A refusal of the repository is written only where the row still keeps the ID the refused read asked, so the repository that took the name while GitHub answered is not shown as refused (`write_refused`).
 - Every transaction that writes the row of a repository and rows of its pull requests takes the repository's row first.
   The reader holds it before it looks at a pull request (`hold` in `src/agent_hub/pulls/covered/store.py`), with the lock an update takes, which waits for no insert of a pull request.
   The job `pulls.covered_repos` writes the rows of the repositories before it ends the pull requests of a name another repository took (`settle`), and the job `pulls.covered_created` retires a repository in a transaction of its own.

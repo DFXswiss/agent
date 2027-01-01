@@ -863,6 +863,78 @@ def test_a_due_read_of_the_repository_that_had_the_name_stores_nothing(
     assert dict(scene.world.countable())[NAME]
 
 
+def test_a_list_of_the_repository_before_opens_nothing_under_the_one_the_failed_read_was_claimed_for(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4914 (to-do 01a2d03b-ae3f-7133-b39d-61f4422e5a0c): a reconciliation waited for a pull request, and
+    the job wrote another GitHub ID for the name after the pass had looked at what waits and before the read was
+    claimed. The claim then kept the ID of the repository that has the name now, the read failed, and the word of the
+    list, which was of the repository before, was stored under that claim. The list's ID is compared with the claim's
+    before its node and its mark are used. Red before: the pull request of the repository before was open in the one
+    that has the name now."""
+    scene.run()
+    monkeypatch.setattr(reader, "NEW_MAX", 0)
+    scene.github.repos[NAME].pulls[12] = ready(12)
+    scene.run(300)
+    world, claims = scene.world, store.claim
+    assert scene.reader.waiting[world.repo(NAME).id].github_id == 71
+
+    claimed: list[int | None] = []
+
+    def after_the_look(connection: Any, repo: store.Repo, number: int, now: Any) -> store.Claim:
+        if number != 12:
+            return claims(connection, repo, number, now)
+        monkeypatch.setattr(store, "claim", claims)
+        taken(scene)  # the pass read the row and kept the reconciliation before this
+        scene.github.repos[NAME].pulls = {}
+        claim = claims(connection, repo, number, now)
+        claimed.append(claim.github_id)
+        return claim
+
+    monkeypatch.setattr(store, "claim", after_the_look)
+    monkeypatch.setattr(reader, "NEW_MAX", 30)
+    broken_reads(scene, 12)
+    scene.run()
+    assert claimed == [75]  # the failed read was claimed for the repository that has the name now
+    assert world.one("SELECT count(*) FROM hub.covered_pull WHERE number = 12") == (0,)
+    assert scene.reader.claims == {}
+    # the next pass drops the reconciliation of the repository before and asks for the list of the one with the name
+    scene.run(5)
+    assert scene.reader.waiting == {}
+    assert world.one("SELECT count(*) FROM hub.covered_pull WHERE state = 'open' AND number IN (11, 12)") == (0,)
+
+
+def test_a_refusal_of_the_repository_before_refuses_not_the_one_that_has_the_name(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4914 (to-do 01a2d03b-ae3f-7218-bdfe-5aa89b333006): GitHub refused the repository a full read was
+    claimed for, and while it answered the job learned that another repository has the name. The refusal was written
+    on the row all the same, and the repository that has the name now was shown as not readable for half an hour. The
+    refusal is written only where the row still keeps the ID the read asked. Red before: `forbidden`."""
+    scene.run()
+    scene.world.clock.advance(60)
+    asks = scene.reader._pull
+
+    async def refused(_asked: store.Repo, _number: int) -> Any:
+        monkeypatch.setattr(scene.reader, "_pull", asks)
+        taken(scene)  # while GitHub answers
+        raise reader.Refused("forbidden")
+
+    monkeypatch.setattr(scene.reader, "_pull", refused)
+    store.mark(scene.world.writer, scene.world.repo(NAME), [11], scene.world.clock())
+    scene.run(60)
+    assert scene.failure() == ("covered", None, None)
+    assert scene.reader.claims == {}
+    # a refusal of the repository the read asked is written as ever
+    present = scene.world.repo(NAME)
+    assert present.github_id == 75
+    with scene.world.writer.transaction():
+        now = scene.world.clock()
+        assert not store.write_refused(scene.world.writer, present, "forbidden", now, github_id=71)
+        assert store.write_refused(scene.world.writer, present, "forbidden", now, github_id=75)
+    assert scene.failure() == ("forbidden", "forbidden", None)
+
+
 def test_no_answer_of_the_repository_before_is_stored_whatever_it_says(scene: Scene) -> None:
     """The same for the two other answers of a read: GitHub has no such pull request (`store.write_gone`), and the read
     failed and the list's word is stored instead (`store.write_unread`), with the claim of the read or, for a read
