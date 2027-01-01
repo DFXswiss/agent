@@ -31,7 +31,7 @@ from uuid import UUID
 
 from agent_hub.attention import store as attention
 from agent_hub.audit.agents import session_actor
-from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
+from agent_hub.audit.chain import AuditRow, append_audit, hold, wait_audit_lock
 from agent_hub.device import decisions
 from agent_hub.errors import HubError
 from agent_hub.http.readlog import read_key
@@ -98,6 +98,21 @@ def _mark_ping(item: ItemContext, body: AuditBody, session: UUID | None) -> None
     raise HubError("not_found")
 
 
+def _append(item: ItemContext, row: AuditRow) -> None:
+    """Append the row of the item, or keep it for one append with the rows of the part's other items
+    (`agent_hub.audit.chain.hold`, `agent_hub.outbox.process`, rule 3c): appended alone each costs the lock statement, a
+    read of the chain's head and an insert while the part holds the lock the pushes of all devices wait for (ADR-1191).
+    A row is kept only in a part without savepoints (`PushContext.bare`) that surely holds the audit lock
+    (`PushContext.audited`): the append at the end then waits for nothing, so it never waits behind a shared row
+    (rule 2c). The first row of a part that does not hold the lock yet is appended here, as before, and takes it."""
+    if item.push.bare and item.push.audited:
+        hold(item.connection, row)
+        return
+    append_audit(item.connection, row)
+    if item.push.bare:  # no savepoint whose rollback could give the lock back
+        item.push.audited = True
+
+
 def handle(item: ItemContext, body: AuditBody) -> None:
     """Write the audit row (and mark a delivered ping)."""
     org, wg, task, session = _scope(item, body)
@@ -122,7 +137,7 @@ def handle(item: ItemContext, body: AuditBody) -> None:
     )
     log = item.push.read_log
     if log is None or not body.action.startswith(READ_PREFIX):
-        append_audit(item.connection, row)
+        _append(item, row)
         former = decisions.carried_value(body.detail) if body.action == RUNNER_ALERT else None
         if former is not None:
             # one primary-key insert; the job `device.decision_carry` writes the override (ADR-1191 section 4)
