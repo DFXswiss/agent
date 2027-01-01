@@ -22,8 +22,8 @@ person holds the screens it asked for itself for its user (ADR-106 section 3b), 
 of another agent. One agent is no stranger to its person's screen: the agent to which the person gave full access takes
 the pass and joins the screen its person opened, as itself, decided in the transaction that admits it, audited
 `agent.proof` and told to the person (`agent_hub.agents.ownact`, ADR-5429). The client end ends with its key: a
-revoked agent or an ended session keeps no open screen (`relay.Tunnels.close_keys`). An agent paired to a platform session gets no screen (`require_computer`). The work
-happens in `agent_hub.vnc.relay`.
+revoked agent or an ended session keeps no open screen (`relay.Tunnels.close_keys`). An agent paired to a platform
+session gets no screen (`require_computer`). The work happens in `agent_hub.vnc.relay`.
 """
 
 from __future__ import annotations
