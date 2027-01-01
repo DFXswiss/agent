@@ -1,6 +1,6 @@
 """MIG-01 for migration 20270101073000_core_branch_stored_figures (KONZEPT E-101): it applies on the previous schema
 with data and gives every stored red phase, cause and repository the figure a request worked out before. With the
-migration 20270101030500_core_branch_lock_order before it, the run waits for no request that waits for it."""
+migration 20270101030300_core_branch_notice_lock_order before it, the run waits for no request that waits for it."""
 
 from __future__ import annotations
 
@@ -24,20 +24,33 @@ NAME = "core_branch_stored_figures"
 NEWEST = "20270101161500_session_unsettled"
 """The newest migration of the release before the one that brings `NAME`."""
 PENDING = (
+    "20270101030300_core_branch_notice_lock_order",
     "20270101030500_core_branch_lock_order",
     "20270101030518_auto_merge_files_unread",
     f"20270101073000_{NAME}",
     "20270101115900_merge_constraints_kept_rows_first",
     "20270101124500_ci_check_base",
     "20270101140428_community_reader",
+    "20270101153500_core_branch_notice_free",
     "20270101164500_step_wake_asleep",
     "20270101170400_merge_constraints_repair_waits",
     "20270101170500_merge_constraints_kept_follow_selected",
     "20270101171500_ci_head_basis",
     "20270101172000_core_repo_worked",
     "20270101172500_alert_period_end",
+    "20270101180000_device_ping_turn",
+    "20270101183500_pull_record_pull_no_checks",
+    "20270101185500_ci_placement_task",
 )
-"""The migrations of `develop` that release does not have; one transaction runs them in this order."""
+"""The migrations of `develop` that release does not have; one transaction runs them in this order. Those that run
+outside a transaction come after it has ended."""
+FIRST = {
+    "row_history": "LOCK TABLE hub.row_history IN ROW EXCLUSIVE MODE",
+    "core_branch_notice": "UPDATE hub.core_branch_notice SET attempts = attempts + 1 WHERE state = 'open'",
+    "ci_placement": "UPDATE hub.ci_placement SET priority = priority WHERE state = 'requested'",
+    "pull_record_pull": "UPDATE hub.pull_record_pull SET state = state WHERE state = 'open'",
+}
+"""How a running hub holds these tables: it writes them. Any other one it only reads."""
 MODES = (
     "AccessShareLock",
     "RowShareLock",
@@ -111,6 +124,9 @@ def _released(hub_db: HubDatabase, tmp_path: Path) -> None:
         ("ci_head", "core_repo"),
         ("core_repo", "auto_merge_state"),
         ("row_history", "core_repo"),
+        ("core_branch_notice", "core_branch_red"),
+        ("ci_placement", "ci_check"),
+        ("pull_record_pull", "core_repo"),
     ],
     ids=" then ".join,
 )
@@ -120,9 +136,10 @@ def test_the_pending_migrations_end_in_no_deadlock_with_a_running_hub(
     """A hub of the release before takes the tables in any order while the pending migrations run on its schema. Red
     before for every order but the second: the transaction of the migrations held the later table and waited for the
     earlier one, which that hub held. `row_history` is held as every write of a table with a history holds it, for
-    example the one of a new assignee of a pull request."""
+    example the one of a new assignee of a pull request; `core_branch_notice` as the claim of a notice holds it, which
+    then reads the red phase, and `ci_placement` as the end of a check does."""
     _released(hub_db, tmp_path)
-    first = "LOCK TABLE hub.{} IN ROW EXCLUSIVE MODE" if tables[0] == "row_history" else "SELECT count(*) FROM hub.{}"
+    first = FIRST.get(tables[0], f"SELECT count(*) FROM hub.{tables[0]}")
     waiting = (
         "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
         " AND (wait_event = 'PgSleep' OR cardinality(pg_catalog.pg_blocking_pids(pid)) > 0)"
@@ -133,7 +150,7 @@ def test_the_pending_migrations_end_in_no_deadlock_with_a_running_hub(
         ThreadPoolExecutor(max_workers=1) as threads,
     ):
         with reader.transaction():
-            reader.execute(first.format(tables[0]))
+            reader.execute(first)
             running = threads.submit(run_migrate, hub_db.migrate_env())
             end = time.monotonic() + 30
             while admin.execute(waiting).fetchone() == (0,):
