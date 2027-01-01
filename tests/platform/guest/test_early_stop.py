@@ -3,8 +3,8 @@
 
 The rule travels as JSON, so every case runs on the rule after a JSON round trip. The control process names an early
 stop in the `session.state idle` record only by the rule's version and the kind (`early_stop {rule, cause}`), never by
-the text; only for a main session whose last instruction of a person did not ask merely for an answer. Red on the old state: the guest
-read no turn end for an early stop and nothing continued such a session.
+the text; only for a main session whose last instruction of a person did not ask merely for an answer. Red on the old
+state: the guest read no turn end for an early stop and nothing continued such a session.
 """
 
 from __future__ import annotations
