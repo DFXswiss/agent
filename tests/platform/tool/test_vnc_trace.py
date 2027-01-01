@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from agent_platform import vnctrace
 from agent_platform.errors import PlatformError
 from agent_platform.vnctrace import SCREEN, VIEWER, Trace, create
 
@@ -230,23 +231,23 @@ def test_an_earlier_file_is_replaced_by_a_new_one_of_its_user_alone(tmp_path: Pa
 
 
 @pytest.mark.parametrize("closes", [True, False])
-@pytest.mark.parametrize("older", [["trace"], []])
+@pytest.mark.parametrize(("older", "fails"), [(["trace"], "replace"), (["trace"], "fchmod"), ([], "fchmod")])
 def test_a_file_that_cannot_be_put_in_place_leaves_everything_as_it_was(
-    older: list[str], closes: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    older: list[str], fails: str, closes: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Also when closing the new file fails too, its temporary name goes."""
+    """Also when closing the new file fails too, its name goes."""
     path = tmp_path / "trace"
     for name in older:
         (tmp_path / name).write_text("older", encoding="utf-8")
     made: list[int] = []
-    mkstemp, close = tempfile.mkstemp, os.close
+    close = os.close
 
-    def noted(**options: Any) -> tuple[int, str]:
-        descriptor, name = mkstemp(**options)
+    def mode_set(descriptor: int, mode: int) -> None:
         made.append(descriptor)
-        return descriptor, name
+        if fails == "fchmod":
+            raise PermissionError("no modes here")
 
-    def refused_by_the_system(source: str, target: str) -> None:
+    def not_replaced(source: str, target: str) -> None:
         raise PermissionError("another user's file")
 
     def closed(descriptor: int) -> None:
@@ -255,9 +256,8 @@ def test_a_file_that_cannot_be_put_in_place_leaves_everything_as_it_was(
             raise OSError("a late write error")
 
     with monkeypatch.context() as patched:
-        patched.setattr(tempfile, "mkstemp", noted)
-        patched.setattr(os, "replace", refused_by_the_system)
-        patched.setattr(os, "link", refused_by_the_system)
+        patched.setattr(os, "fchmod", mode_set)
+        patched.setattr(os, "replace", not_replaced)
         patched.setattr(os, "close", closed)
         with pytest.raises(PlatformError) as refused:
             create(str(path))
@@ -266,6 +266,61 @@ def test_a_file_that_cannot_be_put_in_place_leaves_everything_as_it_was(
     assert [(tmp_path / name).read_text(encoding="utf-8") for name in older] == ["older"] * len(older)
     with pytest.raises(OSError, match="Bad file descriptor"):
         os.fstat(made[0])
+
+
+@pytest.mark.parametrize("older", [True, False])
+def test_a_system_that_removes_no_name_leaves_no_second_one(
+    older: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "trace"
+    if older:
+        path.write_text("older", encoding="utf-8")
+
+    def kept(name: str) -> None:
+        raise PermissionError(name)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "unlink", kept)
+        os.close(create(str(path)))
+    assert os.listdir(tmp_path) == ["trace"]
+    assert path.stat().st_nlink == 1
+
+
+def test_a_refused_file_whose_name_stays_is_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "trace"
+    made: list[int] = []
+
+    def mode_set(descriptor: int, mode: int) -> None:
+        made.append(descriptor)
+        raise PermissionError("no modes here")
+
+    def kept(name: str) -> None:
+        raise PermissionError(name)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "fchmod", mode_set)
+        patched.setattr(os, "unlink", kept)
+        with pytest.raises(PlatformError) as refused:
+            create(str(path))
+    assert refused.value.fields == {"reason": "output_unwritable", "file": str(path)}
+    assert path.read_bytes() == b""
+    with pytest.raises(OSError, match="Bad file descriptor"):
+        os.fstat(made[0])
+
+
+def test_a_refused_file_takes_no_other_programs_file_along(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another program replaced the new file before its mode could not be set."""
+    path, other = tmp_path / "trace", tmp_path / "other"
+    other.write_text("another's", encoding="utf-8")
+
+    def replaced(descriptor: int, mode: int) -> None:
+        other.replace(path)
+        raise PermissionError("no modes here")
+
+    monkeypatch.setattr(os, "fchmod", replaced)
+    with pytest.raises(PlatformError):
+        create(str(path))
+    assert path.read_text(encoding="utf-8") == "another's"
 
 
 @pytest.fixture
@@ -304,18 +359,19 @@ def test_what_appears_at_a_free_name_meanwhile_stays(
 ) -> None:
     """Another program takes the name after the look at it and before the trace's file is put there."""
     path = tmp_path / "trace"
-    mkstemp = tempfile.mkstemp
+    look = vnctrace._replaceable
 
-    def meanwhile(**options: Any) -> tuple[int, str]:
+    def meanwhile(name: str) -> bool:
+        earlier = look(name)
         if appears == "link":
             path.symlink_to("elsewhere")
         elif appears == "pipe":
             os.mkfifo(path)
         else:
             path.write_text("another's", encoding="utf-8")
-        return mkstemp(**options)
+        return earlier
 
-    monkeypatch.setattr(tempfile, "mkstemp", meanwhile)
+    monkeypatch.setattr(vnctrace, "_replaceable", meanwhile)
     with pytest.raises(PlatformError) as refused:
         create(str(path))
     assert refused.value.fields["reason"] == "output_unwritable"
