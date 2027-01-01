@@ -83,8 +83,9 @@ from tests.platform.hub.models.conftest import (
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access_candidate_rows_timing import ROOM
 from tests.platform.hub.models.test_pinned import _desk
-from tests.platform.hub.models.test_program_choice import FIRST, PROGRAM, SECOND, _captured, _combination, _new, ready
+from tests.platform.hub.models.test_program_choice import FIRST, PROGRAM, SECOND, _combination, _new, ready
 from tests.platform.hub.models.test_review_child_org import _no_relay
+from tests.platform.hub.operations import test_task_capture
 from tests.platform.hub.operations.test_task_todos import _repo
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.quiet import quiet
@@ -438,14 +439,20 @@ def test_the_task_program_reads_and_writes_at_volume(  # noqa: PLR0915 - one sce
         subject,
     )
 
-    def timelines() -> None:
+    def first_page(index: int) -> Any:
+        """The timeline's first page; the scene's very first request of it is a measured one and is checked here, so
+        its figure and its statements count among the first three."""
         answer = writer.browser.get(timeline, **NO_CONTRACT)
-        assert answer.status_code == 200, answer.text[:300]
-        body = answer.json()
-        say(f"FIGURE timeline answer: total {body['total']}, rows {len(body['rows'])}, summary {body['summary']}")
-        assert body["total"] == EPICS
-        assert body["summary"]["late_links"] == late, (body["summary"], late)
-        _measure(keys, "GET timeline (the first page)", read(timeline))
+        if index == 0:
+            assert answer.status_code == 200, answer.text[:300]
+            body = answer.json()
+            say(f"FIGURE timeline answer: total {body['total']}, rows {len(body['rows'])}, summary {body['summary']}")
+            assert body["total"] == EPICS
+            assert body["summary"]["late_links"] == late, (body["summary"], late)
+        return answer
+
+    def timelines() -> None:
+        _measure(keys, "GET timeline (the first page)", first_page)
         _measure(keys, "GET timeline (100 rows, the widest window)", read(timeline, limit="100", **WIDEST))
         _measure(keys, "GET timeline (the children of an epic)", read(timeline, parent=epic))
 
@@ -514,13 +521,24 @@ def test_the_task_program_reads_and_writes_at_volume(  # noqa: PLR0915 - one sce
     block("POST /v1/tasks", creations)
 
     def captures() -> None:
-        _repo(keys.bill.meter.ops)
+        ops_ = keys.bill.meter.ops
+        _repo(ops_)
         online()
+        captured: list[str] = []
 
         def send(_index: int) -> None:
-            _captured(keys)
+            """One capture, as `test_program_choice._captured` sends it; the hub answers 200 for a refusal too, so the
+            answer has to say that it accepted the capture and made this task."""
+            _asking, session = ops_.session()
+            keys.hub.clock.advance(1)  # after every reading and placement before it
+            _body, task, answer = test_task_capture._capture(ops_, session, f"hub/{new_id()}")
+            assert answer == test_task_capture._accepted(test_task_capture._task(task)), answer
+            captured.append(task)
 
         _measure(keys, "task.capture by a session", send, 10)
+        program = f" AND {PROGRAM_COLUMN} IS NOT NULL" if stored else ""
+        kept = keys.rows(f"SELECT count(*) FROM hub.task WHERE id = ANY(%s::uuid[]){program}", captured)
+        assert kept == [(len(captured),)], (kept, len(captured))  # every capture left its task, with its program
 
     block("task.capture", captures)
 
@@ -559,10 +577,16 @@ def test_the_task_program_reads_and_writes_at_volume(  # noqa: PLR0915 - one sce
             owner.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", (keys.org, keys.device.id))
         client = fleet.client(keys.device)
         listed = f"/v1/device/workgroups/{desk_.wg}/tasks"
-        answer = client.get(listed, **NO_CONTRACT)
-        assert answer.status_code == 200, answer.text[:300]
-        say(f"FIGURE device list answer: rows {len(answer.json().get('tasks', []))}")
-        _measure(keys, "GET /v1/device/workgroups/{wg}/tasks", lambda _i: client.get(listed, **NO_CONTRACT))
+
+        def first_list(index: int) -> Any:
+            """The device's list; its very first request is a measured one and is checked here (`first_page`)."""
+            answer = client.get(listed, **NO_CONTRACT)
+            if index == 0:
+                assert answer.status_code == 200, answer.text[:300]
+                say(f"FIGURE device list answer: rows {len(answer.json().get('tasks', []))}")
+            return answer
+
+        _measure(keys, "GET /v1/device/workgroups/{wg}/tasks", first_list)
         _measure(
             keys,
             "GET /v1/device/workgroups/{wg}/tasks (200 rows)",
