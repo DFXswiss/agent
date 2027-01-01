@@ -18,7 +18,7 @@ import random
 import re
 import uuid
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import partial
@@ -43,7 +43,7 @@ from tests.platform.hub.outbox.support import item
 from tests.platform.hub.seeding import seeding
 from tests.platform.trial import jobtext
 from tests.platform.trial.clock import START
-from tests.platform.trial.driver import Driver
+from tests.platform.trial.driver import JOB, Driver
 from tests.platform.trial.github import DEFAULT, LOST_RUNNER, REPO, GitHub, Pull, Repo, Run
 from tests.platform.trial.process import HubProcess
 
@@ -118,16 +118,32 @@ TRIES = 5
 """How often a reviewer gives a record again, and a device reports a delivery again: longer than the hub waits for its
 own read of a head, three minutes, and than any lock of it may be held."""
 KEPT = "SELECT task_id::text, driver_state FROM hub.task_mode WHERE mode = 'coordinator'"
+KEPT_OF = f"{KEPT} AND task_id = ANY(%s::uuid[])"
+MARKS = "SELECT task_id::text, xmin::text FROM hub.task_mode WHERE mode = 'coordinator'"
+"""Each task with the transaction that wrote what the hub keeps of it, so only what changed is read again
+(`Crew._kept`)."""
+QUIET = frozenset({"sample", "heartbeat", "webhook", "wake"})
+"""The events after which nothing a pull request waits for can be another; `sample` looks itself."""
+JUST_AFTER = 0.001
+"""The seconds after a moment at which what holds until then is over (`Crew.look_at`)."""
+NAMED = re.compile(r"#(\d+)(?=\D)")
+"""The pull requests an error names; a number a cut ended in is none."""
 FOLLOWED = (
     "SELECT s.state, s.id <> (SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id AND n.depth = 0"
     " ORDER BY n.created_at DESC, n.id DESC LIMIT 1) FROM hub.session s WHERE s.id = %s"
 )
 """The hub's state of a main session, and whether its task has a newer one."""
 MOVED = (
-    "SELECT s.state_reason, EXISTS (SELECT 1 FROM hub.session n WHERE n.failover_of = s.id AND n.depth = 0)"
-    " FROM hub.session s WHERE s.id = %s"
+    "SELECT s.state, s.state_reason, EXISTS (SELECT 1 FROM hub.session f WHERE f.failover_of = s.id"
+    " AND f.task_id = s.task_id AND f.depth = 0), n.id::text, n.device_id::text, n.state"
+    " FROM hub.session s LEFT JOIN LATERAL (SELECT o.id, o.device_id, o.state FROM hub.session o"
+    " WHERE o.task_id = s.task_id AND o.depth = 0 AND (o.created_at, o.id) > (s.created_at, s.id)"
+    " ORDER BY o.created_at DESC, o.id DESC LIMIT 1) n ON true WHERE s.id = %s"
 )
-"""Why the hub ended a session, and whether another main session goes on for it."""
+"""The hub's state of a main session and why it ended it, whether another one of the same task goes on for it, and the
+newest main session the task got after it: its ID, its device and its state."""
+OVER = ("stopped", "failed")
+"""The states of a session that has ended."""
 Handed = tuple[int, machine.Order, jobtext.Told]
 """A job of a prompt: the number of its pull request, what the hub decided, and what its text says."""
 
@@ -172,9 +188,19 @@ class Explained:
     pattern: str
     first: float = 0.0
     last: float = float("inf")
+    pull: int | None = None
+    """The only pull request it explains something of; None for every one (`explains`)."""
 
     def covers(self, at: float, text: str) -> bool:
         return self.first <= at <= self.last and re.search(self.pattern, text) is not None
+
+
+def explains(explained: Iterable[Explained], at: float, text: str) -> bool:
+    """Whether the disturbances bring `text` with them at `at`. Those of single pull requests do only when they cover
+    every one the text names: an error over two of them stands for the one nothing happened to."""
+    found = {one.pull for one in explained if one.covers(at, text)}
+    named = {int(number) for number in NAMED.findall(text)}
+    return None in found or (bool(named) and named <= found)
 
 
 @dataclass
@@ -227,9 +253,12 @@ class Work:
     outcome: str | None = None
     orders: Counter[str] = field(default_factory=Counter)
     busy: Counter[str] = field(default_factory=Counter)
-    waits: Counter[str] = field(default_factory=Counter)
-    """Virtual seconds per named reason, as sampled."""
-    unnamed: float = 0
+    waits: dict[str, float] = field(default_factory=dict)
+    """Virtual seconds per named reason."""
+    last: tuple[float, str | None] | None = None
+    """When it was looked at last, and what it waited for then."""
+    since: dict[str, float] = field(default_factory=dict)
+    """When each stretch that still lasts began: `unnamed`, `idle` and `missed`."""
     longest_unnamed: float = 0
     history: list[str] = field(default_factory=list)
     text: int = 0
@@ -241,14 +270,14 @@ class Work:
     """The run and the head of each review that runs."""
     doubled: list[str] = field(default_factory=list)
     """Each step that was done twice: a job given again without a crash, a review of a head that has its record or a
-    running one, a change of the head beside another one."""
-    idle: float = 0
+    running one, a change of the head beside another one (`Crew._change_begins`), a job `conflict` in the main session's
+    own turn on the pull request (`Crew._in_own_turn`)."""
     longest_idle: float = 0
     """Virtual seconds the hub named work nobody did (`WORKED`) or a run nobody had open (`CHECKED`), in one stretch no
-    disturbance explains (`Crew.idles`)."""
-    missed: float = 0
+    disturbance explains (`Crew.idles`). A stretch that was only the wait for ended checks counts for `longest_missed`
+    alone, whose bound is the lower one, so that one cause breaks one limit and hides no shorter stretch."""
     longest_missed: float = 0
-    """The part of `idle` in one stretch in which the hub waited for checks that had ended (`checks_pending`)."""
+    """The same for the wait for checks that had ended alone (`ENDED_CHECKS`)."""
     began: dict[str, float] = field(default_factory=dict)
     """When the longest stretch `unnamed`, `idle` and `missed` began, and the first `doubled` step was seen."""
     seen: bool = False
@@ -258,20 +287,35 @@ class Work:
     def open(self) -> bool:
         return self.published is not None and self.ended is None
 
-    def sampled(self, now: float, span: float, reason: str | None, *, idle: bool) -> None:
-        """For `span` seconds until `now` it waited for `reason`; `idle` when nobody did the work that names, and
-        nothing explains it."""
-        self.idle = self.idle + span if idle else 0
-        if self.idle > self.longest_idle:
-            self.longest_idle, self.began["idle"] = self.idle, now - self.idle
-        self.missed = self.missed + span if idle and reason == ENDED_CHECKS else 0
-        if self.missed > self.longest_missed:
-            self.longest_missed, self.began["missed"] = self.missed, now - self.missed
-        self.unnamed = self.unnamed + span if reason is None else 0
-        if self.unnamed > self.longest_unnamed:
-            self.longest_unnamed, self.began["unnamed"] = self.unnamed, now - self.unnamed
-        if reason is not None:
-            self.waits[reason] += int(span)
+    def sampled(self, now: float, reason: str | None, *, idle: bool) -> None:
+        """From `now` on it waits for `reason`; `idle` when nobody does the work that names, and nothing explains it.
+        What was seen before lasted until now: a look follows every change (`Crew.look`), so each stretch has its real
+        begin and its real end."""
+        if self.last is not None and self.last[1] is not None:
+            self.waits[self.last[1]] = self.waits.get(self.last[1], 0) + now - self.last[0]
+        # what the look before saw at this same moment was judged then
+        other = self.since.get("idle") != self.since.get("missed") and self.last is not None and now > self.last[0]
+        self.last = (now, reason)
+        self._stretch("idle", now, lasts=idle, counts=other)
+        self._stretch("missed", now, lasts=idle and reason == ENDED_CHECKS)
+        self._stretch("unnamed", now, lasts=reason is None)
+
+    def _stretch(self, name: str, now: float, *, lasts: bool, counts: bool = True) -> None:
+        begun = self.since.get(name)
+        if counts and begun is not None and now - begun > getattr(self, f"longest_{name}"):
+            setattr(self, f"longest_{name}", now - begun)
+            self.began[name] = begun
+        if not lasts:
+            self.since.pop(name, None)
+        elif begun is None:
+            self.since[name] = now
+
+    def closed(self, now: float) -> None:
+        """It ended at `now`, and with it whatever it waited for."""
+        if self.last is not None:
+            self.sampled(now, None, idle=False)
+            self.last = None
+            self.since.clear()
 
     def double(self, at: float, text: str) -> None:
         """A step was done twice."""
@@ -400,6 +444,8 @@ def task_id(at: datetime, index: int, rng: random.Random) -> str:
 
 NO_ORDER = "- Merge order: none - it can merge at any time"
 ORDER = re.compile(r"^- Merge order: .*$", re.MULTILINE)
+AFTER = re.compile(r"\bafter #(\d+)")
+"""An earlier pull request in that line, in the one form a trial writes (`disturbances._mutual_order`)."""
 
 
 def body_of(name: str) -> str:
@@ -470,12 +516,23 @@ class Crew:
             self.draw(f"webhook/{number}", self.times.webhook)
         ]
         """After how many seconds each delivery of a change of a pull request reaches the hub; none when it is lost."""
+        self.arrives: Callable[[int], bool] = lambda _number: True
+        """Whether a delivery of the pull request that is due now reaches the hub."""
         self._repo_id: UUID | None = None
         self._asked: set[str] = set()
-        github.on_run = self.run_started
-        github.on_change = self.webhook
-        process.published = _Hints(self.hinted)
-        publish.set_publisher(process.published)
+        self._watch()
+
+    def _watch(self) -> None:
+        """Nothing was looked at yet (`look`, `_kept`); from now on the crew is told what happens."""
+        self._moments: set[float] = set()
+        self._marks: dict[str, str] = {}
+        self._states: dict[str, list[machine.State]] = {}
+        self._found: tuple[dict[int, machine.State], dict[str, machine.State]] = ({}, {})
+        self.driver.on_events = self.look
+        self.github.on_run = self.run_started
+        self.github.on_change = self.webhook
+        self.process.published = _Hints(self.hinted)
+        publish.set_publisher(self.process.published)
 
     def draw(self, key: str, span: Range) -> float:
         """A duration of `span` that depends only on the seed, `key` and how often it was asked for `key`."""
@@ -510,10 +567,22 @@ class Crew:
         self.process.desk.execute(since, self.driver.clock(), device.id)
 
     def moved(self, session: Session, *, worked: bool) -> bool:
-        """Whether the hub took the main session from its lost device: it ended it for that reason, and one goes on in
-        its place if it `worked`. For one that rested the coordinator starts another with its next job."""
+        """Whether the hub took the main session from its lost device: it ended it for that reason, and one of the same
+        task goes on in its place if it `worked`. For one that rested the coordinator starts another with its next job.
+        The newest one the task then has must be of use: it lives, or starts, on a device that is there. One the trial
+        itself let crash meanwhile was."""
         rows = self.process.rows(MOVED, session.id)
-        return bool(rows and rows[0][0] == DEVICE_FAILED and (rows[0][1] or not worked))
+        if not rows:
+            return False
+        state, reason, followed, newest, device, lives = rows[0]
+        if state not in OVER or reason != DEVICE_FAILED or not (followed or not worked):
+            return False
+        if newest is None:
+            return not worked
+        own = self.sessions.get(newest)
+        crashed = own is not None and own.crashed is not None
+        there = device is not None and device != session.device.id and device not in self.lost
+        return bool(there and (crashed or lives in (*STARTUP, *LIVE)))
 
     def returned(self, device: Actor) -> None:
         """The device is back, as `agent_hub.stream.presence.connect` stores it. It ends the sessions the hub ended
@@ -616,6 +685,7 @@ class Crew:
             return
         self.process.desk.transition(session.id, "failed", "agent_exited", device=session.device)
         session.state, session.crashed = "failed", self.driver.clock.elapsed()
+        self.look_at(session.crashed + REPLACED)
         session.drop("its session crashed")
         for helper in self.sessions.values():
             if helper.parent == session.id and helper.state == "working":
@@ -821,8 +891,12 @@ class Crew:
 
     def take(self, device: Actor, notice: Mapping[str, Any]) -> None:
         """A prompt of the coordinator: reported as delivered, then each of its jobs is done. One whose report the hub
-        asked to wait for is listed again meanwhile and is not taken twice."""
+        asked to wait for is listed again meanwhile and is not taken twice. One that reached another device than that of
+        its session is of no use there: the hub sent it wrong, and nobody does it."""
         session = self.sessions.get(notice["session_id"])
+        if session is not None and session.device.id != device.id:
+            self.wrong(f"a prompt for the main session of {self.tasks[session.task].id_key} came to another device")
+            return
         if session is None or session.state not in LIVE:
             self.refuse(f"a job for a session that is {'unknown' if session is None else session.state}")
             return
@@ -894,6 +968,10 @@ class Crew:
             given.unread = self.unread(work, order.head)
             self.other_notices["a job came for a head whose end the hub could not read"] += given.unread
             work.give(given)
+            if order.reason == machine.MERGE_RING:
+                self._one_of_the_ring(work)
+            if order.kind == machine.CONFLICT:
+                self._in_own_turn(session, work)
             self.note(work, f"job {order.kind}{'' if order.reason is None else f' ({order.reason})'} delivered")
             session.open += 1
             reads = session.begin(Piece(work, "turn", given))
@@ -976,7 +1054,7 @@ class Crew:
             self.resolve(session, work, given)
             return  # the main session merges the base itself: its turn goes on
         elif order.kind == machine.CLOSING:
-            self.ready(work)
+            self.asked_ready(work)
         elif order.kind == machine.ASK:
             self.decide(session, work, order, given)
         elif order.kind == machine.RERUN:
@@ -1003,7 +1081,7 @@ class Crew:
         if order.reason == machine.NO_VERDICT:
             self.review(session, work, order.run or 1, order.head, given)
         elif order.reason == machine.NOT_MERGED:
-            made = self.ready(work)
+            made = self.asked_ready(work)
             if given is not None:
                 given.worked = made
         elif order.reason == machine.MERGE_RING:
@@ -1029,6 +1107,20 @@ class Crew:
         self.note(work, "the session took the merge order out")
         return True
 
+    def _one_of_the_ring(self, work: Work) -> None:
+        """`work` got the job to correct its merge order. The hub gives it to one pull request of a ring, always the
+        same (`agent_hub.coordinator.finish.in_ring`): two of them would each take their order out. A trial has one
+        ring at most."""
+        for other in self.works.values():
+            if other is not work and any(one.reason == machine.MERGE_RING for one in other.given):
+                self.wrong(f"#{work.number} and #{other.number} of one ring both got the job to correct their order")
+
+    def _earlier(self, pull: Pull) -> list[int]:
+        """The open pull requests the merge order of the text names as earlier ones."""
+        line = ORDER.search(pull.body)
+        named = [] if line is None else [int(number) for number in AFTER.findall(line[0])]
+        return [number for number in named if number in self.repo.pulls and self.repo.pulls[number].state == "open"]
+
     def _held(self, pull: Pull) -> bool:
         """Whether a person other than the session's own account holds the draft: only such a person's Ready ends it
         (ADR-1905)."""
@@ -1041,10 +1133,22 @@ class Crew:
         ]
         return others[-1:] == ["convert_to_draft"]
 
-    def ready(self, work: Work) -> bool:
-        """Ready, which the platform grants a session only with both reviews of exactly this head clean (ADR-1298) and
-        no draft a person holds (ADR-1905); whether the session made it so now."""
+    def asked_ready(self, work: Work) -> bool:
+        """A job of the hub asks for Ready. One that comes while an earlier pull request is open asks for what the
+        platform refuses, so it is wrong; whether the session made the pull request Ready now."""
         pull = self.repo.pulls[work.number]
+        if pull.draft and (earlier := self._earlier(pull)):
+            self.wrong(f"Ready of #{work.number} was asked for while the earlier #{earlier[0]} is open")
+        return self.ready(work)
+
+    def ready(self, work: Work) -> bool:
+        """Ready, which the platform grants a session only with both reviews of exactly this head clean (ADR-1298), no
+        draft a person holds (ADR-1905) and no earlier pull request of its merge order open
+        (`agent_hub.operations.readying`, `earlier_open`); whether the session made it so now."""
+        pull = self.repo.pulls[work.number]
+        if pull.draft and (earlier := self._earlier(pull)):
+            self.note(work, f"Ready refused: the earlier #{earlier[0]} is open")
+            return False
         clean = {one[1] for one in work.reviewed if one[2] == self.repo.head_of(pull) and one[3] == "clean"}
         if not pull.draft or clean != {1, 2} or self._cut_off(work):
             return False
@@ -1150,7 +1254,12 @@ class Crew:
         young = self.driver.clock.elapsed() - since < READ_AGAIN or self._hidden(since)
         replaced = head != self.repo.head_of(self.repo.pulls[work.number])
         if not (piece.current if replaced else piece.given is None and young):
-            self.refuse(f"record waits: {status} {text[:120]}")
+            self.refuse(f"record waits: {status} {text[:120]} {self._of(work, head)}")
+
+    @staticmethod
+    def _of(work: Work, head: str) -> str:
+        """The pull request and the head of a record, named behind what the hub said to it (`disturbances._unheard`)."""
+        return f"(#{work.number} at {head[:8]})"
 
     def _record_refused(self, piece: Piece, run: int, head: str, why: str) -> None:
         """The hub takes no record of the review. That it names another head is right when the head was replaced while
@@ -1161,13 +1270,23 @@ class Crew:
             self.other_notices["a review whose head was replaced meanwhile was refused"] += 1
             piece.over("its head was replaced")
             return
-        self.refuse(f"record {why}")
+        self.refuse(f"record {why} {self._of(piece.work, head)}")
         piece.over("the hub refused its record")
 
-    def _change_begins(self, work: Work, what: str) -> None:
-        """Somebody begins to change the head: a second change beside a running one is a doubled step."""
+    def _in_own_turn(self, session: Session, work: Work) -> None:
+        """The main session gets a job `conflict` of `work`. The hub holds it back while that session's own turn is on
+        the pull request (ADR-3486, point 5): while it reads another job of it or merges its base. What its subagents
+        do there is none of its turn."""
+        own = [one.kind for one in session.pieces if one.open and one.work is work]
+        if own:
+            text = f"the job {machine.CONFLICT} came during the main session's own turn ({own[0]}) on the pull request"
+            work.double(self.driver.clock.elapsed(), text)
+
+    def _change_begins(self, work: Work, what: str, *, allowed: bool = False) -> None:
+        """Somebody begins to change the head: a second change beside a running one is a doubled step, but beside a
+        subagent's fix when that is `allowed`."""
         self.note(work, f"{what} begins")
-        beside = [kind for kind in ("fix", "conflict") if work.busy[kind] > 0]
+        beside = [kind for kind in ("fix", "conflict") if work.busy[kind] > 0 and not (allowed and kind == "fix")]
         if beside:
             text = f"{what} began while a {beside[0]} of the same pull request ran"
             work.double(self.driver.clock.elapsed(), text)
@@ -1202,8 +1321,11 @@ class Crew:
         self.told(work, "push")
 
     def resolve(self, session: Session, work: Work, given: Given | None = None) -> None:
-        """The main session merges the base into the head itself."""
-        self._change_begins(work, machine.CONFLICT)
+        """The main session merges the base into the head itself. For a job of the hub it does so also beside the fix of
+        a subagent: a conflict is ordered at once (ADR-1417), and the subagent is told that the branch moved (ADR-1088,
+        amendment of 2026-12-27). One that leads itself has no such job and waits for the fix."""
+        own = any(one.open and one.work is work and one.kind == "fix" for one in session.pieces)
+        self._change_begins(work, machine.CONFLICT, allowed=given is not None and not own)
         piece = session.begin(Piece(work, "conflict", given))
         span = self.draw(f"{work.name}/conflict", self.times.conflict)
         self.driver.after(span, "conflict", lambda: self.merged_base(session, piece))
@@ -1260,7 +1382,7 @@ class Crew:
 
         def tell() -> None:
             ident = self.repo_id()
-            if ident is not None:
+            if ident is not None and self.arrives(number):
                 QUEUE.enqueue(Key.pull(ident, number), reason)
 
         for span in self.deliveries(number):
@@ -1274,8 +1396,22 @@ class Crew:
 
     # --- the sample ---
 
+    def look(self, labels: Collection[str]) -> None:
+        """The events `labels` are over (`Driver.on_events`): look at once when an actor did something or the hub stored
+        what it decided, so that no wait seems shorter or longer than it was."""
+        wrote = self.process.wrote()
+        if wrote or any(not (label in QUIET or label.startswith(JOB)) for label in labels):
+            self.sample()
+
+    def look_at(self, at: float) -> None:
+        """At `at` something that explained a wait is over by the time alone: look right after it, once."""
+        if at not in self._moments and at >= self.driver.clock.elapsed():
+            self._moments.add(at)
+            self.driver.at(at + JUST_AFTER, "look", lambda: None)
+
     def sample(self) -> None:
-        """What each open pull request waits for now, by the hub's own state of it, and how many are worked on."""
+        """What each open pull request waits for now, by the hub's own state of it, and how many are worked on. It is
+        looked at after every change (`look`) and every `Times.sample` seconds besides."""
         now = self.driver.clock.elapsed()
         states, unread = self._kept()
         active: Counter[str] = Counter()
@@ -1283,13 +1419,17 @@ class Crew:
         for number, work in self.works.items():
             reviews[work.task] += len(work.reviewing)
             if not work.open:
+                if work.ended is not None:
+                    work.closed(work.ended)
                 continue
             active[work.task] += sum(work.busy.values()) > 0
             work.seen = work.seen or number in states
             found = states.get(number) or unread.get(work.task)
+            if found is not None and found.order is not None and found.order.delivered_at is None:
+                self.look_at((found.order.at - START + UNDELIVERED).total_seconds())
             reason = self.reason(found, work)
             idle = self.idles(work, reason, None if found is None else found.head)
-            work.sampled(now, self.times.sample, reason, idle=idle)
+            work.sampled(now, reason, idle=idle)
         for task, count in active.items():
             self.tasks[task].most_active = max(self.tasks[task].most_active, count)
         for task, count in reviews.items():
@@ -1298,20 +1438,30 @@ class Crew:
         self.reviews.append(sum(reviews.values()))
 
     def _kept(self) -> tuple[dict[int, machine.State], dict[str, machine.State]]:
-        """The hub's state of each pull request, and that of each task none of whose pull requests it has read."""
+        """The hub's state of each pull request, and that of each task none of whose pull requests it has read. Only
+        what it wrote since the last look is read again."""
+        marks = {str(task): str(mark) for task, mark in self.process.rows(MARKS)}
+        changed = [task for task, mark in marks.items() if self._marks.get(task) != mark]
+        if not changed:
+            return self._found
+        self._marks = marks
+        for task, value in self.process.rows(KEPT_OF, changed):
+            self._failures(task, value or {})
+            self._states[task] = states_of(value or {})
+            for state in self._states[task]:
+                self._told_apart(task, state)
         states: dict[int, machine.State] = {}
         unread: dict[str, machine.State] = {}
-        for task, value in self.process.rows(KEPT):
-            self._failures(task, value or {})
-            for state in states_of(value or {}):
-                self._told_apart(task, state)
+        for task, own in self._states.items():
+            for state in own:
                 # beside the machine's own state of a pull request a hand-back that is ending says nothing
                 ending = state.step == machine.HANDED_BACK and state.number in states
                 if state.number is None and state.start_reason in UNREAD:
                     unread[task] = state
                 elif state.number is not None and (state.repo or REPO).lower() == REPO.lower() and not ending:
                     states[state.number] = state
-        return states, unread
+        self._found = (states, unread)
+        return self._found
 
     def idles(self, work: Work, reason: str | None, head: str | None) -> bool:
         """Whether the hub names, at its `head`, work nobody does or a run nobody has open, and no disturbance explains
@@ -1333,7 +1483,9 @@ class Crew:
     def _runs(self, work: Work) -> bool:
         """Whether GitHub has an open run of the head the pull request has now."""
         head = self.repo.head_of(self.repo.pulls[work.number])
-        return any(run.sha == head and run.status != "completed" for run in self.repo.runs.values())
+        idents = {check.run for check in self.repo.checks.get(head, ()) if check.run is not None}
+        runs = [self.repo.runs[ident] for ident in idents if ident in self.repo.runs]
+        return any(run.sha == head and run.status != "completed" for run in runs)
 
     def trouble(self, task: Task) -> str | None:
         """What explains now that nobody does the work the hub names: the main session crashed and the hub still has

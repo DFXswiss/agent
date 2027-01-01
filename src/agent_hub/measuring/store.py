@@ -4,9 +4,9 @@
 
 Every function writes in the transaction of its caller. **Locks:** what a device reports locks the row of its own job
 and nothing of the run, so the reports of one run never wait for each other; the job of the hub alone moves a run on
-(`settle`). Only `stop` locks more than one job and waits for one: a report and each step of the watcher hold a single
-job, and `place`, `give_up` and `settle` skip a row another transaction holds, so no two wait for each other in a
-circle. `start` holds the lock of the repository, so two starts at the same time give one run.
+(`settle`). Only `stop` and `overtaken` lock more than one job and wait for one: a report and each step of the watcher
+hold a single job, and `place`, `give_up` and `settle` skip a row another transaction holds, so no two wait for each
+other in a circle. `start` holds the lock of the repository, so two starts at the same time give one run.
 
 A report names its job, the device and the placement (`Placement`, the number `place` gave). One that does not fit - of
 an ended run, of another device, of a placement before the current one, also on the same device - changes nothing: it is
@@ -15,7 +15,7 @@ late or was sent twice.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from itertools import batched
@@ -44,6 +44,11 @@ device has ended it (`agent_hub.measuring.place`). It joins those the job gave u
 may still run when the hub gives up the repetition. A job without a started VM keeps what it had."""
 _LATE = "(r.created_at <= CASE WHEN j.kind = %(enter)s THEN %(entered)s ELSE %(measured)s END)"
 """Whether the run `r` of the job `j` is past its last limit (`_limits`): such a job is ended and never placed."""
+NONE_URGENT: tuple[str, Mapping[str, Any]] = (
+    "SELECT NULL::uuid AS job_id, NULL::timestamptz AS due_at WHERE false",
+    {},
+)
+"""The statement of `waiting` that names no job as urgent."""
 
 
 @dataclass(frozen=True)
@@ -88,7 +93,8 @@ class Change:
 
 @dataclass(frozen=True)
 class Job:
-    """A job that waits for its device. `refused` are the devices that refused its VM, the last one at `refused_at`."""
+    """A job that waits for its device. `refused` are the devices that refused its VM, the last one at `refused_at`.
+    `due_at` is set for an urgent one alone (`agent_hub.measuring.renewal.urgent`): when its first row is too old."""
 
     id: UUID
     run_id: UUID
@@ -97,6 +103,7 @@ class Job:
     cores: int
     refused: tuple[UUID, ...]
     refused_at: datetime | None
+    due_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -117,6 +124,11 @@ class Placed:
     started_at: datetime | None
 
 
+def lock(connection: Connection, repo_id: UUID) -> None:
+    """Hold the starts of a repository until the transaction ends: what the holder reads next of its runs stays so."""
+    connection.execute("SELECT pg_advisory_xact_lock(%s::int4, hashtext(%s))", (LOCK, str(repo_id)))
+
+
 def start(
     connection: Connection,
     *,
@@ -129,10 +141,11 @@ def start(
     night: date | None = None,
     beside: Sequence[tuple[UUID, str]] = (),
 ) -> Started:
-    """Start a run of the repository at `head`, by hand (`person`) or for a night; `lists` are the blob IDs of its two
-    lists at that commit, `beside` the repositories its VMs need next to it, each with its commit. While one runs, the
-    start joins it; a night that had its run already gets no second one. The job `measuring.plan` plans its VMs."""
-    connection.execute("SELECT pg_advisory_xact_lock(%s::int4, hashtext(%s))", (LOCK, str(repo_id)))
+    """Start a run of the repository at `head`, by hand (`person`), for a night or, without both, to renew rows before
+    they are too old (`agent_hub.measuring.renewal`); `lists` are the blob IDs of its two lists at that commit, `beside`
+    the repositories its VMs need next to it, each with its commit. While one runs, the start joins it; a night that had
+    its run already gets no second one. The job `measuring.plan` plans its VMs."""
+    lock(connection, repo_id)
     held = connection.execute(
         "SELECT id FROM hub.measuring_run WHERE repo_id = %s AND (ended_at IS NULL OR night = %s)"
         " ORDER BY ended_at NULLS FIRST LIMIT 1",
@@ -190,30 +203,73 @@ def stop(connection: Connection, run_id: UUID, person: UUID, now: datetime, *, o
         return None
     if run[2] == rules.PUBLISHING:
         raise Publishing
-    ended = connection.execute(
-        f"UPDATE hub.measuring_job SET state = %s, reason = 'stopped', ended_at = %s, {_LEFT}"
-        " WHERE run_id = %s AND ended_at IS NULL RETURNING device_id",
-        (rules.UNFINISHED, now, run_id),
-    ).fetchall()
+    devices = _end_jobs(connection, run_id, rules.STOPPED, now)
     connection.execute(
         "UPDATE hub.measuring_run SET state = %s, stopped_by = %s, ended_at = %s WHERE id = %s",
         (rules.STOPPED, person, now, run_id),
     )
+    return devices
+
+
+def overtaken(connection: Connection, repo_id: UUID, run_id: UUID, now: datetime) -> list[UUID] | None:
+    """End a run that renews a few rows (`agent_hub.measuring.renewal`) for the run of the night, which the caller
+    starts in the same transaction; the devices that hold a VM of it, as `stop` names them. None, and nothing done, for
+    any other run, for one that has ended and for one whose pull request the hub writes."""
+    lock(connection, repo_id)
+    found = connection.execute(
+        "SELECT 1 FROM hub.measuring_run WHERE id = %s AND ended_at IS NULL AND state <> %s AND night IS NULL"
+        " AND started_by IS NULL FOR UPDATE",
+        (run_id, rules.PUBLISHING),
+    ).fetchone()
+    if found is None:
+        return None
+    devices = _end_jobs(connection, run_id, rules.NIGHT_BEGAN, now)
+    _set(connection, run_id, rules.FAILED, rules.NIGHT_BEGAN, now)
+    return devices
+
+
+def _end_jobs(connection: Connection, run_id: UUID, reason: str, now: datetime) -> list[UUID]:
+    """End the open jobs of a run without a result; the devices that hold a VM of it."""
+    ended = connection.execute(
+        f"UPDATE hub.measuring_job SET state = %s, reason = %s, ended_at = %s, {_LEFT}"
+        " WHERE run_id = %s AND ended_at IS NULL RETURNING device_id",
+        (rules.UNFINISHED, reason, now, run_id),
+    ).fetchall()
     return sorted({row[0] for row in ended if row[0] is not None})
 
 
-def waiting(connection: Connection, limit: int, held_since: datetime | None = None) -> list[Job]:
-    """The jobs that wait for a device: first those that enter the results of a finished run, so that no run waits for
-    the tests of another one, then the longest. At most `limit` of the same organization, kind and size that the same
-    devices refused after `held_since`: the same devices take them, so many that find none never hide one that fits."""
+def ended(connection: Connection, at: datetime) -> list[UUID]:
+    """The organizations with a run that ended at exactly this time, as after a `settle` of it."""
     rows = connection.execute(
-        "SELECT id, run_id, org_id, kind, cores, refused, refused_at FROM (SELECT *, row_number() OVER (PARTITION BY"
-        " org_id, kind, cores, CASE WHEN refused_at > %s::timestamptz THEN refused ELSE '{}' END"
-        " ORDER BY seconds DESC, id) AS place FROM hub.measuring_job WHERE state = 'waiting') w WHERE place <= %s"
-        " ORDER BY kind = %s DESC, seconds DESC, id",
-        (held_since, limit, rules.ENTER),
+        "SELECT DISTINCT org_id FROM hub.measuring_run WHERE ended_at = %s ORDER BY org_id", (at,)
     ).fetchall()
-    return [Job(row[0], row[1], row[2], row[3], row[4], tuple(row[5]), row[6]) for row in rows]
+    return [row[0] for row in rows]
+
+
+def waiting(
+    connection: Connection,
+    limit: int,
+    held_since: datetime | None = None,
+    urgent: tuple[str, Mapping[str, Any]] = NONE_URGENT,
+) -> list[Job]:
+    """The jobs that wait for a device: first the urgent ones, the one whose row is too old first before the others,
+    then those that enter the results of a finished run, so that no run waits for the tests of another one, then the
+    longest. At most `limit` of the same organization, kind and size that the same devices refused after `held_since`:
+    the same devices take them, so many that find none never hide one that fits. The urgent ones of each run count for
+    themselves, as they may take other devices (`agent_hub.measuring.place`). `urgent` is the statement that names them
+    (`job_id`, `due_at`) with its values, part of this one."""
+    named, values = urgent
+    rows = connection.execute(
+        f"WITH urgent AS ({named})"
+        " SELECT id, run_id, org_id, kind, cores, refused, refused_at, due_at FROM (SELECT j.*, u.due_at,"
+        " row_number() OVER (PARTITION BY j.org_id, j.kind, j.cores,"
+        " CASE WHEN j.refused_at > %(held_since)s::timestamptz THEN j.refused ELSE '{}' END,"
+        " CASE WHEN u.due_at IS NOT NULL THEN j.run_id END ORDER BY u.due_at, j.seconds DESC, j.id) AS place"
+        " FROM hub.measuring_job j LEFT JOIN urgent u ON u.job_id = j.id WHERE j.state = 'waiting') w"
+        " WHERE place <= %(limit)s ORDER BY due_at NULLS LAST, kind = %(enter)s DESC, seconds DESC, id",
+        {**values, "held_since": held_since, "limit": limit, "enter": rules.ENTER},
+    ).fetchall()
+    return [Job(row[0], row[1], row[2], row[3], row[4], tuple(row[5]), row[6], row[7]) for row in rows]
 
 
 def _limits(now: datetime) -> dict[str, Any]:

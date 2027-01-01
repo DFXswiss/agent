@@ -536,6 +536,12 @@
               "type": "boolean",
               "description": "the runner account gets root in the guest VMs of this device (ADR-465 section 6)"
             },
+            "vm_held_warn_s": {
+              "type": "integer",
+              "minimum": 3600,
+              "maximum": 2592000,
+              "description": "contracts/changes/STORAGE-NOTICE.md (agent_hub.vmswitch.held): after how many seconds a cause that holds a stopped outdated VM is worth a look, the same for every device; agent-runner doctor names such a VM by it (stopped_vms) and has no figure of its own, and nothing on the device acts on it; absent from an older hub"
+            },
             "image": {
               "description": "WP-02 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-02): the image version (golden, work) the device builds and runs; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
             },
@@ -948,6 +954,11 @@
                 "const": true,
                 "description": "ADR-631 section 7: this child's parent (parent_session_id) runs on another device and the hub placed the child here; the device starts it although it did not ask for it, takes its instructions as prompts routed by the hub and stops it when the hub lists it stopping. Absent: the parent runs on this device"
               },
+              "parent_rests": {
+                "type": "boolean",
+                "const": true,
+                "description": "ADR-093 addendum PR-4761, only on a suspended child: the hub's decision that its parent and every ancestor rest (suspended, ending, ended or unknown to the hub) and that no prompt, no instruction and no continuation of a turn waits for one of them or for the child. The device ends such a child before its outdated VM moves, also when it does not know the parent (05-runner.md section 3.6 step 0). Absent: the parent may instruct the child, or an older hub that does not decide it; the device then judges only a parent it knows itself"
+              },
               "retry_of": {
                 "$ref": "../common.json#/$defs/uuid",
                 "description": "SUBAGENT-RETRY: this child placed here is the hub's next attempt of a subagent a device refused for lack of capacity or whose start there did not come up (START-CONFIRMED); the first child of the chain, whose session ID the parent's subagent.instruct may name. Absent for every other session"
@@ -1291,11 +1302,102 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "model fallback interface version; KOR-50 sends 1, HOT-26 sends 2 (the hub also accepts the cause renewed of session.model_switched), HOT-52 sends 3 (the hub also accepts cause github_quota in the item session_wait), the FIX-02 amendment of 2026-12-11 sends 4 (the hub also accepts cause model_retry in the item session_wait and retry_after of a 429 in the item access_observation), the amendment of 2026-12-14 of ADR-818 section 6 sends 5 (the hub also accepts record_version of a 401, 403 or 402 in the item access_observation)"
+              "description": "model fallback interface version; KOR-50 sends 1, HOT-26 sends 2 (the hub also accepts the cause renewed of session.model_switched), HOT-52 sends 3 (the hub also accepts cause github_quota in the item session_wait), the FIX-02 amendment of 2026-12-11 sends 4 (the hub also accepts cause model_retry in the item session_wait and retry_after of a 429 in the item access_observation), the amendment of 2026-12-14 of ADR-818 section 6 sends 5 (the hub also accepts record_version of a 401, 403 or 402 in the item access_observation), ADR-4686 sends 6 (the hub sends retry)"
+            },
+            "retry": {
+              "type": "object",
+              "description": "ADR-4686: the hub's schedule of the continuations of a turn the model provider refused, sent since api 6; a runner that does not know it keeps its own, one that knows it keeps its own towards a hub that sends none",
+              "properties": {
+                "waits": {
+                  "type": "array",
+                  "description": "per attempt the seconds after the refusal and the seconds the sessions are spread over; the last one repeats",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "after_s": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "spread_s": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "after_s",
+                      "spread_s"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "minItems": 1,
+                  "maxItems": 16
+                },
+                "attempts": {
+                  "type": "object",
+                  "description": "how many continuations a turn of each error class gets",
+                  "properties": {
+                    "rate_limit": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "overloaded": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "server_error": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "authentication_failed": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "a refused sign-in of a subagent, whose turn waits for the next credential of its gateway; a main session is woken by the hub"
+                    }
+                  },
+                  "required": [
+                    "rate_limit",
+                    "overloaded",
+                    "server_error",
+                    "authentication_failed"
+                  ],
+                  "additionalProperties": false
+                },
+                "worked_s": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "a continued turn that ran at least this long starts the count anew"
+                },
+                "pace": {
+                  "type": "object",
+                  "description": "after a rate limit the sessions on one access share one answer: answer_s one continuation is waited for before the next one starts, refused_s a refusal holds the others",
+                  "properties": {
+                    "answer_s": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "refused_s": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "answer_s",
+                    "refused_s"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "waits",
+                "attempts",
+                "worked_s",
+                "pace"
+              ],
+              "additionalProperties": false
             },
             "child_login": {
               "type": "object",
-              "description": "contracts/changes/CHILD-LOGIN-RETRY.md: the hub's schedule of the continuations of a subagent's turn that a refused login (authentication_failed) ended (KONZEPT E-76, ADR-820 section 4). The runner continues such a turn after backoff_s[n-1] seconds for the n-th time, as many times as there are values, counted until the instruction's turn ends, and then ends it. Absent (an older hub): the runner continues no such turn",
+              "description": "contracts/changes/CHILD-LOGIN-RETRY.md: the hub's schedule of the continuations of a subagent's turn that a refused login (authentication_failed) ended (KONZEPT E-76, ADR-820 section 4). The runner continues such a turn after backoff_s[n-1] seconds for the n-th time, as many times as there are values, counted until the instruction's turn ends, and then ends it. A runner that knows retry (api 6, ADR-4686) follows that schedule instead. Absent (an older hub): the runner continues no such turn, unless retry orders it",
               "properties": {
                 "backoff_s": {
                   "type": "array",
@@ -1623,7 +1725,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost; 7 (ADR-1145 as amended 2026-12-19): the hub also takes the optional model of a second run and of each posted review in review_once, and a second run of another known model is no repetition; 10 (pull-request-records.md, switch task_todos): the hub also takes task_todo in a registration of task.complete and answers todo with the refusal while the task has open to-dos; 11 (PR-2279): the hub also takes pull_page in a registration of github.create_pull_request and github.update_pull_request and answers the address of the pull request's page without its number while its switch pull_page_link is on; 12 (pull-request-records.md, switch pull_records): the hub also takes review_record in a registration of review.verdict and stores the review record or refuses it with its reason; 13 (pull-request-records.md, the kinds of record behind a switch of their own): the hub also takes local_ci_record in a registration of github.comment of a local CI report while local_ci_record of these limits is true, and stores the local CI record or names why it stored none; it also takes notice_record in a registration of github.update_issue and github.update_pull_request and stores the session's notice record or refuses it with its reason; it also takes visual_record in a registration of review.verdict and visual_comment in one of github.comment that carries a visual review record, stores the visual review record while pull_records and pull_records_visual_review are on and, while records_decide and pull_records_visual_review are on, answers decides and refuses the visual review comment; 14 (pull-request-records.md, Shapes): the hub also takes the optional automerge_class in review_record, the auto-merge class the review confirms, and stores it with the review record; 15 (ADR-2925): the hub also takes pull_note of pull.note and pull.note_list and plain_comment of a github.comment, and refuses such a comment with note_instead on a pull request of a listed and coordinated core repository; 16 (ADR-1153): the hub also takes the query follows of GET /v1/device/core-reviews and answers review2_follows; 17 (ADR-2032): the hub also takes mirror_target in a registration of a GitHub read its mirror may answer and answers the operation from the mirror for that object alone; 18 (ADR-1153): the hub also takes the query base beside follows of GET /v1/device/core-reviews and answers review2_follows false when it keeps the pull request with another base; 20 (ADR-3800): the hub also takes rerun_target in a registration of github.rerun and decides which run beside those of the task's own pull requests a session re-runs; 21 (ADR-4405): the hub also takes read and details in review_record, names the kept head and the row's task beside a reason and answers other_task and head_not_seen; 22 (pull-request-records.md, The to-do list of a task): the hub also takes texts in the task_todo of task.todo_list and answers review_texts, where the words of the page's review to-dos stand; 23 (ADR-4487): the hub also takes review_pull in a registration of subagent.request, the pull request a Review 1 is for, whose implementer decides the reviewer's agent program"
+              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost; 7 (ADR-1145 as amended 2026-12-19): the hub also takes the optional model of a second run and of each posted review in review_once, and a second run of another known model is no repetition; 10 (pull-request-records.md, switch task_todos): the hub also takes task_todo in a registration of task.complete and answers todo with the refusal while the task has open to-dos; 11 (PR-2279): the hub also takes pull_page in a registration of github.create_pull_request and github.update_pull_request and answers the address of the pull request's page without its number while its switch pull_page_link is on; 12 (pull-request-records.md, switch pull_records): the hub also takes review_record in a registration of review.verdict and stores the review record or refuses it with its reason; 13 (pull-request-records.md, the kinds of record behind a switch of their own): the hub also takes local_ci_record in a registration of github.comment of a local CI report while local_ci_record of these limits is true, and stores the local CI record or names why it stored none; it also takes notice_record in a registration of github.update_issue and github.update_pull_request and stores the session's notice record or refuses it with its reason; it also takes visual_record in a registration of review.verdict and visual_comment in one of github.comment that carries a visual review record, stores the visual review record while pull_records and pull_records_visual_review are on and, while records_decide and pull_records_visual_review are on, answers decides and refuses the visual review comment; 14 (pull-request-records.md, Shapes): the hub also takes the optional automerge_class in review_record, the auto-merge class the review confirms, and stores it with the review record; 15 (ADR-2925): the hub also takes pull_note of pull.note and pull.note_list and plain_comment of a github.comment, and refuses such a comment with note_instead on a pull request of a listed and coordinated core repository; 16 (ADR-1153): the hub also takes the query follows of GET /v1/device/core-reviews and answers review2_follows; 17 (ADR-2032): the hub also takes mirror_target in a registration of a GitHub read its mirror may answer and answers the operation from the mirror for that object alone; 18 (ADR-1153): the hub also takes the query base beside follows of GET /v1/device/core-reviews and answers review2_follows false when it keeps the pull request with another base; 20 (ADR-3800): the hub also takes rerun_target in a registration of github.rerun and decides which run beside those of the task's own pull requests a session re-runs; 21 (ADR-4405): the hub also takes read and details in review_record, names the kept head and the row's task beside a reason and answers other_task and head_not_seen; 22 (pull-request-records.md, The to-do list of a task): the hub also takes texts in the task_todo of task.todo_list and answers review_texts, where the words of the page's review to-dos stand; 23 (ADR-4487): the hub also takes review_pull in a registration of subagent.request, the pull request a Review 1 is for, whose implementer decides the reviewer's agent program; 24 (ADR-4717): the hub also takes git_mirror in a registration of github.checkout, github.bundle and github.merge_base while git_mirror of these limits is true, and answers the address of the Git mirror with a ticket for a repository it covers"
             },
             "subagent_max_depth": {
               "$ref": "../common.json#/$defs/count"
@@ -1672,6 +1774,10 @@
             "pull_page_link": {
               "type": "boolean",
               "description": "PR-2279: the hub's switch pull_page_link; the device's rule of pull request texts skips a first line that is the address of the pull request's page only while it is true. Absent (an older hub): off, the rule as before"
+            },
+            "git_mirror": {
+              "type": "boolean",
+              "description": "ADR-4717: true exactly when the hub's settings name a Git mirror and this device is a platform device; only then the device names git_mirror in the registration of an operation that reads whole commits. Absent (an older hub) or false: the device reads them from GitHub"
             },
             "finding_classes": {
               "type": "boolean",
@@ -1821,6 +1927,11 @@
           "type": "boolean",
           "const": true,
           "description": "this hub takes null for agent_version and model_id of a session_transition: the session has none any more, while a field left out keeps the reported one; a runner sends null only to a hub that sends this one"
+        },
+        "starts_ahead": {
+          "type": "boolean",
+          "const": true,
+          "description": "this hub takes the steps of a session's start (vm_assigning, vm_ready) before the older items of the device's outbox, in a push of their own with ahead (POST /v1/device/outbox, ADR-048); a runner sends such a push only to a hub that sends this one"
         },
         "agent_profiles": {
           "type": "object",
@@ -2096,7 +2207,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "contexts interface version: 1 the limits and size with a chunk upload; 2 (ADR-072 addendum 2026-12-12) also session.context_restored with workspace git or git_unsaved and unsaved, stored as context_reason workspace_from_git or workspace_unsaved - a runner names them only to a hub with api 2 or more, else full or partial without unsaved"
+              "description": "contexts interface version: 1 the limits and size with a chunk upload; 2 (ADR-072 addendum 2026-12-12) also session.context_restored with workspace git or git_unsaved and unsaved, stored as context_reason workspace_from_git or workspace_unsaved - a runner names them only to a hub with api 2 or more, else full or partial without unsaved; 3 (ADR-4681 section 8) also the outbox audit session.rest, which a runner sends only to a hub with api 3 or more"
             },
             "max_object_bytes": {
               "$ref": "../common.json#/$defs/count"
@@ -2315,6 +2426,26 @@
               "reason": {
                 "$ref": "../common.json#/$defs/error_code",
                 "description": "SUBAGENT-RETRY: why the child failed (its failure reason) or waits without a device: the scheduler's typed reason of its last judgment (capacity_exhausted, device_outdated, device_offline, load_unknown, credit_exhausted or keys_pending), for the hub's next attempt as for a first child that waits since its registration (rule E-92); absent while no pass could judge it (START-CONFIRMED). Listed only to a device that announced subagent.retry"
+              },
+              "wait": {
+                "type": "object",
+                "description": "ADR-4686: what a child between two turns (idle or suspended) waits for, from the hub's stored record: the refusal of the model provider that ended its last turn (model_rate_limit, model_overloaded, model_server_error, model_authentication_failed), or the access it does not have (model_access_unavailable) or that is used up (model_quota_exhausted), since when, and until when where a time is known. Absent for every other child, and where the hub knows no wait (an older hub, or a child whose runner reports no refusal): then the device answers an open instruction of the child as unknown, never as working",
+                "properties": {
+                  "reason": {
+                    "$ref": "../common.json#/$defs/error_code"
+                  },
+                  "since": {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  "until": {
+                    "$ref": "../common.json#/$defs/time"
+                  }
+                },
+                "required": [
+                  "reason",
+                  "since"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [

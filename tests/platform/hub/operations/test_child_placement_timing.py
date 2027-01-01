@@ -487,7 +487,7 @@ def _puts(ops: Ops, task: str, hub_time: HubTime, monkeypatch: pytest.MonkeyPatc
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_placement_of_a_child_answers_within_100_ms_at_production_volume(
+def test_the_placement_of_a_child_answers_within_the_maximum_at_production_volume(
     ops: Ops, migrated_db: HubDatabase, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hub = ops.hub

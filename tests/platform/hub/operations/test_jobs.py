@@ -135,8 +135,8 @@ def test_a_batch_refreshes_the_records_of_its_tasks_together_and_each_once(
     assert _run(ops) == 3
     tasks = {UUID(first), UUID(second)}
     assert passes == [tasks]
-    sent = [entry.data["task_id"] for entry in published.items() if entry.frame == "attention"]
-    assert sorted(sent) == sorted([first, second])
+    # beside a turn the operation is part of that turn, so its expiry changes no record and sends none (ADR-4759)
+    assert [entry for entry in published.items() if entry.frame == "attention"] == []
     kinds = ops.desk.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = ANY(%s)", [*tasks])
     assert kinds == [("working", "working")] * 2
 

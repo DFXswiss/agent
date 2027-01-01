@@ -113,7 +113,11 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
   An older runner or controller does not read them, so such a start waits for a newer one or expires after an hour.
   `outside` (required, since the follow-up #4503) is true for a pull request outside the core repositories, and `by_admin` is false for each of those, whoever gave the start.
   The controller compares the workgroup of every start of the list but one with `outside` false and `by_admin` true; without the field, from an older hub or runner, it compares that one too.
-- `api/device-ci-starts.response.json`: each start of `past_review` has the new required field `age_ms` (integer or null, since #4562): how long before the answer the hub took it, by the hub's clock alone.
+- `api/device-ci-starts.response.json`: each start of `past_review` has the new required field `age_ms` (integer or null, since #4562): how long before the answer the hub took it, by the hub's clocks alone.
+  Since #4658 it is the larger of what the hub's wall clock and a clock nobody sets back say, and null also for a start that process did not take, as after a restart of the hub.
+  Until then it was the wall clock's alone.
+  Before and after, it is null while the wall clock is behind the start.
+  The form of the field did not change, so every runner and controller that knows it reads both.
   The controller tells by it whether the pull request left the head after the start was given, and reads no clock of its device for that.
   An older runner does not relay the field and an older hub does not say it; the controller then ends every start past the review rule `pull_request_left`.
   An older controller does not read it and keeps judging by `created_at`.

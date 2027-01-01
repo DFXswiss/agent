@@ -8,14 +8,16 @@ core repository to its task from three sources, the first that applies:
    repository the hub lists (`hub.core_repo`, not unlisted); the hub writes one `hub.core_pull_task` row with the
    session's task, the session, the operation, the row's role and the row's time (the hub's time of the operation's
    end), `source` `operation`, in the transaction of the new involvement row and under its ID (a replay writes
-   neither). A repository the hub does not list (or no longer: the device's list may be older than the hub's) writes
-   no such row; the involvement row is stored as before. A `pull` of a session outside that organization (or on a hub
-   without it) is refused `400 request_invalid` at `/pull` (`check_pull`), so a device that breaks another
-   organization's opaque tag is visible. The device learns the organization and the repositories from
-   `GET /v1/device/core-repos` (`device_list`): the hub decides (E-76), the device only adds the field for a row of that
-   organization and a repository on that list. The list also names every repository the organization's installation
-   reaches (ADR-1316 D-2): the `pull` of such a row writes no task link here, the hub only keeps the pull request with
-   the row's tag (`agent_hub.pulls.linked.name`), so a link of it leaves the open list once it ended.
+   neither; an adoption that turns out to be the creation writes one more row of role `created` under an ID of its own,
+   as the rows are never changed). A repository the hub does not list (or no longer: the device's list may be older
+   than the hub's) writes no such row; the involvement row is stored as before. A `pull` of a session outside that
+   organization (or on a hub without it) is refused `400 request_invalid` at `/pull` (`check_pull`), so a
+   device that breaks another organization's opaque tag is visible. The device learns the organization and the
+   repositories from `GET /v1/device/core-repos` (`device_list`): the hub decides (E-76), the device only adds the
+   field for a row of that organization and a repository on that list. The list also names every repository the
+   organization's installation reaches (ADR-1316 D-2): the `pull` of such a row writes no task link here, the hub only
+   keeps the pull request with the row's tag (`agent_hub.pulls.linked.name`), so a link of it leaves the open
+   list once it ended.
 2. **Title** (`link_title`, `title_task`): a title that starts with the first 8 hex digits of a task ID of the
    organization and ` - ` (the convention of the organization's pull requests) names that task when exactly one task of
    the organization matches; `link_title` writes it as a row of `source` `title` (no role, session or operation),
@@ -151,10 +153,12 @@ def link_operation(
     at: datetime,
     pull: tuple[str, int],
     pull_id: int | None = None,
+    row_id: str | None = None,
 ) -> bool:
     """Write the row of a new device's involvement row of the core organization (`check_pull`; module docstring,
-    source 1), under the operation's ID like that row (so at most one per operation); True when it wrote it, False for
-    a pull request of no listed core repository. `pull_id`, GitHub's ID of the pull request a creation or adoption
+    source 1), under the operation's ID like that row, or under `row_id` for the creation an adoption turned out to be
+    (`contexts.involvement`, "An adoption that turns out to be the creation"); True when it wrote it, False for a pull
+    request of no listed core repository. `pull_id`, GitHub's ID of the pull request a creation or adoption
     named (`CREATION_ROLES`; null from an older device), is kept with the row, so whose pull request it is reads it
     against the present pull request of the number (`agent_hub.automerge.admins.creation_counts`)."""
     repo, number = pull
@@ -168,7 +172,7 @@ def link_operation(
     connection.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
         " at, pull_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'operation', %s, %s)",
-        (operation_id, org_id, found[0], number, task_id, session_id, operation_id, role, at, kept),
+        (row_id or operation_id, org_id, found[0], number, task_id, session_id, operation_id, role, at, kept),
     )
     return True
 

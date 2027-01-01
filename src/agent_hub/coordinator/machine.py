@@ -80,9 +80,9 @@ green. Stale facts prove no end: they only hide the job from the device (`hidden
 its starts, so all its waits go on. The state names the read reason of those facts meanwhile, as `checks` does. Facts
 that stay stale for `CHECKS_WAIT` (`State.hidden_since`) end the job like a wait for the checks: `ask` (`_hiding`).
 Missing rows never come before Review 1 or the fix of its findings (`_ends_wait`). A Review 2 that has its job keeps it.
-Three heads do not wait, because nothing would end the wait: a fork's whose light checks nobody started; one whose
-checks are held without a red or running one (`checks_held`), unless its rows are open; and, by review comments, a
-draft that gets its label `ci` only with the job `review_2`.
+Three heads do not wait, because nothing would end the wait: a fork's of which at least one
+required light workflow still has no run; one whose checks are held without a red or running one (`checks_held`),
+unless its rows are open; and, by review comments, a draft that gets its label `ci` only with the job `review_2`.
 
 Every wait counts from the delivery of the job that started its step (`_began`).
 
@@ -160,7 +160,8 @@ head that adds nothing to its base the wait `no_change_yet`, and the quiet time 
 head's newest check run and merge request; a check run or a merge request that goes on (`Facts.merging`) holds that
 hour, and both together at most `CHECKS_WAIT`; then the session gets the job `ask` with the reason `not_merged`, which
 names the merge request and its reason (`Order.code`). A merge request that starts within those `CHECKS_WAIT` takes back
-the job no session got yet (`_merges_again`), and they go on from where they began. The same holds while the hub cannot
+the job no session got yet (`_merges_again`), also when it ended before the next pass, and they go on from where they
+began. The same holds while the hub cannot
 read what holds it (ADR-3398). A draft whose hold keeps only the hub's own Ready from it (`Facts.session_ready`) gets
 the job `closing` once, whose session requests Ready itself (`_ready_left`, ADR-1905).
 While the facts of the finished head are only stale (`Facts.checks_stale`: a push to the base) it stays `done` with
@@ -474,8 +475,9 @@ that waits for a person (`Facts.held`); `ready_pending`, `merge_pending` - a fin
 merged yet; `change_unread` - the reader has not counted the head's changed files;
 `carry_pending` - the judgement of a carry-over or the scope; `review2_unread` - the model of the head's Review 2 is not
 read; `silent` - no reason for `SILENT_AFTER`, an error; `person_merge` - a finished head only a person makes Ready or
-merges (`PERSON_HOLDS`), or in `checks` a fork's head whose light checks nobody started within `LIGHT_WAIT`
-(`_fork_ends`); `earlier_open` - a finished head whose line `Merge order` names an open pull request;
+merges (`PERSON_HOLDS`), or in `checks` a fork's head of which at least one required light workflow
+still has no run after `LIGHT_WAIT` (`_fork_ends`); `earlier_open` - a finished head whose line `Merge order` names an
+open pull request;
 `heavy_queue` - another pull request of the task has the job for the rows of its heavy runs; `base_red` - every red
 check of the head is red at the tip of its base as well; `rounds_pause` - the growing time before the next Review 1 of a
 pull request with many rounds (`_paused`)."""
@@ -790,6 +792,9 @@ class Facts:
     light_ran: bool = False
     """The light checks of the trusted lifecycle have a run on the head (`light_missing` false in auto-merge's facts of
     the head)."""
+    light_unread: bool = False
+    """The facts of the head come from a build that could not read whether its light checks ran
+    (`hubfacts.LIGHT_UNREAD`): they look held (`CHECKS_HELD`), but nobody knows them until the next build."""
     scopable: bool = False
     """The switch `coordinator_review1_scope` is on, the hub's reader reads the repository and an earlier head has a
     clean Review 1: the hub can scope Review 1 of the head (ADR-1476)."""
@@ -1110,8 +1115,9 @@ class Order:
     merging: bool = False
     """That request had not ended when the job was given (`Facts.merging`); kept only then."""
     hub_since: datetime | None = None
-    """The `State.hub_since` that ended in this job `NOT_MERGED`: a merge request that starts before a session got the
-    job goes on from it (`_merges_again`); kept only with that reason."""
+    """The `State.hub_since` that ended in this job `NOT_MERGED`, later by the time the facts were stale since
+    (`_fresh`): a merge request that starts before a session got the job goes on from it (`_merges_again`); kept only
+    with that reason."""
 
     def json(self) -> dict[str, Any]:
         return {
@@ -1222,9 +1228,18 @@ class Order:
             notice=value.get("notice") is True,  # none in a job written before ADR-3826's amendment of 2026-12-28
             code=value.get("code"),
             merging=value.get("merging") is True,
-            hub_since=None if value.get("hub_since") is None else parse_time(value["hub_since"]),
+            hub_since=_hub_since_of(value),
             **_overlap_of(value),
         )
+
+
+def _hub_since_of(value: Mapping[str, Any]) -> datetime | None:
+    """`Order.hub_since` of a job's JSON. A job `NOT_MERGED` written before it was kept (#4844) counts from `HUB_WAIT`
+    before the job: the hub's hour was over by then, so it began no later. A merge takes such a job back like any other
+    (`_merges_again`), at most `CHECKS_WAIT` less that hour after it was ordered."""
+    if value.get("hub_since") is not None:
+        return parse_time(value["hub_since"])
+    return parse_time(value["at"]) - HUB_WAIT if value["reason"] == NOT_MERGED else None
 
 
 def _records_json(found: tuple[str | None, str | None]) -> dict[str, Any]:
@@ -1423,7 +1438,7 @@ class State:
     later by the time its facts were stale; a new step clears it."""
     stale_since: datetime | None = None
     """Since when the facts of the finished head are stale without a break, while the hub leads and the step is `done`
-    (`_fresh`)."""
+    or `asked` with the job `NOT_MERGED` (`_fresh`)."""
     stale_spans: Spans = ()
     """The times the facts of the finished head were stale, each up to the first fresh pass after it, the oldest first:
     an end of a check run or merge request counts later by what of them is after it (`_lost`). Those no known end lies
@@ -1683,7 +1698,14 @@ _REBUILT_OF_HEAD = (
     "heavy_rested",
     "base_used",
 )
-"""What `rebuilt` takes over for the head the unreadable state names."""
+"""What `rebuilt` takes over for the head the unreadable state names, of the same pull request alone."""
+
+
+def _names_another(value: Mapping[str, Any], facts: Facts) -> bool:
+    """The unreadable state `value` names another pull request than `facts`; one without a repository or a number that
+    reads may still be of this one."""
+    repo, number = value.get("repo"), value.get("number")
+    return (isinstance(repo, str) and repo != facts.repo) or (type(number) is int and number != facts.number)
 
 
 def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> State:
@@ -1692,12 +1714,26 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
     knows which job the session got, so a review of the head may be running. The state is therefore the wait for that
     review, as after its delivered job: a result the hub holds moves it on at once, and only a run that has ended
     without one is started again (`_review`), so no review is ordered twice. Taken over is what reads by itself and no
-    fact tells. The job `closing` no session got is lost with the state, so the head counts as not closed and the job
-    comes again (as `_withdrawn`), but not where the hub writes the closing comment and its write does not read: a
-    second one could follow it. Without facts it is the start."""
+    fact tells, and what belongs to the head (`_REBUILT_OF_HEAD`) only where the state names exactly this repository,
+    number and head: two pull requests may have one head, and a state without its number may be of the other one.
+
+    The job `closing` no session got is lost with the state, so the head counts as not closed and the job comes again
+    (as `_withdrawn`). Where the hub writes the closing comment, it comes again only when that write of this head was
+    taken over, which keeps the hub from a second one (`_recorded`); without it - unreadable, empty or missing - the
+    head stays closed. So does one whose state does not say which pull request it is of, unless the hub's closing record
+    alone counts (`Facts.records_decide`): then no comment can come twice. The job `write_back` no session got comes
+    again too: its write is to be given back.
+
+    A head without a change is observed: no review is ordered for it (`_without_change`), so none is waited for. So is
+    a head other than the one `value` names, or one it names for another pull request, while its changed files are not
+    counted: no job was given for it. A state that does not say which pull request it is of may be of this one, so a
+    review of its head may run. Without facts it is the start."""
     if facts is None:
         return State()
-    same = value.get("head") == facts.head
+    head = value.get("head") == facts.head
+    same = head and (value.get("repo"), value.get("number")) == (facts.repo, facts.number)
+    maybe = head and not _names_another(value, facts)  # `same`, or a state that does not say of which one it is
+    closes = same or (maybe and not facts.records_decide)
     empty = State(repo=facts.repo, number=facts.number, head=facts.head, since=now).json(now)
     kept: dict[str, Any] = {}
     for key in (*_REBUILT, *(_REBUILT_OF_HEAD if same else ())):
@@ -1714,20 +1750,48 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
     if isinstance(order, Mapping) and order.get("delivered_at") is None:
         ungiven = order
     unnamed = bool(ungiven.get("light"))
-    lost = ungiven.get("kind") == CLOSING and (ungiven.get("hub") is not True or "writes" in kept)
+    taken = State.of({**empty, **kept})
+    written = taken.write_of(CLOSING_COMMENT)
+    # a job names `hub` only where the hub writes the comment (`Order.json`), whatever stands there now
+    lost = ungiven.get("kind") == CLOSING and (
+        "hub" not in ungiven or (written is not None and written.head == facts.head)
+    )
     state = replace(
-        State.of({**empty, **kept}),
+        taken,
         rounds=rounds,
         total=total if type(total) is int else rounds,
-        closed_head=same and value.get("closed_head") is True and not lost,
+        closed_head=closes and value.get("closed_head") is True and not lost,
         ready_open=same and value.get("ready_open") is True,
         lit=same and value.get("lit") is True and not unnamed,
         tries=1,
     )
+    if ungiven.get("kind") == WRITE_BACK:
+        state = replace(state, writes=_not_given(state.writes, ungiven.get("reason"), ungiven.get("run")))
+    if facts.unchanged or not (maybe or facts.change_read):
+        return replace(state, step=OBSERVE, tries=0)
     first = _carried(facts, state, 1)
-    # Review 2 may run only where the machine could have ordered it: Review 1 is clean and no light check is awaited
-    second = first is not None and first.result == NO_DEFECT and not _light_open(facts, state, {1: first, 2: None})
+    if first is None or first.result != NO_DEFECT:
+        return replace(state, step=REVIEW_1)
+    # Review 2 may run only where the machine could have ordered it: Review 1 is clean and no light check is awaited -
+    # or was awaited then, though one runs again now. A review older than the result of the Review 1 the head counts, a
+    # carried one too, is that run itself
+    runs = _of_run(replace(facts, review1=first), 2, facts.reviewing_since) is not None
+    given = runs or (maybe and _second_given(value))
+    second = given or not _light_open(facts, state, {1: first, 2: None})
     return replace(state, step=REVIEW_2 if second else REVIEW_1)
+
+
+def _not_given(writes: tuple[Write, ...], kind: object, run: object) -> tuple[Write, ...]:
+    """The writes of the head with the one of a job `write_back` no session got, named by its `kind` and review run, as
+    not given back yet: `_given_back` orders the job again."""
+    return tuple(replace(item, back=False) if (item.kind, item.run) == (kind, run) else item for item in writes)
+
+
+def _second_given(value: Mapping[str, Any]) -> bool:
+    """Whether the unreadable state `value` says anywhere that Review 2 of its head was ordered (`rebuilt`)."""
+    order = value.get("order")
+    kind = order.get("kind") if isinstance(order, Mapping) else None
+    return REVIEW_2 in (value.get("step"), kind) or value.get("running") == 2
 
 
 def runs_of(value: object) -> Runs:
@@ -1930,10 +1994,14 @@ def _undelivered(facts: Facts, state: State, now: datetime) -> State:
 def _merges_again(facts: Facts, order: Order, now: datetime) -> bool:
     """While the hub leads, a merge request goes on again although the undelivered job `order` says that none came, and
     the `CHECKS_WAIT` of the hub's own step is not over (`_finished`): the job is withdrawn, since its session would
-    push a new head under that merge. After that time a request that goes on keeps the job, as it gives one."""
-    if not facts.leads or not facts.merging or order.reason != NOT_MERGED:
+    push a new head under that merge. After that time a request that goes on keeps the job, as it gives one. A request
+    that started and ended between two passes counts the same while the hour from its end is not over. The hour of an
+    end the hub knew when it first ordered the job was over by then (`_finished`), so only a later end is within it."""
+    if not facts.leads or order.reason != NOT_MERGED or order.hub_since is None:
         return False
-    return order.hub_since is not None and now <= order.hub_since + CHECKS_WAIT
+    ended = facts.merge_ended
+    within = facts.merging or (ended is not None and now <= ended + HUB_WAIT)
+    return within and now <= order.hub_since + CHECKS_WAIT
 
 
 def _started(state: State, why: Why) -> State:
@@ -1996,11 +2064,17 @@ def _observed(facts: Facts, state: State, now: datetime) -> State:
 def _fresh(facts: Facts, state: State, now: datetime) -> State:
     """The state with since when the facts of the finished head are stale (`State.stale_since`). While they are, the hub
     makes neither its Ready nor its merge, so the first fresh facts move the start of its hour (`State.hub_since`) by
-    that time, and the ends that start the hour again as well (`State.stale_spans`, `_lost`)."""
-    if facts.leads and state.step == DONE and facts.checks_stale:
+    that time, and the ends that start the hour again as well (`State.stale_spans`, `_lost`). The start the job
+    `NOT_MERGED` keeps (`Order.hub_since`) moves in the same way, so the time left for a merge request that takes the
+    job back is one of fresh facts as well (`_merges_again`), also when a session had the job in between."""
+    job = state.order if state.step == ASKED else None
+    due = None if job is None else job.hub_since
+    if facts.leads and facts.checks_stale and (state.step == DONE or due is not None):
         return replace(state, stale_since=state.stale_since or now)
     if state.stale_since is None:
         return state
+    if job is not None and due is not None:
+        return replace(state, order=replace(job, hub_since=due + (now - state.stale_since)), stale_since=None)
     if state.hub_since is None:
         return replace(state, stale_since=None)
     spans = (*_spans(facts, state.stale_spans), (state.stale_since, now))
@@ -2251,7 +2325,7 @@ def _cause_over(facts: Facts, state: State) -> bool:
         defects = any(found is not None and found.result == DEFECTS for found in (facts.review1, facts.review2))
         return now_held or waits or defects or facts.ci in ("failure", ROWS_OPEN)
     if order.reason == CHECKS_REASON:
-        # a job for checks nobody started, or held ones, is over as well once a check of the head runs
+        # a job for light checks that have no run yet, or for held ones, is over as well once a check of the head runs
         runs = state.stuck_since is not None and facts.wait[0] == CHECKS_PENDING
         return runs or facts.ci in ("success", "failure", ROWS_OPEN)
     review = {1: facts.review1, 2: facts.review2}.get(order.run or 0)
@@ -2531,8 +2605,8 @@ def _anew(state: State, now: datetime) -> State:
 def _renewed(facts: Facts, order: Order) -> Order:
     """A job no session has yet, or one offered again, while the records decide: it names the earlier head the facts
     prove in this pass, and none while they prove none, which is the full review; a later pass that proves one again
-    names it again (ADR-3099). A job for a merge that did not come names the merge request as this pass read it. A
-    delivered job never changes."""
+    names it again (ADR-3099). A job for a merge that did not come names the merge request as this pass read it.
+    What a delivered job says never changes."""
     if order.reason in (MERGE_STOPPED, NOT_MERGED) and facts.hold_read:
         return replace(order, code=facts.merge_code, merging=facts.merging)
     if not facts.records or order.kind not in (REVIEW_1, REVIEW_2):
@@ -2604,11 +2678,11 @@ def _ends_wait(facts: Facts, review1: Review | None) -> bool:
 
 def _light_open(facts: Facts, state: State, reviews: Mapping[int, Review | None]) -> bool:
     """Review 2 of the head has no job yet and waits for the light checks (module docstring, "Review 2 waits for the
-    light checks")."""
+    light checks"); so it does while nobody could read them (`Facts.light_unread`)."""
     if facts.ci != "pending" or state.step == REVIEW_2 or state.running == 2 or facts.wait[0] == FORK_HEAD:
         return False
     if facts.wait[0] == CHECKS_HELD:
-        return facts.rows_open
+        return facts.rows_open or facts.light_unread
     first = reviews[1]
     own = first is not None and first.carried_from is None
     # by review comments the label `ci` of the job `review_2` starts the checks of a draft that lacks it (ADR-902)
@@ -3241,14 +3315,18 @@ def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId, reviews:
         if facts.records_decide:  # the hub's closing record alone counts: no comment (`Facts.records_decide`)
             closing = _order(state, now, make_id, CLOSING, recorded=True, **named)
             return replace(closing, closed_head=True)
-        hub = facts.hub_writes  # the hub posts the closing comment itself (module docstring, "The hub's own writes")
+        # the hub posts the closing comment itself (module docstring, "The hub's own writes"); one it recorded for this
+        # head before stays its own also while it cannot write, or the session would post a second one: a write it
+        # cannot make goes back to the session by itself (`_given_back`)
+        written = state.write_of(CLOSING_COMMENT)
+        hub = facts.hub_writes or (written is not None and written.outcome != STALE_WRITE)
         closing = _order(state, now, make_id, CLOSING, hub=hub, **named)
         if hub:
             closing = _recorded(closing, CLOSING_COMMENT, now, make_id, **named)
         return replace(closing, closed_head=True)
     if facts.ci in ("failure", ROWS_OPEN):
         return _red(facts, state, now, make_id)
-    if state.stale_since is not None:
+    if state.step == DONE and state.stale_since is not None:  # beside the job `NOT_MERGED` it moves `hub_since` alone
         return _stale(facts, state, state.stale_since + CHECKS_WAIT, now, make_id)
     return _checking(facts, state, now, make_id)
 
@@ -3278,12 +3356,12 @@ def closed_carried(facts: Facts, state: State) -> tuple[str | None, str | None] 
 
 
 def _checking(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
-    """The wait for the checks of the head, at most `CHECKS_WAIT`; none of that limit on a fork's head whose light
-    checks nobody started (module docstring, "A branch in a fork"). A delivered job `fix_checks` of the head stays its
-    job meanwhile, so the same red check gives no second one; after that limit its own wait goes on (`_unpushed`). While
-    the hub leads, that wait would offer the job for the rows again at a head whose light checks are not green
-    (`_rows_over`), so the head waits for its checks instead, and the limit counts once per head (`_checks_end`): a head
-    that comes back to this step after it asks at once."""
+    """The wait for the checks of the head, at most `CHECKS_WAIT`; none of that limit on a fork's head of
+    which at least one required light workflow still has no run (module docstring, "A branch in a fork"). A delivered
+    job `fix_checks` of the head stays its job meanwhile, so the same red check gives no second one; after that
+    limit its own wait goes on (`_unpushed`). While the hub leads, that wait would offer the job for the rows again at a
+    head whose light checks are not green (`_rows_over`), so the head waits for its checks instead, and
+    the limit counts once per head (`_checks_end`): a head that comes back to this step after it asks at once."""
     if state.step == FIXING and state.order is not None and state.order.kind == FIX_CHECKS:
         if now - _began(state) <= CHECKS_WAIT:
             return _waiting(state, facts.wait, _checked_until(facts, state, now))
@@ -3344,9 +3422,10 @@ def _fork_ends(facts: Facts, state: State) -> datetime | None:
 
 def _stuck(facts: Facts) -> bool:
     """Nothing makes the pending checks of the head green by itself: they are held, or the hub knows that no run of its
-    light checks exists although one is owed (`Facts.light_absent`). Never while the facts cannot be read, nor for a
-    fork's head, whose reasons are others."""
-    return facts.wait[0] == CHECKS_HELD or (facts.wait[0] == LIGHT_MISSING and facts.light_absent)
+    light checks exists although one is owed (`Facts.light_absent`). Never while the facts or the light checks
+    (`Facts.light_unread`) cannot be read, nor for a fork's head, whose reasons are others."""
+    held = facts.wait[0] == CHECKS_HELD and not facts.light_unread
+    return held or (facts.wait[0] == LIGHT_MISSING and facts.light_absent)
 
 
 def _unstuck(facts: Facts, state: State) -> State:

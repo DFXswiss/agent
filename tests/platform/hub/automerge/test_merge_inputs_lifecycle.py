@@ -375,8 +375,8 @@ def test_a_finished_pull_request_among_hundreds_that_changed_is_built_first(scen
     assert len(following) == 1
     assert (following[0].repo_id, following[0].number) not in taken
     assert waits.count == MANY + 1
-    # the figures are reported, never judged: the 100 ms rule is the measurement's alone (ADR-3753), row
-    # `WORK hubfacts.due_and_waiting` of the response times
+    # the figures are reported, never judged: the rule of the maximum response times is the measurement's alone
+    # (ADR-3753), row `WORK hubfacts.due_and_waiting` of the response times
     for what, seconds in (("due urgent", elapsed), ("due skip", took), ("waiting", measured)):
         figure("hubfacts.due_and_waiting", seconds, what)
 

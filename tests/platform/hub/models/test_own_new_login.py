@@ -216,14 +216,23 @@ def test_a_late_429_judged_while_the_new_version_is_written_waits_for_the_write(
 
 def test_the_counted_429_of_the_former_login_make_no_streak_of_the_new_one(keys: Keys) -> None:
     """The `429` the former login got while it was marked used up stay counted; once a new version ends the mark,
-    they count no more for a streak: the first `429` of the new login after the grace marks nothing."""
+    they count no more for a streak: the first `429` of the new login after the grace marks nothing. The
+    first one makes the hub decide again, and the session waits from then on by a new order on the same subscription,
+    which starts no new grace: the second one, under that order, counts as well. It changes nothing, so it writes no
+    further order."""
     writer = keys.bill.scene.writer.id
     _record(keys, writer, SUBSCRIPTION)
     session = _placed(keys)
+    placed = _current(keys, session)[0]
     _wait(keys, 120)
     _limit(keys, OWN(writer), "exhausted", session, at=_now(keys), until=_now(keys) + timedelta(days=2))
-    # both under the first order: the hub decides again after each refusal, and that order is too young to count
-    assert [_observe(keys, session, "429", seq=1) for _ in range(2)] == ["counted", "counted"]
+    assert not _waits(keys, session)
+    assert _observe(keys, session, "429") == "counted"
+    waiting = _current(keys, session)
+    assert waiting[:4] == (placed + 1, "subscription", "own", None)
+    assert _waits(keys, session)
+    assert _observe(keys, session, "429") == "counted"
+    assert _current(keys, session) == waiting
     _new_version(keys, writer)
     _stored(keys, writer)
     settings.bind(keys.hub.config)

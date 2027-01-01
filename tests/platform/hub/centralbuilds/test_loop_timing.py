@@ -2,7 +2,7 @@
 `centralbuilds.loop`; ADR-538 section 4c points 2 and 3). The pass is no API request, but a report of
 `POST /v1/device/central-builds/steps` or `/reports` of a build the pass changes waits for the pass's commit (the
 build's lock, `store.Changes.claim`), and so does every writer of the audit chain once the pass appends its audit rows
-or places a build. So every pass transaction - from its first statement to its commit - holds the bound of 100 ms too,
+or places a build. So every pass transaction - from its first statement to its commit - holds the maximum too,
 and so does each of its statements.
 
 The volume of V18 of the hub call inventory: `RULES` rules stored in `hub.build_rule` with `VERSIONS` versions each,
@@ -32,6 +32,7 @@ import pytest
 
 from agent_hub.centralbuilds import store
 from agent_hub.db.pool import transaction
+from agent_hub.http import maximum
 from tests.platform.hub import statement_budget
 from tests.platform.hub.central.test_central import certificate, features, post, root_public
 from tests.platform.hub.central.test_renewals import online
@@ -46,7 +47,7 @@ CHANGED = 10
 AUDIT_ROWS = 1_000_000
 SAMPLES, RECENT = 100_000, 1_000
 RUNS = 20
-BOUND_S = 0.100
+BOUND_S = maximum.DEFAULT_SECONDS
 ONLINE_SECONDS = 90
 TASK_ID = "01a27e33-0000-7000-8000-0000000000e2"
 SESSION = "01a27e33-0000-7000-8000-0000000000e5"
@@ -272,4 +273,4 @@ def test_every_pass_of_the_build_loop_holds_the_bound(desk: Desk, seeded: tuple[
     _figures("steady", steady, 0)
     _figures(f"refused ({CHANGED} builds placing, {CHANGED} building, {RECENT} new samples)", refused, 0)
     over = [f"{value * 1000:.1f} ms" for value in new_seconds + steady + refused if value > BOUND_S]
-    assert not over, f"passes over 100 ms: {over}"
+    assert not over, f"passes over the maximum: {over}"

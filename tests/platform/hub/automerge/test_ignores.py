@@ -135,10 +135,10 @@ def test_a_time_over_3_days_ahead_is_refused(
 
 
 def test_an_overrun_of_a_red_run_needs_no_task_for_30_days(writer: psycopg.Connection[Any], scene: Scene) -> None:
-    over = "106.2 ms: SELECT 1, 'pulls'"
+    over = "506.2 ms: SELECT 1, 'pulls'"
     assert judge(writer, scene, entry("2027-01-26T12:00:00Z", over)) == []
     assert judge(writer, scene, entry("2027-01-26T12:00:01Z", over)) == [[ROW, ignores.TOO_FAR]]
-    assert judge(writer, scene, entry(SOON, "100 ms: COMMIT")) == [[ROW, ignores.UNNAMED]]
+    assert judge(writer, scene, entry(SOON, "500 ms: COMMIT")) == [[ROW, ignores.UNNAMED]]
     assert judge(writer, scene, entry(SOON, over, run=(*FAILED[:3], "pass"))) == [[ROW, ignores.UNNAMED]]
     task = task_of(writer, scene)  # a named task beside it is still judged
     assert judge(writer, scene, entry(SOON, over), entry(SOON, task, name="hub/new")) == []
@@ -212,7 +212,7 @@ def test_a_task_in_place_of_an_overrun_of_the_same_run_is_judged(
     ):
         assert judge(writer, scene, entry(until, task, run=same)) == found
     assert judge(writer, scene, entry(until, run=same)) is None  # no reason, so `heavy test rows` alone judges it
-    assert judge(writer, scene, entry(until, "106.2 ms: COMMIT", run=same)) is None
+    assert judge(writer, scene, entry(until, "506.2 ms: COMMIT", run=same)) is None
     spelled = entry(until, uuid7(), run=("2026-12-27T10:00:00+00:00", *FAILED[1:]))  # the same moment in another form
     assert judge(writer, scene, spelled) == [[ROW, ignores.CLOSED]]
     writer.execute("UPDATE hub.core_list_row SET ignored_until = %s", (datetime(2027, 1, 26, 12, tzinfo=UTC),))
@@ -231,14 +231,14 @@ def test_a_newer_run_with_the_time_of_the_base_is_judged_by_its_own_reason(
     writer.execute("UPDATE hub.core_list_row SET ignored_until = %s", (datetime(2027, 1, 26, 12, tzinfo=UTC),))
     far = entry("2027-01-26T12:00:00Z", task_of(writer, scene))
     assert judge(writer, scene, far) == [[ROW, ignores.TOO_FAR]]
-    assert judge(writer, scene, entry("2027-01-26T12:00:00Z", "106.2 ms: COMMIT")) == []
+    assert judge(writer, scene, entry("2027-01-26T12:00:00Z", "506.2 ms: COMMIT")) == []
 
 
 def test_an_overrun_of_an_older_run_hides_no_task_of_the_run_that_counts(
     writer: psycopg.Connection[Any], scene: Scene
 ) -> None:
     """Both runs have the same time. Red on the old state: the reason of the later file counted for either run."""
-    older = entry(task="106.2 ms: COMMIT", run=("2026-12-27T10:30:00Z", *FAILED[1:]))
+    older = entry(task="506.2 ms: COMMIT", run=("2026-12-27T10:30:00Z", *FAILED[1:]))
     for state, found in (("closed", [[ROW, ignores.CLOSED]]), ("idle", [])):
         assert judge(writer, scene, entry(task=task_of(writer, scene, state)), older) == found
 
@@ -448,7 +448,7 @@ def test_a_build_judges_by_the_setting_it_began_with(writer: psycopg.Connection[
 def test_a_newer_failure_of_the_change_does_not_hide_behind_its_overrun(
     monkeypatch: pytest.MonkeyPatch, writer: psycopg.Connection[Any], scene: Scene
 ) -> None:
-    over = entry(task="106.2 ms: COMMIT")
+    over = entry(task="506.2 ms: COMMIT")
     later = entry("", run=("2026-12-27T11:30:00Z", "1.000", "4", "fail"))
     second = FILE.replace("110500", "113500")
     for files, judged in (((added(over),), True), ((added(over), added(later, second)), False)):

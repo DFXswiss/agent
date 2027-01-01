@@ -1,6 +1,6 @@
 """E-87 (ADR-2032 S9b and S9c, ADR-1191): the three reads of a pull request from the hub's mirror
-(`agent_hub.ghmirror.sessionread`) answer every single call within 100 ms in the hub's process, and every database
-statement of them stays within 100 ms, on a real PostgreSQL with the stored deliveries, pull requests, comments and
+(`agent_hub.ghmirror.sessionread`) answer every single call within the maximum in the hub's process, and every database
+statement of them stays within the maximum, on a real PostgreSQL with the stored deliveries, pull requests, comments and
 reviews of a large organization.
 
 Measured as `test_core_pull_read_timing` does: `Timer` around the hub app's whole ASGI stack, and every statement from
@@ -73,7 +73,7 @@ SELECT gen_random_uuid(), 1000000 + p, 'invented-org', 7, 1000 + p, 'action_' ||
 
 
 @pytest.mark.timing
-def test_the_reads_of_a_pull_request_and_each_statement_stay_below_100_ms(
+def test_the_reads_of_a_pull_request_and_each_statement_stay_below_the_maximum(
     scene: Scene,
     migrated_db: HubDatabase,
     monkeypatch: pytest.MonkeyPatch,

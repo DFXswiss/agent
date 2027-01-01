@@ -18,9 +18,9 @@ WebSocket (`agent_hub.stream.ws`) writes the rows:
 - `heartbeat`: the heartbeat time and `device.capacity` are updated - only while the row still belongs to this
   connection, the connection has not ended and the device is still usable (otherwise the connection was superseded by
   a newer one, expired, or the device was decertified or removed, and the socket closes); of a heartbeat recorded
-  after its connection ended the load measurement alone is stored. The states of the sessions
-  it names go to `reported_states` (session ID to state and the hub's time of the frame): they do
-  not pass the outbox, so the watchdog sees by them that a session moved on whose report is late
+  after its connection ended the load measurement alone is stored, its free figure only beside the disk figures of the
+  stored capacity. The states of the sessions it names go to `reported_states` (session ID to state and the hub's time
+  of the frame): they do not pass the outbox, so the watchdog sees by them that a session moved on whose report is late
   (`agent_hub.failover.watchdog`), and nothing else reads them. Every frame adds its share, because a heartbeat may be
   split into several, and an entry goes once a complete heartbeat left the session out (`WHOLE`). A connect
   keeps the entries apart, as the words of an earlier connection (`BEFORE`). Beside them stand the time of the newest
@@ -60,17 +60,22 @@ Audit rows carry the device as actor and target and, for org devices, the owning
 Every change of the online state or of the capacity is announced after the commit as the internal signal
 `device.presence` (`device_id`, `online` 1/0) or `device.capacity` (`device_id`) through `agent_hub.signals`; the
 scheduler (HUB-09) subscribes in `scheduler/signals.py` to re-run placement. A heartbeat whose measurement gives the
-device a fresh load score again (it had none, or one older than `LOAD_FRESH_SECONDS`) announces `device.capacity` as
-well, also when the capacity did not change: the device became eligible by it. A heartbeat that clears an offline time
-its connect had left (a connect through a hub process of an older release) announces no `device.presence`: the online
-state of the device did not change by it, and a heartbeat alone moves no task (ADR-4581, section 1). The
-hub never queues hints for offline
-devices (they reconcile on connect).
+device a fresh load score again (it had none, or one older than `LOAD_FRESH_SECONDS` when the heartbeat is recorded)
+announces `device.capacity` as well, also when the capacity did not change: the device became eligible by it. A
+connection that takes the place of another one while the device is still online changes no online state; it may store
+another runner version, host name or hardware name, so it is announced as `device.renewed` (`device_id`), which the
+operations page follows (ADR-4753). A
+heartbeat that clears an offline time its connect had left (a connect through a hub process of an older release)
+announces `device.presence` as a connect does (`Heartbeat.returned`): for everything that reads the device row the
+device is back by it, and the tasks that depend on the device follow by that event and not by an interval (ADR-4581,
+section 1). The signal only says that the device changed; what a subscriber stores it derives from the rows, so the
+heartbeat stores nothing a connect of the same device would not store. The hub never queues hints for offline devices
+(they reconcile on connect).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -92,7 +97,8 @@ from agent_hub.sessions.effects import Effects
 Connection = psycopg.Connection[Any]
 PRESENCE_SIGNAL = "device.presence"
 CAPACITY_SIGNAL = "device.capacity"
-SIGNALS = (PRESENCE_SIGNAL, CAPACITY_SIGNAL)
+RENEWED_SIGNAL = "device.renewed"
+SIGNALS = (PRESENCE_SIGNAL, CAPACITY_SIGNAL, RENEWED_SIGNAL)
 CHANNEL_DETAIL = {"channel": "ws"}
 WORKING = "working"
 WORKED_KEPT_SECONDS = 7200
@@ -185,11 +191,14 @@ NONE_NAMED: Mapping[str, str] = {}
 class Heartbeat:
     """Outcome of a heartbeat: `current` False ends the connection, `revoked` because the device may no longer be used
     (not because a newer connection took its place); `capacity_changed` announces the new capacity (or a load score
-    that is fresh again)."""
+    that is fresh again); `returned`: the heartbeat cleared an offline time left on the device row, so the device is
+    announced again as after a connect (`announce_presence`). Only a heartbeat of the device's living connection and of
+    a device that may be used clears one, so `returned` is never true beside `revoked` or without `current`."""
 
     current: bool
     revoked: bool = False
     capacity_changed: bool = False
+    returned: bool = False
 
 
 # The device rule of the signature gate (agent_hub.device.keys): active, principal enabled, an org device still an
@@ -353,14 +362,24 @@ def record_load(
 
 
 def _revived(
-    connection: Connection, device_id: UUID, now: datetime, capacity: Mapping[str, Any], before: datetime | None
+    connection: Connection,
+    device_id: UUID,
+    now: datetime,
+    capacity: Mapping[str, Any],
+    before: datetime | None,
+    *,
+    figures: Mapping[str, Any] | None,
+    clock: Callable[[], datetime] | None,
 ) -> bool:
-    """Store the load measurement a heartbeat carries, if any (`record_load`). True when the device had no fresh score
-    (`before`: the time of the one it had) and has one now: it became eligible, so the placement runs again."""
+    """Store the load measurement a heartbeat carries, if any (`record_load`, with the disk figures `figures`). True
+    when the device had no fresh score (`before`: the time of the one it had) and has one now: it became eligible, so
+    the placement runs again. Both are judged at the time of the record (`clock`), not of the arrival `now`: the score
+    the device had may have expired while the heartbeat waited."""
     found = measurement(capacity)
-    if found is None or not record_load(connection, device_id, now, *found, figures=capacity):
+    if found is None or not record_load(connection, device_id, now, *found, figures=figures):
         return False
-    return before is None or before < now - timedelta(seconds=LOAD_FRESH_SECONDS)
+    oldest = (now if clock is None else clock()) - timedelta(seconds=LOAD_FRESH_SECONDS)
+    return now >= oldest and (before is None or before < oldest)
 
 
 def heartbeat(
@@ -372,11 +391,12 @@ def heartbeat(
     now: datetime,
     capacity: Mapping[str, Any],
     states: Mapping[str, str] | None = NONE_NAMED,
+    clock: Callable[[], datetime] | None = None,
 ) -> Heartbeat:
-    """Record a heartbeat of this connection, the session states it names (`states`, by session ID; None when the
-    device could not read its sessions, which takes no session's word away, `BACK`), the reported capacity
-    and its load measurement, if it carries one (`record_load`; lock order: device row, presence row - the same as
-    `connect`)."""
+    """Record a heartbeat of this connection that arrived at `now`, the session states it names (`states`, by session
+    ID; None when the device could not read its sessions, which takes no session's word away, `BACK`), the reported
+    capacity and its load measurement, if it carries one (`record_load`; lock order: device row, presence row - the same
+    as `connect`). `clock`: the hub's, for a heartbeat that may have waited (`_revived`); None records it at `now`."""
     # `NO KEY UPDATE` (`agent_hub.platform.pause.DEVICE_ROW_LOCK`): the heartbeat changes no key of the row, and the
     # weaker lock never holds up the `FOR KEY SHARE` of an insert that names the device under the audit lock
     device = _device(connection, device_id, "NO KEY UPDATE")
@@ -407,13 +427,18 @@ def heartbeat(
     if device is None or not device[0]:
         return Heartbeat(current=False, revoked=True)
     if owned is None:
-        # the connection ended while its heartbeat waited: only the measurement still counts, at its own time
-        return Heartbeat(current=False, capacity_changed=_revived(connection, device_id, now, capacity, device[2]))
-    # a connect through a hub process of an older release did not clear it (ADR-087 section 1); no signal follows: the
-    # comparison of the job of the operations finds a task whose stored state lags behind it (ADR-4581 section 1)
-    connection.execute(
-        "UPDATE hub.device SET offline_since = NULL WHERE id = %s AND offline_since IS NOT NULL", (device_id,)
-    )
+        # the connection ended while its heartbeat waited: only the measurement still counts, at its own time. The
+        # reservations are read against the stored capacity, which may be another heartbeat's: beside other disk figures
+        # the free figure stays unknown, as without any
+        figures = capacity if diskroom.stamp(device[1]) == diskroom.stamp(capacity) else None
+        revived = _revived(connection, device_id, now, capacity, device[2], figures=figures, clock=clock)
+        return Heartbeat(current=False, capacity_changed=revived)
+    # a connect through a hub process of an older release did not clear it (ADR-087 section 1); the caller announces
+    # the device again, as a connect does, so what depends on it follows by the event (ADR-4581 section 1)
+    returned = connection.execute(
+        "UPDATE hub.device SET offline_since = NULL WHERE id = %s AND offline_since IS NOT NULL RETURNING 1",
+        (device_id,),
+    ).fetchone()
     # the measurement is stored in its history and on the device's load columns, never in `device.capacity`: a
     # heartbeat without one (an early one, a later frame of a split one) therefore leaves the capacity as it is
     kept = {key: value for key, value in capacity.items() if key not in LOAD_KEYS}
@@ -424,8 +449,8 @@ def heartbeat(
         connection.execute(
             "UPDATE hub.device SET capacity = %s, updated_at = %s WHERE id = %s", (Jsonb(kept), now, device_id)
         )
-    revived = _revived(connection, device_id, now, capacity, device[2])
-    return Heartbeat(current=True, capacity_changed=changed or revived)
+    revived = _revived(connection, device_id, now, capacity, device[2], figures=capacity, clock=clock)
+    return Heartbeat(current=True, capacity_changed=changed or revived, returned=returned is not None)
 
 
 def disconnect(connection: Connection, device_id: UUID, instance: str, connected_at: datetime, now: datetime) -> bool:
@@ -500,6 +525,11 @@ def is_online(connection: Connection, device_id: UUID | str, now: datetime, wind
 def announce_presence(device_id: UUID, online: bool) -> None:
     """The signal `device.presence` (after the commit)."""
     signals.emit(PRESENCE_SIGNAL, device_id=device_id, online=int(online))
+
+
+def announce_renewed(device_id: UUID) -> None:
+    """The signal `device.renewed` (after the commit)."""
+    signals.emit(RENEWED_SIGNAL, device_id=device_id)
 
 
 def announce_capacity(device_id: UUID) -> None:

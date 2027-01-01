@@ -1,5 +1,5 @@
 """U-HUB-openpulls (timing, ADR-1191, ADR-1517): `GET /v1/device/notices` and every path of
-`POST /v1/device/notices/{id}` of the kind `pull` answer each call within 100 ms in the hub's process, on a real
+`POST /v1/device/notices/{id}` of the kind `pull` answer each call within the maximum in the hub's process, on a real
 PostgreSQL, with 100 orders of the guard listed beside the volume of the monitor notices' timing test
 (`tests/platform/hub/monitorops/test_notices_timing.py`: 100 listed monitor notices, 220,000 delivered ones, 202,000
 ended main sessions and 2,000 hosted orchestrators of other users) and `ENDED_ORDERS` undelivered orders of sessions
@@ -20,6 +20,7 @@ import pytest
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.http import maximum
 from agent_hub.openpulls import store
 from agent_hub.records import kinds
 from tests.platform.hub.autofix.test_autofix_timing import ok
@@ -108,7 +109,7 @@ def _orders(ops: Ops, owner: psycopg.Connection[Any]) -> None:
 
 
 @pytest.mark.timing
-def test_the_open_pull_notices_stay_below_100_ms(
+def test_the_open_pull_notices_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _seed(ops, owner, monkeypatch)
@@ -149,19 +150,19 @@ RECORDS = 200_000
 """Notice records of other pull requests of the measured pull request's repository in `hub.pull_record` (the notice
 record's timing test)."""
 CALLS = 200
-BOUND_S = 0.1
+BOUND_S = maximum.DEFAULT_SECONDS
 
 
 @pytest.mark.timing
-def test_the_notice_record_of_the_sweep_stays_below_100_ms(
+def test_the_notice_record_of_the_sweep_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The notice record the guard's sweep writes with an order or a count (`store._notice_record`,
     docs/platform/pull-request-records.md, "Closing and notice records"): `hub_records.INSERT`, by the pull request's
     key and the task's primary key, for a notice that names Review 2 of another model and for a count of a person-wait
-    with its login, each below 100 ms in every one of `CALLS` calls (ADR-1191: every statement, measured with the wait
-    for the pool's connection), beside `RECORDS` notice records of other pull requests in the repository. Every call
-    writes a record: a notice record is one per order, so nothing is reset between the calls."""
+    with its login, each below the maximum in every one of `CALLS` calls (ADR-1191: every statement, measured with the
+    wait for the pool's connection), beside `RECORDS` notice records of other pull requests in the repository. Every
+    call writes a record: a notice record is one per order, so nothing is reset between the calls."""
     task, _session_id = ops.session()
     repo, pull_id = str(uuid7()), str(uuid7())
     ops.desk.execute(

@@ -1,7 +1,7 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6): the statements whose access key names the family of a task
 pinned to the second agent program (`limits.ACCESS_KEY`, `limits.LIMIT_KEY`: the task's `hub.task_combination` joined),
 the grace read of a family's own record (`limits._RENEWED`) and the limit reads of the second program's own step
-(`access.own_step`) answer within 100 ms each at a volume like production's - many sessions of many owners, most
+(`access.own_step`) answer within the maximum each at a volume like production's - many sessions of many owners, most
 of them ended, a long log of decisions and limits, and many stored records - and so do a whole decision of a pinned
 session, the device's outbox (`POST /v1/device/outbox`) with an observation, a success and a runner's refusal of that
 session, the decision after a stored record of the second program (`occasions.credential_sessions`) and a reading of
@@ -18,9 +18,9 @@ The volume (`volume`, shared with the route timing tests of the logins,
 The "before" figures of ADR-1191 section 6 are taken by these same tests on the source of the base branch of the
 change that measures: a worktree of that base with this file and the timing files the change adds or changes copied
 in, run with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`). Before and after are so measured the same way - the same volume,
-`TRIES`, client and bound (CONTRIBUTING.md, "Every page within 100 ms": "measured the same way"). Only the cases of the
-change's own calls, which the base does not have, are left out (`AFTER_ONLY`, `if not BEFORE`). CI never sets the
-variable.
+`TRIES`, client and bound (CONTRIBUTING.md, the rule of the maximum response times: "measured the same way"). Only the
+cases of the change's own calls, which the base does not have, are left out (`AFTER_ONLY`, `if not BEFORE`). CI never
+sets the variable.
 
 The bound is judged only by a measuring run (ADR-3753). Everything else these calls have to hold (`_measured`: the
 plans, the answers, the limits that end and how often an order changes) is judged in every test run as well, over the
@@ -43,6 +43,7 @@ from psycopg import sql
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
+from agent_hub.http import maximum
 from agent_hub.models import access, limits, occasions
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import accounts
@@ -66,8 +67,8 @@ from tests.platform.hub.quiet import quiet
 BEFORE = os.environ.get("AGENT_HUB_E87_BEFORE") == "1"
 """The run on the base branch's source (module docstring); never set in CI."""
 AFTER_ONLY = pytest.mark.skipif(BEFORE, reason="a call of this change has no figure on the base branch")
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 SESSIONS = 300_000
 """Sessions of the hub (`hub.session`, one current order each in `hub.session_access`), never deleted (E-66)."""
@@ -455,7 +456,7 @@ session gets in its life (an order changes only with its access or its wait)."""
 
 def _first_placement(keys: Keys) -> dict[str, list[float]]:
     """The figures of the ADR-818 amendment of 2026-12-17: the order a refusal names at the newest of `STAYED` orders
-    of a session that all named the same access (`limits.ordered_before`: its `EXISTS` finds no other access, so it
+    of a session that all named the same access (`limits.ordered_before`: it finds no other access, so it
     reads every earlier order of the session - the worst case), and a `401` of a first placement within the grace
     pushed through the outbox - it now blocks the own subscription, and the hub decides again for the sessions on it.
     Before each push the session of the push before stops, the limits of the own subscription end and a new session
@@ -714,7 +715,7 @@ def test_the_second_programs_limit_statements_read_the_live_sessions_by_index(
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_second_programs_limit_statements_answer_within_100_ms_at_production_volume(
+def test_the_second_programs_limit_statements_answer_within_the_maximum_at_production_volume(
     keys: Keys, pinned_estate: str
 ) -> None:
     figures = _measured(keys, pinned_estate)

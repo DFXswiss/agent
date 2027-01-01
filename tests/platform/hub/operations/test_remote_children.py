@@ -36,7 +36,7 @@ from agent_hub.device.features import (
 )
 from agent_hub.operations import placement, remote
 from agent_hub.operations.register import CHILD_VERSION_REFUSAL, DEVICE_WAITING_REFUSAL, TASK_LIVE_REFUSAL
-from agent_hub.outbox import parts
+from agent_hub.outbox import parts, process
 from agent_hub.scheduler import delivery, diskroom, jobs, load
 from agent_hub.scheduler import reschedule as scheduler_reschedule
 from agent_hub.scheduler import signals as scheduler_signals
@@ -649,8 +649,8 @@ def test_a_child_goes_to_a_device_with_room_when_its_parents_device_is_short(
     ) == [(ops.device.id,)]
     assert hints(published, ops.scene.other_device, "session.start") == [{"type": "session.start", "session_id": child}]
     assert hints(published, ops.device, "session.start") == []
-    # the parent's device reads its state after the registration, and again once the child's access is decided
-    assert reconciled(published) == [ops.device.id] * 2
+    # the parent's device reads its state once: the registration decided the child's access as well
+    assert reconciled(published) == [ops.device.id]
     # the child's device starts it with the request as its first instruction
     listed = {entry["session_id"]: entry for entry in _state(ops, ops.scene.other_device)["sessions"]}
     params = ops.desk.rows("SELECT params_event_id::text FROM hub.operation WHERE id = %s", operation)[0][0]
@@ -1243,6 +1243,64 @@ def test_the_answers_of_instructions_share_a_part_with_events(ops: Ops, monkeypa
     assert ops.desk.rows("SELECT accepted_at IS NOT NULL FROM hub.child_prompt WHERE operation_id = %s", request) == [
         (True,)
     ]
+
+
+@pytest.mark.parametrize("kind", ["subagent.instruct", "subagent.stop"])
+def test_a_routed_instruction_shares_a_part_with_events(
+    ops: Ops, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The step `routed` takes the child's task and session behind the audit lock of the part and has the effects it has
+    alone: an instruction is recorded and announced to the child's device, a stop ends the child."""
+    counts = parts.Pushes()
+    monkeypatch.setattr(parts, "PUSHES", counts)
+    _task, parent, _request, child = _remote_child(ops)
+    other = ops.scene.other_device
+    operation = ops.decide(parent, kind)[0]
+    session = ops.outbox.session()[1]
+    first = ops.outbox.position() + 1
+    body = {"operation_id": operation, "session_id": child, "step": "routed", "at": ops.outbox.now(-0.01)}
+    before = counts.snapshot()[0]
+    published.clear()
+    items = [
+        ops.outbox.output(first, session),
+        item(first + 1, "child_prompt", body),
+        ops.outbox.output(first + 2, session),
+    ]
+    assert ops.outbox.statuses(*items) == [(first + at, "ok", None) for at in range(3)]
+    after = counts.snapshot()[0]
+    assert {number: after[number] - before[number] for number in after if after[number] > before[number]} == {1: 1}
+    [(accepted,)] = ops.desk.rows(
+        "SELECT accepted_at IS NOT NULL FROM hub.child_prompt WHERE operation_id = %s", operation
+    )
+    stopped = kind == "subagent.stop"
+    assert (accepted, ops.desk.session(child)["state"] == "stopping") == (stopped, stopped)
+    assert (other.id in reconciled(published)) is not stopped
+    assert hints(published, other, "session.control") == (
+        [{"type": "session.control", "session_id": child, "action": "stop"}] if stopped else []
+    )
+
+
+def test_the_instructions_of_a_part_with_events_count_as_its_reports(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`REPORTS_MOST` bounds them together with the other reports: the audit row over it begins the next part."""
+    counts = parts.Pushes()
+    monkeypatch.setattr(parts, "PUSHES", counts)
+    _task, _parent, request, child = _remote_child(ops)
+    other = ops.scene.other_device
+    session = ops.outbox.session(other)[1]
+    body = {"operation_id": request, "session_id": child, "step": "accepted", "at": ops.outbox.now(-0.01)}
+    most = process.REPORTS_MOST
+    full = [ops.outbox.output(1, session, other), *(item(seq, "child_prompt", body) for seq in range(2, most + 2))]
+    assert ops.outbox.ok(*full, device=other)["acked_through"] == most + 1
+    assert {number: count for number, count in counts.snapshot()[0].items() if count} == {1: 1}
+    over = [
+        ops.outbox.output(most + 2, session, other),
+        *(item(seq, "child_prompt", body) for seq in range(most + 3, 2 * most + 3)),
+        ops.outbox.audit(
+            2 * most + 3, "runner.alert", {"alert": "vm_budget_exceeded", "value": 2}, target_kind="device"
+        ),
+    ]
+    assert ops.outbox.ok(*over, device=other)["acked_through"] == 2 * most + 3
+    assert {number: count for number, count in counts.snapshot()[0].items() if count} == {1: 1, 2: 1}
 
 
 def test_an_answer_beside_an_event_waits_for_the_audit_lock_without_the_instructions_row(ops: Ops) -> None:
@@ -2087,7 +2145,7 @@ def test_placement_requests_while_the_signal_worker_is_blocked_keep_one_entry_pe
         response = browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
         assert response.status_code == 200, response.text
         scheduler_signals.on_workgroup(other)
-    by_wg = [entry[1:] for entry in scheduler_signals._PLACING.pending if entry[1] == scheduler_reschedule.BY_WG]
+    by_wg = [entry[1:] for entry in scheduler_signals._STARTING.pending if entry[1] == scheduler_reschedule.BY_WG]
     assert by_wg == [(scheduler_reschedule.BY_WG, (wg,)), (scheduler_reschedule.BY_WG, (other,))]
     release.set()
     scheduler_signals.wait()
@@ -2096,7 +2154,7 @@ def test_placement_requests_while_the_signal_worker_is_blocked_keep_one_entry_pe
         (scheduler_reschedule.BY_WG, (wg,)),
         (scheduler_reschedule.BY_WG, (other,)),
     ]
-    assert not scheduler_signals._PLACING.pending
+    assert not scheduler_signals._STARTING.pending
 
 
 def test_with_the_switch_off_choosing_a_task_device_also_leaves_the_pass_to_the_signal_thread(
@@ -2109,7 +2167,7 @@ def test_with_the_switch_off_choosing_a_task_device_also_leaves_the_pass_to_the_
     _main_waiting(ops)
     monkeypatch.setitem(load._bound, "child_anywhere", False)
     queued: list[tuple[Any, ...]] = []
-    monkeypatch.setattr(scheduler_signals, "_queue", lambda *args: queued.append(args))
+    monkeypatch.setattr(scheduler_signals, "_queue", lambda *args, **_lane: queued.append(args))
     turned = _turns(monkeypatch)
     response = ops.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
     assert response.status_code == 200, response.text

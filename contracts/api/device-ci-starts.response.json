@@ -234,7 +234,7 @@
                 "type": "null"
               }
             ],
-            "description": "how long before this answer the hub took the start, by the hub's clock alone, in milliseconds, rounded up; null when that clock was set back behind the start. The controller tells by it whether the pull request left the head after the start was given, and ends a start without an age (ADR-4463 point 13)"
+            "description": "how long before this answer the hub took the start, by the hub's clocks alone, in milliseconds, rounded up: the larger of what its wall clock and the clock nobody sets back say, so a wall clock set back alone makes no start younger; null for a start this hub process did not take, as after a restart of the hub, and while its wall clock is behind the start. The controller tells by it whether the pull request left the head after the start was given, and ends a start without an age (ADR-4463 point 13)"
           }
         },
         "required": [

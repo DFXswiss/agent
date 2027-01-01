@@ -97,7 +97,8 @@ export interface Trigger {
 /** The condition: the hub part of a query (`where`, a `query_node` kept as the hub sent it) and who caused the change. */
 export interface Condition {
   readonly where?: unknown;
-  /** `person`, `nobody` or one person's ID. */
+  /** `person`, `nobody` or one person's ID. The hub alone evaluates it: a change by the person's agent with full access
+   *  is the person's (ADR-4749); the platform, a session's agent and a rule are nobody. */
   readonly actor?: string;
 }
 
@@ -303,14 +304,18 @@ export function parseRun(value: unknown): Run | null {
   };
 }
 
-/** A page of `key` with the position of the next one (`next_before`), every item in form; out of form: null. */
-export function parsePage<T>(body: unknown, key: string, item: (value: unknown) => T | null): Paged<T> | null {
+/** A page of `key` with the position of the next one (`next_before`, an ID unless `isNext` takes another form), every
+ *  item in form; out of form: null. */
+export function parsePage<T>(
+  body: unknown,
+  key: string,
+  item: (value: unknown) => T | null,
+  isNext: (value: unknown) => value is string = isId,
+): Paged<T> | null {
   if (!isRecord(body) || !Array.isArray(body[key]) || (body[key] as unknown[]).length > PAGE_MAX) return null;
-  if (body.next_before !== null && !isId(body.next_before)) return null;
+  if (body.next_before !== null && !isNext(body.next_before)) return null;
   const items = (body[key] as unknown[]).map(item);
-  return items.every((found) => found !== null)
-    ? { items: items as T[], next: body.next_before as string | null }
-    : null;
+  return items.every((found) => found !== null) ? { items: items as T[], next: body.next_before } : null;
 }
 
 /** A figure of the rules list: a whole number from 0 to `RULE_FIGURE_MAX`. */

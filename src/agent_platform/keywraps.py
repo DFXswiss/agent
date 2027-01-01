@@ -8,7 +8,7 @@ slots of the newest `CK` epoch for devices the verified logs entitle to it; for 
 of every epoch the actor opens, for the admins of the verified log and their agents and never for a device (ADR-1892,
 KM-35), so an admin added later reads the organization's subscriptions and its KAS login. Recipient keys come from the
 verified log, never from the hub. The wraps go out one `POST /v1/wraps` after another, at most
-`WRAPS_PER_REQUEST` each, so the hub answers each within 100 ms (ADR-1191); nothing is sent when nothing is left.
+`WRAPS_PER_REQUEST` each, so the hub answers each within its maximum (ADR-1191); nothing is sent when nothing is left.
 
 `--trust "<org name>"` (ADR-082 section 9.1 as amended, `trust.org_trust`): first the person's explicit confirmation of
 the org, by its exact verified name - the `trust` entry, only while the org waits for it because the agent that joined
@@ -25,7 +25,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from agent_platform import trust
+from agent_platform import refusals, trust
 from agent_platform.account import Account
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
@@ -53,12 +53,14 @@ def offered(answer: dict[str, Any]) -> list[WrapSlot]:
 
 
 def _logs(account: Account) -> list[VerifiedLog]:
+    """The verified logs of the user's orgs; wraps only an unreadable one would allow stay out, so it is named."""
     found = []
     for item in account.me().get("orgs", []):
+        org = str(item.get("org_id")) if isinstance(item, dict) else ""
         try:
-            found.append(account.org_log(str(item["org_id"])))
-        except (PlatformError, KeyError, TypeError):
-            continue
+            found.append(account.org_log(org))
+        except PlatformError as error:
+            refusals.refuse("wrap_credentials", error, org_id=org)
     return found
 
 
@@ -70,7 +72,8 @@ def _cred_wraps(account: Account, mine: list[WrapSlot]) -> list[dict[str, object
     """The user's own `cred` slots of the newest verified `CK` epoch (none without one)."""
     try:
         epoch, key = account.cred_key()
-    except PlatformError:
+    except PlatformError as error:
+        refusals.refuse("wrap_credentials", error, slots=len(mine))
         return []
     logs = _logs(account)
     states = [found.state for found in logs]

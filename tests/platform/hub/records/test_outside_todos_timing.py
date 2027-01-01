@@ -1,4 +1,4 @@
-"""The to-dos of review records outside the core repositories answer within 100 ms at a production-like volume (the
+"""The to-dos of review records outside the core repositories answer within the maximum at a production-like volume (the
 owner's rule for every Agent API endpoint, ADR-1191 section 6; #2434, switches `pull_records_all_repositories`,
 `finding_classes` and `task_todos`), measured at the hub (`agent_hub.http.timing`) and from the client's call to its
 answer.
@@ -37,7 +37,7 @@ import pytest
 
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.operations import limits, review_records
 from agent_hub.records import review, store, todos
 from tests.platform.hub.conftest import HubDatabase
@@ -61,7 +61,7 @@ from tests.platform.hub.quiet import quiet
 from tests.platform.hub.records.test_outside_timing import PULLS, RECORDS, REPO, SEED, SEEDED, TODOS
 
 ROUNDS = 20
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 SEEDED_TODOS = (PULLS + 1) * RECORDS // 2
 """The open review to-dos of the measured task the seed writes, one per Review 1 record of a row - the measured pull
 request's row among them, created before the seed - at the positions 1 to this one."""
@@ -265,7 +265,7 @@ def _round(
 
 
 @pytest.mark.timing
-def test_every_call_of_the_todos_outside_the_core_repositories_stays_below_100_ms(
+def test_every_call_of_the_todos_outside_the_core_repositories_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     task, session = ops.session()

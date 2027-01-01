@@ -1,7 +1,7 @@
-"""U-HUB-attention (overview): the start page's three numbers read only the attention records - every record of an open
-task falls into exactly one of `working`, `waiting` and `no_agent`, a closed task into none (contracts/changes/
-HOME-COUNTS.md), including the edge cases of the derivation (a task captured and not started, an ended or failed
-session of an open task, a wait for quota, a question while the task is idle)."""
+"""U-HUB-attention (overview): the start page's numbers read only the attention records - every record of an open
+task falls into exactly one of `working`, `pending`, `unknown`, `waiting` and `no_agent`, a closed task into none
+(contracts/changes/HOME-COUNTS.md), including the edge cases of the derivation (a task captured and not started, an
+ended or failed session of an open task, a wait for quota, a question while the task is idle)."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ OP = uuid.UUID(int=2)
 def test_every_category_belongs_to_exactly_one_overview() -> None:
     owners = [name for categories in derive.OVERVIEW.values() for name in categories]
     assert sorted(owners) == sorted(derive.CATEGORIES)
-    assert list(derive.OVERVIEW) == ["working", "waiting", "no_agent"]
+    assert list(derive.OVERVIEW) == ["working", "pending", "unknown", "waiting", "no_agent"]
 
 
 @pytest.mark.parametrize(
@@ -40,8 +40,10 @@ def test_every_listed_reason_falls_into_exactly_one_overview_but_closed(category
     ("category", "reason", "expected"),
     [
         ("working", "working", "working"),
-        ("working", "queued", "working"),
-        ("working", "starting", "working"),
+        ("pending", "queued", "pending"),
+        ("pending", "starting", "pending"),
+        ("pending", "test_vm", "pending"),
+        ("unknown", "device_silent", "unknown"),
         ("working", "operation", "working"),
         ("working", "subagents", "working"),
         ("blocked", "quota_wait", "no_agent"),
@@ -78,12 +80,14 @@ def _of(inputs: Inputs) -> str | None:
         (Inputs(task_state="idle", task_reason=None), "no_agent"),
         (Inputs(task_state="todo", task_reason=None), "no_agent"),
         # waiting in the queue for a device or capacity: the platform starts it by itself
-        (Inputs(task_state="scheduling", task_reason=None), "working"),
-        (Inputs(task_state="scheduling", task_reason="capacity_exhausted"), "working"),
+        (Inputs(task_state="scheduling", task_reason=None), "pending"),
+        (Inputs(task_state="scheduling", task_reason="capacity_exhausted"), "pending"),
         # no device at all: a person must provide one
         (Inputs(task_state="scheduling", task_reason=None, device_assigned=False), "waiting"),
         (Inputs(task_state="scheduling", task_reason="device_offline"), "no_agent"),
-        (Inputs(task_state="starting", task_reason=None, main_id=MAIN, main_state="starting"), "working"),
+        (Inputs(task_state="starting", task_reason=None, main_id=MAIN, main_state="starting"), "pending"),
+        (Inputs(task_state="pending", task_reason="checks", main_id=MAIN, main_state="idle"), "pending"),
+        (Inputs(task_state="unknown", task_reason="device_silent", main_id=MAIN, main_state="working"), "unknown"),
         (Inputs(task_state="working", task_reason=None, main_id=MAIN, main_state="working"), "working"),
         # the session ended, the task is not closed
         (Inputs(task_state="idle", task_reason=None, main_id=MAIN, main_state="stopped"), "no_agent"),
@@ -133,8 +137,8 @@ def _of(inputs: Inputs) -> str | None:
         # choice of DFX access waits for a person
         (
             Inputs(
-                task_state="working",
-                task_reason=None,
+                task_state="pending",
+                task_reason="quota_wait",
                 main_id=MAIN,
                 main_state="suspended",
                 main_reason="model_quota_exhausted",
@@ -144,8 +148,8 @@ def _of(inputs: Inputs) -> str | None:
         ),
         (
             Inputs(
-                task_state="working",
-                task_reason=None,
+                task_state="pending",
+                task_reason="quota_wait",
                 main_id=MAIN,
                 main_state="suspended",
                 main_reason="model_quota_exhausted",

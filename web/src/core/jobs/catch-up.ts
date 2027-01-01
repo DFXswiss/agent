@@ -15,8 +15,8 @@
 //   user opens, for the admins of the verified log and their agents and never for a device (KM-35), so an admin added
 //   later reads the organization's subscriptions and its KAS login.
 // Nothing is sent when nothing is left; a run that started before a sign-out sends nothing. The wraps go out one request
-// after another, at most `WRAPS_PER_REQUEST` each, so the hub answers each within 100 ms (ADR-1191). Right before each
-// request, a run checks that the identity, the organization's verified log and the platform log are still the ones it
+// after another, at most `WRAPS_PER_REQUEST` each, so the hub answers each within its maximum (ADR-1191). Right before
+// each request, a run checks that the identity, the organization's verified log and the platform log are still the ones it
 // confirmed the wraps with; else it starts again with a new offer. The logs of the other organizations matter to the
 // user's own `cred` slots alone, which are confirmed once more with the logs of that moment, so the logs that arrive one
 // by one at sign-in start no run again. So nobody whose right ended meanwhile gets a key.
@@ -68,12 +68,21 @@ export async function fetchMissing(context: JobContext, org: string): Promise<Wr
   }));
 }
 
-/** The user's `CK` of the newest epoch the user (or its active agent) wrapped for the user and that opens, or null. */
-export async function ownCredentialKey(
-  context: JobContext,
+/** What reading the user's own keys needs of the signed-in browser. */
+type KeyContext = Pick<JobContext, 'store' | 'client'>;
+
+interface OwnKey {
+  readonly epoch: number;
+  readonly key: Secret;
+}
+
+/** The user's `CK` of the newest epoch the user (or its active agent) wrapped for the user and that opens (`own`), and
+ *  whether the hub keeps any wrap for the user at all (`wrapped`: without one the user has no `CK`). */
+async function readOwnKey(
+  context: KeyContext,
   userId: string,
   identity: Identity,
-): Promise<{ epoch: number; key: Secret } | null> {
+): Promise<{ readonly wrapped: boolean; readonly own: OwnKey | null }> {
   const body = await context.client.request('GET', `/v1/wraps?scope=cred&scope_id=${encodeURIComponent(userId)}`);
   const wraps = isRecord(body) && Array.isArray(body.wraps) ? body.wraps.filter(isRecord) : [];
   const own = wraps
@@ -85,16 +94,48 @@ export async function ownCredentialKey(
     try {
       const wrapper = selfWrapperKey(context.store, userId, identity, found.wrapped_by) ?? fail('author_not_writer');
       await verifyWrap(wrapper, slot, found.wrap as string, found.sig);
-      return { epoch: slot.epoch, key: await unwrapKey(identity.kem, slot, found.wrap as string) };
+      const key = await unwrapKey(identity.kem, slot, found.wrap as string);
+      return { wrapped: true, own: { epoch: slot.epoch, key } };
     } catch {
       // a wrap that does not verify or open is skipped (an older one may)
     }
   }
-  return null;
+  return { wrapped: own.length > 0, own: null };
+}
+
+/** The user's `CK` of the newest epoch the user (or its active agent) wrapped for the user and that opens, or null. */
+export async function ownCredentialKey(
+  context: KeyContext,
+  userId: string,
+  identity: Identity,
+): Promise<OwnKey | null> {
+  return (await readOwnKey(context, userId, identity)).own;
+}
+
+/**
+ * Hands the user's current `CK` to one more reader, a device that was just assigned: the newest one that opens
+ * (`readOwnKey`), and only where the verified logs entitle the device to it, as for the hub's offer. Nothing is sent
+ * where the user has no `CK` or the device may not have it; everything else that keeps the device without it is thrown
+ * (`decrypt_failed` where no wrap of the user opens).
+ */
+export async function handOwnKey(
+  context: KeyContext,
+  userId: string,
+  identity: Identity,
+  recipient: string,
+): Promise<void> {
+  const { wrapped, own } = await readOwnKey(context, userId, identity);
+  if (own === null) {
+    if (wrapped) fail('decrypt_failed');
+    return;
+  }
+  const slot = { scope: CRED, scope_id: userId, epoch: own.epoch, recipient };
+  const wraps = await ownCredWraps(context, userId, identity, own, [slot]);
+  if (wraps.length > 0) await context.client.request('POST', '/v1/wraps', { body: { wraps } });
 }
 
 /** The states of the user's verified, unblocked logs. */
-function verifiedStates(context: JobContext): OrgState[] {
+function verifiedStates(context: KeyContext): OrgState[] {
   return Object.values(context.store.getState().orgs.byId).flatMap((entry) =>
     entry.log === null || entry.blocked !== null ? [] : [entry.log.state],
   );
@@ -102,7 +143,7 @@ function verifiedStates(context: JobContext): OrgState[] {
 
 /** The slots of the user's own `cred` scope the verified logs of all the user's orgs confirm as they are now. */
 function ownCredConfirmed<T>(
-  context: JobContext,
+  context: KeyContext,
   userId: string,
   items: readonly T[],
   slotOf: (item: T) => WrapSlot,
@@ -111,6 +152,18 @@ function ownCredConfirmed<T>(
   const platform = verifiedPlatform(context.store);
   const excluded = states.flatMap((state) => excludedFor(platform, state));
   return items.filter((item) => mayWrapCred(states, slotOf(item), userId, slotOf(item).epoch, excluded));
+}
+
+/** The wraps of the user's `CK` for the slots the verified logs confirm. */
+function ownCredWraps(
+  context: KeyContext,
+  userId: string,
+  identity: Identity,
+  own: OwnKey,
+  offered: readonly WrapSlot[],
+): Promise<WrapRecord[]> {
+  const slots = ownCredConfirmed(context, userId, offered, (slot) => slot).sort(compareSlots);
+  return buildWraps(identity, slots, () => own.key, verifiedStates(context));
 }
 
 /** The `cred` wraps of the offer that the verified logs of all the user's orgs confirm. */
@@ -125,8 +178,7 @@ export async function credWraps(
   const own = await ownCredentialKey(context, userId, identity);
   if (own === null) return [];
   const unique = new Map(mine.filter((slot) => slot.epoch === own.epoch).map((slot) => [slotKey(slot), slot]));
-  const slots = ownCredConfirmed(context, userId, [...unique.values()], (slot) => slot).sort(compareSlots);
-  return buildWraps(identity, slots, () => own.key, verifiedStates(context));
+  return ownCredWraps(context, userId, identity, own, [...unique.values()]);
 }
 
 /** The wraps of the organization's own credential key the verified log confirms (module comment); a slot of a device is

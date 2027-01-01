@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import fcntl
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -328,7 +329,10 @@ TABLES = {
     "metric_pending": ["id", "taken_at", "samples"],
     # 0008 (RUN-14): content-free session pings handed to guests
     # 20261210102738_wait_wake: `wake` false for a ping that never wakes an idle session
-    "ping": ["id", "session_id", "kind", "level", "ref", "created_at", "sent_at", "delivered_at", "wake"],
+    # hub_id, via: 20261231233501_ping_hub_id
+    "ping": [
+        *("id", "session_id", "kind", "level", "ref", "created_at", "sent_at", "delivered_at", "wake", "hub_id", "via"),
+    ],
     # 20261211125621_auto_merge_attempt (ADR-695 section 10): the auto-merge attempts the watching device carried out
     "auto_merge_attempt": [
         "id",
@@ -420,6 +424,7 @@ TABLES = {
         "continued_at",
         "not_before",
         "not_before_seq",
+        "attempts_before",
         "undecided",
         "login_attempts",
     ],
@@ -497,6 +502,8 @@ TABLES = {
         "archive_state",
         "turn_ended",  # 20261214122509_checkpoint_turn_ended
         "due_seq",  # 20261214134542_checkpoint_request_seq
+        "rest_reported",  # 20261231150500_rest_reported (ADR-4681)
+        "workspace_state",
     ],
     # 0031 (KOR-57, ADR-082 section 6): the main orchestrator in a session of this device
     "orchestrator": [
@@ -588,6 +595,19 @@ TABLES = {
         "close_reason",
     ],
     "context_pr_link": ["operation_id", "state", "attempts", "next_at", "updated_at", "epoch", "tag"],
+    # every POST that may have opened a pull request (`operations.creations`, 20270101094500_creation_post)
+    "creation_post": [
+        "id",
+        "operation_id",
+        "session_id",
+        "repo",
+        "head",
+        "base",
+        "sent_at",
+        "ended_at",
+        "outcome",
+        "pull_id",
+    ],
     # who took part in a pull request: the registration of each operation (ADR-650, migration 0071_pr_involvement)
     "context_pr_involvement": ["operation_id", "state", "attempts", "waits", "next_at", "updated_at"],
     # the Telegram bridge of the hosted orchestrator: IDs, offsets, states and counters only (0077_telegram)
@@ -964,6 +984,56 @@ def test_the_skill_settings_migration_pulls_the_org_scopes_again(runner_dsn: str
             conn.execute("SELECT scope_id::text, scope_seq FROM runner.inbox_cursor").fetchall()
         )
     assert rows == {org: 0, wg: 17}
+
+
+def test_the_creation_migration_keeps_what_older_operations_may_have_sent(runner_dsn: str, tmp_path: Path) -> None:
+    """`20270101094500_creation_post`: a creation of before is the `POST` that opened its pull request, and an
+    operation that may have sent one without its answer is `unknown`; one that found the pull request open at its first
+    attempt, or never ran, sent none. The head is GitHub's label, also of a fork."""
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "20270101094500_":
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    forked = json.dumps({"data": {"fork": {"head": "Fork:fix"}}})
+    existing = '{"number": 8, "id": 80, "existing": true}'
+    cases: list[tuple[str, int, str | None, str | None, str | None, list[tuple[str, int | None]]]] = [
+        ("succeeded", 1, None, '{"number": 7, "id": 70}', None, [("opened", 70)]),
+        ("succeeded", 2, None, '{"number": 7, "id": 71}', forked, [("opened", 71), ("unknown", None)]),
+        ("succeeded", 1, None, existing, None, []),
+        ("succeeded", 2, None, existing, None, [("unknown", None)]),
+        ("executing", 1, None, None, None, [("unknown", None)]),
+        ("failed", 1, "timeout", None, None, [("unknown", None)]),
+        ("failed", 3, "upstream_error", None, None, [("unknown", None)]),
+        ("failed", 1, "rights_denied", None, None, []),
+        ("duplicate", 1, None, None, None, []),
+    ]
+    idents = [uid() for _ in cases]
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        for ident, (state, attempt, error, result, checked, _posts) in zip(idents, cases, strict=True):
+            conn.execute(
+                "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, attempt,"
+                " error_code, result, checked) VALUES (%s, %s, %s, %s, %s, 'github.create_pull_request', %s,"
+                """ '{"repo": "Octo/Hello", "head": "fix", "base": "main"}', %s, %s, %s, %s)""",
+                (ident, uid(), uid(), uid(), uid(), state, attempt, error, result, checked),
+            )
+        conn.execute(
+            """UPDATE runner.operation SET result = result || '{"undecided_at": "2027-01-01T00:00:00Z"}'"""
+            " WHERE (result->'existing') = 'true'::jsonb"
+        )
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        for ident, (*_case, checked, posts) in zip(idents, cases, strict=True):
+            rows = conn.execute(
+                "SELECT outcome, pull_id, repo, head, base, ended_at IS NOT NULL FROM runner.creation_post"
+                " WHERE operation_id = %s ORDER BY outcome",
+                (ident,),
+            ).fetchall()
+            head = "octo:fix" if checked is None else "fork:fix"
+            assert rows == [(*post, "octo/hello", head, "main", True) for post in posts]
+        kept = conn.execute("SELECT count(*) FROM runner.operation WHERE result ? 'undecided_at'").fetchone()
+    assert kept == (0,)
 
 
 def test_the_agent_program_migration_keeps_production_logs_readable_for_the_first_program(

@@ -33,7 +33,7 @@ import psycopg
 import pytest
 
 from agent_hub.audit import readwait
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.pulls import every, shown
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
@@ -41,8 +41,9 @@ from tests.platform.hub.pulls.routes import test_pull_overview_lock_timing as lo
 from tests.platform.hub.pulls.routes import test_pull_overview_timing as volume
 from tests.platform.hub.pulls.timing_links import job_summary
 
-BOUND_MS = 100.0
-"""ADR-1191 section 1: every request and every statement within 100 ms, each single one."""
+BOUND_MS = maximum.DEFAULT_MS
+"""ADR-4525: every request and every statement within the default maximum, each single one; no route measured here has
+a higher one."""
 FIRSTS = 20
 """First saves of the organization, each after its setting and its counted row were removed."""
 CHANGES = 50
@@ -85,7 +86,7 @@ class Figures:
             if (item.method, item.route) in routes:
                 self._line(
                     f"{title}: {item.method} {item.route} {item.count} requests, slowest {item.largest * 1000:.1f} ms,"
-                    f" {item.over} over 100 ms",
+                    f" {item.over} over the maximum",
                     item.largest,
                     item.over,
                 )
@@ -147,7 +148,7 @@ def test_ordinary_first_and_changed_saves_at_volume(
     """`FIRSTS` first saves of the organization's 50 entries, no pass beside them: each inserts the setting
     (`overview._FIRST`, the trigger `core_pull_overview_size` sets its size) and the organization's row of
     `hub.core_pull_counted` (`shown.FIRST`); then `CHANGES` saves that change the order, each an update of the row with
-    the trigger and the audit row. Every request and every statement of the route within 100 ms at the hub."""
+    the trigger and the audit row. Every request and every statement of the route within `BOUND_MS` at the hub."""
     org = _volume(desk, owner, migrated_db, monkeypatch)
     figures = Figures()
     found = locks._measured(monkeypatch)
@@ -207,8 +208,9 @@ def test_the_first_save_beside_a_held_pass_at_volume(
 ) -> None:
     """`HELD` first saves of the organization's 50 entries, each while a pass of `coordinator.next_steps` that inserted
     (`insert`) or updated (`update`, a pass stored the row before any setting) the organization's row of
-    `hub.core_pull_counted` holds it `locks.HOLD_SECONDS`, five times the bound: the save is answered while the pass
-    holds the row, and every request and statement of the route stays within 100 ms, `shown.FIRST` with its figure."""
+    `hub.core_pull_counted` holds it `locks.HOLD_SECONDS`, twice the default maximum: the save is answered while the
+    pass holds the row, and every request and statement of the route stays within `BOUND_MS`, `shown.FIRST` with its
+    figure."""
     org = _volume(desk, owner, migrated_db, monkeypatch)
     figures = Figures()
     found = locks._measured(monkeypatch)

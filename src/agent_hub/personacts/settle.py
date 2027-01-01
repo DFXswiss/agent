@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 
@@ -93,8 +94,9 @@ def withdrawn(began: datetime, now: datetime) -> str | None:
     return CANCELLED if began + UNCLEAR <= now else None
 
 
-def settle(connection: Connection, now: datetime) -> int:
-    """End every waiting request whose merge is known (module docstring); how many ended."""
+def settle(connection: Connection, now: datetime, done: list[UUID] | None = None) -> int:
+    """End every waiting request whose merge is known (module docstring); how many ended. `done` collects them, which
+    the caller notes after its commit (`merging.requests.note_ended`)."""
     ended = 0
     for ident, outcome, at, sha, began, marked in connection.execute(DUE, (PER_PASS,)).fetchall():
         withdrawing = bool(marked) and began is not None
@@ -115,16 +117,22 @@ def settle(connection: Connection, now: datetime) -> int:
         if row is not None:  # the row is locked, so it is there
             requests.audit(connection, row, state, now=now, actor=None, result=result)
             ended += 1
+            if done is not None:
+                done.append(ident)
     return ended
 
 
 def collect(context: Any) -> int:
-    """The job `personacts.settle`: one pass in its own transaction."""
+    """The job `personacts.settle`: one pass in its own transaction. After its commit, never after a rollback, each
+    end is noted for the coordinator's next step (`merging.requests.note_ended`)."""
+    done: list[UUID] = []
     with transaction(context.pool) as connection:
         now = context.clock()
         rights.expire(connection, now)
         store.unanswered(connection, now, PER_PASS)
-        ended = settle(connection, now)
+        ended = settle(connection, now, done)
+    for request in done:
+        requests.note_ended(context.pool, request)
     if ended:
         LOG.info("personacts.settle ended=%d", ended)
     return ended

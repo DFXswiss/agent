@@ -1,5 +1,5 @@
 """U-HUB-costs-value (timing, rule E-87, ADR-1191; ADR-1164 section 3a): the AI value overview and its settings within
-100 ms with the subscriptions of both programs, at the volume of `lists_volume.py` and the largest settings write.
+the maximum with the subscriptions of both programs, at the volume of `lists_volume.py` and the largest settings write.
 One test per file, as the files `test_lists_*timing.py`. Marked `timing`: it runs only in a measuring run."""
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ __all__ = ["ai", "many"]
 
 
 @pytest.mark.timing
-def test_the_value_and_its_settings_answer_within_100_ms_with_both_programs_at_the_cap(
+def test_the_value_and_its_settings_answer_within_the_maximum_with_both_programs_at_the_cap(
     many: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Beside `many` as many records of the organization as one settings write assigns (`ASSIGNMENTS_MAX`), half of each

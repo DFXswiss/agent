@@ -6,8 +6,8 @@
         "org_id": "01930001-0000-7000-8000-000000000001",
         "wg_id": "01930002-0000-7000-8000-000000000002",
         "owner_id": "0193000a-0000-7000-8000-00000000000a",
-        "state": "working",
-        "state_reason": null,
+        "state": "idle",
+        "state_reason": "model_rate_limit",
         "created_at": "2026-11-21T12:00:00.000Z",
         "state_at": "2026-11-21T12:00:00.000Z",
         "last_activity_at": "2026-11-21T12:00:00.000Z",
@@ -15,11 +15,20 @@
         "main_session_id": "01930004-0000-7000-8000-000000000004",
         "title_event_id": "01930029-0000-7000-8000-000000000029",
         "pr_links": 0,
-        "pr_open": 0
+        "pr_open": 0,
+        "waits": [
+          {
+            "cause": "model_retry",
+            "since": "2026-11-21T12:00:00.000Z",
+            "until": "2026-11-21T12:00:10.000Z",
+            "session_id": "01930004-0000-7000-8000-000000000004",
+            "operation_id": null
+          }
+        ]
       },
       "attention": {
         "task_id": "01930003-0000-7000-8000-000000000003",
-        "category": "working",
+        "category": "blocked",
         "reason": "model_retry",
         "ref_kind": null,
         "ref_id": null,
@@ -31,10 +40,11 @@
         "wait_until": "2026-11-21T12:00:10.000Z",
         "agent_state": "paused",
         "since_kind": "paused",
-        "overview": "working",
-        "situation": "working",
+        "overview": "no_agent",
+        "situation": "paused",
         "next_action": null,
-        "waits_for": "0193000a-0000-7000-8000-00000000000a"
+        "waits_for": "0193000a-0000-7000-8000-00000000000a",
+        "work_state": "noagent"
       }
     }
   ],

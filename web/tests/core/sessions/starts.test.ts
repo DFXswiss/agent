@@ -351,7 +351,23 @@ describe('the groups of a creator', () => {
   const atFirst = (_key: string, open: boolean) => open;
 
   it('names the groups in the order of the page, with "No agent" for the tasks without a working agent', () => {
-    expect(START_GROUPS).toEqual(['waiting', 'running', 'noagent', 'finished']);
+    expect(START_GROUPS).toEqual(['waiting', 'running', 'pending', 'unknown', 'noagent', 'finished']);
+  });
+
+  it('keeps a task that goes on by itself and an unknown one apart from the tasks at rest', () => {
+    const tree = startTree(read({ ...GROUPS, 4: 'pending', 6: 'unknown' }));
+    const groups = { waiting: 1, running: 1, pending: 1, unknown: 1, noagent: 1, finished: 1 };
+    expect(shape(startLines(tree, new Map([[ME, { tasks: 6, groups }]]), PERSON, atFirst))).toEqual([
+      ['node', ME, true],
+      ['group', 'waiting', 1, true],
+      ['node', id(32), true],
+      ['group', 'running', 1, true],
+      ['node', id(31), true],
+      ['group', 'pending', 1, false],
+      ['group', 'unknown', 1, false],
+      ['group', 'noagent', 1, false],
+      ['group', 'finished', 1, false],
+    ]);
   });
 
   it('keeps the order of the read within a group and leaves out a group without a task', () => {
@@ -446,7 +462,7 @@ describe('the groups of a creator', () => {
     // the tasks keep their depth below the creator; a group knows its card and its place there
     expect(lines.filter((line) => line.kind === 'node').map((line) => line.row.depth)).toEqual([0, 1, 1, 1, 1]);
     expect(lines.filter((line) => line.kind === 'group').map((line) => [line.key, line.card, line.index])).toEqual(
-      START_GROUPS.map((group, index) => [groupKey(ME, group), ME, index]),
+      (['waiting', 'running', 'noagent', 'finished'] as const).map((group, index) => [groupKey(ME, group), ME, index]),
     );
     expect(lines.every((line) => line.kind === 'group' || line.row.depth === 0 || line.counts === null)).toBe(true);
     // the figures are the hub's, whatever the rows below say
@@ -932,6 +948,35 @@ describe('the read', () => {
     ]);
     t.client.on(`GET /v1/orgs/${t.org}/session-starts`, () => answer(null));
     expect((await loadStarts(t.context, t.org)).creators).toBeNull();
+  });
+
+  it('takes the groups that tell a wait from rest where the hub names them', async () => {
+    const t = await taskWorld();
+    const groups = { waiting: 0, running: 0, noagent: 1, finished: 0 };
+    const state_groups = { waiting: 0, running: 0, pending: 1, unknown: 0, noagent: 0, finished: 0 };
+    const task = { task: taskRow(t, { task_id: T1 }), pinned_at: null, creator: null, group: 'noagent' };
+    const answer = (item: unknown, count: unknown) => ({
+      generated_at: at(100),
+      tasks: [item],
+      more: 0,
+      sessions: [],
+      sessions_cut: false,
+      totals: { sessions: 0, models: [] },
+      creators: [count],
+    });
+    const count = { creator: null, tasks: 1, groups, state_groups };
+    t.client.on(`GET /v1/orgs/${t.org}/session-starts`, () => answer({ ...task, state_group: 'pending' }, count));
+    const read = await loadStarts(t.context, t.org);
+    expect(read.tasks.map((item) => item.group)).toEqual(['pending']);
+    expect(read.creators!.get('unknown')).toEqual({ tasks: 1, groups: state_groups });
+    for (const body of [
+      answer({ ...task, state_group: 'later' }, count),
+      answer({ ...task, group: 'pending' }, count),
+      answer(task, { ...count, state_groups: groups }),
+    ]) {
+      t.client.on(`GET /v1/orgs/${t.org}/session-starts`, () => body);
+      await expect(loadStarts(t.context, t.org)).rejects.toEqual(new HubError('unavailable', 200));
+    }
   });
 
   it('returns the read but puts no task row into the store when the answer comes after a sign-out', async () => {

@@ -8,9 +8,10 @@ from typing import Any
 import psycopg
 
 from agent_hub.config import HubConfig
+from agent_hub.github_access import IN_EFFECT
 from agent_hub.mirror import duty, figures
 from agent_hub.mirror.duty import MIRROR, Duty
-from agent_hub.pulls import sync
+from agent_hub.pulls import overview, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock, KeyRing
 from tests.platform.hub.mirror.support import started, until
@@ -24,10 +25,15 @@ def test_a_repository_the_reader_reads_shows_its_age_and_no_other_does(writer: p
     """A repository never reconciled counts from its listing; one GitHub refuses, one whose reader is held and one no
     longer listed have alarms of their own, or need none; one the hub reads for the overview alone has no build of merge
     facts the mirror could prove."""
-    names = ("Read", "New", "Refused", "Held", "Gone", "Seen")
+    names = ("Read", "New", "Refused", "Held", "Gone")
     entries = [CoreRepo(f"DFXswiss/{name}", None, ("main",)) for name in names]
+    writer.execute(
+        "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)",
+        (ORG, ["DFXswiss/Seen"], ORG, NOW - timedelta(seconds=500)),
+    )
     with writer.transaction():
-        sync.write_list(writer, ORG, entries, {}, NOW - timedelta(seconds=500))
+        setting = overview.setting(writer, ORG)
+        sync.write_list(writer, ORG, entries, {}, NOW - timedelta(seconds=500), overview_names=setting)
     writer.execute(
         "UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60, reconciled_at = %s",
         (NOW - timedelta(seconds=90),),
@@ -40,7 +46,9 @@ def test_a_repository_the_reader_reads_shows_its_age_and_no_other_does(writer: p
         (NOW + timedelta(seconds=600),),
     )
     writer.execute("UPDATE hub.core_repo SET unlisted_at = %s WHERE full_name = 'dfxswiss/gone'", (NOW,))
-    writer.execute("UPDATE hub.core_repo SET coordinated = false WHERE full_name = 'dfxswiss/seen'")
+    # the setting names `seen`, so it is in effect and read: only `r.coordinated` keeps it out
+    in_effect = figures.RECONCILED.replace("r.coordinated", IN_EFFECT)
+    assert [name for name, _ in writer.execute(in_effect)] == ["dfxswiss/new", READ, "dfxswiss/seen"]
     found = figures.measure(writer, NOW)
     assert found.reconciled == (("dfxswiss/new", 500.0), (READ, 90.0))
     assert (found.report, found.holder) == (0.0, duty.HUB)

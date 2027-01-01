@@ -1,7 +1,7 @@
 """U-HUB-github-head-read-locks (timing, ADR-1191 sections 2, 3 and 6, rule E-87, ADR-1778 section 9): every single
 request of `PUT /v1/github-identities/{id}/head-read-installation` and every single statement under it answers within
-100 ms while another transaction holds the global audit lock (`AUDIT_LOCK`) `HOLD_SECONDS` at a time, again and again,
-as the production figures of [V52] showed for the sibling route `.../installation`.
+the maximum while another transaction holds the global audit lock (`AUDIT_LOCK`) `HOLD_SECONDS` at a time, again and
+again, as the production figures of [V52] showed for the sibling route `.../installation`.
 
 Each kind is measured with its own figures, `CALLS` requests each, at the hub (`agent_hub.http.timing`):
 
@@ -13,9 +13,9 @@ Each kind is measured with its own figures, `CALLS` requests each, at the hub (`
 Beside them the background work of the head read runs again and again in a thread while the lock is held: the job's
 reads of the current authorization and setting (`centralbuilds.jobs.head_allowed`) and the provider's read of the
 authorization (`dfx_app.binding.head_read_bound`); none of them waits for the lock, and each statement stays within
-100 ms. Afterwards, without a holder, the read log's passes (`readwait.chain_all`) append every waiting row: the audit
-rows of the route reach the chain in the order of the writes with their details, the chain verifies, no row waits any
-more, and the authorization is the last one written. Synthetic data only.
+the maximum. Afterwards, without a holder, the read log's passes (`readwait.chain_all`) append every waiting row: the
+audit rows of the route reach the chain in the order of the writes with their details, the chain verifies, no row waits
+any more, and the authorization is the last one written. Synthetic data only.
 
 The hold is the one of the overview's lock test of #1889 (500 ms, 20 ms apart), so both routes are measured alike.
 The route's rows take the route-specific way of `agent_hub.audit.readwait` (`ORDERED` and `ROUTES`, migration
@@ -44,18 +44,18 @@ from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK, verify_chain
 from agent_hub.centralbuilds.jobs import head_allowed
 from agent_hub.dfx_app.binding import Binding, head_read_bound
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.core.test_read_log_wait import audit_lock_held
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.github.test_installation_timing import APP, _record
 
-HOLD_SECONDS = 0.500
-"""How long another transaction holds the audit lock at a time: five times the bound."""
+HOLD_SECONDS = 2 * maximum.DEFAULT_SECONDS
+"""How long another transaction holds the audit lock at a time: twice the default maximum."""
 GAP_SECONDS = 0.020
 """How long the holder lets go between two holds."""
-BOUND = 0.100
-"""ADR-1191 section 1: every request and every statement within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every request and every statement within the maximum, each single one."""
 CALLS = 20
 ROUTE = "/v1/github-identities/{id}/head-read-installation"
 OWNER = f"PUT {ROUTE}"
@@ -127,7 +127,7 @@ def _figures(found: timing.Timings, kind: str, status: int, lines: list[str]) ->
     route = routes[0]
     assert route.count == CALLS, (route.count, CALLS)
     over, slowest = route.over, route.largest * 1000
-    lines.append(f"{kind} ({status}): {route.count} requests, slowest {slowest:.1f} ms, {route.over} over 100 ms")
+    lines.append(f"{kind} ({status}): {route.count} requests, slowest {slowest:.1f} ms, {route.over} over the maximum")
     for item in sorted(snapshot.statements, key=lambda statement: -statement.largest):
         if item.owner in (OWNER, BACKGROUND):
             lines.append(

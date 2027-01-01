@@ -44,6 +44,20 @@ describe('reasons and actions', () => {
     expect(reasonKey('needs_decision', 'question')).toBe('attention.reason.question');
     expect(reasonKey('done', 'question')).toBe('attention.generic.done');
     expect(reasonKey('blocked', 'later_reason')).toBe('attention.generic.blocked');
+    // an action that runs and one that waits share the reason and never the words (ADR-4759)
+    expect(reasonKey('working', 'operation')).toBe('attention.reason.operation');
+    expect(reasonKey('pending', 'operation')).toBe('attention.reason.operation.waits');
+  });
+
+  it('have words for every reason of every category in both languages', () => {
+    for (const locale of ['en', 'de']) {
+      const words = JSON.parse(
+        readFileSync(join(WEB_DIR, `src/core/i18n/catalog/attention.${locale}.json`), 'utf8'),
+      ) as Record<string, string>;
+      for (const category of CATEGORIES)
+        for (const reason of REASONS[category])
+          expect(words[reasonKey(category, reason).slice('attention.'.length)], `${category}/${reason}`).toBeTruthy();
+    }
   });
 
   it('name the time a wait for model quota continues (ADR-081 section 5)', () => {
@@ -58,19 +72,19 @@ describe('reasons and actions', () => {
       params: { time: '14:05' },
     });
     // HOT-52: an operation waits for the GitHub account's quota and is checked again at that time (ADR-1051 addendum)
-    expect(reasonText('working', { reason: 'github_wait', wait_until: until }, options)).toEqual({
+    expect(reasonText('pending', { reason: 'github_wait', wait_until: until }, options)).toEqual({
       key: 'attention.reason.github_wait.at',
       params: { time: '14:05' },
     });
-    expect(reasonText('working', { reason: 'github_wait', wait_until: null }, options).key).toBe(
+    expect(reasonText('pending', { reason: 'github_wait', wait_until: null }, options).key).toBe(
       'attention.reason.github_wait',
     );
     // FIX-02 amendment 2026-12-11: the platform continues a turn a model rate limit ended by itself at that time
-    expect(reasonText('working', { reason: 'model_retry', wait_until: until }, options)).toEqual({
+    expect(reasonText('blocked', { reason: 'model_retry', wait_until: until }, options)).toEqual({
       key: 'attention.reason.model_retry.at',
       params: { time: '14:05' },
     });
-    expect(reasonText('working', { reason: 'model_retry', wait_until: null }, options).key).toBe(
+    expect(reasonText('blocked', { reason: 'model_retry', wait_until: null }, options).key).toBe(
       'attention.reason.model_retry',
     );
     // without a time, without the field, another reason, or a timed reason in the wrong category
