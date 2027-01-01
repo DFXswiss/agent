@@ -18,7 +18,9 @@ statement (`agent_hub.http.timing`).
   the first page, which also counts the list, at the default size and the largest one;
 - the task list pages of `agent_hub.tasks.read`: `GET /v1/workgroups/{wg}/tasks` (`list_tasks`) and
   `GET /v1/orgs/{org}/tasks` (`list_org_tasks`), each with the default page and the largest one, and the
-  workgroup's list in each further order (`LIST_ORDERS`);
+  workgroup's list in each further order (`LIST_ORDERS`); of the organization's list also the page behind the
+  first largest one, asked for with its cursor (`behind`): only there a second statement walks from the cursor,
+  while a later page of the workgroup's list walks once, with the cursor as a condition of its first page's statement;
 - `PUT /v1/tasks/{task}/fields`, the urgency of a task of the second program changed in turn;
 - `POST /v1/tasks` without a named program (the first program, by the column's default) and with the named
   combination of the second program (`tests.platform.hub.tasks.support.CODEX`): the insert of its
@@ -67,7 +69,7 @@ fail it in every run.
 Heavy (it builds millions of rows): it runs only where `-m volume` names it (`tests/platform/conftest.py`,
 `deselect_volume`). `AGENT_HUB_TASK_ROWS_TASKS`, `AGENT_HUB_TASK_ROWS_HISTORY`, `AGENT_HUB_TASK_ROWS_WARM` and
 `AGENT_HUB_TASK_ROWS_PAD` change the scene and the cells for a shorter local run. Its figures are in the additions
-`<entry>.PR4793.md` and `<entry>.PR4857.md` to the entries of its routes in `docs/platform/hub-call-inventory/`."""
+`<entry>.PR4793.md`, `<entry>.PR4857.md` and `<entry>.PR4992.md` to the entries of its routes in `docs/platform/hub-call-inventory/`."""
 
 from __future__ import annotations
 
@@ -508,6 +510,44 @@ def attention(built: Built, count: int) -> Check:
     return check
 
 
+def behind(desk: Desk) -> Call:
+    """The page behind the first largest page of the organization's task list, asked for with that page's cursor
+    (`next_before`). The scene holds more tasks than `tasks_read.ORG_TOTAL_MAX`, so the walk that counts the list ends
+    before it holds every task and a second statement walks from the cursor (`agent_hub.tasks.read.list_org_tasks`).
+    The first page is read once before the cell's first request, unmeasured (`Call.ready`)."""
+    reader, path, limit = desk.scene.reader.browser, f"/v1/orgs/{desk.org}/tasks", str(tasks_read.LIST_MAX)
+    first: dict[str, Any] = {}
+
+    def ready() -> None:
+        if first:
+            return
+        response = reader.get(path, params={"limit": limit})
+        assert response.status_code == 200, f"the first page: {response.status_code} {response.text[:300]}"
+        first.update(response.json())
+        assert first["next_before"] is not None, "the organization's tasks end with the first page"
+        counted = min(TASKS, tasks_read.ORG_TOTAL_MAX + 1)
+        assert first["total"] >= counted, f"total {first['total']}, not {counted}: the first walk holds every task"
+
+    def check(index: int, response: httpx.Response) -> None:
+        body = response.json()
+        shown = {row["task_id"] for row in first["tasks"]}
+        listed = [row["task_id"] for row in body["tasks"]]
+        assert len(set(listed)) == len(listed), "the page behind the first names a task twice"
+        again = shown.intersection(listed)
+        assert not again, f"{len(again)} tasks of the first page stand on the page behind it: {sorted(again)[:3]}"
+        assert body["total"] == first["total"], f"total {body['total']}, not {first['total']} as on the first page"
+        rows(tasks_read.LIST_MAX, "tasks")(index, response)
+
+    return Call(
+        "GET org tasks (page behind the largest page)",
+        "GET",
+        "/v1/orgs/{org}/tasks",
+        lambda _i: reader.get(path, params={"limit": limit, "before": first["next_before"]}),
+        check,
+        ready,
+    )
+
+
 def calls(desk: Desk, world: World, built: Built, made: dict[str, list[str]]) -> list[Call]:
     """The calls in the order they are measured: the two creations last, since their tasks enter the workgroup's
     pages."""
@@ -699,6 +739,7 @@ def calls(desk: Desk, world: World, built: Built, made: dict[str, list[str]]) ->
             lambda _i: reader.get(f"/v1/orgs/{org}/tasks", params={"limit": str(tasks_read.LIST_MAX)}),
             rows(tasks_read.LIST_MAX, "tasks"),
         ),
+        behind(desk),
         Call(
             "PUT fields",
             "PUT",
