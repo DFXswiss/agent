@@ -199,6 +199,31 @@ def test_every_evaluation_reaches_the_admins_and_names_a_change_only_when_there_
     assert all(dict(item.data)["changed"] for item in sent)
 
 
+def test_the_same_inputs_change_no_row_and_a_silent_device_its_own_alone(watch: Watch, tmp_path: Path) -> None:
+    """With the same figures and a device that reports, every row keeps its state, `since`, value and reason from pass
+    to pass; a device without a heartbeat changes the rows of the rule about the connections and no other."""
+    device = watch.shared
+    stored = "SELECT rule, labels ->> 'device', state, listed, rank, since, value, reason FROM hub.alert_state"
+    lines = (
+        f"{USED} 0.95",
+        "# TYPE agent_hub_device_start_failures gauge",
+        f'agent_hub_device_start_failures{{device="{device.id}"}} 3.3',
+    )
+    found: list[set[tuple[Any, ...]]] = []
+    for heartbeat in (True, True, True, False):
+        if heartbeat:
+            watch.desk.online(device)
+        figures(watch, *lines)
+        assert evaluate(watch, tmp_path) is (not found or not heartbeat)
+        found.append(set(watch.desk.rows(stored)))
+        watch.hub.clock.advance(60)
+    assert found[0] == found[1] == found[2]
+    assert {row[:4] for row in found[3] - found[2]} == {
+        (DISCONNECTED, None, "pending", False),
+        (DISCONNECTED, device.id, "pending", True),
+    }
+
+
 def test_figures_that_are_too_old_are_no_figures(watch: Watch, tmp_path: Path) -> None:
     reader = admin(watch)
     figures(watch, f"{USED} 0.4", age=inputs.FRESH_SECONDS)
