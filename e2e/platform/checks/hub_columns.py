@@ -668,7 +668,7 @@ ci_head: cichecks | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code
 ci_placement: cichecks | id:uuid source_id:uuid ticket:code session_id:uuid wg_id:uuid epoch:number cpus:number
   memory_mib:number order_sealed:code@ciphertext target_id:uuid refused:uuids state:code reason:code cancel:code
   result_sealed:code@ciphertext created_at:time placed_at:time started_at:time ended_at:time check_id:uuid
-  priority:number result:json waits:json
+  priority:number result:json waits:json task_id:uuid
 ci_creation: cichecks | id:uuid org_id:uuid device_id:uuid repo:code head_sha:code name:code sent_at:time
   attempts:number attempted_at:time sent:code granted:number reason:code unproven:codes
 ci_report: cichecks | id:uuid head_id:uuid org_id:uuid name:code n:number check_run_id:number phase:code said:clear
