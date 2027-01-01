@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.cicontrol import jobs, waits
+from agent_hub.cicontrol import STATUSES_JOB, jobs, statuses, waits
 from agent_hub.ciplace import jobs as rounds
 from agent_hub.ciplace import store as places
 from agent_hub.crypto.encoding import format_time
@@ -108,6 +108,34 @@ def test_every_step_that_changes_the_list_tells_the_open_pages_at_once(
     jobs.plan(scene.context)
     assert new_frames() == [told]  # the head is over
     assert read(scene)["waiting"] == []
+
+
+def test_a_pass_that_fails_later_has_told_what_it_ended(
+    scene: Scene, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The end of the head is committed when the pass fails, and no later pass finds it again."""
+    scene.review()
+    jobs.plan(scene.context)
+    published.clear()
+    scene.set(head_sha="d" * 40)
+    real = jobs.Pass._standing
+    reads: list[jobs.Pass] = []
+    woken: list[tuple[str, float]] = []
+
+    def standing(found: jobs.Pass) -> Any:
+        reads.append(found)
+        if len(reads) == 2:  # right after the heads that are over
+            raise RuntimeError("invented")
+        return real(found)
+
+    monkeypatch.setattr(jobs.Pass, "_standing", standing)
+    monkeypatch.setattr(jobs, "wake", lambda name, after=0.0: woken.append((name, after)))
+    with pytest.raises(RuntimeError, match="invented"):
+        jobs.plan(scene.context)
+    assert scene.desk.rows("SELECT state FROM hub.ci_head") == [("ended",)]
+    told = {"org_id": str(scene.desk.org), "wg_id": str(scene.desk.wg), "task_id": scene.task}
+    assert frames(published, waits.FRAME) == [told]
+    assert woken == [(STATUSES_JOB, 0.0), (STATUSES_JOB, statuses.ROOM_AFTER.total_seconds())]
 
 
 def test_a_lost_device_gives_its_check_back_to_the_list(scene: Scene, published: publish.MemoryPublisher) -> None:
