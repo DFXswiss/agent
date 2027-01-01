@@ -94,9 +94,7 @@ may be kept under another key of the record than the limit itself (`_ONCE`). `en
 `limits.renewed_marks` for an `exhausted` mark of the primary record a new version ended) set."""
 _TOTAL = (
     "SELECT count(*) FROM (SELECT 1 FROM unnest(%(keys)s::text[]) AS k(key)"
-    " JOIN hub.access_limit a ON a.access_key = k.key WHERE "
-    + _ONCE
-    + " LIMIT %(most)s) AS c"
+    " JOIN hub.access_limit a ON a.access_key = k.key WHERE " + _ONCE + " LIMIT %(most)s) AS c"
 )
 """The number of a record's limits, each once (`_ONCE`), from the index `access_limit_key` and at most the bound
 (`TOTAL_MAX` + 1)."""
