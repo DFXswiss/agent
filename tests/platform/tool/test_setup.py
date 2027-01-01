@@ -1001,7 +1001,10 @@ def test_diagnose_names_a_task_that_does_not_rest_by_its_state(  # noqa: PLR0917
     hub.devices[account.id] = [{"device_id": "d", "online": True}]
     record = {"task_id": REFUSED_TASK, "category": "pending", "reason": "a_reason", "hub_next": hub_next}
     hub.tasks[REFUSED_TASK] = {"task": {"task_id": REFUSED_TASK, "state": state}, "attention": record}
-    assert tool.run("diagnose", "--task", REFUSED_TASK)[1]["findings"][-1]["reason"] == reason
+    finding = tool.run("diagnose", "--task", REFUSED_TASK)[1]["findings"][-1]
+    assert finding["reason"] == reason
+    # a task that asks a person may still work, and no finding says more than the record proves
+    assert "stands still" not in json.dumps(finding)
 
 
 REFUSED_TASK = "01a1ee56-5e00-7242-9e24-f87629ad2977"

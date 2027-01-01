@@ -133,7 +133,9 @@ While the hub leads (ADR-4700), a review that has no device yet is named `review
 job and a second start, and `REVIEW_WAIT` counts from its first turn (`_run_from`); one the session started itself holds
 the first job for `REVIEW_WAIT` at most while it waits (`store.Subagent.unread_until`); a review whose subagent a limit
 refused (`Facts.review_refused`) is ordered again after a growing time, named `review_refused` until then, and counts as
-no try. A Review 1 left over after its result holds nothing of Review 2, also while it waits (`_waits_device`).
+no try. An operation of the task that has not ended keeps that run open too, but the name says what is so: no review
+runs (`_none_runs`). A Review 1 left over after its result holds nothing of Review 2, also while it waits
+(`_waits_device`).
 
 **An interrupted job** (test (c) of 2026-12-23): a step's own job that was delivered to a session that is gone
 (`Facts.gone`) without its result on the head is offered again - the same kind, run and facts as a new, undelivered job
@@ -401,6 +403,7 @@ PERSON_HOLDS = frozenset(
         "protected_path",
         "rules_mixed",
         "rules_release",
+        "files_unread",
         "merge_method",
         "approvals",
         "named_checks",
@@ -442,9 +445,9 @@ PARKED, TURN_HUNG = "parked", "turn_hung"
 SESSION_BUSY, SESSION_PAUSED, SESSION_UPDATING = "session_busy", "session_paused", "session_updating"
 SESSION_OFFLINE, NO_DEVICE = "session_offline", "no_device"
 TAKE_HOLDS = (SESSION_BUSY, SESSION_PAUSED, SESSION_UPDATING, SESSION_OFFLINE, NO_DEVICE)
-"""What keeps a session that does not take its job from being replaced (`Order.held`, `untaken`): an operation of its
-own runs, it is paused (a model quota, the credit or the budget), its device gets a new runner, its device is offline or
-came back just now, no device can take the next session."""
+"""What keeps a session that does not take its job from being replaced (`Order.held`, `untaken`): its turn or an
+operation of its own runs, it is paused (a model quota, the credit or the budget), its device gets a new runner, its
+device is offline or came back just now, no device can take the next session."""
 JOB_REASONS = (PARKED, TURN_HUNG, *TAKE_HOLDS)
 """The reasons of a job no session got yet that only a hub that leads or `untaken` names, each in an audit row with the
 job (`store._rows`): `parked` - it waits for the end of the session's turn (`Order.parked`); `turn_hung` - the hub
@@ -906,6 +909,9 @@ class Facts:
     only while the hub leads: `REVIEW_WAIT` has not begun, and no second one is ordered beside it."""
     review_began: datetime | None = None
     """When that subagent began to work, else when it was created; None without one (`store.work_on`)."""
+    review_created: datetime | None = None
+    """When that subagent was created; None without one (`store.work_on`). `helper_busy_since` and `reviewing_since` may
+    name another review: a lane, or a Review 1 left over after its result (`_newest_of_run`)."""
     review_refused: datetime | None = None
     """When the newest request for a subagent of this pull request was refused for a limit, with no review subagent
     created since (`store.work_on`), read only while the hub leads: such a run is no try (`_review`)."""
@@ -1744,8 +1750,9 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
 
     A head without a change is observed: no review is ordered for it (`_without_change`), so none is waited for. So is
     a head other than the one `value` names, or one it names for another pull request, while its changed files are not
-    counted: no job was given for it. A state that does not say which pull request it is of may be of this one, so a
-    review of its head may run. Without facts it is the start."""
+    counted: no job was given for it. The same holds for the head a state of exactly this pull request only observed
+    (`_only_observed`) while no review runs that may be for it. A state that does not say which pull request it is of
+    may be of this one, so a review of its head may run. Without facts it is the start."""
     if facts is None:
         return State()
     head = value.get("head") == facts.head
@@ -1785,7 +1792,9 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
     )
     if ungiven.get("kind") == WRITE_BACK:
         state = replace(state, writes=_not_given(state.writes, ungiven.get("reason"), ungiven.get("run")))
-    if facts.unchanged or not (maybe or facts.change_read):
+    reviews = facts.reviewing_since if facts.leads else facts.helper_busy_since  # as `_review_running` reads it
+    given = maybe and not (same and reviews is None and _only_observed(value))  # a review of this head may run
+    if facts.unchanged or not (given or facts.change_read):
         return replace(state, step=OBSERVE, tries=0)
     first = _carried(facts, state, 1)
     if first is None or first.result != NO_DEFECT:
@@ -1794,10 +1803,17 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
     # or was awaited then, though one runs again now. A review older than the result of the Review 1 the head counts, a
     # carried one too, is that run itself
     runs = _of_run(replace(facts, review1=first), 2, facts.reviewing_since) is not None
-    given = runs or (maybe and _second_given(value))
-    if given or not _light_open(facts, state, {1: first, 2: None}):
+    if runs or (maybe and _second_given(value)) or not _light_open(facts, state, {1: first, 2: None}):
         return replace(state, step=REVIEW_2)
     return replace(state, step=REVIEW_1 if state.base_since is None else CHECKS)
+
+
+def _only_observed(value: Mapping[str, Any]) -> bool:
+    """Whether the unreadable state `value` says that its head was observed and nothing in it names a job or a run of a
+    review (`rebuilt`): an unread order, run or count of starts may stand for one, and `State.held_run` names a run
+    that held the first job."""
+    signs = ("order", "running", "tries", "held_run")
+    return value.get("step") == OBSERVE and not any(value.get(key) for key in signs)
 
 
 def _not_given(writes: tuple[Write, ...], kind: object, run: object) -> tuple[Write, ...]:
@@ -2239,10 +2255,9 @@ def _of_run(facts: Facts, run: int, created: datetime | None) -> datetime | None
 
 
 def _newest_of_run(facts: Facts, run: int) -> bool:
-    """The review `Facts.review_waits` and `Facts.review_began` speak of can be review run `run` (`_of_run`): the newest
-    one tied to this pull request (`Facts.reviewing_since`), else the newest that runs (`Facts.helper_busy_since`).
-    True as well while the hub does not lead, or knows no creation of it."""
-    created = facts.reviewing_since or facts.helper_busy_since
+    """The review `Facts.review_waits` and `Facts.review_began` speak of can be review run `run` (`_of_run`), by its
+    creation (`Facts.review_created`). True as well while the hub does not lead, or knows no creation of it."""
+    created = facts.review_created
     return not facts.leads or created is None or _of_run(facts, run, created) is not None
 
 
@@ -2582,7 +2597,11 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
     """An interrupted job (module docstring): the step's own job was delivered, the session it went to is gone
     (`Facts.gone`), or another one took its place without the job (`Facts.lost`), and the head carries no result of it,
     so the same job - kind, run and facts - is offered again as a new, undelivered job of the step, at most `REOFFERS`
-    times; `store.wake` starts a main session for it at once where none runs. A conflict that is over needs none. Its
+    times; `store.wake` starts a main session for it at once where none runs. A conflict that is over needs none. One
+    lost to the session of today that is no review job waits for a check run of the head that goes on
+    (`Facts.checking`), at the latest `CHECKS_WAIT` after its delivery: that run may be the result of its new head, or
+    for a `rerun` job the run it started again. The result of a review is no check, and where no session is left nobody
+    else reads one. Its
     step's wait counts from its new delivery. The light checks a first `review_1` job named are not named again: they
     were dispatched on this head already (ADR-1478, `State.lit`). Test (c) of 2026-12-23: the recovery took 41 minutes
     and the next session got `fix_checks` instead of the interrupted job."""
@@ -2591,10 +2610,12 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
         return state
     if state.step != STEP_OF[order.kind] or order.at != state.since or order.reoffered >= REOFFERS:
         return state  # not the step's own job any more, or offered often enough: the step's waits decide
-    if _answered(facts, order) or _rows_over(facts, state):
+    merges = facts.lost and order.kind == CONFLICT and facts.mergeable == CLEAN
+    if merges or _answered(facts, order) or _rows_over(facts, state):
         return state
-    if facts.lost and order.kind == CONFLICT and facts.mergeable == CLEAN:
-        return state
+    checked = order.kind not in (REVIEW_1, REVIEW_2)
+    if facts.checking and not facts.gone and checked and now - _began(state) <= CHECKS_WAIT:
+        return state  # its result may be on its way, as in `_idle`
     if facts.records and outdated(order):
         return _anew(state, now)
     return _offered(facts, state, replace(order, reoffered=order.reoffered + 1), now, make_id)
@@ -2999,7 +3020,7 @@ def _review(
     if not fresh_invalid and now - started <= REVIEW_WAIT and not _run_ended(facts, run, began, now, refusals):
         # the machine waits for the review's result, whose job is the reason: a re-run that has shown is no reason now
         why, until = NO_WHY, started + REVIEW_WAIT if started > began else None
-        if refused and facts.leads and not _run_open(facts, run):
+        if refused and facts.leads and _none_runs(facts, run):  # also beside an operation that keeps the run open
             why, until = (REVIEW_REFUSED, None, ()), _run_until(facts, run, began, refusals)
         return _waiting(state, why, until)
     if state.tries >= REVIEW_TRIES and not refused:
@@ -3055,10 +3076,16 @@ def _run_ended(facts: Facts, run: int, began: datetime, now: datetime, refusals:
 
 
 def _run_open(facts: Facts, run: int) -> bool:
-    """Work that may be the review run `run` goes on, or the hub did not read whether it does (`_run_ended`). While the
-    hub leads, a Review 1 that runs on after its result is no Review 2 (`_of_run`)."""
+    """Work that may be the review run `run` goes on, or the hub did not read whether it does (`_run_ended`): a review
+    subagent, or an operation of the task (`Facts.operating`)."""
+    return facts.operating or not _none_runs(facts, run)
+
+
+def _none_runs(facts: Facts, run: int) -> bool:
+    """The hub read the task's subagents, and none that may be review run `run` runs. While the hub leads, a Review 1
+    that runs on after its result is no Review 2 (`_of_run`)."""
     busy = _of_run(facts, run, facts.helper_busy_since) if facts.leads else facts.helper_busy_since
-    return not facts.helpers_read or busy is not None or facts.operating
+    return facts.helpers_read and busy is None
 
 
 def _run_until(facts: Facts, run: int, began: datetime, refusals: int) -> datetime:
@@ -3312,10 +3339,11 @@ def _unsettled(write: Write, now: datetime) -> bool:
 
 
 def _back_wanted(write: Write) -> bool:
-    """The write goes back to the session (`_given_back`): a label, closing comment or review comment that ended without
-    being written, not given back yet (Review 2 of #1950: a refused review comment would otherwise hold the run for
-    `REVIEW_WAIT`). A comment whose outcome is `unclear` may have reached GitHub, so it is never given back: the session
-    would post it twice (Review 1 of #1950); an added label is the same however often it is added."""
+    """The write goes back to the session (`_given_back`): one that ended without being written (`Write.failed`) and was
+    not given back yet, whatever its kind (Review 2 of #1950: a refused review comment would otherwise hold the run for
+    `REVIEW_WAIT`). The label `ci` goes back also with an `unclear:` outcome, since an added label is the same however
+    often it is added. Any other write with such an outcome may have reached GitHub, so it is never given back: the
+    session would post it twice (Review 1 of #1950)."""
     if not write.failed or write.back:
         return False
     return write.kind == LABEL_CI or not str(write.outcome).startswith("unclear:")

@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -27,17 +28,31 @@ from agent_hub.evaluation import decide
 from agent_hub.features import E93_AGENT_DB_AUTHORITY, OPEN_PULL_GUARD
 from agent_hub.jobs.turns import Turns
 from agent_hub.merging import basetake
-from agent_hub.openpulls import jobs, noted, store
+from agent_hub.notices.routes import NOTICE_HINT
+from agent_hub.openpulls import jobs, noted, store, wakes
 from agent_hub.operations.steps import FINISHED_SIGNAL
 from agent_hub.pulls import told
 from agent_hub.sessions.transitions import RESTED_SIGNAL
+from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import uuid7
 from tests.platform.hub.held_lock import brief, held, passes_until, queued
-from tests.platform.hub.openpulls.test_openpulls import HEAD, LATER, NUMBER, REPO, _now, _orders, _session, _sweep
+from tests.platform.hub.openpulls.test_openpulls import (
+    HEAD,
+    LATER,
+    NUMBER,
+    REPO,
+    _delivered,
+    _notices,
+    _now,
+    _orders,
+    _session,
+    _sweep,
+)
 from tests.platform.hub.openpulls.test_wakes import (
     AGAIN,
     UNFINISHED,
     Scene,
+    _base_moved,
     _fails,
     _idle,
     _kinds,
@@ -176,6 +191,68 @@ def test_an_event_and_then_the_deadline_act_without_a_pass(
     assert _sweep(ops, due + MINUTE) == {"told": 1}
     _recheck(ops)
     assert _quiet(caplog)
+
+
+def _hinted(ops: Ops, published: MemoryPublisher) -> bool:
+    """Whether the session's device was told to fetch its notices since the last call."""
+    told_to = {str(item.audience.id) for item in published.items() if item.frame == NOTICE_HINT}
+    published.clear()
+    assert told_to <= {str(ops.device.id)}
+    return bool(told_to)
+
+
+@pytest.mark.parametrize("wait", ["outdated", "merge_state"])
+def test_a_notice_kept_back_is_told_to_the_device_when_it_is_on_offer_again(
+    ops: Ops, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, wait: str
+) -> None:
+    """A push to the base while the device asks. Red before: the pass that ended the wait told nobody, so the session
+    got its notice with the device's own tick, up to two minutes later."""
+    scene = _idle(ops)
+    step = ["draft"]  # the next step the hub works out in a pass
+    monkeypatch.setattr(nextstore, "store_now", lambda _context, _pulls: _shown(ops, scene, *step))
+    at = _after(ops, scene)
+    told.announce([_key(scene)])
+    assert _step(ops, at) == {"notice": 1}
+    assert _hinted(ops, published)
+    _base_moved(ops, scene)
+    assert _notices(ops) == []  # the device follows the hint in exactly this moment
+    if wait == "merge_state":  # GitHub works the merge state out again, and its answer is the next event
+        step.append(wait)
+        told.announce([_key(scene)])
+        at += timedelta(seconds=1)
+        assert _step(ops, at) == {"told": 1}
+        assert not _hinted(ops, published)  # there is nothing to fetch yet
+        assert _notices(ops) == []
+        step.remove(wait)
+    told.announce([_key(scene)])
+    at += timedelta(seconds=1)
+    assert _step(ops, at) == {"told": 1}
+    assert _hinted(ops, published)
+    _delivered(ops, scene.session, at)
+    published.clear()
+    told.announce([_key(scene)])
+    assert _step(ops, at + LATER) == {"told": 1}
+    assert not _hinted(ops, published)  # it was taken
+    assert [row[0] for row in _orders(ops, scene.repo)] == ["notice"]
+
+
+def test_a_notice_kept_back_is_due_when_what_keeps_it_back_counts_as_lost(ops: Ops) -> None:
+    """Without an event the deadline ends the wait, also when the decision itself holds longer or has no end."""
+    scene = _idle(ops)
+    with ops.hub.pool.connection() as connection:
+        found = store.read_pull(connection, UUID(scene.repo), NUMBER)
+    assert found is not None
+    now, device = scene.ended, UUID(str(ops.device.id))
+    began = now - timedelta(minutes=50)
+    waits = wakes.Known(actor="nobody", kind="idle", blockers=("merge_state",), waited=began)
+    pull, lost = replace(found, own=True, known=waits), began + store.REPEAT_AFTER
+    for due, expected in ((None, lost), (now + store.REPEAT_AFTER, lost), (now + MINUTE, now + MINUTE)):
+        kept = store._told_again(pull, store.Step("told", due=due), device, now, None)
+        assert (kept.device, kept.due) == (None, expected)
+    told_again = store._told_again(pull, store.Step("told"), device, lost, None)
+    assert (told_again.device, told_again.due) == (device, None)
+    other = replace(pull, own=False)
+    assert store._told_again(other, store.Step("told"), device, now, None) == store.Step("told")
 
 
 def test_the_close_of_a_pull_request_ends_the_shown_limit_at_once(ops: Ops, caplog: pytest.LogCaptureFixture) -> None:

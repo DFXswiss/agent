@@ -679,6 +679,50 @@ def test_the_readers_pass_reads_the_row_and_a_ready_follows(ops: Ops) -> None:
     assert asyncio.run(outside_read.read_due(context(ops, on), reader, scope)) == 0
 
 
+MERGE_COMMIT = "e" * 40
+
+
+@pytest.mark.parametrize(
+    ("state", "commit", "kept_commit"),
+    [
+        ("MERGED", {"oid": MERGE_COMMIT}, MERGE_COMMIT),
+        ("MERGED", None, None),
+        ("MERGED", {}, None),
+        ("MERGED", {"oid": "e" * 39}, None),
+        ("MERGED", {"oid": 7}, None),
+        ("OPEN", {"oid": MERGE_COMMIT}, None),
+        ("CLOSED", {"oid": MERGE_COMMIT}, None),
+    ],
+)
+def test_the_read_names_the_merge_commit_of_a_merged_pull_request_alone(
+    state: str, commit: object, kept_commit: str | None
+) -> None:
+    pull = {**ANSWER["repository"]["pullRequest"], "state": state, "mergeCommit": commit}
+    _state, facts = outside_read.facts_of({"repository": {"guard": None, "pullRequest": pull}}, REPO, NUMBER)
+    assert facts is not None
+    assert facts.get("merge_commit") == kept_commit
+    assert ("merge_commit" in facts) is (kept_commit is not None)
+
+
+def test_a_read_that_shows_the_merge_tells_the_merge_executor_after_its_commit(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5209 (KONZEPT E-105): a merge request may wait for this merge, so the read is announced, and what
+    follows finds the merge commit in the row; a read that shows none announces nothing."""
+    kept(ops)
+    told_rows: list[tuple[Any, ...]] = []
+    found = "SELECT state, facts ->> 'head_sha', facts ->> 'merge_commit' FROM hub.pull_record_pull"
+    monkeypatch.setattr("agent_hub.pulls.told.announce", lambda _keys: told_rows.extend(ops.desk.rows(found)))
+    on, scope = features.Switches("local", frozenset(features.FEATURES)), Installation(ops.desk.org)
+    assert asyncio.run(outside_read.read_due(context(ops, on), Reader(ANSWER), scope)) == 1
+    assert told_rows == []
+    pull = {**ANSWER["repository"]["pullRequest"], "state": "MERGED", "mergeCommit": {"oid": MERGE_COMMIT}}
+    ops.hub.clock.advance(2 * outside_read.READ_SECONDS)
+    reader = Reader({"repository": {"guard": None, "pullRequest": pull}})
+    assert asyncio.run(outside_read.read_due(context(ops, on), reader, scope)) == 1
+    assert told_rows == [("merged", HEAD, MERGE_COMMIT)]
+
+
 @pytest.mark.parametrize(("reached", "listed"), [(False, False), (True, True)], ids=["not-reached", "listed"])
 def test_a_row_the_hub_does_not_read_here_is_due_again_at_a_new_head_or_after_the_quiet_time(
     ops: Ops, reached: bool, listed: bool

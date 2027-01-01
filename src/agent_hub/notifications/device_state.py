@@ -2,7 +2,8 @@
 `session_ping` rows of the sessions that run on the device and have not ended, as
 `{ping_id, session_id, kind, level, ref, created_at}` (`agent_hub.notifications.pings.undelivered`). Every kind and
 every session has its share of a full page; the wakes the hub gave up and the pings of sessions that hold their prompts
-get the room that is left (`pings.undelivered_read`). The runner delivers each to its session and reports
+get the room that is left, and the last part of a full page goes through the pings it leaves out, so none is hidden for
+good while nobody acknowledges the page (`pings.undelivered_read`). The runner delivers each to its session and reports
 `ping.delivered` through the outbox, which marks the row delivered."""
 
 from __future__ import annotations

@@ -793,7 +793,7 @@ def test_a_stale_release_whose_entry_is_gone_from_the_merge_queue_waits_for_the_
     engine, writer = _enqueued(release, gate.REQUIRED)
     writer.gone = True
     facts(checkpoints, main="1" * 40)
-    assert release.run(engine, writer) == ("queued", executor.MERGE_UNCONFIRMED, 1)
+    assert release.run(engine, writer) == ("queued", executor.MERGE_UNCONFIRMED, 0)
     assert (len(writer.dequeued), len(writer.calls)) == (1, 1)
 
 

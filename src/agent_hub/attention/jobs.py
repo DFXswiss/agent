@@ -13,7 +13,8 @@ a record is never selected, and a refresh of the same state writes nothing. A ba
 record only a hub before ADR-4759 stored (`derive.BEFORE_4759`, or active subagents of a task that does not work;
 none is left after the first passes) - and of the tasks whose
 record is `blocked/model_retry` with a `wait_until` that has passed (ADR-4686: the time of a continued turn is read
-when the record is derived, and nothing is written to the task when it passes). Every other wait whose time has passed
+when the record is derived, and no writer of the task runs when it passes, so the state of such a task is settled with
+its record, `signals.settle`). Every other wait whose time has passed
 is no matter of this job: the task state itself follows (`agent_hub.operations.jobs.settle_lagging`), and the record
 with it. It also looks at every other open record whose next step a device decides (ADR-4783): one that goes on by
 itself or whose device is silent. A task that waits for model quota or is held by the urgency rule is not among them:
@@ -41,8 +42,11 @@ section 7). A task whose look or refresh fails is logged and holds back no other
 
 The job is the safety net of the events: a device that comes, goes or is assigned, a placed test that is placed, begins
 or ends (`agent_hub.sessions.signals`), and the time of a continued turn refresh the records at once
-(`agent_hub.attention.signals`, KONZEPT E-105). Each record it still had to correct is a lost event, which it logs
-(`corrected`); the records of the pull requests are not among them and have the log line of their own event path.
+(`agent_hub.attention.signals`, KONZEPT E-105). It logs each record it still had to correct (`corrected`): the change
+of a signal that was lost with its process, or that met a held lock and left the record to this job. No such change is
+the time that turns one rest into another reason (`_ripened`: the bound of an unread result, the rest after which the
+end of a turn is judged): no signal announces it, this job finds it. The records of the pull requests are not among the
+logged ones either and have the log line of their own event path.
 
 `attention.waits` derives the records `blocked/model_retry` whose `wait_until` has passed. It is woken when a record
 begins to wait and begins again when the next time passes, so its interval only finds what a restart of the hub lost
@@ -232,8 +236,10 @@ def recheck(context: Any) -> int:
         due: list[UUID] = []
         for start in range(0, len(found), BATCH):
             due += _due(connection, found[start : start + BATCH], context, lacking, job=RECORDS.job)
-        changed = _refreshed(context, connection, RECORDS, due, lacking)
-    corrected = [task_id for task_id in changed if task_id not in late]
+        before = _reasons(connection, due)
+        changed = _refreshed(context, connection, RECORDS, due, lacking, timed=set(timed) - set(lacking))
+        late_or_ripened = late | _ripened(before, _reasons(connection, changed))
+    corrected = [task_id for task_id in changed if task_id not in late_or_ripened]
     if corrected:
         named = ",".join(str(task_id) for task_id in corrected[:NAMED])
         LOG.info("%s corrected=%d tasks=%s", RECORDS.job, len(corrected), named)
@@ -244,6 +250,23 @@ def recheck(context: Any) -> int:
         )
     _caught_up[0] = True
     return len(found) + _reports(context)
+
+
+def _reasons(connection: Any, tasks: Sequence[UUID]) -> dict[UUID, str]:
+    """The stored reason of each of `tasks`, by the primary key; nothing is read for none."""
+    if not tasks:
+        return {}
+    with connection.transaction():
+        rows = connection.execute(
+            "SELECT task_id, reason FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])", (list(tasks),)
+        ).fetchall()
+    return dict(rows)
+
+
+def _ripened(before: Mapping[UUID, str], after: Mapping[UUID, str]) -> set[UUID]:
+    """The tasks whose record left a reason of `RESTS` for another one: every writer of a task derives its record
+    itself and a device changes only the next step of such a record, so time alone did that (module docstring)."""
+    return {task_id for task_id, reason in after.items() if before.get(task_id) in RESTS and before[task_id] != reason}
 
 
 def _due(connection: Any, tasks: list[UUID], context: Any, lacking: Mapping[UUID, str], *, job: str) -> list[UUID]:
@@ -264,10 +287,17 @@ def _due(connection: Any, tasks: list[UUID], context: Any, lacking: Mapping[UUID
 
 
 def _refreshed(
-    context: Any, connection: Any, left: Turns[UUID], tasks: Sequence[UUID], known: Mapping[UUID, str]
+    context: Any,
+    connection: Any,
+    left: Turns[UUID],
+    tasks: Sequence[UUID],
+    known: Mapping[UUID, str],
+    *,
+    timed: Collection[UUID] = (),
 ) -> list[UUID]:
     """Derive the records of `tasks` anew, each in a transaction of its own with bounded waits (module docstring); those
-    that changed. One that fails is logged and stops no other."""
+    that changed. One that fails is logged and stops no other. `timed`: the tasks whose wait passed its time, each
+    settled with its state in the same step, as the job of the times does (`signals.settle`)."""
     changed: list[UUID] = []
     with left.round() as pass_:
         for task_id in pass_.turns(tasks):
@@ -276,7 +306,10 @@ def _refreshed(
                 try:
                     with connection.transaction():
                         bound(connection, wait_ms)
-                        written = store.refresh(connection, task_id, context.clock(), effects, pull_known=known)
+                        if task_id in timed:
+                            written = signals.settle(connection, task_id, context.clock(), effects)
+                        else:
+                            written = store.refresh(connection, task_id, context.clock(), effects, pull_known=known)
                     if written:
                         changed.append(task_id)
                     effects.flush()
