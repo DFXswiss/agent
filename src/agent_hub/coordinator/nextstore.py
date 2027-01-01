@@ -65,6 +65,7 @@ from agent_hub.openpulls import noted
 from agent_hub.pulls import frames, overview, shown
 from agent_hub.pulls.covered import created as covered_created
 from agent_hub.pulls.covered import store as covered_store
+from agent_hub.pulls.history import slot_of
 
 from . import nextstep
 
@@ -296,10 +297,12 @@ def run_job(context: Any) -> int:
                 worked[page[pull]].add(pull)
     for org in orgs:
         _settle(context, org, worked[org])
-    first = LAST[0] is None
+    before = LAST[0]
     LAST[0] = Pass(context.clock(), frozenset(pull for done in worked.values() for pull in done))
-    if first:
+    if before is None:
         wake(SAVED_JOB)  # the saves before the first pass ended wait for it (`settle_saved`)
+    elif slot_of(before.ended) != slot_of(LAST[0].ended):
+        wake(frames.COURSE)  # the totals are of another slot now, and the course answers no line before it counted it
     return len(changed)
 
 
