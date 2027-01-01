@@ -868,7 +868,6 @@ class Seeder:
             notes=counts["pull_notes"],
             runs=counts["measuring_runs"],
         )
-        self.red_branch(org, counts["red_branch_pulls"])
         lap("core pulls")
         self.pull_settings(org, founder, [member.id for member in members], counts)
         lap("pull overview, merges and release")
@@ -2594,7 +2593,8 @@ class Seeder:
         checks = [f"volume check {index:02}" for index in range(12)]
         with self.pool.connection() as connection, connection.transaction():
             row = connection.execute(
-                "UPDATE hub.core_branch b SET ci = 'failure', light_state = 'red', light_since = %s FROM hub.core_repo r"
+                "UPDATE hub.core_branch b SET ci = 'failure', light_state = 'red', light_since = %s"
+                " FROM hub.core_repo r"
                 " WHERE r.id = b.repo_id AND r.org_id = %s AND r.full_name = 'dfxswiss/agent' AND b.name = 'main'"
                 " RETURNING b.id, r.id",
                 (at, org.id),
@@ -2613,8 +2613,8 @@ class Seeder:
                 (red, org.id, row[0], at, head, checks),
             )
             connection.execute(
-                "INSERT INTO hub.core_branch_red_cause (id, org_id, red_id, kind, reason, since, entries, entries_total,"
-                " first_red_sha, last_good_sha, unjudged, pulls, pulls_unnamed, checks)"
+                "INSERT INTO hub.core_branch_red_cause (id, org_id, red_id, kind, reason, since, entries,"
+                " entries_total, first_red_sha, last_good_sha, unjudged, pulls, pulls_unnamed, checks)"
                 " VALUES (%s, %s, %s, 'code', 'failed_check', %s, '[]', 0, %s, %s, 0, %s, 0, %s)",
                 (cause, org.id, red, at, head, "c" * 40, list(range(1, min(count, 200) + 1)), checks),
             )
@@ -2723,8 +2723,9 @@ class Seeder:
             )
 
     def pull_settings(self, org: Org, founder: Actor, people: Sequence[str], counts: dict[str, int]) -> None:
-        """The org's settings about its pull requests: the overview's repositories and when the hub merges; then who may
-        merge, and what the open release pull request brings."""
+        """The red `main` of the core repository, then the org's settings about its pull requests: the overview's
+        repositories and when the hub merges; then who may merge, and what the open release pull request brings."""
+        self.red_branch(org, counts["red_branch_pulls"])
         self.pull_overview(org, founder, counts["pull_overview"])
         self.merge_rules(org, founder, counts["merge_rules"])
         self.merges(org, founder, people, counts["merges"], counts["merge_transitions"])
