@@ -27,10 +27,10 @@ outlives the wait, and only a session that costs credit waits for it), one held 
 (`prompts.HELD_FOR_MOVE`) and an interrupted one.
 
 **Reports that run behind.** A session whose start the hub has not heard of yet waits for no prompt, so the rows above
-miss a device whose reports reach the hub late: on 2027-01-01 the reports of five devices were 1 to 2 hours old, 96
-starts stood in `requested` and `vm_ready` there, and the placement gave these devices most of the new sessions. Such a
-start really waits, since the device creates the session in its VM only once the hub took the report of the VM. The hub
-sees the delay in the newest transition of the device's open sessions: its hub time less its device time
+miss a device whose reports reach the hub late: on 2027-01-01 such reports were 1 to 2 hours old, many starts stood in
+`requested` and `vm_ready`, and the placement kept choosing the devices they were on. Such a start really waits, since
+the device creates the session in its VM only once the hub took the report of the VM. The hub sees the delay in the
+newest transition of the device's open sessions: its hub time less its device time
 (`agent_hub.failover.watchdog.report_lag`). `behind` names every connected device whose reports run more than
 `BEHIND_SECONDS` behind.
 
