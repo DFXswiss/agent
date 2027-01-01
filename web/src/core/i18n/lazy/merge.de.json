@@ -263,7 +263,7 @@
   "tree.found.not_started_sent": "Nicht gestartet: der Start ist bei GitHub angefordert, noch kein Lauf da",
   "tree.found.not_started_refused": "Nicht gestartet: der Start durch den Hub ist fehlgeschlagen",
   "tree.found.not_started_step": "Nicht gestartet: der Lauf wartet noch auf frühere Schritte",
-  "tree.found.ignore_unnamed": "Ignorierter Testlauf: der Eintrag nennt weder eine Aufgabe, die ihn repariert, noch eine Überschreitung von 100 ms",
+  "tree.found.ignore_unnamed": "Ignorierter Testlauf: der Eintrag nennt weder eine Aufgabe, die ihn repariert, noch, bei einem roten Lauf, einen Messwert über dem Standard-Maximum von 500 ms",
   "tree.found.ignore_too_far": "Ignorierter Testlauf: der Eintrag gilt länger als erlaubt",
   "tree.found.ignore_task_closed": "Ignorierter Testlauf: die genannte Aufgabe ist geschlossen oder existiert nicht",
   "tree.found.ignore_own_task": "Ignorierter Testlauf: der Eintrag nennt die eigene Aufgabe, der die Reparatur nicht zugewiesen ist",

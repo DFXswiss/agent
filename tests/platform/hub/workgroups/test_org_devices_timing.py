@@ -1,6 +1,6 @@
 """U-HUB-scheduler (timing, rule E-87, ADR-1191 sections 2 and 6): `GET /v1/orgs/{org}/devices` with its filter and its
 total and `GET /v1/workgroups/{wg}/device-candidates` with its search and its total (LISTS-ORG-DEVICES), each single
-request within 100 ms at the hub.
+request within the maximum at the hub.
 
 The estate of `tests/platform/hub/scheduler/test_runner_version_timing.py` (300 devices of one organization, 100,000
 tasks, 520,000 sessions), half of the devices retired, one live VM per device and `DELETED` deleted VMs of the
@@ -99,7 +99,7 @@ def _counted(pool: Any) -> list[float]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_devices_of_an_organization_answer_within_100_ms(
+def test_the_devices_of_an_organization_answer_within_the_maximum(
     world: World, migrated_db: HubDatabase, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     desk = Desk(org_device_scene(world))
@@ -155,7 +155,7 @@ def test_the_devices_of_an_organization_answer_within_100_ms(
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_searched_candidates_answer_within_100_ms(
+def test_the_searched_candidates_answer_within_the_maximum(
     world: World, migrated_db: HubDatabase, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     desk = Desk(org_device_scene(world))

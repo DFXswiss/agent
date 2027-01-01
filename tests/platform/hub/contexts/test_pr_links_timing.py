@@ -1,7 +1,7 @@
-"""The open pull requests of a workgroup answer within 100 ms (owner order of 2026-12-12: "Das Abrufen der offenen PR
-hat viel zu lange gedauert, das darf nicht mehr als 100 ms benötigen."): `GET /v1/workgroups/{wg}/pr-links?state=open`
-with the volume of the largest organization - thousands of links, most of them ended, a few hundred open across many
-tasks - read page by page as `agent-platform pr list` and the web's "Pull requests" view read it.
+"""The open pull requests of a workgroup answer within the maximum of their endpoint (owner's rule of
+2026-12-30): `GET /v1/workgroups/{wg}/pr-links?state=open` with the volume of the largest organization - thousands of
+links, most of them ended, a few hundred open across many tasks - read page by page as `agent-platform pr list` and the
+web's "Pull requests" view read it.
 
 The bound holds for every single request of `WARMUP` and `RUNS` reads, each read the whole open list (every page of
 `LIMIT`), in one round without a repetition, by the hub's own clock and not rounded (ADR-1191 section 2: the time in the
@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.ids import uuid7
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, held_open, link_pass, merge_account
@@ -35,7 +35,7 @@ OPEN_EVERY = 15
 TASKS = 40
 LIMIT = 200
 WARMUP, RUNS = 5, 40
-BUDGET_MS = 100.0
+BUDGET_MS = maximum.of_ms("GET /v1/workgroups/{wg}/pr-links")
 ROUTE = "GET /v1/workgroups/{wg}/pr-links"
 SEEDED = (
     *("hub.pr_link", "hub.pr_link_watch", "hub.task_mode", "hub.pr_link_auto_merge", "hub.auto_merge_state"),
@@ -62,7 +62,7 @@ def seed(checkpoints: Checkpoints, tasks: list[str] | None = None) -> int:
     desk, scene = checkpoints.outbox.desk, checkpoints.scene
     tasks = tasks or [checkpoints.outbox.session()[0] for _ in range(TASKS)]
     session = uuid7()
-    for start in range(1, LINKS + 1, CHUNK):  # each link gets its stored state by a trigger: no statement over 100 ms
+    for start in range(1, LINKS + 1, CHUNK):  # each link gets its stored state by a trigger: none over the maximum
         desk.execute(
             "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, linked_by, created_at, outcome,"
             " outcome_at, outcome_seen_at) SELECT %s, 1, substr(md5(i::text) || md5((i + 7)::text), 1, 42) || 'A',"
@@ -160,7 +160,7 @@ def job_summary(line: str) -> None:
 
 
 @pytest.mark.timing
-def test_the_open_pull_requests_of_a_large_workgroup_answer_within_100_ms(
+def test_the_open_pull_requests_of_a_large_workgroup_answer_within_the_maximum(
     checkpoints: Checkpoints, opened: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     scene = checkpoints.scene

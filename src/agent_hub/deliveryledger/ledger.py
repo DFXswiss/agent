@@ -184,7 +184,7 @@ checked; the reader App's client lasts at most 60 s (`github_access.HOOK_PAGE_SE
 DEADLINE_SECONDS = int(2 * PASS_SECONDS)
 """A pass sends no request and starts no closing round after this many seconds from its claim."""
 SLACK_SECONDS = 40
-"""The pass's statements after the deadline (each within 100 ms, at most a few) and a pause of the process."""
+"""The pass's statements after the deadline (each within its maximum, at most a few) and a pause of the process."""
 LEASE_SECONDS = DEADLINE_SECONDS + REQUEST_SECONDS + SLACK_SECONDS
 """How long a pass holds its hook (200 s): its last request starts before the deadline and ends within
 `REQUEST_SECONDS`, its last statements within `SLACK_SECONDS`."""

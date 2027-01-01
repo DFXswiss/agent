@@ -12,9 +12,9 @@ A statement's own time does not say what it waited for. `ServerWatch` looks at t
 asleep: on the disk, on a lock or on the other side of the connection, which the wait events tell apart. The largest gap
 between two samples shows a stop of the whole machine, which holds the watch as well.
 
-The statement budget (`tests/platform/hub/statement_budget.py`) names every hub statement over 100 ms by the record the
-hub's timing writes. The watch is a filter of the same logger and lets every record through; its thread adds the line of
-that span at the next beat, so the recording lengthens no statement.
+The statement budget (`tests/platform/hub/statement_budget.py`) names every hub statement over the maximum by the record
+the hub's timing writes. The watch is a filter of the same logger and lets every record through; its thread adds the
+line of that span at the next beat, so the recording lengthens no statement.
 
 PostgreSQL adds a backend's own counters to `pg_stat_io` and `pg_stat_wal` only after its transaction, so they are no
 figure of one statement: `totals` reads them around a whole pass. A failure of the watch is a line of its own and never

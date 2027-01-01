@@ -1,5 +1,5 @@
-"""U-HUB-prflow shadow (timing, ADR-1191): every statement of the job `prflow.shadow` stays within 100 ms on each single
-call, on a real PostgreSQL, at a volume above the core repositories' real one.
+"""U-HUB-prflow shadow (timing, ADR-1191): every statement of the job `prflow.shadow` stays within the maximum on each
+single call, on a real PostgreSQL, at a volume above the core repositories' real one.
 
 The job runs outside every request, but each of its statements runs in a transaction of its own and holds rows a
 request may need, so each one is bounded like a request's (ADR-1191 section 3). Seeded: `ENDED_OLD` closed pull
@@ -30,6 +30,7 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.http import maximum
 from agent_hub.prflow import events, start, store
 from agent_hub.prflow.plan import Intent, intent_key
 from tests.platform.hub.conftest import FixedClock, HubDatabase
@@ -48,7 +49,7 @@ SEEDED = (
 """The tables `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 RECORDED = ("hub.pull_record", "hub.core_review", "hub.core_pull_intent_run")
 """The tables `_records` fills besides them."""
-BOUND = 0.100
+BOUND = maximum.DEFAULT_SECONDS
 CALLS = 20
 OPEN = 3_000
 ENDED_OLD = 20_000
@@ -348,7 +349,7 @@ def test_every_statement_of_the_shadow_job_answers_rightly_and_its_planned_reads
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_shadow_job_stays_within_100_ms(
+def test_every_statement_of_the_shadow_job_stays_within_the_maximum(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
     _statements(writer, owner, clock, migrated_db)

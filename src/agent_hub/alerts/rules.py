@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from agent_hub.alerts.figures import Figures, Labels, Samples, Series, grouped, increase, labels_of, quantile
+from agent_hub.http import maximum
 
 Severity = Literal["critical", "warning"]
 Operator = Literal["gt", "lt"]
@@ -119,10 +120,8 @@ class Rule:
 
 # --- kept values -----------------------------------------------------------------------------------------------------
 
-OVER_SECONDS = 0.1
-"""The threshold of the three rules of the response times; only longer ones are kept for their window."""
 OVER_KEPT = 200
-"""At most so many over-long routes or statements are kept per pass, the longest first."""
+"""At most so many routes or statements over their maximum are kept per pass, the longest first."""
 REQUEST_OWNER = re.compile(r"(GET|HEAD|POST|PUT|DELETE|OTHER) .+")
 REFUSED = ("refused", "unauthorized", "forbidden", "rate_limited", "server_error")
 FAILED = ("no_answer", "unrecorded", "not_sent", "error")
@@ -139,6 +138,9 @@ QUOTA_WAITS = "agent_hub_github_quota_waits_total"
 HANDOFFS = "agent_hub_github_handoff_failures_total"
 REQUESTS = "agent_hub_request_duration_seconds_max"
 STATEMENTS = "agent_hub_statement_duration_seconds_max"
+REQUEST_LIMITS = "agent_hub_request_limit_seconds"
+STATEMENT_LIMITS = "agent_hub_statement_limit_seconds"
+"""The maximum the hub judges each of those series by (`agent_hub.http.timing`), with the labels of its duration."""
 FREE = "agent_hub_data_volume_free_bytes"
 USED = "agent_hub_data_volume_used_ratio"
 PER_TASK = "agent_hub_database_bytes_per_active_task"
@@ -155,7 +157,6 @@ BUDGET_LEFT = "agent_hub_github_budget_remaining"
 BUDGET_RESET = "agent_hub_github_budget_reset_timestamp_seconds"
 EVENTS_MISSING = "agent_hub_github_app_events_missing"
 SILENT = "agent_hub_github_hook_silent_seconds"
-OPEN_CALL = "agent_hub_request_open_call"
 STATEMENT_INFO = "agent_hub_statement_info"
 MIRROR_LAG = "agent_hub_github_mirror_lag_seconds"
 MIRROR_REBUILD = "agent_hub_github_mirror_rebuild"
@@ -182,6 +183,8 @@ WANTED = frozenset(
         HANDOFFS,
         REQUESTS,
         STATEMENTS,
+        REQUEST_LIMITS,
+        STATEMENT_LIMITS,
         FREE,
         USED,
         PER_TASK,
@@ -198,7 +201,6 @@ WANTED = frozenset(
         BUDGET_RESET,
         EVENTS_MISSING,
         SILENT,
-        OPEN_CALL,
         STATEMENT_INFO,
         STANDSTILL,
     }
@@ -210,9 +212,13 @@ def _with(series: Series, name: str, values: Sequence[str]) -> dict[Labels, floa
     return {labels: value for labels, value in series.items() if dict(labels).get(name) in values}
 
 
-def _long(series: Series) -> dict[Labels, float]:
-    """The values above `OVER_SECONDS`, the `OVER_KEPT` longest."""
-    found = sorted((item for item in series.items() if item[1] > OVER_SECONDS), key=lambda item: (-item[1], item[0]))
+def _over(durations: Series, maxima: Series) -> dict[Labels, float]:
+    """The durations above the maximum of their own series, the `OVER_KEPT` longest; a series without a maximum has
+    none to be above."""
+    found = sorted(
+        (item for item in durations.items() if item[0] in maxima and item[1] > maxima[item[0]]),
+        key=lambda item: (-item[1], item[0]),
+    )
     return dict(found[:OVER_KEPT])
 
 
@@ -223,11 +229,28 @@ def _requests(series: Series) -> dict[Labels, float]:
 
 @dataclass(frozen=True)
 class Kept:
-    """The values of a metric a rule compares over time: which are kept of each measurement, and for how long."""
+    """The values of a metric a rule compares over time: which are kept of each measurement, and for how long.
+
+    `over` names the metric of the durations and that of their maxima for a metric that is one of the two: of each
+    measurement only the series whose duration is above its maximum are kept (`_over`), the duration and the maximum
+    alike, and `pick` chooses among the durations first."""
 
     metric: str
     seconds: int
     pick: Callable[[Series], dict[Labels, float]] = dict
+    over: tuple[str, str] | None = None
+
+    def values(self, figures: Figures) -> dict[Labels, float]:
+        """What is kept of the measurement `figures`."""
+        own = figures.of(self.metric)
+        if self.over is None:
+            return self.pick(own)
+        durations, maxima = self.over
+        return {labels: own[labels] for labels in _over(self.pick(figures.of(durations)), figures.of(maxima))}
+
+
+REQUESTS_OVER = (REQUESTS, REQUEST_LIMITS)
+STATEMENTS_OVER = (STATEMENTS, STATEMENT_LIMITS)
 
 
 LOOKBACK = 5 * MINUTE
@@ -241,8 +264,10 @@ KEPT = (
     Kept(REDELIVERIES, HOUR, lambda series: _with(series, "outcome", (*REFUSED, *FAILED))),
     Kept(QUOTA_WAITS, 15 * MINUTE),
     Kept(HANDOFFS, 15 * MINUTE),
-    Kept(REQUESTS, 15 * MINUTE, _long),
-    Kept(STATEMENTS, 15 * MINUTE, lambda series: _long(_requests(series))),
+    Kept(REQUESTS, 15 * MINUTE, over=REQUESTS_OVER),
+    Kept(REQUEST_LIMITS, 15 * MINUTE, over=REQUESTS_OVER),
+    Kept(STATEMENTS, 15 * MINUTE, _requests, STATEMENTS_OVER),
+    Kept(STATEMENT_LIMITS, 15 * MINUTE, _requests, STATEMENTS_OVER),
     Kept(MIRROR_DUTY, DAY, lambda series: _with(series, "holder", ("mirror",))),
 )
 
@@ -376,42 +401,44 @@ def _budget_left(inputs: Inputs) -> Series:
     }
 
 
-def _longest(inputs: Inputs, metric: str) -> dict[Labels, float]:
-    """The longest duration above `OVER_SECONDS` of each series in 15 minutes."""
+def _window(samples: Samples, end: float) -> list[float]:
+    """The values of the 15 minutes up to `end`."""
+    return [value for at, value in samples if end - 15 * MINUTE < at <= end]
+
+
+def _over_maximum(inputs: Inputs, over: tuple[str, str]) -> dict[Labels, float]:
+    """The longest duration of 15 minutes of each series where it is above the largest maximum the hub held for that
+    series in those 15 minutes: `max_over_time` of the duration above `max_over_time` of `..._limit_seconds`, whose
+    value is the duration. So the rule's threshold is 0 and holds no number of a maximum. The maximum of now counts
+    as well, also of a series that is within it now."""
+    durations, maxima = over
     now = inputs.now()
-    if metric not in now.named:
+    if durations not in now.named:
         raise NoData(NO_SERIES)
+    current, held = now.of(maxima), inputs.past.get(maxima, {})
     found = {}
-    for labels, samples in inputs.past.get(metric, {}).items():
-        inside = [value for at, value in samples if now.at - 15 * MINUTE < at <= now.at]
-        if inside:
-            found[labels] = max(inside)
+    for labels, samples in inputs.past.get(durations, {}).items():
+        longest = _window(samples, now.at)
+        allowed = [*_window(held.get(labels, ()), now.at), *([current[labels]] if labels in current else [])]
+        if longest and allowed and max(longest) > max(allowed):
+            found[labels] = max(longest)
     return found
 
 
-def _requests_over(*, open_calls: bool) -> Measure:
-    """The longest requests per route, of the open calls (ADR-1191 section 5) or of all others."""
-
-    def measure(inputs: Inputs) -> Series:
-        listed = set(inputs.now().of(OPEN_CALL))
-        return {
-            labels: value
-            for labels, value in _longest(inputs, REQUESTS).items()
-            if (tuple(item for item in labels if item[0] != "kind") in listed) is open_calls
-        }
-
-    return measure
+def _requests_over(inputs: Inputs) -> Series:
+    """The longest requests per route that are over the maximum of their endpoint."""
+    return _over_maximum(inputs, REQUESTS_OVER)
 
 
 def _statements_over(inputs: Inputs) -> Series:
-    """The longest statements of requests, each with the start of its text."""
+    """The longest statements of requests that are over their maximum, each with the start of its text."""
     texts = {}
     for labels in inputs.now().of(STATEMENT_INFO):
         named = dict(labels)
         texts[named["statement"]] = named["sql"]
     return {
         labels_of({**dict(labels), "sql": texts[dict(labels)["statement"]]}): value
-        for labels, value in _longest(inputs, STATEMENTS).items()
+        for labels, value in _over_maximum(inputs, STATEMENTS_OVER).items()
         if dict(labels)["statement"] in texts
     }
 
@@ -509,10 +536,10 @@ RULES = (
     ),
     _hub(
         "pulls-read-slow",
-        "Agent hub reads of the core pull requests slower than 100 ms",
+        "Agent hub reads of the core pull requests slower than the default maximum",
         "warning",
         "gt",
-        0.1,
+        maximum.DEFAULT_SECONDS,
         10 * MINUTE,
         _slow_reads,
     ),
@@ -794,28 +821,19 @@ RULES = (
     ),
     _hub(
         "request-over-budget",
-        "Agent hub request over 100 ms",
+        "Agent hub request over its maximum",
         "warning",
         "gt",
-        OVER_SECONDS,
         0,
-        _requests_over(open_calls=False),
-    ),
-    _hub(
-        "open-call-over-budget",
-        "Agent hub open call over 100 ms",
-        "warning",
-        "gt",
-        OVER_SECONDS,
         0,
-        _requests_over(open_calls=True),
+        _requests_over,
     ),
     _hub(
         "statement-over-budget",
-        "Agent hub statement over 100 ms",
+        "Agent hub statement over its maximum",
         "warning",
         "gt",
-        OVER_SECONDS,
+        0,
         0,
         _statements_over,
     ),

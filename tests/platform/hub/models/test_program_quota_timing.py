@@ -1,5 +1,5 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6): the statements this change adds for the readings of the second
-agent program's own subscription login answer within 100 ms each at a volume like production's - the write of a
+agent program's own subscription login answer within the maximum each at a volume like production's - the write of a
 reading (`agent_hub.subscriptions.store.UPSERT_FAMILY_READING`, through the device's outbox `POST /v1/device/outbox`
 with a `quota` item that names the family), its read (`FAMILY_READING`, `store.family_reading`) and the second
 program's own step that now reads it (`access.own_step`), a whole decision of a pinned session, and the push of a
@@ -15,14 +15,14 @@ The volume is the one of `test_program_limits_timing.py` (`_estate`: many sessio
 decisions and limits, many stored records of other owners) plus a reading kept for every stored subscription login of
 another owner (`hub.subscription_quota`). It is an estimate of production's: no production row was read.
 
-Before and after (CONTRIBUTING.md, "Every page within 100 ms": "measured the same way"), per test:
+Before and after (CONTRIBUTING.md, the rule of the maximum response times: "measured the same way"), per test:
 
-- `test_the_second_programs_quota_statements_answer_within_100_ms_at_production_volume` found none of its calls on its
-  base - the write and the read were new, and that base's own step read no reading - so it has no base figure
+- `test_the_second_programs_quota_statements_answer_within_the_maximum_at_production_volume` found none of its calls on
+  its base - the write and the read were new, and that base's own step read no reading - so it has no base figure
   (`AFTER_ONLY`); the base's figure of `access.own_step` and of the decision of a pinned session is the one
   `test_program_limits_timing.py` measures there with `AGENT_HUB_E87_BEFORE=1`.
-- `test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_within_100_ms` (#1979) runs the forms of a
-  user's reading on today's base as well, with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`); the forms of an organization that
+- `test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_within_the_maximum` (#1979) runs the forms of
+  a user's reading on today's base as well, with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`); the forms of an organization that
   holds the family's record exist only on the head and run only after.
 
 CI never sets the variable."""
@@ -113,7 +113,7 @@ def pinned_estate(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDa
 @AFTER_ONLY
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_second_programs_quota_statements_answer_within_100_ms_at_production_volume(
+def test_the_second_programs_quota_statements_answer_within_the_maximum_at_production_volume(
     keys: Keys, pinned_estate: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     codex = pinned_estate
@@ -216,7 +216,7 @@ def readers(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 @pytest.mark.usefixtures("readers")
-def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_within_100_ms(
+def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_within_the_maximum(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`POST /v1/device/outbox` with a `quota` item that names the family (an open call, ADR-1191 section 5, V2), every

@@ -1,10 +1,10 @@
 """The list of monitors for a user who reads very many workgroups (timing, ADR-1191): every call of `GET /v1/monitors`
-answers within 100 ms in the hub's process, on a real PostgreSQL, for a reader of `WORKGROUPS` workgroups and for a
+answers within the maximum in the hub's process, on a real PostgreSQL, for a reader of `WORKGROUPS` workgroups and for a
 support person with `RELEASED` released ones, also when the call is the first access of all of these at once and records
 it: before each such call every release is given again, so it is a first access each time. These calls run twice: right
 after the reader's calls, whose connections planned their statements while no access was recorded, with no analyze in
 between, and once more after an analyze. The steps of the job that tells the organization of these accesses stay below
-100 ms too (`hub-call-inventory/V-PR2834.md`).
+the maximum too (`hub-call-inventory/V-PR2834.md`).
 
 The estate: `TASKS` tasks spread evenly over `ALL_WORKGROUPS` workgroups, each with a monitor that ran, except every
 hundredth, whose record is not written yet, and silent (`stale`) in every five hundredth; the mode is on for 50,000 of
@@ -12,8 +12,8 @@ them - 5,000 in the reader's workgroups, 45,000 in the others, which the read mu
 others; `RUNS` runs of the tasks with the newest changes. The reader's workgroups all hold monitors, so none is left out
 early. The rows are inserted as the superuser without triggers: the membership log of thousands of workgroups is not
 what is measured, and the read takes its rights from the same tables. Every call goes through the approval passkeys
-timing test's timer around the hub app's whole ASGI stack (`Timer`). Every request the test sends stays below 100 ms,
-also the single ones and the `WARM` ones the printed figures leave out (`Timer.over`)."""
+timing test's timer around the hub app's whole ASGI stack (`Timer`). Every request the test sends stays below the
+maximum, also the single ones and the `WARM` ones the printed figures leave out (`Timer.over`)."""
 
 from __future__ import annotations
 
@@ -150,7 +150,7 @@ def job_steps(ops: Ops) -> list[float]:
 
 
 @pytest.mark.timing
-def test_the_list_over_thousands_of_workgroups_answers_every_call_within_100_ms(
+def test_the_list_over_thousands_of_workgroups_answers_every_call_within_the_maximum(
     ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limits of one client

@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/v1/monitoring/overview` | browser | plain | violation [V57](../V57.md) |
+| GET | `/v1/monitoring/overview` | browser | plain | holds [M-PR4525](../M-PR4525.md) |

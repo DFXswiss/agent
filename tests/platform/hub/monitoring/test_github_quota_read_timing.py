@@ -1,5 +1,5 @@
 """E-87 / ADR-1191 for `GET /v1/platform/github-quota` and `GET /v1/platform/github-quota/identities` (ADR-1914): every
-single request of every period holds the bound of 100 ms at a volume above production's.
+single request of every period holds the maximum at a volume above production's.
 
 `hub.github_budget_hour` holds a year of hours of `BUDGETS` identities and `hub.github_budget_count` 30 days of minutes
 of `COUNT_BUDGETS` of them (`github_capacity_volume`), the last day of all of them, both also of a second resource,
@@ -258,7 +258,7 @@ def _full_list(reader: Any, hub_time: HubTime) -> None:
                 volume.figures(name, hub_time.seconds)
                 assert len(hub_time.seconds) == RUNS
                 over = volume.over(hub_time.seconds)
-                assert not over, f"{name}: {len(over)} requests over 100 ms: {over}"
+                assert not over, f"{name}: {len(over)} requests over the maximum: {over}"
                 if place != "last":
                     generation = found["next_after"].partition(".")[0]
                     following = count // 2 if place == "first" else count - volume.BUDGETS
@@ -322,5 +322,5 @@ def test_every_request_of_every_period_holds_the_bound(
             volume.figures(f"GET {QUOTA}?range={range_id} {page} page", seconds)
             assert len(seconds) == RUNS
             over = volume.over(seconds)
-            assert not over, f"GET {QUOTA}?range={range_id} {page} page: {len(over)} requests over 100 ms: {over}"
+            assert not over, f"GET {QUOTA}?range={range_id} {page} page: {len(over)} requests over the maximum: {over}"
     _full_list(reader, hub_time)

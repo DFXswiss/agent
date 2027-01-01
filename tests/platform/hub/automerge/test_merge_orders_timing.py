@@ -1,17 +1,17 @@
 """U-HUB-automerge (timing, ADR-1433, ADR-1191): the routes of the merge orders and the pr-watch report and assignment
-that read the orders with every candidate link (`orders.COVERING` in `store._LINKS`) answer each call within 100 ms in
-the hub's process, on a real PostgreSQL, over ADR-1137's real tables at the volume of the core pull requests' own timing
-test (`tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: 50 repositories with 1,000 pull requests each,
+that read the orders with every candidate link (`orders.COVERING` in `store._LINKS`) answer each call within the maximum
+in the hub's process, on a real PostgreSQL, over ADR-1137's real tables at the volume of the core pull requests' own
+timing test (`tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: 50 repositories with 1,000 pull requests each,
 500,000 changes, about 303,000 task links of 2,000 tasks) and 100,000 rows of `hub.auto_merge_order`: 98,000 ended
 orders of other workgroups, 1,951 ended ones of the measured workgroup and its 49 open ones (one below
 `orders.MAX_OPEN`), one of them covering the measured task's owner in a seeded repository, so the coverage subquery runs
 its join for the link.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
-stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms (section 1); the 99th percentile and the
-median are printed only as an aid for reports. `POST .../merge-orders` is measured on its two paths - a new order (the
-measured repository's open order ended through the owner's connection before each call, outside the timer) and the same
-open order again (unchanged), then a new order once more, so the route's newest answer is a new order -,
+stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below the maximum (section 1); the 99th percentile
+and the median are printed only as an aid for reports. `POST .../merge-orders` is measured on its two paths - a new
+order (the measured repository's open order ended through the owner's connection before each call, outside the timer)
+and the same open order again (unchanged), then a new order once more, so the route's newest answer is a new order -,
 `POST .../end` on a fresh open order each call (inserted the same way)."""
 
 from __future__ import annotations
@@ -139,7 +139,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
 
 
 @pytest.mark.timing
-def test_every_route_of_the_merge_orders_stays_below_100_ms(
+def test_every_route_of_the_merge_orders_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bench = prepare(checkpoints, owner, monkeypatch)
