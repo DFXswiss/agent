@@ -123,6 +123,8 @@
   (`release_gate.FACTS_MISSING`) take it out as well, since nothing may be written without them, but refuse nothing
   before their limit (`_facts_limit`): out of the queue it waits for them as above (`facts_pending`).
 - **Audited**: every transition is one `pr.merge_request` row (`requests.audit`).
+- **An end is an event**: once the end of a request is committed, the coordinator's next step of its pull request is due
+  (`requests.note_ended`), so what now holds the merge becomes a job without waiting for a sweep (ADR-3487 point 5).
 - **Outside the core repositories** (switch `pull_records_outside_hub`): a request of the origin `requests.OUTSIDE`
   takes the same claim, checks, assessment and write; only its pull request's facts are the row of
   `hub.pull_record_pull` (`requests.OUTSIDE_PULL` in `_facts`), and the assessor judges it on the hub's own build of
@@ -1985,6 +1987,7 @@ def _settle_waiting(pool: Pool, clock: Callable[[], datetime]) -> int:
             _confirmed(pool, clock, claimed)
         except Exception:  # one request's failure never stops the pass; `_EXPIRED` keeps its waiting reason
             LOG.exception("merging.execute waiting request failed")
+        requests.note_ended(pool, claimed[ID])
         moved += 1
     return moved
 
@@ -2017,6 +2020,7 @@ def _settle_tried(pool: Pool, clock: Callable[[], datetime]) -> int:
         except Exception:  # one request's failure never stops the pass; its lease returns it to the queue
             LOG.exception("merging.execute proven request failed")
             continue
+        requests.note_ended(pool, claimed[ID])
         moved += ended == "merged"  # a claim fenced meanwhile (`lost`) or a failure carried nothing to a new state
     return moved
 
@@ -2059,6 +2063,8 @@ def run_pass(
             except Exception:  # one request's failure never stops the pass; its lease returns it to the queue
                 LOG.exception("merging.execute request failed")
                 break
+            finally:  # every claimed request, also one whose run failed after its end was committed
+                requests.note_ended(pool, claimed[ID])
             if not _goes_on(claimed, ended):
                 break
     return moved

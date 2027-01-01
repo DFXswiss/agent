@@ -125,6 +125,7 @@ from agent_hub.automerge import (
     store,
     unlinked,
 )
+from agent_hub.coordinator import noted
 from agent_hub.jobs import wake
 from agent_hub.merging import policy as merging_policy
 from agent_hub.merging.requests import EXECUTE_JOB, HEAD_MOVED
@@ -1258,6 +1259,15 @@ def wake_writers(events: Collection[str]) -> None:
         wake(EXECUTE_JOB)
 
 
+def note_end(pull: Pull, events: Collection[str]) -> bool:
+    """After the commit of a decision of a link of `pull`: whether its `events` took the outcome of an attempt or
+    stopped the link (`OUTCOMES`). The coordinator's next step of the pull request is due then (`noted.note_pull`)."""
+    if not OUTCOMES.intersection(events):
+        return False
+    noted.note_pull(pull)
+    return True
+
+
 def _settle(
     read: Read,
     decided: set[Key],
@@ -1450,7 +1460,7 @@ def _count(went: _Went, pull: Pull, events: list[str]) -> None:
     """Note what one kept decision of the pass did (`_decide_links`)."""
     for event in events:
         metrics.count(event)
-    if OUTCOMES.intersection(events):
+    if note_end(pull, events):
         went.ended.add(pull)  # this pass took the outcome of an attempt of it: settled here whoever settled it before
     if "ordered" not in events:
         # a Ready, nothing more to decide until the reader sees it out of draft; or an outcome taken that orders

@@ -893,6 +893,7 @@ A short window ends the round, and the next round begins at the start, so no pul
 A facts build that names the pull request decides it at once in any case.
 The selections are written out on their own, apart from the link path's, so a change of either path's parameters leaves the other alone.
 Why such a head waits is audited `pr.merge_held` on the pull request, once per head and reason.
+A draft the hub marks ready no more by itself names `draft_hold`, `attempts_exhausted` or `ready_final` and waits for a person (ADR-1939).
 This path covers the core repositories only: outside them, a pull request without a platform task has no row of the hub (see "Whose pull request").
 
 **After the release**: a link that waits `protected_path`, `not_admin` or `not_eligible` today is decided again by the hub's sweep with the new fact, without a new event.
