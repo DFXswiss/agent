@@ -865,8 +865,8 @@ IN_DOUBT = (
     "records.outside_follow row=%s corrected by the timed pass: a wake came right after it, of this change or of"
     " another one (a defect of the event path, if of another one)"
 )
-"""The log line of such a hold when a wake followed within `WAKE_SECONDS`: a wake does not say what changed, so it may be
-the one of this hold, whose change had just committed, or hide that there was none."""
+"""The log line of such a hold when a wake followed within `WAKE_SECONDS`: a wake does not say what changed, so it may
+be the one of this hold, whose change had just committed, or hide that there was none."""
 
 
 def _lost(told: bool) -> None:

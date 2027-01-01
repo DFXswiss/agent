@@ -260,6 +260,8 @@ def test_a_wake_of_another_row_right_after_the_timed_pass_hides_no_lost_event(op
     )
     job()
     job()
+    settled = "SELECT id, by_person FROM hub.pull_record_pull ORDER BY id"
+    before = ops.desk.rows(settled)
     unsettle = "UPDATE hub.pull_record_pull SET by_person = NOT by_person WHERE (id = %s) = %s"
     ops.desk.execute(unsettle, lost, True)  # nobody is woken
     job()
@@ -267,7 +269,7 @@ def test_a_wake_of_another_row_right_after_the_timed_pass_hides_no_lost_event(op
     outside_hold.wake()
     for _pass in range(2):
         job()
-    assert ops.desk.rows("SELECT DISTINCT by_person FROM hub.pull_record_pull") == [(False,)]
+    assert ops.desk.rows(settled) == before  # both rows follow again
     assert [line.getMessage() for line in job.lost()] == [outside_merge.IN_DOUBT % lost]
 
 
