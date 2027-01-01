@@ -292,7 +292,9 @@ def test_the_rights_of_many_workgroups_keep_the_support_release(desk: Desk, root
     other = uuid.UUID(scene.draft.default_wg)
     wgs = [uuid.UUID(desk.wg), other, uuid.UUID(new_id())]
     with desk.hub.pool.connection() as connection, connection.transaction():
-        found = rights.readable_wgs(connection, uuid.UUID(person.id), wgs)
+        counted: Any = Counted(connection)
+        found = rights.readable_wgs(counted, uuid.UUID(person.id), wgs)
+        assert counted.statements == 2  # the read and the record of the first access, however many are released
         again = rights.readable_wgs(connection, uuid.UUID(person.id), wgs)
         expected = {
             wg: org

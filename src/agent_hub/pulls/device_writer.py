@@ -16,9 +16,12 @@ database alone which account writes and whether the branch stays in a fork, and 
 
 The rest are facts of the device, not decisions: `fork=1`, the task's own operations wrote the branch last, or made the
 commit to push, in a fork; `here=1`, the same in the repository itself; `wrote`, with either of them, the ID of the
-event that ended that write, a UUIDv7 that names its time (none for a commit to push); `chosen=1`, the identity was
-chosen for the operation, its session, its task or by a default; `login`, the acting GitHub account; `opened`, the
-record the task's own operation on the device opened the pull request with.
+event that ended that write, a UUIDv7 that names its time (none for a commit to push); `missing=1`, in place of these
+three, what the task wrote on another device could not be read; `chosen=1`, the identity was chosen for the operation,
+its session, its task or by a default; `named=1`, with it, the operation itself named it (`github_identity`), which also
+says where the branch is when nothing else does: in the fork of that account, since an App that writes the repository
+never asks; `login`, the acting GitHub account; `opened`, the record the task's own operation on the device opened the
+pull request with.
 
 **The answer** is `{writer: {identity, login, installed}}` or `{writer: null, reason}`, the first that applies:
 
@@ -27,10 +30,12 @@ record the task's own operation on the device opened the pull request with.
   or the acting account opened the open pull request with that head from its fork and no task wrote the branch in the
   repository (`hub.core_head_write`), for the task's own pull request (`responsible_task`) the task itself not since
   then; or a new pull request names a head that was deleted in the repository. Another account's pull request comes from
-  another fork and decides nothing, also one the task took over; none of them does where the device says `here`;
-- `chosen`: a pull request of a chosen account from a branch of the repository: GitHub lets it open one, nothing needs
-  another account; and wherever `unknown` or `unread` would hold an identity that was not chosen: naming one is the way
-  out of both;
+  another fork and decides nothing, also one the task took over; none of them does where the device says `here`; or the
+  operation named the account (`named`) and nothing else says where the branch is (`unknown`, `history`);
+- `chosen`: a pull request of a chosen account from a branch the hub knows in the repository: GitHub lets it open one,
+  nothing needs another account, and the device looks for no fork; and a commit, a push or a new branch of a chosen
+  account where `unread` would hold another one. A choice for the session, the task or by a default never says where a
+  branch is (Review 2 of #4995);
 - `author`: no account of the workgroup opened the pull request to change (another person's, the acting account's own
   from its fork, or one neither the hub nor the device knows);
 - `no_writer`: the workgroup has no company account that could write the repository;
@@ -38,10 +43,14 @@ record the task's own operation on the device opened the pull request with.
   the workgroup may use another App, of whose installation the hub keeps nothing;
 - `unknown`: nothing the hub keeps says whether the head of a new pull request is in the repository, or, outside the
   core repositories, where the head of the acting account's open pull request is. Only a pull request needs a branch
-  that exists; a commit or a push makes it.
+  that exists; a commit or a push makes it;
+- `history`: the device could not read what the task wrote on another device (`missing`) and an account writes the
+  repository. The missing write may be newer than all the hub keeps of the branch, also than an open pull request from
+  the fork, so neither place is named. Without an account that writes the repository the fork is the only way
+  (`no_writer`).
 
-With `unread` and `unknown` the device writes nothing and says so: missing data is a gap to close here, never a reason
-to ask GitHub from a device or to fall back to a fork (E-76, E-93).
+With `unread`, `unknown` and `history` the device writes nothing and says so: missing data is a gap to close here,
+never a reason to ask GitHub from a device or to fall back to a fork (E-76, E-93).
 
 **Where a branch is** (`_Row`): the hub's hand-off keeps the last delivered push or deletion of every branch of a core
 repository (`hub.core_branch_place`, `agent_hub.pulls.handoff`). A write of a task counts until a later deletion, so a
@@ -91,7 +100,7 @@ from agent_hub.pulls.covered.created import UNREAD
 Connection = psycopg.Connection[Any]
 BRANCH, PULL, CHANGE = "branch", "pull", "change"
 ACTS = (BRANCH, PULL, CHANGE)
-REASONS = ("session", "fork", "chosen", "author", "no_writer", "unread", "unknown")
+REASONS = ("session", "fork", "chosen", "author", "no_writer", "unread", "unknown", "history")
 APP_ID = identity.load().app_id
 """The platform's own App, read and checked once when the hub starts, never in a request."""
 LOGIN_RE = re.compile(r"[A-Za-z0-9_-]{1,100}")
@@ -189,7 +198,9 @@ class Asked:
     fork: bool = False
     here: bool = False
     wrote: UUID | None = None
+    missing: bool = False
     chosen: bool = False
+    named: bool = False
     login: str | None = None
     opened: UUID | None = None
 
@@ -209,20 +220,22 @@ def _here(row: _Row, asked: Asked) -> bool:
 
 def _reason(row: _Row, asked: Asked) -> str | None:
     """Why no account is named to write the branch asked for, None when one is (module docstring)."""
+    absent = None
+    if not row.reached or row.writer is None:
+        absent = "unread" if row.unread else "no_writer"
+    if asked.missing:  # what the device could not read may be the newest write: nothing else says where the branch is
+        return "fork" if asked.named else absent or "history"
     here = _here(row, asked)
     there = here or row.written or bool(row.present) or row.outside == "repository"
     gone = asked.act == PULL and row.present is False and not there
-    if asked.fork or (not here and (row.stays or row.outside == "fork" or gone)):
+    unplaced = not there and (asked.act == PULL or row.outside is not None)
+    if asked.fork or (not here and (row.stays or row.outside == "fork" or gone)) or (unplaced and asked.named):
         return "fork"
-    if asked.act == PULL and asked.chosen:
+    if asked.act == PULL and asked.chosen and there:
         return "chosen"
-    if not row.reached or row.writer is None:
-        missing = "unread" if row.unread else "no_writer"
-    elif not there and (asked.act == PULL or row.outside is not None):
-        missing = "unknown"
-    else:
-        return None
-    return "chosen" if asked.chosen and missing != "no_writer" else missing
+    if unplaced:
+        return absent or "unknown"
+    return "chosen" if asked.chosen and absent == "unread" else absent
 
 
 def _account(row: _Row, asked: Asked) -> dict[str, Any]:

@@ -427,6 +427,42 @@ describe('the merge rules of the workgroup at the hub', () => {
     expect(t.client.of('POST /v1/events')).toEqual([]);
   });
 
+  /** The settings at 5 as `author` signed them. */
+  const signedBy = (t: TaskWorld, author: string): EventEntry => {
+    const entry = settingsEvent(t, 5, SAVED);
+    const header = { ...entry.header!, author };
+    return { ...entry, header, event: { header } } as EventEntry;
+  };
+
+  it('offers no publication of stale merge rules of settings another person saved', async () => {
+    const t = await taskWorld({ member: true });
+    const wg = '0190f000-0000-7000-8000-00000000000d';
+    await t.world.batch(t.ada, [
+      { type: 'wg_create', wg, epoch: 1 },
+      { type: 'grant', subject: t.me.id, wg, access: 'write' },
+    ]);
+    setLog(t.store, t.org, t.world.log!);
+    t.client.on(`GET /v1/scopes/${wg}/events`, () => ({ events: [], next_after: null }));
+    answer(t, stale(5), wg);
+    putEvents(t.store, wg, [{ ...signedBy(t, t.ada.id), scopeId: wg }]);
+    open(t, wg);
+    const shown = await notice();
+    expect(shown).toHaveAttribute('data-state', 'stale');
+    expect(shown).toHaveTextContent('Everybody else with write access');
+    expect(screen.getByTestId('wg-settings.save')).toBeVisible(); // the step the text names
+    expect(screen.queryByTestId('wg-settings.constraints.publish')).toBeNull();
+    expect(t.client.of(`PUT ${constraintsOf(t, wg)}`)).toEqual([]);
+    cleanup();
+    // a signer the organization's log does not know says nothing about the person: the page offers the publication
+    const s = await taskWorld();
+    serve(s);
+    answer(s, stale(5));
+    putEvents(s.store, s.wg, [signedBy(s, '0190f000-0000-7000-8000-0000000000aa')]);
+    open(s);
+    await notice();
+    expect(publishButton()).toBeEnabled();
+  });
+
   it('shows the state the hub answers after a publication it took, never one of its own', async () => {
     const t = await taskWorld();
     serve(t);
