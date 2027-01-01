@@ -2972,6 +2972,7 @@
         "automation.notice",
         "deploy.attention",
         "measuring.standstill",
+        "measuring.standstill_over",
         "workgroup.merge_constraints",
         "branch.red",
         "branch.green"
@@ -3083,7 +3084,7 @@
       "anyOf": [
         {
           "type": "object",
-          "description": "measuring.standstill (ADR-2852): the measuring run that stands still",
+          "description": "measuring.standstill and measuring.standstill_over (ADR-2852): the measuring run that stands still, or whose standstill is over because it moved again or ended",
           "properties": {
             "run": {
               "$ref": "../common.json#/$defs/uuid"

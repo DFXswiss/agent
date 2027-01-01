@@ -145,3 +145,9 @@ def ci_waits(connection: Connection, source: str, now: datetime) -> None:
         " FROM hub.ci_check c JOIN hub.ci_head h ON h.id = c.head_id",
         (now, Jsonb(waits)),
     )
+
+
+def ci_waits_of_one(connection: Connection, source: str) -> None:
+    """The task `source` bears every head of `ci_waits`, so the whole queue."""
+    connection.execute("SET LOCAL session_replication_role = replica")  # the heads need no session here
+    connection.execute("UPDATE hub.ci_head SET task_id = %s", (source,))

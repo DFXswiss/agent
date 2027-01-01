@@ -76,7 +76,7 @@
   "waits.reason.organization": "Nur über die Organisation zugeordnet",
   "waits.reason.version": "Programm zu alt",
   "waits.reason.credit": "War für die Organisation nicht verfügbar",
-  "waits.reason.refused": "Hatte kurz zuvor eine VM abgelehnt",
+  "waits.reason.refused": "Hatte kurz zuvor eine VM nicht übernommen",
   "waits.reason.feature": "Führt die Prüfungen des Hubs nicht aus",
   "waits.reason.size": "Bietet keine VM dieser Grösse",
   "waits.reason.cpu": "Zu wenig freie Kerne",

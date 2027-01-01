@@ -1453,7 +1453,8 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, date
             at + machine.CHECKS_WAIT,
         ),
         "unread review beside its running job": (
-            replace(unread, helpers_read=True, helper_busy_since=at),
+            # after the result of Review 1, so it is none of that run
+            replace(unread, review1=cases.clean(1, at - minute), helpers_read=True, helper_busy_since=at),
             second_review,
             10 * minute,
             "review2_unread",
