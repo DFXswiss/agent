@@ -256,8 +256,9 @@ def end_apart(
     whether its end proved it a check, None for one that waits for its place (below). A second row of a run goes first
     (`SPARE`). GitHub's lists may leave such a run out, and its start may be handed over after its end, so no answer and
     no delivery would end it. The runs `besides` stay: the answer decides over them, and GitHub may open an ended run
-    again, which then ends by a later end alone (`ENDS_APART`). The end decides what the run is and what it is called: one that proves its App moves to the row of a
-    proven run (`PROVE`), and a display of the hub (`display.shown`) is no check and loses its row.
+    again, which then ends by a later end alone (`ENDS_APART`). The end decides what the run is and what it is called:
+    one that proves its App moves to the row of a proven run (`PROVE`), and a display of the hub (`display.shown`) is no
+    check and loses its row.
 
     With the runs `answered` that GitHub's answer names and the workflows of its `suites` (the reader), a check that
     passed ends but stays apart where the answer leaves it out, its start was written after `now` and its workflow is
