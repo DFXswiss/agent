@@ -357,9 +357,8 @@ class Reader:
         here, each named by its repository and its begin. One whose pull request a full queue refused, or whose
         repository is listed no more, is never completed by this reader, so it is not under way. Alone, no reader drops
         another one's page, and nothing is held (as in `_owned`)."""
-        wanted = {
-            (repo_id, one.started) for repo_id, one in self.reconciling.items() if self.queue.holds(one.keys)
-        } | {*begins}
+        wanted = {(repo_id, one.started) for repo_id, one in self.reconciling.items() if self.queue.holds(one.keys)}
+        wanted.update(begins)
         self.under_way.keep(context.pool, wanted if self.beside else set())
 
     async def _pass(self, context: Any) -> set[UUID]:
