@@ -1867,6 +1867,14 @@ WORK merge_releases.store,0,0,,500,
 
 WORK merge_releases.unlinked_reviewed,0,0,,500,
 
+WORK models.refused_logins,0,0,,500,
+
+WORK models.unserved_child,0,0,,500,
+
+WORK notices.held_page,0,0,,500,
+
+WORK operations.child_waits,0,0,,500,
+
 WORK ops.alerts,0,0,,500,
 
 WORK ops.collect,0,0,,500,
