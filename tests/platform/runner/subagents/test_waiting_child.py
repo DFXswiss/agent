@@ -77,7 +77,7 @@ class Scene:
             self.env, found.service, tools=TOOLS, sleep=found.env.clock.sleep, wall=self.env.wall
         )
         install(found.env.context, found.controller)
-        for name in (retry.LOGIN_WAITS, retry.REPORTED, retry.PROVIDER_WAITS):
+        for name in (retry.LOGIN_WAITS, retry.OWN_TIMES, retry.REPORTED, retry.PROVIDER_WAITS):
             vars(self.env).pop(name, None)
         access.provisions(self.env.context).stamps.clear()
 
