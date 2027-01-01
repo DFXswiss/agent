@@ -63,6 +63,9 @@ class _Counted:
         self.statements += 1
         return self.connection.execute(*args, **options)
 
+    def pipeline(self) -> Any:
+        return self.connection.pipeline()
+
 
 def _former_routing_of(connection: Any, session_ids: list[str]) -> dict[str, prompts.Routed]:
     """`routing_of` as it was before V1's cold first request was repaired: every main session of every task from its

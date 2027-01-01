@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/branch.repair.json",
+  "title": "audit detail branch.repair",
+  "description": "detail of audit rows with action branch.repair: a step of the repair the hub orders for a cause of a red branch (ADR-4983, agent_hub.redrepair); actor hub, or the device that delivered a message of it, target core_branch/<its row>. step is the state the repair took, or delivered; reason is why, for delivered the kind of the message (order or ended); repair_id is the repair and attempt the number of its newest attempt, 0 before the first. The task of an order is the task_id of the row. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "step": {
+      "type": "string",
+      "enum": [
+        "waiting",
+        "rerun",
+        "measuring",
+        "ordered",
+        "paused",
+        "shared",
+        "person",
+        "ended",
+        "delivered"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "pattern": "^[a-z][a-z_]{0,63}$"
+    },
+    "repair_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3
+    }
+  },
+  "required": [
+    "step",
+    "reason",
+    "repair_id",
+    "attempt"
+  ],
+  "additionalProperties": false
+}

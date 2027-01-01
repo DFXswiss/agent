@@ -11,6 +11,7 @@ as with the coordinator, by the same draws.
 from __future__ import annotations
 
 from collections import deque
+from datetime import datetime
 from typing import Any
 
 from agent_hub.coordinator import machine
@@ -108,7 +109,7 @@ class SelfLed(Crew):
             return None
         return "success" if said == {"success"} else "failure"
 
-    def reason(self, state: machine.State | None, work: Work) -> str | None:
+    def reason(self, state: machine.State | None, work: Work, begin: datetime | None) -> str | None:
         """What a pull request waits for when its session leads it: work, the session, or the checks."""
         for kind, count in work.busy.items():
             if count > 0:

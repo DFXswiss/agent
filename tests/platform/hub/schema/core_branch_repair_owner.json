@@ -1,0 +1,27 @@
+{
+  "columns": [
+    ["repo_id", "uuid"],
+    ["org_id", "uuid"],
+    ["owner_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["repo_id"],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "who owns the tasks the hub creates to repair a red branch of a repository (ADR-4983, migration",
+      "20270101035000_core_branch_repair)"
+    ],
+    "plaintext_allowed": [
+      "the row ID of the core repository, no name"
+    ],
+    "primary_key": [
+      "one setting per repository (ADR-4983)"
+    ]
+  }
+}

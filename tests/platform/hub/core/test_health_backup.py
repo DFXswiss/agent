@@ -512,7 +512,7 @@ def test_read_status_read_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
         raise OSError("read failed")
 
     # only the module's view of `os` changes, never the process's `os.read`
-    fake_os = SimpleNamespace(open=os.open, fstat=os.fstat, read=failing_read, close=os.close)
+    fake_os = SimpleNamespace(**{**vars(os), "read": failing_read})
     monkeypatch.setattr(backup, "os", fake_os)
     assert read_status(tmp_path) is None
 
@@ -540,7 +540,7 @@ def test_read_status_closes_every_descriptor(tmp_path: Path, monkeypatch: pytest
     def failing_read(_descriptor: int, _size: int) -> bytes:
         raise OSError("read failed")
 
-    fake_os = SimpleNamespace(open=os.open, fstat=os.fstat, read=failing_read, close=os.close)
+    fake_os = SimpleNamespace(**{**vars(os), "read": failing_read})
     monkeypatch.setattr(backup, "os", fake_os)
     for _ in range(20):
         assert read_status(failing) is None
