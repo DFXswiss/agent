@@ -1103,6 +1103,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Only green checks start a build, so for such a head the hub's read itself keeps `held:no_checks` on the row, without a build and without a further call to GitHub, once the head is open, no draft, mergeable and reviewed without a merge blocker (`outside_merge.unchecked`, #5207).
   The page names that reason right after the read, and the read that finds a check takes it back.
   Where a review record is what finished the head, the page names it right after that record: each record wakes the job `records.outside_follow` after its commit, which holds such a head from the hub's newest read (`outside_merge.finished_later`, #5294).
+  A record that names a merge blocker ends that hold the same way.
   The request: the job `records.outside_merge` asks the merge executor once per head (`requests.enqueue_automatic`, origin `records_outside`) when the installation reaches the repository, the organization does not list it, its base is no release base (`main`, `master`, `staging`), the newest read names the build's base and the verdict is `merge`.
   Otherwise the row keeps why (`held:<reason>`) until its next build.
   An auto-merge `off` of any link of the pull request holds the merge as in the core repositories (#4723): of every task, session, workgroup and key epoch, except a link booked `merged` (`requests.OUTSIDE_OFF`).

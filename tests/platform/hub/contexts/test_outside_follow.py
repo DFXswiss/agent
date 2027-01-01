@@ -315,6 +315,18 @@ UNCHECKED = {**READ, "checks": "none"}
 """The hub's read of a pull request ready for its merge for whose head GitHub names no check."""
 
 
+ROW_WAIT = (
+    "SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid AND a.datname = current_database()"
+    " WHERE l.locktype = 'transactionid' AND NOT l.granted"
+)
+"""A statement of this test's database waits for a row; the other workers of the server have databases of their own."""
+AUDIT_HELD = (
+    "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = %s"
+    " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+)
+"""A transaction of this test's database holds the audit lock or waits for it."""
+
+
 def finishes(ops: Ops, session: str) -> None:
     """The Review 2 record that finishes the head."""
     ops.hub.clock.advance(1)
@@ -390,17 +402,38 @@ def test_the_end_of_a_hold_waits_for_a_row_another_transaction_holds(
         )
         end.start()
         until = time.monotonic() + 10
-        while not ops.desk.rows("SELECT 1 FROM pg_locks WHERE locktype = 'transactionid' AND NOT granted"):
+        while not ops.desk.rows(ROW_WAIT):
             assert end.is_alive(), "the end did not wait for the row"
             assert time.monotonic() < until
             time.sleep(0.01)
-        assert ops.desk.rows("SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = %s", AUDIT_LOCK) == []
+        assert ops.desk.rows(AUDIT_HELD, AUDIT_LOCK) == []
         assert shown(ops) == ("no_checks", "hub")
     end.join(10)
     assert not end.is_alive()
     ended = checks == "pending"
     assert shown(ops) == (None if ended else ("no_checks", "hub"))
     assert frames_sent == ([str(ops.desk.org)] if ended else [])
+
+
+def test_a_merge_blocker_recorded_after_the_hold_ends_it_with_the_job(
+    ops: Ops, job: Follower, frames_sent: list[str]
+) -> None:
+    """Review 1 of #5294 at 726f6429: the record wakes the job, which looked for a missing hold alone, so the page
+    named `no_checks` beside an open merge blocker until the next read."""
+    kept(ops)
+    read(ops, UNCHECKED)
+    job()
+    assert shown(ops) == ("no_checks", "hub")
+    frames_sent.clear()
+    ops.desk.execute("UPDATE hub.pull_record_pull SET open_blockers = 1")
+    outside_hold.wake()
+    with row_held(ops):
+        job()
+        assert (shown(ops), job.retried) == (("no_checks", "hub"), [outside_merge.RETRIES[0]])
+    job()
+    assert (shown(ops), frames_sent) == (None, [str(ops.desk.org)])
+    job()
+    assert job.lost() == []
 
 
 @pytest.mark.parametrize("finished_by", ["record", "read"])

@@ -41,7 +41,8 @@ the one merge executor carries it out.
    it passed, and until then only a person merges it. A head whose read names no check gets no build (`BUILD_DUE` asks
    for green ones), so the read itself holds it with that reason once nothing else is missing, and takes the hold back
    when a check appears (`unchecked`, `UNCHECKED`). Where a review record is what was missing, the job
-   `records.outside_follow`, which every record wakes after its commit, holds it right then (`finished_later`).
+   `records.outside_follow`, which every record wakes after its commit, holds it right then, and ends the hold after a
+   record with a merge blocker (`finished_later`).
 3. **The request** (`run_pass`, the job `records.outside_merge` every `INTERVAL_SECONDS`): a row with a build of its
    current head that was not asked yet (`CANDIDATES`, one range of `pull_record_pull_merge_ready`) is held by its
    primary key without waiting (`HELD`); when the installation still reaches its repository, the organization does not
@@ -84,7 +85,7 @@ direct call once #2550 is merged.
 
 Statements (none while GitHub is called; ADR-1191): `UNCHECKED` per read of a row, with `HELD`, `BARE`, `ROW`
 and `HOLD` only where it holds the row, and with `PREVIOUS` and `CHECKED` only where it ends that hold;
-`FINISHED_LATER` per pass of the job `records.outside_follow`, with those of a new hold per row it finds;
+`FINISHED_LATER` per pass of the job `records.outside_follow`, with those of a new hold or `CHECKED` per row it finds;
 `BUILD_DUE` per pass of the reader, `PREVIOUS` and `KEEP` per row and, for a build, `HELD`,
 `REQUESTED` of an asked head, `outside.LISTED`, `ROW` and `HOLD`; `CANDIDATES`, `HELD`, `outside.LISTED`,
 `ROW`, the statements of `requests.enqueue_automatic`, and `ASKED` or `HOLD` per pass of the job;
@@ -267,10 +268,11 @@ the mergeability changes nothing, so a hold does not come and go while GitHub co
 FINISHED_LATER: LiteralString = (
     "SELECT p.id, p.updated_at > p.read_at FROM hub.pull_record_pull p WHERE p.org_id = %(org)s AND p.state = 'open'"
     " AND (p.facts ->> 'draft') = 'false' AND (p.facts ->> 'checks') = 'none' AND (p.facts ->> 'mergeable') = 'clean'"
-    " AND " + _UNCHECKED + " = 'hold' ORDER BY p.id LIMIT %(limit)s"
+    " AND " + _UNCHECKED + " IS NOT NULL ORDER BY p.id LIMIT %(limit)s"
 )
-"""The rows of one organization whose head lacks nothing but a check and that do not say so yet (`UNCHECKED`): a review
-record finished them after their last read, which the second column says. One range of `pull_record_pull_no_checks`
+"""The rows of one organization without a check whose hold a review record changes (`UNCHECKED`): one that lacks nothing
+else now and does not say so yet, or one held so that has an open merge blocker since. The second column says whether
+the row changed after its last read. One range of `pull_record_pull_no_checks`
 (migration `20270101183500_pull_record_pull_no_checks`)."""
 BARE: LiteralString = (
     "UPDATE hub.pull_record_pull SET merge_head = head_sha, merge_base = facts ->> 'base_ref',"
@@ -734,8 +736,8 @@ def unchecked(context: Any, row_id: Any) -> None:
     """After a read of the row `row_id` (`outside_read.read_due`): hold a head that lacks nothing but a check, or take
     that hold back (`UNCHECKED`), without a call of GitHub and without a build. Nothing under the switches of `sweep`; a
     failure is logged and left to the next read. While another transaction holds the row, a new hold is left to the job
-    `records.outside_follow` (`finished_later`), and the end of one waits for the row (`_checked`): no job looks for
-    it."""
+    `records.outside_follow` (`finished_later`), and the end of one waits for the row (`_checked`): the job does not
+    look for a check that appeared."""
     if not outside_read.acting_in(context) or not merge_inputs.enabled(context.config.features):
         return
     try:
@@ -788,17 +790,19 @@ def _unchecked(context: Any, row_id: Any, *, follow: bool = True) -> str | None:
 
 
 def finished_later(context: Any, org: UUID) -> tuple[list[UUID], bool]:
-    """Hold the heads of `org` a review record finished after their last read, for which GitHub names no check
-    (`FINISHED_LATER`), so the page says so with the record and not with the next read (KONZEPT E-105): the rows held
-    whose row changed after that read, and whether another transaction still holds one."""
-    held: list[UUID] = []
+    """Hold the heads of `org` a review record finished after their last read, for which GitHub names no check, and end
+    that hold where a record names a merge blocker since (`FINISHED_LATER`), so the page says so with the record and not
+    with the next read (KONZEPT E-105): the rows written whose row changed after that read, and whether another
+    transaction still holds one."""
+    written: list[UUID] = []
     while True:
         with transaction(context.pool) as connection:
             rows = connection.execute(FINISHED_LATER, {"org": org, "limit": LIMIT}).fetchall()
         outcomes = [_unchecked(context, row_id, follow=False) for row_id, _later in rows]
-        held += [row_id for (row_id, later), outcome in zip(rows, outcomes, strict=True) if later and outcome == "hold"]
-        if len(rows) < LIMIT or "hold" not in outcomes:
-            return held, "locked" in outcomes
+        changed = [outcome in ("hold", "end") for outcome in outcomes]
+        written += [row_id for (row_id, later), done in zip(rows, changed, strict=True) if later and done]
+        if len(rows) < LIMIT or not any(changed):
+            return written, "locked" in outcomes
 
 
 def base_refusal(read: object, base: str) -> str | None:
