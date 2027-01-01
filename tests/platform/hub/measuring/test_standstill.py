@@ -112,9 +112,12 @@ def audited(scene: Moves) -> list[tuple[Any, ...]]:
     ]
 
 
-def notices(scene: Moves) -> list[tuple[Any, ...]]:
+def notices(scene: Moves, kind: str = "measuring.standstill") -> list[tuple[Any, ...]]:
     kept = "SELECT recipient_id, org_id::text, wg_id::text, task_id, ref FROM hub.notification"
-    return [tuple(row) for row in scene.desk.rows(kept + " WHERE kind = 'measuring.standstill' ORDER BY ref")]
+    return [tuple(row) for row in scene.desk.rows(kept + " WHERE kind = %s ORDER BY ref", kind)]
+
+
+OVER = "measuring.standstill_over"
 
 
 def task_of(scene: Moves) -> tuple[UUID, UUID]:
@@ -159,7 +162,7 @@ def test_a_process_that_stops_right_after_the_commit_has_told_everyone(
     assert marked(scene, frames) == 1
     [(written_id,)] = scene.desk.rows("SELECT id::text FROM hub.notification WHERE kind = 'measuring.standstill'")
     sent = [item.data for item in frames.items() if item.frame == "notification"]
-    assert [(data["id"], data["unread"]) for data in sent] == [(written_id, 1)]
+    assert [(data["notification_id"], data["unread"]) for data in sent] == [(written_id, 1)]
     changed.clear()
     assert watch(scene) == 0
     assert placed(scene) == 1
@@ -172,6 +175,95 @@ def test_a_process_that_stops_right_after_the_commit_has_told_everyone(
     assert watch(scene) == 0
     assert marked(scene, frames) == 2
     assert (len(notices(scene)), len(audited(scene))) == (1, 2)
+    assert notices(scene, OVER) == notices(scene)
+    kinds = [item.data["kind"] for item in frames.items() if item.frame == "notification"]
+    assert kinds == ["measuring.standstill", OVER]
+
+
+def _moves(scene: Moves, run: UUID) -> None:
+    """A VM of the run is there, and the look after that event finds it."""
+    assert placed(scene) == 1
+    there(scene)
+    standstill.moved(scene.context, run=run)
+
+
+def _stops(scene: Moves, run: UUID) -> None:
+    person, org = UUID(str(scene.desk.scene.writer.id)), UUID(scene.desk.org)
+    written(scene, lambda connection: store.stop(connection, run, person, scene.now(), org_id=org))
+
+
+def _overtaken(scene: Moves, run: UUID) -> None:
+    """The night takes over from a renewal, whose run has neither a night nor a person."""
+    [(repo,)] = scene.desk.rows("SELECT repo_id FROM hub.measuring_run WHERE id = %s", run)
+    scene.desk.execute("UPDATE hub.measuring_run SET night = NULL, started_by = NULL WHERE id = %s", run)
+    written(scene, lambda connection: store.overtaken(connection, repo, run, scene.now()))
+
+
+@pytest.mark.parametrize("ends", [_moves, _stops, _overtaken])
+def test_whoever_was_told_hears_once_that_the_standstill_is_over(
+    scene: Moves, frames: Heard, ends: Callable[[Moves, UUID], None]
+) -> None:
+    """Not the person the task has by then, and not again with the next looks."""
+    run = run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    assert watch(scene) == 1
+    told = notices(scene)
+    task, owner = task_of(scene)
+    assert ([ref for *_rest, ref in told], notices(scene, OVER)) == ([str(run)], [])
+    scene.desk.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", UUID(str(scene.desk.scene.reader.id)), task)
+    ends(scene, run)
+    assert standing(scene) == {}
+    assert notices(scene, OVER) == told
+    sent = [item for item in frames.items() if item.frame == "notification" and item.data["kind"] == OVER]
+    assert [(item.audience.id, item.data["detail"], item.data["unread"]) for item in sent] == [
+        (owner, {"run": str(run)}, 2)
+    ]
+    standstill.moved(scene.context, run=run)
+    later(scene, standstill.SETTLES)
+    assert watch(scene) == 0
+    assert len(notices(scene, OVER)) == 1
+
+
+def test_who_was_not_told_or_reads_the_workgroup_no_more_does_not_hear_of_the_end(scene: Moves) -> None:
+    run = run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    task, _owner = task_of(scene)
+    reader = UUID(str(scene.desk.scene.reader.id))
+    scene.desk.execute("UPDATE hub.task SET assignee_id = gen_random_uuid() WHERE id = %s", task)
+    assert watch(scene) == 1
+    _moves(scene, run)
+    assert (notices(scene), notices(scene, OVER)) == ([], [])
+    scene.desk.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", reader, task)
+    later(scene, rules.STANDS)
+    assert watch(scene) == 1
+    assert len(notices(scene)) == 1
+    scene.desk.execute("UPDATE hub.wg_access SET revoked_seq = 1 WHERE user_id = %s", reader)
+    _stops(scene, run)
+    assert notices(scene, OVER) == []
+
+
+def test_an_end_that_cannot_be_told_is_not_written(
+    scene: Moves, frames: Heard, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The next look writes and tells both, with one notice."""
+    run = run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    assert watch(scene) == 1
+
+    def unsent(*_given: Any) -> None:
+        raise RuntimeError("no frame")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(standstill, "tell_rows", unsent)
+        _moves(scene, run)
+    assert (list(standing(scene)), notices(scene, OVER), len(audited(scene))) == ([run], [], 1)
+    later(scene, standstill.SETTLES)
+    assert watch(scene) == 1
+    assert (standing(scene), len(notices(scene, OVER))) == ({}, 1)
+    assert [item.frame for item in frames.items()].count("notification") == 2
 
 
 def test_a_standstill_that_cannot_be_told_is_not_written(
@@ -476,7 +568,7 @@ def test_a_run_that_moves_again_stands_no_more_and_can_stand_again(scene: Moves)
     online(scene)
     assert watch(scene) == 1
     assert standing(scene)[run] == (moved, scene.now(), standstill.VM_SILENT)
-    assert len(notices(scene)) == 2  # one per standstill
+    assert (len(notices(scene)), len(notices(scene, OVER))) == (2, 1)  # one per standstill, and one per end
     assert [step[1] for step in audited(scene)] == [
         "measuring_run.standstill",
         "measuring_run.standstill_over",

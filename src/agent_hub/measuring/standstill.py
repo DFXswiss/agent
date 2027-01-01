@@ -21,8 +21,10 @@ The hub writes the standstill once into the row of the run: since when nothing m
 noticed (`stands_at`) and why, as far as it knew then (`stands_why`). It empties the three once the run moved again;
 `hub.row_history` keeps them (E-66) and both steps are in the audit. A run that ends stands still no more: its row keeps
 the three beside `ended_at`, and no reader shows them. The person responsible for the task of the organization's runs is
-told once per standstill (`agent_hub.notifications.rules.standstill_rule`). Every one of these changes goes to the
-organization's browsers as the frame `pulls` with `measuring` true, and the page of the runs reads them again.
+told once per standstill (`agent_hub.notifications.rules.standstill_rule`), and whoever was told hears once that it is
+over, because the run moved again or ended (`standstill_over_rule`; the end of a run in `store._ended_still`). Every one
+of these changes goes to the organization's browsers as the frame `pulls` with `measuring` true, and the page of the
+runs reads them again.
 
 The transaction of the change sends that frame and the frame of the notice itself (`agent_hub.stream.bus.tell`): with
 its commit they reach every hub process, and without it none. So a process that stops right after the commit has nothing
@@ -55,7 +57,7 @@ from agent_hub.audit.chain import AuditHeld, AuditRow, try_append_audits
 from agent_hub.centralbuilds.store import owners
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import place, rules, settings, store
-from agent_hub.notifications.rules import standstill_rule, tell_rows
+from agent_hub.notifications.rules import standstill_over_rule, standstill_rule, tell_rows
 from agent_hub.scheduler import load
 
 LOG = logging.getLogger("agent_hub.measuring")
@@ -213,6 +215,7 @@ def _change(connection: store.Connection, run: Run, times: dict[str, Any], onlin
     if held is None or Run(*held) != run:
         return False
     if not begins:
+        tell_rows(connection, standstill_over_rule(connection, run.id, now))
         _keep(connection, run, (None, None, None))
         _audit(connection, "measuring_run.standstill_over", run, now, {})
         return True
@@ -298,7 +301,7 @@ def watch(context: Any) -> int:
 def moved(context: Any, *, run: UUID | None = None, job: UUID | None = None) -> None:
     """Something moved a run, or the run of a job, or ended it, and is committed: end every standstill of its
     organization that is over by it. The standstill of the run that ended is over with it: the transaction of its end
-    told the page (`store._ended_still`). It looks again for at most `place.RETRY_SECONDS` while another transaction
+    told the page and the person (`store._ended_still`). It looks again for at most `place.RETRY_SECONDS` while another transaction
     holds the run or the audit chain; what is left then the job ends."""
     with transaction(context.pool) as connection:
         found = connection.execute(_STANDS, {"run": run, "job": job}).fetchone()

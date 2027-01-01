@@ -219,6 +219,7 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
     An error while the hub looks for the reason leaves the reason `unknown` and takes no notice away.
     The assignee of the organization's task (point 12), else its owner, gets one notice per standstill, while that person reads its workgroup: the VMs belong to that task and are billed to it.
     Without a setting there is no such person, and the page alone says it.
+    Whoever got that notice gets one more when the standstill is over, because the run moved again or ended, so nobody has to watch the page; it comes from the transaction that ends the standstill (amendment of 2027-01-01, [#5183](https://github.com/DFXswiss/agent/pull/5183)).
     A standstill ends once the run moves again, which the audit holds as its begin, or with the run, whose row keeps it; a second one is told again.
     The begin is a time that passed, so the job `measuring.night` finds it, once a minute as its last step.
     The end is an event the hub stores itself, so the hub judges the runs of the organization right after the commit of each such event, on its notification worker (signal `measuring.moved`), and the job is only the safety net.

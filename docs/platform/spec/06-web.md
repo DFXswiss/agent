@@ -4715,6 +4715,7 @@ A run of the hub between the nights says that it renews values soon too old, and
   It is pushed to the installed app with the variant `no_access` ("No subscription of your organization is usable right now.", `sw.js`).
 - `workgroup.merge_constraints` (ADR-1316 D-7, to the admins of the organization, at most once per workgroup and settings event): the hub cannot merge for workgroup X because the merge rules of its newest settings were not published (`stale`) or two publications differ (`disputed`), opening the settings of the workgroup, where the page offers the repair.
 - `measuring.standstill` (ADR-2852, to the assignee, else the owner, of the task the measuring runs belong to, once per standstill): "A measuring run of X makes no progress – its page says since when and why", opening the page of the measuring runs; not pushed.
+- `measuring.standstill_over` (ADR-2852, to whoever was told of that standstill, once): "The standstill of a measuring run of X is over – its page shows how it goes on", opening the same page; not pushed.
 - `branch.red` and `branch.green` (ADR-4979, to the admins of the organization and the people responsible for the pull requests in question, each once per red phase): "develop of o/r is red – cause: Code" and "develop of o/r is green again – cause was: Code", opening `/o/:org/repos/:owner/:name/branches`; not pushed.
   Without a readable detail they read "A branch of X is red" and "A branch of X is green again".
 

@@ -30,7 +30,7 @@ show the hub's values and split nothing themselves.
 | `message.direct` | `<sender>:<message>` | `{from, message}` (ADR-1050) |
 | `milestone.at_risk`, `milestone.overdue`, `milestone.reached` | `<milestone>:<seq>` | `{milestone, seq}` (ADR-1049) |
 | `deploy.attention` | `deploy:<target>:<request ID>` | `{target, request}` (ADR-849 section 7) |
-| `measuring.standstill` | the measuring run | `{run}` (ADR-2852) |
+| `measuring.standstill`, `measuring.standstill_over` | the measuring run | `{run}` (ADR-2852) |
 | `workgroup.merge_constraints` | `<cause>:<settings event>` | `{cause, scope_seq}` (ADR-1316 D-7) |
 
 The kinds of work management (ADR-906 section 9) are not in this table: each is an entry of the registry
@@ -279,6 +279,7 @@ DETAILS: dict[str, Callable[[str | None], Detail | None]] = {
     "message.direct": _direct,
     "deploy.attention": _deploy,
     "measuring.standstill": _id("run"),
+    "measuring.standstill_over": _id("run"),
     "workgroup.merge_constraints": _constraints,
     **dict.fromkeys(sorted(MILESTONE_KINDS), _milestone),
 }
@@ -352,6 +353,7 @@ ORG_PAGES = {
     # the source is set on the page "Organization skills" of this organization (ADR-433, ADR-642)
     "skills.failed": "org_skills",
     "measuring.standstill": "measuring",
+    "measuring.standstill_over": "measuring",
 }
 """Kinds that open a page of the organization; every other kind opens the org's home (`org`)."""
 
