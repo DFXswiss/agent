@@ -49,7 +49,7 @@ count for nothing. Which rows count is written once, in `agent_hub.pulls.review_
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from operator import itemgetter
@@ -335,7 +335,8 @@ def _write_checks(
     one run of a name and workflow - a newer run has taken that takes no run's row: such a display, one that stands
     apart, or one that has another name since. The last two supersede none that GitHub names. What decides stands in the
     rows, so another read of the same moment decides alike, and an earlier one that is written last follows what the
-    later one counted. A row of an earlier read that the answer leaves out for no such reason counts no more. For the
+    later one counted (`_at_once`), with one limit: of two runs of a name without a workflow only the newer has a row,
+    so the earlier read shows its result alone until the next read. A row of an earlier read that the answer leaves out for no such reason counts no more. For the
     pull request `number` what a heavy check left does not count (`_heavy`)."""
     answered = [check for check in checks if check.kind == "check_run"]
     unfinished = [check.github_id for check in answered if check.status != "completed"]
@@ -413,8 +414,7 @@ def _write_checks(
         },
     )
     for check in checks:
-        key = (check.workflow, check.name)
-        ident, run = check.github_id, check.kind == "check_run"
+        key, ident, run = (check.workflow, check.name), check.github_id, check.kind == "check_run"
         if run and (ident in outrun & rowless or key in taken or ident < newest_of[key]):
             continue
         updated_at, read_at = times[ident] if run else (None, now)
@@ -448,14 +448,47 @@ def _write_checks(
     if not beside and not displaced:
         return changed, *_ci(checks, heavy)
     runs = [row for row in head_rows(connection, repo.id, head_sha) if row.kind == "check_run"]
+    # these runs count like checks of the answer, so they supersede none that is left of it
+    standing = _standing([row for row in runs if row.github_id in displaced], ran, now)
     named = [
         derive.CheckRow(item.kind, item.workflow, item.name, item.github_id, item.conclusion)
         for item in checks
         if item.kind != "check_run" or item.github_id not in outrun
-    ]
-    # these runs count like checks of the answer, so they supersede none that is left of it
-    named += derive.newest(row for row in runs if row.github_id in displaced)
+    ] + standing
+    proved = {row[3] for row, _ in unnamed if ended.get(row[6]) and row[10] <= now}
+    _at_once(connection, repo.id, head_sha, proved, (keys.keys() - outrun) | {row.github_id for row in standing})
     return changed, *rollup([row for row in runs if row.github_id in beside], heavy, named)
+
+
+def _standing(rows: Sequence[derive.CheckRow], ran: Sequence[Any], now: datetime) -> list[derive.CheckRow]:
+    """The displaced `rows` that count: each but one that a newer run of the name among them supersedes. A read that
+    asked after `now` and wrote both (`ran`, with one `read_at`) counted both, so there neither supersedes the other."""
+    at = {row[6]: row[10] for row in ran}
+    return [
+        row
+        for row in rows
+        if not any(
+            derive.superseded_by(row, other) and not at[row.github_id] == at[other.github_id] > now for other in rows
+        )
+    ]
+
+
+_AT_ONCE = (
+    "WITH counted AS (SELECT id, name, read_at FROM hub.core_check WHERE repo_id = %(repo)s AND head_sha = %(sha)s"
+    " AND kind = 'check_run' AND name = ANY(%(names)s) AND github_id = ANY(%(runs)s::bigint[]))"
+    " UPDATE hub.core_check k SET read_at = m.at"
+    " FROM counted c JOIN (SELECT name, max(read_at) AS at FROM counted GROUP BY name) m ON m.name = c.name"
+    " WHERE k.id = c.id AND c.read_at < m.at"
+)
+
+
+def _at_once(connection: Any, repo_id: UUID, head_sha: str, names: Collection[str], runs: Collection[int]) -> None:
+    """Give the rows of the counted `runs` of each of the `names`, of which this read ended one from the mirror, one
+    `read_at`: the newest of them, since a delivery may have written one after this read asked. It says to a read that
+    asked earlier and is written later that this one counted them beside one another (`_outrun`, `_standing`)."""
+    if names:
+        asked = {"repo": repo_id, "sha": head_sha, "names": list(names), "runs": list(runs)}
+        connection.execute(_AT_ONCE, asked)
 
 
 def _outrun(written: Sequence[Any], ran: Sequence[Any], keys: dict[int, tuple[str, str]]) -> set[int]:

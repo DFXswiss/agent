@@ -1287,6 +1287,70 @@ def test_an_earlier_read_that_is_written_last_hides_no_failure(writer: Connectio
     assert (stored_ci(writer, first), stored_ci(writer, last)) == (both, both)
 
 
+@pytest.mark.parametrize(("first", "last"), [("pull", "branch"), ("branch", "pull")])
+def test_an_earlier_read_that_names_neither_run_hides_no_failure(writer: Connection, first: str, last: str) -> None:
+    """Review 1 of #4974: the failed 39 began after the earlier read asked too, so its answer names neither run."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, None, TORN, at=1100, later=1)
+    mirrored_end(writer, "success", VENDOR)
+    both = ("failure", {"failure": 1, "success": 1})
+    read_head(writer, repo, first, ident=39, conclusion="failure", now=FIXED_NOW + timedelta(seconds=5))
+    read_head(writer, repo, last, named=())
+    assert (stored_ci(writer, first), stored_ci(writer, last)) == (both, both)
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["named", "left out"])
+@pytest.mark.parametrize(("first", "last"), [("pull", "branch"), ("branch", "pull")])
+def test_an_earlier_read_hides_no_failure_a_delivery_brought_before_the_later_one_was_written(
+    writer: Connection, first: str, last: str, known: bool
+) -> None:
+    """Review 1 of #4974: both reads asked while 39 ran, and a delivery brought its failure after the later one asked,
+    so its row had a later `read_at` than that of run 41, which the later read ended."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("CI", "build", "failure", 39))
+    writer.execute("UPDATE hub.core_check SET status = 'in_progress', conclusion = NULL")
+    deliver(writer, 2, 41, None, TORN, at=1100, later=1)
+    mirrored_end(writer, "success", VENDOR)
+    deliver(writer, 3, 39, "failure", VENDOR, at=1200, later=7)
+    running = graphql.Check("check_run", "build", "CI", "in_progress", None, 39, at(1050), None)
+    both = ("failure", {"failure": 1, "success": 1})
+    read_head(writer, repo, first, named=(running,), now=FIXED_NOW + timedelta(seconds=5))
+    read_head(writer, repo, last, named=(running,) if known else ())
+    assert (stored_ci(writer, first), stored_ci(writer, last)) == (both, both)
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_later_read_gives_no_time_to_a_failure_it_did_not_count(writer: Connection, kind: str) -> None:
+    """The other side: the later read names 40 in the place of the failed 38, whose row it left alone. An earlier read
+    that is written last does not count 38 either."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("Nightly", "build", "failure", 38))
+    deliver(writer, 2, 41, None, TORN, at=1100, later=1)
+    mirrored_end(writer, "success", VENDOR)
+    for later in (5, 0):
+        read_head(writer, repo, kind, ident=40, now=FIXED_NOW + timedelta(seconds=later))
+        assert stored_ci(writer, kind) == ("success", {"success": 2})
+
+
+@pytest.mark.parametrize(("first", "last"), [("pull", "branch"), ("branch", "pull")])
+def test_of_two_runs_without_a_workflow_an_earlier_read_shows_the_newer_until_the_next_read(
+    writer: Connection, first: str, last: str
+) -> None:
+    """The limit `_write_checks` names: both have one key, so the failed 37 that the later read counted has no row."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, None, TORN, at=1100, later=1)
+    mirrored_end(writer, "success", VENDOR)
+    failed = graphql.Check("check_run", "build", "", "completed", "failure", 37, None, None)
+    passed = graphql.Check("check_run", "build", "", "completed", "success", 41, None, None)
+    both = ("failure", {"failure": 1, "success": 1})
+    read_head(writer, repo, first, named=(failed, passed), now=FIXED_NOW + timedelta(seconds=5))
+    assert stored_ci(writer, first) == both
+    read_head(writer, repo, last, named=(failed,))
+    assert stored_ci(writer, last) == ("success", {"success": 1})
+    read_head(writer, repo, last, named=(failed, passed), now=FIXED_NOW + timedelta(seconds=9))
+    assert stored_ci(writer, last) == both
+
+
 @pytest.mark.parametrize("other", ["success", "failure"])
 @pytest.mark.parametrize("workflow", ["Nightly", ""])
 @pytest.mark.parametrize("kind", ["pull", "branch"])
