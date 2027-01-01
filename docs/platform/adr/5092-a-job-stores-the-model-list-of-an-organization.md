@@ -61,7 +61,8 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
 11. **A hub process without the jobs tells the ones that run them.**
     The names live in the memory of the process whose job computes them.
     Where no such job runs (a process started without its periodic jobs), `named` hands them to the other hub processes over the PostgreSQL bus, as the internal frame `org_models_named` on the channel `hub_stream`, sent by the bus's own thread after the commit; each receiving process keeps the names and wakes its jobs.
-    It is never delivered to a stream.
+    It is given to the live services of the process directly and not to the publisher of the frames for browsers and devices, and it is never delivered to a stream.
+    Names nobody takes stay bounded: beyond 10,000 kept names every row is asked for instead.
     A process that runs the jobs computes what its own writes name and tells nobody: the frame `org_models` of the stored row reaches the streams of every process.
 12. **What the person changed is computed outside every other pass.**
     The named job is a job of its own, so its pass waits neither for the 2 s spacing nor for a running pass of the job that computes every row.

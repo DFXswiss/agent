@@ -11,11 +11,12 @@ A write that changes what `GET /v1/orgs/{org}/models` shows calls `named` after 
 
 `named` keeps the names (`ASKED`) and begins the pass of the job that computes them at once (`agent_hub.jobs.wake`):
 `NAMED` for named rows, `SWEEP` for every row. It runs no statement and never waits. In a hub process that runs no
-such job (one started without its periodic jobs) it hands the names to the other hub processes instead, over the
-PostgreSQL bus (`agent_hub.stream.bus`) as the internal frame `LISTS_NAMED`, sent by the bus's own thread; every
-process that receives it calls `received`, which keeps the names and wakes its job. A process that runs the job keeps
-what it was told to itself: its own job computes the rows, and the frame `org_models` of each stored row reaches the
-streams of every process anyway.
+such job (one started without its periodic jobs) it hands the names to the other hub processes as well, over the
+PostgreSQL bus (`agent_hub.stream.bus`) as the internal frame `LISTS_NAMED`, given to the live services of the process
+(`LIVE`) and sent by the bus's own thread; every process that receives it calls `received`, which keeps the names and
+wakes its job. What nobody takes here stays bounded: beyond `MOST_KEPT` names every row is asked for instead. A
+process that runs the job keeps what it was told to itself: its own job computes the rows, and the frame `org_models`
+of each stored row reaches the streams of every process anyway.
 
 The names live in the memory of the process. A process that stops between a commit and the pass loses them; the
 sweep of `agent_hub.models.lists` finds such a row after its 60 s and logs it (`models.lists_event_missed`)."""
@@ -29,7 +30,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.jobs import wake
-from agent_hub.stream.publish import ALL, LISTS_NAMED, TAKERS, Audience, publish
+from agent_hub.stream.publish import ALL, LISTS_NAMED, LIVE, TAKERS, Audience, Published, check
 
 NAMED = "models.lists_named"
 """The job that computes the rows a write named, at once."""
@@ -37,6 +38,8 @@ SWEEP = "models.lists"
 """The job that computes every row, a missing one and an old one."""
 MOST = 40
 """The most names of one kind in one bus message: it stays far below the limit of a notification."""
+MOST_KEPT = 10_000
+"""The most names kept until a job takes them; beyond it every row is asked for instead."""
 
 
 @dataclass
@@ -50,6 +53,9 @@ class Names:
 
     def __bool__(self) -> bool:
         return bool(self.orgs or self.users or self.keys or self.devices)
+
+    def count(self) -> int:
+        return len(self.orgs) + len(self.users) + len(self.keys) + len(self.devices)
 
     def add(self, other: Names) -> None:
         self.orgs |= other.orgs
@@ -71,6 +77,9 @@ class Asked:
             if names is not None:
                 self._names.add(names)
             self._everyone = self._everyone or everyone
+            if self._names.count() > MOST_KEPT:
+                # nobody took them (no job runs here, or it is far behind): every row stands for them
+                self._names, self._everyone = Names(), True
 
     def take(self) -> Names:
         """The named rows, which are forgotten with it (the job `NAMED`)."""
@@ -120,18 +129,27 @@ def named(
         return
     # no job here: the other hub processes are told, each kind of name in pieces that fit a notification
     if everyone:
-        publish(Audience("all", ALL), LISTS_NAMED, {"everyone": True})
+        _tell({"everyone": True})
     kinds = (("orgs", names.orgs), ("users", names.users), ("keys", names.keys), ("devices", names.devices))
     for kind, values in kinds:
         for piece in _pieces(str(value) for value in values):
-            publish(Audience("all", ALL), LISTS_NAMED, {kind: piece})
+            _tell({kind: piece})
+
+
+def _tell(data: Mapping[str, Any]) -> None:
+    """Hand one message to the live services of this process, which send it to the other hub processes over the bus.
+    It goes to them directly (`LIVE`) and not through the publisher of the frames for browsers and devices: it is for
+    no stream, and a process without a live service (a command, a test) has nobody to tell."""
+    item = Published(Audience("all", ALL), LISTS_NAMED, dict(data))
+    check(item)
+    LIVE.publish(item)
 
 
 def personal() -> None:
     """After the commit of rows of `hub.access_pending`: the job finds those that change a person's lists in the
     database, so nothing is named; its pass begins now, here or in the processes that run it."""
     if not wake(NAMED):
-        publish(Audience("all", ALL), LISTS_NAMED, {"personal": True})
+        _tell({"personal": True})
 
 
 def received(data: Mapping[str, Any]) -> None:

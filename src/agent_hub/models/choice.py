@@ -732,9 +732,9 @@ def org_models(
     admin_on: bool = False,
 ) -> dict[str, Any]:
     """The list `GET /v1/orgs/{org}/models` answers (module docstring), computed by the jobs of the stored lists for
-    each member of the organization and stored (`agent_hub.models.lists`, ADR-5092); no request calls it. With `families`
-    (the feature `multi_agent` on) every model names its `provider_family` and the relayed families' models follow the
-    catalog's (`_family_models`, their records checked under `root_key`). `admin_on`: the switch
+    each member of the organization and stored (`agent_hub.models.lists`, ADR-5092); no request calls it.
+    With `families` (the feature `multi_agent` on) every model names its `provider_family` and the relayed families'
+    models follow the catalog's (`_family_models`, their records checked under `root_key`). `admin_on`: the switch
     `admin_private_accesses` (ADR-1907) - the pool of an admin's private organization is the one its sessions are
     placed on."""
     settings = connection.execute(

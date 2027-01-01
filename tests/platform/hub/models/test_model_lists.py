@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -25,7 +25,7 @@ from agent_hub.jobs.runner import no_offsets
 from agent_hub.models import choice, jobs, limits, listnames, lists, outbox
 from agent_hub.models.listnames import Names
 from agent_hub.stream import bus
-from agent_hub.stream.publish import ALL, LISTS_NAMED, TAKERS, Audience, MemoryPublisher, Published
+from agent_hub.stream.publish import ALL, LISTS_NAMED, LIVE, TAKERS, Audience, MemoryPublisher, Published
 from agent_hub.subscriptions import overview
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_choice import _quota, _record
@@ -539,6 +539,16 @@ def test_what_a_signal_named_is_kept_while_a_pass_is_full(keys: Keys, monkeypatc
 DEVICE_SIGNALS = ("device.presence", "device.certified", "device.decertified", "device.pause", "device.retired")
 
 
+def _waker(woken: list[str]) -> Callable[[str], bool]:
+    """`agent_hub.jobs.wake` of a process that runs the jobs: it notes the job and finds its loop."""
+
+    def wake(name: str) -> bool:
+        woken.append(name)
+        return True
+
+    return wake
+
+
 def test_the_signals_of_the_models_area_and_of_a_device_wake_the_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
     """Each signal begins a pass at once and names what the pass computes again: the named job for an organization, a
     person, a device and the kept rows of a person, the sweep for every row."""
@@ -546,7 +556,7 @@ def test_the_signals_of_the_models_area_and_of_a_device_wake_the_jobs(monkeypatc
     from agent_hub.stream import presence  # noqa: PLC0415 - the name of its signal
 
     woken: list[str] = []
-    monkeypatch.setattr(listnames, "wake", lambda name: (woken.append(name), True)[1])
+    monkeypatch.setattr(listnames, "wake", _waker(woken))
     assert lists.on_personal in signals.SUBSCRIBERS[pending.SIGNAL]
     assert lists.on_moved in signals.SUBSCRIBERS[candidate_rows.SIGNAL]
     org, owner, device = UUID(new_id()), UUID(new_id()), UUID(new_id())
@@ -576,15 +586,36 @@ def test_the_signals_of_the_models_area_and_of_a_device_wake_the_jobs(monkeypatc
 def test_a_process_without_the_jobs_names_the_rows_to_the_other_processes(
     monkeypatch: pytest.MonkeyPatch, published: MemoryPublisher
 ) -> None:
-    """No job of the lists runs here (`wake` finds no loop): what a write names goes over the bus as the internal
-    frame `org_models_named`, and the process that receives it keeps the names and wakes its own jobs."""
+    """No job of the lists runs here (`wake` finds no loop): what a write names goes to the live services of the
+    process, which send it over the bus as the internal frame `org_models_named`, and the process that receives it
+    keeps the names and wakes its own jobs. The publisher of the frames for browsers and devices never sees it."""
     org, user, device = UUID(new_id()), UUID(new_id()), UUID(new_id())
     monkeypatch.setattr(listnames, "wake", lambda _name: False)
+    live = MemoryPublisher()  # stands for a live service of this process
+    LIVE.attach(live)
+    try:
+        _named_to_the_other_processes(monkeypatch, published, live, (org, user, device))
+    finally:
+        LIVE.detach(live)
+    # what nobody takes stays bounded: beyond the most names kept, every row is asked for instead
+    monkeypatch.setattr(listnames, "MOST_KEPT", 3)
+    listnames.ASKED.take(), listnames.ASKED.take_everyone()
+    listnames.named(orgs=[UUID(new_id()) for _number in range(3)])
+    assert (listnames.ASKED.take().count(), listnames.ASKED.take_everyone()) == (3, False)
+    listnames.named(orgs=[UUID(new_id()) for _number in range(4)])
+    assert (listnames.ASKED.take(), listnames.ASKED.take_everyone()) == (Names(), True)
+
+
+def _named_to_the_other_processes(
+    monkeypatch: pytest.MonkeyPatch, published: MemoryPublisher, live: MemoryPublisher, ids: tuple[UUID, UUID, UUID]
+) -> None:
+    org, user, device = ids
     published.clear()
     listnames.named(orgs=[org], users=[user], keys=["own:" + str(user)], devices=[device], everyone=True)
     listnames.personal()
-    sent = [item for item in published.items() if item.frame == LISTS_NAMED]
-    assert [item.audience for item in sent] == [Audience("all", ALL)] * 6
+    assert published.items() == []
+    sent = live.items()
+    assert [(item.audience, item.frame) for item in sent] == [(Audience("all", ALL), LISTS_NAMED)] * 6
     assert [dict(item.data) for item in sent] == [
         {"everyone": True},
         {"orgs": [str(org)]},
@@ -598,21 +629,21 @@ def test_a_process_without_the_jobs_names_the_rows_to_the_other_processes(
         message = bus.decode(bus.encode("another-process", item))
         assert (message.oversized, message.item) == (False, item)
     many = [UUID(new_id()) for _number in range(listnames.MOST + 1)]
-    published.clear()
+    live.clear()
     listnames.named(orgs=many)
-    assert [len(item.data["orgs"]) for item in published.items()] == [listnames.MOST, 1]
+    assert [len(item.data["orgs"]) for item in live.items()] == [listnames.MOST, 1]
     # the receiving process: the live service hands the data to `received`, which wakes the jobs there
     listnames.ASKED.take(), listnames.ASKED.take_everyone()
     woken: list[str] = []
-    monkeypatch.setattr(listnames, "wake", lambda name: (woken.append(name), True)[1])
-    published.clear()
+    monkeypatch.setattr(listnames, "wake", _waker(woken))
+    live.clear()
     assert TAKERS[LISTS_NAMED] is listnames.received
     for item in sent:
         TAKERS[LISTS_NAMED](item.data)
     assert listnames.ASKED.take() == Names({org}, {user}, {"own:" + str(user)}, {device})
     assert listnames.ASKED.take_everyone() is True
     assert sorted(woken) == sorted([lists.NAME, *[lists.NAMED_NAME] * 5])
-    assert published.items() == []  # never handed on
+    assert (live.items(), published.items()) == ([], [])  # never handed on
 
 
 def test_the_live_service_hands_a_named_message_to_the_jobs_and_to_no_stream(monkeypatch: pytest.MonkeyPatch) -> None:
