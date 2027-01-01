@@ -2235,6 +2235,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: devices-assign, platform-invites, platform-fleet
 - Route: `GET /v1/platform/operations`
   - Actions: platform-operations
+- Route: `POST /v1/platform/operations/search`
+  - Actions: platform-operations
 - Route: `GET /v1/platform/ops-sources`
   - Actions: platform-ops-sources
 - Route: `POST /v1/recovery/begin`
