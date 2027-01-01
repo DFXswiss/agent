@@ -360,6 +360,50 @@ describe('the model on the tab Details', () => {
     expect(chosen()).toHaveTextContent('gpt-x');
   });
 
+  it('judges a model of DFX access only for a task without a pin by the result the hub names for it', async () => {
+    // the hub's own result of such a model is the one of a new task, which the model pins to DFX access; a task
+    // without a pin walks its owner's settings, and `unpinned` is the hub's result for it (ADR-1027)
+    const DEEPSEEK = 'deepseek/deepseek-v4.1-flash-1214';
+    const barred = model(
+      DEEPSEEK,
+      'DeepSeek V4.1 Flash 1214',
+      [access('api_key', 'not_offered'), access('platform', null)],
+      { provider_family: 'openrouter', unpinned: summary('dfx_setting') },
+    );
+    const list = () => ({
+      ...MODELS,
+      models: [{ ...MODELS.models[0]!, provider_family: 'claude' }, barred],
+    });
+    // the owner's select lists it with the reason and does not let it be chosen
+    await details({ models: list });
+    const listed = options(await screen.findByTestId('task.model.select')).find((item) => item.value === DEEPSEEK)!;
+    expect([listed.textContent, listed.disabled, listed.dataset.state]).toEqual([
+      'DeepSeek V4.1 Flash 1214 – not with your settings for DFX access',
+      true,
+      'dfx_setting',
+    ]);
+    // a Claude model beside it stays as the hub judged it
+    expect(
+      options(screen.getByTestId('task.model.select')).find((item) => item.value === 'claude-opus-5-5'),
+    ).toBeEnabled();
+    cleanup();
+    // the owner of a closed task reads the same reason beside the chosen model
+    await details({
+      models: list,
+      task: { model_id: DEEPSEEK, state: 'closed', closed_at: '2026-11-21T13:00:00.000Z' },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('task.model.chosen.reason')).toHaveTextContent('not with your settings for DFX access'),
+    );
+    expect(chosen()).toHaveTextContent('DeepSeek V4.1 Flash 1214');
+    cleanup();
+    // without `unpinned` the model keeps its own result
+    await details({ models: () => ({ ...list(), models: [{ ...barred, unpinned: undefined }] }) });
+    expect(
+      options(await screen.findByTestId('task.model.select')).find((item) => item.value === DEEPSEEK),
+    ).toBeEnabled();
+  });
+
   it('says "Default (settings)" for a task without a model of its own', async () => {
     await details({ task: { owner_id: OTHER, main_session_id: null } });
     expect(chosen()).toHaveTextContent('Default (settings)');

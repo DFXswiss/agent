@@ -518,6 +518,37 @@ def test_a_request_cancelled_while_the_token_is_minted_is_never_sent(world_: Wor
     assert _ended(world_, ident) == ("cancelled", "cancelled")
 
 
+@pytest.mark.parametrize("tried", [False, True], ids=["first write", "after an attempt"])
+def test_a_cancel_after_the_second_check_is_settled_by_the_check_of_the_base(
+    world_: World, monkeypatch: pytest.MonkeyPatch, *, tried: bool
+) -> None:
+    """Review of #4997, point 2: the base would hold the request back (a session writes its branch, `basetake.BUSY`),
+    and the cancel comes after the second check passed, before `executor._based` takes the row lock. Without an attempt
+    nothing was sent, so it ends `cancelled` in that pass; after one it waits for the hub's facts and ends `cancelled`
+    after the wait, also without a writer. Nothing is judged or ordered for the base. Red without the repair: it went
+    back to `queued` as `base_session` with its mark, and without a writer no pass ended it."""
+    ident = _behind(world_, "a.py")
+    _working(world_, _task(world_))
+    if tried:
+        running(world_.checkpoints, ident, timedelta(seconds=-1))  # its worker stopped: one attempt
+    applies = basetake.applies
+
+    def cancelled(row: tuple[Any, ...]) -> bool:
+        """The person cancels right before the check of the base (`_based` asks this first)."""
+        world_.desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", ident)
+        return applies(row)
+
+    monkeypatch.setattr(basetake, "applies", cancelled)
+    world_.step()
+    first = ("queued", executor.MERGE_UNCONFIRMED, 1) if tried else ("cancelled", "cancelled", 0)
+    assert state(world_.checkpoints, ident)[:3] == first
+    monkeypatch.setattr(basetake, "applies", applies)
+    world_.writer.on = False
+    world_.step(executor.CONFIRM_SECONDS)
+    assert state(world_.checkpoints, ident)[:3] == ("cancelled", "cancelled", int(tried))
+    assert (world_.calls, world_.takes(), world_.writer.calls) == ([], [], [])
+
+
 def test_a_request_a_person_replaced_while_the_token_is_minted_is_never_sent(world_: World) -> None:
     ident = _behind(world_, "a.py", many=True)
     writer = world_.checkpoints.scene.writer
@@ -1202,7 +1233,7 @@ def test_whose_pull_requests_the_rule_reaches_is_what_the_hub_keeps(world_: Worl
     task, _session = world_.checkpoints.outbox.session()
     involve(world_.checkpoints, 1, task, "A" * 43, "pushed")
     assert not _covered(world_)
-    involve(world_.checkpoints, 1, task, "B" * 43, "created")
+    involve(world_.checkpoints, 1, task, "E" * 43, "created")
     assert _covered(world_)
     set_pull(world_.checkpoints, 1, author="another-account")  # the sessions act with another account from now on
     assert _covered(world_)
@@ -1212,7 +1243,7 @@ def test_a_foreign_author_stays_foreign_after_the_repository_was_replaced(world_
     """The creation of the old pull request of the number says nothing about the new one under the same name."""
     world_.open(1, "a.py", author="dev-one")
     task, _session = world_.checkpoints.outbox.session()
-    involve(world_.checkpoints, 1, task, "B" * 43, "created")
+    involve(world_.checkpoints, 1, task, "E" * 43, "created")
     assert _covered(world_)
     [(created,)] = world_.desk.rows("SELECT created_at FROM hub.core_pull WHERE number = 1")
     set_pull(world_.checkpoints, 1, created_at=created + timedelta(hours=1))  # somebody else's, opened later
@@ -1241,7 +1272,7 @@ def test_the_pull_request_of_a_merge_owner_s_own_account_is_reached(world_: Worl
 def test_a_task_s_pull_request_of_any_account_gets_its_base_merge(world_: World) -> None:
     ident = _behind(world_, "a.py", author="another-account")
     task, _session = world_.checkpoints.outbox.session()
-    involve(world_.checkpoints, 1, task, "B" * 43, "created")
+    involve(world_.checkpoints, 1, task, "E" * 43, "created")
     world_.step()
     assert _ended(world_, ident) == ("queued", basetake.TAKING)
 

@@ -304,6 +304,7 @@ class Estate:
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
+        core_branch, core_red = new_id(), new_id()
         covered_repo = new_id()
         measuring_run, measuring_job = new_id(), new_id()
         pull_record, todo_item = new_id(), new_id()
@@ -597,7 +598,24 @@ class Estate:
             (
                 "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, ci, ci_counts)"
                 " VALUES (%s, %s, %s, 'develop', %s, %s, 'success', '{\"success\": 2}')",
-                (new_id(), org, core_repo, now, "a" * 40),
+                (core_branch, org, core_repo, now, "a" * 40),
+            ),
+            (
+                # a head of that branch, a red phase that ended and its cause (ADR-4679)
+                "INSERT INTO hub.core_branch_head (branch_id, org_id, head_sha, before_sha, seen_at, kinds, unsure)"
+                " VALUES (%s, %s, %s, %s, %s, '{code}', '{rows}')",
+                (core_branch, org, "a" * 40, "b" * 40, now),
+            ),
+            (
+                "INSERT INTO hub.core_branch_red (id, org_id, branch_id, since, head_sha, checks, ended_at, green_sha)"
+                " VALUES (%s, %s, %s, %s, %s, '{lint}', %s, %s)",
+                (core_red, org, core_branch, now, "a" * 40, now, "c" * 40),
+            ),
+            (
+                "INSERT INTO hub.core_branch_red_cause (id, org_id, red_id, kind, reason, since, ended_at, entries,"
+                " entries_total, first_red_sha, last_good_sha, unjudged, pulls, pulls_unnamed, checks)"
+                " VALUES (%s, %s, %s, 'code', 'failed_check', %s, %s, '[]', 0, %s, %s, 0, '{7}', 0, '{lint}')",
+                (new_id(), org, core_red, now, now, "a" * 40, "b" * 40),
             ),
             (
                 # its list of response times on that branch with one ignored row (ADR-2784)
@@ -1478,6 +1496,18 @@ class Estate:
                 (org, writer.id, now),
             ),
             (
+                # a core pull request an admin released to merge after Review 1 (ADR-1153, amendment of 2026-12-30)
+                "INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at)"
+                " VALUES (%s, 1, %s, true, %s, %s)",
+                (core_repo, org, writer.id, now),
+            ),
+            (
+                # the same of the task, taken back since
+                "INSERT INTO hub.task_merge_release (task_id, org_id, released, set_by, set_at)"
+                " VALUES (%s, %s, false, %s, %s)",
+                (self.task, org, writer.id, now),
+            ),
+            (
                 # a person whose finished pull requests the hub merged at once until the setting ended (ADR-695,
                 # addendum of 2026-12-28)
                 "INSERT INTO hub.org_merge_owner (org_id, person_id, set_by, set_at, ended_at)"
@@ -1530,6 +1560,13 @@ class Estate:
                 "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_by, set_at)"
                 " VALUES (%s, 'example-org/app', 'develop', 'review1', 'admins', %s, %s)",
                 (org, writer.id, now),
+            ),
+            (
+                # what the check names of that repository mean (ADR-4679)
+                "INSERT INTO hub.core_branch_rule (id, org_id, repo, tests_check, list_branches, carriers,"
+                " ignored_checks, set_at) VALUES (%s, %s, 'example-org/app', 'test rows', '{develop}', '{tests}',"
+                " '{release}', %s)",
+                (new_id(), org, now),
             ),
             (
                 # a complete snapshot of that list's open pull requests and its row of one person (ADR-1516 section 8)

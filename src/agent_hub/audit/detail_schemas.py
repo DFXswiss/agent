@@ -324,6 +324,30 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["cause", "ended", "added"],
     },
     "board.unarchive": {"properties": {}, "required": []},
+    "branch.red": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["opened", "changed", "closed"]}],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "red_check",
+                        "row_expired",
+                        "unfinished_run",
+                        "causes_changed",
+                        "checks_green",
+                        "unlisted",
+                    ],
+                }
+            ],
+            "red_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "before": [{"type": "string", "pattern": "^[a-z_:,]{1,256}$"}],
+            "causes": [{"type": "string", "pattern": "^[a-z_:,]{1,256}$"}],
+        },
+        "required": ["step", "reason", "red_id", "before", "causes"],
+    },
     "build_rule.put": {
         "properties": {
             "result": [{"type": "string", "enum": ["stored"]}],
@@ -3471,6 +3495,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["number", "reason", "merged_by"],
     },
+    "pr.merge_release": {
+        "properties": {
+            "repository": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"}],
+            "number": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "base": [{"type": "string", "minLength": 1, "maxLength": 255}],
+            "before_merge_after": [{"type": "string", "enum": ["review1", "inherit"]}],
+            "merge_after": [{"type": "string", "enum": ["review1", "inherit"]}],
+        },
+        "required": ["repository", "number", "base", "before_merge_after", "merge_after"],
+    },
     "pr.merge_request": {
         "properties": {
             "event": [
@@ -3800,6 +3834,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.core_pull": {"properties": {}, "required": []},
     "read.device.core_repos": {"properties": {}, "required": []},
     "read.device.core_reviews": {"properties": {}, "required": []},
+    "read.device.core_writer": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.early_stop_rule": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
@@ -3942,6 +3977,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull": {"properties": {}, "required": []},
     "read.org.pull_changes": {"properties": {}, "required": []},
     "read.org.pull_ignores": {"properties": {}, "required": []},
+    "read.org.pull_merge_release": {"properties": {}, "required": []},
     "read.org.pull_notes": {"properties": {}, "required": []},
     "read.org.pull_open_all": {"properties": {}, "required": []},
     "read.org.pull_open_counts": {"properties": {}, "required": []},
@@ -4266,6 +4302,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.task.links": {"properties": {}, "required": []},
     "read.task.log.chunk": {"properties": {}, "required": []},
     "read.task.log": {"properties": {}, "required": []},
+    "read.task.merge_release": {"properties": {}, "required": []},
     "read.task.monitor": {"properties": {}, "required": []},
     "read.task.offers": {"properties": {}, "required": []},
     "read.task.operations": {"properties": {}, "required": []},
@@ -4853,6 +4890,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["reason", "model_access", "model_id"],
     },
+    "session.rest": {
+        "properties": {
+            "workspace": [{"type": "string", "enum": ["git", "git_unsaved", "unknown"]}],
+            "terminal": [{"type": "boolean"}],
+        },
+        "required": ["workspace", "terminal"],
+    },
     "session.resuming": {
         "properties": {
             "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
@@ -4956,6 +5000,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["rule", "at"],
+    },
+    "session.turn_checked": {
+        "properties": {"rule": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
+        "required": ["rule"],
     },
     "session.urgency_held": {
         "properties": {
@@ -5230,7 +5278,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "task.close": {
         "properties": {
             "by": [{"type": "string", "enum": ["user", "hub", "system", "agent"]}],
-            "reason": [{"type": "string", "enum": ["pulls_done", "agent_done"]}],
+            "reason": [{"type": "string", "enum": ["pulls_done", "agent_done", "result_delivered"]}],
             "pulls": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
             "tag": [{"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"}],
@@ -5426,6 +5474,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["event_id", "user_id"],
     },
+    "task.merge_release": {
+        "properties": {
+            "before_merge_after": [{"type": "string", "enum": ["review1", "inherit"]}],
+            "merge_after": [{"type": "string", "enum": ["review1", "inherit"]}],
+        },
+        "required": ["before_merge_after", "merge_after"],
+    },
     "task.mode_driver": {
         "properties": {
             "mode": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
@@ -5528,6 +5583,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 }
             ],
             "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
+            "cause": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}],
             "number": [{"type": "integer", "minimum": 1}],
             "begun": [{"type": "boolean", "enum": [True]}],
             "mid": [{"type": "boolean", "enum": [True]}],
@@ -5658,6 +5714,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "event": [{"type": "string", "enum": ["woken", "delivered", "escalated", "cleared", "resolved"]}],
             "reason": [{"type": "string", "enum": ["no_progress", "undelivered", "limit"]}, {"type": "null"}],
             "pulls": [{"type": "integer", "minimum": 0, "maximum": 100}],
+            "todos": [{"type": "integer", "minimum": 1, "maximum": 100}],
         },
         "required": ["event", "reason", "pulls"],
     },

@@ -210,7 +210,9 @@ async def _workflow_runs(read: Any, repo: str, head: str) -> list[dict[str, Any]
     return [item for item in found if isinstance(item, dict)]
 
 
-def _attempt(value: object) -> int | None:
+def _number(value: object) -> int | None:
+    """An ID or the number of an attempt as GitHub names it, a whole number above zero; None for any other value, also
+    for the suite of a check run that names one out of form (`hubfacts.ODD_SUITE`), which belongs to no workflow run."""
     return value if type(value) is int and value > 0 else None
 
 
@@ -221,8 +223,8 @@ async def rerun(
     "Going"); `red_runs` the red check runs of the head left after the `stale` ones, when nothing else is red."""
     suites: set[int] = set()
     for run in red_runs:
-        ident, suite = run.get("id"), run.get("suite")
-        if not isinstance(ident, int) or kinds_found.get(ident) != PLAIN or not isinstance(suite, int):
+        ident, suite = _number(run.get("id")), _number(run.get("suite"))
+        if ident is None or kinds_found.get(ident) != PLAIN or suite is None:
             return [], False
         suites.add(suite)
     workflow = await _workflow_runs(read, repo, head)
@@ -232,9 +234,9 @@ async def rerun(
     going = False
     for suite in suites:
         owned = [item for item in workflow if item.get("check_suite_id") == suite]
-        ident = owned[0].get("id") if len(owned) == 1 else None
-        attempt = _attempt(owned[0].get("run_attempt")) if len(owned) == 1 else None
-        if not isinstance(ident, int) or attempt is None or attempt >= MAX_ATTEMPT:
+        ident = _number(owned[0].get("id")) if len(owned) == 1 else None
+        attempt = _number(owned[0].get("run_attempt")) if len(owned) == 1 else None
+        if ident is None or attempt is None or attempt >= MAX_ATTEMPT:
             return [], False
         if owned[0].get("status") != "completed":
             going = True  # ADR-692: a run still going is never re-run; the coordinator waits for its end

@@ -1,0 +1,15 @@
+{
+  "repo": "example-org/example-repo",
+  "number": 7,
+  "base": "develop",
+  "merge_after": "inherit",
+  "set_by": null,
+  "set_at": null,
+  "task": {
+    "task_id": "01936f00-0000-7000-8000-000000000002",
+    "set_by": "01936f00-0000-7000-8000-000000000001",
+    "set_at": "2026-12-30T12:00:00.000Z"
+  },
+  "level": "task",
+  "releasable": true
+}

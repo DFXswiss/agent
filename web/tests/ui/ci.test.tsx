@@ -372,16 +372,62 @@ describe('task tab CI', () => {
     fireEvent.change(screen.getByTestId('ci.runs.all.sort'), { target: { value: 'oldest' } });
     const shown = () => screen.getAllByTestId('ci.run').map((node) => node.dataset.run);
     await waitFor(() => expect(shown()).toEqual(Array.from({ length: 10 }, (_, n) => run(n))));
-    const [given, next] = screen.getAllByTestId('ci.run');
-    expect(within(given!).getByTestId('ci.run.replaced')).toBeVisible();
-    expect(within(given!).getByTestId('ci.run.newest').getAttribute('href')).toContain(`run=${run(11)}`);
-    expect(within(next!).queryByTestId('ci.run.replaced')).toBeNull();
+    const row = (n: number) => within(screen.getAllByTestId('ci.run')[n]!);
+    await waitFor(() => expect(row(0).getByTestId('ci.run.replaced')).toBeVisible());
+    expect(row(0).getByTestId('ci.run.newest').getAttribute('href')).toContain(`run=${run(11)}`);
+    expect(row(1).queryByTestId('ci.run.replaced')).toBeNull();
     // the runs behind the page are no news: the page is read once, with one read behind it
     const reads = t.client.of(RUNS).map((call) => new URL(call.target, 'https://hub.example').searchParams);
     expect(reads.filter((found) => found.get('sort') === 'oldest').map((found) => found.get('limit'))).toEqual([
       '10',
       '20',
     ]);
+  });
+
+  it('keeps the pages with the oldest run first when only the runs behind them cannot be read, and reads those once', async () => {
+    const { t } = await logWorld();
+    const run = (n: number) => `0190f000-0000-7000-8000-00000000e1${String(n).padStart(2, '0')}`;
+    const head = (n: number) => ({ number: n + 1, sha: n.toString(16).padStart(40, '0') });
+    // the first run was given up while it ran; the 31st, two pages behind, follows the same head again
+    const all = Array.from({ length: 31 }, (_, n) =>
+      entry(t, body({ ...head(n % 30), state: n === 0 ? 'running' : 'passed' }), run(n)),
+    );
+    t.context.ingest.mockImplementation(async (_org, _scope, items, each) => {
+      for (const item of items) each?.(all.find((found) => found.scopeSeq === item.scope_seq)!);
+    });
+    let fail = true;
+    const behind: number[] = [];
+    show(t, '/ci?sort=oldest', (target) => {
+      const asked = new URL(target, 'https://hub.example').searchParams;
+      if (asked.get('events') === '1') {
+        behind.push(t.client.of(RUNS).filter((call) => call.target.includes('events=20')).length);
+        if (fail) throw new HubError('unavailable', 503);
+      }
+      return hubRuns(t, target, all);
+    });
+    const shown = () => screen.getAllByTestId('ci.run').map((node) => node.dataset.run);
+    const oldest = (count: number) => Array.from({ length: count }, (_, n) => run(n));
+    await waitFor(() => expect(shown()).toEqual(oldest(10)));
+    await waitFor(() => expect(behind).toEqual([1]));
+    // the page stands without a failure, and the run without a word on what replaced it
+    await act(async () => undefined);
+    expect(shown()).toEqual(oldest(10));
+    expect(screen.queryByTestId('ci.failed')).toBeNull();
+    expect(screen.queryByTestId('ci.run.replaced')).toBeNull();
+    // with the next page only the runs behind that one are read
+    fail = false;
+    readOn('ci.runs.all.rows');
+    await waitFor(() => expect(screen.getByTestId('ci.runs.all.rows')).toHaveAttribute('data-total', '20'));
+    await waitFor(() => expect(screen.getAllByTestId('ci.run.replaced')).toHaveLength(1));
+    expect(behind).toEqual([1, 2]);
+    // a run that begins has the pages read again, both of them, and again one read behind the last
+    const begun = entry(t, body({ ...head(40), state: 'running' }), run(40));
+    all.push(begun);
+    act(() => putEvents(t.store, t.wg, [begun]));
+    await waitFor(() => expect(behind).toEqual([1, 2, 4]));
+    await act(async () => undefined);
+    expect(behind).toEqual([1, 2, 4]);
+    expect(screen.getAllByTestId('ci.run.replaced')).toHaveLength(1);
   });
 
   it('opened at the address of an older run, it also reads the newest runs of the task and says it was replaced', async () => {

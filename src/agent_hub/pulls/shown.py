@@ -32,7 +32,8 @@ it settles each organization (`settle`) under the same lock. The reads of `agent
   repository and without a responsible task (`figures`). The figures of an organization are written in the transaction
   that writes its rows, one such transaction at a time (`held`), so a list and its total are the same fact in every
   state of the database. A figure without a row is 0. The state `REVIEW` of a client from before the split of
-  `REVIEWS` has its own figure.
+  `REVIEWS` has its own figure. The same transaction writes `hub.core_pull_person_figure`, the figures per responsible
+  person over every workgroup a reader reads (`agent_hub.pulls.persons`).
 
 A repository becomes counted, or is no longer, in one step for all of its rows (`settle`), so no reader meets a sum of
 some of them.
@@ -488,27 +489,51 @@ FIGURES: LiteralString = (
 )
 
 
+def places(row: Sequence[Any]) -> tuple[list[str], tuple[str, str], list[tuple[str, str]]]:
+    """The ages, the kinds and the figures (name and key) a row of `_cells` counts in, from its columns after the person
+    and before the count: every age it is older than, all and its own kind."""
+    hours, release, state, actor, repo, no_task = row
+    ages = [ALL, *(choice for choice, least in age.AGES.items() if hours >= least)]
+    names = [(OPEN, ""), (STATE, state), (ACTOR, actor), (REPO, str(repo)), *([(NO_TASK, "")] if no_task else [])]
+    names += [(STATE, REVIEW)] if state in REVIEWS else []
+    return ages, (ALL, KINDS[release]), names
+
+
 def figures(cells: Iterable[Sequence[Any]]) -> Counter[Key]:
     """Every figure over the rows of `_cells`: each counts in the whole setting, in the workgroup of its responsible
-    task and for that task's person in it; in every age it is older than; in all and in its kind."""
+    task and for that task's person in it, there in all of its `places`."""
     found: Counter[Key] = Counter()
-    for wg, person, hours, release, state, actor, repo, no_task, count in cells:
+    for wg, person, *rest, count in cells:
         scopes = [(None, None)] if wg is None else [(None, None), (wg, None), (wg, person)]
-        ages = [ALL, *(choice for choice, least in age.AGES.items() if hours >= least)]
-        names = [(OPEN, ""), (STATE, state), (ACTOR, actor), (REPO, str(repo)), *([(NO_TASK, "")] if no_task else [])]
-        names += [(STATE, REVIEW)] if state in REVIEWS else []
+        ages, kinds, names = places(rest)
         for scope in scopes:
             for older in ages:
-                for kind in (ALL, KINDS[release]):
+                for kind in kinds:
                     for name, key in names:
                         found[(*scope, older, kind, name, key)] += count
     return found
 
 
+def _all_cells(connection: Connection, org_id: UUID) -> list[Sequence[Any]]:
+    """The rows of `_cells` of both tables."""
+    return list(chain.from_iterable(connection.execute(_cells(one), (org_id,)).fetchall() for one in SOURCES))
+
+
+def refigure_persons(connection: Connection, org_id: UUID, now: datetime) -> int:
+    """`refigure` for the figures per person over several workgroups alone, after a change of who reads which of them
+    (`agent_hub.coordinator.readers`): no other figure depends on that. The caller holds `held`."""
+    from agent_hub.pulls import persons  # noqa: PLC0415 - it reads the words and the places of this module
+
+    return persons.keep(connection, org_id, _all_cells(connection, org_id), now)
+
+
 def refigure(connection: Connection, org_id: UUID, now: datetime) -> int:
-    """Count the rows of the organization in both tables again and write each figure that changed; how many did. The
-    caller holds `held`."""
-    wanted = figures(chain.from_iterable(connection.execute(_cells(one), (org_id,)).fetchall() for one in SOURCES))
+    """Count the rows of the organization in both tables again and write each figure that changed, those per person over
+    several workgroups included (`agent_hub.pulls.persons`); how many did. The caller holds `held`."""
+    from agent_hub.pulls import persons  # noqa: PLC0415 - it reads the words and the places of this module
+
+    cells = _all_cells(connection, org_id)
+    wanted = figures(cells)
     kept: dict[Key, int] = {tuple(row[:6]): row[6] for row in connection.execute(STORED, (org_id,)).fetchall()}
     changed = [key for key in {**wanted, **kept} if wanted[key] != kept.get(key, 0)]
     for start in range(0, len(changed), WRITE):
@@ -525,7 +550,9 @@ def refigure(connection: Connection, org_id: UUID, now: datetime) -> int:
             for wg, person, older, kind, name, key in changed[start : start + WRITE]
         ]
         connection.execute(FIGURES, {"org": org_id, "rows": Jsonb(rows), "now": now})
-    return len(changed)
+    whole = (None, ALL, ALL, OPEN, "")  # the total of a workgroup: which ones had a counted pull request before
+    before = [key[0] for key in kept if key[0] is not None and key[1:] == whole]
+    return len(changed) + persons.keep(connection, org_id, cells, now, before)
 
 
 # -------------------------------------------------------------------------------------------------------- the setting

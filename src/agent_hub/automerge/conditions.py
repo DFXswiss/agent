@@ -98,10 +98,11 @@ Every decision - Ready, the start of the light checks, what the task is told, th
 
 With the switch `hub_self_merge` (`agent_hub.automerge.selfmerge`) no head needs a class (`Conditions.self_merge`): the
 hub merges every finished pull request of an admin into an allowed base once every condition after `not_eligible` holds,
-as under a merge order; the class stays recorded information. Where the organization's setting of the repository and
-base names Review 1 (`agent_hub.automerge.mergerules`) Review 2 then follows the merge (`Conditions.review2_after`):
-Review 1 and the checks decide as long as no Review 2 of the head reported a defect, and a draft leaves draft only once
-its checks passed (`ready_wanted`), since nothing but them is left to wait for.
+as under a merge order; the class stays recorded information. Where an admin's release of the pull request or of its
+task, or the organization's setting of the repository and base, names Review 1 (`agent_hub.automerge.mergerules`)
+Review 2 then follows the merge (`Conditions.review2_after`): Review 1 and the checks decide as long as no Review 2 of
+the head reported a defect, and a draft leaves draft only once its checks passed (`ready_wanted`), since nothing but
+them is left to wait for.
 
 `dispatch_wanted` is the hub's decision to have the light checks of ADR-902 started for a head that has none: the
 first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
@@ -387,9 +388,10 @@ class Conditions:
     `agent_hub.automerge.selfmerge`): the head needs no class, every other condition holds. Never stored with the
     link's conditions; the hub sets it from the switch when it reads the link or the request."""
     review2_after: bool = False
-    """Review 2 follows the merge of this pull request by the setting of its repository and base: a missing one does not
-    hold it, one with a defect does (`review2_holds`, `selfmerge.review2_after`, ADR-1153 amendments of 2026-12-26 and
-    2026-12-27). Never stored with the link's conditions, as `self_merge`."""
+    """Review 2 follows the merge of this pull request by an admin's release of it or of its task, or by the setting of
+    its repository and base: a missing one does not hold it, one with a defect does (`review2_holds`,
+    `selfmerge.review2_after`, ADR-1153 amendments of 2026-12-26, 2026-12-27 and 2026-12-30). Never stored with the
+    link's conditions, as `self_merge`."""
 
 
 NOT_YET = ("missing", "waived")

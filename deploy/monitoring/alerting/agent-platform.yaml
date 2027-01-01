@@ -89,6 +89,21 @@
 # With 3 such prompts still waiting the hub gives no new work there while
 # another device can take it; one delivered late counts for this alert alone.
 #
+# agent-hub-start-undecided (critical, 0m). The start of a session was without
+# a decision of the hub for more than 10 seconds
+# (agent_hub_start_undecided_seconds of agent_hub.prom, the worst of the last 4
+# minutes; agent_hub.sessions.start_figures): a child on a device without its
+# access order (kind="order") or a main session the scheduler's worker has not
+# judged (kind="placement"). On 2026-12-31 children waited 14 to 24 minutes
+# behind other work of the hub without an alert.
+#
+# agent-hub-access-queue-still (warning, 0m). Access decisions were due for more
+# than 3 minutes while no drain closed one
+# (agent_hub_access_pending_still_seconds of agent_hub.prom;
+# agent_hub.models.pending_figures). No start waits for this queue; running
+# sessions change their subscription late. On 2026-12-31 it stood still for
+# about 20 minutes with 636 open rows.
+#
 # agent-hub-device-operations-waiting (warning, 5m). A device has operations the
 # hub accepted more than 2 minutes ago whose start it has not reported
 # (agent_hub_device_operations_waiting of agent_hub.prom, read by the hub from
@@ -177,17 +192,22 @@
 # agent-hub-coordinator-standstill (warning, 5m). A pull request the hub leads
 # stands still by a defect of the hub (agent_hub_coordinator_standstill of
 # agent_hub.prom above 0, by cause; ADR-1417): it waits without a named reason
-# (silent, after 2 minutes), or its review job (review_late) or its light checks
+# (silent, after 2 minutes), its review job (review_late) or its light checks
 # (light_late) have not started 15 minutes after nothing else was left to wait
-# for. The hub counts those times itself, so one such pull request is already an
-# error; the 5 minutes leave out one that the next passes of the coordinator,
-# one a minute, still repair. The rule reads the count of a cause, which stays
-# above 0 for those 5 minutes, not always for the same pull request. The hub's
-# log names each one once, when it begins: "coordinator task=... pull=... step=...
-# waits without a reason" for silent, "coordinator task=... pull=... review_late
-# cause=..." or "... light_late cause=..." for a late start. The attention list
-# of the task shows only the late starts, not silent. While the hub leads in no
-# workgroup the count is 0.
+# for, or the hub's decision of it, or of its whole task, failed three times in a
+# row (step_failed). The hub counts those times and failures itself, so one such
+# pull request is already an error; the 5 minutes leave out one that the next
+# passes of the coordinator, one a minute, still repair. The rule reads the count
+# of a cause, which stays above 0 for those 5 minutes, not always for the same
+# pull request. The hub's log names each one once, when it begins: "coordinator
+# task=... pull=... step=... waits without a reason" for silent, "coordinator
+# task=... pull=... review_late cause=..." or "... light_late cause=..." for a
+# late start. For step_failed it names every failure with the error:
+# "coordinator task=... pull=... failed", or for a whole task "coordinator.sweep
+# task=... failed" (also coordinator.step). The attention list of the task shows
+# only the late starts, not silent or step_failed. While the hub leads in no
+# workgroup the counts are 0 but that of step_failed, which covers every task in
+# the mode coordinator.
 #
 # agent-hub-mirror-projector-late (warning, 2m). The oldest stored GitHub
 # delivery the mirror has not projected is older than 30 seconds
@@ -1105,14 +1125,17 @@ groups:
           description: >-
             The count agent_hub_coordinator_standstill of this cause stays above 0
             for 5 minutes (ADR-1417), not always for the same pull request: one the
-            hub leads waits without a named reason (silent), or its review job
+            hub leads waits without a named reason (silent), its review job
             (review_late) or its light checks (light_late) have not started 15
-            minutes after nothing else was left to wait for. The hub's log names
-            the pull request: "coordinator task=... pull=... step=... waits without
-            a reason" for silent, "coordinator task=... pull=... review_late
-            cause=..." or "... light_late cause=..." for a late start. The
-            attention list of the task shows only the late starts; runbook
-            hub-operation.md section 6.
+            minutes after nothing else was left to wait for, or the hub's decision
+            of it or of its whole task failed three times in a row (step_failed).
+            The hub's log names the pull request: "coordinator task=... pull=...
+            step=... waits without a reason" for silent, "coordinator task=...
+            pull=... review_late cause=..." or "... light_late cause=..." for a
+            late start, "coordinator task=... pull=... failed" or, for a whole
+            task, "coordinator.sweep task=... failed" (also coordinator.step) with
+            the error for step_failed. The attention list of the task shows only
+            the late starts; runbook hub-operation.md section 6.
         data:
           - refId: A
             relativeTimeRange: { from: 300, to: 0 }
@@ -3284,6 +3307,114 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [10] }
+                  operator: { type: and }
+                  query: { params: [C] }
+
+      - uid: agent-hub-start-undecided
+        title: The start of a session waits for a decision of the hub
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: The start of a session was without a decision for more than 10 seconds
+          description: >-
+            agent_hub_start_undecided_seconds is above 10 (the worst of the
+            last 4 minutes). kind="order": a child on a device has no access
+            order yet; the hub's log lines first_start.recovered,
+            first_start.held and first_start.failed name the session and the
+            path that lost it. kind="placement": the scheduler's worker has not
+            judged a new main session yet; the log lines reschedule.held and
+            reschedule.failed name what stopped it.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, kind) (agent_hub_start_undecided_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [10] }
+                  operator: { type: and }
+                  query: { params: [C] }
+
+      - uid: agent-hub-access-queue-still
+        title: The queue of the access decisions stands still
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: Access decisions have been due for more than 3 minutes while the hub closed none
+          description: >-
+            agent_hub_access_pending_still_seconds is above 180: rows of
+            hub.access_pending are due (agent_hub_access_pending_due) and no
+            drain has closed one since. Running sessions keep the subscription
+            they have, and no start waits for it. The hub's log line
+            access.pending_drained names, per drain, the rows, the rows left
+            behind a held lock and the longest decision with its waits for
+            locks; without that line no drain ends.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_hub_access_pending_still_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [180] }
                   operator: { type: and }
                   query: { params: [C] }
 

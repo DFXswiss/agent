@@ -300,10 +300,13 @@ def test_the_filters_of_the_hub(desk: Desk, seed: Seed) -> None:
         ({"state": "red", "next": "author"}, [3]),
         ({"state": "red", "repo": "example-org/app"}, [3]),
         ({"state": "review", "next": "author"}, [4, 7]),
-        ({"next": "ci", "person": "none"}, [5]),
     ):
         found = read(desk, status=200, **several)
         assert (numbers(found), found["total"], found["uncounted"]) == (expected, None, 1), several
+    # a bar has a figure for each of them (`agent_hub.pulls.persons`); a page from before it has none
+    for form, total in ((every.FORM, 1), (every.FORM_WG, None)):
+        found = read(desk, next="ci", person="none", form=form)
+        assert (numbers(found), found["total"], found["uncounted"]) == ([5], total, 1), form
     # the age is the page's age filter at the top while `pulls_age_filter` is on (the test hub's state)
     assert numbers(read(desk, age="24h")) == [2, 3, 5]
     assert numbers(read(desk, age="3d")) == [3, 5]
@@ -423,7 +426,9 @@ def test_a_client_from_before_is_refused_what_its_words_cannot_answer_and_nothin
     )
     for asked in (*combined, *unknown):
         assert former(desk, status=409, **asked) == {"error": "client_outdated"}, asked
-        assert (read(desk, status=200, **asked)["total"] is None) == (asked in combined), asked
+        known = read(desk, status=200, form=every.FORM_WG, **asked)
+        assert (known["total"] is None) == (asked in combined), asked
+        read(desk, status=200, **asked)
     former(desk)
     assert any("core_pull_shown" in text for text in texts)
     assert [text for text in texts if "count(" in text.lower()] == []

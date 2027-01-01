@@ -158,9 +158,8 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   Where the device can never hold the VM, or its runner reports only the room of a runner before DISK-MEASURED.md, that is the whole disk of the clone: the disk of the size, at least the clone base.
   There it advises fewer cores when the size needs more than 16 GiB and more than the clone base, and for a size the device can never hold it names the most the device gives one VM.
   A refusal without a judgement of its own (`later.GRACE`) takes the figures the device reported last.
-  A waiting start of the kind `work` ends once the task of its session is closed.
-  Until then it is kept while its session is working, idle, being prompted or resuming (`starts.LIVE`).
-  In any other state that is no end of the session, such as suspended or `vm_assigning`, it is kept only while a `test.run` of the session runs on the asking device, and ends otherwise (`starts._live`).
+  A waiting start of the kind `work` ends once its session stops, stopped or failed or its task is closed (`starts.over`).
+  No other state of the session ends or refuses it: a device asks only for a session it runs, and the hub may learn much later that the session started, resumed or was suspended.
   After a `busy` answer to the session's release the hub asks no new release for 60 s (`starts.BUSY_HOLD`).
   Where only the disk of the device's ready agent pool VMs lets the start fit and no device with headroom takes it, the hub grants it with the order to give that disk back (`grant_yield`); the runner claims only unassigned pool VMs, inside its admission lock together with the work VM's row.
   A device whose disk holds not even the smallest work VM is strained for a new session, so a new session goes to a device with work storage while there is one (`STRAIN_DISK`).
@@ -1471,6 +1470,7 @@ machine-id at first boot (cloud-init new instance-id).
   When that start fails and no call waits for it, or the session does not get the answer of the call that did, the next call within 120 s hears why, once, before the VM is started anew.
   Both kept failures outlast a restart of the runner in `runner.workvm_unheard` (migration `20261231221100_workvm_unheard`), with the time of the failure, so the 120 s go on over the restart.
   A failure leaves the table before it is told, so a restart does not tell it again, and what drops it in memory drops it there as well: a VM whose volume opened or that started again since is not refused (`manager.UnheardStore`).
+  The first read after a restart removes those of a VM that is `deleted`, because its row stays and the cascade does not reach them.
   When the store does not answer within 0.5 s, the call goes on without it, the log says `unheard_store_failed`, and the next change or call tries again.
   `workvm.request` waits for a stopped VM to its end, on every device, and opens the task volume before it answers; one that does not open ends the request with the message of section 12.2d, and the VM stays with its files.
   `workvm_output` and `workvm_kill` of a job whose VM ended there answer `not_found` and say that its end is not known.

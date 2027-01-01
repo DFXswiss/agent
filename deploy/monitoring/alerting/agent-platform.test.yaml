@@ -711,6 +711,49 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host, device: late-device }
 
+  # A start without a decision: the hub names the worst of 4 minutes itself, so the rule has no `for`; a start that is
+  # repaired within its first seconds does not fire.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_start_undecided_seconds{server="hub-host", kind="order"}'
+        values: '840x40'
+      - series: 'agent_hub_start_undecided_seconds{server="hub-host", kind="placement"}'
+        values: '6x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-start-undecided
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: hub-host, kind: order }
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_start_undecided_seconds{server="hub-host", kind="order"}'
+        values: '6x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-start-undecided
+        exp_alerts: []
+
+  # The queue of the access decisions: the hub counts how long nothing was closed; a busy queue that moves does not fire.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_access_pending_still_seconds{server="hub-host"}'
+        values: '240x40'
+      - series: 'agent_hub_access_pending_still_seconds{server="busy-hub"}'
+        values: '60x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-access-queue-still
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_access_pending_still_seconds{server="busy-hub"}'
+        values: '60x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-access-queue-still
+        exp_alerts: []
+
   # The backlog of a device: operations over 2 minutes without a reported start fire once they last 5 minutes; a backlog
   # that ends before does not.
   - interval: 15s
@@ -858,6 +901,28 @@ tests:
         alertname: agent-hub-coordinator-standstill
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: stuck-hub, cause: silent }
+
+  # The hub's decision keeps failing (ADR-1417): failing-hub fires at minute 5 with the cause step_failed and is silent
+  # again after its recovery at minute 8; a hub that recovers within 3 minutes and a healthy one never fire.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_coordinator_standstill{server="failing-hub", cause="step_failed"}'
+        values: '1x32 0x20'
+      - series: 'agent_hub_coordinator_standstill{server="recovered-hub", cause="step_failed"}'
+        values: '1x12 0x40'
+      - series: 'agent_hub_coordinator_standstill{server="healthy-hub", cause="step_failed"}'
+        values: '0x52'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: agent-hub-coordinator-standstill
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-hub-coordinator-standstill
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: failing-hub, cause: step_failed }
+      - eval_time: 10m
+        alertname: agent-hub-coordinator-standstill
+        exp_alerts: []
 
   # The webhook mirror's projector (ADR-4716): late-hub's lag is above 30 s from minute 5 on, so the rule fires at
   # minute 7; prompt-hub stays at 30 s; rebuilding-hub's lag is that of a replay and never fires.

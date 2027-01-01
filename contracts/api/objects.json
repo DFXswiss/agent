@@ -12286,6 +12286,159 @@
       ],
       "additionalProperties": false
     },
+    "merge_release_pull": {
+      "type": "object",
+      "description": "ADR-1153, amendment of 2026-12-30: whether one pull request of a core repository merges after a clean Review 1, with Review 2 following the merge, and by whose word.",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "base": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "merge_after": {
+          "description": "review1 while an admin released it, else inherit: the next level decides",
+          "enum": [
+            "review1",
+            "inherit"
+          ]
+        },
+        "set_by": {
+          "description": "the admin of the newest change, null while nobody set it",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "set_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "task": {
+          "description": "the release of a task of the pull request that holds in the place of its own, null without one",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "task_id": {
+                  "description": "null for a reader who does not read the task's workgroup",
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "set_by": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "set_at": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "task_id",
+                "set_by",
+                "set_at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "level": {
+          "description": "by whose word Review 2 follows the merge now, the first that says so: the release of the pull request, that of its task, the organization's setting; null while the hub waits for both reviews",
+          "enum": [
+            "pull",
+            "task",
+            "org",
+            null
+          ]
+        },
+        "releasable": {
+          "description": "whether the pull request takes a release: never a release pull request or one into staging or main",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "base",
+        "merge_after",
+        "set_by",
+        "set_at",
+        "task",
+        "level",
+        "releasable"
+      ],
+      "additionalProperties": false
+    },
+    "merge_release_task": {
+      "type": "object",
+      "description": "ADR-1153, amendment of 2026-12-30: whether an admin released the task, so that every pull request the task wrote to merges after a clean Review 1 and Review 2 follows the merge.",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "merge_after": {
+          "description": "review1 while an admin released it, else inherit: the next level decides",
+          "enum": [
+            "review1",
+            "inherit"
+          ]
+        },
+        "set_by": {
+          "description": "the admin of the newest change, null while nobody set it",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "set_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "task_id",
+        "merge_after",
+        "set_by",
+        "set_at"
+      ],
+      "additionalProperties": false
+    },
     "merge_grant": {
       "type": "object",
       "description": "ADR-1660: a merge grant of a workgroup - person_id may request merges of pull requests of repo into exactly base until until (null: no end); release is true exactly for a release base (staging, main); set and revoked by an active admin or a live merge manager of the organization (owner decisions of 2026-12-18 and 2026-12-29), never by a session; a revoked grant stays (revoked_by, revoked_at), and it stays valid when its setter stops being a manager",
