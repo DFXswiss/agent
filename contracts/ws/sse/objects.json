@@ -714,6 +714,9 @@
           "$ref": "#/$defs/frame_org"
         },
         {
+          "$ref": "#/$defs/frame_merge_constraints"
+        },
+        {
           "$ref": "#/$defs/frame_platform_alerts"
         },
         {
@@ -919,6 +922,40 @@
         },
         "data": {
           "$ref": "#/$defs/data_repo_overview"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "data_merge_constraints": {
+      "type": "object",
+      "description": "the state of the merge constraints the hub keeps of the workgroup changed (ADR-1316 D-7: a settings event taken, a publication that set or disputed them): the client reads GET /v1/workgroups/{wg}/merge-constraints again",
+      "properties": {
+        "org_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "org_id",
+        "wg_id"
+      ],
+      "additionalProperties": false
+    },
+    "frame_merge_constraints": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "merge_constraints"
+        },
+        "data": {
+          "$ref": "#/$defs/data_merge_constraints"
         }
       },
       "required": [

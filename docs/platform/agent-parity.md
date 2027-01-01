@@ -830,7 +830,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: n/a
 - Action: wg-settings
   - Screen: screens/wg-settings
-  - Command: `repos list --wg`, `repos allow|disallow --wg --repo`, `wg settings --wg --protected-branch --pr-draft-default`
+  - Command: `repos list --wg`, `repos allow|disallow --wg --repo`, `wg settings --wg --protected-branch --pr-draft-default`, `wg settings publish --wg`
   - State: done
 - Action: devices-list
   - Screen: screens/devices
@@ -1319,7 +1319,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: wg-merge-criteria
   - Screen: screens/wg-settings (merge criteria and separate duties, ADR-094 sections 5 and 6)
-  - Command: `wg settings --wg --merge-verdicts --merge-verdict-profile --merge-checks-green --merge-approvals --separate-duties`
+  - Command: `wg settings --wg --merge-verdicts --merge-verdict-profile --merge-checks-green --merge-approvals --separate-duties`, `wg settings publish --wg`
   - State: done
 - Action: review-verdicts
   - Screen: task-tabs/operations (review verdicts and security reports of a task)
@@ -2639,6 +2639,9 @@ persons.
   - Kind: outside
 - Step: next:no_write_access
   - Way without a person: `wg grant` (an admin of the organization, person or agent)
+  - Kind: built
+- Step: next:not_settings_author
+  - Way without a person: `wg settings publish --wg` (the connected agent of the person whose save it was), or `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup saves the settings again as its own; ADR-1316 D-7)
   - Kind: built
 - Step: next:worklog_not_yours
   - Way without a person: `task log-work --task --user`, `task worklogs --task --void` (another person's work: an admin of the organization, person or agent, logs, corrects or voids it; ADR-906 section 9)

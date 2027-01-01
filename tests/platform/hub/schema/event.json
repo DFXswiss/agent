@@ -45,6 +45,9 @@
     "(task_id, scope_id, received_at DESC, scope_seq DESC) WHERE (kind = ANY (ARRAY['task.meta'::text, 'task.fields'::text]))"
   ],
   "writer": ["SELECT", "INSERT"],
+  "triggers": [
+    ["event_merge_constraints_state", "O", ["row", "insert"], "wg_merge_constraints_state_event"]
+  ],
   "append_only": true,
   "append_only_sample": {
     "scope_id": {"uuid": "new"},
@@ -78,6 +81,10 @@
       "the topics of an organization by their ID (ADR-1191, #2893, migration 20261226201844_event_topics)",
       "the CI runs of a task, newest first (ADR-691, LISTS-CI-RUNS, migration 20261227055624_event_ci_runs)",
       "the history of a task by time (LISTS-HUB-PARTS, migration 20261227094623_task_history_indexes)"
+    ],
+    "triggers": [
+      "a settings event of a workgroup moves the stored state of its merge constraints (KONZEPT E-101, migration",
+      "20261231214800_merge_constraints_state)"
     ]
   }
 }

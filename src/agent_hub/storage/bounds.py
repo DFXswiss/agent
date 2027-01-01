@@ -1136,6 +1136,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one per workgroup: the merge constraints of its newest settings event (ADR-1316 D-7)",
         ),
+        "wg_merge_constraints_state": (
+            "latest",
+            "one per workgroup: what its kept merge constraints are worth now (KONZEPT E-101,"
+            " 20261231214800_merge_constraints_state)",
+        ),
         "merge_manager": (
             "entity",
             "the merge managers an admin appointed for an organization, at most 100 live (ADR-1660, 2026-12-18)",

@@ -63,7 +63,7 @@ def test_two_hubs_share_events_frames_and_hints(scene: Scene, hub: HubHarness, l
         socket = other.device(device)
         assert socket.hint()["type"] == HELLO_TYPE
         # an event stored anywhere reaches both hubs through hub_events
-        response = scene.post(scene.writer, scene.wg_event(scene.writer))
+        response = scene.post(scene.writer, scene.wg_event(scene.writer, "rules.workgroup"))
         seq = response.json()["results"][0]["scope_seq"]
         assert here.frame().data["scope_seq"] == seq  # type: ignore[union-attr]
         assert there.frame().data["scope_seq"] == seq  # type: ignore[union-attr]

@@ -128,7 +128,9 @@ from agent_hub.automerge import (
 from agent_hub.coordinator import noted
 from agent_hub.jobs import wake
 from agent_hub.merging import policy as merging_policy
+from agent_hub.merging import resume
 from agent_hub.merging.requests import EXECUTE_JOB, HEAD_MOVED
+from agent_hub.notifications import constraints as constraints_alarm
 
 LOG = logging.getLogger("agent_hub.automerge")
 Connection = psycopg.Connection[Any]
@@ -1484,7 +1486,12 @@ def _decide_unlinked(transaction: Opener, pool: Any, now: datetime, pulls: Colle
 
 
 def sweep(context: Any) -> int:
-    """The job `automerge.hub_decide` (`agent_hub.automerge.jobs`)."""
+    """The job `automerge.hub_decide` (`agent_hub.automerge.jobs`): the merge constraints of the workgroups first - the
+    admins of those that stay without current ones learn of it (`notifications.constraints.overdue`), whether or not a
+    merge waits, and the ordered merges refused for it alone are taken up again once they are current
+    (`merging.resume.take_up`) -, then the finished pull requests."""
+    constraints_alarm.overdue(context.pool, context.clock())
+    resume.take_up(context.pool, context.clock)
     handed = decide_finished(context.pool, context.clock)
     _name_left(context.pool, context.clock)
     return handed
