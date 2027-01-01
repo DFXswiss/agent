@@ -40,6 +40,7 @@ from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.events.explained import searches
 from tests.platform.hub.invites.support import expires_in, package_of
 from tests.platform.hub.merging.support import hosted_client, local_client, session_client
+from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.orgs.test_admit import Anchors
 from tests.platform.hub.orgs.test_admit import _admit as add_admit
 from tests.platform.hub.orgs.test_admit import _wraps as admit_wraps
