@@ -46,9 +46,10 @@
             "working",
             "waiting",
             "done",
-            "failed"
+            "failed",
+            "unknown"
           ],
-          "description": "the one state word of the glance, derived by the hub: done for a closed task, failed for a failed one, working while its agent works or starts, waiting for every other open task (a question, an approval, a result to read, a place to run)"
+          "description": "the one state word of the glance, derived by the hub: done for a closed task, failed for a failed one, unknown while the computer of its agent is silent (ADR-1517 section 10), working while its agent works or starts, waiting for every other open task (a question, an approval, a result to read, a place to run)"
         },
         "state_since": {
           "$ref": "../common.json#/$defs/time",
@@ -564,7 +565,11 @@
           "description": "GitHub's merge state for the current head and base; unknown while GitHub never computed one or computes a new one (mergeable_current false)"
         },
         "merge_ready": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "the stored merge_ready while the hub's merge decision of this head holds nothing (contracts/changes/PULL-MERGE-HOLD.md)"
+        },
+        "merge_hold": {
+          "$ref": "../common.json#/$defs/merge_hold"
         },
         "read_at": {
           "$ref": "../common.json#/$defs/time",

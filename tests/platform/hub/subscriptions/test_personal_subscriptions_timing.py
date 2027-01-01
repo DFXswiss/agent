@@ -120,6 +120,13 @@ def _reads(studio: Studio, routes: Routes, kind: str, record_id: str) -> None:
     routes.tries(
         f"GET /v1/subscriptions/{{id}}/limits ({program})", lambda: status(admin.browser.get(f"{path}/limits"), 200)
     )
+    turned = f"{path}/limits?sort=oldest"
+    cursor = admin.browser.get(turned).json()["next_cursor"]
+    for page in (turned, f"{turned}&cursor={cursor}"):
+        routes.tries(
+            f"GET /v1/subscriptions/{{id}}/limits ({program}, the oldest first)",
+            lambda p=page: status(admin.browser.get(p), 200),
+        )
     listed = f"/v1/device/subscriptions?owner_id={admin.id}&kind={kind}"
     assert len(client.get(listed).json()["subscriptions"]) == MAX_SUBSCRIPTIONS
     routes.tries(f"GET /v1/device/subscriptions ({program})", lambda: status(client.get(listed), 200))

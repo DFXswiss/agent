@@ -8,14 +8,7 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { autoFixOn } from '../../core/work/features';
 import { loadLinks } from '../../core/pulls/links';
 import { watchList } from '../../core/pulls/queries';
-import {
-  type LinkList as LinkListState,
-  linkList,
-  listKey,
-  obligationsKey,
-  type PullLink,
-  storedTotal,
-} from '../../core/pulls/state';
+import { type LinkList as LinkListState, linkList, listKey, type PullLink, storedTotal } from '../../core/pulls/state';
 import type { StoreState } from '../../core/store/store';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
@@ -57,14 +50,13 @@ export interface Links {
 }
 
 /**
- * The links of `wg` (of one task with `task`; with `obligations` the workgroup's links whose merge obligation is open,
- * ADR-1153), the first page loaded when the list is shown (module comment). With `read` false (the workgroup is being
- * unlocked: no key of its current epoch, ADR-058 section 2) nothing is read, since no body could be opened; the first
- * page is read once `read` turns true.
+ * The links of `wg` (of one task with `task`), the first page loaded when the list is shown (module comment). With
+ * `read` false (the workgroup is being unlocked: no key of its current epoch, ADR-058 section 2) nothing is read, since
+ * no body could be opened; the first page is read once `read` turns true.
  */
-export function useLinks(org: string, wg: string, task: string | null, read = true, obligations = false): Links {
+export function useLinks(org: string, wg: string, task: string | null, read = true): Links {
   const { app } = useAppEnv();
-  const key = obligations ? obligationsKey(wg) : listKey(wg, task);
+  const key = listKey(wg, task);
   const list = useStore((state) => linkList(state.pulls, key), app.store);
   const select = useMemo(() => selectLinks(key), [key]);
   const items = useStore(select, app.store);
@@ -72,12 +64,12 @@ export function useLinks(org: string, wg: string, task: string | null, read = tr
   // read anew when the hub switches the feature on
   const fixOn = useStore(autoFixOn, app.store);
   const more = useCallback(
-    () => void loadLinks(app.tasks, org, wg, task, true, { autoFix: true, obligations }),
-    [app, org, wg, task, obligations],
+    () => void loadLinks(app.tasks, org, wg, task, true, { autoFix: true }),
+    [app, org, wg, task],
   );
   const reload = useCallback(
-    () => void loadLinks(app.tasks, org, wg, task, false, { autoFix: true, obligations }),
-    [app, org, wg, task, obligations],
+    () => void loadLinks(app.tasks, org, wg, task, false, { autoFix: true }),
+    [app, org, wg, task],
   );
   useEffect(() => {
     if (read) reload();
@@ -85,9 +77,9 @@ export function useLinks(org: string, wg: string, task: string | null, read = tr
   // the live channel brings an end without the link's stored state: the list is read again for it
   useEffect(() => {
     if (!read) return undefined;
-    const options = { autoFix: true, obligations, again: true };
+    const options = { autoFix: true, again: true };
     return watchList(app.store, key, key, () => loadLinks(app.tasks, org, wg, task, false, options));
-  }, [app, org, wg, task, read, obligations, key]);
+  }, [app, org, wg, task, read, key]);
   return { list, items, more, reload };
 }
 

@@ -373,11 +373,11 @@ LINEAR = (
 """Since when the base only moved by pushes that were not forced (`agent_hub.pulls.handoff.LINEAR`), and whether the
 reader keeps another head than the newest delivered push left; no row for a branch that is not listed."""
 LIFECYCLE = (
-    f"SELECT f.facts -> '{checks.LIFECYCLE_OPEN}'"
+    f"SELECT f.facts -> '{checks.LIFECYCLE_OPEN}', f.built_at, f.source_read_at"
     " FROM hub.core_pull_facts f WHERE f.repo_id = %s AND f.number = %s AND f.head_sha = %s"
 )
-"""What the trusted lifecycle still waits for and which workflows ran, by the kept facts of exactly the head (`_ran`):
-the primary key of `hub.core_pull_facts`."""
+"""What the trusted lifecycle still waits for and which workflows ran, by the kept facts of exactly the head (`_ran`),
+and the two times that name their build (`_kept_runs`): the primary key of `hub.core_pull_facts`."""
 WORKFLOWS = ".github/workflows/"
 """Where a missing workflow, unlike a missing check, begins (`_ran`)."""
 _RAN = "SELECT 1 FROM hub.core_pull_intent_run WHERE org_id = %s AND key = %s LIMIT 1"
@@ -797,14 +797,23 @@ def _restarted(connection: Any, write: Write, since: datetime, now: datetime, *,
     return DEFERRED if found is None else replace(write, begun=runs.begun(found, write.workflows, since))
 
 
-def _ran(connection: Any, write: Write, repo_id: UUID) -> tuple[str, ...]:
-    """The files of the workflows that have a run of the head by the kept facts of exactly it, whatever their age and
-    required or not (`checks.LIFECYCLE_OPEN`, `ran`): a marked start of the workflows still missing leaves them out, so
-    none runs twice. Only a run the facts name counts: a workflow a label required after the facts were built, and one
-    GitHub only skipped, are started. Facts built before `ran` existed still name a running one (`running`). None while
-    the facts name no missing workflow: then the start sends every one."""
-    row = connection.execute(LIFECYCLE, (repo_id, write.number, write.head_sha)).fetchone()
-    still_open = None if row is None else row[0]
+def _kept_runs(connection: Any, row: Sequence[Any]) -> tuple[Any, ...] | None:
+    """The kept facts a marked start chooses its workflows by (`LIFECYCLE`), with the times of their build; None for any
+    other intent and without facts of exactly the head."""
+    if dict(row[6]).get(RECORDS) != "true":
+        return None
+    found = connection.execute(LIFECYCLE, (row[1], row[2], row[3])).fetchone()
+    return None if found is None else tuple(found)
+
+
+def _ran(kept: Sequence[Any] | None) -> tuple[str, ...]:
+    """The files of the workflows that have a run of the head by the kept facts of exactly it (`_kept_runs`), whatever
+    their age and required or not (`checks.LIFECYCLE_OPEN`, `ran`): a marked start of the workflows still missing leaves
+    them out, so none runs twice. Only a run the facts name counts: a workflow a label required after the facts were
+    built, and one GitHub only skipped, are started. Facts built before `ran` existed still name a running one
+    (`running`). None while the facts name no missing workflow: then the start, judged on the same facts (`_chosen`),
+    sends every one."""
+    still_open = None if kept is None else kept[0]
     if not isinstance(still_open, Mapping) or still_open.get("read") is not True:
         return ()
     if not any(str(name).startswith(WORKFLOWS) for name in still_open.get("missing") or ()):
@@ -813,17 +822,25 @@ def _ran(connection: Any, write: Write, repo_id: UUID) -> tuple[str, ...]:
     return tuple(path.rsplit("/", 1)[-1] for path in sorted(began))
 
 
+def _chosen(connection: Any, write: Write, row: Sequence[Any], judged: Sequence[Any] | None) -> Write | str:
+    """A marked start without the workflows that ran already (`_ran`); the second start after a time limit runs all of
+    them again. `judged` are the kept facts from before the check that allowed the start (`_kept_runs`). `DEFERRED` when
+    they changed since: a build may have found the run of the workflow the check saw missing, and facts that name none
+    missing would send every one again. The next pass judges and chooses anew."""
+    if restarts(write.kind, write.detail):
+        return write
+    kept = _kept_runs(connection, row)
+    return replace(write, begun=_ran(kept)) if kept == judged else DEFERRED
+
+
 def _filled(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirror: bool) -> Write | str:
     """The write with everything its request names, from kept data only (module docstring, step 1); `DEFERRED` while
     something is missing or not current, `HELD` with a reason while the hub knows no light workflow. A marked start is
-    `prflow.dispatch`'s, which names its workflows itself, but those that ran already (`_ran`); the second start after a
-    time limit runs all of them again. A write that names runs or starts workflows after an attempt
-    that may have arrived (`TRIED`) waits until the mirror knows what that attempt did (`runs.closed`)."""
+    `prflow.dispatch`'s, which names its workflows itself, and never comes here (`_chosen`). A write that names runs or
+    starts workflows after an attempt that may have arrived (`TRIED`) waits until the mirror knows what that attempt did
+    (`runs.closed`)."""
     if write.kind == "status":
         return write
-    if write.detail.get(RECORDS) == "true":
-        again = restarts(write.kind, write.detail)
-        return write if again else replace(write, begun=_ran(connection, write, repo_id))
     if write.kind in LIGHT_KINDS:
         write = replace(write, workflows=_light_files(connection, write, repo_id))
         if not write.workflows:
@@ -906,6 +923,7 @@ def _revalidated(
     left = _left(row, view, now)
     if left is not None:
         return left
+    judged = _kept_runs(connection, row)  # before the check, so a change during it shows in `_chosen`
     allowed = _allowed(connection, pull, row, assessor)
     if allowed and kind == "ci_rerun":
         ordered = _ordered(connection, cast(UUID, repo_id), int(number), str(head_sha))
@@ -924,7 +942,11 @@ def _revalidated(
         org=pull.org_id,
         base=view.base,
     )
-    return _filled(connection, write, cast(UUID, repo_id), now, mirror=mirror)
+    return (
+        _chosen(connection, write, row, judged)
+        if write.detail.get(RECORDS) == "true"
+        else _filled(connection, write, cast(UUID, repo_id), now, mirror=mirror)
+    )
 
 
 def _claim(

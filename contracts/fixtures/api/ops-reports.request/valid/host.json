@@ -1,0 +1,9 @@
+{
+  "kind": "host",
+  "at": "2026-12-31T11:00:00.000Z",
+  "cpu_ratio": 0.25,
+  "mem_used_bytes": 2147483648,
+  "mem_total_bytes": 8589934592,
+  "disk_used_bytes": 21474836480,
+  "disk_total_bytes": 107374182400
+}

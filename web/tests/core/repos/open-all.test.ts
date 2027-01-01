@@ -3,6 +3,7 @@
 // blockers, task, person, who acts next, the total and the next page), every malformed answer refused, and the pages a
 // "Load more" or "Load all" asked for read one after the other.
 import { describe, expect, it } from 'vitest';
+import heldFixture from '../../../../contracts/fixtures/api/pulls-open-all.response/valid/merge-hold.json';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { loadOpenAll, NEXT, openAllQuery, readOpenAll, STATES } from '../../../src/core/repos/openAll';
 import { loadOpenCounts, loadOpenList } from '../../../src/core/repos/openCounts';
@@ -114,6 +115,7 @@ describe('the answer of the hub', () => {
       taskHidden: false,
       personId: ROW.person_id,
       next: 'person',
+      mergeHold: null,
       work: ROW.work,
     });
     expect(page.pulls[1]!.task).toBeNull();
@@ -124,6 +126,17 @@ describe('the answer of the hub', () => {
     // a preview asks for its rows only
     await loadOpenAll(t.context, t.org, { kind: 'release' }, null, 10);
     expect(targets[2]).toBe(`/v1/orgs/${t.org}/pulls/open-all?kind=release&limit=10&form=2`);
+  });
+
+  it('reads the condition that holds a waiting one', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, () => heldFixture);
+    const [held] = (await loadOpenAll(t.context, t.org, { kind: 'feature' }, null)).pulls;
+    expect(held).toMatchObject({
+      state: 'waiting',
+      next: 'hub',
+      mergeHold: { kind: 'review1_blockers', found: { code: 'blockers', values: { count: '2' } } },
+    });
   });
 
   it('takes every state and actor of the hub, and no total where the hub keeps no figure', async () => {
@@ -181,6 +194,7 @@ describe('the answer of the hub', () => {
       { total: 1, uncounted: 0, pulls: [{ ...ROW, draft: null }], more: false, next: null },
       { total: 1, uncounted: 0, pulls: [{ ...ROW, release: null }], more: false, next: null },
       { total: 1, uncounted: 0, pulls: [{ ...ROW, changed_at: null }], more: false, next: null },
+      { total: 1, uncounted: 0, pulls: [{ ...ROW, merge_hold: 'all_checks' }], more: false, next: null },
       ...[
         undefined,
         { ...ROW.work, kind: 'fine' },

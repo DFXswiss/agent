@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-pull-rules-release-post.request.json",
+  "title": "POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release request",
+  "description": "Body of POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release (03-api.md section 4.5, contracts/changes/ADR-4767.md): an admin of the repository on GitHub releases exactly this pull request, which changes rules documents alone, at the head head_sha. The person is the signed-in user, never a name of the request; an agent acting as a session is refused mode_needs_instruction. Refused with 409 conflict and a reason: pull_unknown, not_open, stale_head, account_unknown, account_unconfirmed, right_unread, right_missing, facts_missing, rules_mixed or rules_unchanged.",
+  "type": "object",
+  "properties": {
+    "head_sha": {
+      "$ref": "../common.json#/$defs/git_sha"
+    }
+  },
+  "required": [
+    "head_sha"
+  ],
+  "additionalProperties": false
+}

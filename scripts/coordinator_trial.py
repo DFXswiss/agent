@@ -12,9 +12,9 @@ target or list of test runs starts it.
 once, and one seed gives the same plans and durations. `--shards N` splits the tasks over N processes, each with a hub
 and a database of its own: that shows more pull requests in less time, not the load of all of them on one hub.
 `--without` lets the sessions lead themselves (`tests/platform/trial/selfled.py`), for the comparison only. `--beside`
-says that other trials run on the same machine: the times are shown and not judged.
+says that other trials run on the same machine: the times are shown and not judged, as those of shards never are.
 
-The result is one JSON file and a short table.
+The result is one JSON file and a table, with `--report` also a text of at most `REPORT_BYTES`.
 """
 
 from __future__ import annotations
@@ -39,8 +39,16 @@ from tests.platform.trial.driver import Driver  # noqa: E402
 from tests.platform.trial.github import OUTSIDE, GitHub, base_tree  # noqa: E402
 from tests.platform.trial.process import HubProcess  # noqa: E402
 
+OBSERVED = 25 * 60.0
+"""The virtual seconds a trial goes on after its last pull request ended, so that a write the hub does once more is
+still judged: many passes of the jobs that write to GitHub (at most 60 s apart), one of the slowest job that looks at
+pull requests (`prflow.parity`, 900 s), and a delivery that comes late (at most 20 minutes,
+`disturbances.LATE_WEBHOOK`)."""
 HISTORIES = 6
 """How many histories of pull requests the table shows: first those that broke a limit."""
+REPORT_BYTES, REPORT_BYTES_ALL, FEW = 1_900, 3_800, 10
+"""The most bytes of the short report of a trial with at most `FEW` effects to show, and of one with more (`report`): so
+the reports of all trials of the set `proof` fit into the last 60 KiB of its output."""
 
 
 def author(tree: dict[str, str]) -> str:
@@ -67,19 +75,23 @@ def trial(options: argparse.Namespace) -> tuple[dict[str, Any], list[Work]]:
         disturbances.begin(options.profile, crew)
         process.start_jobs()
         driver.every(crew.times.sample, "sample", crew.sample, crew.times.sample)
-        limit = ready + options.minutes * 60
+        limit: float = ready + options.minutes * 60
 
-        def done() -> bool:
-            if time.perf_counter() > limit:
-                return True
+        def cut() -> bool:
+            return time.perf_counter() > limit
+
+        def ended() -> bool:
             return all(work.ended is not None for work in crew.planned)
 
-        driver.run(options.hours * 3600, done)
+        driver.run(options.hours * 3600, lambda: cut() or ended())
+        unobserved = driver.observe(OBSERVED, cut) if ended() else OBSERVED
         real = time.perf_counter() - ready
         disturbances.end(crew)
         found = figures.result(driver, process, crew)
-        found["cut_by_real_time"] = time.perf_counter() > limit
+        found["unobserved_minutes"] = round(unobserved / 60, 1)
+        found["cut_by_real_time"] = cut()
         broken = invariants.broken(found, crew.planned, crew.repo, beside=options.beside)
+        criteria = invariants.criteria(found, crew.planned, crew.repo, beside=options.beside)
         if options.without:
             found["simplified"] += list(selfled.ASSUMED)
         found |= {
@@ -96,6 +108,8 @@ def trial(options: argparse.Namespace) -> tuple[dict[str, Any], list[Work]]:
             "real_seconds_per_pull": round(real / max(1, len(crew.planned)), 2),
             "verdict": "fail" if broken else "pass",
             "broken": broken,
+            "criteria": [str(one) for one in criteria],
+            "first_cause": invariants.first_cause(found, crew.planned, broken),
             "histories": {work.name: work.history for work in crew.planned},
             "open_states": _open(crew, process),
         }
@@ -122,15 +136,21 @@ def _open(crew: Crew, process: HubProcess) -> dict[str, Any]:
     return found
 
 
+def split(options: argparse.Namespace) -> list[argparse.Namespace]:
+    """The options of each shard. Shards that run at once share the cores and the database server, so none of their
+    times is judged (`--beside`), whatever the machine has: a slow call would say nothing about the hub."""
+    size, more = divmod(options.tasks, options.shards)
+    sizes = [found for place in range(options.shards) if (found := size + (place < more))]
+    beside = options.beside or len(sizes) > 1
+    return [
+        argparse.Namespace(**{**vars(options), "tasks": tasks, "seed": options.seed + 1000 * place, "beside": beside})
+        for place, tasks in enumerate(sizes)
+    ]
+
+
 def shards(options: argparse.Namespace) -> dict[str, Any]:
     """The tasks split over processes; the times and the waits of all pull requests together, the rest per shard."""
-    size, more = divmod(options.tasks, options.shards)
-    sizes = [size + (place < more) for place in range(options.shards)]
-    each = [
-        argparse.Namespace(**{**vars(options), "tasks": tasks, "seed": options.seed + 1000 * place})
-        for place, tasks in enumerate(sizes)
-        if tasks
-    ]
+    each = split(options)
     with ProcessPoolExecutor(len(each), mp_context=multiprocessing.get_context("spawn")) as pool:
         results = list(pool.map(trial, each))
     works = [work for _found, own in results for work in own]
@@ -173,13 +193,15 @@ def table(found: dict[str, Any]) -> str:
         *(f"  {name}: {value}" for name, value in found["minutes"].items()),
         f"  waits (minutes): {found['waits_minutes']}",
         f"  longest unnamed: {found['longest_unnamed_minutes']} min; longest wait for work the hub names and nobody"
-        f" does: {found['longest_named_but_idle_minutes']} min; in parallel: {found['in_parallel']}",
+        f" does: {found['longest_named_but_idle_minutes']} min; longest wait for ended checks:"
+        f" {found['longest_ended_checks_minutes']} min; in parallel: {found['in_parallel']}",
         f"  effects of the disturbances: {found['effects']}",
         f"  jobs: {found['jobs']}; refused: {found['refused']}; other notices: {found['other_notices']}",
         f"  jobs given again: {found['jobs_given_again'][:12]}",
         f"  per pull request: {found['main_turns_per_pull']} turns of the main session,"
         f" {found['sessions_per_pull']} sessions, {load['github_requests_per_pull']} requests to GitHub",
-        f"  writes: {found['writes']}; outside the core repositories: {found['writes_outside'][:6]}",
+        f"  writes: {found['writes']}; outside the core repositories: {found['writes_outside'][:6]};"
+        f" refused by GitHub once: {found['refused_writes'][:6]}",
         f"  routes (ms{'' if found['times_judged'] else ', beside other trials and not judged'}): {load['routes_ms']}",
         f"  routes not timed, no actor calls them: {', '.join(load['routes_not_timed'])}",
         f"  slowest jobs (ms): {dict(list(load['job_pass_ms'].items())[:6])}; at once: {load['passes_at_once']}",
@@ -198,6 +220,34 @@ def table(found: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def report(found: dict[str, Any]) -> str:
+    """The proof of one trial in few bytes: the verdict, on a failure the first cause and the broken limits, how often
+    each disturbance had its effect, every criterion with its value and its bound, and then, as far as there is room,
+    the end of the history of the pull request the first cause or a broken limit names. The whole text has at most
+    `REPORT_BYTES`."""
+    if "shards" in found:
+        return "\n".join(report(part) for part in found["shards"])
+    broken, cause = found["broken"], found["first_cause"]
+    effects = [f"{effect} {found['effects'].get(effect, 0)}x" for effect in found["expected"]]
+    lines = [
+        f"verdict: {found['verdict']}; {found['pulls']['published']} of {found['pulls']['planned']} pull requests"
+        f" published, {found['virtual_hours']} h virtual in {found['real_seconds']} s"
+        f"{', CUT BY REAL TIME' if found['cut_by_real_time'] else ''}"
+    ]
+    if broken:
+        lines += [f"first cause: {str(cause)[:250]}", f"broken lines: {len(broken)}"]
+        lines += [f"  {line[:100]}" for line in broken[:2]]
+    lines.append(f"disturbances: {'; '.join(effects) or 'none'}")
+    lines.append(f"criteria: {'; '.join(one[:120] for one in found['criteria'])}")
+    named = [name for line in (cause, *broken) for name in found["histories"] if f" {name} " in f" {line} "]
+    size = REPORT_BYTES if len(effects) <= FEW else REPORT_BYTES_ALL
+    if broken and named:
+        room = size - len("\n".join(lines).encode()) - len(named[0]) - 20
+        if room > 0:
+            lines.append(f"{named[0]} at last: {'; '.join(found['histories'][named[0]])[-room:]}")
+    return "\n".join(lines).encode()[:size].decode(errors="ignore")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     parser.add_argument("--profile", choices=sorted(disturbances.PROFILES), default="fast")
@@ -211,10 +261,13 @@ def main() -> int:
     parser.add_argument("--without", action="store_true", help="the sessions lead themselves, for the comparison")
     parser.add_argument("--beside", action="store_true", help="others run on the machine: show its times, judge none")
     parser.add_argument("--out", type=Path, help="the file of the JSON result")
+    parser.add_argument("--report", type=Path, help="the file of the short report")
     options = parser.parse_args()
     found = shards(options) if options.shards > 1 else trial(options)[0]
     if options.out is not None:
         options.out.write_text(json.dumps(found, indent=1, default=str) + "\n", encoding="utf-8")
+    if options.report is not None:
+        options.report.write_text(report(found) + "\n", encoding="utf-8")
     print(table(found))
     return 0 if found["verdict"] == "pass" else 1
 

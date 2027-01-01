@@ -59,6 +59,8 @@ const EXPECTED: readonly (readonly [string, string, string])[] = [
   ['model.access_none', 'notifications.text.model.access_none', `/o/${O}`],
   // an open deploy request waits for the recipient's approval: its approval page (ADR-849 section 7)
   ['deploy.attention', 'notifications.text.deploy.attention', `/deploy/${D}/${'ab'.repeat(32)}`],
+  // a measuring run of the organization stands still: the page of its runs (ADR-2852)
+  ['measuring.standstill', 'notifications.text.measuring.standstill', `/o/${O}/repos/measuring`],
 ];
 
 describe('the shared fixture of every kind', () => {

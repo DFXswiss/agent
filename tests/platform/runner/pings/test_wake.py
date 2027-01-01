@@ -445,6 +445,31 @@ def test_the_reconcile_run_hands_over_what_waited(
     _run(store_dsn, monkeypatch, body)
 
 
+def test_several_ends_that_wait_together_are_one_prompt(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, held: set[str]
+) -> None:
+    """The ends of several steps the hub listed (ADR-4685) while the session worked start no prompt; once it rests one
+    prompt goes out, and its first hook shows the session every ping, so no second one follows."""
+    refs = {PING: REF, OTHER_PING: OTHER_REF, "0193000c-0000-7000-8000-0000000000a6": CHILD}
+
+    async def body(pool: AsyncConnectionPool[Any], env: Env, _deliverer: Deliverer) -> None:
+        await _main(pool, "working")
+        for ping_id, ref in refs.items():
+            await _ping(pool, ping_id, kind=note.OPERATION, ref=ref)
+        assert await wake.run_once(None) == 0
+        assert env.prompts == []  # a working session gets no prompt
+        async with pool.connection() as conn:
+            await records.update(conn, MAIN, state="idle")
+        assert await wake.run_once(None) == 1
+        async with pool.connection() as conn:
+            await acting.prompt_accepted(conn, MAIN, env.prompts[0][1])
+            await conn.execute("UPDATE runner.ping SET delivered_at = now() WHERE session_id = %s", (MAIN,))
+        assert await wake.run_once(None) == 0
+        assert len(env.prompts) == 1
+
+    _run(store_dsn, monkeypatch, body)
+
+
 def test_a_restarted_runner_wakes_from_the_stored_ping_alone(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, held: set[str]
 ) -> None:

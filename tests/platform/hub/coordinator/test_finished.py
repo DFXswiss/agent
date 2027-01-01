@@ -426,6 +426,21 @@ def test_the_hour_begins_again_with_the_end_of_a_merge_request(ops: Ops) -> None
     assert (order.reason, order.code) == ("not_merged", "unclear")
 
 
+def test_a_merge_request_that_starts_late_takes_back_the_job_no_session_got(ops: Ops) -> None:
+    """Review 2 of #4711. Red before: the job was still listed, and its session pushed a new head under the merge."""
+    now = store.in_ms(_now(ops))
+    task, _session_id, _repo = linked(ops)
+    _sweep(ops, now)
+    assert _sweep(ops, now + 61 * MINUTE) == 1
+    assert len(_jobs(ops)) == 1
+    request(ops, "queued", None, now + 62 * MINUTE)
+    _sweep(ops, now + 62 * MINUTE)
+    state = _state(ops, task)
+    assert (state.step, state.order, state.wait_reason) == ("done", None, "merge_pending")
+    assert state.wait_until == now + machine.CHECKS_WAIT
+    assert _jobs(ops) == []
+
+
 def test_stale_facts_use_up_nothing_of_the_hubs_hour(ops: Ops) -> None:
     """Red on the old state: the head went to `checks`, and the first fresh pass ordered `not_merged`."""
     now = _now(ops)
@@ -614,13 +629,33 @@ def test_a_ring_whose_newest_one_is_led_leaves_the_others_waiting(ops: Ops) -> N
     assert (state.order, state.wait_reason) == (None, "earlier_open")
 
 
-def leads_newer(ops: Ops, repo: str) -> None:
-    """The hub leads the pull request `NUMBER + 1` as well, by a task of its own."""
+@pytest.mark.parametrize("size", [finish.RING_MAX, finish.RING_MAX + 1])
+def test_a_ring_of_more_than_one_page_has_its_one_as_well(ops: Ops, size: int) -> None:
+    """Review 2 of #4711. Red before with 201: the read of each of them left out the one that names it, so none saw the
+    ring and none ever got the job."""
+    newest = NUMBER + size - 1
+    task, _session_id, repo = finished(ops, after_pulls=[NUMBER + 1])
+    for number in range(NUMBER + 1, newest + 1):
+        beside(ops, repo, number, [NUMBER if number == newest else number + 1])
+    leads_newer(ops, repo, newest)
+    with transaction(ops.hub.pool) as connection:
+        found = [one for one in (NUMBER, NUMBER + 1, newest) if finish.in_ring(connection, UUID(repo), one)]
+    assert found == [newest]
+    # the newest one may never finish: the next one the hub leads is the one
+    ops.desk.execute(NO_CHANGE, [newest])
+    _sweep(ops, _now(ops))
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.reason) == ("ask", "merge_order_ring")
+
+
+def leads_newer(ops: Ops, repo: str, number: int = NUMBER + 1) -> None:
+    """The hub leads the pull request `number` as well, by a task of its own."""
     newer, _session_id = _on(ops)
     ops.desk.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
         " VALUES (%s, %s, %s, %s, %s, 'title', now())",
-        *(str(uuid7()), ops.desk.org, repo, NUMBER + 1, newer),
+        *(str(uuid7()), ops.desk.org, repo, number, newer),
     )
 
 

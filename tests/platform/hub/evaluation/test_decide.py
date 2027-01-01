@@ -19,7 +19,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import holds, review_columns
+from agent_hub.automerge import check_details, holds, review_columns
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
@@ -718,6 +718,56 @@ def test_the_decision_keeps_the_outcome_of_every_rule_and_never_a_text(change_cl
     assert [rule[:2] for rule in unread.rules["rules"]] == [["facts", "unknown"]]
     failed = decide.decision_of(row({"head_at": "never", checks.ROWS: "success"}), APP.name, "develop", NOW)
     assert (failed.blockers, failed.rules) == ((decide.FAILED,), None)
+
+
+def test_the_decision_keeps_the_condition_that_holds_the_head() -> None:
+    """What a page names instead of "merge ready" is stored with the decision it follows (`tree.HOLD`): the first
+    blocker as the merge conditions name it, and nothing where nothing holds the head."""
+    clean = decide.decision_of(row(stored(feature_facts(APP, change_class="tests"))), APP.name, "develop", NOW)
+    assert clean.rules is not None
+    assert tree.HOLD not in clean.rules
+    facts = stored(feature_facts(APP, change_class="tests", checks="pending"))
+    pending = decide.decision_of(row(facts), APP.name, "develop", NOW)
+    assert pending.blockers == ("checks",)
+    assert pending.rules is not None
+    assert pending.rules[tree.HOLD] == {"kind": "all_checks", "found": {"code": "checks_pending", "values": {}}}
+    assert pending.shown is not None
+    assert tree.HOLD not in pending.shown  # the view of the page holds the outcomes alone
+    kept = {"not_started": [], "helpers": [], "time_limit": [], check_details.HELD: [["passed", "aggregate_earlier"]]}
+    earlier = decide.decision_of(row({**facts, check_details.KEY: kept}), APP.name, "develop", NOW)
+    assert earlier.rules is not None
+    assert earlier.rules[tree.HOLD] == {"kind": "all_checks", "found": {"code": "aggregate_earlier", "values": {}}}
+    gated = decide.decision_of(row(facts), APP.name, "develop", NOW, (engine.CRITERIA,))
+    assert gated.rules is not None
+    assert gated.rules[tree.HOLD]["found"]["code"] == "criteria_missing"
+
+
+@pytest.mark.parametrize("count", [2, 0])
+def test_the_merge_blockers_of_the_head_are_the_hold_with_their_count(count: int) -> None:
+    facts = stored(feature_facts(APP, change_class="tests"))
+    found = decide.decision_of(row(facts, open_blockers=count), APP.name, "develop", NOW, classes=True)
+    assert found.rules is not None
+    expected = {"kind": "review1_blockers", "found": {"code": "blockers", "values": {"count": count}}}
+    assert found.rules.get(tree.HOLD) == (expected if count else None)
+
+
+def test_a_condition_that_cannot_be_named_leaves_the_decision_as_it_is(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    facts = stored(feature_facts(APP, change_class="tests", checks="pending"))
+    named = decide.decision_of(row(facts), APP.name, "develop", NOW)
+
+    def broken(*args: Any, **kwargs: Any) -> None:
+        raise KeyError("kind")
+
+    monkeypatch.setattr(tree, "held", broken)
+    with caplog.at_level("WARNING"):
+        found = decide.decision_of(row(facts), APP.name, "develop", NOW)
+    assert (found.verdict, found.blockers) == (named.verdict, named.blockers)
+    assert found.rules is not None
+    assert named.rules is not None
+    assert found.rules == {key: value for key, value in named.rules.items() if key != tree.HOLD}
+    assert "number=42 failed: KeyError" in caplog.text
 
 
 HOUR = timedelta(hours=1)

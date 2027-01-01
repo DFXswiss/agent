@@ -264,7 +264,8 @@ def test_the_counts_are_githubs_open_pull_requests_in_the_settings_order_and_a_d
         "release": (1, 1),
     }
     whole = found["figures"]["all"]
-    assert {state: value for state, value in whole["states"].items() if value} == {"draft": 1, "review_missing": 5}
+    states = {state: value for state, value in whole["states"].items() if value}
+    assert states == {"draft": 1, "review_missing": 4, "waiting": 1}  # no review is due for the release
     assert {actor: value for actor, value in whole["next"].items() if value} == {"author": 5, "release": 1}
     # the reconciliation completes: the count of exactly its written pull requests, no longer a dash
     seed.pull(recovering, 2)
@@ -385,7 +386,7 @@ def test_a_repository_read_only_for_the_overview_stays_out_of_every_existing_vie
     )
     assert refused.status_code == 404
     with desk.hub.pool.connection() as connection:
-        own, total = glance_read.pulls_of(connection, UUID(task), UUID(str(desk.scene.org)))
+        own, total = glance_read.pulls_of(connection, UUID(task), UUID(str(desk.scene.org)), now=seed.now)
         # the title match itself, also where a read reaches the row of such a repository directly
         title_task = connection.execute(
             "SELECT t.id FROM hub.core_pull p"

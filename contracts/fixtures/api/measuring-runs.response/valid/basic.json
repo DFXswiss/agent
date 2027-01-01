@@ -13,6 +13,11 @@
       "number": null,
       "created_at": "2026-12-26T12:00:00.000Z",
       "ended_at": null,
+      "stands": {
+        "since": "2026-12-26T12:40:00.000Z",
+        "at": "2026-12-26T14:55:00.000Z",
+        "reason": "not_placed"
+      },
       "vms": {
         "waiting": 1,
         "placed": 1,

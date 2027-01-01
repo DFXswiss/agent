@@ -6,18 +6,20 @@
 // (`state=obligation`) and shows each as the other lists do (`PullRow`, with its line "Merged, review pending" or
 // "Merged, fix pending"). In the shared sub-page shell (`FullListPage`): the way back, the heading with the workgroup's
 // name and what the list is behind its (i), the level bar of the workgroups the user reads (the same list of another
-// workgroup), a search over the pull requests (`owner/name#n`, in the fragment, D-796-4), in the
-// hub's order, the newest first; it reads on while the hub has further pages. The client decides nothing: which links are listed and
-// their state are the hub's (CONTRIBUTING "The frontend shows what the database holds").
+// workgroup), a search over the pull requests (`owner/name#n`, in the fragment, D-796-4), in the hub's order, the newest
+// or the oldest first; it reads on while the hub has further pages. The client decides nothing: which links are listed
+// and their state are the hub's (CONTRIBUTING "The frontend shows what the database holds").
 import { useMemo } from 'react';
 import { pullLabel } from '../../../core/pulls/address';
+import { LINK_PAGE } from '../../../core/pulls/queries';
 import { pullsOnePageOn } from '../../../core/work/features';
 import { FullListPage } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
-import { type LinkEntry, LinkError, linkKey, LinkRow, LinkState, useLinks } from '../../pulls/LinkList';
+import { type LinkEntry, LinkError, linkKey, LinkRow, LinkState } from '../../pulls/LinkList';
 import { PullHead } from '../../pulls/PullRow';
+import { useOrderedLinks } from '../../pulls/useLinkQuery';
 import { useAppEnv } from '../../shell/context';
 import { Unlocking } from '../../unlock/Unlocking';
 import { sameValue } from '../members/lists';
@@ -40,7 +42,7 @@ function Obligations({ scope }: { readonly scope: PullsScope }) {
   const { org, wg, writer } = scope;
   const locked = useLocked(org, wg);
   // read once the workgroup's key is there: a body read without it never opens
-  const links = useLinks(org, wg, null, !locked, true);
+  const { links, order } = useOrderedLinks(org, wg, locked ? null : { obligations: true, limit: LINK_PAGE });
   const { list, items } = links;
   const entries = useMemo(
     () => items.map((link): LinkEntry => ({ org, link, writer, showTask: true })),
@@ -67,6 +69,7 @@ function Obligations({ scope }: { readonly scope: PullsScope }) {
       {...(intro !== false && { intro })}
       searchLabel={t('pulls.all.search')}
       searchPlaceholder={t('pulls.all.search')}
+      {...order}
       listId="pulls"
       items={entries}
       getKey={linkKey}

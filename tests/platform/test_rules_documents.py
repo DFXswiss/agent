@@ -79,16 +79,19 @@ def test_the_frame_of_the_directory() -> None:
 
 def test_no_mixed_pull_request() -> None:
     mixed = part("No mixed pull request")
-    assert "**A pull request never changes rules documents together with anything else.**" in mixed
+    never = "A pull request never changes rules documents together with files that are no rules documents."
+    assert f"**{never}**" in mixed
+    assert "It may change several rules documents at once." in mixed
     assert "Adding, renaming and deleting a rules document are changes of it." in mixed
     assert "A change that needs both is two pull requests." in mixed
-    assert "A pull request never changes rules documents together with anything else." in concept()
+    assert never in concept()
 
 
 def test_a_review_reports_a_mixed_pull_request_as_a_merge_blocker() -> None:
     rules = chapter("Pull request quality rules")
-    assert "a pull request that changes one together with any other file has a defect" in rules
-    assert "mixes rules documents with other files: a merge blocker with the harm `rule`, which no deviation" in rules
+    assert "a pull request that changes one together with a file that is no rules document has a defect" in rules
+    blocker = "a merge blocker with the harm `rule`, which no deviation lifts"
+    assert f"mixes rules documents with files that are no rules documents: {blocker}" in rules
     assert "A missing release is no finding of a review" in rules
 
 
@@ -104,6 +107,15 @@ def test_every_rules_pull_request_needs_the_release_of_an_admin_of_the_repositor
     assert "`agent-platform pr release-rules --repo <owner>/<name> --pr <n> --head <sha>`" in release
     assert "The hub accepts it only from a person whose own GitHub account is an admin of that repository." in release
     assert "`github.release_rules`" in release
+
+
+def test_the_limits_of_the_enforcement_are_named() -> None:
+    release = part("One release per rules pull request")
+    assert "A release counts only while the person who gave it is an admin of the repository." in release
+    assert "loses that right before the merge, the release stops counting." in release
+    enforced = part("What enforces it")
+    assert "does not take up by itself a pull request that no open task links and that is no merge owner's" in enforced
+    assert "There a person asks for the merge after the release, or an admin merges it themselves." in enforced
 
 
 def test_there_is_no_general_release() -> None:

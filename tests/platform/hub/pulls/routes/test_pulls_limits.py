@@ -211,9 +211,9 @@ def test_a_page_of_the_list_and_its_total_are_one_snapshot(
     original = read._total
     meanwhile: list[str] = []
 
-    def written_between(*args: Any) -> int:
+    def written_between(*args: Any, **kwargs: Any) -> int:
         meanwhile.append(seed.pull(repos["web"], 9))
-        return original(*args)
+        return original(*args, **kwargs)
 
     with monkeypatch.context() as patched:
         patched.setattr(read, "_total", written_between)

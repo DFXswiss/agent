@@ -3,8 +3,8 @@
 
 The hub keeps every limit it made of an access (`hub.access_limit`, `agent_hub.models.limits`) and every observation
 of a session's gateway that made one (`hub.access_observation`); nothing deletes them (E-66). This module reads them
-for the owner of a subscription record, newest first (`at`, then the limit's ID), `PAGE` limits at a time with
-`next_cursor`:
+for the owner of a subscription record, newest first (`at`, then the limit's ID) or with `sort=oldest` the other way
+round (`agent_hub.events.views`), `PAGE` limits at a time with `next_cursor`:
 
 - the access keys of the record (`store.access_keys`): the record's ID for a further subscription, `own:<owner>` for the
   primary record (`limits.own_key`; ADR-818 section 6), and for an organization's primary subscription of the second
@@ -41,7 +41,7 @@ from agent_hub.credentials.records import Identity
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
-from agent_hub.events import paging
+from agent_hub.events import paging, views
 from agent_hub.models import limits
 from agent_hub.orgs import rights
 from agent_hub.subscriptions.store import access_keys
@@ -59,22 +59,25 @@ UNTIL, VERSION, READING, OTHER_VERSION = "until", "version", "reading", "other_v
 `other_version`: the limit was made for a version the record does not hold, so it does not hold."""
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
-_LIMITS = (
+_WALK = (
     "SELECT l.id, l.kind, l.at, l.until, l.ended_at, l.ended_by, l.model, l.reason, l.identity,"
     " l.session_id, l.device_id, o.status, s.task_id, s.wg_id, s.org_id, l.access_key"
     " FROM (SELECT x.* FROM unnest(%(keys)s::text[]) AS k(key) CROSS JOIN LATERAL (SELECT * FROM hub.access_limit a"
-    " WHERE a.access_key = k.key AND (%(at)s::timestamptz IS NULL OR a.at < %(at)s"
-    " OR (a.at = %(at)s AND a.id < %(id)s)) ORDER BY a.at DESC, a.id DESC LIMIT %(limit)s) x"
-    " ORDER BY x.at DESC, x.id DESC LIMIT %(limit)s) l"
+    " WHERE a.access_key = k.key AND (%(at)s::timestamptz IS NULL"
+    " OR (a.at, a.id) {side} (%(at)s::timestamptz, %(id)s::uuid))"
+    " ORDER BY a.at {way}, a.id {way} LIMIT %(limit)s) x"
+    " ORDER BY x.at {way}, x.id {way} LIMIT %(limit)s) l"
     " LEFT JOIN LATERAL (SELECT x.status FROM hub.access_observation x WHERE l.kind <> 'runner_refused'"
     " AND x.session_id = l.session_id AND x.access_key = l.access_key AND x.at = l.at"
     " AND x.received_at = l.created_at AND x.status <> 'success'"
     " ORDER BY (x.effect = l.kind) DESC, x.id LIMIT 1) o ON true"
     " LEFT JOIN hub.session s ON s.id = l.session_id"
-    " ORDER BY l.at DESC, l.id DESC"
+    " ORDER BY l.at {way}, l.id {way}"
 )
-"""The limits of a record's access keys, newest first, after the cursor `(at, id)` (none: from the newest): at most one
-page of each key by its index, then the page of them all. `ended_by` is the
+_NEWEST_SQL = _WALK.format(side="<", way="DESC")
+_OLDEST_SQL = _WALK.format(side=">", way="ASC")
+"""The limits of a record's access keys, newest or oldest first, after the cursor `(at, id)` (none: from the first): at
+most one page of each key by its index, then the page of them all. `ended_by` is the
 column of `20261214163844_access_limit_ended_by`, which the hub's own writers (`limits.read`, `limits.worked`, and
 `limits.renewed_marks` for an `exhausted` mark of the primary record a new version ended) set."""
 _TOTAL = (
@@ -86,27 +89,28 @@ _TOTAL = (
 
 @dataclass(frozen=True)
 class Cursor:
-    """Where a page begins: below the limit `(at, id)`."""
+    """Where a page begins: behind the limit `(at, id)`."""
 
     at: datetime
     id: UUID
 
 
-def cursor_text(at: datetime, limit_id: UUID) -> str:
-    return b64u_encode(canonical({"at": (at - _EPOCH) // timedelta(microseconds=1), "id": str(limit_id)}))
+def cursor_text(at: datetime, limit_id: UUID, asked: views.View = views.PLAIN) -> str:
+    """The cursor behind a limit in the view `asked`."""
+    return b64u_encode(canonical({"at": (at - _EPOCH) // timedelta(microseconds=1), "id": f"{asked.mark}{limit_id}"}))
 
 
-def checked(cursor: str | None) -> Cursor | None:
-    """The cursor of a request (`cursor_text`); anything else is `400 request_invalid` at `/cursor`: longer than the
-    contract's `CURSOR_MAX` before anything is decoded, and also JSON nested too deep to read."""
+def checked(cursor: str | None, asked: views.View = views.PLAIN) -> Cursor | None:
+    """The cursor of a request (`cursor_text` of the same view); anything else is `400 request_invalid` at `/cursor`:
+    longer than the contract's `CURSOR_MAX` before anything is decoded, and also JSON nested too deep to read."""
     if cursor is None:
         return None
     try:
         if len(cursor) > CURSOR_MAX:
             raise ValueError("cursor too long")
         data = json.loads(b64u_decode(cursor))
-        found = Cursor(_EPOCH + timedelta(microseconds=data["at"]), UUID(data["id"]))
-        if cursor_text(found.at, found.id) == cursor:
+        found = Cursor(_EPOCH + timedelta(microseconds=data["at"]), asked.key(UUID)(data["id"]))
+        if cursor_text(found.at, found.id, asked) == cursor:
             return found
     except (CryptoError, ValueError, TypeError, KeyError, OverflowError, AttributeError, RecursionError):
         pass
@@ -205,10 +209,11 @@ def answer(
     now: datetime,
     *,
     size: int | None = None,
+    asked: views.View = views.PLAIN,
 ) -> dict[str, Any]:
-    """`GET /v1/subscriptions/{id}/limits` of the caller's own record `identity` (module docstring). `size`: the
-    `limit` of the request; the answer then also names `total`, every limit of the record whatever the cursor, which
-    the caller reads in the same snapshot as the page (`agent_hub.db.snapshot`)."""
+    """`GET /v1/subscriptions/{id}/limits` of the caller's own record `identity` (module docstring) in the order of
+    `asked`. `size`: the `limit` of the request; the answer then also names `total`, every limit of the record whatever
+    the cursor, which the caller reads in the same snapshot as the page (`agent_hub.db.snapshot`)."""
     limit = PAGE if size is None else size
     values = {
         "keys": access_keys(identity),
@@ -216,7 +221,7 @@ def answer(
         "id": None if cursor is None else cursor.id,
         "limit": limit + 1,
     }
-    rows = connection.execute(_LIMITS, values).fetchall()
+    rows = connection.execute(_OLDEST_SQL if asked.sort == views.OLDEST else _NEWEST_SQL, values).fetchall()
     page = rows[:limit]
     seen: dict[UUID, bool] = {}
     items = []
@@ -237,6 +242,6 @@ def answer(
         "version": identity.version,
         "at": format_time(now),
         "limits": items,
-        "next_cursor": None if last is None else cursor_text(last[2], last[0]),
+        "next_cursor": None if last is None else cursor_text(last[2], last[0], asked),
         **total,
     }
