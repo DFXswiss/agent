@@ -483,7 +483,7 @@ A person's own act on GitHub ([ADR-3726](../adr/3726-what-a-person-may-do-on-git
 It sends the device request `github.person_act` it sealed and signed itself (`POST /v1/orgs/{org}/person-acts`, `SELF_SIGNED`): with its own key once a log names its full access, or with the person's identity when it holds that one.
 The hub checks the agent in the transaction of the act, the audit names agent and person, and the person is told (`agent_act`).
 It needs no open browser, no sign-in and no passkey of the person.
-A log names it since the confirmation at `/connect`, since the agent's own conversion, or since the person's statement under "Connected agents" (an agent connected before, a hosted orchestrator).
+A log names it since the confirmation at `/connect`, since the agent's own conversion, or since the person's statement under "Connected agents" (one confirmation for all of the person's agents whose access no log names, a hosted orchestrator among them).
 While no log names it, or while the executor is of an older version (`409 peer_outdated`), the agent asks instead: `request` is null, the person confirms exactly this act, and their browser signs it; without that confirmation the hub answers `403 forbidden` (`human_only`).
 Where no executor is reachable at all the tool asks nobody and says `no_device`.
 `POST /v1/orgs/{org}/person-pulls`, `GET /v1/orgs/{org}/person-acts/{act}` and `PUT /v1/me/github-account` are admitted to the person's own agents.

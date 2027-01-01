@@ -13,7 +13,7 @@
 //   where it stopped.
 //
 // Only a page calls it, after the person confirmed there: `/connect` with the confirmation of the pairing itself, and
-// the dialog under "Connected agents", once for every agent connected before or started by the platform. No job writes
+// the dialog under "Connected agents", once for all of the person's agents whose access no log names. No job writes
 // this entry: what the hub alone says about an agent (that it is the hosted orchestrator, not one of a session) never
 // makes the browser sign it.
 import type { Prefs } from '../account/prefs';
