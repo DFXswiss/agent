@@ -339,15 +339,16 @@ Point 1 of the third amendment is replaced, its point 2 is extended; the rest st
      For that hub migration `20270101031900_core_pull_own_change` lets the trigger keep a time the writer names where it is later than any the trigger would give.
    - All checks of a head are one statement (`store.WRITE_CHECKS`).
    - **Measured** on 2027-01-01 in one run in a test VM of 2 cores, each version with its own code, the slowest of 10 rounds in ms.
+     The last version ran three times, and the slowest of its 30 rounds counts.
      The creation and the reopening of a task wait longest, since they also wait for each other and for the other two.
+     The time of each ends with its answer, as at a caller in production: the test client does not wait for the scheduler, which places the session after the answer.
 
-     | Version | Hold of a push | Longest wait behind it | Hold of a reconciliation | Longest wait behind it |
-     | --- | --- | --- | --- | --- |
-     | before #4628 | 1,470 | 1,706 | 304 | 495 |
-     | before #4721 | 1,568 | 1,826 | 318 | 525 |
-     | after #4721 | 360 | 591 | 410 | 744 |
-     | with points 1 to 3 | 374 | 610 | 385 | 693 |
-     | with this point | 207 | 415 | 167 | 348 |
+     | Version | Hold of a push | Longest wait behind it | Hold of a reconciliation | Longest wait behind it | Hold of a read | Longest wait behind it |
+     | --- | --- | --- | --- | --- | --- | --- |
+     | before #4628 | 1,583 | 1,762 | 286 | 416 | 58 | 217 |
+     | before #4721 | 1,612 | 1,755 | 307 | 458 | 67 | 230 |
+     | after #4721 | 313 | 467 | 356 | 506 | 77 | 249 |
+     | with points 1 to 3 | 353 | 608 | 413 | 647 | 75 | 252 |
+     | with this point | 189 | 343 | 165 | 315 | 40 | 292 |
 
-     The hold of a read was 30 ms in the median, 41 ms before; the longest wait behind one was 488 ms in a single round and 248 ms in the median.
-     That round held its rows for 92 ms, so most of this wait was the work of the waiting requests themselves, which the test starts at the same moment.
+     The slowest statement beside the last version took 245 ms, and three measuring runs of it gave 373, 335 and 304 ms as their slowest wait.
